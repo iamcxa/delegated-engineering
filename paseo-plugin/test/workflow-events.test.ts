@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CardReader } from '../server/council.ts';
@@ -17,7 +17,7 @@ async function fixture(t: TestContext, merge = false) {
     fileURLToPath(new URL('../scripts/timeline.py', import.meta.url)), root, 'types', '--json',
   ], { encoding: 'utf8' }));
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
-  return { ...seed, read, types, git };
+  return { ...seed, root, read, types, git };
 }
 
 test('a newly commissioned split-root workflow contributes types and card events', async t => {
@@ -56,4 +56,53 @@ test('retiring inline and split-root definitions removes the types but keeps com
   assert.deepEqual(types(), []);
   const { events } = await read();
   assert.deepEqual(events.filter(e => e.event !== 'removed'), before);
+});
+
+test('dated workflow frontmatter with aliases contributes types and return marks', async t => {
+  const { root, read, types } = await fixture(t);
+  const page = join(root, 'docs/dev/README.md');
+  const raw = await readFile(page, 'utf8');
+  await writeFile(page, raw.replace('stages:', [
+    'published: 2026-02-03', 'extra: &extra {title: demo}', 'alias: *extra', 'stages:',
+  ].join('\n')));
+  assert.deepEqual(types().map((entry: { workflow: string }) => entry.workflow), ['dev']);
+  const result = await read();
+  assert.equal(result.unreadable, 0);
+  assert.deepEqual(result.events.filter(event => event.returned).map(event => [event.from, event.to]),
+    [['verify', 'build']]);
+});
+
+test('a day batches workflow definitions and refreshes only changed blobs', async t => {
+  const { root, commission } = await fixture(t);
+  await commission();
+  const ruby = execFileSync('/bin/sh', ['-c', 'command -v ruby'], { encoding: 'utf8' }).trim();
+  const bin = await mkdtemp(join(tmpdir(), 'demo-ruby-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const calls = join(bin, 'calls');
+  await writeFile(join(bin, 'ruby'), [
+    '#!/bin/sh', 'printf "%s\n" called >> "$DEMO_RUBY_CALLS"', 'exec "$DEMO_RUBY" "$@"', '',
+  ].join('\n'), { mode: 0o700 });
+  const env = { ...process.env };
+  t.after(() => {
+    process.env.PATH = env.PATH;
+    delete process.env.DEMO_RUBY;
+    delete process.env.DEMO_RUBY_CALLS;
+  });
+  process.env.PATH = [bin, dirname(ruby), env.PATH].join(':');
+  process.env.DEMO_RUBY = ruby;
+  process.env.DEMO_RUBY_CALLS = calls;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const reader = new CardReader();
+  const cold = await reader.timeline(root, demoDay);
+  assert.equal(cold.events.filter(event => event.returned).length, 2);
+  assert.equal(await readFile(calls, 'utf8'), 'called\n');
+  assert.deepEqual(await reader.timeline(root, demoDay), cold);
+  now += 30_001;
+  assert.deepEqual(await reader.timeline(root, demoDay), cold);
+  assert.equal(await readFile(calls, 'utf8'), 'called\n');
+  await appendFile(join(root, 'docs/dev/README.md'), '\nNew synthetic definition bytes.\n');
+  now += 30_001;
+  assert.deepEqual(await reader.timeline(root, demoDay), cold);
+  assert.equal(await readFile(calls, 'utf8'), 'called\ncalled\n');
 });
