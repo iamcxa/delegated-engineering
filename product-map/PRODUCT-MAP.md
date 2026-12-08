@@ -4,7 +4,13 @@ Run this canvas on a development machine. The drawing package and its license-ke
 
 ## Open a map
 
-Use Node 22.13 or later and install the lockfile with `npm ci`. Import the planning board into a new file in a dedicated local data directory.
+Install the `blueprint` command (it needs git and Node 22.13 or later; running it again updates it):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/product-map/install.sh | bash
+```
+
+In a checkout, `npm ci` here and `node cli/blueprint.mjs` work the same. Import the planning board into a new file in a dedicated local data directory.
 
 ```sh
 node lib/product-map-file.mjs import /path/to/board.json /path/to/data/product-map.json
@@ -13,7 +19,7 @@ node lib/product-map-file.mjs import /path/to/board.json /path/to/data/product-m
 Ask the command line how to start the canvas for that file, then run the command it prints in its own terminal and leave it running:
 
 ```sh
-node cli/blueprint.mjs --map /path/to/data/product-map.json start
+blueprint --map /path/to/data/product-map.json start
 ```
 
 That command runs the service and its page together and prints the page address once both answer; Ctrl+C stops both. Run `start` again to see whether the canvas answers and at which address. The ports default to 5858 for the service and 3737 for the page; put `JOURNEY_API_PORT=<port>` or `JOURNEY_CANVAS_PORT=<port>` before `start` to choose others.
@@ -27,8 +33,8 @@ Select a card for 「開啟白板」, 「詳情」, and 「⋯」. On desktop, d
 Commit two files: the map file (the cards) and a tldraw file of what was drawn by hand on the canvas. The canvas lays the cards out again from the map file every time it opens, so the tldraw file leaves them out.
 
 ```sh
-node cli/blueprint.mjs --map /path/to/product-map.json export --out /path/to/product-map.tldr
-node cli/blueprint.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
+blueprint --map /path/to/product-map.json export --out /path/to/product-map.tldr
+blueprint --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
 ```
 
 Both need the running service. To re-render a map from git, start the service on the committed map file, then import. Import adds what the canvas lacks and refuses to change or remove a drawing the canvas holds, unless `--replace` is given. `npm link` in this folder puts the same command on your PATH as `blueprint`.
