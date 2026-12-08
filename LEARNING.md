@@ -307,3 +307,9 @@ Hurt: (1) verify rejected the pull request three times, at f97ac27, 61cf9ac and 
 Skipped: the review of pull request 45 changed nothing in the candidate: it passed the verified head 7c7cc83 in one round, its F2 is the limit he had already accepted and F9 a wording note, deferred (`docs/review/public-pr-45.md`, `## Findings`, `## Deferred`). Every verify round before it changed something.
 
 Numbers against the records: `returns=0` counts the commits entering build (one); the card shows one build report, with the two repairs 61cf9ac and 7c7cc83 made on the pull request branch after verify rejections, so by hand the task was returned from verify twice without a build stage of its own, and the card has no `returns:` field. `findings=unknown fixed=unknown declined=unknown` because `docs/review/public-pr-45.md` was still open when the script ran; read by hand the review card has two findings, F2 accepted as a limit and F9 deferred, none fixed, and verify's findings were F1 to F8, all fixed or resolved except F2, accepted. `minutes=45` runs from the first commit entering build to the merge and is below the estimate of 60; `gate_attempts=1` agrees. Asked of him on this task: Q176, Q179, Q183.
+
+## docs/dev/plugin-version-check 2026-12-08T19:32+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=50 merge=unknown
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: nothing recorded. The task moved from build to verify to review without a return, and the same head `03548eb` merged in PR #50 (task card, build, verify, and review reports).
+Skipped: review did not change the candidate. Its two notes were declined for later command-line work (review card `public-pr-50`, Findings, round 1).
