@@ -27,7 +27,7 @@ A repository adopts this file as `docs/council/README.md`. One council takes one
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, review or plan it came from), `risk` (`yes` when the answer touches a risk surface the dev skill lists or what an ADR in force governs), `places` (how many places the answer changes), `undo` (`easy` or `hard`), `options` (how many), `class`, `verdict` (`ruled`, `his`, or `unavailable` when the three members could not be convened), `choice` (the option ruled, or the option recommended to him), `decided` (when the tally ran).
+Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, review or plan it came from), `risk` (`yes` when the answer touches a risk surface the dev skill lists or what an ADR in force governs), `places` (how many places the answer changes), `undo` (`easy` or `hard`), `options` (how many), `class`, `verdict` (`ruled`, `his`, or `unavailable` when the three members could not be convened), `choice` (the option ruled, or the option recommended to him), `decided` (when the tally ran), `applied_to` (where the decision went: the pull request, card or file it was written into when `ruled`, or the Progress question number when it was put to him).
 
 ## Stages
 
@@ -62,7 +62,7 @@ The first officer runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py tally <
 - **Outputs:** `verdict`, `choice`, `decided`, and `## Ruling`: the tally line; for `his`, the option most members recommended is the recommendation carried into the question to him.
 - **Bad:** a ruling the tally did not print.
 
-`ruled`: the first officer acts on the choice and does not ask him. `his`: he asks him, naming the card.
+`ruled`: the first officer acts on the choice and does not ask him. `his`: he asks him, naming the card. Either way, and for `unavailable`, he then writes `applied_to` (the pull request, card or file the choice went into; the Progress question number when it was put to him) and commits the card.
 
 ### `done`
 
@@ -85,6 +85,7 @@ class:
 verdict:
 choice:
 decided:
+applied_to:
 ---
 
 ## Question

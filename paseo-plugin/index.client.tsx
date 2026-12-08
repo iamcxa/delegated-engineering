@@ -2,6 +2,7 @@ import type { PluginButtonRegistration, PluginClientContext } from '@getpaseo/pl
 import type { PluginText } from '@getpaseo/plugin/client';
 import { messages } from './client/messages';
 import { WatcherPanel } from './client/panel';
+import { CouncilPanel } from './client/council';
 
 export default function contribute(client: PluginClientContext) {
   const panelId = 'activity';
@@ -12,6 +13,15 @@ export default function contribute(client: PluginClientContext) {
     context: 'workspace',
     locations: ['explorer'],
     Component: WatcherPanel,
+  });
+  const councilId = 'council';
+  const removeCouncil = client.addWorkspacePanel({
+    id: councilId,
+    title: messages.message('councilTitle'),
+    icon: 'Scale',
+    context: 'workspace',
+    locations: ['explorer'],
+    Component: CouncilPanel,
   });
   const buttons = new Map<string, PluginButtonRegistration<PluginText>>();
   let generation = 0;
@@ -57,5 +67,6 @@ export default function contribute(client: PluginClientContext) {
     unsubscribe();
     for (const button of buttons.values()) button.remove();
     removePanel();
+    removeCouncil();
   };
 }

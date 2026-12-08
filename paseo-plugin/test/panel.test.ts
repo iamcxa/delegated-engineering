@@ -771,7 +771,7 @@ test('AC-1: two available views preserve the heading and Activity', async (t) =>
   }
 });
 
-test('workspace panel registration resolves the same bilingual title as its heading', async () => {
+test('workspace panel registrations resolve the bilingual titles of the watcher and council panels', async () => {
   // A separate or hard-coded registration title would diverge from the panel heading.
   const filename = fileURLToPath(new URL('../index.client.tsx', import.meta.url));
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
@@ -781,20 +781,26 @@ test('workspace panel registration resolves the same bilingual title as its head
   compileFunction(outputText, ['exports', 'require'], { filename })(module, (name: string) => {
     if (name === './client/messages') return messages;
     if (name === './client/panel') return { WatcherPanel: () => null };
+    if (name === './client/council') return { CouncilPanel: () => null };
     throw new Error(`Unexpected import ${name}`);
   });
-  let title: Parameters<PluginTranslationRuntime['resolve']>[0] | undefined;
+  const titles = new Map<string, Parameters<PluginTranslationRuntime['resolve']>[0]>();
+  let removed = 0;
   const stop = module.default({
-    addWorkspacePanel: (registration: { title: typeof title }) => { title = registration.title; return () => {}; },
+    addWorkspacePanel: (registration: { id: string; title: Parameters<PluginTranslationRuntime['resolve']>[0] }) => {
+      titles.set(registration.id, registration.title); return () => { removed++; };
+    },
     paseo: { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} } },
   });
-  assert.ok(title);
-  for (const [locale, expected] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
+  assert.deepEqual([...titles.keys()], ['activity', 'council']);
+  for (const [locale, watcher, council] of [['en', 'Watcher', 'Council'], ['zh-Hant', '值班', '議會']] as const) {
     const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
-    assert.equal(runtime.resolve(title), expected);
+    assert.equal(runtime.resolve(titles.get('activity')!), watcher);
+    assert.equal(runtime.resolve(titles.get('council')!), council);
     runtime.dispose();
   }
   stop();
+  assert.equal(removed, 2);
 });
 
 
