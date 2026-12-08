@@ -21,7 +21,8 @@ home=$(cd "$home" && pwd -P)
 bin=$(cd "$bin" && pwd -P)
 launcher="$bin/blueprint"
 mark='BLUEPRINT_COMMAND=blueprint exec node'
-if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! grep -q "$mark" "$launcher"; }; then
+ours=$(printf '#!/usr/bin/env bash\n%s %q "$@"' "$mark" "$home/product-map/cli/blueprint.mjs")
+if [ -L "$launcher" ] || { [ -e "$launcher" ] && [ "$(cat "$launcher")" != "$ours" ]; }; then
   echo "$launcher exists and was not written by this installer; move it away, or set BLUEPRINT_BIN to another folder." >&2
   exit 1
 fi
@@ -36,7 +37,7 @@ git -C "$home" checkout -q --detach FETCH_HEAD
 
 new=$(mktemp "$bin/.blueprint.XXXXXX")
 trap 'rm -f "$new"' EXIT
-printf '#!/usr/bin/env bash\n%s %q "$@"\n' "$mark" "$home/product-map/cli/blueprint.mjs" > "$new"
+printf '%s\n' "$ours" > "$new"
 chmod +x "$new"
 mv -f "$new" "$launcher"
 
