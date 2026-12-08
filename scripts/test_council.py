@@ -126,14 +126,18 @@ class BriefTest(unittest.TestCase):
         store.mkdir(parents=True)
         events = [{"type": "question.ask", "id": "Q7", "title": "PAST-TITLE", "question": "PAST-QUESTION",
                    "options": [{"letter": "A", "label": "PAST-LABEL", "consequence": "PAST-CONSEQUENCE"}]},
+                  {"type": "question.update", "id": "Q7", "question": "PAST-QUESTION as reworded"},
                   {"type": "question.answer", "id": "Q7", "choice": "A", "words": "PAST-WORDS"},
+                  {"type": "question.update", "id": "Q7", "question": "LATE-EDIT"},
                   {"type": "question.ask", "id": "Q8", "title": "OPEN-QUESTION", "question": "x"}]
         (store / "progress.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
         with mock.patch.object(Path, "home", return_value=home):
             text = council.brief(self.card)
         for needed in ("PAST-TITLE", "PAST-QUESTION", "PAST-LABEL", "PAST-CONSEQUENCE", "PAST-WORDS"):
             self.assertIn(needed, text)
-        self.assertNotIn("OPEN-QUESTION", text)
+        self.assertIn("PAST-QUESTION as reworded", text)
+        for hidden in ("OPEN-QUESTION", "LATE-EDIT"):
+            self.assertNotIn(hidden, text)
 
     def test_a_card_without_a_question_has_no_brief(self):
         self.card.write_text("---\ntitle: q\n---\n")
@@ -170,6 +174,10 @@ class FactsTest(unittest.TestCase):
         self.assertEqual((code, out.strip()), (1, "facts: 1 holds, 1 contradicted"))
         self.assertIn("- contradicted: `echo NOW` now prints:", text)
         self.assertIn("NOW", text.split("## Facts")[1])
+
+    def test_a_longer_closing_fence_still_closes_the_block(self):
+        code, out, _ = self.run_facts("```premise\n$ echo NOW\nTHEN\n````\n")
+        self.assertEqual((code, out.strip()), (1, "facts: 0 holds, 1 contradicted"))
 
     def test_a_premise_block_without_a_command_is_refused(self):
         code, _, text = self.run_facts("```premise\nIN-ROOT\n```\n")

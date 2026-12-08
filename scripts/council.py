@@ -66,7 +66,8 @@ def classify(text):
     return "complex" if risk == "yes" or places >= 2 or undo == "hard" or options >= 3 else "simple"
 
 
-FENCE = r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$"
+# A closing fence is the opening one's character, at least as many times (CommonMark).
+FENCE = r"^[ \t]*((`|~)\2{2,}).*?^[ \t]*\1\2*[ \t]*$"
 
 
 def section(text, name, fences=False):
@@ -176,7 +177,7 @@ def card_hands_back(card):
 
 
 PLUGIN = Path(__file__).resolve().parent.parent
-PREMISE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1[ \t]*$", re.S | re.M)
+PREMISE = re.compile(r"^[ \t]*((`|~)\2{2,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
 
 
 def project_root(card):
@@ -190,7 +191,7 @@ def premises(text):
     """(command, output) per `premise` block: its first line is `$ <command>`, the rest what it printed."""
     found = []
     for match in PREMISE.finditer(section(text, "Premises tried", fences=True)):
-        first, _, output = match.group(2).partition("\n")
+        first, _, output = match.group(3).partition("\n")
         if not first.startswith("$ "):
             return None
         found.append((first[2:].strip(), output))
@@ -254,10 +255,16 @@ def answered(root):
             events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
         except (OSError, ValueError):
             continue
-        asked = {e.get("id"): e for e in events if e.get("type") == "question.ask"}
-        answers = {e.get("id"): e for e in events if e.get("type") == "question.answer"}
-        for qid, answer in answers.items():
-            ask = asked.get(qid, {})
+        asked, answers = {}, {}
+        for event in events:  # in order, so an answer pairs with the wording it was given to
+            kind, qid = event.get("type"), event.get("id")
+            if kind == "question.ask":
+                asked[qid] = dict(event)
+            elif kind == "question.update" and qid in asked:
+                asked[qid].update({key: event[key] for key in ("title", "question") if key in event})
+            elif kind == "question.answer":
+                answers[qid] = (event, dict(asked.get(qid, {})))
+        for qid, (answer, ask) in answers.items():
             choice = str(answer.get("choice", ""))
             option = next((o for o in ask.get("options") or [] if o.get("letter") == choice), None)
             picked = f"{choice} ({option.get('label')}: {option.get('consequence')})" if option else choice
