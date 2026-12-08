@@ -49,7 +49,7 @@ Both need the running service. To re-render a map from git, start the service on
 
 `cards` contains one record for each card. `placements` connects a board ID to a card ID. `star` names the root board. Set a card's state to `null`, `no-acceptance-method`, `incomplete`, `agent-observed`, or `person-observed`. The importer preserves source labels and leaves the state unset.
 
-With the canvas service stopped, add or remove exactly the intended `{ "board": "…", "card": "…" }` pair in the file, then check the file and reopen the canvas. The file checker rejects duplicate edges, missing endpoints, cycles and maps above 200 pages including the root. Unmanaged room pages also count toward the canvas limit. Notes moved or drawn on the canvas keep their room geometry. Unreachable cards appear in a separate section at the root.
+With the canvas service stopped, add or remove exactly the intended `{ "board": "…", "card": "…" }` pair in the file, then check the file and reopen the canvas. The file checker rejects duplicate edges, missing endpoints, cycles and maps above 200 pages including the root. The 200 is our setting, `pageLimit` in `lib/product-map.mjs`, which the canvas passes to tldraw's `maxPages` option (tldraw's own default is 40); change it there to raise the limit. Unmanaged room pages also count toward the canvas limit. Notes moved or drawn on the canvas keep their room geometry. Unreachable cards appear in a separate section at the root.
 
 ```sh
 node lib/product-map-file.mjs check /path/to/data/product-map.json
