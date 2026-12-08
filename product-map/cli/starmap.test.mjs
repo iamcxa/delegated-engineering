@@ -667,3 +667,38 @@ test('a drawing made while an import writes stays on the canvas', async () => {
   const after = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state.id)
   assert.ok(after.includes(late.id))
 })
+
+test('an upload that reaches the canvas while an import runs is not overwritten', async () => {
+  const target = await startService('upload-race')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const file = join(dir, 'upload-race.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  const docUrl = `${target.service}/doc?room=product-map`
+  const seed = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id.startsWith('shape:product-'))
+  const asset = { id: 'asset:race', typeName: 'asset', type: 'image', props: { name: 'race.png', src: 'asset:race.png', w: 1, h: 1, mimeType: 'image/png', isAnimated: false }, meta: {} }
+  const image = { ...seed, id: 'shape:race-image', type: 'image', index: 'a9', meta: {}, props: { w: 100, h: 100, assetId: asset.id, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' } }
+  writeFileSync(file, JSON.stringify({ ...plain, records: [...plain.records, asset, image], assets: [{ name: 'race.png', contentType: 'image/png', data: Buffer.from('from the file').toString('base64') }] }))
+  const uploadUrl = `${target.service}/uploads/race.png?room=product-map`
+  const theirs = Buffer.from('uploaded meanwhile')
+  const proxy = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    if (req.url.startsWith('/uploads/race.png') && req.method === 'PUT') {
+      await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: theirs })
+    }
+    const headers = {}
+    for (const name of ['content-type', 'if-none-match']) if (req.headers[name]) headers[name] = req.headers[name]
+    const upstream = await fetch(`${target.service}${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined })
+    res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  })
+  await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+  let imported
+  try {
+    imported = await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply')
+  } finally { proxy.close() }
+  assert.equal(imported.code, 1)
+  assert.match(imported.out.error, /race\.png reached the canvas while the import ran/)
+  assert.ok(Buffer.from(await (await fetch(uploadUrl)).arrayBuffer()).equals(theirs))
+})

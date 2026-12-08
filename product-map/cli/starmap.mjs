@@ -289,8 +289,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     for (const [name, asset] of absent) {
       let uploaded
       try {
-        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })
+        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream', 'If-None-Match': '*' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })
       } catch { uploaded = undefined }
+      if (uploaded?.status === 412) {
+        let held
+        try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
+        if (held?.ok && Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) continue
+        throw new Refusal(`An uploaded file named ${name} reached the canvas while the import ran. Nothing was replaced.`, cmd('import', inFlag))
+      }
       if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
     }
     const patch = async (body) => {
