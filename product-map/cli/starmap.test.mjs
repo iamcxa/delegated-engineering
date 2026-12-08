@@ -494,21 +494,23 @@ test('a service that serves another map is refused before anything is sent to it
   assert.equal(bytes(main.mapFile), before)
 })
 
-test('a write the service does not answer in time is reported as possibly written, not as nothing written', async () => {
-  const stub = createServer((request, response) => {
-    if (request.url === '/product-map-api/identity') {
-      response.setHeader('content-type', 'application/json')
-      response.end(JSON.stringify({ file: main.mapFile }))
-    }
-  })
-  await new Promise((done) => stub.listen(0, '127.0.0.1', done))
-  const result = await apply(`http://127.0.0.1:${stub.address().port}`, main.mapFile, 'add', '--parent', 'b1', '--text', 'Late answer', '--key', 'late', '--apply')
-  stub.closeAllConnections()
-  stub.close()
-  assert.equal(result.code, 1)
-  assert.match(result.out.error, /may or may not be written/)
-  assert.doesNotMatch(result.out.error, /Nothing was written/)
-  assert.match(result.out.next, / show --card /)
+test('a write the service may have received is reported as possibly written, not as nothing written', async () => {
+  for (const ending of ['silence', 'reset']) {
+    const stub = createServer((request, response) => {
+      if (request.url === '/product-map-api/identity') {
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ file: main.mapFile }))
+      } else if (ending === 'reset') request.socket.destroy()
+    })
+    await new Promise((done) => stub.listen(0, '127.0.0.1', done))
+    const result = await apply(`http://127.0.0.1:${stub.address().port}`, main.mapFile, 'add', '--parent', 'b1', '--text', `Unknown ${ending}`, '--key', `unknown-${ending}`, '--apply')
+    stub.closeAllConnections()
+    stub.close()
+    assert.equal(result.code, 1, ending)
+    assert.match(result.out.error, /may or may not be written/, ending)
+    assert.doesNotMatch(result.out.error, /Nothing was written/, ending)
+    assert.match(result.out.next, / show --card /, ending)
+  }
 })
 
 const hostile = [' --draft', '=pr17-starmap-no-such-command', '  padded both sides  ', "it's", 'say "hi"', '$HOME `date` $(echo x)', 'wow!', 'a # b', '--text', '-x', 'back\\slash', '~tilde']

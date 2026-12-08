@@ -166,7 +166,7 @@ async function call(service, action, body) {
       signal: AbortSignal.timeout(8000),
     })
   } catch (error) {
-    return { down: true, late: error?.name === 'TimeoutError' }
+    return { down: true, refused: error?.cause?.code === 'ECONNREFUSED' }
   }
   const raw = await response.text()
   let json
@@ -438,16 +438,16 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     const identity = await call(serviceOf().base, 'identity', {})
-    if (identity.down && !identity.late) {
+    if (identity.down && identity.refused) {
       try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, revision, previewFlags })) } catch (error) {
         if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, cmd(command, previewFlags))
         throw error
       }
     }
     const base = await connect(command, identity)
-    const noService = (result) => result.late
-      ? new Refusal(`The Star Map service at ${base} did not answer within 8 seconds, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
-      : new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
+    const noService = (result) => result.refused
+      ? new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
+      : new Refusal(`The Star Map service at ${base} did not answer, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
     const send = async (action, body, retryCode) => {
       let result = await call(base, action, body)
       if (result.down) throw noService(result)

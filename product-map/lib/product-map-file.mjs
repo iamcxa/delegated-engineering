@@ -64,16 +64,12 @@ function release(path, token) {
   if (holderOf(path) === token) unlinkSync(path)
 }
 
-function removeStale(lock, token) {
-  const stale = holderOf(lock)
+function removeStale(lock, path, token) {
+  const stale = holderOf(path)
   if (stale === undefined || alive(stale)) return
-  const guard = `${lock}.takeover`
-  if (!publish(guard, token)) {
-    const other = holderOf(guard)
-    if (other !== undefined && !alive(other)) try { unlinkSync(guard) } catch (error) { if (error.code !== 'ENOENT') throw error }
-    return
-  }
-  try { if (holderOf(lock) === stale) unlinkSync(lock) } finally { release(guard, token) }
+  const guard = `${lock}.takeover-${createHash('sha256').update(stale).digest('hex').slice(0, 16)}`
+  if (!publish(guard, token)) return removeStale(lock, guard, token)
+  try { if (holderOf(path) === stale) unlinkSync(path) } finally { release(guard, token) }
 }
 
 export async function withMapLock(file, fn, { timeoutMs = 10000 } = {}) {
@@ -82,7 +78,7 @@ export async function withMapLock(file, fn, { timeoutMs = 10000 } = {}) {
   const token = `${process.pid} ${randomUUID()}`
   const deadline = Date.now() + timeoutMs
   while (!publish(lock, token)) {
-    removeStale(lock, token)
+    removeStale(lock, lock, token)
     if (Date.now() > deadline) throw Object.assign(new Error(`Another writer holds the lock on ${target}.`), { code: 'MAP_LOCKED' })
     await new Promise((done) => setTimeout(done, 50))
   }
