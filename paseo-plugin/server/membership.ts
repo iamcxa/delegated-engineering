@@ -1,16 +1,16 @@
-import type { PaseoApi } from '@getpaseo/client';
+import type { PluginHandlerContext } from '@getpaseo/plugin/server';
 import type { Members } from '../shared/scope.ts';
 
 type Agents = Map<string, { workspaceId: string; archived: boolean }>;
 const repoTtl = 60_000;
 
 export class Membership {
-  private paseo: PaseoApi;
+  private paseo: PluginHandlerContext['paseo'];
   private agents: Agents | undefined;
   private missing = new Set<string>();
   private repos = new Map<string, { at: number; workspaces: Set<string> }>();
 
-  constructor(paseo: PaseoApi) {
+  constructor(paseo: PluginHandlerContext['paseo']) {
     this.paseo = paseo;
   }
 

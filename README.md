@@ -24,6 +24,10 @@ The watcher (`delegated-engineering:watcher`) stands beside them. What is not bu
     /plugin marketplace add iamcxa/delegated-engineering
     /plugin install delegated-engineering@de-next
 
+With Paseo, the 值班 and 議會 panels are a separate Paseo plugin in the same repository:
+
+    paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin
+
 The marketplace is named `de-next` so that it can stand beside an earlier install whose marketplace is named `delegated-engineering`. In a project, install it at project scope and turn the earlier plugin off there: the two share the plugin name and their skills would collide.
 
 ## Use in a project

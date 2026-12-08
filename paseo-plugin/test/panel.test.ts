@@ -1358,3 +1358,11 @@ test('sf-2: choosing another scope empties the 日期 menu and the search count 
   await panel.loadPage();
   assert.equal((dateFilter().props.options as unknown[]).length, 4, 'the new scope\'s own days arrive with its reply');
 });
+
+test('server code imports no Paseo package a GitHub install leaves out', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const files = ['index.server.ts', ...(await readdir(join(root, 'server'))).map(name => join('server', name)), ...(await readdir(join(root, 'shared'))).map(name => join('shared', name))];
+  for (const file of files.filter(name => /\.tsx?$/u.test(name))) {
+    assert.doesNotMatch(await readFile(join(root, file), 'utf8'), /from ['"]@getpaseo\/client['"]/u, file);
+  }
+});
