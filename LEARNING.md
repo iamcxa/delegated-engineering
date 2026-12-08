@@ -398,3 +398,9 @@ Skipped: nothing.
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: The builder's GitHub API call failed, so the first officer opened the draft (task card, Stage Report: build). Both changes registered commands in `bin/de`, so the branch conflicted with main and needed a merge and another check (`dfcb7df`, review `public-pr-70`, Findings).
 Skipped: The required close re-read found no new comments and changed nothing (review `public-pr-70`, Findings).
+
+## docs/dev/protocol-working-with-captain 2026-12-08T23:36+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=72 merge=79d58515728a0acdc824e7aa48036c7d8640f298
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: Verification waited for quota in another model family after the build handoff (`protocol-working-with-captain` task card, Build report, Summary). The next verification report passed the unchanged PR #72 head `cd3e90e`.
+Skipped: The required close re-read found no new review comments and changed nothing in the candidate (`public-pr-72` review card, Findings).
