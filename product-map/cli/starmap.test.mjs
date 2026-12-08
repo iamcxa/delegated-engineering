@@ -508,7 +508,7 @@ test('an offline add counts the pages of a canvas that kept its room store elsew
     cli.on('close', (status) => done(parsed({ status, stdout, stderr: '' })))
   })
   assert.equal(result.code, 1, JSON.stringify(result.out))
-  assert.match(result.out.error, /Nothing was written/)
+  assert.match(result.out.error, /limited to 200 pages.* Nothing was written/)
   assert.equal(bytes(mapFile), before)
 })
 

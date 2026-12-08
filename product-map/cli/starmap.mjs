@@ -358,10 +358,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, change, next: cmd('levels') } }
   }
 
-  async function savedStores() {
+  async function savedStores(target) {
     const { rooms, start } = serviceOf()
     let recorded
-    try { recorded = recordedRoomDirs(mapFile) } catch (error) { throw new Refusal(`The list of room stores for ${mapFile} could not be read (${error.message}), so the page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start) }
+    try { recorded = recordedRoomDirs(target) } catch (error) { throw new Refusal(`The list of room stores for ${mapFile} could not be read (${error.message}), so the page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start) }
     const files = [...new Set([resolve(rooms), resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms'), ...recorded])].map((dir) => join(dir, `${room}.db`))
     const stores = []
     for (const file of files) {
@@ -391,7 +391,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         return { code: 0, out: { applied: true, created: false, canvas, card: { id, parent: board, text }, next: show } }
       }
       const mapPages = [pageId(star), ...model.cards.map((card) => pageId(card.id)), pageId(id)]
-      for (const saved of [[], ...await savedStores()]) requireCapacity(new Set([...mapPages, ...saved]).size)
+      for (const saved of [[], ...await savedStores(target)]) requireCapacity(new Set([...mapPages, ...saved]).size)
       model.cards.push({ id, text, state: null })
       model.placements.push({ board, card: id, rank: model.placements.filter((edge) => edge.board === board).length + 1 })
       model.schema_version = schemaVersion

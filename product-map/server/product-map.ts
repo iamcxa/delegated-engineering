@@ -10,7 +10,7 @@ import {
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
 import { t } from '../lib/product-map-labels.mjs'
-import { readProductMap, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 
 type Card = { id: string; text: string; revision?: number; type?: string }
 type CanvasRoom = TLSocketRoom<any, any>
@@ -67,6 +67,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  }
  const file = resolve(configured)
  let queue: Promise<unknown> = Promise.resolve()
+ let recorded = false
 
  app.post<{ Params: { action: string } }>('/product-map-api/:action', async (request, response) => {
   const origin = request.headers.origin
@@ -79,6 +80,9 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   }
   if (action === 'identity') return { file }
   const run = queue.then(async () => withMapLock(file, async (file: string) => {
+   if (!recorded) {
+    try { recordRoomDir(file, host.roomsDir); recorded = true } catch (error) { console.error(`The room store ${host.roomsDir} was not recorded for ${file} (${(error as Error).message}); an offline add may miss its pages.`) }
+   }
    const input: RequestFields = request.body ? JSON.parse(String(request.body)) : {}
    if (action === 'discard' && (typeof input.card !== 'string' || typeof input.id !== 'string')) {
     throw new ProductMapError('missing-placement', t('error.missing-placement'), 422)
