@@ -5,7 +5,8 @@
                                `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
-                               -> <reason>`; exit 2 when the members are not exactly the three its class seats, or an
+                               -> <reason>`; exit 2 when the members are not exactly the three its class seats (a seat
+                               may answer `out — <why>`; fewer than two votes is refused), or an
                                answer names no option of the card or no PROTOCOL item that keeps it his
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
                                `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
@@ -34,16 +35,62 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
-# His words, Progress question Q80 B (2026-12-08): a simple question goes to three middle-tier models at high
-# reasoning; a complex one to the three top-tier models at medium reasoning. Tiers are the dev workflow's model table.
-MEMBERS = {
-    "simple": [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6.1-terra", "high"),
-               ("antigravity", "gemini-4-neon", "high")],
-    "complex": [("claude", "claude-opus-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
-                ("antigravity", "gemini-4-carbon", "medium")],
-}
+# A simple question sits the `council simple` row of MODELS.md, a complex one the `council complex` row.
+TABLE = Path(__file__).resolve().parent.parent / "MODELS.md"
+PROVIDERS = (("Claude", "claude"), ("Codex", "codex"), ("Gemini", "antigravity"))
+CLASS_ROLE = {"simple": "council simple", "complex": "council complex"}
+CELL = re.compile(r"^`?([\w.-]+)`?[ \t]+at[ \t]+(\w+)$")
+
+
+def seated(kind):
+    """[(provider, model, reasoning)] the class seats: the `council simple` or `council complex` row of `MODELS.md`.
+    ValueError when the table or a role it needs is missing."""
+    try:
+        text = TABLE.read_text()
+    except OSError as error:
+        raise ValueError(f"cannot read the model table {TABLE.name}: {error}")
+    rows, width = {}, 0
+    for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "role"):
+            continue
+        if not line.lstrip().startswith("|"):
+            break
+        if not rows:
+            width = len(cells)
+        if all(re.fullmatch(r":?-+:?", c) for c in cells):
+            continue
+        if cells[0].lower() in rows:
+            raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
+        rows[cells[0].lower()] = (cells + [""] * (width - len(cells)))[1:]
+    if "role" not in rows:
+        raise ValueError(f"{TABLE.name} has no header row starting `Role`")
+    families = {family.lower() for family, _ in PROVIDERS}
+    columns = {}
+    for position, heading in enumerate(rows["role"]):
+        name = heading.split()[0].lower() if heading.split() else ""
+        if name in columns:
+            raise ValueError(f"{TABLE.name}: column heading `{heading}` repeats a family")
+        if name in families:
+            columns[name] = position
+    if set(columns) != families:
+        raise ValueError(f"{TABLE.name}: the header needs one column each for Claude, Codex and Gemini")
+    role = CLASS_ROLE[kind]
+    if role not in rows:
+        raise ValueError(f"{TABLE.name} has no `{role}` row")
+    seats = []
+    for family, provider in PROVIDERS:
+        cell = rows[role][columns[family.lower()]]
+        found = CELL.match(cell)
+        if not found:
+            raise ValueError(f"{TABLE.name}: the {role} cell of {family} is `{cell}`, not `<model id> at <reasoning>`")
+        seats.append((provider, found.group(1), found.group(2)))
+    return seats
+
+
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
+OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
 
@@ -86,20 +133,27 @@ def unfenced(text):
 
 def tally(text):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
-    option it would recommend to him. Any `his` hands the question to him with the most recommended option; two or
-    three on one option rule it; three different options hand it to him."""
+    option it would recommend to him. A member may be recorded `out — <why>` (its family's quota is out, or it failed
+    twice) and is then not counted; fewer than two votes is refused. Any `his` hands the question to him with the
+    most recommended option; two on one option rule it; all different options hand it to him."""
     kind = classify(text)
     if kind is None:
         return None, "the card's classifier fields are missing or unreadable"
+    try:
+        sitting = seated(kind)
+    except ValueError as error:
+        return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
-    seated = {model: reasoning for _, model, reasoning in MEMBERS[kind]}
+    want = {model: reasoning for _, model, reasoning in sitting}
     answers = MEMBER.findall(unfenced(section(text, "Members")))
-    if sorted(m for m, _, _ in answers) != sorted(seated):
-        return None, f"the members must be exactly {', '.join(sorted(seated))}, once each"
+    if sorted(m for m, _, _ in answers) != sorted(want):
+        return None, f"the members must be exactly {', '.join(sorted(want))}, once each"
     choices, his = [], []
     for model, reasoning, answer in answers:
-        if reasoning != seated[model]:
-            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {seated[model]}"
+        if reasoning != want[model]:
+            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {want[model]}"
+        if OUT.match(answer):
+            continue
         parsed = ANSWER.match(answer)
         if not parsed:
             return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
@@ -110,11 +164,15 @@ def tally(text):
         choices.append(option)
         if item:
             his.append(f"{model} names PROTOCOL {item}")
+    if len(choices) < 2:
+        return None, "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
         return f"his {best}: " + "; ".join(his), ""
     if choices.count(best) >= 2:
         return f"ruled {best}", ""
+    if len(choices) == 2:
+        return f"his {choices[0]}: the two members chose different options", ""
     return f"his {choices[0]}: the three members chose three different options", ""
 
 
@@ -388,7 +446,12 @@ def main(argv):
             print("missing or unreadable: risk (yes|no), places (1 or more), undo (easy|hard), options (2 or more)")
             return 2
         print(kind)
-        for provider, model, reasoning in MEMBERS[kind]:
+        try:
+            sitting = seated(kind)
+        except ValueError as error:
+            print(error)
+            return 2
+        for provider, model, reasoning in sitting:
             print(f"{provider} {model} {reasoning}")
         return 0
     result, why = tally(text)
