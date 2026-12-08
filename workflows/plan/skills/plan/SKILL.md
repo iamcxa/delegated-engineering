@@ -8,6 +8,8 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:plan`
 
+First, run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check version` and, if it exits 2, stop and tell the Captain to reload the session.
+
 Stage skills: try delegated-engineering:try (ADR 0002)
 
 First officer: hand the orchestration of the project's `docs/plan` workflow to `spacedock:first-officer`; this skill and the workflow page are the standard it runs to. A worker dispatched to one stage does only that stage (ADR 0002).
