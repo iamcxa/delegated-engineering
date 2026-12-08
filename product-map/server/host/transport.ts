@@ -18,7 +18,7 @@ export interface Host {
  document(room: string, method: string, prepared: any): Promise<unknown>
  health(allowed?: string[]): Promise<{ rooms: string[]; active: Array<{ roomId: string; sessions: number; clock: number }> }>
  capabilities(room: string): { save: boolean; repoDoc: boolean; assets: boolean }
- putAsset(room: string, id: string, bytes: Uint8Array, type: string): Promise<void>
+ putAsset(room: string, id: string, bytes: Uint8Array, type: string, ifAbsent?: boolean): Promise<void>
  getAsset(room: string, id: string): Promise<{ data: Uint8Array; contentType: string }>
  save?(room: string, url: URL, method: string, body: any): Promise<unknown>
  repoDoc?(room: string, url: URL): Promise<unknown>
@@ -110,11 +110,13 @@ async function route(host: Host, req: Request): Promise<Response> {
    if (host.private && (raw !== id || !id || id === '.' || id === '..')) throw new HostError(403, 'asset forbidden')
    if (method === 'PUT') {
     const bytes=new Uint8Array(await req.arrayBuffer())
-    if (req.headers.get('if-none-match') === '*') {
+    const ifAbsent = req.headers.get('if-none-match') === '*'
+    if (ifAbsent) {
      const held = await host.getAsset(room, id).then(() => true, (error) => { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error instanceof HostError && error.status === 404)) return false; throw error })
      if (held) return new Response('asset exists', { status: 412 })
     }
-    await audited(host,admission,room,'asset:PUT',()=>host.putAsset(room,id,bytes,req.headers.get('content-type')||'application/octet-stream'),req.headers.get('x-journey-operation')||undefined)
+    try { await audited(host,admission,room,'asset:PUT',()=>host.putAsset(room,id,bytes,req.headers.get('content-type')||'application/octet-stream',ifAbsent),req.headers.get('x-journey-operation')||undefined) }
+    catch (error) { if (ifAbsent && error instanceof HostError && error.status === 412) return new Response('asset exists', { status: 412 }); throw error }
     return json({ ok: true })
    }
    if (method === 'GET') {
