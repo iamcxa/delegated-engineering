@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { mapLockPath, withMapLock } from '../lib/product-map-file.mjs'
 import { pageId } from '../lib/product-map.mjs'
 
-const script = fileURLToPath(new URL('./starmap.mjs', import.meta.url))
-const dir = mkdtempSync(join(tmpdir(), 'starmap-test-'))
+const script = fileURLToPath(new URL('./blueprint.mjs', import.meta.url))
+const dir = mkdtempSync(join(tmpdir(), 'blueprint-test-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const model = {
@@ -468,7 +468,7 @@ test('export and import need the running service and say how to start it', async
   const out = join(dir, 'nothing.tldr')
   const result = await apply(dead, main.mapFile, 'export', '--out', out)
   assert.equal(result.code, 1)
-  assert.match(result.out.error, /No Star Map service answers .*export needs the running canvas/)
+  assert.match(result.out.error, /No Blueprint service answers .*export needs the running canvas/)
   assert.match(result.out.next, /server\/map-canvas\.mjs$/)
   assert.throws(() => statSync(out))
 })
@@ -706,7 +706,7 @@ test('an offline add counts the drawing pages either room store saved, and refus
   const pkg = join(dir, 'copied-package')
   mkdirSync(join(pkg, 'cli'), { recursive: true })
   cpSync(join(root, 'lib'), join(pkg, 'lib'), { recursive: true })
-  copyFileSync(script, join(pkg, 'cli', 'starmap.mjs'))
+  copyFileSync(script, join(pkg, 'cli', 'blueprint.mjs'))
   symlinkSync(join(root, 'node_modules'), join(pkg, 'node_modules'))
   const down = `http://127.0.0.1:${await freePort()}`
   const run = (env, cli = script) => new Promise((done) => {
@@ -721,7 +721,7 @@ test('an offline add counts the drawing pages either room store saved, and refus
   chmodSync(locked, 0o000)
   const cases = [
     ['the store the CLI names', await run({ JOURNEY_ROOMS_DIR: store(join(dir, 'full-rooms')) }), /Nothing was written/],
-    ['the package .rooms a canvas started by hand uses', await run({ JOURNEY_ROOMS_DIR: join(dir, 'full-no-rooms') }, (store(join(pkg, '.rooms')), join(pkg, 'cli', 'starmap.mjs'))), /Nothing was written/],
+    ['the package .rooms a canvas started by hand uses', await run({ JOURNEY_ROOMS_DIR: join(dir, 'full-no-rooms') }, (store(join(pkg, '.rooms')), join(pkg, 'cli', 'blueprint.mjs'))), /Nothing was written/],
     ['a store that cannot be read', await run({ JOURNEY_ROOMS_DIR: locked }), /could not be read .* Nothing was written/],
   ]
   chmodSync(locked, 0o700)
@@ -733,7 +733,7 @@ test('an offline add counts the drawing pages either room store saved, and refus
   }
   rmSync(join(pkg, '.rooms'), { recursive: true })
   store(join(pkg, '.rooms'), ['page:drawing-c'])
-  const added = await run({ JOURNEY_ROOMS_DIR: store(join(dir, 'one-each-rooms'), ['page:drawing-d']) }, join(pkg, 'cli', 'starmap.mjs'))
+  const added = await run({ JOURNEY_ROOMS_DIR: store(join(dir, 'one-each-rooms'), ['page:drawing-d']) }, join(pkg, 'cli', 'blueprint.mjs'))
   assert.equal(added.code, 0, `one drawing page in each store fits either canvas: ${JSON.stringify(added.out)}`)
 })
 
@@ -837,7 +837,7 @@ test('a service that takes the connection but never answers is not called absent
   stub.close()
   assert.equal(result.code, 1)
   assert.match(result.out.error, /No answer came from .* \(the connection failed, was closed, or waited 8 seconds\)\. Nothing was written/)
-  assert.doesNotMatch(result.out.error, /No Star Map service answers/)
+  assert.doesNotMatch(result.out.error, /No Blueprint service answers/)
   assert.equal(bytes(main.mapFile), before)
 })
 

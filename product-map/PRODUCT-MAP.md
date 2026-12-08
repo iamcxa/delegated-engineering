@@ -1,4 +1,4 @@
-# Local product map
+# Blueprint (藍圖)
 
 Run this canvas on a development machine. The drawing package and its license-key checks are the pinned versions from kc-journey-map 1.11.0. The fork's copy of the licenses is under [third-party/tldraw](third-party/tldraw).
 
@@ -13,7 +13,7 @@ node lib/product-map-file.mjs import /path/to/board.json /path/to/data/product-m
 Ask the command line how to start the canvas for that file, then run the command it prints in its own terminal and leave it running:
 
 ```sh
-node cli/starmap.mjs --map /path/to/data/product-map.json start
+node cli/blueprint.mjs --map /path/to/data/product-map.json start
 ```
 
 That command runs the service and its page together and prints the page address once both answer; Ctrl+C stops both. Run `start` again to see whether the canvas answers and at which address. The ports default to 5858 for the service and 3737 for the page; put `JOURNEY_API_PORT=<port>` or `JOURNEY_CANVAS_PORT=<port>` before `start` to choose others.
@@ -27,8 +27,8 @@ Select a card for 「開啟白板」, 「詳情」, and 「⋯」. On desktop, d
 Commit two files: the map file (the cards) and a tldraw file of what was drawn by hand on the canvas. The canvas lays the cards out again from the map file every time it opens, so the tldraw file leaves them out.
 
 ```sh
-node cli/starmap.mjs --map /path/to/product-map.json export --out /path/to/product-map.tldr
-node cli/starmap.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
+node cli/blueprint.mjs --map /path/to/product-map.json export --out /path/to/product-map.tldr
+node cli/blueprint.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
 ```
 
 Both need the running service. To re-render a map from git, start the service on the committed map file, then import. Import adds what the canvas lacks and refuses to change or remove a drawing the canvas holds, unless `--replace` is given. `npm link` in this folder puts the same command on your PATH as `blueprint`.

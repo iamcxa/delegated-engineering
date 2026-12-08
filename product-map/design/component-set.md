@@ -31,7 +31,7 @@
 
 ### 圖示對照表
 
-所有畫面（頂欄、底部工具列、選取列、清單列、詳情面板、白板卡片與所有選單）與星圖（Star Map）只使用下表對應的單一圖示與雙語名稱，由 `product-map/lib/product-map-labels.mjs` 集中提供文字，並由 `ProductMapUI.tsx` 的 `MapIcon` / `MapTypeIcon` 集中提供圖示（`data-map-icon`）。
+所有畫面（頂欄、底部工具列、選取列、清單列、詳情面板、白板卡片與所有選單）與藍圖（Blueprint）只使用下表對應的單一圖示與雙語名稱，由 `product-map/lib/product-map-labels.mjs` 集中提供文字，並由 `ProductMapUI.tsx` 的 `MapIcon` / `MapTypeIcon` 集中提供圖示（`data-map-icon`）。
 
 | 概念 | 圖示鍵 | 樣式 | 繁體中文 | English |
 | --- | --- | --- | --- | --- |

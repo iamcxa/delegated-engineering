@@ -204,10 +204,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       throw new Refusal(`No answer came from ${base} (the connection failed, was closed, or waited 8 seconds). Nothing was written. If a canvas runs there, wait for it and run this command again; otherwise start one with the command in next.`, start)
     }
     if (identity.down) {
-      throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
+      throw new Refusal(`No Blueprint service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
     }
     if (!identity.ok || typeof identity.body?.file !== 'string') {
-      throw new Refusal(`${base} answers, but not as a Star Map service that names its map. Start the service from this checkout.`, start)
+      throw new Refusal(`${base} answers, but not as a Blueprint service that names its map. Start the service from this checkout.`, start)
     }
     let served
     try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
@@ -477,9 +477,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
     const base = await connect(command, identity)
     const noService = (result) => result.refused
-      ? new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
+      ? new Refusal(`The Blueprint service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
       : unsure('did not answer')
-    const unsure = (what) => new Refusal(`The Star Map service at ${base} ${what}, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
+    const unsure = (what) => new Refusal(`The Blueprint service at ${base} ${what}, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
     // The service refuses before any byte of the map file changes only with a coded 403, 409 or 422.
     const refusedBeforeWrite = (result) => [403, 409, 422].includes(result.status) && typeof result.body?.code === 'string'
     const send = async (action, body, retryCode) => {
@@ -530,8 +530,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return {
         code: 0,
         out: {
-          tool: 'starmap',
-          about: 'Reads a Product Map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
+          tool: 'blueprint',
+          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
@@ -597,7 +597,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       let served = typeof identity.body?.file === 'string' ? identity.body.file : undefined
       try { if (served) served = realpathSync(served) } catch {}
       if (!identity.ok || served !== realpathSync(mapFile)) {
-        throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Star Map service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
+        throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Blueprint service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
       }
       let address = page
       try { const reported = new URL(identity.body.page); if (LOOPBACK.has(reported.hostname)) address = `${reported.origin}/` } catch {}
