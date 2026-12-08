@@ -5,7 +5,7 @@
 # commit's tree.
 pattern='/Users/[A-Za-z][A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]+/|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 set +e
-hits=$(git grep -n -I -E "$pattern" ${1:+"$1"})
+hits=$(git -c color.grep=false grep -n -I -E "$pattern" ${1:+"$1"})
 rc=$?
 set -e
 case $rc in
