@@ -1,16 +1,19 @@
 """Exercise the executable in a scratch Claude plugin cache."""
 import json
 import os
+import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 
 
-class DeVersion(unittest.TestCase):
+class DeCli(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -40,11 +43,29 @@ class DeVersion(unittest.TestCase):
     def assert_result(self, result, code, output):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (code, output + "\n", ""))
 
+    def dispatch(self, commands, *args):
+        with patch.object(sys, "path", [str(BIN), *sys.path]):
+            cli = runpy.run_path(str(BIN / "de"))
+        with patch.dict(cli["SUBCOMMANDS"], commands):
+            return cli["main"](list(args), self.root)
+
+    def test_subcommand_receives_trailing_arguments(self):
+        command = Mock(return_value=0)
+        self.assertEqual(self.dispatch({("sample",): command}, "sample", "--flag", "two words"), 0)
+        command.assert_called_once_with(self.root, ["--flag", "two words"])
+
+    def test_longest_matching_prefix_wins(self):
+        short, long = Mock(return_value=0), Mock(return_value=0)
+        commands = {("sample",): short, ("sample", "detail"): long}
+        self.assertEqual(self.dispatch(commands, "sample", "detail", "tail"), 0)
+        long.assert_called_once_with(self.root, ["tail"])
+        short.assert_not_called()
+
     def test_project_install_takes_precedence_over_user_install(self):
         other = self.project.parent / "other project"
         self.record({"scope": "user", "version": "0.1.4"},
                     {"scope": "project", "projectPath": str(other), "version": "0.1.5"})
-        self.assert_result(self.run_de("check", "version", project=other), 2,
+        self.assert_result(self.run_de("check", "version", project=other), 1,
                            "running 0.1.4, installed 0.1.5, reload the session")
 
     def test_matching_version_uses_current_directory_by_default(self):
@@ -54,7 +75,7 @@ class DeVersion(unittest.TestCase):
     def test_falls_back_to_user_install(self):
         self.record({"scope": "project", "projectPath": "/elsewhere", "version": "0.1.4"},
                     {"scope": "user", "version": "0.1.5"})
-        self.assert_result(self.run_de("check", "version"), 2,
+        self.assert_result(self.run_de("check", "version"), 1,
                            "running 0.1.4, installed 0.1.5, reload the session")
 
     def test_no_matching_install_ignores_other_projects_and_marketplaces(self):
@@ -64,9 +85,30 @@ class DeVersion(unittest.TestCase):
     def test_missing_registry_is_no_install_record(self):
         self.assert_result(self.run_de("check", "version"), 0, "running 0.1.4, no install record")
 
+    def test_unreadable_registry_is_no_install_record(self):
+        (self.plugins / "installed_plugins.json").mkdir()
+        self.assert_result(self.run_de("check", "version"), 0, "running 0.1.4, no install record")
+
+    def test_malformed_registry_cannot_be_read(self):
+        (self.plugins / "installed_plugins.json").write_text("{")
+        result = self.run_de("check", "version")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("de:", result.stderr)
+
+    def test_unknown_subcommand_lists_help_and_exits_one(self):
+        result = self.run_de("check", "unknown")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Unknown subcommand", result.stderr)
+        self.assertIn("check version", result.stderr)
+
     def test_help_lists_check_version(self):
-        for args in ((), ("--help",)):
+        for args in ((), ("-h",), ("--help",)):
             with self.subTest(args=args):
                 result = self.run_de(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("check version", result.stdout)
+
+    def test_help_lists_check_exit_convention(self):
+        result = self.run_de("--help")
+        for meaning in ("0 pass", "1 the check refuses", "2 cannot read or cannot run"):
+            self.assertIn(meaning, result.stdout)

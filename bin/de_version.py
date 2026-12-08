@@ -10,9 +10,10 @@ def installed_version(plugin_root, name, project):
     if cache.name != "cache" or plugins.name != "plugins":
         return None
     try:
-        registry = json.loads((plugins / "installed_plugins.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        record = (plugins / "installed_plugins.json").read_text(encoding="utf-8")
+    except OSError:
         return None
+    registry = json.loads(record)
     entries = registry.get("plugins", {}).get(f"{name}@{marketplace.name}", [])
     for entry in entries:
         path = entry.get("projectPath")
@@ -21,7 +22,7 @@ def installed_version(plugin_root, name, project):
     return next((entry["version"] for entry in entries if entry.get("scope") == "user"), None)
 
 
-def check_version(plugin_root):
+def check_version(plugin_root, _args):
     manifest = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     running = manifest["version"]
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()
@@ -31,6 +32,6 @@ def check_version(plugin_root):
         return 0
     if running != installed:
         print(f"running {running}, installed {installed}, reload the session")
-        return 2
+        return 1
     print(f"running {running}, installed {installed}")
     return 0
