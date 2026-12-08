@@ -7,6 +7,9 @@
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
                                -> <reason>`; exit 2 when the members are not exactly the three its class seats, or an
                                answer names no option of the card or no PROTOCOL item that keeps it his
+  council.py brief <card>     the whole prompt one member answers from in one turn: the member skill's steps, the
+                               card's `## Question` and `## Premises tried`, the plugin's OUTCOMES.md and PROTOCOL.md,
+                               and the project's accepted ADRs; exit 2 when the card has no question
   council.py guard             a host hook: one tool call as JSON on stdin; in a project that adopted the council
                                workflow (`docs/council/README.md`), exit 2 refuses a question to him through
                                `paseo-progress question ask`, the Progress question tool or the Progress tool's
@@ -159,6 +162,33 @@ def card_hands_back(card):
     return ""
 
 
+PLUGIN = Path(__file__).resolve().parent.parent
+
+
+def brief(card):
+    """The one prompt a member answers from, so it needs no file, command or tool."""
+    text = card.read_text()
+    question = section(text, "Question").strip()
+    if not question:
+        return None
+    root = card.resolve().parent
+    while root != root.parent and not (root / "docs/council/README.md").is_file():
+        root = root.parent
+    member = (PLUGIN / "workflows/council/skills/council-member/SKILL.md").read_text().split("---", 2)[2]
+    member = "\n".join(line for line in member.splitlines() if not line.startswith("Protocol:"))
+    parts = [member.strip(), "This is analysis only. Do NOT edit, create, or delete any files. Do NOT write code. "
+             "Do not open files, run commands or call tools: everything you need is below.",
+             "## Question\n\n" + question, "## Premises tried\n\n" + (section(text, "Premises tried").strip() or "(none)")]
+    for name in ("OUTCOMES.md", "PROTOCOL.md"):
+        parts.append(f"## {name}\n\n" + (PLUGIN / name).read_text().strip())
+    for adr in sorted((root / "docs/adr").glob("[0-9]*.md")):
+        body = adr.read_text()
+        status = section(body, "Status").strip().splitlines()
+        if status and status[0].strip().lower().startswith("accepted"):
+            parts.append(f"## ADR docs/adr/{adr.name}\n\n" + body.strip())
+    return "\n\n".join(parts) + "\n"
+
+
 def find_card(cwd, root, ref):
     """The card a reference names: the split-root state checkout first, in this checkout and then in the main
     checkout (a linked worktree has no state clone of its own), then beside the page."""
@@ -206,7 +236,7 @@ def main(argv):
         if why:
             print(why, file=sys.stderr)
         return code
-    if len(argv) != 3 or argv[1] not in ("classify", "tally"):
+    if len(argv) != 3 or argv[1] not in ("classify", "tally", "brief"):
         print(__doc__.strip())
         return 2
     try:
@@ -214,6 +244,13 @@ def main(argv):
     except OSError as error:
         print(f"cannot read {argv[2]}: {error}")
         return 2
+    if argv[1] == "brief":
+        prompt = brief(Path(argv[2]))
+        if prompt is None:
+            print("the card has no `## Question`")
+            return 2
+        print(prompt, end="")
+        return 0
     if argv[1] == "classify":
         kind = classify(text)
         if kind is None:

@@ -94,6 +94,34 @@ class TallyTest(unittest.TestCase):
             self.assertTrue(why, name)
 
 
+class BriefTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "docs/council/.spacedock-state").mkdir(parents=True)
+        (self.root / "docs/council/README.md").write_text("x\n")
+        (self.root / "docs/adr").mkdir(parents=True)
+        (self.root / "docs/adr/0001-kept.md").write_text("# 0001. Kept rule\n\n## Status\n\nAccepted\n\n## Decision\n\nKEPT-RULE\n")
+        (self.root / "docs/adr/0002-draft.md").write_text("# 0002. Draft\n\n## Status\n\nProposed\n\n## Decision\n\nDRAFT-RULE\n")
+        self.card = self.root / "docs/council/.spacedock-state/q.md"
+        self.card.write_text(card(members=members("A", "A", "SECRET-VOTE"), ruling="SECRET-RULING")
+                             .replace("## Members", "## Premises tried\n\n- PREMISE-ONE\n\n## Members"))
+
+    def test_the_brief_holds_what_a_member_decides_from_and_nothing_it_must_not_see(self):
+        text = council.brief(self.card)
+        for needed in ("Answer from it in one turn", "- A. one", "PREMISE-ONE", "## OUTCOMES.md", "## PROTOCOL.md",
+                       "**12**", "KEPT-RULE"):
+            self.assertIn(needed, text)
+        for hidden in ("SECRET-VOTE", "SECRET-RULING", "DRAFT-RULE", "Protocol: @"):
+            self.assertNotIn(hidden, text)
+
+    def test_a_card_without_a_question_has_no_brief(self):
+        self.card.write_text("---\ntitle: q\n---\n")
+        out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "brief", str(self.card)],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2)
+
+
 class GuardTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
