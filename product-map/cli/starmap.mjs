@@ -192,8 +192,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
     const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('')
     const pagePort = process.env.JOURNEY_CANVAS_PORT || '3737'
-    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} JOURNEY_CANVAS_PORT=${pagePort}${carried} node server/map-canvas.mjs`
-    return { base: url.origin, start, page: `http://127.0.0.1:${pagePort}/`, rooms: places.JOURNEY_ROOMS_DIR }
+    if (!/^\d+$/.test(pagePort) || Number(pagePort) < 1 || Number(pagePort) > 65535) throw new Refusal(`JOURNEY_CANVAS_PORT=${pagePort} is not a port from 1 to 65535.`, cmd('levels'))
+    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} JOURNEY_CANVAS_PORT=${Number(pagePort)}${carried} node server/map-canvas.mjs`
+    return { base: url.origin, start, page: `http://127.0.0.1:${Number(pagePort)}/`, rooms: places.JOURNEY_ROOMS_DIR }
   }
 
   async function connect(command, answered) {
@@ -598,7 +599,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (!identity.ok || served !== realpathSync(mapFile)) {
         throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Star Map service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
       }
-      return { code: 0, out: { running: true, service: base, page: typeof identity.body.page === 'string' ? `${identity.body.page}/` : page, next: cmd('levels') } }
+      const address = typeof identity.body.page === 'string' ? `${identity.body.page}/` : page
+      const shown = await call(address.slice(0, -1), 'identity', {})
+      let viaPage = typeof shown.body?.file === 'string' ? shown.body.file : undefined
+      try { if (viaPage) viaPage = realpathSync(viaPage) } catch {}
+      if (!shown.ok || viaPage !== served) throw new Refusal(`The canvas service for this map answers at ${base}, but its page at ${address} does not show this map, so the canvas cannot be opened. Stop that service and run the command in next.`, start)
+      return { code: 0, out: { running: true, service: base, page: address, next: cmd('levels') } }
     }
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
