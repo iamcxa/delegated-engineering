@@ -75,16 +75,22 @@ class TableTest(unittest.TestCase):
                 self.assertEqual(council.seated("complex")[0], ("claude", "claude-fable-9", "medium"))
 
     def test_columns_are_bound_by_heading_not_position(self):
-        swapped = []
+        moved = []
         for line in council.TABLE.read_text().splitlines():
             c = [x.strip() for x in line.strip().strip("|").split("|")]
-            swapped.append("| " + " | ".join([c[0], c[2], c[1], c[3]]) + " |" if line.startswith("|") and len(c) == 4 else line)
+            if line.startswith("|") and len(c) == 6:
+                c[1], c[2] = c[2], c[1]
+                line = "| " + " | ".join(c) + " |"
+            moved.append(line)
+        self.assertIn("| Role | Codex | Claude |", "\n".join(moved))
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
-            table.write_text("\n".join(swapped) + "\n")
+            table.write_text("\n".join(moved) + "\n")
             with mock.patch.object(council, "TABLE", table):
                 self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "high"),
                                                              ("antigravity", TOP[2], "high")])
+                self.assertEqual(council.seated("simple")[:2], [("claude", "claude-sonnet-5-5", "high"),
+                                                                ("codex", "gpt-6.2-sol", "high")])
 
     def test_a_missing_or_unknown_family_heading_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -98,13 +104,15 @@ class TableTest(unittest.TestCase):
     def test_a_commented_out_row_neither_overrides_nor_supplies_a_role(self):
         text = council.TABLE.read_text()
         row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
-        commented = "\n<!-- old:\n" + row.replace("gemini-4-neon at high", "gemini-4-neon at low") + "\n-->\n"
+        old = text.replace("claude-sonnet-5-5", "claude-sonnet-old").replace("claude-fable-5-2", "claude-fable-old")
+        commented = "<!-- old table:\n" + old + "| council bonus | a at low | b at low | c at low | all | x |\n-->\n\n"
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             with mock.patch.object(council, "TABLE", table):
-                table.write_text(text + commented)
-                self.assertEqual(council.seated("complex")[2], ("antigravity", TOP[2], "high"))
-                table.write_text(text.replace(row + "\n", "") + commented)
+                table.write_text(commented + text)
+                self.assertEqual(council.seated("complex")[0], ("claude", TOP[0], "medium"))
+                self.assertEqual(council.seated("simple")[0], ("claude", "claude-sonnet-5-5", "high"))
+                table.write_text(commented + text.replace(row + "\n", ""))
                 with self.assertRaises(ValueError):
                     council.seated("complex")
 
