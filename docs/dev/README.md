@@ -42,7 +42,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minute
 The first officer states the task and he confirms it (PROTOCOL 4).
 
 - **Outputs:** `## Scope`: the outcome, how it is proved (a command and what it prints, or what he will see), what is not included, and `estimate`; and three lines that name its shortest path, each stated once with text after the colon: `Shortest path:`, `Does not touch:` and `Why not shorter:`.
-- **Gate content:** the `## Scope` section. His approval starts the build and is his only decision on this task unless a hard stop, a narrowing of the scope (PROTOCOL 5) or one of the three cases of PROTOCOL 11 comes up.
+- **Gate content:** the `## Scope` section. His approval starts the build and is his only decision on this task unless a hard stop, a narrowing of the scope (PROTOCOL 5) or one of the three cases of PROTOCOL 11 comes up. Before a message to him holds a fenced command or a link, the first officer runs each such step as far as it goes, records it in `<task>/steps/<N>.md` and runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/steps_check.py <record> --text-file <message>`; a nonzero exit holds the message.
 - **Bad:** a proof nobody can run.
 
 ### `build`
