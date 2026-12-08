@@ -3,7 +3,8 @@ import type { CardEvent } from '../shared/timeline';
 
 export type CouncilKey = 'councilRuled' | 'councilHis' | 'councilUnavailable' | 'councilChoice' | 'councilRecommended'
   | 'councilAppliedTo' | 'councilAppliedMissing' | 'councilRunning' | 'councilDeliberating'
-  | 'cardOpened' | 'councilOpened' | 'cardStage' | 'cardAsked' | 'cardAnswered' | 'cardRuled' | 'cardClosed' | 'cardRemoved';
+  | 'cardOpened' | 'councilOpened' | 'cardStage' | 'cardAsked' | 'cardAnswered' | 'cardRuled' | 'cardClosed' | 'cardRemoved'
+  | 'passRan' | 'cardLearned' | 'cardNotLearned';
 export type Translate = (key: CouncilKey, args?: Record<string, string>) => string;
 
 export function councilDecision(verdict: string | undefined, t: Translate) {
@@ -23,7 +24,13 @@ export function cardEventLabel(event: CardEvent, t: Translate) {
     case 'asked': return [t('cardAsked'), event.gate].filter(Boolean).join(' · ');
     case 'answered': return [t('cardAnswered'), event.gate, event.decision].filter(Boolean).join(' · ');
     case 'council-ruled': return [t('cardRuled'), [councilDecision(event.verdict, t), event.choice].filter(Boolean).join(' ')].filter(Boolean).join(' → ');
-    case 'closed': return t('cardClosed');
+    case 'pass-ran': return t('passRan');
+    case 'closed':
+      if (event.workflow === 'learn') {
+        if (event.verdict === 'PASSED') return t('cardLearned');
+        if (event.verdict === 'REJECTED') return t('cardNotLearned');
+      }
+      return t('cardClosed');
     case 'removed': return t('cardRemoved');
   }
 }

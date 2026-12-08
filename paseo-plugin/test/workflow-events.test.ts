@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { cardEventLabel } from '../client/council-rows.ts';
 import { CardReader } from '../server/council.ts';
-import { demoDay, seedWorkflowDemo } from '../preview/council-fixture.ts';
+import { demoDay, seedLearningDemo, seedWorkflowDemo } from '../preview/council-fixture.ts';
 
 async function fixture(t: TestContext, merge = false) {
   const root = await mkdtemp(join(tmpdir(), 'demo-workflows-'));
@@ -105,4 +106,21 @@ test('a day batches workflow definitions and refreshes only changed blobs', asyn
   now += 30_001;
   assert.deepEqual(await reader.timeline(root, demoDay), cold);
   assert.equal(await readFile(calls, 'utf8'), 'called\ncalled\n');
+});
+
+test('learning history adds one digest event and labels closing verdicts once', async t => {
+  const { root, read } = await fixture(t);
+  const { ref, time } = await seedLearningDemo(root);
+  const { events, unreadable } = await read();
+  assert.equal(unreadable, 0);
+  const learn = events.filter(event => event.workflow === 'learn' && event.event !== 'stage');
+  assert.deepEqual(learn.map(e => [e.event, e.card, e.verdict, e.ref, e.time]), [
+    ['pass-ran', 'daily/' + demoDay, undefined, ref, time],
+    ['closed', 'kept', 'PASSED', ref, time],
+    ['closed', 'reverted', 'REJECTED', ref, time],
+  ]);
+  assert.deepEqual(learn.map(e => cardEventLabel(e, key => key)), ['passRan', 'cardLearned', 'cardNotLearned']);
+  const closed = learn[1]!;
+  assert.equal(cardEventLabel({ ...closed, workflow: 'dev' }, key => key), 'cardClosed');
+  assert.equal(cardEventLabel({ ...closed, verdict: undefined }, key => key), 'cardClosed');
 });

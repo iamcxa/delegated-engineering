@@ -206,11 +206,15 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
             if index <= 1:
                 raw = raw.lstrip(b"\n")
             relative = os.fsdecode(raw).removeprefix(relative_dir)
+            if workflow == "learn" and re.fullmatch(r"daily/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md", relative):
+                slugs.add(relative.removesuffix(".md"))
+                continue
             if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", relative) or Path(relative).name == "README.md":
                 continue
             slugs.add(Path(relative).stem)
         for slug in sorted(slugs):
-            paths = [f"./{relative_dir}{location}{slug}.md" for location in ("", "_archive/")]
+            locations = ("",) if slug.startswith("daily/") else ("", "_archive/")
+            paths = [f"./{relative_dir}{location}{slug}.md" for location in locations]
             before = [f"{parent}:{path}" for path in paths] if parent else []
             after = [f"{ref}:{path}" for path in paths]
             names.extend(before + after)
@@ -220,6 +224,11 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
     for ref, when, slug, before, after in changes:
         oldname = next((name for name in before if name in objects), None)
         newname = next((name for name in after if name in objects), None)
+        if slug.startswith("daily/"):
+            if newname and not oldname:
+                events.append({"id": f"{workflow}/{slug}/{ref}", "time": when, "workflow": workflow,
+                               "card": slug, "event": "pass-ran", "ref": ref})
+            continue
         old = card(objects[oldname].decode("utf-8", errors="replace")) if oldname else None
         new = card(objects[newname].decode("utf-8", errors="replace")) if newname else None
         if (oldname and old is None) or (newname and new is None):
@@ -260,7 +269,11 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
             verdict = fields.get("verdict")
             if workflow == "council" and verdict and verdict != old_fields.get("verdict"):
                 emit("council-ruled", verdict=verdict, choice=fields.get("choice"))
-            if newname == after[1] and (not before or oldname != before[1]):
+            archived = newname == after[1] and (not before or oldname != before[1])
+            if workflow == "learn":
+                if old_fields.get("status") != "closed" and (fields.get("status") == "closed" or archived):
+                    emit("closed", verdict=verdict)
+            elif archived:
                 emit("closed")
         elif old and not newname:
             emit("removed")

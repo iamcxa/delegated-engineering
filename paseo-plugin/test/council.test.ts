@@ -218,7 +218,7 @@ test('server resolves project roots through the workspace list and joins both so
   assert.deepEqual((await council(true)).cards.map(c => c.slug), ['logs', 'cache', 'retry', 'split']);
 });
 
-test('50 + 5 journal rows and all seven card event kinds share one ordered, deduplicated page and day count', async t => {
+test('50 + 5 journal rows and all card event kinds share one ordered, deduplicated page and day count', async t => {
   const dir = await scratch(t);
   const stamp = (second: number) => new Date(Date.UTC(2026, 1, 3, 0, 0, second)).toISOString().replace('.000Z', 'Z');
   await writeFile(join(dir, 'alerts.log'), Array.from({ length: 55 }, (_, i) => `${stamp(2 * i)} ACK demo\n`).join(''));
@@ -231,11 +231,12 @@ test('50 + 5 journal rows and all seven card event kinds share one ordered, dedu
   const injected = async () => ({ events: [...extras, extras[0]], incomplete: false });
   const first = activityPage.output.parse({ ...await index.read({ kind: 'newest', day: demoDay }, undefined, injected), catalog: [] });
   const older = await index.read({ kind: 'older', day: demoDay, generation: first.generation, cursor: first.tail }, undefined, injected);
-  assert.deepEqual([first.events.length, older.events.length, older.hasOlder], [50, 12, false]);
-  assert.deepEqual(first.days, [{ day: demoDay, count: 62 }]);
+  const total = 55 + extras.length;
+  assert.deepEqual([first.events.length, older.events.length, older.hasOlder], [50, total - 50, false]);
+  assert.deepEqual(first.days, [{ day: demoDay, count: total }]);
   const merged = insertAppended(first.events, [...older.events, ...extras, extras[0]]);
-  assert.equal(merged.length, 62);
-  assert.equal(new Set(merged.map(rowKey)).size, 62);
+  assert.equal(merged.length, total);
+  assert.equal(new Set(merged.map(rowKey)).size, total);
   assert.deepEqual(merged, [...merged].sort(compareEvents));
   assert.deepEqual(new Set(merged.flatMap(e => e.cardEvent ? [e.cardEvent.event] : [])), new Set(cardEvent.shape.event.options));
   assert.equal(insertAppended([], [extras[0], extras[0]]).length, 1);
