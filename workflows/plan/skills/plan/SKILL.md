@@ -8,7 +8,7 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:plan`
 
-First, run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check version` and, if it exits 2, stop and tell the Captain to reload the session.
+First, run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check version` and, if it exits nonzero, stop and tell the Captain to reload the session.
 
 Stage skills: try delegated-engineering:try (ADR 0002)
 

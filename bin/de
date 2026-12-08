@@ -1,44 +1,39 @@
 #!/usr/bin/env python3
-import os
-import shlex
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 
 from de_version import check_version
+from de_walk import check_walk
 
 
-SUBCOMMANDS = {("check", "version"): check_version}
-FORWARDS = {"bp": ("node", "product-map/cli/blueprint.mjs")}
+SUBCOMMANDS = {("check", "version"): check_version, ("check", "walk"): check_walk}
+
+
+def print_help(stream):
+    print("Usage: de <subcommand>\n\nSubcommands:", file=stream)
+    for command in SUBCOMMANDS:
+        print("  " + " ".join(command), file=stream)
+    print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
 
 
 def main(args, plugin_root):
     if args in ([], ["--help"], ["-h"]):
-        print("Usage: de <subcommand>\n\nSubcommands:")
-        for command in SUBCOMMANDS:
-            print("  " + " ".join(command))
-        for name in FORWARDS:
-            print(f"  {name} ...  (Blueprint; de {name} --help)")
+        print_help(sys.stdout)
         return 0
-    if args[0] in FORWARDS:
-        program, script = FORWARDS[args[0]]
-        try:
-            own = f"{shlex.quote(str(Path(__file__).resolve()))} {args[0]}"
-            env = {**os.environ, "BLUEPRINT_COMMAND": own}
-            os.execvpe(program, [program, str(plugin_root / script), *args[1:]], env)
-        except OSError as error:
-            print(f"de: {error}", file=sys.stderr)
-            return 1
-    command = SUBCOMMANDS.get(tuple(args))
-    if command is None:
+    prefix = max((key for key in SUBCOMMANDS if tuple(args[:len(key)]) == key),
+                 key=len, default=None)
+    if prefix is None:
         print("Unknown subcommand. Run de --help.", file=sys.stderr)
+        print_help(sys.stderr)
         return 1
+    command = SUBCOMMANDS[prefix]
     try:
-        return command(plugin_root)
+        return command(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 1
+        return 2 if args[0] == "check" else 1
 
 
 if __name__ == "__main__":

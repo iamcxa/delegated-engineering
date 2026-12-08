@@ -69,16 +69,10 @@ test('help names every command and its next command runs', () => {
   assert.equal(detail.out.next, `node ${script} --map MAP_FILE levels`)
 })
 
-test('de bp runs blueprint, passes its exit code, and its next commands go through de bp', () => {
-  const de = realpathSync(fileURLToPath(new URL('../../bin/de', import.meta.url)))
-  const levels = parsed(spawnSync(de, ['bp', '--map', file, 'levels'], { encoding: 'utf8' }))
-  assert.equal(levels.code, 0)
-  assert.deepEqual(levels.out, { ...withMap('levels').out, next: levels.out.next })
-  assert.ok(levels.out.next.startsWith(`${de} bp --map ${file} `))
-  const followed = parsed(spawnSync('sh', ['-c', levels.out.next], { encoding: 'utf8' }))
-  assert.equal(followed.code, 0)
-  assert.ok(followed.out.next.startsWith(`${de} bp `))
-  assert.equal(spawnSync(de, ['bp', '--map', file, 'show', '--card', 'nosuch'], { encoding: 'utf8' }).status, withMap('show', '--card', 'nosuch').code)
+test('BLUEPRINT_COMMAND names the command every printed command starts with', () => {
+  const run = (env) => parsed(spawnSync(process.execPath, [script, '--map', file, 'levels'], { encoding: 'utf8', env: { ...process.env, ...env } }))
+  assert.equal(run({ BLUEPRINT_COMMAND: 'blueprint' }).out.next, withMap('levels').out.next.replace(`node ${script}`, 'blueprint'))
+  assert.equal(run({ BLUEPRINT_COMMAND: '' }).out.next, withMap('levels').out.next)
 })
 
 test('more keeps the supplied --map', () => {

@@ -8,6 +8,7 @@ export const cardEvent = z.object({
   event: z.enum(['opened', 'stage', 'asked', 'answered', 'council-ruled', 'closed', 'removed']),
   from: z.string().optional(),
   to: z.string().optional(),
+  returned: z.literal(true).optional(),
   gate: z.string().optional(),
   decision: z.string().optional(),
   verdict: z.string().optional(),

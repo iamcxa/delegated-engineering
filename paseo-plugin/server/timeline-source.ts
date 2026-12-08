@@ -2,6 +2,7 @@ export const timelineSource = String.raw`
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -68,14 +69,94 @@ def card(text):
     ]
 
 
-def discover(page, spacedock, env):
+def discover(page, spacedock, env, types_only):
     try:
         result = json.loads(run(spacedock, "status", "--boot", "--json", "--workflow-dir", str(page),
                                 cwd=page, env=env))
         return Path(result["entity_dir"])
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
-        print(f"Timeline: {page.name} workflow unavailable", file=sys.stderr)
-        return None
+    except subprocess.CalledProcessError as error:
+        if types_only:
+            try:
+                if json.loads(error.stdout).get("error") == "state-checkout-missing":
+                    return page
+            except (ValueError, AttributeError):
+                pass
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    print(f"Timeline: {page.name} workflow unavailable", file=sys.stderr)
+    return None
+
+
+READ_DEFINITIONS = """
+safe_load = Psych.method(:safe_load)
+classes = [Date, Time, Symbol]
+keywords = safe_load.parameters.include?([:key, :permitted_classes])
+puts "[" + JSON.parse(STDIN.read).map { |yaml|
+  begin
+    page = if keywords
+      safe_load.call(yaml, permitted_classes: classes, aliases: true)
+    else
+      safe_load.call(yaml, classes, [], true)
+    end
+    JSON.generate(page)
+  rescue Psych::Exception, JSON::GeneratorError
+    "null"
+  end
+}.join(",") + "]"
+"""
+
+
+def definition_id(raw):
+    return sha256(b"blob %d\0" % len(raw) + raw).hexdigest() if raw is not None else None
+
+
+def definitions(raw_pages, ruby, cached):
+    parsed, missing = {}, {}
+    for raw in raw_pages:
+        key = definition_id(raw)
+        if key is None:
+            continue
+        if key in cached:
+            parsed[key] = cached[key]
+        elif key not in missing:
+            frontmatter = re.match(rb"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", raw, re.S)
+            if frontmatter:
+                try:
+                    missing[key] = frontmatter[1].decode("utf-8")
+                except UnicodeDecodeError:
+                    pass
+    if ruby and missing:
+        try:
+            output = subprocess.run([ruby, "-rpsych", "-rdate", "-rjson", "-e", READ_DEFINITIONS],
+                                    input=json.dumps(list(missing.values())).encode(), capture_output=True,
+                                    check=True).stdout
+            for key, page in zip(missing, json.loads(output)):
+                try:
+                    states = page["stages"]["states"]
+                    parsed[key] = ([{k: state[k] for k in ("name", "feedback-to") if isinstance(state.get(k), str)}
+                                    for state in states if isinstance(state.get("name"), str)], page.get("state"))
+                except (KeyError, TypeError, AttributeError):
+                    parsed[key] = None
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            pass
+    return parsed
+
+
+def retired_definitions(root, docs):
+    try:
+        log = git(root, "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--diff-filter=D",
+                  "--format=%x1e%H", "--name-only", "--relative", "-z", "--", ":(glob)docs/*/README.md")
+    except subprocess.CalledProcessError:
+        return {}
+    retired = {}
+    for group in log.split(b"\x1e")[1:]:
+        ref, *paths = group.split(b"\0")
+        for raw in paths:
+            path = Path(os.fsdecode(raw.lstrip(b"\n")))
+            if path.name == "README.md" and not (docs / path.parent.name / path.name).is_file():
+                retired.setdefault(path.parent.name, f"{ref.decode()}^:./{path}")
+    objects = blobs(root, retired.values())
+    return {name: objects[ref] for name, ref in retired.items() if ref in objects}
 
 
 def blobs(folder, names):
@@ -103,15 +184,15 @@ def timestamp(value):
     return datetime.fromisoformat(value).timestamp()
 
 
-def history(folder, workflow, day=None, snapshots=None):
-    prefix = os.fsdecode(git(folder, "rev-parse", "--show-prefix")).rstrip("\n")
+def history(folder, workflow, day=None, snapshots=None, path="."):
+    relative_dir = "" if path == "." else path + "/"
     bounds = []
     if day:
         start = datetime.combine(day, datetime.min.time()).astimezone()
         end = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone()
         bounds = [f"--since={start.isoformat()}", f"--until={end.isoformat()}"]
     log = git(folder, "log", *bounds, "--reverse", "--full-history", "--name-only", "-z", "--no-renames",
-              "--no-diff-merges", "--format=%x1e%H %P %cI", "--", ".")
+              "--no-diff-merges", "--relative", "--format=%x1e%H %P %cI", "--", path)
     changes = []
     names = []
     for group in log.split(b"\x1e")[1:]:
@@ -124,12 +205,12 @@ def history(folder, workflow, day=None, snapshots=None):
         for index, raw in enumerate(paths.split(b"\0")):
             if index <= 1:
                 raw = raw.lstrip(b"\n")
-            path = os.fsdecode(raw).removeprefix(prefix)
-            if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) or path.endswith("/README.md") or path == "README.md":
+            relative = os.fsdecode(raw).removeprefix(relative_dir)
+            if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", relative) or Path(relative).name == "README.md":
                 continue
-            slugs.add(Path(path).stem)
+            slugs.add(Path(relative).stem)
         for slug in sorted(slugs):
-            paths = [prefix + slug + ".md", prefix + "_archive/" + slug + ".md"]
+            paths = [f"./{relative_dir}{location}{slug}.md" for location in ("", "_archive/")]
             before = [f"{parent}:{path}" for path in paths] if parent else []
             after = [f"{ref}:{path}" for path in paths]
             names.extend(before + after)
@@ -199,10 +280,9 @@ def council(folder):
     snapshots = {}
     events, _ = history(folder, "council", snapshots=snapshots)
     paths = os.fsdecode(git(folder, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ".")).split("\0")
-    prefix = os.fsdecode(git(folder, "rev-parse", "--show-prefix")).rstrip("\n")
     paths = [path for path in sorted(paths, key=lambda path: path.startswith("_archive/")) if
              re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) and Path(path).name != "README.md"]
-    names = [f"HEAD:{prefix}{path}" for path in paths]
+    names = [f"HEAD:./{path}" for path in paths]
     records, unreadable = [], 0
     by_card = {}
     for event in events:
@@ -225,59 +305,141 @@ def council(folder):
     return {"adopted": True, "cards": records, "unreadable": unreadable}
 
 
+def mark_returns(events, states):
+    order = {state["name"]: index for index, state in enumerate(states)}
+    feedback = {state["name"]: state["feedback-to"] for state in states if "feedback-to" in state}
+    for event in events:
+        if event["event"] == "stage":
+            source, target = event.get("from"), event.get("to")
+            if source in order and target in order and (order[target] < order[source] or feedback.get(source) == target):
+                event["returned"] = True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
-    parser.add_argument("--day", type=date.fromisoformat)
+    parser.add_argument("command", nargs="?", choices=["types"])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--day", type=date.fromisoformat)
+    mode.add_argument("--council", action="store_true")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--council", action="store_true")
+    parser.add_argument("--definition-cache", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if not args.day and not args.council:
-        parser.error("--day is required")
-    docs = args.root.absolute() / "docs"
+    cached = json.load(sys.stdin) if args.definition_cache else {}
+    types_only = args.command == "types"
+    if types_only == bool(args.day or args.council):
+        parser.error("choose one of types, --day or --council")
+    root = args.root.resolve()
+    docs = root / "docs"
     pages = sorted(page for page in docs.iterdir() if (page / "README.md").is_file()
                    and (not args.council or page.name == "council")) if docs.is_dir() else []
+    ruby = which("ruby")
+    if types_only and not ruby:
+        parser.exit(1, "Timeline: ruby with Psych is required for types\n")
     result = {"adopted": False, ("cards" if args.council else "events"): [], "unreadable": 0}
+    types, parsed = [], {}
 
-    def read_page(page, spacedock, env):
-        folder = discover(page, spacedock, env)
-        if folder is None:
-            return None
+    def read_history(page, folder, path="."):
         try:
             if args.council:
                 return council(folder)
-            events, unreadable = history(folder, page.name, args.day)
+            events, unreadable = history(folder, page.name, args.day, path=path)
             return {"events": events, "unreadable": unreadable}
         except (subprocess.CalledProcessError, OSError):
             print(f"Timeline: {page.name} history unavailable", file=sys.stderr)
             return {}
 
-    if pages:
-        spacedock, git_bin = which("spacedock"), which("git")
-        if not spacedock or not git_bin:
-            print("Timeline: spacedock and git are required", file=sys.stderr)
-        else:
-            spacedock = str(Path(spacedock).absolute())
-            with TemporaryDirectory(prefix="timeline-boot-") as boot_path, ThreadPoolExecutor(max_workers=5) as pool:
-                # Boot also looks up PRs via gh, which does not contribute to entity_dir.
-                Path(boot_path, "git").symlink_to(Path(git_bin).absolute())
-                env = {**os.environ, "PATH": boot_path}
-                for read in pool.map(lambda page: read_page(page, spacedock, env), pages):
-                    if read is None:
+    spacedock, git_bin = which("spacedock"), which("git")
+    if spacedock and git_bin:
+        spacedock = str(Path(spacedock).absolute())
+        with TemporaryDirectory(prefix="timeline-boot-") as boot_path, ThreadPoolExecutor(max_workers=6) as pool:
+            # Boot also looks up PRs via gh, which does not contribute to entity_dir.
+            Path(boot_path, "git").symlink_to(Path(git_bin).absolute())
+            env = {**os.environ, "PATH": boot_path}
+
+            def read_live(page):
+                folder = discover(page, spacedock, env, types_only)
+                if folder is None:
+                    return None
+                return {} if types_only else read_history(page, folder)
+
+            retired_read = pool.submit(retired_definitions, root, docs) if args.day and ruby else None
+            active = pool.map(read_live, pages)
+            raw_pages = {}
+            for page in pages:
+                try:
+                    raw_pages[page] = (page / "README.md").read_bytes()
+                except OSError:
+                    raw_pages[page] = None
+            retired = retired_read.result() if retired_read else {}
+            parsed = definitions(list(raw_pages.values()) + list(retired.values()), ruby, cached)
+            retired_reads = []
+            for name, raw in retired.items():
+                page = docs / name
+                definition = parsed.get(definition_id(raw))
+                if definition is None:
+                    print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
+                    continue
+                states, state = definition
+                # Boot cannot resolve a removed page. Use its last committed state path, if still present.
+                if state:
+                    if not isinstance(state, str):
                         continue
-                    result["adopted"] = True
-                    if args.council:
-                        result.update(read)
-                    else:
-                        result["events"].extend(read.get("events", []))
-                        result["unreadable"] += read.get("unreadable", 0)
+                    folder = (page / state).resolve()
+                    if not folder.is_relative_to(page) or not (folder / ".git").exists():
+                        continue
+                    future = pool.submit(read_history, page, folder)
+                else:
+                    future = pool.submit(read_history, page, root, f"docs/{name}")
+                retired_reads.append((future, states))
+
+            def collect(read, states, unavailable=False):
+                result["adopted"] = True
+                if args.council:
+                    for card in read.get("cards", []):
+                        mark_returns(card["steps"], states)
+                    result.update(read)
+                else:
+                    events = read.get("events", [])
+                    mark_returns(events, states)
+                    result["events"].extend(events)
+                    result["unreadable"] += read.get("unreadable", 0) + int(unavailable and bool(read))
+
+            for page, read in zip(pages, active):
+                if read is None:
+                    continue
+                definition = parsed.get(definition_id(raw_pages[page]))
+                if definition is None:
+                    print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
+                states = definition[0] if definition is not None else []
+                if types_only:
+                    if definition is not None:
+                        types.append({"workflow": page.name, "states": states})
+                else:
+                    collect(read, states, unavailable=definition is None)
+            for future, states in retired_reads:
+                collect(future.result(), states)
+    elif pages:
+        print("Timeline: spacedock and git are required", file=sys.stderr)
+    if types_only:
+        if args.json:
+            print(json.dumps(types, ensure_ascii=False))
+        else:
+            for entry in types:
+                print(entry["workflow"] + ":", ", ".join(
+                    state["name"] + (f' (feedback-to: {state["feedback-to"]})' if "feedback-to" in state else "")
+                    for state in entry["states"]))
+        return
     if not args.council:
         result["events"].sort(key=lambda event: timestamp(event["time"]))
-    if args.json or args.council:
+    if args.definition_cache:
+        print(json.dumps({"result": result, "definitions": parsed}, ensure_ascii=False))
+    elif args.json or args.council:
         print(json.dumps(result, ensure_ascii=False))
     else:
         for event in result["events"]:
-            print(event["time"], f'{event["workflow"]}/{event["card"]}', event["event"], event.get("detail", ""))
+            label = event["event"] + (" 退回" if event.get("returned") else "")
+            print(event["time"], f'{event["workflow"]}/{event["card"]}', label, event.get("detail", ""))
         print("Only questions recorded on cards are shown.")
 
 
