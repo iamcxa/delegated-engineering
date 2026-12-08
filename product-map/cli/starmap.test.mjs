@@ -819,3 +819,45 @@ test('a create-only upload with a long name is stored with its content type', as
   assert.equal(held.headers.get('content-type'), 'image/png')
   assert.equal(Buffer.from(await held.arrayBuffer()).toString(), 'long')
 })
+
+test('a failed --replace import keeps a drawing made while it uploaded, and a long clashing name is stored', async () => {
+  const target = await startService('replace-late-drawing')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const name = `${'l'.repeat(240)}.png`
+  assert.equal((await fetch(`${target.service}/uploads/${name}?room=product-map`, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: Buffer.from('held') })).ok, true)
+  const docUrl = `${target.service}/doc?room=product-map`
+  const seed = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id.startsWith('shape:product-'))
+  const asset = { id: 'asset:long', typeName: 'asset', type: 'image', props: { name, src: `asset:${name}`, w: 1, h: 1, mimeType: 'image/png', isAnimated: false }, meta: {} }
+  const image = { ...seed, id: 'shape:long-image', type: 'image', index: 'a9', meta: {}, props: { w: 100, h: 100, assetId: asset.id, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' } }
+  assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [asset, image] }) })).ok, true)
+  const file = join(dir, 'late-drawing.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...plain, assets: plain.assets.map((upload) => ({ ...upload, data: Buffer.from('from the file').toString('base64') })) }))
+  const late = { ...seed, id: 'shape:drawn-during-upload', index: 'a7', meta: {} }
+  const proxy = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const body = chunks.length ? Buffer.concat(chunks) : undefined
+    if (req.url.startsWith('/product-map-api/load')) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end('{"error":"refused"}'); return }
+    if (req.method === 'PUT' && req.url.startsWith('/uploads/')) assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [late] }) })).ok, true)
+    const headers = {}
+    for (const header of ['content-type', 'if-none-match']) if (req.headers[header]) headers[header] = req.headers[header]
+    const upstream = await fetch(`${target.service}${req.url}`, { method: req.method, headers, body })
+    res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  })
+  await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+  let failed
+  try { failed = await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply', '--replace') } finally { proxy.close() }
+  assert.equal(failed.code, 1)
+  assert.match(failed.out.error, /put back as it was/)
+  const after = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state)
+  assert.ok(after.some(({ id }) => id === 'shape:drawn-during-upload'))
+  assert.equal(after.find(({ id }) => id === 'asset:long').props.src, `asset:${name}`)
+  assert.equal((await apply(target.service, target.mapFile, 'import', '--in', file, '--apply', '--replace')).code, 0)
+  const src = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id === 'asset:long').props.src
+  assert.notEqual(src, `asset:${name}`)
+  assert.equal(Buffer.from(await (await fetch(`${target.service}/uploads/${src.slice('asset:'.length)}?room=product-map`)).arrayBuffer()).toString(), 'from the file')
+  assert.equal(Buffer.from(await (await fetch(`${target.service}/uploads/${name}?room=product-map`)).arrayBuffer()).toString(), 'held')
+})

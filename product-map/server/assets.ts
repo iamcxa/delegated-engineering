@@ -1,6 +1,6 @@
 // Adapted from tldraw's `templates/simple-server-example` (MIT).
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { access, link, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 
@@ -32,10 +32,9 @@ export async function storeAssetIfAbsent(id: string, bytes: Uint8Array, contentT
 			await writeFile(staging, bytes)
 			await writeFile(`${staging}.type`, contentType || 'application/octet-stream')
 			await rename(`${staging}.type`, `${path}.type`)
-			await rename(staging, path)
-		} catch (error) {
+			try { await link(staging, path) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error }
+		} finally {
 			await Promise.all([unlink(staging), unlink(`${staging}.type`)].map((p) => p.catch(() => {})))
-			throw error
 		}
 		return true
 	})

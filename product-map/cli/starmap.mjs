@@ -277,7 +277,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (held === null) { absent.push({ name, asset, bytes }); continue }
       if (held.equals(bytes)) continue
       const dot = name.lastIndexOf('.')
-      const fresh = `${dot > 0 ? name.slice(0, dot) : name}-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}${dot > 0 ? name.slice(dot) : ''}`
+      const ext = dot > 0 ? name.slice(dot, dot + 16) : ''
+      const fresh = `${(dot > 0 ? name.slice(0, dot) : name).slice(0, 160)}-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}${ext}`
       const sameName = carried.get(fresh)
       if (typeof sameName?.data === 'string' && !Buffer.from(sameName.data, 'base64').equals(bytes)) throw new Refusal(`${input} carries other bytes under ${fresh}, the name ${name} would be stored under because the canvas holds other bytes as ${name}. Nothing was replaced.`, cmd('levels'))
       renamed.set(name, fresh)
@@ -304,7 +305,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (loses.length && !replace) {
       throw new Refusal(`The canvas holds drawings ${input} would change or remove: ${loses.join(', ')}. Nothing was replaced. To keep them, export the canvas to another file first; only the person whose drawings they are decides to drop them with --replace.`, keep)
     }
-    const previous = replace ? await getDoc(base) : undefined
+    let previous = replace ? await getDoc(base) : undefined
     for (const { name, asset, bytes } of absent) {
       let uploaded
       try {
@@ -324,6 +325,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     let restore
     let written
     if (replace) {
+      try { previous = await getDoc(base) } catch { throw new Refusal(`The canvas did not return its document before the file was written. The canvas was not changed; uploaded files ${input} carries may stay on it, unused.`, cmd('import', inFlag)) }
       restore = async () => {
         try {
           const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
