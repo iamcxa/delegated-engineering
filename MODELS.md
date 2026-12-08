@@ -10,6 +10,7 @@ The one model table for build, verify, review and `scripts/council.py`. Each cel
 
 - Use `simple` for a version string or one line of text and `complex` for work across components or code the worker has not seen. The scope's `Models:` line names the level. Use `medium` when it names none.
 - Dispatch the build on Codex first, in a different family from the first officer. Verify and review prefer Gemini and must differ in family from the build.
+- At `medium`, dispatch a Codex build whose scope fixes the behaviour (pure implementation or writing tests) on `gpt-6.1-terra at medium`. Verify, review, and loosely scoped work stay on the medium row’s Codex cell. Artificial Analysis lists GPT-6.1 Terra (fetched 2026-12-08) but shows no point per reasoning level; medium is the level tried on two same-brief builds on 2026-12-08.
 - The first officer's seat prefers Claude (`claude-opus-5-5 at medium`). Its other seats are `gpt-6.2-astra at xhigh` and `gemini-pro-orchestrator-argon at high`. A model the host lists as an Orchestrator can take the seat. The first officer may move up to `claude-fable-5-2 at medium` when the work needs it.
 - The council uses all three families, one seat per family. It seats the `medium` row for a simple question and the `complex` row for a complex question.
 - When a family's quota is out, use another family's cell on the same level without putting build and verify or review in the same family. The council leaves the unavailable seat empty and sits with two.
