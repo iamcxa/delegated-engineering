@@ -34,9 +34,11 @@ git -C "$home" fetch -q --depth 1 origin "$ref"
 git -C "$home" checkout -q --detach FETCH_HEAD
 (cd "$home/product-map" && npm_config_update_notifier=false npm ci --no-audit --no-fund --loglevel=error </dev/null)
 
-printf '#!/usr/bin/env bash\n%s %q "$@"\n' "$mark" "$home/product-map/cli/blueprint.mjs" > "$launcher.new"
-chmod +x "$launcher.new"
-mv -f "$launcher.new" "$launcher"
+new=$(mktemp "$bin/.blueprint.XXXXXX")
+trap 'rm -f "$new"' EXIT
+printf '#!/usr/bin/env bash\n%s %q "$@"\n' "$mark" "$home/product-map/cli/blueprint.mjs" > "$new"
+chmod +x "$new"
+mv -f "$new" "$launcher"
 
 echo "Blueprint $(git -C "$home" rev-parse --short HEAD) installed: $launcher"
 case ":$PATH:" in
