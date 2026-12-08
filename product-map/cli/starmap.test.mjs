@@ -269,18 +269,6 @@ test('the same add twice leaves one card, and the same key with other text is re
   assert.equal(placed.length, 1)
 })
 
-test('with no service running an apply says so, prints the start command and writes nothing', async () => {
-  const dead = `http://127.0.0.1:${await freePort()}`
-  const before = bytes(main.mapFile)
-  for (const args of [['edit', '--card', 's1', '--text', 'No service', '--revision', '1', '--apply'], ['add', '--parent', 'b1', '--text', 'No service', '--key', 'none', '--apply']]) {
-    const result = await apply(dead, main.mapFile, ...args)
-    assert.equal(result.code, 1)
-    assert.match(result.out.error, /No Star Map service answers at .*running canvas/)
-    assert.match(result.out.next, new RegExp(`^cd ${root.replace(/\/$/, '')} && PRODUCT_MAP_FILE=${main.mapFile} JOURNEY_API_PORT=${new URL(dead).port} JOURNEY_ROOMS_DIR=\\S+/\\.cache/starmap/[0-9a-f]{16}/rooms JOURNEY_ASSETS_DIR=\\S+/\\.cache/starmap/[0-9a-f]{16}/assets node --import tsx server/canvas-server.ts$`))
-  }
-  assert.equal(bytes(main.mapFile), before)
-})
-
 test('an uploaded image travels in the export, and an import the canvas cannot lay out puts the canvas back', async () => {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
   const source = await startService('uploader')
@@ -909,4 +897,37 @@ test('the service waits for a map lock another writer holds before it writes the
   const result = await added
   assert.equal(result.code, 0, JSON.stringify(result.out))
   assert.ok(JSON.parse(readFileSync(target.mapFile, 'utf8')).cards.some(({ text }) => text === 'Waits for the lock'))
+})
+
+test('with no canvas running, add and edit write the map file directly under the map lock', async () => {
+  const mapFile = join(dir, 'offline.json')
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const down = `http://127.0.0.1:${await freePort()}`
+  const offline = (...args) => startRun('--map', mapFile, '--service', down, ...args)
+  const added = await offline('add', '--parent', 'star', '--text', 'Written offline', '--key', 'offline', '--apply')
+  assert.equal(added.code, 0, JSON.stringify(added.out))
+  assert.equal(added.out.created, true)
+  assert.match(added.out.canvas, /No canvas runs/)
+  const id = added.out.card.id
+  assert.equal(cardOf(mapFile, id).text, 'Written offline')
+  assert.equal((await offline('add', '--parent', 'star', '--text', 'Written offline', '--key', 'offline', '--apply')).out.created, false)
+  const edited = await offline('edit', '--card', id, '--text', 'Edited offline', '--revision', '0', '--apply')
+  assert.equal(edited.code, 0, JSON.stringify(edited.out))
+  assert.equal(cardOf(mapFile, id).revision, 1)
+  const before = bytes(mapFile)
+  const stale = await offline('edit', '--card', id, '--text', 'Stale', '--revision', '0', '--apply')
+  assert.equal(stale.code, 1)
+  assert.match(stale.out.error, /Revision 0 is stale: the card is at revision 1/)
+  assert.equal(bytes(mapFile), before)
+  const both = await Promise.all(['one', 'two', 'three'].map((key) => offline('add', '--parent', 'star', '--text', `Racing ${key}`, '--key', key, '--apply')))
+  assert.ok(both.every(({ code }) => code === 0), JSON.stringify(both.map(({ out }) => out)))
+  const texts = JSON.parse(readFileSync(mapFile, 'utf8')).cards.map(({ text }) => text)
+  for (const key of ['one', 'two', 'three']) assert.ok(texts.includes(`Racing ${key}`), texts.join(', '))
+  writeFileSync(mapLockPath(mapFile), `${process.pid} other`)
+  try {
+    const held = await offline('edit', '--card', id, '--text', 'Waits', '--revision', '1', '--apply')
+    assert.equal(held.code, 1)
+    assert.match(held.out.error, /Another writer has held .* for 10 seconds\. Nothing was written/)
+  } finally { rmSync(mapLockPath(mapFile)) }
+  assert.equal(cardOf(mapFile, id).text, 'Edited offline')
 })

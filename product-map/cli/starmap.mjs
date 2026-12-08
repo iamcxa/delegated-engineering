@@ -4,8 +4,8 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFil
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { readProductMap, writeProductMap } from '../lib/product-map-file.mjs'
-import { cardStatus, hierarchy, pageId, placementId, room, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
+import { readProductMap, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { cardStatus, hierarchy, pageId, placementId, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
 const UNREACHABLE = 'unreachable'
@@ -40,11 +40,11 @@ const COMMANDS = {
   },
   add: {
     usage: 'add --parent CARD_ID --text TEXT --key KEY [--apply]',
-    returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service. The same KEY under the same parent never makes a second card.',
+    returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card.',
   },
   edit: {
     usage: 'edit --card CARD_ID --text TEXT [--revision N --apply]',
-    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service. A stale revision is refused.',
+    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A stale revision is refused.',
   },
   export: {
     usage: 'export --out FILE.tldr',
@@ -193,9 +193,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { base: url.origin, start }
   }
 
-  async function connect(command) {
+  async function connect(command, answered) {
     const { base, start } = serviceOf()
-    const identity = await call(base, 'identity', {})
+    const identity = answered ?? await call(base, 'identity', {})
     if (identity.down) {
       throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
     }
@@ -356,6 +356,38 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, change, next: cmd('levels') } }
   }
 
+  function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
+    const model = readProductMap(target)
+    const show = cmd('show', `${flag('card', id)}`)
+    const canvas = 'No canvas runs, so the map file was written directly; a canvas started later shows it after it loads the file.'
+    if (command === 'add') {
+      if (board !== star && !model.cards.some((card) => card.id === board)) throw new Refusal(`No card with id ${board}. Nothing was written.`, cmd('levels'))
+      const held = model.cards.find((card) => card.id === id)
+      if (held) {
+        if (held.text !== text) throw new Refusal(`The card ${id} now has other text: ${JSON.stringify(held.text)}. Nothing was written.`, show)
+        if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} exists but not under ${board}. Nothing was written.`, show)
+        return { code: 0, out: { applied: true, created: false, canvas, card: { id, parent: board, text }, next: show } }
+      }
+      requireCapacity(model.cards.length + 2)
+      model.cards.push({ id, text, state: null })
+      model.placements.push({ board, card: id, rank: model.placements.filter((edge) => edge.board === board).length + 1 })
+      model.schema_version = schemaVersion
+      validateProductMap(model)
+      writeProductMap(target, model)
+      return { code: 0, out: { applied: true, created: true, canvas, card: { id, parent: board, text }, next: show } }
+    }
+    const card = model.cards.find((item) => item.id === id)
+    if (!card) throw new Refusal(`No card with id ${id}. Nothing was written.`, cmd('levels'))
+    const current = card.revision ?? 0
+    if (current !== revision) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
+    card.text = text
+    card.revision = revision + 1
+    model.schema_version = schemaVersion
+    validateProductMap(model)
+    writeProductMap(target, model)
+    return { code: 0, out: { applied: true, canvas, card: { id, text, revision: card.revision }, next: show } }
+  }
+
   async function write(command) {
     const apply = flags.get('apply') === true
     const raw = flags.get('text')
@@ -405,7 +437,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { applied: false, change, next: cmd(command, `${withRevision} --apply`) } }
     }
 
-    const base = await connect(command)
+    const identity = await call(serviceOf().base, 'identity', {})
+    if (identity.down && !identity.late) {
+      try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, revision, previewFlags })) } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, cmd(command, previewFlags))
+        throw error
+      }
+    }
+    const base = await connect(command, identity)
     const noService = (result) => result.late
       ? new Refusal(`The Star Map service at ${base} did not answer within 8 seconds, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
       : new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
@@ -456,7 +495,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'starmap',
-          about: 'Reads a Product Map file; add and edit change it only with --apply, through the running service. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
+          about: 'Reads a Product Map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
