@@ -63,7 +63,7 @@ A fresh worker on a model of another family checks the exact head against `## Sc
 - **Good:** it ran the proof itself and tried to break the outcome.
 - **Bad:** a verdict from reading the builder's report.
 
-A rejection returns to `build` once without asking him and adds one to `returns`; a second rejection is the second time the same problem is met (PROTOCOL 10).
+A rejection returns to `build` without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
 
 ### `review`
 

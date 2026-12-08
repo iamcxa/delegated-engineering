@@ -11,4 +11,5 @@ Invocation: `delegated-engineering:verify`
 1. Confirm the head you were told to check is the head of the pull request; say so with its id.
 2. Run the proof in `## Scope` yourself, and test each `Inputs:` case against `Outputs:` and each `Contract:` line, one by one. When the build came back from an earlier verify, run the whole list again, not only what the fix touched. Then try to break the outcome: the inputs and cases the builder did not show.
 3. Read the diff for anything outside the scope.
-4. Report `Verdict: PASSED` or `Verdict: REJECTED`, the head, and each finding with the quoted line or output and whether it is material.
+4. Judge each finding by the rules of a round (the section "Rules of a round" of the review workflow page): only one that breaks a criterion or failure written in the scope before the build, with a failing test or a concrete reproduction, is material; the open-ended attack in step 2 is for the first round only.
+5. Report `Verdict: PASSED` or `Verdict: REJECTED`, the head, and each finding with the quoted line or output and whether it is material.
