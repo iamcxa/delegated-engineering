@@ -359,7 +359,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   }
 
   async function savedStores(target) {
-    const { rooms, start } = serviceOf()
+    const { start } = serviceOf()
+    const rooms = process.env.JOURNEY_ROOMS_DIR || join(mapHome(target), 'rooms')
     let recorded
     try { recorded = recordedRoomDirs(target) } catch (error) { throw new Refusal(`The list of room stores for ${mapFile} could not be read (${error.message}), so the page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start) }
     const files = [...new Set([resolve(rooms), resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms'), ...recorded])].map((dir) => join(dir, `${room}.db`))
