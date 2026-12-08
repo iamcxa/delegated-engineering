@@ -1,0 +1,1634 @@
+"""Exercise a clean watcher install against a disposable private Spacedock checkout."""
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import re
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import time
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+PACKAGE = Path(__file__).resolve().parent
+ORIGIN = datetime(2026, 1, 1, tzinfo=timezone.utc)
+NOTE = ("## Goal\nContinue the approved task.\n## Position\nImplementation.\n"
+        "## Completed\nCandidate prepared.\n## Next action or wait\nReview the candidate.\n"
+        "## Detail pointers\nPrivate task record.\n")
+
+
+def stamp(seconds):
+    return (ORIGIN + timedelta(seconds=seconds)).isoformat()
+
+
+def actor(name, parent=None):
+    return {"agent_id": name, "server_id": "server-fixture", "workspace": "fixture",
+            "parent": parent, "conversation_url": f"https://example.invalid/chat/{name}"}
+
+
+def role(member, grant, successor=None):
+    return {"holder": member, "generation": 1, "grant": grant, "successor": successor,
+            "checkpoint": "checkpoint-v1", "conversation_url": member["conversation_url"]}
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory(prefix="watcher-install-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.prefix = self.root / "new program"
+        self.instance = self.root / "private data"
+        self.intake = self.root / "spacedock state" / "_seat" / "intake"
+        self.note_dir = self.intake.parent / "continuity"
+        self.log = self.instance / "state" / "service-notices.jsonl"
+        self.legacy_send = self.root / "unexpected-paseo-send"
+        self.addCleanup(lambda: self.assertFalse(self.legacy_send.exists(), "Paseo send was called"))
+        self.guide = self.note_dir / "role.md"
+        self.guide.parent.mkdir(parents=True)
+        self.guide.write_text("Keep the current authority and actor.\n")
+        self.duty = actor("duty-holder")
+        parent = {"server_id": self.duty["server_id"], "agent_id": "chief-holder"}
+        self.chief = actor("chief-holder")
+        self.target = actor("packet-holder", parent)
+        self.successor = actor("packet-successor", parent)
+        self.directory = {"schema_version": 1, "duty_holder": self.duty, "grant": "duty-grant",
+                          "roles": {"chief": role(self.chief, "chief-grant"),
+                                    "on-duty": role(self.duty, "duty-grant"),
+                                    "packet:fixture": role(self.target, "packet-grant", self.successor)},
+                          "questions": {}}
+        self.write(self.intake / "intake.json", self.directory)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        fake = self.bin / "paseo"
+        fake.write_text(f"#!{sys.executable}\n" + """\
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if args[0] == 'inspect' and args[1] in ('chief-holder', 'duty-holder', 'packet-holder', 'packet-successor'):
+    observation = pathlib.Path(os.environ['FIXTURE_AGENT_OBSERVATION'])
+    agent = {'Id': args[1], 'Name': args[1], 'Status': 'running',
+             'UpdatedAt': '2026-01-01T00:00:00+00:00', 'Archived': False}
+    if args[1] == 'packet-holder' and observation.exists():
+        agent.update(json.loads(observation.read_text()))
+        if agent.get('timeout'):
+            print('timeout after 45s', file=sys.stderr)
+            sys.exit(124)
+    print(json.dumps(agent))
+elif args[0] == 'ls':
+    if os.environ.get('FIXTURE_LS_FAIL'):
+        sys.exit('daemon unreachable')
+    print(pathlib.Path(os.environ['FIXTURE_AGENTS']).read_text())
+elif args[0] == 'send':
+    pathlib.Path(os.environ['FIXTURE_LEGACY_SEND']).touch()
+    sys.exit('watcher attempted a user-attributed send')
+else:
+    sys.exit('AGENT_NOT_FOUND')
+""")
+        fake.chmod(0o700)
+        spacedock = self.bin / "spacedock"
+        spacedock.write_text(f"#!{sys.executable}\n" + """\
+import json, os, sys
+args = sys.argv[1:]
+config = json.load(open(os.environ['FIXTURE_SPACEDOCK'])).get(os.path.realpath(os.getcwd()), {})
+if config.get('fail'):
+    sys.exit('spacedock failed')
+if '--boot' in args:
+    print(json.dumps({'command': 'boot', 'definition_dir': config['definition_dir'], 'entity_dir': config['definition_dir']}))
+elif '--resolve' in args:
+    print(json.dumps({'command': 'resolve', 'path': config['paths'][args[args.index('--resolve') + 1]]}))
+elif '--next' in args:
+    print(json.dumps({'command': 'next', 'dispatchable': config.get('dispatchable', [])}))
+else:
+    print(json.dumps({'command': 'status', 'entities': config['entities']}))
+""")
+        spacedock.chmod(0o700)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("WATCHER_") and key not in ("PASEO_AGENT_ID",)}
+        self.env.update(
+            PATH=str(self.bin) + os.pathsep + self.env["PATH"],
+            FIXTURE_LEGACY_SEND=str(self.legacy_send), FIXTURE_AGENTS=str(self.root / "agents.json"),
+            FIXTURE_SPACEDOCK=str(self.root / "spacedock.json"), FIXTURE_AGENT_OBSERVATION=str(self.root / "observation.json"),
+            WATCHER_SPACEDOCK_INTAKE_DIR=str(self.intake),
+            WATCHER_PASEO_RECORDS=str(self.root / "agents"),
+            WATCHER_CLAUDE_PROJECTS=str(self.root / "claude"),
+            WATCHER_CODEX_SESSIONS=str(self.root / "codex"),
+            PASEO_AGENT_ID=self.duty["agent_id"],
+        )
+
+    def write(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2))
+
+    def command(self, *args, code=0):
+        result = subprocess.run([str(arg) for arg in args], cwd=self.root, env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def install(self, source=PACKAGE):
+        return self.command(sys.executable, "-B", source / "install.py",
+                            "--program-dir", self.prefix, "--instance-dir", self.instance).stdout.strip()
+
+    def cli(self, *args, code=0):
+        return self.command(self.prefix / "watcher", *args, code=code).stdout
+
+    def notices(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def test_captain_channel_journal_and_explicit_ack(self):
+        self.install()
+        report = {"new": [{"id": "q-first-hand", "answered_at": {"utc": stamp(30)}}],
+                  "open": 0, "open_questions": []}
+        check = self.bin / "captain-channel"
+        check.write_text(f"#!{sys.executable}\nprint({json.dumps(report)!r})\n")
+        check.chmod(0o700)
+        self.write(self.instance / "seat.json", {"agent_id": "chief-holder", "host": "local",
+                                               "channel_cmd": str(check)})
+        self.cli("tick")
+        self.cli("tick")
+        event, = self.notices()
+        self.assertEqual((event["source"], event["kind"], event["recipient"], event["recipient_host"]),
+                         ("watcher", "captain-channel-queued", "chief-holder", "local"))
+        self.assertIn("q-first-hand", event["message"])
+        self.assertEqual(event["status"], "logged")
+        self.assertTrue(event["queued_at"])
+        self.assertIsNone(event["notified_at"])
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.cli("journal")), event)
+        self.assertEqual(self.cli("journal", "--recipient", "duty-holder"), "")
+        self.cli("journal", "--ack", "0" * 32, code=1)
+        receipt = json.loads(self.cli("journal", "--ack", event["id"]))
+        self.assertTrue(receipt["acknowledged_at"])
+        self.assertIsNone(receipt["notified_at"])
+        self.assertEqual(self.cli("journal"), "")
+        self.assertEqual(json.loads(self.cli("journal", "--all")), receipt)
+        self.assertEqual(json.loads(self.cli("journal", "--ack", event["id"])), receipt)
+        self.assertEqual(len(self.notices()), 2)
+
+    @contextmanager
+    def installed_runtime(self):
+        if not self.prefix.exists():
+            self.install()
+        program = self.prefix / "current" / "watcher"
+        env = {**self.env, "WATCHER_CONFIG_DIR": str(self.instance)}
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "path", [str(program.parent), *sys.path]):
+            yield runpy.run_path(str(program))["main"].__globals__
+
+    def test_note_request_retry_recovers_the_journal_event(self):
+        watch = {"target": "packet-holder", "host": "local", "alert_to": "seat"}
+        with self.installed_runtime() as handlers:
+            request = handlers["codex_note_request"]
+            attempted = []
+
+            def interrupt_before_append(stream, row):
+                attempted.append(row["id"])
+                raise OSError("interrupted before append")
+
+            def interrupt_before_receipt(*args):
+                raise InterruptedError("interrupted before receipt")
+
+            with patch.dict(handlers, append_notice=interrupt_before_append):
+                request(watch, "session-fixture", None, 90, None, False)
+            self.assertEqual(self.notices(), [])
+
+            with patch.dict(handlers, atomic_write=interrupt_before_receipt):
+                with self.assertRaises(InterruptedError):
+                    request(watch, "session-fixture", None, 90, None, False)
+            event, = self.notices()
+            self.cli("journal", "--ack", event["id"])
+            request(watch, "session-fixture", None, 90, None, False)
+            request(watch, "session-fixture", None, 90, None, False)
+            self.assertEqual(self.cli("journal"), "")
+            self.assertEqual(attempted, [event["id"]], "the retry uses the original ID even before the first append")
+            self.assertEqual(len(self.notices()), 2, "one notice and its acknowledgement")
+            folder = self.instance / "state" / "continuity" / "note-requests" / "session-fixture"
+            record, = folder.glob("*.json")
+            self.assertEqual(json.loads(record.read_text())["journal_id"], event["id"])
+
+    def test_note_request_keeps_prior_receipts_and_distinct_routes_and_windows(self):
+        watch = {"target": "packet-holder", "host": "local", "alert_to": "seat"}
+        sid = "session-fixture"
+        folder = self.instance / "state" / "continuity" / "note-requests" / sid
+        numbered = {"journal_id": "0" * 32, "recipient": "packet-holder", "send_result": "queued"}
+        legacy = {"recipient": "packet-holder", "send_result": "ok"}
+        with self.installed_runtime() as handlers:
+            request = handlers["codex_note_request"]
+            self.write(folder / "1-first.json", numbered)
+            self.write(folder / "earlier.json", legacy)
+            request(watch, sid, {"window_number": 1, "window_id": "first"}, 90, None, True)
+            request(watch, sid, {"window_number": 0, "window_id": "earlier"}, 90, None, True)
+            self.assertEqual(self.notices(), [])
+            successor = {**watch, "target": "packet-successor"}
+            first = {"window_number": 1, "window_id": "first"}
+            request(successor, sid, first, 90, None, True)
+            request({**successor, "host": "fixture-remote"}, sid, first, 90, None, True)
+            later = {**first, "window_number": 2}
+            request(successor, sid, later, 90, None, False)
+            request(watch, sid, later, 90, None, False)
+            request(successor, "different-session", first, 90, None, False)
+
+        events = self.notices()
+        self.assertEqual([event["recipient_host"] for event in events], ["local", "fixture-remote", "local", "local", "local"])
+        self.assertEqual(len({event["id"] for event in events}), 5)
+        self.assertEqual(json.loads((folder / "1-first.json").read_text()), numbered)
+        self.assertEqual(json.loads((folder / "earlier.json").read_text()), legacy)
+
+    def installer(self, *args, code=0):
+        return self.command(sys.executable, "-B", PACKAGE / "install.py", "--program-dir", self.prefix, *args, code=code)
+
+    PLUGIN = "delegated-engineering@delegated-engineering"
+
+    def plugin(self, home, side="claude", version="0.44.0", listed=True):
+        """A copy of this package's watcher as the plugin installed on one side of a home folder; returns the program."""
+        root = home / (".claude/plugins/cache/any-name/delegated-engineering" if side == "claude"
+                       else ".codex/plugins/cache/delegated-engineering/delegated-engineering") / version
+        shutil.copytree(PACKAGE, root / "watcher", ignore=shutil.ignore_patterns("__pycache__"))
+        if side == "claude" and listed:
+            self.write(home / ".claude/plugins/installed_plugins.json",
+                       {"version": 2, "plugins": {self.PLUGIN: [{"scope": "user", "installPath": str(root), "version": version}]}})
+        return root / "watcher" / "watcher"
+
+    def fixed(self, installed=True):
+        """A throwaway home folder for the test, with the plugin installed on the Claude side, and the two fixed folders under it."""
+        home = (self.root / "home").resolve()
+        home.mkdir(exist_ok=True)
+        self.env["HOME"] = str(home)
+        if installed and not (home / ".claude").exists():
+            self.plugin(home)
+        return home, home / ".config/delegated-engineering/watcher", home / ".local/state/delegated-engineering/watcher"
+
+    def test_an_install_told_no_instance_directory_uses_the_two_fixed_folders(self):
+        home, settings, state = self.fixed()
+        for inside, said in ((state.parent, "program and state directories must be separate"),
+                             (settings / "program", "program and instance directories must be separate")):
+            with self.subTest(program=inside):
+                self.assertIn(said, self.command(sys.executable, "-B", PACKAGE / "install.py", "--program-dir", inside, code=1).stderr)
+        self.assertEqual([path.name for path in home.iterdir()], [".claude"], "a refused install makes nothing under the home folder")
+        self.installer()
+        for folder in (settings, state):
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700, folder)
+        record, launcher = self.prefix / ".watcher-install", self.prefix / "watcher"
+        self.assertEqual(record.read_text(), f"{settings}\n{state}\n")
+        self.cli("tick")
+        self.assertTrue((state / "heartbeat.json").is_file())
+        self.assertFalse((settings / "state").exists())
+        self.installer()
+        self.env["WATCHER_STATE"] = str(self.root / "override")
+        self.cli("tick")
+        self.assertTrue((self.root / "override" / "heartbeat.json").is_file(), "a state variable the caller sets still comes first")
+        del self.env["WATCHER_STATE"]
+        self.assertIn("bound to another instance directory", self.installer("--instance-dir", settings, code=1).stderr)
+        self.assertIn("bound to another instance directory", self.installer("--instance-dir", self.root / "other", code=1).stderr)
+        self.assertNotEqual(self.command(sys.executable, "-B", PACKAGE / "install.py", "--program-dir", self.prefix,
+                                         "--state-dir", self.root / "elsewhere", code=2).stderr, "", "no state directory can be named")
+
+    def test_an_update_of_the_fixed_kind_takes_only_its_own_record_and_makes_no_folder(self):
+        home, settings, state = self.fixed()
+        self.installer()
+        self.cli("tick")
+        record, launcher = self.prefix / ".watcher-install", (self.prefix / "watcher").read_text()
+        good, heartbeat = record.read_text(), (state / "heartbeat.json").read_bytes()
+        (self.root / "relative state").mkdir(mode=0o700)
+        for name, text in (("a space after the state folder", good.rstrip("\n") + " \n"),
+                           ("a state folder that is not absolute", f"{settings}\nrelative state\n"),
+                           ("an empty second line", f"{settings}\n\n"),
+                           ("the record of an installation told an instance directory", f"{settings}\n"),
+                           ("three lines", good + "more\n")):
+            with self.subTest(name):
+                record.write_text(text)
+                self.assertIn("was not made with this home's two fixed folders", self.installer(code=1).stderr)
+        record.write_text(good)
+        aside = state.with_name("set aside")
+        for name, replace in (("the state folder is gone", lambda: None),
+                              ("the state folder is a link to the program folder", lambda: state.symlink_to(self.prefix)),
+                              ("the state folder is a link to another folder", lambda: state.symlink_to(aside)),
+                              ("the state folder is a file", lambda: state.write_text(""))):
+            with self.subTest(name):
+                state.rename(aside)
+                replace()
+                refused = self.installer(code=1).stderr
+                if name == "the state folder is gone":
+                    self.assertIn("is missing; an install makes no other", refused)
+                self.assertEqual((aside / "heartbeat.json").read_bytes(), heartbeat)
+                if state.is_symlink() or state.is_file():
+                    state.unlink()
+                self.assertFalse(state.exists(), "an update makes no folder in place of one that is gone")
+                aside.rename(state)
+        other = (self.root / "another home").resolve()
+        other.mkdir()
+        self.plugin(other)
+        self.env["HOME"] = str(other)
+        self.assertIn("was not made with this home's two fixed folders", self.installer(code=1).stderr)
+        self.assertEqual([path.name for path in other.iterdir()], [".claude"], "nothing is made under a home the installation was not made with")
+        self.env["HOME"] = str(home)
+        self.assertEqual(sorted(path.name for path in state.parent.iterdir()), ["watcher"], "no other state folder was made")
+        self.assertEqual((self.prefix / "watcher").read_text(), launcher, "the launcher names the state it always did")
+        self.installer()
+        self.assertIn("watcher last ran", self.cli("list"))
+
+    def test_a_fixed_folder_that_is_open_to_others_or_that_its_owner_cannot_use_is_refused(self):
+        home, settings, state = self.fixed()
+        state.mkdir(parents=True)
+        self.addCleanup(state.chmod, 0o700)
+        for mode in (0o755, 0o500, 0o600):
+            with self.subTest(oct(mode)):
+                state.chmod(mode)
+                self.assertIn("(mode 0700)", self.installer(code=1).stderr)
+                self.assertFalse((self.prefix / "watcher").exists(), "no launcher for a watcher that could not run")
+        state.chmod(0o700)
+        self.installer()
+        self.cli("tick")
+        state.chmod(0o755)
+        self.assertIn("(mode 0700)", self.installer(code=1).stderr)
+
+    def test_an_installation_told_an_instance_directory_is_as_it_always_was(self):
+        home, settings, state = self.fixed()
+        self.install()
+        record, launcher = self.prefix / ".watcher-install", self.prefix / "watcher"
+        self.assertEqual(record.read_text(), str(self.instance.resolve()) + "\n", "the record an earlier installer wrote and reads")
+        self.assertNotIn("WATCHER_INSTALL_STATE", launcher.read_text())
+        self.assertIn("name its --instance-dir", self.installer(code=1).stderr)
+        self.install()
+        self.cli("tick")
+        self.assertTrue((self.instance / "state" / "heartbeat.json").is_file())
+        self.assertEqual([path.name for path in home.iterdir()], [".claude"], "nothing was made in the home folder")
+
+    def test_the_fixed_kind_runs_the_installed_plugins_watcher_and_follows_its_updates(self):
+        home, settings, state = self.fixed()
+        first = home / ".claude/plugins/cache/any-name/delegated-engineering/0.44.0/watcher/watcher"
+        self.installer()
+        self.assertEqual(sorted(path.name for path in (self.prefix / "current").iterdir()), ["launch.py"], "no copy of the watcher is kept")
+        ran = lambda: json.loads((state / "heartbeat.json").read_text())["program"]
+        self.cli("tick")
+        self.assertEqual(ran(), str(first))
+        self.assertIn(f"  by {first}", self.cli("list"), "the list says which program ran the last pass")
+        newer = self.plugin(home, version="0.45.0")
+        self.assertTrue(first.is_file(), "the older version's folder is still there")
+        self.cli("tick")
+        self.assertEqual(ran(), str(newer), "the plugin was updated and nothing else was done")
+        elsewhere = self.root / "a session's own configuration"
+        self.write(elsewhere / "plugins/installed_plugins.json",
+                   {"version": 2, "plugins": {self.PLUGIN: [{"scope": "user", "installPath": str(first.parent.parent), "version": "0.44.0"}]}})
+        self.env["CLAUDE_CONFIG_DIR"] = str(elsewhere)
+        self.cli("tick")
+        self.assertEqual(ran(), str(newer), "a session's configuration variable does not change which copy is found")
+        time.sleep(1.1)  # the skip is told from the last pass by a time kept to the second
+        (state / "tick.lock").mkdir()
+        self.assertIn("SKIP another tick holds tick.lock", self.cli("tick"), "one pass at a time, whoever starts it")
+        (state / "tick.lock").rmdir()
+        skipped = self.cli("list")
+        self.assertIn("ticks skipped since (lock held)", skipped)
+        self.assertIn(f"  by {newer}", skipped, "the line for a skipped pass names the program too")
+        (home / ".claude/plugins/installed_plugins.json").write_text("not a list of plugins")
+        self.plugin(home, side="codex")
+        stopped = self.command(self.prefix / "watcher", "list", code=1).stderr
+        self.assertIn("Claude's list of installed plugins cannot be read", stopped, "Codex's copy is not run in its place")
+        self.assertIn("Claude's list of installed plugins cannot be read", self.installer(code=1).stderr)
+        (home / ".claude/plugins/installed_plugins.json").unlink()
+        self.assertIn("lists no user install", self.command(self.prefix / "watcher", "list", code=1).stderr,
+                      "a copy in Codex's folder, whether Codex installed it or someone put it back, is not run")
+
+    def test_a_copy_older_than_the_fixed_folders_still_keeps_its_state_in_them(self):
+        home, settings, state = self.fixed()
+        program = home / ".claude/plugins/cache/any-name/delegated-engineering/0.44.0/watcher/watcher"
+        text = program.read_text()
+        known = 'INSTALL_STATE = os.environ.get("WATCHER_INSTALL_STATE")'
+        self.assertEqual(text.count(known), 1)
+        program.write_text(text.replace(known, "INSTALL_STATE = None"))
+        self.installer()
+        self.cli("tick")
+        self.assertTrue((state / "heartbeat.json").is_file())
+        self.assertFalse((settings / "state").exists(), "a fresh heartbeat beside the settings would be a watcher with no watches")
+
+    def test_claudes_list_gives_the_watcher_or_a_reason_and_a_copy_in_codex_is_never_run(self):
+        sys.path.insert(0, str(PACKAGE))
+        import launch
+        listed = lambda *entries: {"version": 2, "plugins": {self.PLUGIN: list(entries)}}
+        user = lambda path: {"scope": "user", "installPath": str(path)}
+
+        def home(name, claude=None, codex=None, config=None):
+            """claude: None, or what its list holds given the installed copy's folder; codex: None, or how many versions its cache holds."""
+            folder = self.root / name
+            folder.mkdir()
+            if claude is not None:
+                copy = self.plugin(folder, listed=False).parent.parent
+                found = claude(copy)
+                (folder / ".claude/plugins/installed_plugins.json").write_text(found if isinstance(found, str) else json.dumps(found))
+            if codex is not None:
+                (folder / ".codex/plugins/cache/delegated-engineering/delegated-engineering").mkdir(parents=True)
+                for number in range(codex):
+                    self.plugin(folder, side="codex", version=f"0.4{number}.0")
+            if config is not None:
+                (folder / ".codex").mkdir(exist_ok=True)
+                (folder / ".codex/config.toml").write_text(config)
+            return folder
+
+        good = lambda copy: listed(user(copy))
+        entry = lambda **fields: (lambda copy: listed({"installPath": str(copy), **fields}))
+        cases = (("only Claude", dict(claude=good), "claude"),
+                 ("both", dict(claude=good, codex=1), "claude"),
+                 ("only Codex", dict(codex=1), "lists no user install"),
+                 ("Claude has only a project install", dict(claude=entry(scope="project"), codex=1), "lists no user install"),
+                 ("Claude lists other plugins", dict(claude=lambda copy: {"version": 2, "plugins": {}}, codex=1), "lists no user install"),
+                 ("Claude lists no install of this one", dict(claude=lambda copy: listed(), codex=1), "lists no user install"),
+                 ("neither", dict(), "lists no user install"),
+                 ("Claude's list is not JSON", dict(claude=lambda copy: "{", codex=1), "cannot be read"),
+                 ("Claude's list is not an object", dict(claude=lambda copy: [], codex=1), "cannot be read"),
+                 ("Claude's plugins is not an object", dict(claude=lambda copy: {"plugins": []}, codex=1), "cannot be read"),
+                 ("Claude's entries for it are an object", dict(claude=lambda copy: {"plugins": {self.PLUGIN: {}}}, codex=1), "cannot be read"),
+                 ("Claude's entries for it are text", dict(claude=lambda copy: {"plugins": {self.PLUGIN: ""}}, codex=1), "cannot be read"),
+                 ("Claude lists an entry that is no object", dict(claude=lambda copy: listed("user"), codex=1), "cannot be read"),
+                 ("Claude lists an entry with no scope", dict(claude=entry(), codex=1), "cannot be read"),
+                 ("Claude lists an entry with an empty scope", dict(claude=entry(scope=None), codex=1), "cannot be read"),
+                 ("Claude lists an entry with a scope it never had", dict(claude=entry(scope="everyone"), codex=1), "cannot be read"),
+                 ("Claude lists two user installs", dict(claude=lambda copy: listed(user(copy), user(copy)), codex=1), "2 user installs"),
+                 ("Claude lists a folder with no watcher", dict(claude=lambda copy: listed(user(copy / "gone")), codex=1), "there is no watcher at"),
+                 ("Claude lists a path that is not absolute", dict(claude=lambda copy: listed(user("relative-plugin")), codex=1), "no absolute path"),
+                 ("Claude lists a path that is no text", dict(claude=lambda copy: listed({"scope": "user", "installPath": 7}), codex=1), "no absolute path"))
+        for name, sides, expected in cases:
+            with self.subTest(name):
+                folder = home(name, **sides)
+                if expected == "claude":
+                    self.assertIn("/.claude/", str(launch.installed(folder)))
+                else:
+                    with self.assertRaises(launch.Unusable) as refused:
+                        launch.installed(folder)
+                    self.assertIn(expected, str(refused.exception))
+        dangling = home("Claude's list is a link to nothing", codex=1)
+        (dangling / ".claude/plugins").mkdir(parents=True)
+        (dangling / ".claude/plugins/installed_plugins.json").symlink_to(dangling / "nowhere")
+        with self.assertRaises(launch.Unusable):
+            launch.installed(dangling)
+        relative = home("a relative path beside the caller", claude=lambda copy: listed(user("here")))
+        (relative / "here/watcher").mkdir(parents=True)
+        (relative / "here/watcher/watcher").write_text("")
+        with patch("os.getcwd", return_value=str(relative)), self.assertRaises(launch.Unusable):
+            launch.installed(relative)
+
+    def test_the_installer_makes_nothing_when_no_installed_plugin_is_found(self):
+        home, settings, state = self.fixed(installed=False)
+        self.assertIn("Claude lists no user install", self.installer(code=1).stderr)
+        self.plugin(home, side="codex")
+        self.assertIn("Claude lists no user install", self.installer(code=1).stderr, "nor for a copy in Codex's folder")
+        self.assertEqual([path.name for path in home.iterdir()], [".codex"], "the installer made nothing")
+        self.assertFalse((self.prefix / "watcher").exists())
+
+    def git(self, cwd, *args, when=None):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        if when:
+            env.update(GIT_AUTHOR_DATE=when.isoformat(), GIT_COMMITTER_DATE=when.isoformat())
+        subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, env=env)
+
+    def scratch_project(self, name, cards, age, folder=(), gate_comment=False, bare=(), gate="review"):
+        """A scratch repository with a workflow, and one card per (slug, stage) committed `age` minutes ago;
+        each card has its own task worktree. The fake Spacedock answers as the real one does: a gate card
+        carries `gate-readiness`, a finished card `completed`, an initial card is dispatchable with
+        next != current, and `folder` slugs live in `<slug>/index.md`, `bare` slugs have no worktree yet."""
+        root = (self.root / name).resolve()
+        flow = root / "docs" / "dev"
+        flow.mkdir(parents=True)
+        flow.joinpath("README.md").write_text(
+            "---\nentity-type: task\nstate: $inline\nstages:\n  defaults:\n    concurrency: 2\n  states:\n"
+            "    - name: intake\n      initial: true\n    - name: scope\n      initial: true\n      gate: true\n    - name: build\n"
+            "      worktree: true\n    - name: %s\n      gate: true%s\n    - name: verify\n"
+            "    - name: done\n      terminal: true\n---\n\n# Scratch\n" % (gate, " # mandatory" if gate_comment else ""))
+        listed, paths, dispatchable = [], {}, []
+        for slug, stage in cards:
+            path = flow / slug / "index.md" if slug in folder else flow / (slug + ".md")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("---\nstatus: %s\n---\n" % stage + ("" if slug in bare else "worktree: .worktrees/%s\n" % slug))
+            paths[slug] = str(path)
+            entry = {"slug": slug, "id": slug, "status": stage, "worktree": "" if slug in bare else ".worktrees/" + slug,
+                     "gate-readiness": "validating" if stage in ("scope", gate) else "",
+                     "completed": "2026-01-01T00:00:00Z" if stage == "done" and slug != "unmarked" else ""}
+            listed.append(entry)
+            if stage == "scope":
+                entry["gate-readiness"] = ""
+                dispatchable.append({"slug": slug, "current": "scope", "next": "build", "worktree": "no"})
+            elif slug in bare:
+                dispatchable.append({"slug": slug, "current": stage, "next": stage, "worktree": "no"})
+        self.git(root, "init", "-q", "-b", "main")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "cards", when=datetime.now(timezone.utc) - timedelta(minutes=age))
+        for slug, _ in cards:
+            if slug not in bare:
+                self.git(root, "worktree", "add", "-q", "-b", slug, str(root / ".worktrees" / slug))
+        config = json.loads((self.root / "spacedock.json").read_text()) if (self.root / "spacedock.json").exists() else {}
+        config[str(root)] = {"definition_dir": str(flow), "entities": listed, "paths": paths,
+                             "dispatchable": dispatchable}
+        self.write(self.root / "spacedock.json", config)
+        return root
+
+    def set_agents(self, *agents):
+        self.write(self.root / "agents.json", [{"id": i, "status": status, "cwd": str(cwd), "archivedAt": None}
+                                              for i, status, cwd in agents])
+
+    def stopped(self):
+        return [row for row in self.notices() if row.get("kind") == "stopped-work"]
+
+    def test_stopped_work_wakes_each_target_once_backs_off_and_resets_on_a_commit(self):
+        self.install()
+        sender, worker, chief = "watcher-service-fixture", "worker-agent", "chief-agent"
+        root = self.scratch_project("project", [("stuck", "build")], age=31)
+        tree = root / ".worktrees" / "stuck"
+        self.set_agents((worker, "idle", tree), (chief, "idle", root), ("other-agent", "idle", self.root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief, "notify_host": "local"}])
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            self.assertEqual(args[:3], ("--no-wait", "--behavior", "queue"))
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            start = datetime.now(timezone.utc)
+            step, deliver = runtime["stopped_work_step"], runtime["sender_pass"]
+            policy = self.instance / "service-sender.json"
+            self.write(policy, {"agent_id": sender})
+            policy.chmod(0o600)
+
+            def deliver_all():
+                for event_id in list(deliver(SimpleNamespace(), sender)):
+                    runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+            step(start)
+            first = self.stopped()
+            self.assertEqual(sorted(row["recipient"] for row in first), [chief, worker])
+            self.assertTrue(all("stuck" in row["message"] and "build" in row["message"] for row in first))
+            deliver_all()
+            self.assertEqual(sorted(recipient for recipient, _ in calls), [chief, worker])
+            for recipient, prompt in calls:
+                timeline.update(agentId=recipient, items=[{
+                    "type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m-" + recipient,
+                    "agentMessage": {"sender": {"id": sender}, "text": prompt}}])
+                deliver_all()
+            deliver_all()
+            self.assertEqual(len(calls), 2)
+            events = {row["id"]: row for row in map(json.loads, self.cli("journal", "--all").splitlines())}
+            self.assertTrue(all(row["notified_at"] for row in events.values()))
+            step(start)
+            step(start + timedelta(minutes=29))
+            self.assertEqual(len(self.stopped()), 2)
+            step(start + timedelta(minutes=61))
+            self.assertEqual(len(self.stopped()), 4)
+            step(start + timedelta(minutes=70))
+            self.assertEqual(len(self.stopped()), 4)
+            self.git(tree, "commit", "-q", "--allow-empty", "-m", "work")
+            step(start + timedelta(minutes=5))
+            self.assertEqual(len(self.stopped()), 4)
+            step(start + timedelta(minutes=40))
+            self.assertEqual(len(self.stopped()), 6)
+
+    def test_stopped_work_skips_cards_that_are_not_working_and_agents_that_are_running(self):
+        self.install()
+        sender, worker, chief = "watcher-service-fixture", "worker-agent", "chief-agent"
+        root = self.scratch_project("project", [("a-scope", "scope"), ("b-gate", "review"), ("c-done", "done"),
+                                                ("d-build", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((worker, "running", root / ".worktrees" / "d-build"), (chief, "idle", root),
+                        ("scope-worker", "idle", root / ".worktrees" / "a-scope"))
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        rows = self.stopped()
+        self.assertEqual([row["recipient"] for row in rows], [chief])
+        self.assertIn("d-build", rows[0]["message"])
+
+        def cli(_options, verb, recipient, *args):
+            self.assertNotEqual(verb, "send", "a send reached an unregistered or running recipient")
+            return {"Id": recipient, "Archived": False, "Status": "running"}
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            with self.assertRaises(FileNotFoundError):
+                list(runtime["sender_pass"](SimpleNamespace(), sender))
+            policy = self.instance / "service-sender.json"
+            self.write(policy, {"agent_id": "someone-else"})
+            policy.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "identity"):
+                list(runtime["sender_pass"](SimpleNamespace(), sender))
+            self.write(policy, {"agent_id": sender})
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+        self.assertNotIn("submission", rows[0])
+
+    def test_a_terminal_or_initial_card_with_a_worktree_is_left_alone_without_completed_or_next(self):
+        self.install()
+        chief = "chief-agent"
+        root = self.scratch_project("project", [("unmarked", "done"), ("held", "intake"), ("d-build", "build")],
+                                    age=90)
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        rows = self.stopped()
+        self.assertEqual([row["recipient"] for row in rows], [chief])
+        self.assertIn("d-build", rows[0]["message"])
+
+    def check_queued_notice_after(self, change):
+        sender, chief = "service-fixture", "chief-fixture"
+        self.install()
+        root = self.scratch_project("repo", [("card", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        status = self.root / "spacedock.json"
+        configs = json.loads(status.read_text())
+        data = configs[str(root)]
+        card, = data["entities"]
+        path = Path(data["paths"]["card"])
+        sent = []
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return {}
+            sent.append(args[-1])
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        t = datetime.now(timezone.utc)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli, now=lambda: t):
+            runtime["stopped_work_step"](t)
+            self.assertEqual(len(self.stopped()), 1)
+            if change == "terminal":
+                card["status"] = "done"
+                path.write_text(path.read_text().replace("status: build", "status: done"))
+            elif change == "archived":
+                card["archived"] = "2026-12-08"
+                path.write_text(path.read_text().replace("status: build", "status: build\narchived: 2026-12-08"))
+            elif change == "new-commit":
+                self.git(root / card["worktree"], "commit", "-q", "--allow-empty", "-m", "resumed", when=t)
+            elif change == "reassigned-worktree":
+                new_tree = root / ".worktrees" / "replacement"
+                self.git(root, "worktree", "add", "-q", "-b", "replacement", str(new_tree))
+                self.git(new_tree, "commit", "-q", "--allow-empty", "-m", "new work", when=t)
+                card["worktree"] = ".worktrees/replacement"
+                path.write_text(path.read_text().replace("worktree: .worktrees/card", "worktree: .worktrees/replacement"))
+                self.write(status, configs)
+            if change in ("terminal", "archived"):
+                self.write(status, configs)
+                self.git(root, "commit", "-qam", change, when=t)
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+            self.assertEqual(len(sent), 1 if change == "unchanged" else 0)
+            if change != "unchanged":
+                self.assertIn("STOPPED-WORK-DROPPED", (self.instance / "state" / "alerts.log").read_text())
+                self.assertEqual(list(runtime["sender_pass"](SimpleNamespace(), sender)), [])
+
+    def test_a_queued_notice_is_dropped_when_its_card_reached_a_terminal_stage(self):
+        self.check_queued_notice_after("terminal")
+
+    def test_a_queued_notice_is_dropped_when_its_card_was_archived(self):
+        self.check_queued_notice_after("archived")
+
+    def test_a_queued_notice_is_dropped_when_its_card_got_a_new_commit(self):
+        self.check_queued_notice_after("new-commit")
+
+    def test_a_queued_notice_is_dropped_when_its_card_moved_to_another_worktree(self):
+        self.check_queued_notice_after("reassigned-worktree")
+
+    def test_a_queued_notice_for_an_unchanged_card_is_still_sent(self):
+        self.check_queued_notice_after("unchanged")
+
+    def test_a_worker_whose_folder_paseo_prints_under_the_home_folder_is_woken(self):
+        self.install()
+        worker, chief = "worker-agent", "chief-agent"
+        root = self.scratch_project("project", [("stuck", "build")], age=31)
+        tree = root / ".worktrees" / "stuck"
+        self.set_agents((worker, "idle", "~/" + str(tree.relative_to(self.root.resolve()))), (chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief, "notify_host": "local"}])
+        with self.installed_runtime() as runtime, patch.dict(os.environ, HOME=str(self.root.resolve())):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(sorted(row["recipient"] for row in self.stopped()), [chief, worker])
+
+    def test_workflows_with_the_same_folder_name_get_their_own_notices(self):
+        self.install()
+        chief = "chief-fixture"
+        root = (self.root / "repo").resolve()
+        definitions = [root / "left" / "delivery", root / "right" / "delivery"]
+        for p in definitions:
+            p.mkdir(parents=True)
+            (p / "README.md").write_text("---\nstages:\n  states:\n    - name: build\n---\n")
+            (p / "same.md").write_text("---\nstatus: build\n---\n")
+        t = datetime.now(timezone.utc)
+        self.git(root, "init", "-q", "-b", "main")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "both cards", when=t - timedelta(minutes=90))
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [
+            {"root": str(root), "notify": chief, "workflows": [str(p) for p in definitions]}])
+        with self.installed_runtime() as runtime:
+            original = runtime["tool_json"]
+
+            def tool_json(args, cwd=None):
+                if args[0] == "spacedock":
+                    definition = Path(args[args.index("--workflow-dir") + 1])
+                    if "--resolve" in args:
+                        return {"path": str(definition / "same.md")}
+                    if "--next" in args:
+                        return {"dispatchable": [{"slug": "same", "current": "build", "next": "build"}]}
+                    return {"entities": [{"slug": "same", "status": "build"}]}
+                return original(args, cwd)
+
+            with patch.dict(runtime, tool_json=tool_json):
+                runtime["stopped_work_step"](t)
+        rows = self.stopped()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sorted(("left/delivery" in row["message"], "right/delivery" in row["message"]) for row in rows),
+                         [(False, True), (True, False)])
+
+    def test_no_stage_flags_means_no_wake_and_one_log_line(self):
+        self.install()
+        chief = "chief-agent"
+        root = self.scratch_project("project", [("d-build", "build")], age=90)
+        (root / "docs" / "dev" / "README.md").write_text("---\nstages: [unclosed\n---\n")
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(self.stopped(), [])
+        alerts = (self.instance / "state" / "alerts.log").read_text()
+        self.assertEqual(alerts.count("STOPPED-WORK-ERROR dev no stage flags"), 1)
+        self.assertEqual(len(alerts.splitlines()), 1)
+
+    def test_a_stage_named_on_is_read_as_text_and_its_gate_is_left_alone(self):
+        self.install()
+        chief = "chief-agent"
+        root = self.scratch_project("project", [("b-gate", "on"), ("d-build", "build")], age=90,
+                                    gate_comment=True, gate="on")
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(["d-build" in row["message"] for row in self.stopped()], [True])
+
+    def test_a_folder_card_is_found_where_spacedock_resolves_it(self):
+        self.install()
+        chief = "chief-agent"
+        root = self.scratch_project("project", [("stuck", "build")], age=45, folder=("stuck",), bare=("stuck",))
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual([row["recipient"] for row in self.stopped()], [chief])
+
+    def test_a_gate_is_left_alone_however_the_workflow_page_writes_it(self):
+        self.install()
+        chief = "chief-agent"
+        root = self.scratch_project("project", [("b-gate", "review"), ("d-build", "build")], age=90,
+                                    gate_comment=True)
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(["d-build" in row["message"] for row in self.stopped()], [True])
+        self.assertFalse(any("b-gate" in row["message"] for row in self.stopped()))
+
+    def test_notices_queued_while_the_recipient_ran_are_not_all_sent_at_once(self):
+        self.install()
+        sender, chief = "watcher-service-fixture", "chief-agent"
+        root = self.scratch_project("project", [("stuck", "build")], age=31)
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        status, calls = {"now": "running"}, []
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": status["now"]}
+            if verb == "logs":
+                return {}
+            calls.append(recipient)
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        with self.installed_runtime() as runtime:
+            start = datetime.now(timezone.utc)
+            policy = self.instance / "service-sender.json"
+            self.write(policy, {"agent_id": sender})
+            policy.chmod(0o600)
+
+            def deliver_all(at):
+                with patch.dict(runtime, sender_paseo=cli, now=lambda: at):
+                    for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                        runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+            runtime["stopped_work_step"](start)
+            runtime["stopped_work_step"](start + timedelta(minutes=31))
+            self.assertEqual(len(self.stopped()), 2)
+            deliver_all(start + timedelta(minutes=32))
+            self.assertEqual(calls, [])
+            status["now"] = "idle"
+            deliver_all(start + timedelta(minutes=33))
+            deliver_all(start + timedelta(minutes=34))
+            self.assertEqual(len(calls), 1, "one send per card, target and activity inside the backoff")
+            deliver_all(start + timedelta(minutes=62))
+            self.assertEqual(len(calls), 1)
+            deliver_all(start + timedelta(minutes=63, seconds=1))
+            self.assertEqual(len(calls), 2)
+
+    def test_the_alert_log_is_not_followed_out_of_the_state_folder(self):
+        self.install()
+        chief = "chief-agent"
+        root = self.scratch_project("project", [("stuck", "build")], age=45)
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        outside = self.root / "outside.log"
+        outside.write_text("untouched\n")
+        (self.instance / "state").mkdir(parents=True)
+        (self.instance / "state" / "alerts.log").symlink_to(outside)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(outside.read_text(), "untouched\n")
+        self.assertEqual(len(self.stopped()), 1, "the notice is still queued in the journal")
+
+    def test_a_failing_spacedock_or_paseo_ls_logs_and_the_pass_goes_on(self):
+        self.install()
+        good = self.scratch_project("good", [("stuck", "build")], age=60)
+        bad = self.scratch_project("bad", [("stuck", "build")], age=60)
+        config = json.loads((self.root / "spacedock.json").read_text())
+        config[str(bad)]["fail"] = True
+        self.write(self.root / "spacedock.json", config)
+        self.set_agents(("chief-agent", "idle", good))
+        self.write(self.instance / "projects.json", [{"root": str(bad), "notify": "chief-agent"},
+                                                    {"root": str(good), "notify": "chief-agent"}])
+        self.cli("tick")
+        self.assertEqual([row["message"].count("stuck") > 0 for row in self.stopped()], [True])
+        alerts = (self.instance / "state" / "alerts.log").read_text()
+        self.assertEqual(alerts.count("STOPPED-WORK-ERROR"), 1)
+        self.assertEqual(json.loads((self.instance / "state" / "heartbeat.json").read_text())["result"], "ok")
+        self.env["FIXTURE_LS_FAIL"] = "1"
+        self.cli("tick")
+        self.assertEqual(len(self.stopped()), 1)
+        self.assertEqual((self.instance / "state" / "alerts.log").read_text().count("TICK-ERROR stopped_work_step"), 1)
+        self.assertIn("finished", json.loads((self.instance / "state" / "heartbeat.json").read_text()))
+
+    def test_a_wake_send_that_fails_or_is_uncertain_is_read_back_and_never_repeated(self):
+        self.install()
+        sender, chief = "watcher-service-fixture", "chief-agent"
+        root = self.scratch_project("project", [("stuck", "build")], age=45)
+        self.set_agents((chief, "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append(args[4])
+            return {}
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            policy = self.instance / "service-sender.json"
+            self.write(policy, {"agent_id": sender})
+            policy.chmod(0o600)
+            for _ in range(3):
+                for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                    runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+        self.assertEqual(len(calls), 1)
+        event = json.loads(self.cli("journal"))
+        self.assertEqual(event["submission"]["result"], "uncertain")
+        self.assertIsNone(event["notified_at"])
+
+    def test_clean_install_and_update(self):
+        first = self.install()
+        self.assertIn("watcher last ran: NEVER", self.cli("list"))
+        self.assertFalse((self.instance / "state").exists())
+        self.assertEqual(first, self.install())
+        source = self.root / "updated source"
+        source.mkdir()
+        for path in ("watcher", "seat_directory.py", "install.py"):
+            (source / path).write_bytes((PACKAGE / path).read_bytes())
+        with (source / "watcher").open("a") as changed:
+            changed.write("\n# update fixture\n")
+        marker = self.instance / "retained"
+        marker.write_bytes(b"private bytes\n")
+        previous = (self.prefix / "current").readlink()
+        self.assertNotEqual(self.install(source), first)
+        self.assertNotEqual((self.prefix / "current").readlink(), previous)
+        self.assertEqual(marker.read_bytes(), b"private bytes\n")
+        self.assertIn("watcher last ran: NEVER", self.cli("list"))
+        self.assertFalse((self.prefix / "current" / "retained").exists())
+        self.assertFalse((self.prefix / "current" / "state").exists())
+
+    def setup_provider(self, provider):
+        session = f"native-{provider}"
+        self.write(self.root / "agents" / "fixture" / "packet-holder.json",
+                   {"persistence": {"provider": provider, "sessionId": session}})
+        if provider == "codex":
+            transcript = self.root / "codex" / "2026" / "01" / "01" / f"rollout-fixture-{session}.jsonl"
+            usage = lambda n: {"payload": {"type": "token_count", "info": {"last_token_usage": {"total_tokens": n}}}}
+            compaction = {"type": "compacted", "timestamp": stamp(90),
+                          "payload": {"window_id": "native-event", "window_number": 1, "previous_window_id": "w0"}}
+        else:
+            transcript = self.root / "claude" / "fixture" / f"{session}.jsonl"
+            usage = lambda n: {"type": "assistant", "message": {"usage": {"input_tokens": n, "output_tokens": 0}}}
+            compaction = {"type": "system", "subtype": "compact_boundary", "uuid": "native-event",
+                          "timestamp": stamp(90), "compactMetadata": {"preTokens": 700, "postTokens": 120}}
+        transcript.parent.mkdir(parents=True)
+        return session, transcript, usage, compaction
+
+    def test_provider_continuity_from_installed_entry(self):
+        for provider in ("claude", "codex"):
+            with self.subTest(provider=provider):
+                self.check_provider(provider)
+
+    def check_provider(self, provider):
+        self.install()
+        session, transcript, usage, compaction = self.setup_provider(provider)
+        transcript.write_text(json.dumps(usage(100)) + "\n")
+        episode = self.note_dir / "episodes" / provider / "index.md"
+        episode.parent.mkdir(parents=True)
+        self.write(self.instance / "continuity.json",
+                   {"episodes": str(episode.parents[1]), "episodes_base": str(self.note_dir)})
+        note_ref = f"{provider}-note-v1.md"
+        note = self.note_dir / note_ref
+        sha = hashlib.sha256(NOTE.encode()).hexdigest()
+        role_sha = hashlib.sha256(self.guide.read_bytes()).hexdigest()
+        episode.write_text(f"---\nstatus: compaction\nrole: first-officer\nholder: packet-holder\n"
+                           f"native-session: {session}\nnote-ref: {note_ref}\nnote-sha256: {sha}\n"
+                           f"note-time: {stamp(60)}\nrole-ref: role.md\nrole-revision: fixture-v1\n"
+                           f"role-files: '[\"role.md {role_sha}\"]'\n---\n")
+        if self.log.exists():
+            self.log.unlink()
+        watch = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                         "--alert-on", "context", "--ctx-max", "1000").strip().splitlines()[-1]
+        self.cli("tick")
+        self.assertEqual(self.notices(), [])
+        with transcript.open("a") as stream:
+            stream.write(json.dumps(usage(950)) + "\n")
+        self.cli("tick")
+        self.cli("tick")
+        first = self.notices()
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["recipient"], "packet-holder")
+        self.assertIn("five fields: goal, position, completed, next action or wait, and detail pointers", first[0]["message"])
+        self.assertIn("Spacedock state branch", first[0]["message"])
+        note.write_text(NOTE)
+        with transcript.open("a") as stream:
+            stream.write(json.dumps(compaction) + "\n")
+        self.cli("tick")
+        self.cli("tick")
+        messages = self.notices()
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[1]["recipient"], first[0]["recipient"])
+        prompt = messages[1]["message"]
+        self.assertIn(f"Native {provider.title()} compaction", prompt)
+        self.assertIn(NOTE, prompt)
+        stem = self.instance / "state" / "continuity" / f"{session}-1-native-event"
+        intent = json.loads(stem.with_suffix(".json").read_text())
+        self.assertEqual(intent["note_sha256"], sha)
+        readback = Path(str(stem) + ".readback.md")
+        readback.write_text(f"WATCHER-COMPACTION {session} 1 native-event\nPending: review {note_ref} {sha}.\n")
+        self.cli("tick")
+        acknowledgement = json.loads(Path(str(stem) + ".readback.json").read_text())
+        self.assertEqual(acknowledgement["status"], "readback present")
+        self.assertIn(sha, readback.read_text())
+        self.cli("stop", watch)
+
+    def test_remote_idle_alert_survives_interrupted_observations(self):
+        self.install()
+        watch = self.cli("register", "packet-holder", "--host", "ssh://fixture.example",
+                         "--alert-on", "idle", "--alert-to", "duty-holder").strip()
+        observation = self.root / "observation.json"
+        original = {"Status": "error", "UpdatedAt": stamp(10)}
+        self.write(observation, original)
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 1)
+        self.assertIn("acknowledged 1", self.cli("ack", watch, "idle"))
+
+        self.write(observation, {"timeout": True})
+        self.cli("tick")
+        self.write(observation, original)
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 1, "a timeout must preserve the acknowledged episode")
+
+        self.write(observation, dict(original, Status="running"))
+        self.cli("tick")
+        self.write(observation, original)
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 1, "an unchanged timestamp is the same episode")
+
+        self.write(observation, dict(original, UpdatedAt=stamp(20)))
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 2)
+        self.assertIn("acknowledged 1", self.cli("ack", watch, "idle"))
+        self.write(observation, original)
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 2, "a stale observation must not alert")
+
+    def watched(self, alert_to="duty-holder", status="running"):
+        self.install()
+        self.cli("register", "packet-holder", "--host", "ssh://fixture.example", "--alert-on", "idle", "--alert-to", alert_to)
+        self.write(self.root / "observation.json", {"Status": status, "UpdatedAt": stamp(10)})
+
+    @contextmanager
+    def watcher_in_process(self):
+        import contextlib, io
+        program = self.prefix / "current" / "watcher"
+        env = {**self.env, "WATCHER_CONFIG_DIR": str(self.instance)}
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "path", [str(program.parent), *sys.path]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            yield runpy.run_path(str(program))["finish_watch"].__globals__
+
+    def one_watch_file(self):
+        watch, = (self.instance / "state" / "watches").glob("*.json")
+        return watch
+
+    def test_a_wait_replaced_by_a_command_while_a_pass_is_out_survives_the_pass_save(self):
+        """The seat's reproduction of 2026-12-02: a pass read the watch, a command replaced its wait, and the pass's
+        save put the earlier wait back, so the new wait's looks and deadline were lost with no error."""
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the first build", "--id", "one", "--every", "5", "--box", "30",
+                 "--task-minutes", "30")
+        with self.watcher_in_process() as watcher:
+            in_pass = watcher["load_watches"]()[0]   # the pass reads the watches
+            watcher["remember_loaded"](in_pass)
+            self.cli("unwait", "packet-holder", "--id", "one")   # then commands end the wait and register another
+            self.cli("wait", "packet-holder", "--for", "the continuation", "--id", "two", "--every", "5", "--box", "10",
+                     "--task-minutes", "10")
+            by_command = json.loads(self.one_watch_file().read_text())
+            w, = in_pass
+            w["wait"]["looks"] = 3                              # what a pass does to the copy it read
+            watcher["finish_watch"](w, None)                    # and the pass saves
+        after = json.loads(self.one_watch_file().read_text())
+        self.assertEqual(after["wait"], by_command["wait"], "the command's wait stands")
+        self.assertEqual(after["wait"]["id"], "two")
+        self.assertEqual(after["task_limit"], by_command["task_limit"], "and so does its task deadline")
+        self.assertNotIn("_as_loaded", after)
+
+    def test_a_wait_ended_by_a_command_while_a_pass_is_out_does_not_come_back(self):
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the first build", "--id", "one", "--every", "5", "--box", "30",
+                 "--task-minutes", "30")
+        with self.watcher_in_process() as watcher:
+            in_pass = watcher["load_watches"]()[0]
+            watcher["remember_loaded"](in_pass)
+            self.cli("unwait", "packet-holder", "--id", "one")
+            watcher["finish_watch"](in_pass[0], None)
+        after = json.loads(self.one_watch_file().read_text())
+        self.assertNotIn("wait", after)
+        self.assertNotIn("task_limit", after)
+
+    def test_with_no_command_in_between_the_pass_keeps_what_it_did_to_the_wait(self):
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the first build", "--id", "one", "--every", "5", "--box", "30")
+        with self.watcher_in_process() as watcher:
+            in_pass = watcher["load_watches"]()[0]
+            watcher["remember_loaded"](in_pass)
+            w, = in_pass
+            w["wait"]["looks"] = 3
+            w["wait"]["last_look"] = "2026-01-01T00:00:10Z"
+            watcher["finish_watch"](w, None)
+        after = json.loads(self.one_watch_file().read_text())
+        self.assertEqual((after["wait"]["id"], after["wait"]["looks"], after["wait"]["last_look"]), ("one", 3, "2026-01-01T00:00:10Z"))
+
+    def command_in_the_window(self, *args, setup=None):
+        """Run `finish_watch` in-process with a real watcher command started as a second process once the pass has
+        re-read the file and before it saves. Returns (command exited inside the window, the file after)."""
+        import time
+        with self.watcher_in_process() as watcher:
+            in_pass = watcher["load_watches"]()[0]
+            watcher["remember_loaded"](in_pass)
+            w, = in_pass
+            w["last_obs"] = "written by the pass"
+            real_keep, seen = watcher["keep_acks"], {}
+
+            def keep_then_let_a_command_run(x):
+                real_keep(x)
+                proc = subprocess.Popen([str(self.prefix / "watcher"), *args], cwd=self.root, env=self.env,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                seen["proc"] = proc
+                deadline = time.monotonic() + 3
+                while proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                seen["done_in_window"] = proc.poll() is not None
+
+            watcher["keep_acks"] = keep_then_let_a_command_run
+            watcher["finish_watch"](w, None)
+        out, err = seen["proc"].communicate(timeout=10)
+        self.assertEqual(seen["proc"].returncode, 0, out + err)
+        return seen["done_in_window"], json.loads(self.one_watch_file().read_text())
+
+    def test_a_wait_written_after_the_pass_re_read_and_before_its_save_waits_for_the_save_and_stands(self):
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the first build", "--id", "one", "--every", "5", "--box", "30",
+                 "--task-minutes", "30")
+        done, after = self.command_in_the_window("wait", "packet-holder", "--for", "the continuation", "--id", "two",
+                                                 "--every", "5", "--box", "10", "--task-minutes", "10")
+        self.assertFalse(done, "the command must wait for the pass's lock")
+        self.assertEqual(after["wait"]["id"], "two")
+        self.assertEqual(after["task_limit"]["id"], "two")
+        self.assertEqual(after["last_obs"], "written by the pass", "the command saved on top of the pass's save")
+        self.assertNotIn("_as_loaded", after)
+
+    def test_a_wait_ended_after_the_pass_re_read_and_before_its_save_does_not_come_back(self):
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the first build", "--id", "one", "--every", "5", "--box", "30",
+                 "--task-minutes", "30")
+        done, after = self.command_in_the_window("unwait", "packet-holder", "--id", "one")
+        self.assertFalse(done, "the command must wait for the pass's lock")
+        self.assertNotIn("wait", after)
+        self.assertNotIn("task_limit", after)
+        self.assertEqual(after["last_obs"], "written by the pass")
+
+    def test_a_watch_lock_file_is_not_a_watch_and_not_a_bad_file(self):
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "x", "--id", "one", "--every", "5", "--box", "30")
+        self.assertTrue(list((self.instance / "state" / "watches").glob("*.lock")))
+        with self.watcher_in_process() as watcher:
+            good, bad, err = watcher["load_watches"]()
+        self.assertEqual((len(good), bad, err), (1, [], None))
+
+    def test_a_pass_that_cannot_take_the_watch_lock_writes_nothing_and_says_so(self):
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the first build", "--id", "one", "--every", "5", "--box", "30",
+                 "--task-minutes", "30")
+        watch = self.one_watch_file()
+        with self.watcher_in_process() as watcher:
+            in_pass = watcher["load_watches"]()[0]
+            watcher["remember_loaded"](in_pass)
+            self.cli("unwait", "packet-holder", "--id", "one")
+            self.cli("wait", "packet-holder", "--for", "the continuation", "--id", "two", "--every", "5", "--box", "10",
+                     "--task-minutes", "10")
+            by_command = watch.read_bytes()
+            lock = watch.with_suffix(".lock")
+            lock.unlink()
+            lock.mkdir()                      # the lock can no longer be opened
+            w, = in_pass
+            w["last_obs"] = "written by the pass"
+            raised = watcher["finish_watch"](w, None)
+        self.assertEqual(raised, "WatchLockUnavailable", "the pass's result names the watch it did not write")
+        self.assertEqual(watch.read_bytes(), by_command, "what the command committed stands, byte for byte")
+        self.assertIn("not written: its lock could not be taken", (self.instance / "state" / "alerts.log").read_text())
+
+    def test_a_wait_that_registers_nothing_fails_and_says_so(self):
+        import argparse
+        self.watched()
+        watch = self.one_watch_file()
+        with self.watcher_in_process() as watcher:
+            stale = watcher["wait_targets"]("packet-holder")       # read while the watch is active
+            self.cli("stop", watch.stem, "--reason", "stopped meanwhile")
+            watcher["wait_targets"] = lambda prefix, host=None: stale
+            with self.assertRaises(SystemExit) as refused:
+                watcher["cmd_wait"](argparse.Namespace(target="packet-holder", what="a build", id="one", every=5.0, box=15.0,
+                                                       task_minutes=None))
+        self.assertIn("no longer active; nothing was registered", str(refused.exception.code))
+        self.assertNotIn("wait", json.loads(watch.read_text()))
+
+    def time_up(self):
+        return [send for send in self.notices() if "condition time-up" in send["message"]]
+
+    def test_the_tasks_minutes_running_out_alert_once_whatever_the_first_officer_is_doing(self):
+        """docs/adr/0148: the task's deadline is its own condition, apart from an overdue look, which is told only of a
+        stopped target."""
+        import time
+        for route, alert_to in (("the seat route", "duty-holder"), ("the direct route", "packet-holder")):
+            for status in ("running", "idle"):
+                with self.subTest(route=route, status=status):
+                    self.setUp()
+                    self.watched(alert_to, status)
+                    self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "5", "--box", "15",
+                             "--task-minutes", "0.02")
+                    time.sleep(2.5)
+                    self.cli("tick")
+                    self.cli("tick")
+                    sent = self.time_up()
+                    self.assertEqual(len(sent), 1, self.notices())
+                    self.assertEqual(sent[0]["recipient"], alert_to)
+                    self.assertIn("the task's approved minutes ran out", sent[0]["message"])
+                    self.assertIn("the worker is left running", sent[0]["message"])
+
+    def test_an_earlier_box_is_not_the_tasks_deadline(self):
+        import time
+        self.watched(status="idle")
+        self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "0.01", "--box", "0.02",
+                 "--task-minutes", "30")
+        time.sleep(2.5)
+        self.cli("tick")
+        self.assertEqual(self.time_up(), [], "the wait's own box has passed; the task's minutes have not")
+        self.assertTrue(any("condition waiting" in send["message"] for send in self.notices()), "the overdue look is told as itself")
+
+    def test_another_wait_on_the_same_first_officer_leaves_the_tasks_deadline_standing(self):
+        import time
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "5", "--box", "15",
+                 "--task-minutes", "0.02")
+        self.cli("wait", "packet-holder", "--for", "a reply from the seat", "--id", "seat-reply", "--every", "5", "--box", "15")
+        self.assertIn("task-deadline=", self.cli("list"))
+        self.cli("unwait", "packet-holder", "--id", "seat-reply")
+        time.sleep(2.5)
+        self.cli("tick")
+        self.assertEqual(len(self.time_up()), 1, "an unrelated wait, registered and ended, does not drop the deadline")
+
+    def test_the_workers_return_and_an_ordinary_wait_send_no_time_up(self):
+        import time
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "5", "--box", "15",
+                 "--task-minutes", "0.02")
+        self.cli("wait", "packet-holder", "--for", "a reply from the seat", "--id", "seat-reply", "--every", "5", "--box", "15")
+        self.assertIn("task deadline implementation-1 ended", self.cli("unwait", "packet-holder", "--id", "implementation-1"))
+        time.sleep(2.5)
+        self.cli("tick")
+        self.assertEqual(self.time_up(), [], "its worker came back: the deadline is cleared though another wait is open")
+        self.cli("unwait", "packet-holder", "--id", "seat-reply")
+        self.cli("wait", "packet-holder", "--for", "a report", "--id", "report-1", "--every", "0.01", "--box", "0.02")
+        time.sleep(2.5)
+        self.cli("tick")
+        self.assertEqual(self.time_up(), [], "an ordinary wait past its box says nothing of a task's minutes")
+        self.cli("wait", "packet-holder", "--for", "x", "--id", "x-1", "--every", "1", "--box", "2", "--task-minutes", "0", code=1)
+
+    def test_a_bare_unwait_ends_the_open_wait_and_leaves_another_workers_deadline(self):
+        import time
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "5", "--box", "15",
+                 "--task-minutes", "0.04")
+        self.cli("wait", "packet-holder", "--for", "a reply from the seat", "--id", "seat-reply", "--every", "5", "--box", "15")
+        out = self.cli("unwait", "packet-holder")
+        self.assertIn("wait seat-reply ended", out)
+        self.assertNotIn("task deadline", out, "a bare unwait ends the wait that is open, not another worker's deadline")
+        self.assertIn("DEADLINE", self.cli("list"), "the standing deadline is shown though no wait is open")
+        self.cli("unwait", "packet-holder", code=1)
+        time.sleep(3.5)
+        self.cli("tick")
+        self.assertEqual(len(self.time_up()), 1, "worker implementation-1 is still out: its deadline alerts")
+        self.assertIn("task deadline implementation-1 ended", self.cli("unwait", "packet-holder", "--id", "implementation-1"))
+
+    def test_a_bare_unwait_of_the_workers_own_wait_ends_its_deadline(self):
+        import time
+        self.watched()
+        self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "5", "--box", "15",
+                 "--task-minutes", "0.02")
+        out = self.cli("unwait", "packet-holder")
+        self.assertIn("task deadline implementation-1 ended", out)
+        time.sleep(2.5)
+        self.cli("tick")
+        self.assertEqual(self.time_up(), [])
+
+    def test_the_same_dispatch_registered_again_keeps_its_deadline_and_is_told_once(self):
+        import time
+        register = lambda minutes: self.cli("wait", "packet-holder", "--for", "the build of task t", "--id", "implementation-1", "--every", "5",
+                                            "--box", "15", "--task-minutes", minutes)
+        deadline = lambda text: re.search(r"task-deadline=(\S+)", text).group(1)
+        self.watched()
+        first = deadline(register("0.05"))
+        time.sleep(2)
+        self.assertEqual(deadline(register("0.05")), first, "the identical registration does not move the deadline")
+        time.sleep(2.5)
+        self.cli("tick")
+        self.assertEqual(len(self.time_up()), 1, "told at the original time")
+        register("0.05")
+        self.cli("tick")
+        self.assertEqual(len(self.time_up()), 1, "registering again after the notice, with no new dispatch, tells nothing more")
+        later = deadline(self.cli("wait", "packet-holder", "--for", "the second build", "--id", "implementation-2", "--every", "5", "--box", "15",
+                                  "--task-minutes", "30"))
+        self.assertNotEqual(later, first, "a fresh dispatch has its own deadline")
+
+    def test_a_watch_alerts_once_on_context_at_ninety_whatever_the_provider_and_whatever_levels_it_was_given(self):
+        # blocks: a notice at 60 percent, asking for a continuity note while most of the window is free, and a line that
+        # differs by provider; his words: one line, 90, for both
+        for provider in ("claude", "codex"):
+            with self.subTest(provider=provider):
+                self.install()
+                _, transcript, usage, _ = self.setup_provider(provider)
+                transcript.write_text(json.dumps(usage(100)) + "\n")
+                if self.log.exists():
+                    self.log.unlink()
+                for stale in ((), ("--levels", "60,88"), ("--ctx-pct", "88"), ("--ctx-pct", "60")):
+                    watch = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                                     "--alert-on", "context", "--ctx-max", "1000", *stale).strip().splitlines()[-1]
+                    saved = json.loads((self.instance / "state" / "watches" / f"{watch}.json").read_text())
+                    self.assertEqual(saved["ctx_pct"], 90, stale)
+                    self.assertNotIn("levels", saved, stale)
+                    self.cli("stop", watch)
+                watch = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                                 "--alert-on", "context", "--ctx-max", "1000").strip().splitlines()[-1]
+                path = self.instance / "state" / "watches" / f"{watch}.json"
+                inherited = json.loads(path.read_text())
+                inherited.update({"levels": [60, 88], "levels_state": {}, "ctx_pct": 88})
+                path.write_text(json.dumps(inherited))
+                plain = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                                 "--alert-on", "context", "--ctx-max", "1000").strip().splitlines()[-1]
+                plain_path = self.instance / "state" / "watches" / f"{plain}.json"
+                plain_path.write_text(json.dumps({**json.loads(plain_path.read_text()), "ctx_pct": 88}))
+                for used in (650, 880, 895):
+                    with transcript.open("a") as stream:
+                        stream.write(json.dumps(usage(used)) + "\n")
+                    self.cli("tick")
+                    self.cli("tick")
+                    self.assertEqual(self.notices(), [], f"nothing is sent at {used} of 1000")
+                after = json.loads(path.read_text())
+                self.assertEqual((after["ctx_pct"], "levels" in after), (90, False), "the inherited levels are retired where the watch is read")
+                with transcript.open("a") as stream:
+                    stream.write(json.dumps(usage(910)) + "\n")
+                self.cli("tick")
+                self.cli("tick")
+                self.cli("tick")
+                self.assertEqual(json.loads(plain_path.read_text())["ctx_pct"], 90, "a saved plain 88 is the one line too")
+                self.assertTrue(self.notices(), "the line is crossed at 91 percent")
+                self.tearDown()
+                self.setUp()
+
+    def test_a_token_line_governs_a_codex_watch_bound_to_no_role(self):
+        # blocks: a Codex watch registered on a count of tokens, bound to no seat role, that says nothing at that count
+        # and then asks for a note at the percentage line instead
+        self.install()
+        _, transcript, usage, _ = self.setup_provider("codex")
+        transcript.write_text(json.dumps(usage(599)) + "\n")
+        if self.log.exists():
+            self.log.unlink()
+        self.cli("register", "packet-holder", "--alert-to", "seat", "--alert-on", "context", "--ctx-tokens", "600")
+        self.cli("tick")
+        self.assertEqual(self.notices(), [], "below the count")
+        counts = []
+        for used in (600, 600, 900000):
+            with transcript.open("a") as stream:
+                stream.write(json.dumps(usage(used)) + "\n")
+            self.cli("tick")
+            counts.append(len(self.notices()))
+        self.assertEqual(counts, [1, 1, 1], "one alert at the count, none again, and none at the percentage line")
+        self.assertNotIn("90%", self.notices()[0]["message"])
+
+    def test_current_holder_is_read_and_stale_watch_is_suppressed(self):
+        self.install()
+        for name in ("chief", "on-duty", "packet:fixture"):
+            self.assertEqual(json.loads(self.cli("intake", "role", name)), self.directory["roles"][name])
+        _, transcript, usage, _ = self.setup_provider("codex")
+        transcript.write_text(json.dumps(usage(950)) + "\n")
+        watch = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                         "--alert-on", "context", "--ctx-max", "1000").strip()
+        prior, next_ = self.root / "former.json", self.root / "successor.json"
+        self.write(prior, self.target)
+        self.write(next_, {**self.successor, "parent": None})
+        action = ("intake", "promote", "packet:fixture", "--generation", "1", "--former", prior,
+                  "--successor-readback", next_, "--checkpoint", "checkpoint-v1")
+        self.cli(*action, code=1)
+        self.write(next_, self.successor)
+        current = json.loads(self.cli(*action))
+        self.assertEqual(current["holder"], self.successor)
+        self.assertEqual(current["conversation_url"], self.successor["conversation_url"])
+        self.cli(*action, code=1)
+        self.cli("tick")
+        self.assertEqual(self.notices(), [])
+        state = json.loads((self.instance / "state" / "watches" / f"{watch}.json").read_text())
+        self.assertEqual(state["stop_reason"], "seat-holder-changed")
+
+    def test_a_retired_domain_deputy_row_stays_readable_and_acts_on_nothing(self):
+        self.install()
+        _, transcript, usage, _ = self.setup_provider("codex")
+        transcript.write_text(json.dumps(usage(950)) + "\n")
+        context = ("--alert-on", "context", "--ctx-max", "1000")
+        old = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                       *context).strip()
+        saved = self.instance / "state" / "watches" / f"{old}.json"
+        self.write(saved, {**json.loads(saved.read_text()), "seat_role": "domain-deputy:fixture"})
+        retired = role(self.target, "deputy-grant", self.successor)
+        self.directory["roles"]["domain-deputy:fixture"] = retired
+        self.directory["roles"]["packet:fixture"]["parent_role"] = "domain-deputy:fixture"
+        self.write(self.intake / "intake.json", self.directory)
+
+        self.assertEqual(json.loads(self.cli("intake", "role", "domain-deputy:fixture")), retired)
+        refused = self.command(self.prefix / "watcher", "register", "packet-holder", "--alert-to", "seat",
+                               "--seat-role", "domain-deputy:fixture", *context, code=1)
+        self.assertIn("retired role", refused.stderr)
+        prior, next_ = self.root / "former.json", self.root / "successor.json"
+        self.write(prior, self.target)
+        self.write(next_, self.successor)
+        for name in ("domain-deputy:fixture", "packet:fixture"):
+            refused = self.command(self.prefix / "watcher", "intake", "promote", name, "--generation", "1",
+                                   "--former", prior, "--successor-readback", next_,
+                                   "--checkpoint", "checkpoint-v1", code=1)
+            self.assertIn("retired role", refused.stderr)
+        self.assertEqual(json.loads((self.intake / "intake.json").read_text()), self.directory)
+
+        kept = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture",
+                        "--alert-on", "idle").strip()
+        self.write(self.root / "observation.json", {"Status": "error", "UpdatedAt": stamp(10)})
+        self.cli("tick")
+        self.assertEqual(json.loads(saved.read_text())["stop_reason"], "role-retired")
+        self.assertEqual([send["recipient"] for send in self.notices()], ["chief-holder"])
+        self.assertIn(kept, self.notices()[0]["message"])
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 1)
+
+        del self.directory["roles"]["packet:fixture"]["parent_role"]
+        self.write(self.intake / "intake.json", self.directory)
+        self.write(next_, self.successor)
+        current = json.loads(self.cli("intake", "promote", "packet:fixture", "--generation", "1", "--former", prior,
+                                      "--successor-readback", next_, "--checkpoint", "checkpoint-v1"))
+        self.assertEqual(current["holder"], self.successor)
+        self.cli("register", "duty-holder", "--alert-to", "seat", "--seat-role", "on-duty", "--alert-on", "idle")
+
+    def test_cutover_from_a_domain_deputy_settles_reroutes_and_adopts_once(self):
+        self.install()
+        idle = ("--alert-on", "idle")
+        role_watch = ("register", "packet-holder", "--alert-to", "seat", "--seat-role", "packet:fixture", *idle)
+        ended = self.cli("register", "packet-holder", "--alert-to", "duty-holder", "--seat-role",
+                         "packet:fixture", "--alert-on", "permission").strip()
+        watch = self.cli(*role_watch).strip()
+        saved = self.instance / "state" / "watches" / f"{ended}.json"
+        retry = {"cond": "expired", "detail": "watch reached its end time", "name": "packet-holder", "ticks": 1}
+        self.write(saved, {**json.loads(saved.read_text()), "seat_role": "domain-deputy:fixture",
+                           "status": "stopped", "stop_reason": "expired", "end_retry": retry})
+        deputy = actor("deputy-holder", self.target["parent"])
+        self.directory["roles"]["domain-deputy:fixture"] = role(deputy, "deputy-grant")
+        former_parent = {"server_id": deputy["server_id"], "agent_id": deputy["agent_id"]}
+        self.directory["roles"]["packet:fixture"]["holder"] = {**self.target, "parent": former_parent}
+        self.write(self.intake / "intake.json", self.directory)
+        self.write(self.root / "observation.json", {"Status": "error", "UpdatedAt": stamp(10)})
+
+        self.cli("tick")
+        settled = json.loads(saved.read_text())
+        self.assertNotIn("end_retry", settled)
+        self.assertEqual({**retry, "reason": "role-retired"},
+                         {key: value for key, value in settled["end_retry_settled"].items() if key != "settled_at"})
+        self.assertEqual([send["recipient"] for send in self.notices()], ["chief-holder"])
+        self.assertIn(watch, self.notices()[0]["message"])
+
+        prior, next_ = self.root / "former.json", self.root / "successor.json"
+        self.write(prior, {**self.target, "parent": former_parent})
+        self.write(next_, {**self.successor, "parent": former_parent})
+        promote = ("intake", "promote", "packet:fixture", "--generation", "1", "--former", prior,
+                   "--successor-readback", next_, "--checkpoint", "checkpoint-v1")
+        refused = self.command(self.prefix / "watcher", *promote, code=1)
+        self.assertIn("run intake adopt first", refused.stderr)
+
+        route = {"role": "packet:fixture", "holder": "packet-holder", "generation": 1,
+                 "alerts_to": {"agent_id": "chief-holder", "host": "local"},
+                 "chief": "chief-holder", "to_chief": True}
+        explicit = self.cli("register", "packet-holder", "--alert-to", "duty-holder", "--seat-role",
+                            "packet:fixture", "--alert-on", "permission").strip()
+
+        def read_route():
+            seen = json.loads(self.cli("intake", "route", "packet:fixture"))
+            watches = {row["id"]: (row["alerts_to"], row["alerts_to_host"]) for row in seen.pop("active_watches")}
+            self.assertEqual(seen, route)
+            return watches
+        both = {watch: ("chief-holder", "local"), explicit: ("duty-holder", "local")}
+        self.assertEqual(read_route(), both)
+        adopted = json.loads(self.cli("intake", "adopt", "packet:fixture"))
+        self.assertEqual(adopted["holder"]["parent"], self.target["parent"])
+        self.assertEqual(adopted["parent_role"], "chief")
+        self.assertEqual(adopted["adopted_from"], {"parent": former_parent, "parent_role": None})
+        self.assertEqual(adopted["generation"], 1)
+        stored = (self.intake / "intake.json").read_text()
+        self.assertEqual(json.loads(self.cli("intake", "adopt", "packet:fixture")), adopted)
+        self.assertEqual((self.intake / "intake.json").read_text(), stored)
+        self.assertEqual(json.loads(stored)["roles"]["domain-deputy:fixture"],
+                         self.directory["roles"]["domain-deputy:fixture"])
+
+        self.assertEqual(read_route(), both)
+        renewed = self.cli(*role_watch, "--hours", "12").strip()
+        self.assertNotEqual(renewed, watch, "register keeps its own meaning: a new watch, here the renewal")
+        self.cli("stop", renewed)
+        self.assertEqual(read_route(), both)
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 1, "one watch, one notice for the same idle episode")
+        self.write(prior, adopted["holder"])
+        self.write(next_, self.successor)
+        self.assertEqual(json.loads(self.cli(*promote))["holder"], self.successor)
+
+    def test_a_parent_that_also_holds_a_live_role_is_left_alone(self):
+        self.install()
+        self.directory["roles"]["domain-deputy:fixture"] = role(self.duty, "deputy-grant")
+        duty = {"server_id": self.duty["server_id"], "agent_id": self.duty["agent_id"]}
+        self.directory["roles"]["packet:fixture"]["holder"] = {**self.target, "parent": duty}
+        self.directory["roles"]["custom:fixture"] = role({**self.successor, "parent": duty}, "custom-grant")
+        officer = {**self.target, "parent": duty}
+        self.directory["roles"]["first-officer:fixture"] = role(officer, "officer-grant", {**self.successor, "parent": duty})
+        self.write(self.intake / "intake.json", self.directory)
+        stored = (self.intake / "intake.json").read_text()
+        for name in ("packet:fixture", "custom:fixture"):
+            seen = json.loads(self.cli("intake", "route", name))
+            self.assertEqual((seen["alerts_to"]["agent_id"], seen["to_chief"]), ("duty-holder", False))
+            self.assertEqual(json.loads(self.cli("intake", "adopt", name)), self.directory["roles"][name])
+        self.assertEqual((self.intake / "intake.json").read_text(), stored)
+
+        watch = self.cli("register", "packet-holder", "--alert-to", "seat", "--seat-role", "first-officer:fixture",
+                         "--alert-on", "idle").strip()
+        self.write(self.root / "observation.json", {"Status": "error", "UpdatedAt": stamp(10)})
+        self.cli("tick")
+        self.assertEqual([send["recipient"] for send in self.notices()], ["chief-holder"])
+        prior, next_ = self.root / "former.json", self.root / "successor.json"
+        self.write(prior, officer)
+        self.write(next_, {**self.successor, "parent": duty})
+        refused = self.command(self.prefix / "watcher", "intake", "promote", "first-officer:fixture", "--generation",
+                               "1", "--former", prior, "--successor-readback", next_, "--checkpoint",
+                               "checkpoint-v1", code=1)
+        self.assertIn("run intake adopt first", refused.stderr)
+        adopted = json.loads(self.cli("intake", "adopt", "first-officer:fixture"))
+        self.assertEqual((adopted["holder"]["parent"]["agent_id"], adopted["parent_role"]), ("chief-holder", "chief"))
+        self.assertEqual(adopted["adopted_from"], {"parent": duty, "parent_role": None})
+        seen = json.loads(self.cli("intake", "route", "first-officer:fixture"))
+        self.assertEqual((seen["to_chief"], [row["id"] for row in seen["active_watches"]]), (True, [watch]))
+
+        named = json.loads(self.cli("intake", "adopt", "packet:fixture", "--first-officer"))
+        self.assertEqual(named["holder"]["parent"]["agent_id"], "chief-holder")
+        self.assertTrue(json.loads(self.cli("intake", "route", "packet:fixture"))["to_chief"])
+        after = json.loads((self.intake / "intake.json").read_text())["roles"]
+        self.assertEqual(after["custom:fixture"], self.directory["roles"]["custom:fixture"])
+        self.assertEqual(after["on-duty"], self.directory["roles"]["on-duty"])
+
+    def test_intake_times_answers_and_authority(self):
+        self.install()
+        past = datetime.now(timezone.utc) - timedelta(minutes=5)
+        present, checked = past.isoformat(), (past + timedelta(minutes=4)).isoformat()
+        early = (past + timedelta(minutes=1)).isoformat()
+        questions = self.directory["questions"]
+        for key in ("timeout", "early", "race", "reserved", "unknown", "undelivered", "before-deadline"):
+            check = {"id": key, "at": checked, "state": "absent"}
+            questions[key] = {"presented_to_kent_at": present, "authority": "routine", "grant": "written-grant",
+                              "answer_check": check}
+        questions["reserved"]["authority"] = "captain"
+        questions["unknown"]["answer_check"]["state"] = "unobservable"
+        questions["undelivered"]["presented_to_kent_at"] = None
+        questions["before-deadline"]["presented_to_kent_at"] = (past + timedelta(minutes=4)).isoformat()
+        questions["early"]["answer_check"].update(state="answered", answered_at=early, source="direct-answer")
+        self.write(self.intake / "intake.json", self.directory)
+        self.cli("tick")
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 3)
+        for key in ("timeout", "race", "reserved"):
+            self.assertEqual(sum(f"question {key} " in row["message"] for row in self.notices()), 1)
+        self.assertTrue(all(row["recipient"] == "duty-holder" for row in self.notices()))
+        stored = json.loads((self.intake / "intake.json").read_text())
+        stored["questions"]["race"]["answer_check"].update(state="answered", answered_at=checked,
+                                                            source="reply-before-action")
+        self.write(self.intake / "intake.json", stored)
+        for key in ("timeout", "early", "race", "reserved", "unknown", "undelivered", "before-deadline"):
+            check = self.root / "check.json"
+            self.write(check, {"id": key, "state": "absent", "at": checked})
+            args = ("intake", "decide", key, "--answer-check", check, "--grant", "written-grant",
+                    "--decision", "routine disposition")
+            if key in ("reserved", "unknown", "undelivered", "before-deadline"):
+                self.cli(*args, code=1)
+                continue
+            resolution = json.loads(self.cli(*args))
+            self.assertEqual(resolution["id"], key)
+            self.assertEqual(json.loads(self.cli(*args)), resolution)
+            if key == "timeout":
+                self.assertEqual(resolution["kind"], "delegated")
+                self.assertEqual(resolution["grant"], "written-grant")
+                self.assertEqual(resolution["signer"], self.duty)
+            else:
+                self.assertEqual(resolution["kind"], "captain-answer")
+                self.assertNotIn("signer", resolution)
+
+        later = datetime.now(timezone.utc)
+        self.write(check, {"id": "timeout", "state": "answered", "at": later.isoformat(),
+                           "answered_at": later.isoformat(), "source": "later-first-hand-reply"})
+        args = ("intake", "decide", "timeout", "--answer-check", check)
+        self.assertEqual(self.cli(*args), self.cli(*args))
+        saved = json.loads((self.intake / "intake.json").read_text())["questions"]["timeout"]
+        self.assertEqual(saved["resolution"]["kind"], "delegated")
+        self.assertEqual([row["source"] for row in saved["subsequent_rulings"]], ["later-first-hand-reply"])
+
+    def test_intake_preserves_the_optional_duty_route(self):
+        self.install()
+        del self.directory["roles"]["on-duty"]
+        past = datetime.now(timezone.utc) - timedelta(minutes=5)
+        self.directory["questions"]["old-question"] = {
+            "authority": "routine", "grant": "packet-grant", "presented_to_kent_at": past.isoformat(),
+            "answer_check": {"id": "old-question", "state": "absent",
+                             "at": (past + timedelta(minutes=4)).isoformat()},
+        }
+        self.write(self.intake / "intake.json", self.directory)
+        self.cli("tick")
+        self.cli("tick")
+        self.assertEqual([send["recipient"] for send in self.notices()], ["chief-holder"])
+
+        check = self.root / "check.json"
+        args = ("intake", "decide", "old-question", "--answer-check", check)
+        current = datetime.now(timezone.utc).isoformat()
+        self.write(check, {"id": "old-question", "at": current, "state": "absent"})
+        self.env["PASEO_AGENT_ID"] = "chief-holder"
+        self.cli(*args, "--grant", "packet-grant", "--decision", "unsigned", code=1)
+
+        self.write(check, {"id": "old-question", "at": current, "state": "answered",
+                           "answered_at": current, "source": "direct-answer"})
+        self.env["PASEO_AGENT_ID"] = "duty-holder"
+        self.cli(*args, code=1)
+        self.env["PASEO_AGENT_ID"] = "chief-holder"
+        result = json.loads(self.cli(*args))
+        self.assertEqual(result["kind"], "captain-answer")
+        self.assertEqual(result["recorded_by"], self.chief)
+        self.assertEqual(json.loads(self.cli(*args)), result)
+        self.cli("tick")
+        self.assertEqual(len(self.notices()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

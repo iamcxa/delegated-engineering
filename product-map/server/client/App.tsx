@@ -1,0 +1,425 @@
+// Adapted from tldraw's `templates/simple-server-example` (MIT).
+import { useSync } from '@tldraw/sync'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+	Editor, react, TLAssetStore, TLShape, Tldraw, serializeTldrawJson,
+	useEditor, useValue, type TLStoreWithStatus,
+} from 'tldraw'
+import 'tldraw/tldraw.css'
+import { parseGithubBlobUrl } from '../../lib/repo-doc.mjs'
+import { storyBorder } from '../../lib/records.mjs'
+import { DocPopup, type DocTarget } from './DocPopup'
+import './doc-popup.css'
+import { SaveButton } from './SaveButton'
+import { StickyBackbone } from './StickyBackbone'
+import { addSequencePage } from './sequence'
+import { journeyApi, journeyFetch, type HumanContext } from './api'
+import { RoomPageMenu, RoomSelector, type ConnectionState } from './RoomSelector'
+import { confirmRoomSwitch, documentFingerprint } from './confirm-room-switch'
+import { verifyRoomAdmission, RoomAdmissionError, sourceAdmissionLost } from './room-admission'
+import { assetUploadId } from './asset-upload-id'
+import { HumanEntry, type HumanCanvasEntry } from './HumanEntry'
+import { NativeAccountProvider, NativeMainMenu } from './NativeAccount'
+import { ProductMapBoard, protectProductMapNotes } from './ProductMapBoard'
+import {
+ ProductMapCanvasChrome, ProductMapCardSelection, ProductMapContextMenu,
+} from './ProductMapControls'
+import { getBrowserProductMapLocale, MapLocaleProvider, MapLoading } from './ProductMapUI'
+import { ProductMapRequestError, mapRequest } from './product-map-api'
+import { preventCanvasNoteCreation, productMapClipboard, productMapShapeUtils, productMapToolOverrides } from './product-map-note-tools'
+import { pageLimit, room as productRoom } from '../../lib/product-map.mjs'
+import { normalizeLocale, t } from '../../lib/product-map-labels.mjs'
+
+const APP_NAME = 'kc-journey-map'
+const productMapOptions = { ...productMapClipboard, maxPages: pageLimit }
+
+function parseChapterUrl(url: string): DocTarget | null {
+	const parsed = parseGithubBlobUrl(url)
+	return parsed && { ...parsed, sourceUrl: url }
+}
+
+// tldraw's HyperlinkButton (shared by note/geo/bookmark/image/video shapes)
+// always renders `<a target="_blank">` with no override slot in TLComponents.
+// A capture-phase click listener on the editor container is the only seam
+// available to intercept before the browser's default new-tab navigation fires.
+function useChapterPopupIntercept(editor: Editor | null, onOpen: (target: DocTarget, trigger: HTMLElement) => void) {
+	useEffect(() => {
+		if (!editor) return
+		const container = editor.getContainer()
+		const handler = (e: MouseEvent) => {
+			const anchor = (e.target as HTMLElement)?.closest?.('a.tl-hyperlink-button') as HTMLAnchorElement | null
+			if (!anchor) return
+			const target = parseChapterUrl(anchor.href)
+			if (!target) return // not a chapter link (e.g. a blame/evidence link) — let it open normally
+			e.preventDefault()
+			e.stopPropagation()
+			onOpen(target, anchor)
+		}
+		container.addEventListener('click', handler, { capture: true })
+		return () => container.removeEventListener('click', handler, { capture: true })
+	}, [editor, onOpen])
+}
+
+function syncDocumentTitle(editor: Editor, roomId: string, isProductMap = false) {
+	const update = () => {
+		const appTitle = isProductMap ? t('app.name', undefined, normalizeLocale(editor.user.getUserPreferences().locale)) : APP_NAME
+		document.title = `${editor.getDocumentSettings().name.trim() || roomId} | ${appTitle}`
+	}
+	update()
+	const stopStore = editor.store.listen(update, { scope: 'document' })
+	const stopLocale = isProductMap ? react('sync product map title locale', () => {
+		editor.user.getUserPreferences().locale
+		update()
+	}) : undefined
+	return () => {
+		stopStore()
+		stopLocale?.()
+	}
+}
+
+// `asset:` is schema-valid and carries no origin, so each viewer resolves against their own.
+const ASSET_SCHEME = 'asset:'
+
+const canvasAssets = (roomId: string): TLAssetStore => ({
+	async upload(_asset, file) {
+		// crypto.randomUUID is unavailable over plain http on a private-network hostname.
+		const name = assetUploadId(file.name)
+		const res = await journeyFetch(journeyApi(`/uploads/${encodeURIComponent(name)}?room=${encodeURIComponent(roomId)}`), { method: 'PUT', body: file })
+		if (!res.ok) throw new Error(`upload failed: ${res.status} ${res.statusText}`)
+		return { src: `${ASSET_SCHEME}${name}` }
+	},
+	resolve(asset) {
+		const src = asset.props.src
+		if (!src?.startsWith(ASSET_SCHEME)) return src
+		return journeyApi(`/uploads/${encodeURIComponent(src.slice(ASSET_SCHEME.length))}?room=${encodeURIComponent(roomId)}`)
+	},
+})
+
+// After-change hooks see the note's measured growY, including native text edits.
+// Decorations stay standard geo records so the file exporter needs no custom schema.
+function syncStoryBorders(editor: Editor) {
+	const isBorder = (shape: TLShape) => (shape.meta.journey as { kind?: string })?.kind === 'story-border'
+	const sync = (shape: TLShape) => {
+		const story = isBorder(shape) ? editor.getShape(shape.parentId) : shape
+		if (!story || story.type !== 'note') return
+		const wanted = storyBorder(story)
+		const borders = editor.getSortedChildIdsForParent(story.id).map((id) => editor.getShape(id)!)
+			.filter((child) => isBorder(child))
+		const obsolete = borders.filter((child) => child.id !== wanted?.id).map((child) => child.id)
+		if (obsolete.length) editor.store.remove(obsolete)
+		if (wanted && JSON.stringify(editor.getShape(wanted.id)) !== JSON.stringify(wanted)) editor.store.put([wanted])
+	}
+	const stopCreate = editor.sideEffects.registerAfterCreateHandler('shape', sync)
+	const stopChange = editor.sideEffects.registerAfterChangeHandler('shape', (_prev, next) => sync(next))
+	editor.run(() => editor.store.allRecords().filter((r): r is TLShape => r.typeName === 'shape').forEach(sync), { history: 'ignore' })
+	return () => { stopCreate(); stopChange() }
+}
+
+export default function App() {
+ return <HumanEntry>{entry => import.meta.env.VITE_PRODUCT_MAP
+  ? <ProductMapApp entry={entry} />
+  : <CanvasApp entry={entry} />}</HumanEntry>
+}
+
+type ProductMapLoad = { error: string; retry: () => void }
+
+function ProductMapApp({ entry }: { entry: HumanCanvasEntry }) {
+ const locale = getBrowserProductMapLocale()
+ const [loaded, setLoaded] = useState(false)
+ const [error, setError] = useState('')
+ const [loading, setLoading] = useState(true)
+ const pending = useRef<Promise<unknown> | null>(null)
+ const retry = useCallback(() => {
+  if (pending.current) return
+  setLoading(true)
+  setError('')
+  pending.current = mapRequest('load').catch(error => {
+   const loc = getBrowserProductMapLocale()
+   setError(error instanceof ProductMapRequestError ? error.localizedMessage(loc) : t('app.loadFailed', undefined, loc))
+  }).finally(() => {
+   pending.current = null
+   setLoading(false)
+   setLoaded(true)
+  })
+ }, [])
+ useEffect(retry, [retry])
+ if (!loaded) return <MapLoading text={t('app.opening', undefined, locale)} />
+ return <CanvasApp entry={entry} productMap={{
+  error: loading ? t('app.reopening', undefined, locale) : error,
+  retry,
+ }} />
+}
+
+type RoomSession = { id: number; roomId: string; uri: string; store?: TLStoreWithStatus }
+function CanvasApp({ entry, productMap }: { entry: HumanCanvasEntry; productMap?: ProductMapLoad }) {
+ const [active, setActive] = useState<RoomSession>(() => {
+  const roomId = entry.context?.room || new URLSearchParams(window.location.search).get('room') || 'default'
+  return { id: 0, roomId, uri: journeyApi('/connect/' + encodeURIComponent(roomId)) }
+ })
+ const [target, setTarget] = useState<RoomSession | null>(null)
+ const [connection, setConnection] = useState<ConnectionState>('loading')
+ const [switching, setSwitching] = useState(false)
+ const [switchError, setSwitchError] = useState('')
+ const [frozen, setFrozen] = useState(false)
+ const editor = useRef<Editor | null>(null)
+ const roomGuard = useRef<(() => Promise<boolean>) | null>(null)
+ const bindRoomGuard = useCallback((guard: (() => Promise<boolean>) | null) => { roomGuard.current = guard }, [])
+ const activeId = useRef(active.id); activeId.current = active.id
+ const acceptedUrl = useRef(window.location.href)
+ const navigation = useRef(0)
+ const latestEntry = useRef(entry); latestEntry.current = entry
+ const pending = useRef<{ id: number; url: URL; push: boolean; fingerprint: string; controller: AbortController } | null>(null)
+ const freeze = useCallback(() => {
+  navigation.current++; pending.current?.controller.abort(); pending.current = null
+  setTarget(null); setSwitching(false); setFrozen(true)
+  editor.current?.updateInstanceState({ isReadonly: true })
+  setSwitchError('Source access paused. Work retained here. Open another room in a separate tab and verify access.')
+ }, [])
+ useEffect(() => { if (entry.problem) freeze() }, [entry.problem, freeze])
+ useEffect(() => () => { navigation.current++; pending.current?.controller.abort() }, [])
+ const restoreUrl = () => {
+  if (window.location.href !== acceptedUrl.current) {
+   window.history.replaceState(null, '', acceptedUrl.current)
+   window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+ }
+ const navigate = useCallback(async (url: URL, push: boolean) => {
+  const next = url.searchParams.get('room') || (latestEntry.current.context ? '' : 'default')
+  if (next === active.roomId) return
+  if (frozen) { if (!push) restoreUrl(); return }
+  if (roomGuard.current && !await roomGuard.current()) { if (!push) restoreUrl(); return }
+  const id = ++navigation.current
+  pending.current?.controller.abort()
+  const controller = new AbortController()
+  pending.current = { id, url, push, fingerprint: '', controller }
+  setTarget(null); setSwitching(true); setSwitchError('')
+  if (!push) restoreUrl()
+  const context = latestEntry.current.context
+  try {
+   if (context) await verifyRoomAdmission(active.roomId, context, controller.signal)
+   if (id !== navigation.current) return
+   const confirmed = await confirmRoomSwitch(editor.current, active.roomId, () => freeze())
+   if (id !== navigation.current) return
+   if (!confirmed) throw new Error('Edits not confirmed. Stay here; select a room to retry.')
+   const fingerprint = editor.current ? documentFingerprint(editor.current) : ''
+   if (context) await verifyRoomAdmission(next, context, controller.signal)
+   if (id !== navigation.current) return
+   pending.current!.fingerprint = fingerprint
+   setTarget({ id, roomId: next, uri: journeyApi('/connect/' + encodeURIComponent(next), context ? { ...context, room: next } : null) })
+  } catch (error) {
+   if (id !== navigation.current) return
+   if (sourceAdmissionLost(error, active.roomId)) { freeze(); return }
+   setTarget(null); setSwitching(false); pending.current = null
+   setSwitchError(error instanceof RoomAdmissionError ? `Target ${next} unavailable (${error.category}). Original room retained.` : error instanceof Error ? error.message : 'Room switch failed. Original room retained.')
+  }
+ }, [active.roomId, frozen, freeze])
+ const failTarget = useCallback(async (id: number, message: string) => {
+  const attempt = pending.current
+  if (attempt?.id !== id) return
+  try {
+   const context = latestEntry.current.context
+   if (context) await verifyRoomAdmission(active.roomId, context, attempt.controller.signal)
+  } catch (error) {
+   if (pending.current?.id !== id) return
+   if (sourceAdmissionLost(error, active.roomId)) { freeze(); return }
+  }
+  if (pending.current?.id !== id) return
+  attempt.controller.abort(); pending.current = null; navigation.current++
+  setTarget(null); setSwitching(false); setSwitchError(message)
+ }, [active.roomId, freeze])
+ const onStore = useCallback((id: number, store: TLStoreWithStatus) => {
+  if (id === activeId.current && store.status === 'error') setConnection('error')
+  setActive(current => current.id === id && !(store.status === 'error' && current.store?.status === 'synced-remote') ? { ...current, store } : current)
+  setTarget(current => current?.id === id ? { ...current, store } : current)
+ }, [])
+ useEffect(() => {
+  if (!target || !pending.current || target.id !== pending.current.id) return
+  const attempt = pending.current
+  if (target.store?.status === 'error') {
+   void failTarget(target.id, `Target ${target.roomId} could not connect. Original room retained.`); return
+  }
+  if (target.store?.status !== 'synced-remote' || target.store.connectionStatus !== 'online') return
+  let canceled = false
+  void (async () => {
+   try {
+    const context = latestEntry.current.context
+    if (context) {
+     await verifyRoomAdmission(active.roomId, context, attempt.controller.signal)
+     await verifyRoomAdmission(target.roomId, context, attempt.controller.signal)
+    }
+    if (canceled || attempt.id !== navigation.current) return
+    if (editor.current && documentFingerprint(editor.current) !== attempt.fingerprint) throw new Error('Source changed while connecting. Stay here; select a room to retry.')
+    if (attempt.push) window.history.pushState(null, '', attempt.url)
+    else window.history.replaceState(null, '', attempt.url)
+    acceptedUrl.current = attempt.url.href
+    activeId.current = target.id; editor.current = null
+    latestEntry.current.activate(target.roomId)
+    pending.current = null; setActive(target); setTarget(null); setSwitching(false); setSwitchError('')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+   } catch (error) {
+    if (canceled || attempt.id !== navigation.current) return
+    if (sourceAdmissionLost(error, active.roomId)) { freeze(); return }
+    pending.current = null; setTarget(null); setSwitching(false)
+    setSwitchError(error instanceof Error ? error.message : 'Target unavailable. Original room retained.')
+   }
+  })()
+  return () => { canceled = true }
+ }, [target, active.roomId, freeze, failTarget])
+ useEffect(() => {
+  if (!target) return
+  const id = target.id
+  const timer = setTimeout(() => {
+   if (pending.current?.id !== id) return
+   void failTarget(id, `Target ${target.roomId} timed out. Original room retained.`)
+  }, 8000)
+  return () => clearTimeout(timer)
+ }, [target?.id, failTarget])
+ useEffect(() => {
+  const onHistory = () => {
+   const url = new URL(window.location.href)
+   if (url.href !== acceptedUrl.current && (url.searchParams.get('room') || 'default') !== active.roomId) void navigate(url, false)
+  }
+  window.addEventListener('popstate', onHistory, { capture: true })
+  return () => window.removeEventListener('popstate', onHistory, { capture: true })
+ }, [active.roomId, navigate])
+ const onEditor = useCallback((id: number, value: Editor | null) => { if (id === activeId.current) editor.current = value }, [])
+ const pausedCheck = useRef(false)
+ useEffect(() => {
+  if (frozen || !entry.context || (connection !== 'offline' && connection !== 'error') || pausedCheck.current) return
+  pausedCheck.current = true
+  const controller = new AbortController()
+  verifyRoomAdmission(active.roomId, entry.context, controller.signal).catch(error => { if (error instanceof RoomAdmissionError && error.denied) freeze() }).finally(() => { pausedCheck.current = false })
+  return () => controller.abort()
+ }, [connection, active.roomId, entry.context?.member, frozen, freeze])
+ return <NativeAccountProvider entry={entry} context={entry.context?{...entry.context,room:active.roomId}:null} paused={frozen||!!entry.problem}><RoomSelector roomId={active.roomId} human={entry.context} connection={connection} switching={switching} switchError={switchError} frozen={frozen} onDenied={freeze} onNavigate={next => {
+  const url = new URL(acceptedUrl.current)
+  url.searchParams.set('room', next); url.searchParams.delete('d'); url.hash = ''
+  if (frozen) { window.open(url.href, '_blank', 'noopener,noreferrer'); return }
+  void navigate(url, true)
+ }}>
+  {[...(!frozen ? [active] : []), ...(target ? [target] : [])].map(session => <RoomSync key={session.id} session={session} onStore={onStore} protectNotes={Boolean(productMap) && session.roomId === productRoom} />)}
+  <RoomCanvas key={active.id} session={active} frozen={frozen} switching={switching} onConnection={setConnection} onEditor={onEditor}
+   productMap={active.roomId === productRoom ? productMap : undefined} bindRoomGuard={bindRoomGuard} />
+ </RoomSelector></NativeAccountProvider>
+}
+
+function RoomSync({ session, onStore, protectNotes }: { session: RoomSession; onStore: (id: number, store: TLStoreWithStatus) => void; protectNotes: boolean }) {
+ const assets = useMemo(() => canvasAssets(session.roomId), [session.roomId])
+ const store = useSync({ uri: session.uri, assets })
+ const syncedStore = store.status === 'synced-remote' ? store.store : null
+ // Register before the canvas attaches deletion handlers that remove bindings.
+ useLayoutEffect(() => {
+  if (protectNotes && syncedStore) return protectProductMapNotes(syncedStore)
+ }, [protectNotes, syncedStore])
+ useEffect(() => { onStore(session.id, store) }, [session.id, store, onStore])
+ return null
+}
+
+function ProductMapCanvasFront({ roomId, frozen }: { roomId: string; frozen: boolean }) {
+ const editor = useEditor()
+ const locale = useValue('product map chrome locale', () => editor.user.getUserPreferences().locale, [editor])
+ return <MapLocaleProvider locale={locale}><StickyBackbone /><ProductMapCanvasChrome roomId={roomId} frozen={frozen} /><ProductMapCardSelection /></MapLocaleProvider>
+}
+
+function RoomCanvas({ session, frozen, switching, onConnection, onEditor, productMap, bindRoomGuard }: {
+ session: RoomSession
+ frozen: boolean
+ switching: boolean
+ onConnection: (state: ConnectionState) => void
+ onEditor: (id: number, editor: Editor | null) => void
+ productMap?: ProductMapLoad
+ bindRoomGuard: (guard: (() => Promise<boolean>) | null) => void
+}) {
+ const roomId = session.roomId
+ const canvasRoot = useRef<HTMLDivElement>(null)
+ const isProductMap = Boolean(productMap)
+ useLayoutEffect(() => {
+  const element = canvasRoot.current
+  const viewport = window.visualViewport
+  if (!isProductMap || !element || !viewport) return
+  const resize = () => {
+   element.style.setProperty('--product-map-height', `${viewport.height}px`)
+   element.style.setProperty('--product-map-offset', `${viewport.offsetTop}px`)
+  }
+  resize()
+  viewport.addEventListener('resize', resize)
+  viewport.addEventListener('scroll', resize)
+  return () => {
+   viewport.removeEventListener('resize', resize)
+   viewport.removeEventListener('scroll', resize)
+  }
+ }, [isProductMap])
+ const store = session.store || { status: 'loading' as const }
+ const components = useMemo(
+  () => ({ MainMenu: NativeMainMenu, PageMenu: RoomPageMenu, SharePanel: () => frozen ? null : <SaveButton roomId={roomId} productMap={isProductMap} />, InFrontOfTheCanvas: StickyBackbone, ...(isProductMap && {
+   MenuPanel: null, MainMenu: null, PageMenu: null, SharePanel: null,
+   Toolbar: null, QuickActions: null, ActionsMenu: null, StylePanel: null,
+   HelpMenu: null, ZoomMenu: null, NavigationPanel: null,
+   InFrontOfTheCanvas: () => <ProductMapCanvasFront roomId={roomId} frozen={frozen} />,
+   ContextMenu: ProductMapContextMenu,
+  }) }),
+  [roomId, frozen, isProductMap],
+ )
+	useEffect(() => {
+		if (store.status !== 'synced-remote') {
+			const appTitle = isProductMap ? t('app.name', undefined, getBrowserProductMapLocale()) : APP_NAME
+			document.title = `${roomId} | ${appTitle}`
+		}
+		onConnection(frozen ? 'error' : store.status === 'synced-remote' ? store.connectionStatus === 'online' ? 'connected' : 'offline' : store.status === 'error' ? 'error' : 'loading')
+	}, [roomId, store, onConnection, frozen, isProductMap])
+
+	const [editor, setEditor] = useState<Editor | null>(null)
+	const [popup, setPopup] = useState<{ target: DocTarget; trigger: HTMLElement } | null>(null)
+	useChapterPopupIntercept(frozen ? null : editor, (target, trigger) => setPopup({ target, trigger }))
+
+ useEffect(() => { if (frozen) setPopup(null) }, [frozen])
+	const canvas = (
+			<Tldraw
+				licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY}
+				store={store}
+				components={components}
+				options={isProductMap ? productMapOptions : undefined}
+				overrides={isProductMap ? productMapToolOverrides : undefined}
+				shapeUtils={isProductMap ? productMapShapeUtils : undefined}
+				deepLinks={productMap ? undefined : true}
+				onMount={(editor) => {
+					onEditor(session.id, editor)
+     if (frozen) editor.updateInstanceState({ isReadonly: true })
+					;(window as any).editor = editor
+					;(window as any).addSequencePage = (input: Parameters<typeof addSequencePage>[1]) => addSequencePage(editor, input)
+					;(window as any).serializeTldrawJson = () => serializeTldrawJson(editor)
+					const stopBorders = syncStoryBorders(editor)
+					const stopTitle = syncDocumentTitle(editor, roomId, isProductMap)
+					if (isProductMap) {
+					 editor.updateInstanceState({ isGridMode: true })
+					 editor.updateThemes(themes => {
+					  themes.default.colors.light.selectionStroke = '#17685c'
+					  themes.default.colors.dark.selectionStroke = '#80cec0'
+					  return themes
+					 })
+					}
+					const stopNoteGuard = isProductMap ? preventCanvasNoteCreation(editor) : undefined
+					setEditor(editor)
+					return () => { onEditor(session.id, null); stopBorders(); stopTitle(); stopNoteGuard?.(); if((window as any).editor===editor){delete (window as any).editor;delete (window as any).addSequencePage;delete (window as any).serializeTldrawJson} }
+				}}
+			>
+    {editor && productMap && <ProductMapBoard editor={editor} switching={switching}
+     loadError={productMap.error} reload={productMap.retry} bindRoomGuard={bindRoomGuard} />}
+   </Tldraw>
+	)
+	return (
+		<div ref={canvasRoot} className={productMap ? 'journey-canvas-root product-map-room' : 'journey-canvas-root'} style={{ position: 'fixed', inset: 0 }}>
+   {productMap ? <div className="product-map-canvas">{canvas}</div> : canvas}
+			{popup &&
+				createPortal(
+					// tldraw's InFrontOfTheCanvas slot sits under an ancestor
+					// (.tl-canvas__in-front) that sets pointer-events: none, so nothing
+					// rendered there is hit-testable; mount as a sibling of the canvas
+					// container instead.
+					<DocPopup roomId={roomId} target={popup.target} returnFocusTo={popup.trigger} onClose={() => setPopup(null)} />,
+					document.body,
+				)}
+		</div>
+	)
+}

@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""The council's fixed rules: which members sit, and what their answers rule.
+
+  council.py classify <card>   from the card's `risk`, `places`, `undo` and `options` fields: prints `simple` or
+                               `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
+                               is missing or unreadable
+  council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
+                               -> <reason>`; exit 2 when the members are not exactly the three its class seats, or an
+                               answer names no option of the card or no PROTOCOL item that keeps it his
+  council.py guard             a host hook: one tool call as JSON on stdin; in a project that adopted the council
+                               workflow (`docs/council/README.md`), exit 2 refuses a question to him through
+                               `paseo-progress question ask`, the Progress question tool or the Progress tool's
+                               `question ask` arguments unless its background
+                               carries `Council: docs/council/<slug>.md` (read from the split-root state checkout
+                               `docs/council/.spacedock-state/` when not beside the page) naming a finished card whose `verdict:`
+                               and tally both say `his`, or whose `verdict: unavailable` gives a reason under
+                               `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5 or 11
+"""
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
+
+# His words, Progress question Q80 B (2026-12-08): a simple question goes to three middle-tier models at high
+# reasoning; a complex one to the three top-tier models (Opus, Sol, Gemini) at medium reasoning.
+MEMBERS = {
+    "simple": [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6-luna", "high"),
+               ("antigravity", "gemini-4-carbon", "high")],
+    "complex": [("claude", "claude-opus-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
+                ("antigravity", "gemini-4-neon", "medium")],
+}
+ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
+MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
+ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
+OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
+
+
+def fields(text):
+    return frontmatter(text) or {}
+
+
+def classify(text):
+    """`complex` when any holds: a risk surface or an ADR in force is touched; two or more places; hard to undo;
+    three or more options. `simple` otherwise. None when a field is missing or unreadable."""
+    f = fields(text)
+    risk, undo = str(f.get("risk", "")).lower(), str(f.get("undo", "")).lower()
+    places, options = f.get("places"), f.get("options")
+    risk = {"true": "yes", "false": "no"}.get(risk, risk)
+    if risk not in ("yes", "no") or undo not in ("easy", "hard"):
+        return None
+    if any(isinstance(n, bool) or not isinstance(n, int) for n in (places, options)) or places < 1 or options < 2:
+        return None
+    return "complex" if risk == "yes" or places >= 2 or undo == "hard" or options >= 3 else "simple"
+
+
+def section(text, name):
+    match = re.search(rf"^## {name}\n(.*?)(?=^## |\Z)", unfenced(text), re.S | re.M)
+    return match.group(1) if match else ""
+
+
+def unfenced(text):
+    return re.sub(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", "", text, flags=re.S | re.M)
+
+
+def tally(text):
+    """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
+    option it would recommend to him. Any `his` hands the question to him with the most recommended option; two or
+    three on one option rule it; three different options hand it to him."""
+    kind = classify(text)
+    if kind is None:
+        return None, "the card's classifier fields are missing or unreadable"
+    options = set(OPTION.findall(section(text, "Question")))
+    seated = {model: reasoning for _, model, reasoning in MEMBERS[kind]}
+    answers = MEMBER.findall(unfenced(section(text, "Members")))
+    if sorted(m for m, _, _ in answers) != sorted(seated):
+        return None, f"the members must be exactly {', '.join(sorted(seated))}, once each"
+    choices, his = [], []
+    for model, reasoning, answer in answers:
+        if reasoning != seated[model]:
+            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {seated[model]}"
+        parsed = ANSWER.match(answer)
+        if not parsed:
+            return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
+        item, recommended, choice = parsed.groups()
+        option = recommended or choice
+        if option not in options:
+            return None, f"{model}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
+        choices.append(option)
+        if item:
+            his.append(f"{model} names PROTOCOL {item}")
+    best = max(sorted(set(choices)), key=choices.count)
+    if his:
+        return f"his {best}: " + "; ".join(his), ""
+    if choices.count(best) >= 2:
+        return f"ruled {best}", ""
+    return f"his {choices[0]}: the three members chose three different options", ""
+
+
+QUESTION_TOOL = "mcp__paseo__progress_question_ask"
+PROGRESS_TOOL = "mcp__paseo__paseo_progress"
+COUNCIL_REF = re.compile(r"(?<![\w-])Council:[ \t]*`?(docs/council/[\w-]+\.md)(?![\w.])`?")
+HIS_REF = re.compile(rf"(?<![\w-])His:[ \t]*{ITEM}")
+ASK = re.compile(r"(?:^|[;&|(\n])[ \t]*(?:[\w]+=\S*[ \t]+)*(?:\S*/)?(?:paseo-progress|\$\{?\w+\}?)[ \t]+question[ \t]+ask\b")
+
+
+def background(call):
+    """The background of a question to him in this tool call; None when the call asks him nothing."""
+    tool, given = call.get("tool_name", ""), call.get("tool_input") or {}
+    if tool == QUESTION_TOOL:
+        return str(given.get("background") or "")
+    if tool == PROGRESS_TOOL:
+        args = given.get("args")
+        if not isinstance(args, list) or [str(a) for a in args[:2]] != ["question", "ask"] or "--help" in args:
+            return None
+        return option_value([str(a) for a in args], "--background")
+    command = given.get("command") if tool == "Bash" else None
+    if not isinstance(command, str):
+        return None
+    flat = command.replace("\\\n", " ")
+    if not ASK.search(re.sub(r"[\"']", "", flat)) or re.search(r"(?:^|\s)(?:--help|-h)(?:\s|$)", flat):
+        return None
+    try:
+        words = shlex.split(flat, comments=True)
+    except ValueError:
+        return ""
+    return option_value(words, "--background")
+
+
+def option_value(words, flag):
+    for i, word in enumerate(words):
+        if word == flag and i + 1 < len(words):
+            return words[i + 1]
+        if word.startswith(flag + "="):
+            return word.split("=", 1)[1]
+    return ""
+
+
+def card_hands_back(card):
+    """'' when the card is a finished council that hands the question to him; otherwise why not."""
+    try:
+        body = card.read_text()
+    except (OSError, UnicodeDecodeError) as error:
+        return f"cannot read the card ({type(error).__name__})"
+    f = fields(body)
+    if f.get("status") != "done":
+        return "the council is not finished (`status: done`)"
+    if f.get("verdict") == "unavailable":
+        return "" if section(body, "Ruling").strip() else "`verdict: unavailable` with no reason under `## Ruling`"
+    result, why = tally(body)
+    if not result:
+        return why
+    if f.get("verdict") != "his" or not result.startswith("his "):
+        return f"its tally is `{result}` and its `verdict:` is `{f.get('verdict')}`; both must say his"
+    return ""
+
+
+def find_card(cwd, root, ref):
+    """The card a reference names: the split-root state checkout first, in this checkout and then in the main
+    checkout (a linked worktree has no state clone of its own), then beside the page."""
+    common = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True)
+    main_root = Path(common.stdout.strip()).parent if common.returncode == 0 else root
+    given = Path(ref)
+    for base in (root, main_root):
+        state = base / given.parent / ".spacedock-state" / given.name
+        if state.is_file():
+            return state
+    return root / given
+
+
+def guard(call):
+    text = background(call)
+    if text is None:
+        return 0, ""
+    cwd = Path(call.get("cwd") or ".").resolve()
+    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    root = Path(top.stdout.strip()) if top.returncode == 0 else cwd
+    if not (root / "docs/council/README.md").is_file():
+        return 0, ""
+    if HIS_REF.search(text):
+        return 0, ""
+    ref = COUNCIL_REF.search(text)
+    if ref:
+        why = card_hands_back(find_card(cwd, root, ref.group(1)))
+        if not why:
+            return 0, ""
+        return 2, f"{ref.group(1)}: {why}. A ruled question is not asked: act on its choice (delegated-engineering:council)."
+    return 2, ("A question to him first goes through the council (delegated-engineering:council). Put "
+               "`Council: docs/council/<slug>.md` (a finished card that tallies `his`) in its background, or "
+               "`His: <PROTOCOL item>` (H1 to H5, 3, 4, 5 or 11) when PROTOCOL keeps it his.")
+
+
+def main(argv):
+    if argv[1:] == ["guard"]:
+        try:
+            code, why = guard(json.load(sys.stdin))
+        except Exception as error:  # a guard that crashes shut would refuse every question, so it passes and says so
+            print(f"council.py guard could not judge this call ({type(error).__name__}: {error}); it was let through",
+                  file=sys.stderr)
+            return 0
+        if why:
+            print(why, file=sys.stderr)
+        return code
+    if len(argv) != 3 or argv[1] not in ("classify", "tally"):
+        print(__doc__.strip())
+        return 2
+    try:
+        text = Path(argv[2]).read_text()
+    except OSError as error:
+        print(f"cannot read {argv[2]}: {error}")
+        return 2
+    if argv[1] == "classify":
+        kind = classify(text)
+        if kind is None:
+            print("missing or unreadable: risk (yes|no), places (1 or more), undo (easy|hard), options (2 or more)")
+            return 2
+        print(kind)
+        for provider, model, reasoning in MEMBERS[kind]:
+            print(f"{provider} {model} {reasoning}")
+        return 0
+    result, why = tally(text)
+    print(result or why)
+    return 0 if result else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

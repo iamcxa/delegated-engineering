@@ -1,0 +1,449 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const script = fileURLToPath(new URL('./starmap.mjs', import.meta.url))
+const dir = mkdtempSync(join(tmpdir(), 'starmap-test-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+const model = {
+  title: 'Fixture map',
+  cards: [
+    { id: 'o1', text: 'Outcome one', state: null },
+    { id: 'o2', text: 'Outcome two', state: null },
+    { id: 'b1', text: 'Bet A', state: null },
+    { id: 'b2', text: 'Bet B', state: null },
+    { id: 's3', text: 'Slice shared', state: null },
+    { id: 's2', text: 'Slice second', state: null },
+    { id: 's1', text: 'Slice first', state: 'done' },
+    { id: 'lost', text: 'Nobody holds this', state: null },
+    { id: 'u0', text: 'Orphan root', state: null },
+    { id: 'u2', text: 'Orphan later', state: null },
+    { id: 'u1', text: 'Orphan earlier', state: null },
+  ],
+  placements: [
+    { board: 'star', card: 'o1', rank: 1 },
+    { board: 'star', card: 'o2', rank: 2 },
+    { board: 'o1', card: 'b1', rank: 1 },
+    { board: 'b1', card: 's2', rank: 2 },
+    { board: 'b1', card: 's1', rank: 1 },
+    { board: 'b1', card: 's3', rank: 3 },
+    { board: 'u0', card: 'u2', rank: 2 },
+    { board: 'u0', card: 'u1', rank: 1 },
+    { board: 'o2', card: 'b2', rank: 1 },
+    { board: 'b2', card: 's3', rank: 1 },
+  ],
+}
+const file = join(dir, 'map.json')
+writeFileSync(file, JSON.stringify(model, null, 2))
+
+const fingerprint = () => createHash('sha256').update(readFileSync(file)).digest('hex') + statSync(file).mtimeMs
+
+function starmap(...args) {
+  return parsed(spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' }))
+}
+const parsed = (result) => ({ code: result.status, out: JSON.parse(result.stdout), stderr: result.stderr })
+const startRun = (...args) => new Promise((done) => {
+  const child = spawn(process.execPath, [script, ...args])
+  let stdout = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk })
+  child.on('close', (status) => done(parsed({ status, stdout, stderr: '' })))
+})
+const withMap = (...args) => starmap('--map', file, ...args)
+
+test('help names every command and its next command runs', () => {
+  const help = starmap('--help')
+  assert.equal(help.code, 0)
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['levels', 'cards', 'show', 'find', 'add', 'edit'])
+  assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
+  const detail = starmap('show', '--help')
+  assert.match(detail.out.usage, /show --card CARD_ID/)
+  assert.equal(detail.out.next, `node ${script} --map MAP_FILE levels`)
+})
+
+test('more keeps the supplied --map', () => {
+  assert.equal(starmap('--map', file, '--help').out.more, `node ${script} --map ${file} levels --help`)
+  assert.equal(starmap('--help').out.more, `node ${script} --map MAP_FILE levels --help`)
+  assert.equal(starmap('--map', file, '--service', 'http://127.0.0.1:1', '--help').out.more, `node ${script} --map ${file} --service http://127.0.0.1:1 levels --help`)
+})
+
+test('levels counts each level and points to the first cards command', () => {
+  const { code, out } = withMap('levels')
+  assert.equal(code, 0)
+  assert.deepEqual(out.levels, [
+    { level: 'outcome', cards: 2 },
+    { level: 'bet', cards: 2 },
+    { level: 'slice', cards: 3 },
+    { level: 'unreachable', cards: 4 },
+  ])
+  assert.match(out.next, /cards --level outcome$/)
+})
+
+test('cards lists a level in the board order, not the file order', () => {
+  const { out } = withMap('cards', '--level', 'slice')
+  assert.deepEqual(out.cards.map(({ id }) => id), ['s1', 's2', 's3'])
+  assert.equal(out.cards[0].status, 'done')
+  assert.deepEqual([...out.cards[2].boards].sort(), ['b1', 'b2'])
+  assert.match(out.next, /show --card s1$/)
+})
+
+test('show lists the children of a card first child first, and the parents', () => {
+  const { out } = withMap('show', '--card', 'b1')
+  assert.deepEqual(out.children.map(({ id, order }) => [id, order]), [['s1', 1], ['s2', 2], ['s3', 3]])
+  assert.deepEqual(out.parents, [{ id: 'o1', text: 'Outcome one' }])
+  assert.equal(out.card.level, 'bet')
+  assert.match(out.next, /show --card s1$/)
+  const leaf = withMap('show', '--card', 's3').out
+  assert.deepEqual(leaf.parents.map(({ id }) => id).sort(), ['b1', 'b2'])
+  assert.match(leaf.next, /show --card b1$/)
+})
+
+test('find matches text and id ignoring case, and names the unreachable level', () => {
+  assert.deepEqual(withMap('find', '--text', 'SLICE').out.matches.map(({ id }) => id), ['s1', 's2', 's3'])
+  assert.deepEqual(withMap('find', '--text', 'LOST').out.matches.map(({ id }) => id), ['lost'])
+  const lost = withMap('find', '--text', 'nobody').out
+  assert.equal(lost.matches[0].level, 'unreachable')
+  assert.match(withMap('find', '--text', 'zzz').out.next, /levels$/)
+})
+
+test('no command changes the file', () => {
+  const before = fingerprint()
+  for (const args of [['levels'], ['cards', '--level', 'outcome'], ['show', '--card', 'o1'], ['find', '--text', 'a'], ['show', '--card', 'nope']]) withMap(...args)
+  assert.equal(fingerprint(), before)
+})
+
+test('a refusal is JSON with a next command and a non-zero exit', () => {
+  for (const [args, pattern] of [
+    [['--map', join(dir, 'missing.json'), 'levels'], /--help$/],
+    [['--map', file, 'show', '--card', 'nope'], /find --text nope$/],
+    [['--map', file, 'cards', '--level', 'galaxy'], /levels$/],
+    [['--map', file, 'dance'], /--help$/],
+    [['levels'], /levels --help$/],
+    [['--map'], null],
+    [['--map', file, 'cards', '--level'], null],
+    [['--map', file, 'toString', '--text', 'work'], null],
+  ]) {
+    const result = starmap(...args)
+    assert.equal(result.code, 1, args.join(' '))
+    assert.equal(typeof result.out.error, 'string')
+    if (pattern) assert.match(result.out.next, pattern)
+    else assert.equal(result.out.next, `node ${script} --help`)
+  }
+})
+
+test('unreachable cards are ordered by their rank under their own root, then by file order', () => {
+  assert.deepEqual(withMap('cards', '--level', 'unreachable').out.cards.map(({ id }) => id), ['lost', 'u0', 'u1', 'u2'])
+})
+
+const link = join(dir, 'link-to-starmap.mjs')
+symlinkSync(script, link)
+
+test('run through a symlinked path it prints its answer', () => {
+  const result = spawnSync(process.execPath, [link, '--map', file, 'levels'], { encoding: 'utf8' })
+  assert.equal(result.status, 0)
+  assert.equal(JSON.parse(result.stdout).map, 'Fixture map')
+})
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const svcModel = {
+  title: 'Service map',
+  cards: [
+    { id: 'o1', text: 'Outcome one', state: null },
+    { id: 'b1', text: 'Bet A', state: null },
+    { id: 's1', text: 'Slice first', state: null },
+    { id: 's2', text: 'Slice second', state: null },
+  ],
+  placements: [
+    { board: 'star', card: 'o1', rank: 1 },
+    { board: 'o1', card: 'b1', rank: 1 },
+    { board: 'b1', card: 's1', rank: 1 },
+    { board: 'b1', card: 's2', rank: 2 },
+  ],
+}
+const freePort = () => new Promise((done) => {
+  const probe = createServer()
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => done(port)) })
+})
+const post = async (service, action, body = {}) => {
+  const response = await fetch(`${service}/product-map-api/${action}`, { method: 'POST', body: JSON.stringify(body) })
+  return { ok: response.ok, body: await response.json() }
+}
+const services = []
+async function startService(name) {
+  const mapFile = join(dir, `${name}.json`)
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const port = await freePort()
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_') && key !== 'PRODUCT_MAP_FILE'))
+  const child = spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
+    cwd: root,
+    stdio: 'ignore',
+    env: { ...env, PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
+  })
+  services.push(child)
+  const service = `http://127.0.0.1:${port}`
+  for (let waited = 0; ; waited += 200) {
+    if (child.exitCode !== null) throw new Error(`the service ${name} exited ${child.exitCode}`)
+    if (waited > 40000) throw new Error(`the service ${name} did not answer`)
+    try { if ((await post(service, 'identity')).ok) break } catch { await new Promise((done) => setTimeout(done, 200)) }
+  }
+  return { mapFile, service, port }
+}
+let main
+before(async () => { main = await startService('main') })
+after(() => { for (const child of services) child.kill('SIGTERM') })
+
+const apply = (service, mapFile, ...args) => startRun('--map', mapFile, '--service', service, ...args)
+const cardOf = (mapFile, id) => JSON.parse(readFileSync(mapFile, 'utf8')).cards.find((card) => card.id === id)
+const bytes = (mapFile) => readFileSync(mapFile, 'utf8')
+
+test('without --apply an add and an edit print the change and write nothing', async () => {
+  const before = bytes(main.mapFile)
+  const edit = await apply(main.service, main.mapFile, 'edit', '--card', 's1', '--text', 'Slice first, preview')
+  assert.equal(edit.code, 0)
+  assert.equal(edit.out.applied, false)
+  assert.deepEqual(edit.out.change.edit, { id: 's1', from: 'Slice first', to: 'Slice first, preview', revision: 0 })
+  assert.match(edit.out.next, /--revision 0 --apply$/)
+  const add = await apply(main.service, main.mapFile, 'add', '--parent', 'b1', '--text', 'Preview slice', '--key', 'preview')
+  assert.equal(add.out.applied, false)
+  assert.match(add.out.change.add.id, /^card-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+  assert.match(add.out.next, /--apply$/)
+  assert.equal(bytes(main.mapFile), before)
+})
+
+test('edit with --apply needs the revision, and a stale revision is refused with the file untouched', async () => {
+  const before = bytes(main.mapFile)
+  const missing = await apply(main.service, main.mapFile, 'edit', '--card', 's2', '--text', 'No revision', '--apply')
+  assert.equal(missing.code, 1)
+  assert.match(missing.out.error, /--revision/)
+  const written = await apply(main.service, main.mapFile, 'edit', '--card', 's2', '--text', 'Slice second, edited', '--revision', '0', '--apply')
+  assert.equal(written.code, 0, JSON.stringify(written.out))
+  assert.equal(written.out.card.revision, 1)
+  assert.equal(cardOf(main.mapFile, 's2').text, 'Slice second, edited')
+  const afterWrite = bytes(main.mapFile)
+  assert.notEqual(afterWrite, before)
+  const stale = await apply(main.service, main.mapFile, 'edit', '--card', 's2', '--text', 'Slice second, stale', '--revision', '0', '--apply')
+  assert.equal(stale.code, 1)
+  assert.match(stale.out.error, /updated elsewhere.*revision 1/)
+  assert.match(stale.out.next, /edit --card s2 --text .*Slice second, stale/)
+  assert.doesNotMatch(stale.out.next, /--apply/)
+  assert.equal(bytes(main.mapFile), afterWrite)
+})
+
+test('an edit through the service leaves the other cards and the stored format alone', async () => {
+  const before = JSON.parse(bytes(main.mapFile))
+  const result = await apply(main.service, main.mapFile, 'edit', '--card', 's1', '--text', 'Slice first, edited', '--revision', '0', '--apply')
+  assert.equal(result.code, 0, JSON.stringify(result.out))
+  const after = JSON.parse(bytes(main.mapFile))
+  assert.deepEqual(Object.keys(after), Object.keys(before))
+  assert.equal(after.schema_version, before.schema_version)
+  assert.deepEqual(after.placements, before.placements)
+  assert.deepEqual(after.cards.filter(({ id }) => id !== 's1'), before.cards.filter(({ id }) => id !== 's1'))
+  assert.deepEqual(after.cards.find(({ id }) => id === 's1'), { ...before.cards.find(({ id }) => id === 's1'), text: 'Slice first, edited', revision: 1 })
+})
+
+test('the same add twice leaves one card, and the same key with other text is refused', async () => {
+  const count = () => JSON.parse(bytes(main.mapFile)).cards.length
+  const args = ['add', '--parent', 'b1', '--text', 'Repeated slice', '--key', 'repeat-1']
+  const first = await apply(main.service, main.mapFile, ...args, '--apply')
+  assert.equal(first.code, 0, JSON.stringify(first.out))
+  assert.equal(first.out.created, true)
+  const total = count()
+  const afterFirst = bytes(main.mapFile)
+  const second = await apply(main.service, main.mapFile, ...args, '--apply')
+  assert.equal(second.code, 0, JSON.stringify(second.out))
+  assert.equal(second.out.created, false)
+  assert.equal(second.out.card.id, first.out.card.id)
+  assert.equal(count(), total)
+  assert.equal(bytes(main.mapFile), afterFirst)
+  const other = await apply(main.service, main.mapFile, 'add', '--parent', 'b1', '--text', 'Other text', '--key', 'repeat-1', '--apply')
+  assert.equal(other.code, 1)
+  assert.equal(count(), total)
+  const placed = JSON.parse(bytes(main.mapFile)).placements.filter(({ card }) => card === first.out.card.id)
+  assert.equal(placed.length, 1)
+})
+
+test('with no service running an apply says so, prints the start command and writes nothing', async () => {
+  const dead = `http://127.0.0.1:${await freePort()}`
+  const before = bytes(main.mapFile)
+  for (const args of [['edit', '--card', 's1', '--text', 'No service', '--revision', '1', '--apply'], ['add', '--parent', 'b1', '--text', 'No service', '--key', 'none', '--apply']]) {
+    const result = await apply(dead, main.mapFile, ...args)
+    assert.equal(result.code, 1)
+    assert.match(result.out.error, /No Star Map service answers at .*running service/)
+    assert.match(result.out.next, new RegExp(`^cd ${root.replace(/\/$/, '')} && PRODUCT_MAP_FILE=${main.mapFile} JOURNEY_API_PORT=${new URL(dead).port} node --import tsx server/canvas-server.ts$`))
+  }
+  assert.equal(bytes(main.mapFile), before)
+})
+
+test('a service that serves another map is refused before anything is sent to it', async () => {
+  const hits = []
+  const stub = createServer((request, response) => {
+    hits.push(request.url)
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify({ file: join(dir, 'elsewhere.json') }))
+  })
+  await new Promise((done) => stub.listen(0, '127.0.0.1', done))
+  const before = bytes(main.mapFile)
+  const result = await apply(`http://127.0.0.1:${stub.address().port}`, main.mapFile, 'add', '--parent', 'b1', '--text', 'Wrong map', '--key', 'wrong', '--apply')
+  stub.close()
+  assert.equal(result.code, 1)
+  assert.match(result.out.error, /serves .*elsewhere\.json, not /)
+  assert.deepEqual(hits, ['/product-map-api/identity'])
+  assert.equal(bytes(main.mapFile), before)
+})
+
+const hostile = [' --draft', '=pr17-starmap-no-such-command', '  padded both sides  ', "it's", 'say "hi"', '$HOME `date` $(echo x)', 'wow!', 'a # b', '--text', '-x', 'back\\slash', '~tilde']
+const shells = ['bash', 'zsh'].filter((name) => spawnSync(name, ['-c', 'true']).status === 0)
+test('the shells under test include bash and zsh when installed', (t) => {
+  assert.ok(shells.includes('bash'))
+  if (!shells.includes('zsh')) t.diagnostic('zsh is not installed: the zsh half of the hostile-text test was skipped')
+})
+const inShell = (shell, command) => {
+  const result = spawnSync(shell, ['-c', command], { encoding: 'utf8' })
+  return { code: result.status, out: result.stdout ? JSON.parse(result.stdout) : undefined, stderr: result.stderr }
+}
+for (const shell of shells) {
+  test(`a printed command carries any text unchanged through ${shell}`, async () => {
+    for (const [index, text] of hostile.entries()) {
+      const label = `${shell} ${JSON.stringify(text)}`
+      const seed = `seed-${shell}-${index}`
+      const added = await apply(main.service, main.mapFile, 'add', `--parent=b1`, `--text=${text}`, `--key=${seed}`)
+      assert.equal(added.code, 0, label)
+      const ran = inShell(shell, added.out.next)
+      assert.equal(ran.code, 0, `${label}: ${added.out.next} -> ${ran.stderr}${JSON.stringify(ran.out)}`)
+      const id = ran.out.card.id
+      assert.equal(cardOf(main.mapFile, id).text, text.trim(), label)
+      const edited = await apply(main.service, main.mapFile, 'edit', `--card=${id}`, `--text=${text}!`)
+      assert.equal(edited.code, 0, label)
+      const ranEdit = inShell(shell, edited.out.next)
+      assert.equal(ranEdit.code, 0, `${label}: ${edited.out.next} -> ${ranEdit.stderr}${JSON.stringify(ranEdit.out)}`)
+      assert.equal(cardOf(main.mapFile, id).text, `${text}!`, label)
+      const missing = await apply(main.service, main.mapFile, 'show', `--card=${text}`)
+      assert.equal(missing.code, 1, label)
+      const found = inShell(shell, missing.out.next)
+      assert.equal(found.code, 0, `${label}: ${missing.out.next} -> ${found.stderr}`)
+      assert.equal(found.out.text, text, label)
+    }
+  })
+}
+
+test('the preview of add and edit shows the text the printed next saves', async () => {
+  for (const [index, text] of ['  Padded title  ', ...hostile].entries()) {
+    const label = JSON.stringify(text)
+    const added = await apply(main.service, main.mapFile, 'add', '--parent=b1', `--text=${text}`, `--key=preview-text-${index}`)
+    assert.equal(added.code, 0, label)
+    const ranAdd = inShell('bash', added.out.next)
+    assert.equal(ranAdd.code, 0, `${label}: ${ranAdd.stderr}`)
+    assert.equal(cardOf(main.mapFile, added.out.change.add.id).text, added.out.change.add.text, label)
+    const edited = await apply(main.service, main.mapFile, 'edit', `--card=${added.out.change.add.id}`, `--text=${text}!`)
+    assert.equal(edited.code, 0, label)
+    const ranEdit = inShell('bash', edited.out.next)
+    assert.equal(ranEdit.code, 0, `${label}: ${ranEdit.stderr}`)
+    assert.equal(cardOf(main.mapFile, added.out.change.add.id).text, edited.out.change.edit.to, label)
+  }
+})
+
+test('a stale revision is refused with exit 1 even when the text is the same', async () => {
+  const before = bytes(main.mapFile)
+  const current = cardOf(main.mapFile, 'o1')
+  assert.equal(current.revision ?? 0, 0)
+  const written = await apply(main.service, main.mapFile, 'edit', '--card', 'o1', '--text', 'Outcome one, moved on', '--revision', '0', '--apply')
+  assert.equal(written.code, 0, JSON.stringify(written.out))
+  const afterWrite = bytes(main.mapFile)
+  assert.notEqual(afterWrite, before)
+  const stale = await apply(main.service, main.mapFile, 'edit', '--card', 'o1', '--text', 'Outcome one, moved on', '--revision', '0', '--apply')
+  assert.equal(stale.code, 1)
+  assert.match(stale.out.error, /stale/)
+  assert.equal(bytes(main.mapFile), afterWrite)
+})
+
+test('his edit through the screen and the agent edit through the command both stay, and the agent cannot overwrite his', async () => {
+  await post(main.service, 'load')
+  const human = cardOf(main.mapFile, 's1')
+  const placement = 'shape:product-b1--s1'
+  const note = { id: placement, card: 's1', board: 'b1', text: 'Slice first, his words', baseText: human.text, revision: human.revision ?? 0 }
+  const saved = await post(main.service, 'save', { ...note, form: true })
+  assert.equal(saved.ok, true, JSON.stringify(saved))
+  const agentSeenRevision = human.revision ?? 0
+  const agent = await apply(main.service, main.mapFile, 'edit', '--card', 'b1', '--text', 'Bet A, agent words', '--revision', String(cardOf(main.mapFile, 'b1').revision ?? 0), '--apply')
+  assert.equal(agent.code, 0, JSON.stringify(agent.out))
+  assert.equal((await post(main.service, 'publish', saved.body)).ok, true)
+  assert.equal(cardOf(main.mapFile, 's1').text, 'Slice first, his words')
+  assert.equal(cardOf(main.mapFile, 'b1').text, 'Bet A, agent words')
+  const overwrite = await apply(main.service, main.mapFile, 'edit', '--card', 's1', '--text', 'Slice first, agent overwrite', '--revision', String(agentSeenRevision), '--apply')
+  assert.equal(overwrite.code, 1)
+  assert.equal(cardOf(main.mapFile, 's1').text, 'Slice first, his words')
+})
+
+test('the file after a command edit and add is byte-for-byte what the screen path writes', async () => {
+  const [byCommand, byScreen] = await Promise.all([startService('by-command'), startService('by-screen')])
+  const preview = await apply(byCommand.service, byCommand.mapFile, 'add', '--parent', 'b1', '--text', 'Same add', '--key', 'k')
+  const id = preview.out.change.add.id
+  await post(byScreen.service, 'load')
+  const saved = await post(byScreen.service, 'save', { id: 'shape:product-b1--s2', card: 's2', board: 'b1', text: 'Same edit', baseText: 'Slice second', revision: 0, form: true })
+  assert.equal((await post(byScreen.service, 'publish', saved.body)).ok, true)
+  assert.equal((await post(byScreen.service, 'create', { id, board: 'b1', text: 'Same add' })).ok, true)
+  const edit = await apply(byCommand.service, byCommand.mapFile, 'edit', '--card', 's2', '--text', 'Same edit', '--revision', '0', '--apply')
+  const add = await apply(byCommand.service, byCommand.mapFile, 'add', '--parent', 'b1', '--text', 'Same add', '--key', 'k', '--apply')
+  assert.equal(edit.code, 0, JSON.stringify(edit.out))
+  assert.equal(add.code, 0, JSON.stringify(add.out))
+  assert.equal(bytes(byCommand.mapFile), bytes(byScreen.mapFile))
+  assert.equal(JSON.parse(bytes(byCommand.mapFile)).schema_version, JSON.parse(bytes(byScreen.mapFile)).schema_version)
+})
+
+const printed = (out) => {
+  const commands = [out.next, out.more].filter(Boolean)
+  for (const command of commands) assert.doesNotMatch(command.replace('--map MAP_FILE', ''), /\b[A-Z][A-Z_]{3,}\b/, `a placeholder is left in: ${command}`)
+  return commands
+}
+const runPrinted = (command) => {
+  const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' })
+  return { code: result.status, out: JSON.parse(result.stdout) }
+}
+
+for (const [label, tool] of [['the file', script], ['a symlink to it', link]]) {
+  test(`every next and more printed from every command, help and refusal runs as printed (${label})`, () => {
+    const run = (...args) => spawnSync(process.execPath, [tool, ...args], { encoding: 'utf8' })
+    const seeds = [
+      ['--map', main.mapFile, '--service', main.service, 'add', '--parent', 'b1', '--text', `Printed ${label}`, '--key', `printed-${label.replace(/ /g, '-')}`],
+      ['--map', main.mapFile, '--service', main.service, 'edit', '--card', 'o1', '--text', `Printed outcome ${label}`],
+      ['--map', main.mapFile, '--service', main.service, 'edit', '--card', 'nope', '--text', 'x'], ['--map', main.mapFile, '--service', main.service, 'add', '--text', 'x'],
+      ['--map', main.mapFile, '--service', main.service, 'add', '--parent', 'b1', '--text', 'x'],
+      ['--help'], ['--map', file, '--help'], ['help', 'show'], ['show', '--help'], ['--map', file, 'cards', '--help'],
+      ['--map', file, 'levels'], ['--map', file, 'cards', '--level', 'outcome'], ['--map', file, 'cards', '--level', 'unreachable'],
+      ['--map', file, 'show', '--card', 'o1'], ['--map', file, 'show', '--card', 'lost'], ['--map', file, 'show', '--card', 's3'],
+      ['--map', file, 'find', '--text', 'slice'], ['--map', file, 'find', '--text', 'zzz'],
+      ['--map', file, 'show', '--card', 'nope'], ['--map', file, 'cards', '--level', 'galaxy'], ['--map', file, 'dance'],
+      ['--map', file], ['--map', file, 'cards', '--level'], ['--map'], ['--map', join(dir, 'missing.json'), 'levels'], ['levels'],
+    ]
+    const seen = new Set()
+    const queue = []
+    let ran = 0
+    for (const args of seeds) {
+      const result = run(...args)
+      const out = JSON.parse(result.stdout)
+      const withMapFlag = args.includes('--map') && args[args.indexOf('--map') + 1] === file
+      for (const command of printed(out)) {
+        if (withMapFlag) assert.ok(!command.includes('MAP_FILE'), `${args.join(' ')} printed a placeholder: ${command}`)
+        if (!command.includes('MAP_FILE')) queue.push(command)
+        else assert.match(command, /--map MAP_FILE /, 'only the map placeholder may remain when no map was given')
+      }
+    }
+    while (queue.length) {
+      const command = queue.shift()
+      if (seen.has(command)) continue
+      seen.add(command)
+      const { code, out } = runPrinted(command)
+      ran++
+      assert.equal(code, 0, `${command} exited ${code}`)
+      assert.equal(out.error, undefined, command)
+      for (const next of printed(out)) if (!next.includes('MAP_FILE')) queue.push(next)
+    }
+    assert.ok(ran >= 8, `ran ${ran} printed commands`)
+  })
+}

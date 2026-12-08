@@ -1,0 +1,3831 @@
+#!/usr/bin/env python3
+"""dev2 watcher: model-free tick over registered watches. See README.md."""
+import argparse, datetime as dt, fcntl, glob, hashlib, json, math, os, re, signal, stat, subprocess, sys, uuid
+from contextlib import contextmanager
+from pathlib import Path
+import threading
+
+from seat_directory import Directory, json_object, retired as retired_role
+
+HANDOVER_PCT = 90  # the one context line: a watch alerts once, here, whatever the provider
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.environ.get("WATCHER_CONFIG_DIR", HERE)
+COMMAND = os.environ.get("WATCHER_COMMAND", os.path.join(HERE, "watcher"))
+INSTALL_STATE = os.environ.get("WATCHER_INSTALL_STATE")  # the state folder the installed launcher names, when it names one
+STATE = os.environ.get("WATCHER_STATE", INSTALL_STATE or os.path.join(CONFIG, "state"))
+WATCHES = os.path.join(STATE, "watches")
+HEARTBEAT = os.path.join(STATE, "heartbeat.json")
+ALERTLOG = os.path.join(STATE, "alerts.log")
+SERVICE_JOURNAL = os.path.join(STATE, "service-notices.jsonl")
+LOCK = os.path.join(STATE, "tick.lock")
+SKIPS = os.path.join(STATE, "skips.json")
+GAP = os.path.join(STATE, "gap.json")
+BADFILES = os.path.join(STATE, "badfiles.json")
+STALE_MIN = 8
+CONDITIONS = ("idle", "waiting", "time-up", "usage-limit", "permission", "context", "compacted", "unreachable", "gone", "expired")
+# waiting: only held for a watch with a wait; usage-limit: only held where idle (or waiting) would have fired
+ALWAYS_ON = ("waiting", "time-up", "usage-limit", "unreachable", "gone", "expired")
+HOME = os.path.expanduser("~")
+SEAT = os.environ.get("WATCHER_SEAT", os.path.join(CONFIG, "seat.json"))
+CHANNEL_STATE = os.path.join(STATE, "channel.json")
+CHANNEL_LOCK = os.path.join(STATE, "channel.lock")
+try:
+    CHANNEL_TIMEOUT = float(os.environ.get("WATCHER_CHANNEL_TIMEOUT", "40"))
+except ValueError:
+    CHANNEL_TIMEOUT = 40.0
+try:
+    SSH_TIMEOUT = float(os.environ.get("WATCHER_SSH_TIMEOUT", "45"))
+except ValueError:
+    SSH_TIMEOUT = 45.0
+SSH_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+REMOTE_ID_RE = re.compile(r"[A-Za-z0-9-]{8,64}")
+REMOTE_KEY_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+REMOTE_SIG_RE = re.compile(r"o:[0-9]{1,9}:(-|[0-9]{1,10}):(-|[0-9]{1,10}):(-|[0-9a-f]{8})")
+REMOTE_AT_RE = re.compile(r"[0-9T:.+Z-]{10,40}")
+REMOTE_MODEL_RE = re.compile(r"[A-Za-z0-9._:/\[\]-]{1,80}")
+REMOTE_REASONS = ("no-record", "no-transcript", "no-usage", "script-error")
+REMOTE_USED_SOURCES = ("usage", "marker")
+CEILINGS = os.environ.get("WATCHER_CEILINGS", os.path.join(CONFIG, "ceilings.json"))
+CEILING_KEYS = (("host", str), ("model_contains", str), ("compacts_at_tokens", int), ("observed", str),
+                ("source", str))
+QID_RE = re.compile(r"[A-Za-z0-9._-]{1,48}")
+AGENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def iso_up(t):
+    """Like iso, but rounded UP to the whole second: a stored deadline is never earlier than the true one."""
+    return iso(t if t.microsecond == 0 else t.replace(microsecond=0) + dt.timedelta(seconds=1))
+
+
+def parse(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def minutes_since(s, t=None):
+    return ((t or now()) - parse(s)).total_seconds() / 60
+
+
+def run(cmd, timeout=45, env=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout after %ss" % timeout
+    except OSError as e:
+        return 127, "", str(e)
+    return p.returncode, p.stdout, p.stderr
+
+
+def paseo(args, host):
+    if args[0] not in ("inspect", "logs"):
+        raise ValueError("watcher uses Paseo only for reads")
+    cmd = ["paseo"] + args
+    if host and host != "local":
+        cmd += ["--host", host]
+    return run(cmd)
+
+
+LOG_FAILED = []
+
+
+def log(line):
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        fd = os.open(ALERTLOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, "a") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("alert log is not a regular file")
+            f.write("%s %s\n" % (iso(now()), line.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")))
+    except Exception as e:
+        LOG_FAILED.append(type(e).__name__)
+
+
+def wpath(wid):
+    return os.path.join(WATCHES, wid + ".json")
+
+
+WATCH_NAME_RE = re.compile(r"w-[0-9a-f]{6}")
+STATUSES = ("active", "stopped")
+
+
+def safe_name(name):
+    return re.sub(r"[^A-Za-z0-9._-]", "?", name)[:40]
+
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _dict_of_dicts(x):
+    return isinstance(x, dict) and all(isinstance(v, dict) for v in x.values())
+
+
+def _parses(x):
+    try:
+        return parse(x).tzinfo is not None
+    except Exception:
+        return False
+
+
+def _levels_ok(lv):
+    if not isinstance(lv, list) or not lv or not all(isinstance(x, int) and not isinstance(x, bool) for x in lv):
+        return False
+    try:
+        parse_levels(",".join(str(x) for x in lv))
+    except SystemExit:
+        return False
+    return True
+
+
+def shape_ok(d, stem):
+    """Load check, lenient on purpose: only keys read by subscript on every path are required."""
+    str_or_none = lambda x: x is None or isinstance(x, str)
+    try:
+        return (WATCH_NAME_RE.fullmatch(d["id"]) is not None and d["id"] == stem
+                and d["status"] in STATUSES
+                and all(isinstance(d[k], str) for k in ("target", "host", "alert_to", "alert_to_host"))
+                and isinstance(d["alert_on"], list) and all(isinstance(c, str) for c in d["alert_on"])
+                and _parses(d["expire_at"])
+                and _dict_of_dicts(d["conds"])
+                and str_or_none(d["last_obs"]) and str_or_none(d["stop_reason"])
+                and (d.get("perm_first_seen") is None or _parses(d["perm_first_seen"]))
+                and (d.get("levels") is None or _levels_ok(d["levels"]))
+                and (d.get("levels_state") is None or _dict_of_dicts(d["levels_state"]))
+                and all(d.get(k) is None or _num(d[k])
+                        for k in ("perm_min", "idle_min", "ctx_pct", "ctx_max", "ctx_tokens", "errors")))
+    except (KeyError, TypeError):
+        return False
+
+
+def load_watches():
+    """(healthy watches, bad files [(name, reason, mtime_ns)], listing error class or None).
+    A file is bad only here, before any observation."""
+    try:
+        names = sorted(os.listdir(WATCHES))
+    except FileNotFoundError:
+        return [], [], None
+    except OSError as e:
+        return [], [], type(e).__name__
+    good, bad = [], []
+    for name in names:
+        if not name.endswith(".json") or name.startswith("."):
+            continue
+        p = os.path.join(WATCHES, name)
+        regular, dangling = True, False
+        try:
+            st = os.stat(p)
+            mtime, regular = st.st_mtime_ns, stat.S_ISREG(st.st_mode)
+        except FileNotFoundError:
+            try:
+                lst = os.lstat(p)
+            except OSError:
+                continue
+            if not stat.S_ISLNK(lst.st_mode):
+                continue
+            mtime, dangling = lst.st_mtime_ns, True
+        except OSError:
+            mtime = None
+        if not re.fullmatch(r"w-[0-9a-f]{6}\.json", name):
+            bad.append((name, "bad-name", mtime))
+            continue
+        if dangling or not regular:
+            bad.append((name, "unreadable", mtime))
+            continue
+        try:
+            with open(p) as f:
+                d = json.load(f)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            bad.append((name, "unreadable", mtime))
+            continue
+        except Exception:
+            bad.append((name, "not-json", mtime))
+            continue
+        if not isinstance(d, dict):
+            bad.append((name, "not-object", mtime))
+        elif not shape_ok(d, name[:-5]):
+            bad.append((name, "bad-shape", mtime))
+        else:
+            good.append(d)
+    return good, bad, None
+
+
+def load_all():
+    return load_watches()[0]
+
+
+def jread(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _typed(d, spec, need):
+    """Keep the keys of `d` whose value has the type in `spec`; {} if a needed key is missing."""
+    out = {}
+    for k, kinds in spec.items():
+        v = d.get(k)
+        if isinstance(v, kinds) and not isinstance(v, bool):
+            out[k] = v
+    return out if all(k in out for k in need) else {}
+
+
+def read_skips():
+    return _typed(jread(SKIPS), {"count": int, "first": str, "last": str}, ("count", "last"))
+
+
+def read_gap():
+    return _typed(jread(GAP), {"from": str, "to": str, "minutes": int, "sent_at": str, "send_failures": int},
+                  ("from", "to", "minutes"))
+
+
+AS_LOADED = "_as_loaded"  # what a pass read of the two fields a command owns; never written to disk
+COMMAND_OWNED = ("wait", "task_limit")
+
+
+def save(w):
+    os.makedirs(WATCHES, exist_ok=True)
+    atomic_write(wpath(w["id"]), {key: value for key, value in w.items() if key != AS_LOADED})
+
+
+@contextmanager
+def watch_lock(wid):
+    """One exclusive lock per watch, held across a read-modify-write of that watch's file. The lock file sits beside
+    the watch file and is not a `.json` name, so load_watches never lists it."""
+    os.makedirs(WATCHES, exist_ok=True)
+    fd = os.open(os.path.join(WATCHES, wid + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def read_fresh(wid):
+    """The watch as it is on disk now, or None when it cannot be read. Call it inside watch_lock."""
+    try:
+        with open(wpath(wid)) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get("conds"), dict) and "status" in d else None
+
+
+def remember_loaded(watches):
+    """Before a pass works on the watches it read, keep what it read of the fields a command owns. `wait`, `look`
+    and `unwait` may write them while the pass is still out asking the host about another watch; the pass's save
+    must then keep the command's version (keep_commands)."""
+    for w in watches:
+        w[AS_LOADED] = json.loads(json.dumps({key: w.get(key) for key in COMMAND_OWNED}))
+
+
+def keep_commands(w, disk):
+    """A wait or a task deadline that a command wrote while this pass ran stands: where the record on disk differs
+    from what the pass read, the pass's copy of that field is replaced by the disk's, also when the command removed
+    it. A field no command touched keeps what the pass did to it (a counted look, a deadline told and cleared)."""
+    loaded = w.get(AS_LOADED)
+    if not isinstance(loaded, dict):
+        return
+    for key in COMMAND_OWNED:
+        if disk.get(key) != loaded.get(key):
+            if disk.get(key) is None:
+                w.pop(key, None)
+            else:
+                w[key] = disk[key]
+
+
+def find(prefix):
+    good, bad, _ = load_watches()
+    hits = [w for w in good if w["id"].startswith(prefix)]
+    if not hits and prefix:
+        for name, reason, _m in bad:
+            if name.startswith(prefix):
+                sys.exit("watch file %s could not be read (%s); nothing was changed" % (safe_name(name), reason))
+    if len(hits) != 1:
+        sys.exit("watch %r matches %d watches" % (prefix, len(hits)))
+    return hits[0]
+
+
+# ---------------------------------------------------------------- observation
+
+def local_persistence(target_id):
+    records = os.environ.get("WATCHER_PASEO_RECORDS", os.path.join(HOME, ".paseo", "agents"))
+    recs = glob.glob(os.path.join(glob.escape(records), "*", target_id + ".json"))
+    if not recs:
+        return None
+    with open(recs[0]) as f:
+        return json.load(f).get("persistence") or {}
+
+
+def codex_rollout(sid):
+    sessions = os.environ.get("WATCHER_CODEX_SESSIONS", os.path.join(HOME, ".codex", "sessions"))
+    files = glob.glob(os.path.join(glob.escape(sessions), "*", "*", "*", "rollout-*-" + sid + ".jsonl"))
+    return files[0] if files else None
+
+
+def claude_transcript(sid):
+    projects = os.environ.get("WATCHER_CLAUDE_PROJECTS", os.path.join(HOME, ".claude", "projects"))
+    files = glob.glob(os.path.join(glob.escape(projects), "*", sid + ".jsonl"))
+    return files[0] if len(files) == 1 else None
+
+
+def continuity_provider(persistence):
+    provider = persistence.get("provider") or ""
+    if provider == "codex":
+        return "codex"
+    if isinstance(provider, str) and re.search(r"(^|-)claude($|-)", provider):
+        return "claude"
+    return None
+
+
+def context_reading(target_id, persistence=None, current_window=False):
+    """Local agents whose session has a Claude transcript (any provider entry
+    that extends claude). The paseo CLI does not print context-window fields,
+    so read the session transcript the daemon's own record points at.
+    Returns (used_tokens, note) ; used is None when not measurable."""
+    per = local_persistence(target_id) if persistence is None else persistence
+    if per is None:
+        return None, "no local agent record"
+    sid = per.get("sessionId")
+    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sid):
+        why = "has no session id" if sid is None else "has an invalid session id"
+        return None, "provider %s %s" % (per.get("provider"), why)
+    if per.get("provider") == "codex":
+        rollout = codex_rollout(sid)
+        if not rollout:
+            return None, "provider codex has no Codex session file"
+        size = os.path.getsize(rollout)
+        for window in (1 << 20, 8 << 20, size):
+            with open(rollout, "rb") as f:
+                f.seek(max(0, size - window))
+                chunk = f.read().decode("utf8", "ignore").splitlines()
+            for line in reversed(chunk):
+                if current_window and next(codex_compactions((line,)), None):
+                    return None, "no token count in current Codex window"
+                if '"token_count"' not in line:
+                    continue
+                try:
+                    o = json.loads(line)
+                    if o.get("type") == "compacted":
+                        continue
+                    payload = o.get("payload") or {}
+                    info = payload.get("info")
+                    if payload.get("type") != "token_count" or not isinstance(info, dict):
+                        continue
+                    usage = info.get("last_token_usage")
+                    if not isinstance(usage, dict):
+                        continue
+                    used = usage.get("total_tokens")
+                    if used is None:
+                        if "input_tokens" not in usage or "output_tokens" not in usage:
+                            continue
+                        used = usage["input_tokens"] + usage["output_tokens"]
+                    if isinstance(used, int) and not isinstance(used, bool) and used >= 0:
+                        return used, "codex transcript"
+                except (ValueError, TypeError, AttributeError):
+                    continue
+            if window >= size:
+                break
+        return None, "no token count in Codex session file"
+    transcript = claude_transcript(sid)
+    if not transcript:
+        return None, "provider %s has no Claude transcript for session" % per.get("provider")
+    size = os.path.getsize(transcript)
+    for window in (1 << 20, 8 << 20, size):
+        with open(transcript, "rb") as f:
+            f.seek(max(0, size - window))
+            chunk = f.read().decode("utf8", "ignore").splitlines()
+        for line in reversed(chunk):
+            if current_window and next(claude_compactions((line,)), None):
+                return None, "no token count in current Claude window"
+            if '"usage"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            u = (o.get("message") or {}).get("usage") if isinstance(o.get("message"), dict) else None
+            if o.get("type") != "assistant" or o.get("isSidechain") or not u:
+                continue
+            used = sum(int(u.get(k) or 0) for k in
+                       ("input_tokens", "cache_creation_input_tokens",
+                        "cache_read_input_tokens", "output_tokens"))
+            if used:
+                return used, "transcript"
+        if window >= size:
+            break
+    return None, "no usage line in transcript"
+
+
+REMOTE_SCRIPT = r"""
+import glob, hashlib, json, os, re, sys
+def _crash(t, v, tb):
+    sys.stdout.write('{"error":"script-error"}\n')
+    sys.stdout.flush()
+    os._exit(0)
+sys.excepthook = _crash
+def out(o):
+    sys.stdout.write(json.dumps(o, separators=(",", ":")) + "\n")
+    sys.exit(0)
+def num(x):
+    return x if isinstance(x, int) and not isinstance(x, bool) else None
+aid = sys.argv[1] if len(sys.argv) == 2 else ""
+if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", aid):
+    out({"error": "no-record"})
+home = os.path.expanduser("~")
+recs = glob.glob(os.path.join(home, ".paseo", "agents", "*", aid + ".json"))
+if not recs:
+    out({"error": "no-record"})
+try:
+    with open(recs[0]) as f:
+        sid = ((json.load(f).get("persistence") or {}).get("sessionId"))
+except Exception:
+    sid = None
+if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sid):
+    out({"error": "no-transcript"})
+files = glob.glob(os.path.join(home, ".claude", "projects", "*", sid + ".jsonl"))
+if not files:
+    out({"error": "no-transcript"})
+path = files[0]
+count, last, last_off, pos = 0, None, -1, 0
+with open(path, "rb") as f:
+    for i, line in enumerate(f):
+        start, pos = pos, pos + len(line)
+        if b"compact_boundary" not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and o.get("type") == "system" and o.get("subtype") == "compact_boundary":
+            count += 1
+            last = (i, o)
+            last_off = start
+lc = None
+if last:
+    i, o = last
+    cm = o.get("compactMetadata") if isinstance(o.get("compactMetadata"), dict) else {}
+    key = o.get("uuid")
+    at = o.get("timestamp")
+    key = key if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", key) else None
+    pre, post = num(cm.get("preTokens")), num(cm.get("postTokens"))
+    sig = None
+    if key is None:
+        ok = lambda v: str(v) if v is not None and 0 <= v < 10 ** 10 else "-"
+        ts = hashlib.sha1(at.encode("utf8", "ignore")).hexdigest()[:8] if isinstance(at, str) else "-"
+        sig = "o:%d:%s:%s:%s" % (i, ok(pre), ok(post), ts)
+    lc = {"key": key, "before": pre, "after": post, "sig": sig,
+          "at": at if isinstance(at, str) and re.fullmatch(r"[0-9T:.+Z-]{10,40}", at) else None}
+size = os.path.getsize(path)
+for window in (1 << 20, 8 << 20, size):
+    base = max(0, size - window)
+    with open(path, "rb") as f:
+        f.seek(base)
+        chunk = f.read().split(b"\n")
+    offs, off = [], base
+    for line in chunk:
+        offs.append(off)
+        off += len(line) + 1
+    for idx in range(len(chunk) - 1, -1, -1):
+        line = chunk[idx].decode("utf8", "ignore")
+        if '"usage"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(o, dict):
+            continue
+        m = o.get("message")
+        u = m.get("usage") if isinstance(m, dict) else None
+        if o.get("type") != "assistant" or o.get("isSidechain") or not isinstance(u, dict) or not u:
+            continue
+        parts = [u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                        "cache_read_input_tokens", "output_tokens")]
+        if any(num(x) is None for x in parts):
+            continue
+        used = sum(parts)
+        if used:
+            mod = m.get("model")
+            src = "usage"
+            post = lc["after"] if lc else None
+            if lc and last_off > offs[idx] and post is not None and 0 < post < 10 ** 10:
+                used, src = post, "marker"
+            out({"used": used, "model": mod if isinstance(mod, str) else None,
+                 "compactions": count, "last_compaction": lc, "used_source": src})
+    if window >= size:
+        break
+out({"error": "no-usage"})
+"""
+
+_DOWN = {}
+
+
+def ssh_name(host):
+    """The ssh host name of an `ssh://NAME` host, else None."""
+    if isinstance(host, str) and host.startswith("ssh://") and SSH_NAME_RE.fullmatch(host[6:]):
+        return host[6:]
+    return None
+
+
+def is_ssh(host):
+    return isinstance(host, str) and host.startswith("ssh://")
+
+
+def window(w):
+    if is_ssh(w["host"]) and not w.get("ctx_max_explicit"):
+        return None
+    return w.get("ctx_max")
+
+
+WINDOW_ASSUMED = "WINDOW-ASSUMED"
+WINDOW_WARNING = ("WARNING: no context window was stated for this watch; 1000000 tokens is ASSUMED. "
+                  "If the real window is smaller the alert line will not fire. State it with --ctx-max.")
+
+
+def window_assumed(w):
+    return (w["status"] == "active" and not is_ssh(w["host"]) and "context" in w["alert_on"]
+            and not w.get("ctx_tokens") and not w.get("ctx_max_explicit"))
+
+
+def load_ceilings():
+    """(entries, unreadable). A missing file is no ceilings; any invalid content voids the whole file."""
+    try:
+        with open(CEILINGS) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return [], False
+    except (OSError, ValueError, RecursionError):
+        return [], True
+    if not isinstance(data, list):
+        return [], True
+    for e in data:
+        if not isinstance(e, dict):
+            return [], True
+        for k, typ in CEILING_KEYS:
+            v = e.get(k)
+            if not isinstance(v, typ) or (typ is int and (isinstance(v, bool) or v <= 0)) \
+                    or (typ is str and k in ("host", "model_contains") and not v):
+                return [], True
+    return data, False
+
+
+def handover_tokens(w):
+    """The size in tokens at which the context alert of a watch fires (top level for levels), or None."""
+    if w.get("ctx_tokens"):
+        return w["ctx_tokens"]
+    if window(w) and _num(w.get("ctx_max")) and _num(w.get("ctx_pct")):
+        return int(math.ceil(w["ctx_max"] * w["ctx_pct"] / 100.0))
+    return None
+
+
+def ceiling_above(w):
+    """(entry, line tokens) when this remote context watch's line is above the compaction size observed for
+    the model last read on its host, else None."""
+    try:
+        model = w.get("ctx_model")
+        if not (is_ssh(w["host"]) and "context" in w["alert_on"] and isinstance(model, str)):
+            return None
+        line = handover_tokens(w)
+        if line is None:
+            return None
+        hits = [e for e in load_ceilings()[0] if e["host"] in (w["host"], "*")
+                and e["model_contains"].lower() in model.lower()]
+        if not hits:
+            return None
+        e = min(hits, key=lambda x: x["compacts_at_tokens"])
+        return (e, line) if line > e["compacts_at_tokens"] else None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _int_or_none(x):
+    return x is None or _int(x)
+
+
+def parse_remote(raw):
+    """Strictly validated remote reply -> (dict, None) | (None, reason class). No remote text survives."""
+    if len(raw) > 4096 or raw.count(b"\n") != 1 or not raw.endswith(b"\n"):
+        return None, "bad-reply"
+    try:
+        d = json.loads(raw.decode("utf8"))
+    except ValueError:
+        return None, "bad-reply"
+    if not isinstance(d, dict):
+        return None, "bad-reply"
+    if set(d) == {"error"}:
+        return (None, d["error"]) if d["error"] in REMOTE_REASONS else (None, "bad-reply")
+    if set(d) != {"used", "model", "compactions", "last_compaction", "used_source"}:
+        return None, "bad-reply"
+    used, model, n, lc = d["used"], d["model"], d["compactions"], d["last_compaction"]
+    if d["used_source"] not in REMOTE_USED_SOURCES:
+        return None, "bad-reply"
+    if not (_int(used) and 0 < used < 10 ** 10 and _int(n) and 0 <= n < 10 ** 7):
+        return None, "bad-reply"
+    if not (model is None or (isinstance(model, str) and REMOTE_MODEL_RE.fullmatch(model))):
+        return None, "bad-reply"
+    if n == 0 and lc is not None:
+        return None, "bad-reply"
+    out_lc = None
+    if n > 0:
+        if not (isinstance(lc, dict) and set(lc) in ({"key", "before", "after", "at"}, {"key", "before", "after", "at", "sig"})):
+            return None, "bad-reply"
+        k, sig = lc["key"], lc.get("sig")
+        if not (k is None or (isinstance(k, str) and REMOTE_KEY_RE.fullmatch(k))):
+            return None, "bad-reply"
+        if not (sig is None if k is not None else isinstance(sig, str) and len(sig) <= 48 and REMOTE_SIG_RE.fullmatch(sig)):
+            return None, "bad-reply"
+        if not (_int_or_none(lc["before"]) and _int_or_none(lc["after"])):
+            return None, "bad-reply"
+        if not (lc["at"] is None or (isinstance(lc["at"], str) and REMOTE_AT_RE.fullmatch(lc["at"]))):
+            return None, "bad-reply"
+        out_lc = {"key": k, "before": lc["before"], "after": lc["after"], "sig": sig}
+    return {"used": used, "compactions": n, "last": out_lc, "model": model, "used_source": d["used_source"]}, None
+
+
+def remote_read(host, target_id):
+    """Read context size and compaction markers from outside the agent, over ssh.
+    Returns (dict, None) or (None, reason class); the reason is one of a fixed set."""
+    name = ssh_name(host)
+    if not name or not REMOTE_ID_RE.fullmatch(target_id or ""):
+        return None, ("ssh-failed" if not name else "no-record")
+    if host in _DOWN:
+        return None, _DOWN[host]
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", name, "python3", "-", target_id]
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except OSError:
+        _DOWN[host] = "ssh-failed"
+        return None, "ssh-failed"
+    try:
+        out, _ = p.communicate(REMOTE_SCRIPT.encode(), timeout=SSH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            p.communicate(timeout=3)
+        except Exception:
+            pass
+        _DOWN[host] = "timeout"
+        return None, "timeout"
+    except OSError:
+        _DOWN[host] = "ssh-failed"
+        return None, "ssh-failed"
+    if p.returncode == 255:
+        _DOWN[host] = "ssh-failed"
+        return None, "ssh-failed"
+    if p.returncode != 0:
+        return None, "bad-reply"
+    return parse_remote(out)
+
+
+def observe(w, episodes_enabled=False):
+    host, tid = w["host"], w["target"]
+    rc, out, err = paseo(["inspect", tid, "--json"], host)
+    if rc != 0:
+        text = out + err
+        if "AGENT_NOT_FOUND" in text:
+            return {"kind": "gone"}
+        return {"kind": "error", "detail": text.strip().replace("\n", " ")[:160]}
+    d = json.loads(out)
+    o = {"kind": "found", "name": d.get("Name") or "-", "status": d["Status"],
+         "archived": bool(d.get("Archived")), "updated": d["UpdatedAt"],
+         "pending": d.get("PendingPermissions") or []}
+    persistence = None
+    if host == "local" and ("context" in w["alert_on"] or episodes_enabled):
+        if "context" in w["alert_on"]:
+            persistence = local_persistence(tid)
+        else:
+            try:
+                persistence = local_persistence(tid)
+            except (OSError, ValueError, AttributeError):
+                pass
+        if isinstance(persistence, dict):
+            provider = continuity_provider(persistence)
+            if provider:
+                o["continuity_provider"] = provider
+                o["native_session"] = persistence.get("sessionId")
+            if provider == "codex":
+                o["codex"] = True
+                o["codex_session"] = persistence.get("sessionId")
+    if "context" in w["alert_on"]:
+        if host == "local":
+            o["ctx_used"], o["ctx_note"] = context_reading(tid, persistence, current_window=bool(o.get("continuity_provider")))
+        elif is_ssh(host):
+            o["ctx_used"], o["ctx_note"] = None, None
+        else:
+            o["ctx_used"], o["ctx_note"] = None, "remote host: CLI exposes no context fields"
+    if is_ssh(host) and ("context" in w["alert_on"] or "compacted" in w["alert_on"]):
+        r, why = remote_read(host, tid)
+        if r is None:
+            o["remote_fail"] = why
+            o["ctx_note"] = "remote read failed: " + why
+        else:
+            o["ctx_used"], o["ctx_note"] = r["used"], "ssh"
+            o["ctx_model"] = r["model"]
+            o["compactions"], o["last_comp"] = r["compactions"], r["last"]
+    return o
+
+
+# ------------------------------------------------------------ wait registration
+
+WAIT_FOR_MAX = 200
+
+
+def wait_looks(wait, o, t):
+    """The target's own update time moving is a look (a turn it ran), no command needed."""
+    if wait.get("seen_updated") is None:
+        wait["seen_updated"] = o["updated"]
+    elif wait["seen_updated"] != o["updated"]:
+        wait["seen_updated"] = o["updated"]
+        wait_set_look(wait, t)
+
+
+def wait_set_look(wait, t):
+    wait["looks"] = wait.get("looks", 0) + 1
+    wait["last_look"] = iso(t)
+    box = parse(wait["box_until"])
+    wait["next_look"] = iso_up(min(t + dt.timedelta(minutes=wait["every_min"]), box))
+
+
+def wait_targets(prefix, host=None):
+    good, bad, _ = load_watches()
+    hits = [w for w in good if w["status"] == "active" and w["target"].startswith(prefix)
+            and (host is None or w["host"] == host)]
+    if not prefix or not hits:
+        sys.exit("no active watch on target %r: the seat registers the watch first; nothing was changed" % prefix)
+    return hits
+
+
+def cmd_wait(a):
+    if not QID_RE.fullmatch(a.id):
+        sys.exit("wait refused: --id must be 1 to 48 characters of A-Z a-z 0-9 . _ -")
+    what = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", a.what).split())
+    if not what or len(what) > WAIT_FOR_MAX:
+        sys.exit("wait refused: --for must be 1 to %d characters of plain words" % WAIT_FOR_MAX)
+    if not (0 < a.every <= a.box):
+        sys.exit("wait refused: need 0 < --every <= --box (minutes)")
+    if a.task_minutes is not None and not a.task_minutes > 0:
+        sys.exit("wait refused: --task-minutes is the task's remaining approved minutes and must be more than 0")
+    ws = wait_targets(a.target)
+    t = now()
+    registered = 0
+    for loaded in ws:
+        seen = None
+        rc, out, err = paseo(["inspect", loaded["target"], "--json"], loaded["host"])
+        if rc == 0:
+            try:
+                seen = json.loads(out)["UpdatedAt"]
+            except (ValueError, KeyError, TypeError):
+                seen = None
+        box = t + dt.timedelta(minutes=a.box)
+        with watch_lock(loaded["id"]):
+            w = read_fresh(loaded["id"])
+            if w is None or w["status"] != "active":
+                continue
+            w = wait_registered(w, a, what, t, box, seen)
+            save(w)
+        registered += 1
+        log("WAIT watch=%s id=%s for=%s every=%s box=%s" % (w["id"], a.id, what, a.every, a.box))
+        print("waiting registered on %s: id=%s for='%s' next-look=%s box=%s%s" % (
+            w["id"], a.id, what, w["wait"]["next_look"], w["wait"]["box_until"],
+            " task-deadline=%s" % w["task_limit"]["until"] if a.task_minutes is not None else ""))
+    if not registered:
+        sys.exit("wait refused: the watch on target %r is no longer active; nothing was registered" % a.target)
+
+
+def wait_registered(w, a, what, t, box, seen):
+    w["wait"] = {"id": a.id, "for": what, "every_min": a.every, "registered_at": iso(t),
+                 "box_until": iso_up(box), "next_look": iso_up(min(t + dt.timedelta(minutes=a.every), box)),
+                 "looks": 0, "last_look": None, "seen_updated": seen}
+    if a.task_minutes is not None:
+        standing = w.get("task_limit") if isinstance(w.get("task_limit"), dict) else None
+        # the same outstanding dispatch registered again keeps the deadline it was given, and with it the record of
+        # whether that deadline was already told; a new dispatch has a new id and its own deadline
+        if not (standing and standing.get("id") == a.id):
+            w["task_limit"] = {"id": a.id, "for": what, "until": iso_up(t + dt.timedelta(minutes=a.task_minutes))}
+    return w
+
+
+def waits_of(a):
+    n = 0
+    for w in wait_targets(a.target):
+        wt = w.get("wait")
+        if isinstance(wt, dict) and (a.id is None or wt.get("id") == a.id):
+            n += 1
+            yield w, wt
+    if not n:
+        sys.exit("no open wait%s on target %r; nothing was changed" % (" with id %s" % a.id if a.id else "", a.target))
+
+
+def cmd_look(a):
+    for loaded, _wt in list(waits_of(a)):
+        with watch_lock(loaded["id"]):
+            w = read_fresh(loaded["id"])
+            wt = w.get("wait") if w else None
+            if not isinstance(wt, dict) or w["status"] != "active" or (a.id is not None and wt.get("id") != a.id):
+                continue
+            wait_set_look(wt, now())
+            save(w)
+        log("LOOK watch=%s id=%s looks=%d" % (w["id"], wt["id"], wt["looks"]))
+        print("look noted on %s: id=%s next-look=%s box=%s" % (w["id"], wt["id"], wt["next_look"], wt["box_until"]))
+
+
+def cmd_unwait(a):
+    """End a wait. With --id, the wait and the task deadline that carry that id end. With no id, only the open wait
+    ends, and the task deadline ends with it only when it belongs to that same worker; a deadline standing without a
+    wait is ended by its worker's id alone, since nothing else says which worker came back."""
+    ended = 0
+    for loaded in wait_targets(a.target):
+        with watch_lock(loaded["id"]):
+            w = read_fresh(loaded["id"])
+            if w is None or w["status"] != "active":
+                continue
+            limit, wt = w.get("task_limit"), w.get("wait")
+            limit, wt = (limit if isinstance(limit, dict) else None), (wt if isinstance(wt, dict) else None)
+            mine = bool(wt) and (a.id is None or wt.get("id") == a.id)
+            deadline = bool(limit) and (limit.get("id") == a.id if a.id is not None else bool(mine and wt.get("id") == limit.get("id")))
+            if not (mine or deadline):
+                continue
+            ended += 1
+            if deadline:  # its worker is back: the task's deadline for that dispatch has nothing left to say
+                w.pop("task_limit", None)
+            if mine:
+                w.pop("wait", None)
+            save(w)
+        if deadline:
+            log("UNWAIT-DEADLINE watch=%s id=%s reason=%s" % (w["id"], limit["id"], a.reason))
+            print("task deadline %s ended on %s" % (limit["id"], w["id"]))
+        if mine:
+            log("UNWAIT watch=%s id=%s reason=%s" % (w["id"], wt["id"], a.reason))
+            print("wait %s ended on %s" % (wt["id"], w["id"]))
+    if not ended:
+        sys.exit("no open wait%s on target %r; nothing was changed%s" % (
+            " with id %s" % a.id if a.id else "", a.target,
+            "" if a.id else " (a task deadline standing without a wait is ended with its worker's --id)"))
+
+
+def wait_line(w):
+    wt = w.get("wait")
+    limit = w.get("task_limit") if isinstance(w.get("task_limit"), dict) else None
+    armed = " task-deadline=%s (id %s)" % (limit["until"], limit["id"]) if limit else ""
+    if w["status"] != "active":
+        return None
+    if not isinstance(wt, dict):
+        # a deadline stands though no wait is open: its worker is still out, and it is shown so it can be seen
+        return "DEADLINE %s on %s%s for='%s'" % (w["target"][:8], w["id"], armed, limit["for"]) if limit else None
+    due = " LOOK-DUE" if now() >= parse(wt["next_look"]) else ""
+    return "WAIT %s on %s id=%s for='%s' next-look=%s box=%s looks=%d%s%s" % (
+        w["target"][:8], w["id"], wt["id"], wt["for"], wt["next_look"], wt["box_until"], wt.get("looks", 0), due, armed)
+
+
+# ------------------------------------------------------------- usage-limit reading
+
+CLAUDE_LIMIT_RE = re.compile(r"You[\'\u2019]ve hit your (5-hour|weekly|Opus|Sonnet|Fable|session|usage credit) limit"
+                             r"(?:[ \u00b7.]*resets ([^\n]*?))?\s*(?:\n|$)")
+CLAUDE_WINDOW = {"5-hour": "5-hour", "weekly": "7-day", "Opus": "7-day", "Sonnet": "7-day", "Fable": "7-day"}
+CODEX_LIMIT_RE = re.compile(r"You[\'\u2019]ve hit your usage limit")
+CODEX_RESET_RE = re.compile(r"[Tt]ry again at ([A-Z][a-z]{2} \d{1,2}(?:st|nd|rd|th)?, \d{4} \d{1,2}:\d{2} [AP]M)")
+LIMIT_TYPES = ("assistant_message", "error", "system")
+
+
+def read_limit(text, t):
+    """One stop line -> 'provider P, window W, resets R', or None when it is not a limit line."""
+    m = CLAUDE_LIMIT_RE.search(text)
+    if m:
+        return "provider claude, window %s, resets %s" % (
+            CLAUDE_WINDOW.get(m.group(1), "unknown (%s limit)" % m.group(1)), (m.group(2) or "").strip() or "not stated in the text")
+    if CODEX_LIMIT_RE.search(text):
+        m = CODEX_RESET_RE.search(text)
+        if not m:
+            return "provider codex, window not stated in the text, resets not stated in the text"
+        raw = m.group(1)
+        try:
+            when = dt.datetime.strptime(re.sub(r"(\d)(st|nd|rd|th)", r"\1", raw), "%b %d, %Y %I:%M %p").replace(tzinfo=dt.timezone.utc)
+            hours = (when - t).total_seconds() / 3600
+            window = "7-day (inferred: resets in %d h)" % round(hours) if hours > 5 else "5-hour (inferred)"
+        except ValueError:
+            window = "not stated in the text"
+        return "provider codex, window %s, resets %s (host zone assumed UTC)" % (window, raw)
+    return None
+
+
+def limit_for(w, cond, key, o):
+    """The usage-limit reading for a stopped target, read from its last lines once per episode."""
+    lh = w.get("limit_hit")
+    if isinstance(lh, dict) and lh.get("updated") == o["updated"]:
+        return lh["hit"]
+    s = w["conds"].get(cond, {})
+    if s.get("episode") == key and (s.get("alerted_at") or s.get("acked_at")):
+        return None  # this episode was alerted without a limit line; the lines have not changed
+    rc, out, err = paseo(["logs", w["target"], "--tail", "5", "--json"], w["host"])
+    if rc != 0:
+        return None
+    try:
+        items = json.loads(out).get("items") or []
+    except (ValueError, AttributeError):
+        return None
+    # A limit is named only when it is the target's last stop: the last non-empty line of the newest item
+    # must be the limit line. Any later line in that item, or any later item (text, a tool call, a user
+    # message), shows the session went on or finished, and clears it.
+    it = items[-1] if items else None
+    if isinstance(it, dict) and it.get("type") in LIMIT_TYPES and isinstance(it.get("text"), str):
+        lines = [ln for ln in it["text"].splitlines() if ln.strip()]
+        hit = read_limit(lines[-1], now()) if lines else None
+        if hit:
+            w["limit_hit"] = {"updated": o["updated"], "hit": hit}
+            return hit
+    return None
+
+
+# ------------------------------------------------------------------- decision
+
+def conditions(w, o, t):
+    """Return {condition: (episode_key, detail)} that hold right now."""
+    live = {}
+    if o["kind"] == "error":
+        w["errors"] = w.get("errors", 0) + 1
+        if w["errors"] >= 3:
+            live["unreachable"] = ("err", "%d consecutive failed reads: %s" % (w["errors"], o["detail"]))
+        return live
+    remote = is_ssh(w["host"]) and ("context" in w["alert_on"] or "compacted" in w["alert_on"])
+    why = o.get("remote_fail") if remote else None
+    w["errors"] = w.get("errors", 0) + 1 if why else 0
+    if o["kind"] == "gone" or o.get("archived"):
+        live["gone"] = ("gone", "target is gone or archived")
+        return live
+    wait = w.get("wait") if isinstance(w.get("wait"), dict) else None
+    if wait:
+        wait_looks(wait, o, t)
+    # The task's approved minutes (wait --task-minutes) are a deadline of their own, kept beside the wait and not in
+    # it: at their end one alert goes out whatever the target is doing. A look, an earlier box and another wait on
+    # the same target leave it where it is; only the return of its worker (unwait with its id) or a new deadline ends it.
+    limit = w.get("task_limit") if isinstance(w.get("task_limit"), dict) else None
+    if limit and t >= parse(limit["until"]):
+        live["time-up"] = (limit["until"], "the task's approved minutes ran out at %s while its worker is still out (%s, id %s); "
+                           "the worker is left running, and no new dispatch is built until the Captain sets a new bound"
+                           % (limit["until"], limit["for"], limit["id"]))
+    stopped = o["status"] in ("idle", "closed", "error")
+    if not stopped:
+        w.pop("limit_hit", None)
+    if stopped and wait is None:
+        age = minutes_since(o["updated"], t)
+        if age >= w["idle_min"]:
+            hit = limit_for(w, "idle", o["updated"], o) if "idle" in w["alert_on"] else None
+            if hit:
+                live["usage-limit"] = (o["updated"], "target stopped on a usage limit: " + hit)
+            else:
+                live["idle"] = (o["updated"], "target is %s since %s (%.0f min)" % (o["status"], o["updated"], age))
+    elif stopped and t >= parse(wait["next_look"]):
+        hit = limit_for(w, "waiting", wait["next_look"], o)
+        if hit:
+            live["usage-limit"] = (o["updated"], "target stopped on a usage limit: %s (it was waiting for %s, wait id %s)"
+                                   % (hit, wait["for"], wait["id"]))
+        else:
+            live["waiting"] = (wait["next_look"], "target waits for %s (wait id %s) and did not look by %s (%d look(s) so far)"
+                               % (wait["for"], wait["id"], wait["next_look"], wait.get("looks", 0)))
+    if o["pending"]:
+        first = w["perm_first_seen"] or iso(t)
+        w["perm_first_seen"] = first
+        age = minutes_since(first, t)
+        if age >= w["perm_min"]:
+            live["permission"] = (first, "%d permission request(s) unanswered for %.0f min" % (len(o["pending"]), age))
+    else:
+        w["perm_first_seen"] = None
+    if remote:
+        w["remote_fail"] = why
+        if w["errors"] >= 3:
+            live["unreachable"] = ("err", "%d consecutive failed remote context reads (%s)"
+                                   % (w["errors"], why))
+    if remote and "ctx_model" in o:
+        w["ctx_model"] = o["ctx_model"]
+    used = o.get("ctx_used")
+    if used is not None:
+        if o.get("codex") and window(w):
+            o["pct"] = 100.0 * used / w["ctx_max"]
+            w["ctx_last"] = {"used": used, "pct": round(o["pct"], 1), "at": iso(t)}
+        elif w.get("ctx_tokens"):
+            w["ctx_last"] = {"used": used, "at": iso(t)}
+            if used >= w["ctx_tokens"]:
+                live["context"] = ("over", "context use %d tokens reached threshold %d tokens"
+                                   % (used, w["ctx_tokens"]))
+        elif window(w):
+            pct = 100.0 * used / w["ctx_max"]
+            w["ctx_last"] = {"used": used, "pct": round(pct, 1), "at": iso(t)}
+            o["pct"] = pct
+            if pct >= w["ctx_pct"]:
+                live["context"] = ("over", "context use %.1f%% (%d of %d tokens) reached threshold %s%%"
+                                   % (pct, used, w["ctx_max"], w["ctx_pct"])
+                                   + (", level %d%% of %d%% (handover line)" % (w["levels"][-1], w["levels"][-1])
+                                      if w.get("levels") else ""))
+        else:
+            w["ctx_last"] = {"used": used, "at": iso(t)}
+    elif "context" in w["alert_on"]:
+        w["ctx_last"] = {"used": None, "note": o.get("ctx_note"), "at": iso(t)}
+    if o.get("compactions") is not None and "compacted" in w["alert_on"]:
+        n, last = o["compactions"], o.get("last_comp") or {}
+        if w.get("compact_keys") != 2:
+            if "compact_alerted" in w:
+                w["compact_alerted"] = [k for k in w["compact_alerted"] if not (isinstance(k, str) and re.fullmatch(r"[0-9]+", k))]
+            w["compact_keys"] = 2
+        if n < w.get("compact_base", n):
+            log("COMPACT-REBASE watch=%s from=%d to=%d" % (w["id"], w["compact_base"], n))
+            w["compact_base"] = n
+        w["compact_last"] = n
+        if n > w.get("compact_base", n):
+            size = lambda v: "%d tokens" % v if _int(v) else "unknown"
+            keyless = not last.get("key")
+            ckey = "keyless:%d:%s" % (n, last.get("sig")) if keyless else last["key"]
+            if not keyless and ckey in w.get("compact_alerted", ()) and w["conds"].get("compacted", {}).get("episode") != ckey:
+                pass
+            else:
+                live["compacted"] = (ckey, "the session was already compacted (size before: %s, after: %s)"
+                                     % (size(last.get("before")), size(last.get("after"))))
+    return live
+
+
+def send_alert(w, cond, detail, o, text=None):
+    directory = seat_directory()
+    if directory and w.get("alert_to") == "seat" and not w.get("seat_role"):
+        with directory.locked():
+            return deliver_alert(w, cond, detail, o, text)
+    return deliver_alert(w, cond, detail, o, text)
+
+
+def deliver_alert(w, cond, detail, o, text):
+    msg = text or ("[watcher] watch %s condition %s: target %s (%s) on %s: %s. "
+                   "Acknowledge with: %s%s ack %s %s . One alert per condition until acknowledged."
+                   % (w["id"], cond, o.get("name", "-"), w["target"][:8], w["host"], detail,
+                      "WATCHER_STATE=%s " % STATE if os.environ.get("WATCHER_STATE", INSTALL_STATE) != INSTALL_STATE else "",
+                      COMMAND, w["id"], cond))
+    to, to_host = role_recipient(w)
+    if to == "seat":
+        seat, _problem = read_seat()
+        holder = seat_holder(seat) if seat else None
+        if not holder:
+            return False, "no seat holder", to, to_host
+        to_host = seat_host(seat)
+        refused = holder_refusal(holder, to_host)
+        if refused:
+            return False, "seat holder refused: %s" % refused, to, to_host
+        to = holder
+    else:
+        refused = holder_refusal(to, to_host)
+        if refused:
+            return False, "recipient refused: %s" % refused, to, to_host
+    rc, out, err = queue_notice(to, to_host, msg, cond)
+    return rc == 0, (err or out).strip().replace("\n", " ")[:160], to, to_host
+
+
+def role_recipient(w):
+    """Where this watch's alert is addressed before the seat record is read: the watch's own recipient, or
+    for a role-bound watch addressed to the seat, the role's current parent."""
+    to, to_host = w["alert_to"], w["alert_to_host"]
+    role = w.get("seat_role")
+    if role and to == "seat":
+        directory = seat_directory()
+        if directory:
+            parent = directory.parent_of(directory.active(role), role)
+            if parent:
+                to, to_host = parent["agent_id"], parent.get("host", "local")
+    return to, to_host
+
+
+@contextmanager
+def service_journal(write=False):
+    if write:
+        os.makedirs(STATE, exist_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND if write else os.O_RDONLY
+    fd = os.open(SERVICE_JOURNAL, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "a+b" if write else "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise ValueError("service journal must be a private regular file")
+        fcntl.flock(stream, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        yield stream
+
+
+def append_notice(stream, row):
+    stream.seek(0, os.SEEK_END)
+    if stream.tell():
+        stream.seek(-1, os.SEEK_END)
+        if stream.read(1) != b"\n":
+            stream.write(b"\n")  # Keep any interrupted append separate from the next record.
+    stream.write((json.dumps(row, ensure_ascii=True) + "\n").encode())
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
+def queue_notice(recipient, host, message, kind, *, event_id=None, extra=None):
+    recoverable = event_id is not None
+    event_id = event_id or uuid.uuid4().hex
+    stamp = now().isoformat()
+    event = {"source": "watcher", "id": event_id, "time": stamp, "kind": kind,
+             "recipient": recipient, "recipient_host": host, "message": message,
+             "status": "logged", "queued_at": stamp, "notified_at": None, "acknowledged_at": None,
+             **(extra or {})}
+    try:
+        with service_journal(write=True) as stream:
+            previous = journal_read(stream).get(event_id) if recoverable else None
+            if previous is None:
+                append_notice(stream, event)
+            else:
+                if any(previous.get(key) != event[key] for key in ("kind", "recipient", "recipient_host")):
+                    raise ValueError("event belongs to another notice")
+                os.fsync(stream.fileno())
+    except (OSError, ValueError) as error:
+        log("JOURNAL-ERROR kind=%s %s" % (kind, type(error).__name__))
+        return 1, "", "service journal write failed"
+    return 0, event_id, ""
+
+
+def journal_read(stream):
+    events = {}
+    stream.seek(0)
+    for number, line in enumerate(stream, 1):
+        try:
+            row = json.loads(line)
+        except (UnicodeError, ValueError):
+            print("watcher journal: unreadable record at line %d" % number, file=sys.stderr)
+            continue
+        if not isinstance(row, dict) or row.get("source") != "watcher" or not isinstance(row.get("id"), str):
+            continue
+        event_id = row["id"]
+        if row.get("status") == "logged":
+            events.setdefault(event_id, row)
+        elif event_id in events:
+            event = events[event_id]
+            status, at = row.get("status"), row.get("time")
+            if not isinstance(at, str):
+                continue
+            if status == "acknowledged":
+                event["acknowledged_at"] = at
+            elif status == "submission-started" and isinstance(row.get("sender"), str):
+                event.setdefault("submission", {"sender": row["sender"], "started_at": at})
+            elif isinstance(event.get("submission"), dict):
+                if status == "submission-receipt" and row.get("result") in ("accepted", "uncertain"):
+                    event["submission"]["result"] = row["result"]
+                elif status == "notified" and isinstance(row.get("message_id"), str):
+                    event["notified_at"] = at
+                    event["notification_message_id"] = row["message_id"]
+    return events
+
+
+def cmd_journal(a):
+    if a.ack is not None and not re.fullmatch(r"[0-9a-f]{32}", a.ack):
+        sys.exit("watcher journal: expected the exact event ID")
+    try:
+        with service_journal(write=a.ack is not None) as stream:
+            events = journal_read(stream)
+            if a.ack is not None:
+                event = events.get(a.ack)
+                if event is None:
+                    sys.exit("watcher journal: event not found")
+                if event["acknowledged_at"] is None:
+                    stamp = now().isoformat()
+                    append_notice(stream, {"source": "watcher", "id": a.ack, "time": stamp,
+                                           "status": "acknowledged"})
+                    event["acknowledged_at"] = stamp
+                print(json.dumps(event))
+                return
+            for event in events.values():
+                if (a.all or event["acknowledged_at"] is None) and (not a.recipient or event["recipient"] == a.recipient):
+                    print(json.dumps(event))
+    except FileNotFoundError:
+        if a.ack is not None:
+            sys.exit("watcher journal: event not found")
+    except (OSError, ValueError) as error:
+        sys.exit("watcher journal: %s" % error)
+
+
+STOPPED_KIND = "stopped-work"
+BACKOFF_MIN = (30, 60, 120, 240)
+READBACK_HORIZON_MIN = 24 * 60
+BUSY = ("running", "initializing")
+RECHECK_LOGGED = set()
+
+
+def sender_event_ids(sender):
+    """The private selection file names the one registered service agent; its event_ids are optional
+    hand-selected extras. Stopped-work notices need only the agent_id."""
+    path = os.path.join(CONFIG, "service-sender.json")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as file:
+        mode = os.fstat(file.fileno()).st_mode
+        if not stat.S_ISREG(mode) or mode & 0o077:
+            raise ValueError("sender selection must be a private regular file")
+        selection = json.load(file)
+    event_ids = selection.get("event_ids", []) if isinstance(selection, dict) else None
+    if (not sender or not isinstance(event_ids, list) or selection.get("agent_id") != sender
+            or any(not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{32}", event_id)
+                   for event_id in event_ids)):
+        raise ValueError("sender identity or event selection does not match")
+    return dict.fromkeys(event_ids)
+
+
+def sender_paseo(a, *args):
+    # An inherited host selector must not send this registration to a different daemon.
+    env = dict(os.environ)
+    env.pop("PASEO_HOST", None)
+    rc, out, _ = run([a.paseo, "--home", a.paseo_home, *args, "--json"], timeout=8, env=env)
+    if rc == 0:
+        try:
+            result = json.loads(out)
+            if isinstance(result, dict):
+                return result
+        except ValueError:
+            pass
+    return {}
+
+
+def sender_transition(stream, event_id, status, **fields):
+    append_notice(stream, {"source": "watcher", "id": event_id, "time": now().isoformat(),
+                           "status": status, **fields})
+
+
+def native_notice_id(timeline, recipient, sender, prompt):
+    items = timeline.get("items")
+    if timeline.get("agentId") != recipient or not isinstance(items, list):
+        return None
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "tool_call" or item.get("name") != "agent_message":
+            continue
+        message = item.get("agentMessage")
+        origin = message.get("sender") if isinstance(message, dict) else None
+        call = item.get("callId")
+        if (isinstance(origin, dict) and origin.get("id") == sender and message.get("text") == prompt
+                and isinstance(call, str) and call.startswith("paseo-agent-message:")):
+            return call.removeprefix("paseo-agent-message:")
+    return None
+
+
+def sendable(event, selected):
+    return (event.get("kind") == STOPPED_KIND or event.get("id") in selected) \
+        and event.get("recipient_host") == "local" and not event.get("acknowledged_at") \
+        and not event.get("notified_at") and isinstance(event.get("message"), str)
+
+
+def backoff_closed(events, event):
+    """True while another notice for the same wake key and activity was sent inside its backoff window."""
+    if event.get("kind") != STOPPED_KIND:
+        return False
+    sent = [other for other_id, other in events.items()
+            if other_id != event["id"] and other.get("kind") == STOPPED_KIND and other.get("submission")
+            and other.get("wake_key") == event.get("wake_key") and other.get("activity") == event.get("activity")]
+    if not sent:
+        return False
+    last = max(parse(other["submission"]["started_at"]) for other in sent)
+    return (now() - last).total_seconds() / 60 < wake_gap(len(sent))
+
+
+def card_current(event, t):
+    """Why a queued stopped-work notice no longer describes its card, or None while it still does. The card must
+    still sit at the noticed stage in a working stage, unarchived, with the noticed commit as its newest activity."""
+    root, workflow, slug = event.get("root"), event.get("workflow"), event.get("slug")
+    if not all(isinstance(v, str) and v for v in (root, workflow, slug, event.get("stage"), event.get("activity"))):
+        return "the notice does not record its card"
+    noticed = event.get("worktree") if isinstance(event.get("worktree"), str) and event.get("worktree") else None
+    found = [c for c in working_cards(root, workflow) if c[0] == slug]
+    if not found:
+        return "the card is archived, at a stage that is not working, or gone"
+    if found[0][1] != event["stage"]:
+        return "the card moved from stage %s to %s" % (event["stage"], found[0][1])
+    rel = found[0][2]
+    if rel != noticed:
+        return "the card moved to another worktree"
+    tree = os.path.realpath(os.path.join(root, rel)) if rel else None
+    activity = card_activity(root, workflow, slug, tree, 0, t)
+    if not activity or activity[0] != event["activity"]:
+        return "the card has a newer commit"
+    return None
+
+
+def wake_notice(a, sender, event_id):
+    selected = sender_event_ids(sender)
+    with service_journal() as stream:
+        events = journal_read(stream)
+    event = events.get(event_id)
+    if not event or not sendable(event, selected):
+        return
+    recipient = event.get("recipient")
+    if not isinstance(recipient, str) or not AGENT_RE.fullmatch(recipient) or recipient == sender:
+        return
+    prompt = "[watcher event %s]\n%s" % (event_id, event["message"].strip())
+    prior = event.get("submission")
+    if not prior and backoff_closed(events, event):
+        return
+    if prior:
+        if minutes_since(prior["started_at"]) > READBACK_HORIZON_MIN:
+            return
+        timeline = sender_paseo(a, "logs", recipient, "--since", prior["started_at"])
+        native_id = native_notice_id(timeline, recipient, prior["sender"], prompt)
+        if native_id:
+            with service_journal(write=True) as stream:
+                if not journal_read(stream)[event_id].get("notified_at"):
+                    sender_transition(stream, event_id, "notified", message_id=native_id)
+        return
+
+    destination = sender_paseo(a, "inspect", recipient)
+    if destination.get("Id") != recipient or destination.get("Archived") is not False:
+        return
+    if event.get("kind") == STOPPED_KIND and str(destination.get("Status", "")).lower() in BUSY:
+        return  # a running agent is not interrupted; the next pass of the timer decides again
+    if event.get("kind") == STOPPED_KIND:
+        try:
+            stale = card_current(event, now())
+        except StepFailed as error:
+            if event_id not in RECHECK_LOGGED:
+                RECHECK_LOGGED.add(event_id)
+                log("STOPPED-WORK-RECHECK %s not sent yet: %s" % (event_id, error))
+            return
+        if stale:
+            with service_journal(write=True) as stream:
+                if not journal_read(stream)[event_id].get("acknowledged_at"):
+                    sender_transition(stream, event_id, "acknowledged")
+            log("STOPPED-WORK-DROPPED %s %s" % (event_id, stale))
+            return
+    # Serialize the final acknowledgement check and attempt with other journal writers.
+    # A missing or uncertain CLI receipt only permits native readback, never another send.
+    with service_journal(write=True) as stream:
+        events = journal_read(stream)
+        current = events.get(event_id)
+        if (not current or not sendable(current, selected) or current.get("submission")
+                or backoff_closed(events, current)):
+            return
+        sender_transition(stream, event_id, "submission-started", sender=sender)
+        receipt = sender_paseo(a, "send", recipient, "--no-wait", "--behavior", "queue", "--prompt", prompt)
+        accepted = (receipt.get("agentId") == recipient and receipt.get("status") == "queued"
+                    and receipt.get("activeTurnBehavior") == "queue")
+        sender_transition(stream, event_id, "submission-receipt", result="accepted" if accepted else "uncertain")
+
+
+def sender_pass(a, sender):
+    selected = sender_event_ids(sender)
+    registered = sender_paseo(a, "inspect", sender)
+    if registered.get("Id") != sender or registered.get("Archived") is not False:
+        raise ValueError("service sender is not registered on this daemon")
+    try:
+        with service_journal() as stream:
+            events = journal_read(stream)
+    except FileNotFoundError:
+        return
+    for event_id, event in events.items():
+        if sendable(event, selected):
+            yield event_id
+
+
+def sender_loop(a, stop):
+    sender = os.environ.get("PASEO_AGENT_ID")
+    problem = None
+    while not stop.is_set():
+        try:
+            for event_id in sender_pass(a, sender):
+                if stop.is_set():
+                    return
+                wake_notice(a, sender, event_id)
+            problem = None
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            if type(error) != problem:
+                log("SERVICE-SENDER %s" % type(error).__name__)
+            problem = type(error)
+        stop.wait(5)
+
+
+def cmd_service_sender(a):
+    if not os.path.isabs(a.paseo) or not os.path.isabs(a.paseo_home):
+        sys.exit("service-sender requires absolute Paseo executable and daemon home paths")
+    stop = threading.Event()
+    worker = threading.Thread(target=sender_loop, args=(a, stop), daemon=True)
+    session = None
+    try:
+        for line in sys.stdin:
+            request = json.loads(line)
+            method = request.get("method")
+            if "id" not in request:
+                continue
+            reply = {"jsonrpc": "2.0", "id": request["id"]}
+            if method == "initialize":
+                reply["result"] = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+                                   "agentInfo": {"name": "watcher-service-sender", "version": "1"}, "authMethods": []}
+            elif method in ("session/new", "session/load") and session is None:
+                session = (uuid.uuid4().hex if method == "session/new"
+                           else request.get("params", {}).get("sessionId"))
+                reply["result"] = {"sessionId": session} if method == "session/new" else {}
+                if session and os.environ.get("PASEO_AGENT_ID"):
+                    worker.start()
+            elif method == "session/prompt" and session and request.get("params", {}).get("sessionId") == session:
+                # The protocol never interprets incoming prompts as commands.
+                reply["result"] = {"stopReason": "end_turn"}
+            else:
+                reply["error"] = {"code": -32601, "message": "Unsupported service sender method"}
+            print(json.dumps(reply), flush=True)
+    finally:
+        stop.set()
+        if worker.is_alive():
+            worker.join(timeout=10)
+
+
+PROJECTS = os.path.join(CONFIG, "projects.json")
+SPACEDOCK = os.environ.get("WATCHER_SPACEDOCK", "spacedock")
+STOPPED_DEFAULT_MIN = 30
+
+
+class StepFailed(Exception):
+    pass
+
+
+def tool_json(cmd, cwd=None):
+    rc, out, _ = run_in(cwd, cmd)
+    if rc != 0:
+        raise StepFailed("%s exit %s" % (os.path.basename(cmd[0]), rc))
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise StepFailed("%s printed no JSON" % os.path.basename(cmd[0]))
+    if not isinstance(data, (dict, list)):
+        raise StepFailed("%s printed unexpected JSON" % os.path.basename(cmd[0]))
+    return data
+
+
+def run_in(cwd, cmd, timeout=45):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout after %ss" % timeout
+    except OSError as e:
+        return 127, "", str(e)
+    return p.returncode, p.stdout, p.stderr
+
+
+def load_projects():
+    try:
+        with open(PROJECTS) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return []
+    if not isinstance(data, list):
+        raise StepFailed("projects.json is not a list")
+    return [p for p in data if isinstance(p, dict) and isinstance(p.get("root"), str) and os.path.isabs(p["root"])
+            and isinstance(p.get("notify"), str) and AGENT_RE.fullmatch(p["notify"])]
+
+
+def workflow_dirs(root, project):
+    listed = project.get("workflows")
+    if isinstance(listed, list):
+        return [d for d in listed if isinstance(d, str) and os.path.isabs(d)]
+    rc, out, err = run_in(root, [SPACEDOCK, "status", "--boot", "--json"])
+    if rc == 0:
+        try:
+            found = json.loads(out).get("definition_dir")
+        except (ValueError, AttributeError):
+            found = None
+        return [found] if isinstance(found, str) else []
+    # With several workflows Spacedock refuses and lists them itself.
+    found = re.findall(r"(?m)^\s+(/\S+)\s*$", err)
+    if not found:
+        raise StepFailed("spacedock status exit %s" % rc)
+    return found
+
+
+def last_commit(path_dir, *args):
+    rc, out, _ = run_in(path_dir, ["git", "log", "-1", "--format=%H%x09%cI", *args])
+    sha, _, when = out.strip().partition("\t")
+    return (sha, parse(when)) if rc == 0 and sha and when else None
+
+
+def card_path(root, definition, slug):
+    """The card file as Spacedock resolves it (a plain file or a folder's index.md)."""
+    found = tool_json([SPACEDOCK, "status", "--resolve", slug, "--json", "--workflow-dir", definition], root)
+    path = found.get("path") if isinstance(found, dict) else None
+    if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
+        raise StepFailed("spacedock resolved no card file for %s" % slug)
+    return path
+
+
+def stage_flags(definition):
+    """Stage names flagged initial, gate or terminal in the workflow page's frontmatter, read with a YAML parser."""
+    try:
+        import yaml
+        with open(os.path.join(definition, "README.md")) as f:
+            text = f.read()
+        head = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.S)
+        states = yaml.load(head.group(1), Loader=yaml.BaseLoader)["stages"]["states"]
+        return {s["name"] for s in states
+                if any(str(s.get(k, "")).lower() == "true" for k in ("initial", "gate", "terminal"))}
+    except Exception as e:
+        raise StepFailed("no stage flags from the workflow page (%s: %s)" % (type(e).__name__, e))
+
+
+def working_cards(root, definition):
+    """Cards at a working stage: not at a stage the workflow page flags initial, gate or terminal. A card in such
+    a stage is never woken, whatever its worktree or completion time. A card is working when it is dispatchable
+    or holds a worktree."""
+    flagged = stage_flags(definition)
+    listing = tool_json([SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", definition], root)
+    dispatch = tool_json([SPACEDOCK, "status", "--next", "--json", "--workflow-dir", definition], root)
+    ready = {d.get("slug"): d for d in dispatch.get("dispatchable", []) if isinstance(d, dict)} \
+        if isinstance(dispatch, dict) and isinstance(dispatch.get("dispatchable", []), list) else {}
+    cards = []
+    for card in listing.get("entities", []) if isinstance(listing, dict) else []:
+        slug, stage = card.get("slug"), card.get("status")
+        if (not (isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug) and isinstance(stage, str))
+                or card.get("archived") or card.get("gate-readiness") or stage in flagged):
+            continue
+        rel = card.get("worktree")
+        if slug in ready or (isinstance(rel, str) and rel):
+            cards.append((slug, stage, rel if isinstance(rel, str) and rel else None))
+    return cards
+
+
+def card_activity(root, definition, slug, worktree, limit, t):
+    """Newest of the card's newest commit and the task worktree's HEAD; None while the worktree is recent."""
+    tree = last_commit(worktree, "HEAD") if worktree and os.path.isdir(worktree) else None
+    if tree and (t - tree[1]).total_seconds() / 60 < limit:
+        return tree
+    path = card_path(root, definition, slug)
+    own = last_commit(os.path.dirname(path), "--", os.path.basename(path))
+    found = [c for c in (own, tree) if c]
+    return max(found, key=lambda c: c[1]) if found else None
+
+
+def listed_agents():
+    data = tool_json(["paseo", "ls", "-g", "--json"])
+    rows = data if isinstance(data, list) else data.get("agents") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise StepFailed("paseo ls printed no agent list")
+    agents = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        low = {str(k).lower(): v for k, v in row.items()}
+        agent_id, cwd = low.get("id"), low.get("cwd") or low.get("workingdirectory") or low.get("working_directory")
+        if (isinstance(agent_id, str) and AGENT_RE.fullmatch(agent_id)
+                and not low.get("archived") and not low.get("archivedat")):
+            agents.append({"id": agent_id, "cwd": os.path.realpath(os.path.expanduser(cwd)) if isinstance(cwd, str) else None,
+                           "status": str(low.get("status", "")).lower()})
+    return agents
+
+
+def wake_gap(count):
+    return BACKOFF_MIN[min(count, len(BACKOFF_MIN)) - 1]
+
+
+def wake_history(key, activity):
+    """(wakes so far, latest wake time) for one target of one card at one activity, read from the journal."""
+    count, last = 0, None
+    try:
+        with service_journal() as stream:
+            events = journal_read(stream)
+    except FileNotFoundError:
+        return 0, None
+    for event in events.values():
+        if event.get("kind") == STOPPED_KIND and event.get("wake_key") == key and event.get("activity") == activity:
+            count += 1
+            if isinstance(event.get("wake_at"), str):
+                at = parse(event["wake_at"])
+                last = at if last is None or at > last else last
+    return count, last
+
+
+def stopped_notice(root, workflow, slug, stage, activity, minutes):
+    return ("%sThe task %s of workflow %s in %s sits at stage %s. Its newest activity is commit %s, %d minutes ago. "
+            "Read the task and take its next step now, or say what blocks it." %
+            (NOTICE_HEAD, slug, os.path.relpath(workflow, root), root, stage, activity[:12], minutes))
+
+
+def stopped_work_project(project, agents, t):
+    root = os.path.realpath(project["root"])
+    limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
+    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
+        limit = STOPPED_DEFAULT_MIN
+    host = project.get("notify_host", "local")
+    for definition in workflow_dirs(root, project):
+        try:
+            stopped_work_workflow(project, root, definition, limit, host, agents, t)
+        except StepFailed as e:
+            log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(definition.rstrip("/")), e))
+
+
+def stopped_work_workflow(project, root, definition, limit, host, agents, t):
+    for slug, stage, rel in working_cards(root, definition):
+        worktree = os.path.realpath(os.path.join(root, rel)) if rel else None
+        try:
+            activity = card_activity(root, definition, slug, worktree, limit, t)
+        except StepFailed as e:
+            log("STOPPED-WORK-ERROR %s %s" % (slug, e))
+            continue
+        if not activity or (t - activity[1]).total_seconds() / 60 < limit:
+            continue
+        minutes = int((t - activity[1]).total_seconds() // 60)
+        targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
+        if host == "local":
+            targets.setdefault(project["notify"], next((a for a in agents if a["id"] == project["notify"]),
+                                                        None))
+        for target, agent in targets.items():
+            if agent is None or agent["status"] in BUSY:
+                continue
+            key = "%s|%s|%s|%s" % (root, os.path.realpath(definition), slug, target)
+            count, last = wake_history(key, activity[0])
+            if count and (t - last).total_seconds() / 60 < wake_gap(count):
+                continue
+            rc, event_id, _ = queue_notice(target, "local", stopped_notice(root, definition, slug, stage,
+                                                                           activity[0], minutes),
+                                           STOPPED_KIND, extra={"wake_key": key, "activity": activity[0], "wake_at": t.isoformat(),
+                                                  "root": root, "workflow": definition, "slug": slug, "stage": stage,
+                                                  "worktree": rel})
+            log("STOPPED-WORK %s %s target=%s %s" % ("queued" if rc == 0 else "failed", slug, target[:8],
+                                                     event_id if rc == 0 else ""))
+
+
+def stopped_work_step(t):
+    """Write wake notices for cards stopped in a working stage. One project failing does not stop the next."""
+    projects = load_projects()
+    if not projects:
+        return
+    agents = listed_agents()
+    for project in projects:
+        try:
+            stopped_work_project(project, agents, t)
+        except StepFailed as e:
+            log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(project["root"]), e))
+
+
+def one_line(w):
+    """Bring a saved watch to the one context line before anything is judged on it: levels are dropped and a
+    percentage line of any other value becomes 90. A watch that counts tokens (`ctx_tokens`) is left as it is."""
+    was = (w.get("levels"), w.get("ctx_pct"))
+    w.pop("levels", None)
+    w.pop("levels_state", None)
+    w["ctx_pct"] = HANDOVER_PCT
+    if was != (None, HANDOVER_PCT):
+        log("ONE-LINE watch=%s: context alerts once, at %d%% (was %s)" % (w["id"], HANDOVER_PCT, was[0] or was[1]))
+
+
+def tick_watch(w, t, continuity=None):
+    one_line(w)
+    role = w.get("seat_role")
+    if role:
+        directory = seat_directory()
+        if directory is None:
+            raise ValueError("a watch bound to a seat requires its Spacedock intake")
+        with directory.locked():
+            if retired_role(role):
+                w.update(last_tick=iso(t), last_obs="role retired", status="stopped", stop_reason="role-retired")
+                w.pop("end_retry", None)
+                return
+            if not current_watch_binding(w, directory):
+                w.update(last_tick=iso(t), last_obs="seat holder changed", status="stopped",
+                         stop_reason="seat-holder-changed")
+                w.pop("end_retry", None)
+                return
+            tick_active_watch(w, t, continuity)
+        return
+    tick_active_watch(w, t, continuity)
+
+
+def current_watch_binding(w, directory):
+    current = directory.resolve(w["seat_role"])
+    return (current["holder"]["agent_id"] == w["target"]
+            and current["generation"] == w.get("seat_generation")
+            and current["holder"].get("host", "local") == w["host"])
+
+
+def retry_watch_end(w):
+    if not w.get("seat_role"):
+        end_retry_step(w, now())
+        return
+    if retired_role(w["seat_role"]):
+        w["end_retry_settled"] = dict(w.pop("end_retry"), reason="role-retired", settled_at=iso(now()))
+        return
+    directory = seat_directory()
+    if directory:
+        with directory.locked():
+            if current_watch_binding(w, directory):
+                end_retry_step(w, now())
+
+
+def tick_active_watch(w, t, continuity):
+    exp = parse(w["expire_at"])
+    st = w["conds"]
+    previous_idle = st.get("idle", {})
+    if previous_idle.get("alerted_at"):
+        w.setdefault("last_idle_alert", previous_idle["episode"])
+    if t >= exp:
+        o = {"name": "-"}
+        live = {"expired": ("end", "watch reached its end time %s" % w["expire_at"])}
+    else:
+        o = observe(w, bool(continuity and continuity["episodes"]))
+        live = conditions(w, o, t)
+    unknown = {"idle"} if o.get("kind") == "error" else set()
+    if is_ssh(w["host"]) and (o.get("kind") == "error" or o.get("remote_fail")):
+        unknown.update(("context", "compacted"))
+    for cond in CONDITIONS:
+        s = st.setdefault(cond, {})
+        if cond not in live:
+            if cond not in ("expired", "gone") and cond not in unknown:
+                st[cond] = {}
+            continue
+        key, detail = live[cond]
+        if cond == "context" and w.get("seat_role"):
+            continue
+        if cond not in w["alert_on"] and cond not in ALWAYS_ON:
+            continue
+        if cond == "idle" and w.get("last_idle_alert"):
+            # UpdatedAt identifies the episode even if the status briefly changes.
+            if parse(key) <= parse(w["last_idle_alert"]):
+                continue
+        if s.get("episode") != key:
+            s.clear()
+            s["episode"] = key
+        if s.get("acked_at") or s.get("alerted_at"):
+            continue
+        ok, err, to, to_host = send_alert(w, cond, detail, o)
+        if ok:
+            s["alerted_at"] = iso(t)
+            if cond == "idle":
+                w["last_idle_alert"] = key
+            elif cond == "compacted" and key.startswith("keyless:"):
+                w["compact_sig"] = key.split(":", 2)[2]
+            elif cond == "compacted":
+                w["compact_alerted"] = (w.get("compact_alerted", []) + [key])[-50:]
+            log("ALERT watch=%s cond=%s -> %s@%s: %s [queued %s]" % (w["id"], cond, to[:8], to_host, detail, err))
+        else:
+            s["send_failures"] = s.get("send_failures", 0) + 1
+            log("SEND-FAILED watch=%s cond=%s: %s" % (w["id"], cond, err))
+    ended = None
+    if t >= exp and (st.get("expired", {}).get("alerted_at") or st.get("expired", {}).get("send_failures")):
+        ended, w["status"], w["stop_reason"] = "expired", "stopped", "expired"
+    elif st.get("gone", {}).get("alerted_at") or st.get("gone", {}).get("send_failures"):
+        ended, w["status"], w["stop_reason"] = "gone", "stopped", "target-gone"
+    if ended and not st[ended].get("alerted_at") and not isinstance(w.get("end_retry"), dict):
+        w["end_retry"] = {"cond": ended, "detail": live[ended][1], "name": o.get("name", "-"), "ticks": 0}
+    if w["host"] == "local" and "context" in w["alert_on"] and o.get("kind") == "found":
+        unreadable_step(w, o, t)
+    if w["status"] == "active" and t < exp:
+        ends_step(w, exp, t)
+    if w["status"] != "active":
+        w.pop("wait", None)
+        w.pop("task_limit", None)
+    w["last_tick"] = iso(t)
+    w["last_obs"] = ("error: " + o["detail"]) if o.get("kind") == "error" else (
+        "gone" if o.get("kind") == "gone" else "%s pending=%d" % (o.get("status", "-"), len(o.get("pending", []))))
+    continuity_enabled = o.get("codex") or w.get("seat_role") or (continuity and continuity["episodes"])
+    if continuity_enabled and o.get("continuity_provider") and w["status"] == "active" and not o.get("archived"):
+        try:
+            continuity_watch(w, o, continuity)
+        except Exception as e:
+            log("CONTINUITY-ERROR watch=%s %s" % (w["id"], type(e).__name__))
+    elif w.get("seat_role") and w["status"] == "active" and o.get("kind") == "found":
+        w["continuity_gap"] = "provider event reader unavailable"
+
+
+UNREADABLE_TICKS = 3
+
+
+def unreadable_step(w, o, t):
+    """A local context watch that cannot read context for 3 ticks in a row alerts once per episode."""
+    if o.get("ctx_used") is not None:
+        w.pop("ctx_na", None)
+        return
+    na = w.setdefault("ctx_na", {"n": 0, "since": iso(t)})
+    na["n"] += 1
+    note = o.get("ctx_note") or ""
+    na["reason"] = ("no-record" if note.startswith("no local agent record") else
+                    "no-session-id" if "session id" in note else
+                    "no-transcript" if "no Claude transcript" in note else
+                    "no-usage" if "no usage line" in note else "unreadable")
+    if na["n"] < UNREADABLE_TICKS or na.get("alerted_at"):
+        return
+    text = ("[watcher] automated: the context of %s has been unreadable since %s (reason: %s); "
+            "the context alert cannot fire until it is readable" % (w["target"][:8], na["since"], na["reason"]))
+    ok, err, to, to_host = send_alert(w, "context-unreadable", None, {}, text)
+    if ok:
+        na["alerted_at"] = iso(t)
+        log("ALERT watch=%s cond=context-unreadable -> %s@%s: unreadable since %s [queued %s]" % (w["id"], to[:8], to_host, na["since"], err))
+    else:
+        na["send_failures"] = na.get("send_failures", 0) + 1
+        log("SEND-FAILED watch=%s cond=context-unreadable: %s" % (w["id"], err))
+
+
+NOTE_FIELDS = "goal, position, completed, next action or wait, and detail pointers"
+NOTE_STATE_BRANCH = ("Commit it on the Spacedock state branch of the workflow you work in, "
+                     "not in a local or git-ignored folder.")
+
+
+def seat_phrase(w):
+    return "the seat" if w["alert_to"] == "seat" else "the seat (%s)" % w["alert_to"]
+
+
+ENDS_SOON_MIN = 120
+
+
+def minutes_left(w, t):
+    """Whole minutes (rounded up) to the end of an active watch within ENDS_SOON_MIN minutes, else None."""
+    secs = (parse(w["expire_at"]) - t).total_seconds()
+    return int(-(-secs // 60)) if 0 < secs <= ENDS_SOON_MIN * 60 else None
+
+
+def ends_step(w, exp, t):
+    n = minutes_left(w, t)
+    es = w.get("ends_soon") or {}
+    if n is None or es.get("alerted_at"):
+        return
+    text = "watch %s on %s ends in %d minutes; re-register it or it stops watching" % (w["id"], w["target"][:8], n)
+    ok, err, to, to_host = send_alert(w, "ends-soon", None, {}, text)
+    if ok:
+        es["alerted_at"] = iso(t)
+        log("ALERT watch=%s cond=ends-soon -> %s@%s: ends in %d minutes [queued %s]" % (w["id"], to[:8], to_host, n, err))
+    else:
+        es["send_failures"] = es.get("send_failures", 0) + 1
+        log("SEND-FAILED watch=%s cond=ends-soon: %s" % (w["id"], err))
+    w["ends_soon"] = es
+
+
+END_RETRY_TICKS = 12
+
+
+def end_retry_step(w, t):
+    """A stopped watch whose expired/gone alert was not delivered: up to END_RETRY_TICKS more tries, then one
+    notice to the seat holder (retried every tick until delivered)."""
+    er = w["end_retry"]
+    cond = er["cond"]
+    s = w["conds"].setdefault(cond, {})
+    if not er.get("gave_up_at"):
+        if s.get("alerted_at") or s.get("acked_at"):
+            w.pop("end_retry")
+            return
+        er["ticks"] = er.get("ticks", 0) + 1
+        ok, err, to, to_host = send_alert(w, cond, er.get("detail"), {"name": er.get("name", "-")})
+        if ok:
+            s["alerted_at"] = iso(t)
+            log("ALERT watch=%s cond=%s -> %s@%s: %s [queued %s]" % (w["id"], cond, to[:8], to_host, er.get("detail"), err))
+            w.pop("end_retry")
+            return
+        s["send_failures"] = s.get("send_failures", 0) + 1
+        log("SEND-FAILED watch=%s cond=%s: %s" % (w["id"], cond, err))
+        if er["ticks"] < END_RETRY_TICKS:
+            return
+        er["gave_up_at"] = iso(t)
+    text = ("[watcher] automated: watch %s on %s ended and its alert to %s could not be delivered after %d attempts"
+            % (w["id"], w["target"][:8], w["alert_to"][:8], s.get("send_failures", 0)))
+    ok, err, to, to_host = seat_alert(text)
+    if ok:
+        er["seat_sent_at"] = iso(t)
+        log("ALERT watch=%s cond=end-notice -> %s@%s: alert to %s undelivered [queued %s]" % (w["id"], to[:8], to_host, w["alert_to"][:8], err))
+    else:
+        er["seat_failures"] = er.get("seat_failures", 0) + 1
+        log("SEND-FAILED watch=%s cond=end-notice: %s" % (w["id"], err))
+
+
+def keep_acks(w):
+    """An ack written while this tick ran must survive the tick's save."""
+    try:
+        with open(wpath(w["id"])) as f:
+            disk = json.load(f)
+    except (OSError, ValueError):
+        return
+    for c, s in disk["conds"].items():
+        mine = w["conds"].get(c, {})
+        if s.get("acked_at") and mine.get("episode") == s.get("episode") and not mine.get("acked_at"):
+            mine["acked_at"] = s["acked_at"]
+            w["conds"][c] = mine
+    for x, s in (disk.get("levels_state") or {}).items():
+        mine = (w.get("levels_state") or {}).get(x)
+        if s.get("acked_at") and mine and mine.get("alerted_at") == s.get("alerted_at") and not mine.get("acked_at"):
+            mine["acked_at"] = s["acked_at"]
+    if disk["status"] == "stopped" and w["status"] == "active":
+        w["status"], w["stop_reason"] = "stopped", disk["stop_reason"]
+    keep_commands(w, disk)
+
+
+def note_skip(t):
+    sk = read_skips()
+    sk = {"count": sk.get("count", 0) + 1, "first": sk.get("first") or iso(t), "last": iso(t)}
+    atomic_write(SKIPS, sk)
+
+
+def seat_alert(text):
+    return send_alert({"alert_to": "seat", "alert_to_host": "local"}, "blind", None, {}, text)
+
+
+def gap_step(t):
+    """One alert per gap in completed passes longer than the stale bound; retried until sent."""
+    hb = jread(HEARTBEAT)
+    fin = hb.get("finished") if isinstance(hb.get("finished"), str) else hb.get("started")
+    gap = read_gap()
+    try:
+        prev = parse(fin) if isinstance(fin, str) else None
+    except (ValueError, TypeError):
+        prev = None
+    if prev and (t - prev).total_seconds() > STALE_MIN * 60 and gap.get("from") != iso(prev):
+        gap = {"from": iso(prev), "to": iso(t), "minutes": int((t - prev).total_seconds() // 60)}
+    if not gap.get("from") or gap.get("sent_at"):
+        return
+    text = ("[watcher] automated: the watcher completed no pass for %d minutes, from %s to %s; "
+            "nothing was observed in between" % (gap["minutes"], gap["from"], gap["to"]))
+    ok, err, to, to_host = seat_alert(text)
+    if ok:
+        gap["sent_at"] = iso(t)
+        log("ALERT gap -> %s@%s: no pass for %d minutes [queued %s]" % (to[:8], to_host, gap["minutes"], err))
+    else:
+        gap["send_failures"] = gap.get("send_failures", 0) + 1
+        log("SEND-FAILED gap: %s" % err)
+    atomic_write(GAP, gap)
+
+
+def badfile_step(bad, t):
+    """One neutral seat alert per tick for watch files bad on two consecutive ticks (same name and mtime)."""
+    prev = jread(BADFILES)
+    cur, due, shown = {}, [], {}
+    for name, reason, mtime in bad:
+        safe = safe_name(name)
+        if safe != name:
+            key = "h-" + hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+        else:
+            key = name
+        old = prev.get(key)
+        same = isinstance(old, dict) and old.get("mtime") == mtime
+        n = (old.get("n", 0) if same and _num(old.get("n")) else 0) + 1
+        rec = {"mtime": mtime, "n": n}
+        if same and old.get("alerted"):
+            rec["alerted"] = True
+        cur[key] = rec
+        shown[key] = safe
+        if n >= 2 and not rec.get("alerted"):
+            due.append(key)
+    if due:
+        text = ("[watcher] automated: %d watch file(s) could not be read on two ticks in a row: %s; "
+                "those watches are not being observed"
+                % (len(due), ", ".join(shown[x] for x in due[:3])))
+        ok, err, to, to_host = seat_alert(text)
+        if ok:
+            for x in due:
+                cur[x]["alerted"] = True
+            log("ALERT badfiles -> %s@%s: %d watch file(s) unreadable [queued %s]" % (to[:8], to_host, len(due), err))
+        else:
+            log("SEND-FAILED badfiles: %s" % err)
+    if cur:
+        atomic_write(BADFILES, cur)
+    elif os.path.exists(BADFILES):
+        os.remove(BADFILES)
+
+
+def finish_watch(w, err):
+    """After one watch's pass: under the watch's lock, keep what commands wrote, save, print. Returns the exception
+    class name or None. A pass that cannot take the lock does not write that watch: what is on disk stands, and the
+    failure is returned so the pass's result names it."""
+    cls = type(err).__name__ if err is not None else None
+    try:
+        lock = watch_lock(w["id"])
+        lock.__enter__()
+    except OSError:
+        log("TICK-ERROR watch=%s not written: its lock could not be taken" % w["id"])
+        return cls or "WatchLockUnavailable"
+    try:
+        try:
+            keep_acks(w)
+        except Exception as e:
+            cls = cls or type(e).__name__
+        if cls:
+            w["tick_error"] = cls
+            log("TICK-ERROR watch=%s %s" % (w["id"], cls))
+        else:
+            w.pop("tick_error", None)
+        try:
+            save(w)
+        except Exception as e:
+            cls = cls or type(e).__name__
+            log("TICK-ERROR watch=%s save %s" % (w["id"], type(e).__name__))
+    finally:
+        lock.__exit__(None, None, None)
+    try:
+        print("%s %s" % (w["id"], w["last_obs"]))
+    except Exception as e:
+        cls = cls or type(e).__name__
+    return cls
+
+
+def continuity_config(a):
+    config = {key: getattr(a, key, None) for key in ("episodes", "episodes_base", "role_pin")}
+    if any(value is not None for value in config.values()):
+        if config["episodes"] and not config["episodes_base"]:
+            sys.exit("tick refused: --episodes needs --episodes-base")
+        return config
+    try:
+        with open(os.path.join(CONFIG, "continuity.json"), encoding="utf-8") as f:
+            defaults = json.load(f)
+        if (not isinstance(defaults, dict) or not {"episodes", "episodes_base"} <= defaults.keys()
+                or not defaults.keys() <= config.keys()
+                or any(not isinstance(path, str) or not os.path.isabs(path) or "\0" in path
+                       for path in defaults.values())):
+            raise ValueError("invalid continuity paths")
+    except FileNotFoundError:
+        return config
+    except (OSError, ValueError, RecursionError):
+        log("CONTINUITY-CONFIG continuity.json invalid or unreadable")
+        return config
+    return {**config, **defaults}
+
+
+def cmd_tick(a):
+    continuity = continuity_config(a)
+    os.makedirs(STATE, exist_ok=True)
+    t = now()
+    try:
+        os.mkdir(LOCK)
+    except FileExistsError:
+        if t.timestamp() - os.path.getmtime(LOCK) < 600:
+            try:
+                note_skip(t)
+            except OSError:
+                pass
+            print("SKIP another tick holds tick.lock")
+            return
+        os.utime(LOCK)
+    result = "ok"
+    done = False
+    try:
+        directory = seat_directory()
+        if directory:
+            journal = Path(STATE) / "intake-notifications"
+            journal.mkdir(mode=0o700, exist_ok=True)
+            try:
+                directory.notify(journal, t, send_duty_notice)
+            except (OSError, KeyError, TypeError, ValueError) as e:
+                log("TICK-ERROR Spacedock intake %s" % type(e).__name__)
+        try:
+            gap_step(t)
+        except Exception as e:  # a blind-spot alert must not stop the pass
+            log("TICK-ERROR gap_step %r" % (e,))
+        good, bad, list_err = load_watches()
+        remember_loaded(good)
+        if list_err:
+            result = "watch folder unreadable (%s)" % list_err
+        elif bad:
+            result = "%d watch file(s) unreadable" % len(bad)
+        try:
+            badfile_step(bad, t)
+        except Exception as e:  # a blind-spot alert must not stop the pass
+            log("TICK-ERROR badfile_step %s" % type(e).__name__)
+        live = [w for w in good if w["status"] == "active"]
+        if not live:
+            print("NO LIVE WATCHES")
+        raised = []
+        for w in live:
+            err = None
+            try:
+                tick_watch(w, now(), continuity)
+            except Exception as e:  # one broken watch must not stop the others
+                err = e
+            cls = finish_watch(w, err)
+            if cls:
+                raised.append((w["id"], cls))
+        ran = {w["id"] for w in live}
+        for w in good:
+            er = w.get("end_retry")
+            if w["id"] in ran or w["status"] != "stopped" or not isinstance(er, dict) or er.get("seat_sent_at") \
+                    or er.get("cond") not in ("expired", "gone"):
+                continue
+            err = None
+            try:
+                retry_watch_end(w)
+            except Exception as e:
+                err = e
+            cls = finish_watch(w, err)
+            if cls:
+                raised.append((w["id"], cls))
+        if raised:
+            note = ("watch %s raised %s" % raised[0] if len(raised) == 1
+                    else "%d watches raised: %s" % (len(raised), ",".join(sorted({c for _, c in raised}))))
+            result = note if result == "ok" else result + "; " + note
+        try:
+            continuity_finish(continuity["episodes"])
+        except Exception as e:
+            log("TICK-ERROR continuity finish %s" % type(e).__name__)
+        try:
+            stopped_work_step(now())
+        except Exception as e:  # a wake error must not stop the pass
+            log("TICK-ERROR stopped_work_step %s" % type(e).__name__)
+        try:
+            jnote = jobs_step(now())
+            if jnote:
+                result = jnote if result == "ok" else result + "; " + jnote
+        except Exception as e:  # a job error must not stop the pass
+            log("TICK-ERROR jobs_step %s" % type(e).__name__)
+        done = True
+    finally:
+        channel_step_safe(t)
+        try:
+            os.rmdir(LOCK)
+        except FileNotFoundError:
+            pass
+        if LOG_FAILED:
+            note = "alert log could not be written (%s)" % LOG_FAILED[0]
+            result = note if result == "ok" else result + "; " + note
+        if done:
+            with open(HEARTBEAT, "w") as f:
+                json.dump({"started": iso(t), "finished": iso(now()), "result": result, "program": os.path.abspath(__file__)}, f)
+            try:
+                os.remove(SKIPS)
+            except FileNotFoundError:
+                pass
+
+
+# --------------------------------------------------------------- Codex continuity
+
+EPISODE_FIELDS = frozenset(("status", "role", "holder", "native-session", "note-ref", "note-sha256",
+                            "role-ref", "role-revision", "note-time", "role-files"))
+EPISODE_ROLES = frozenset(("chief-of-staff", "first-officer", "deputy-chief"))
+DELIVERY_STATUSES = frozenset(("compaction", "reload"))
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+MAX_DELIVERY_ATTEMPTS = 3
+
+
+def continuity_time(value):
+    try:
+        stamp = parse(value)
+        return stamp if stamp.tzinfo is not None else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def codex_compactions(lines):
+    """Extract only the native compaction metadata, from complete JSON lines."""
+    for line in lines:
+        needle = b'"compacted"' if isinstance(line, bytes) else '"compacted"'
+        if needle not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if not isinstance(row, dict) or row.get("type") != "compacted":
+            continue
+        payload = row.get("payload")
+        stamp = row.get("timestamp")
+        if (not isinstance(payload, dict) or not isinstance(stamp, str)
+                or not REMOTE_AT_RE.fullmatch(stamp) or not continuity_time(stamp)):
+            continue
+        window_id = payload.get("window_id")
+        previous = payload.get("previous_window_id")
+        number = payload.get("window_number")
+        if (not isinstance(window_id, str) or not AGENT_RE.fullmatch(window_id)
+                or type(number) is not int or number < 0):
+            continue
+        yield {"window_id": window_id, "timestamp": stamp, "window_number": number,
+               "previous_window_id": previous if isinstance(previous, str) and AGENT_RE.fullmatch(previous) else None}
+
+
+def claude_compactions(lines):
+    previous, seen = None, set()
+    for line in lines:
+        needle = b"compact_boundary" if isinstance(line, bytes) else "compact_boundary"
+        if needle not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if (not isinstance(row, dict) or row.get("type") != "system"
+                or row.get("subtype") != "compact_boundary" or row.get("isSidechain")):
+            continue
+        stamp = row.get("timestamp")
+        if not continuity_time(stamp):
+            continue
+        marker = row.get("uuid")
+        if not isinstance(marker, str) or not AGENT_RE.fullmatch(marker):
+            raw = line.strip()
+            marker = hashlib.sha256(raw if isinstance(raw, bytes) else raw.encode()).hexdigest()
+        if marker in seen:
+            continue
+        seen.add(marker)
+        yield {"provider": "claude", "window_id": marker, "timestamp": stamp,
+               "window_number": len(seen), "previous_window_id": previous}
+        previous = marker
+
+
+def episode_scalar(value):
+    value = value.strip()
+    if value.startswith('"') and value.endswith('"'):
+        parsed = json.loads(value)
+        if not isinstance(parsed, str):
+            raise ValueError("episode value must be text")
+        return parsed
+    if value.startswith("'") and value.endswith("'"):
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def read_episode(index):
+    """Read known frontmatter scalars, stopping before the Markdown body."""
+    try:
+        with open(index, encoding="utf-8") as f:
+            if f.readline().strip() != "---":
+                return {}
+            fields = {}
+            for line in f:
+                if line.strip() == "---":
+                    return fields
+                key, sep, value = line.partition(":")
+                if not sep or key not in EPISODE_FIELDS:
+                    continue
+                if key in fields:
+                    if key in ("role-files", "note-time", "role"):
+                        fields[key] = ""
+                        continue
+                    return {}
+                try:
+                    fields[key] = value.strip() if key == "role-files" else episode_scalar(value)
+                except ValueError:
+                    if key not in ("note-time", "role"):
+                        raise
+                    fields[key] = ""
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def archived_episode(index):
+    return any("_archive" in path.split(os.sep) for path in (os.path.normpath(index), os.path.realpath(index)))
+
+
+def delivery_episode(index):
+    episode = {} if archived_episode(index) else read_episode(index)
+    return episode if episode.get("status") in DELIVERY_STATUSES else {}
+
+
+def episode_path(base, ref):
+    """Resolve a relative episode reference inside its configured base."""
+    if not ref or os.path.isabs(ref) or "\0" in ref:
+        return None
+    root = os.path.realpath(base)
+    path = os.path.realpath(os.path.join(root, ref))
+    if os.path.commonpath((root, path)) == root:
+        return path
+    return None
+
+
+def role_pins(config, episode):
+    """Return basename-to-digest mappings, or raise for an invalid supplied manifest."""
+    if "role-files" in episode:
+        value = episode["role-files"]
+        if not (value.startswith("'") and value.endswith("'")):
+            raise ValueError("role-files must be a single-quoted JSON array")
+        rows = json.loads(value[1:-1])
+    elif config["role_pin"]:
+        with open(config["role_pin"], encoding="utf-8") as f:
+            text = f.read().strip()
+        rows = json.loads(text) if text.startswith("[") else text.splitlines()
+    else:
+        return None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("empty or invalid role manifest")
+    pins = {}
+    for row in rows:
+        if not isinstance(row, str):
+            raise ValueError("invalid role manifest row")
+        name, sep, digest = row.rpartition(" ")
+        if (not sep or not name or name != name.strip() or "/" in name or "\\" in name or ".." in name
+                or name == "." or not name.isprintable() or name in pins or not SHA256_RE.fullmatch(digest.lower())):
+            raise ValueError("invalid role manifest row")
+        pins[name] = digest.lower()
+    return pins
+
+
+def continuity_files(config, episode, note_time):
+    """Return the bytes to deliver and the verified metadata to store."""
+    base = config["episodes_base"]
+    note_ref = episode.get("note-ref")
+    note_path = episode_path(base, note_ref)
+    try:
+        if not note_path or not os.path.isfile(note_path):
+            return "note missing", None, None
+        with open(note_path, "rb") as f:
+            note = f.read()
+        note_sha = hashlib.sha256(note).hexdigest()
+        if not note_time or note_sha != episode.get("note-sha256"):
+            return "note missing/mismatch", None, None
+        note_text = note.decode("utf-8")
+    except (OSError, ValueError):
+        return "note missing/mismatch", None, None
+    role_ref = episode.get("role-ref")
+    role_path = episode_path(base, role_ref)
+    try:
+        expected = role_pins(config, episode)
+        if expected is not None and not role_path:
+            raise ValueError("invalid role reference")
+        directory = role_path and os.path.isdir(role_path)
+        if directory:
+            refs = {name: os.path.join(role_ref, name) for name in sorted(os.listdir(role_path)) if name.endswith(".md")}
+        else:
+            refs = {os.path.basename(role_ref): role_ref} if role_ref else {}
+        paths = {name: episode_path(base, ref) for name, ref in refs.items()}
+        for name in expected or ():
+            path = paths.get(name)
+            if not path or not os.path.isfile(path) or (directory and os.path.dirname(path) != role_path):
+                raise ValueError("manifest names a missing role file")
+    except (OSError, ValueError):
+        return "role manifest invalid", None, None
+    try:
+        if not expected or expected.keys() != refs.keys() or not episode.get("role-revision"):
+            raise ValueError("role pin does not cover the complete role")
+        role_meta, role_text = [], []
+        for name, ref in refs.items():
+            with open(paths[name], "rb") as f:
+                data = f.read()
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != expected[name]:
+                raise ValueError("role pin mismatch")
+            role_meta.append({"ref": ref, "sha256": digest, "bytes": len(data)})
+            role_text.append((ref, data.decode("utf-8")))
+    except (OSError, ValueError):
+        return "role unpinned/mismatch", None, None
+    metadata = {"note_ref": note_ref, "note_sha256": note_sha, "note_bytes": len(note),
+                "role_ref": role_ref, "role_revision": episode["role-revision"], "role_files": role_meta}
+    return None, metadata, (note_text, role_text)
+
+
+def continuity_root():
+    return os.path.abspath(os.path.join(STATE, "continuity"))
+
+
+def notice_receipt(rc, event_id, error):
+    receipt = {"recorded_at": now().isoformat(), "exit_code": rc}
+    if rc == 0:
+        receipt.update(send_result="queued", journal_id=event_id)
+    else:
+        receipt.update(send_result="ambiguous", error=error)
+    return receipt
+
+
+def continuity_notice(path, text):
+    if not os.path.lexists(path):
+        atomic_write(path, {"text": text, "attempts": 0})
+
+
+def continuity_send_notices(root):
+    for path in sorted(glob.glob(os.path.join(glob.escape(root), "*-notice.json"))):
+        notice = jread(path)
+        if not isinstance(notice.get("text"), str):
+            continue
+        outcome = notice.get("send_result")
+        if outcome is None and notice.get("attempt_started"):
+            notice.update(send_result="ambiguous", error="no receipt after seat notice attempt")
+            atomic_write(path, notice)
+            continue
+        attempts = notice.get("attempts")
+        if outcome not in (None, "refused") or type(attempts) is not int or not 0 <= attempts < MAX_DELIVERY_ATTEMPTS:
+            continue
+        seat, _ = read_seat()
+        holder = seat_holder(seat) if seat else None
+        if not holder or holder_refusal(holder, seat_host(seat)):
+            continue
+        attempt = {"attempt_started": now().isoformat(), "recipient": holder,
+                   "text": notice["text"], "attempts": attempts + 1}
+        atomic_write(path, attempt)
+        receipt = notice_receipt(*queue_notice(holder, seat_host(seat), "[watcher] " + attempt["text"], "continuity-status"))
+        atomic_write(path, {**attempt, **receipt})
+
+
+def continuity_block(stem, event, slug, reason, notify=False):
+    path = stem + ".blocked.json"
+    if jread(path).get("reason") != reason:
+        atomic_write(path, {"event": event, "episode": slug, "reason": reason, "status": "open"})
+        log("CONTINUITY %s %s %s" % (slug, event["window_id"], reason))
+    if notify:
+        if reason == "episode retired":
+            kind = "retired"
+        else:
+            kind = "role" if reason.startswith("role ") else "note"
+        continuity_notice(stem + "." + kind + "-notice.json", "%s for %s %s" % (reason, slug, event["window_id"]))
+
+
+def delivery_progress(stem):
+    """Find the next attempt number, or the terminal outcome of this intent."""
+    for n in range(1, MAX_DELIVERY_ATTEMPTS + 1):
+        attempt_path = "%s.attempt-%d.json" % (stem, n)
+        receipt_path = "%s.receipt-%d.json" % (stem, n)
+        if not os.path.lexists(attempt_path) and not os.path.lexists(receipt_path):
+            return n, None
+        receipt = jread(receipt_path)
+        result = receipt.get("send_result")
+        if result in ("ok", "queued"):
+            return n, receipt
+        if result != "refused":
+            if result != "ambiguous":
+                receipt = {"send_result": "ambiguous", "error": "no readable receipt after attempt",
+                           "recorded_at": now().isoformat()}
+                if not os.path.lexists(receipt_path):
+                    atomic_write(receipt_path, receipt)
+            return n, receipt
+    return MAX_DELIVERY_ATTEMPTS, {"send_result": "exhausted"}
+
+
+def continuity_marker(event):
+    return "WATCHER-COMPACTION %s %d %s" % (event["session_id"], event["window_number"], event["window_id"])
+
+
+def event_stem(root, event):
+    return os.path.join(root, "%s-%d-%s" % (event["session_id"], event["window_number"], event["window_id"]))
+
+
+def delivery_stem(root, event):
+    stem = event_stem(root, event)
+    if not os.path.lexists(stem + ".json") and not os.path.lexists(stem + ".blocked.json"):
+        legacy = os.path.join(root, "%s-%s" % (event["session_id"], event["window_id"]))
+        if any(jread(legacy + suffix).get("event") == event for suffix in (".json", ".blocked.json")):
+            return legacy
+    return stem
+
+
+def continuity_prompt(event, episode, note_time, previous, stem, contents):
+    marker = continuity_marker(event)
+    note, roles = contents
+    early = previous and note_time <= continuity_time(previous["timestamp"])
+    age = ""
+    if early:
+        seconds = (continuity_time(event["timestamp"]) - note_time).total_seconds()
+        age = " The note predates the previous window (age at compaction: %.1f minutes)." % (seconds / 60)
+    sections = [
+        "[watcher] Native %s compaction at %s, window %s.%s"
+        % (event.get("provider", "codex").title(), event["timestamp"], event["window_id"], age),
+        marker,
+        "Before starting new work, read the complete continuity note and role materials below. "
+        "Write a readback to %s with the exact event marker on its own line. In your own words state "
+        "your role-specific authorized next action or wait, the authority boundary that applies to you "
+        "under your agreement, and where detail lives." % (stem + ".readback.md"),
+        "Continuity note (%s):\n%s" % (episode["note-ref"], note),
+    ]
+    sections.extend("Role file (%s):\n%s" % (ref, content) for ref, content in roles)
+    return "\n\n".join(sections)
+
+
+def continuity_owner(episode, target, event, slug, stem):
+    if not episode:
+        continuity_block(stem, event, slug, "episode retired", notify=True)
+        return False
+    role = episode.get("role")
+    if role not in EPISODE_ROLES:
+        continuity_block(stem, event, slug, "role unknown", notify=True)
+        return False
+    sid = event["session_id"]
+    persistence = local_persistence(target) or {}
+    owns = (episode.get("holder") == target and episode.get("native-session") == sid
+            and continuity_provider(persistence) == event.get("provider", "codex")
+            and persistence.get("sessionId") == sid)
+    if owns and role == "chief-of-staff":
+        seat, _ = read_seat()
+        owns = bool(seat and seat_holder(seat) == target)
+    if not owns:
+        continuity_block(stem, event, slug, "holder changed, no delivery")
+    return owns
+
+
+def continuity_deliver(w, config, index, slug, event, previous, stem):
+    intent_path = stem + ".json"
+    intent = jread(intent_path)
+    if os.path.lexists(intent_path):
+        if not intent or intent.get("event") != event or intent.get("episode") != slug:
+            return
+    number, receipt = delivery_progress(stem)
+    if receipt:
+        return
+    blocked = jread(stem + ".blocked.json").get("reason")
+    if blocked in ("holder changed, no delivery", "episode retired"):
+        return
+    target = w["target"]
+    index = os.path.abspath(index)
+    if intent and intent.get("episode_index", index) != index:
+        return
+    episode = delivery_episode(index)
+    if not continuity_owner(episode, target, event, slug, stem):
+        return
+    if intent and intent.get("recipient") != target:
+        continuity_block(stem, event, slug, "holder changed, no delivery")
+        return
+    note_time = continuity_time(episode.get("note-time"))
+    if note_time and continuity_time(event["timestamp"]) <= note_time:
+        return
+    problem, metadata, contents = continuity_files(config, episode, note_time)
+    if problem:
+        continuity_block(stem, event, slug, problem, notify=True)
+        return
+    if intent and any(intent.get(key) != value for key, value in metadata.items()):
+        reason = "note missing/mismatch" if intent.get("note_sha256") != metadata["note_sha256"] else "role unpinned/mismatch"
+        continuity_block(stem, event, slug, reason, notify=True)
+        return
+    if not intent:
+        refusal = holder_refusal(target, w["host"])
+        current = delivery_episode(index)
+        if not continuity_owner(current, target, event, slug, stem) or refusal or current != episode:
+            return
+        intent = {"event": event, "episode": slug, "episode_index": index, "recipient": target,
+                  "created_at": now().isoformat(), **metadata}
+        atomic_write(intent_path, intent)
+    prompt = continuity_prompt(event, episode, note_time, previous, stem, contents)
+    refusal = holder_refusal(target, w["host"])
+    current = delivery_episode(index)
+    if not continuity_owner(current, target, event, slug, stem) or refusal or current != episode:
+        return
+    attempt_path = "%s.attempt-%d.json" % (stem, number)
+    receipt_path = "%s.receipt-%d.json" % (stem, number)
+    atomic_write(attempt_path, {"attempt_started": now().isoformat()})
+    receipt = notice_receipt(*queue_notice(target, w["host"], prompt, "continuity-readback-request"))
+    atomic_write(receipt_path, receipt)
+
+
+def codex_note_path(w, config, matching, sid):
+    for index, _, _ in matching:
+        episode = {} if archived_episode(index) else read_episode(index)
+        if (episode.get("holder") == w["target"] and episode.get("native-session") == sid
+                and episode.get("status") and episode["status"] != "resumed"):
+            ref = episode.get("note-ref")
+            base = config["episodes_base"]
+            if episode_path(base, ref):
+                return os.path.abspath(os.path.join(base, ref))
+    return None
+
+
+def codex_note_request(w, sid, current, level, path, first_use, provider="codex", unit="%"):
+    target, host = w["target"], w["host"]
+    window_id = current["window_id"] if current else "w0"
+    folder = os.path.join(continuity_root(), "note-requests", sid)
+    key = "%d-%s" % (current["window_number"], window_id) if current else "bootstrap-w0"
+    kind = "continuity-note-request"
+    # Both sides of the append/receipt boundary use the same ID, even when
+    # the rendered message includes a new timestamp on the next tick.
+    identity = json.dumps([kind, provider, sid, key, target, host], separators=(",", ":"))
+    event_id = hashlib.sha256(identity.encode()).hexdigest()[:32]
+    record = os.path.join(folder, event_id + ".json")
+    if os.path.lexists(record):
+        return
+    for old_key in (key, window_id) if first_use else (key,):
+        previous = os.path.join(folder, old_key + ".json")
+        if os.path.lexists(previous):
+            prior = jread(previous)
+            if prior.get("recipient", target) == target and prior.get("recipient_host", host) == host:
+                return
+    if holder_refusal(target, host):
+        return
+    text = ("[watcher] %s reached %s%s in window %s. Write a continuity note with five fields: %s."
+            % (provider.title(), level, unit, window_id, NOTE_FIELDS))
+    seat = seat_phrase(w)
+    if path:
+        stem = os.path.splitext(path)[0]
+        version = "%s-%s.md" % (stem, now().strftime("%Y%m%dT%H%M%SZ"))
+        text += (" Create a new versioned file at %s. Do not modify or overwrite the registered note at %s. "
+                 "If the new file already exists, use a fresh UTC timestamp. %s Tell %s the new note's path, "
+                 "commit and sha256 so the seat can register it through Spacedock." % (version, path, NOTE_STATE_BRANCH, seat))
+    else:
+        text += " %s Tell %s the note's path, commit and sha256." % (NOTE_STATE_BRANCH, seat)
+    receipt = notice_receipt(*queue_notice(target, host, text, kind, event_id=event_id))
+    if receipt["send_result"] == "queued":
+        atomic_write(record, {**receipt, "recipient": target, "recipient_host": host})
+
+
+def ordered_compactions(rollout, root, sid, parser=codex_compactions):
+    events = []
+    latest_by_id = {}
+    current = None
+    anomalous = False
+    first_use = True
+    if rollout:
+        with open(rollout, "rb") as f:
+            for entry in parser(f):
+                current = {"session_id": sid, **entry}
+                anomalous = bool(events and current["window_number"] <= events[-1][0]["window_number"])
+                window_id = current["window_id"]
+                if anomalous:
+                    stem = event_stem(root, current)
+                    path = stem + ".order-anomaly.json"
+                    if not os.path.lexists(path):
+                        atomic_write(path, {"event": current, "reason": "event order anomaly"})
+                        log("CONTINUITY event order anomaly %s %d %s" % (sid, current["window_number"], window_id))
+                    continuity_notice(stem + ".order-anomaly-notice.json",
+                                      "event order anomaly %s %d %s" % (sid, current["window_number"], window_id))
+                    continue
+                first_use = window_id != "w0" and window_id not in latest_by_id
+                events.append((current, latest_by_id.get(current["previous_window_id"])))
+                latest_by_id[window_id] = current
+    return events, current, anomalous, first_use
+
+
+def continuity_watch(w, observation, config):
+    provider = observation.get("continuity_provider", "codex")
+    sid = observation.get("native_session", observation.get("codex_session"))
+    if not isinstance(sid, str) or not AGENT_RE.fullmatch(sid) or not AGENT_RE.fullmatch(w["target"]):
+        return
+    # One reading for every watch: the tokens its registration chose, where it chose tokens, else the one percentage
+    # line. A watch bound to no seat role asks for a note only on Codex, as before.
+    unit, level, measured = "%", w["ctx_pct"], observation.get("pct")
+    if w.get("ctx_tokens") is not None:
+        unit, level, measured = " tokens", w["ctx_tokens"], observation.get("ctx_used")
+    if measured is None or measured < level or (not w.get("seat_role") and provider != "codex"):
+        level = None
+    matching = []
+    root = continuity_root()
+    episodes = config and config["episodes"]
+    indexes = glob.glob(os.path.join(glob.escape(episodes), "*", "index.md")) if episodes else []
+    for index in sorted(indexes):
+        slug = os.path.basename(os.path.dirname(index))
+        if not AGENT_RE.fullmatch(slug) or archived_episode(index):
+            continue
+        episode = read_episode(index)
+        if episode.get("native-session") == sid and episode.get("status") and episode["status"] != "resumed":
+            matching.append((index, slug, episode))
+    if not matching and "context" not in w["alert_on"]:
+        return
+    os.makedirs(root, exist_ok=True)
+    with open(os.path.join(root, ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if provider == "claude":
+            rollout, parser = claude_transcript(sid), claude_compactions
+        else:
+            rollout, parser = codex_rollout(sid), codex_compactions
+        if w.get("seat_role"):
+            if not rollout:
+                w["continuity_gap"] = f"{provider} native event source unavailable"
+                return
+            w.pop("continuity_gap", None)
+        events, current, anomalous, first_use = ordered_compactions(rollout, root, sid, parser)
+        for index, slug, episode in matching:
+            if episode["status"] not in DELIVERY_STATUSES:
+                continue
+            cursor_path = os.path.join(root, "episodes", slug, sid + ".json")
+            if episode.get("holder") == w["target"] and not os.path.lexists(cursor_path):
+                atomic_write(cursor_path, {"holder": w["target"], "baseline": events[-1][0] if events else None})
+            cursor = jread(cursor_path)
+            if cursor.get("holder") == w["target"]:
+                baseline = cursor["baseline"]
+                for event, previous in events:
+                    if baseline and event["window_number"] <= baseline["window_number"]:
+                        continue
+                    continuity_deliver(w, config, index, slug, event, previous, delivery_stem(root, event))
+        if level is not None and not anomalous:
+            path = codex_note_path(w, config, matching, sid)
+            codex_note_request(w, sid, current, level, path, first_use, provider, unit)
+
+
+def continuity_finish(episodes):
+    root = continuity_root()
+    if not os.path.isdir(root):
+        return
+    with open(os.path.join(root, ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if episodes:
+            continuity_readbacks(root, episodes)
+        continuity_send_notices(root)
+
+
+def continuity_readbacks(root, episodes):
+    for path in glob.glob(os.path.join(glob.escape(root), "*.json")):
+        intent = jread(path)
+        if not all(field in intent for field in ("event", "episode", "recipient", "note_bytes")):
+            continue
+        stem = path[:-5]
+        _, receipt = delivery_progress(stem)
+        event, slug = intent["event"], intent["episode"]
+        if not receipt:
+            if isinstance(slug, str) and AGENT_RE.fullmatch(slug):
+                index = intent.get("episode_index", os.path.join(episodes, slug, "index.md"))
+                if isinstance(index, str) and not delivery_episode(index):
+                    continuity_block(stem, event, slug, "episode retired", notify=True)
+            continue
+        result = receipt["send_result"]
+        if result in ("ambiguous", "exhausted"):
+            text = "ambiguous delivery" if result == "ambiguous" else "delivery refused after 3 attempts"
+            continuity_notice(stem + "." + result + "-notice.json", "%s %s %s" % (text, slug, event["window_id"]))
+            continue
+        status = stem + ".readback.json"
+        if not os.path.exists(status):
+            try:
+                with open(stem + ".readback.md", encoding="utf-8") as f:
+                    after = os.fstat(f.fileno()).st_mtime > parse(receipt["recorded_at"]).timestamp()
+                    markers = {continuity_marker(event)}
+                    if stem != event_stem(root, event):
+                        markers.add("WATCHER-COMPACTION %s %s" % (event["session_id"], event["window_id"]))
+                    present = after and any(line.rstrip("\r\n") in markers for line in f)
+            except (OSError, ValueError):
+                continue
+            if not present:
+                continue
+            atomic_write(status, {"status": "readback present", "verified": False, "recorded_at": now().isoformat()})
+        continuity_notice(stem + ".readback-notice.json", "continuity readback present for %s (NOT VERIFIED)" % slug)
+
+
+# -------------------------------------------------------------- captain channel
+
+def atomic_write(path, obj):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(obj, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def read_seat():
+    """(seat dict, None) | (None, 'missing') | (None, 'unreadable')."""
+    try:
+        with open(SEAT) as f:
+            s = json.load(f)
+    except FileNotFoundError:
+        s = None
+    except (OSError, ValueError):
+        return None, "unreadable"
+    directory = seat_directory()
+    if directory:
+        try:
+            chief = directory.resolve("chief")["holder"]
+        except (OSError, KeyError, TypeError, ValueError):
+            return None, "unreadable"
+        channel = s if isinstance(s, dict) else {}
+        s = {**channel, "agent_id": chief["agent_id"], "host": chief.get("host", "local")}
+    if s is None:
+        return None, "missing"
+    return (s, None) if isinstance(s, dict) else (None, "unreadable")
+
+
+def seat_directory():
+    folder = os.environ.get("WATCHER_SPACEDOCK_INTAKE_DIR")
+    return Directory(folder) if folder else None
+
+
+def send_duty_notice(holder, question_id):
+    agent, host = holder["agent_id"], holder.get("host", "local")
+    if holder_refusal(agent, host):
+        return False
+    message = ("[watcher] Spacedock question %s has no recorded first-hand answer after three minutes. "
+               "Read the original and recheck the latest answer and written grant before acting." % question_id)
+    return queue_notice(agent, host, message, "duty-question")[0] == 0
+
+
+def cmd_intake(a):
+    directory = seat_directory()
+    if directory is None:
+        sys.exit("set WATCHER_SPACEDOCK_INTAKE_DIR to the private Spacedock intake folder")
+    try:
+        if a.intake_cmd == "role":
+            with directory.locked():
+                result = directory.resolve(a.role)
+        elif a.intake_cmd == "route":
+            with directory.locked():
+                role = directory.active(a.role)
+                to = directory.parent_of(role, a.role)
+                chief = directory.resolve("chief")["holder"]["agent_id"]
+            result = {"role": a.role, "holder": role["holder"]["agent_id"], "generation": role["generation"],
+                      "chief": chief, "to_chief": bool(to) and to["agent_id"] == chief,
+                      "alerts_to": to and {"agent_id": to["agent_id"], "host": to.get("host", "local")},
+                      "active_watches": [
+                          dict(zip(("id", "expire_at", "alerts_to", "alerts_to_host"),
+                                   (w["id"], w["expire_at"], *role_recipient(w))))
+                          for w in sorted(load_watches()[0], key=lambda w: w["id"])
+                          if w.get("seat_role") == a.role and w["status"] == "active"
+                          and current_watch_binding(w, directory)]}
+        else:
+            actor = directory.recording_role(directory.intake())["holder"]
+            if os.environ.get("PASEO_AGENT_ID") != actor["agent_id"]:
+                raise ValueError("only the current Paseo duty writer may record this action")
+            if a.intake_cmd == "adopt":
+                result = directory.adopt(a.role, actor, a.first_officer)
+            elif a.intake_cmd == "decide":
+                result = directory.decide(a.question_id, actor, a.decision, a.grant,
+                                          json_object(a.answer_check), now())
+            else:
+                result = directory.promote(a.role, actor, a.generation, json_object(a.former),
+                                           json_object(a.successor_readback), a.checkpoint)
+    except (OSError, KeyError, TypeError, ValueError) as e:
+        sys.exit("Spacedock intake refused: %s" % e)
+    print(json.dumps(result, sort_keys=True))
+
+
+def seat_holder(seat):
+    a = seat.get("agent_id")
+    return a if isinstance(a, str) and AGENT_RE.fullmatch(a) else None
+
+
+def seat_host(seat):
+    h = seat.get("host")
+    return h if isinstance(h, str) and h and not h.startswith("-") else "local"
+
+
+def seat_cmd(seat):
+    c = seat.get("channel_cmd")
+    return c if isinstance(c, str) and c else None
+
+
+def seat_open_max(seat):
+    h = seat.get("open_max_hours")
+    return h if isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 else 8
+
+
+def is_int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+UTC_RE = re.compile(r"[0-9T:.+\-Z]{1,40}")
+
+
+def stamp(e, field):
+    """The entry's field.utc when it is a plain ISO-like string, else None."""
+    v = e.get(field) if isinstance(e, dict) else None
+    u = v.get("utc") if isinstance(v, dict) else None
+    return u if isinstance(u, str) and UTC_RE.fullmatch(u) else None
+
+
+def rec_key(holder, q, at):
+    return "%s|%s|%s" % (holder, q, at) if at else "%s|%s" % (holder, q)
+
+
+def forget_gone(rec, alive):
+    for k in [k for k in rec if len(k.split("|")) >= 2 and k.split("|")[1] not in alive]:
+        del rec[k]
+
+
+def parse_check(raw):
+    """Validated {'new': [ids], 'open': n, 'overdue': [(id, age)], 'dropped': n} or None."""
+    try:
+        d = json.loads(raw.decode("utf8", "replace").strip())
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("new"), list) or not is_int(d.get("open")) \
+            or not isinstance(d.get("open_questions"), list):
+        return None
+    if "ignored_count" in d and not is_int(d["ignored_count"]):
+        return None
+    dropped, new, overdue = 0, [], []
+    new_at, open_ids, sent = {}, set(), {}
+    for e in d["new"]:
+        q = e.get("id") if isinstance(e, dict) else None
+        if isinstance(q, str) and QID_RE.fullmatch(q):
+            if q not in new:
+                new.append(q)
+                new_at[q] = stamp(e, "answered_at")
+        else:
+            dropped += 1
+    for e in d["open_questions"]:
+        q = e.get("id") if isinstance(e, dict) else None
+        age = e.get("age_seconds") if isinstance(e, dict) else None
+        if isinstance(q, str):
+            open_ids.add(q)
+        if not (isinstance(q, str) and QID_RE.fullmatch(q) and e.get("status") in ("sent", "sending")
+                and (age is None or is_int(age))):
+            dropped += 1
+        elif age is not None:
+            overdue.append((q, age))
+            sent.setdefault(q, stamp(e, "sent_at"))
+    return {"new": new, "open": d["open"], "overdue": overdue, "dropped": dropped,
+            "new_at": new_at, "open_ids": open_ids, "sent": sent}
+
+
+def run_check(cmd):
+    """(parsed, None, code) on success, else (None, reason class, code|None)."""
+    if not (isinstance(cmd, str) and os.path.isabs(cmd) and os.path.isfile(cmd) and os.access(cmd, os.X_OK)):
+        return None, "bad-command", None
+    env = dict((k, os.environ[k]) for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR") if k in os.environ)
+    try:
+        p = subprocess.Popen([cmd, "check"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    except OSError:
+        return None, "exit-127", 127
+    try:
+        out, _ = p.communicate(timeout=CHANNEL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            p.communicate(timeout=3)
+        except Exception:
+            pass
+        return None, "timeout", None
+    rc = p.returncode
+    if rc not in (0, 8):
+        return None, "exit-%d" % (rc if rc >= 0 else 128 - rc), rc
+    parsed = parse_check(out[:1 << 20])
+    return (parsed, None, rc) if parsed is not None else (None, "bad-json", rc)
+
+
+def holder_refusal(holder, host):
+    """None when the holder exists and is not archived, else a fixed reason (never send)."""
+    rc, out, err = paseo(["inspect", holder, "--json"], host)
+    if rc != 0:
+        return "unknown" if "AGENT_NOT_FOUND" in out + err else "inspect-failed"
+    try:
+        d = json.loads(out)
+    except ValueError:
+        return "inspect-failed"
+    if not isinstance(d, dict):
+        return "inspect-failed"
+    if d.get("Id") != holder:
+        return "id-mismatch"
+    return "archived" if d.get("Archived") else None
+
+
+NOTICE_HEAD = ("[watcher] AUTOMATED NOTICE from the dev2 watcher timer. It was not written by the Captain "
+               "and contains none of his words. ")
+READ_TAIL = ("Read the answer yourself with the captain-channel command: answer --id %s , then "
+             "acknowledge it with: check --ack %s .")
+
+
+def notice_new(q):
+    return NOTICE_HEAD + "Captain-channel question %s has a new answer. " % q + READ_TAIL % (q, q)
+
+
+def notice_overdue(q, hours):
+    return NOTICE_HEAD + ("Captain-channel question %s has had no answer for %d hours. If an answer arrives, "
+                          % (q, hours)) + READ_TAIL % (q, q)
+
+
+def notice_failing(since, reason, code):
+    return NOTICE_HEAD + ("The channel reader has been failing since %s (reason %s, exit code %s). New answers "
+                          "cannot be seen until it works again. Once it works, read an answer with the "
+                          "captain-channel command: answer --id <QID> , then acknowledge it with: "
+                          "check --ack <QID> ." % (since, reason, code if code is not None else "none"))
+
+
+def load_channel_state():
+    try:
+        with open(CHANNEL_STATE) as f:
+            st = json.load(f)
+        if not isinstance(st, dict):
+            raise ValueError
+    except FileNotFoundError:
+        st = {}
+    except (OSError, ValueError):
+        log("CHANNEL-STATE-RESET unreadable channel.json")
+        st = {}
+    for k in ("woken", "queued", "overdue", "fail", "step"):
+        if not isinstance(st.get(k), dict):
+            st[k] = {}
+    st["fail"].setdefault("count", 0)
+    return st
+
+
+def channel_step(t):
+    seat, _problem = read_seat()
+    cmd = seat_cmd(seat) if seat else None
+    if not cmd:
+        return
+    st = load_channel_state()
+    holder = seat_holder(seat)
+    if not holder:
+        st["step"] = {"at": iso(t), "result": "no-holder"}
+        atomic_write(CHANNEL_STATE, st)
+        return
+    host = seat_host(seat)
+    data, reason, code = run_check(cmd)
+    st["last_check"] = iso(t)
+    fail, wakes = st["fail"], []
+    if data is None:
+        fail["count"] += 1
+        if fail["count"] == 1:
+            fail.update({"since": iso(t), "alerted": False})
+        fail.update({"reason": reason, "code": code})
+        st["step"] = {"at": iso(t), "result": "failed", "reason": reason}
+        log("CHANNEL-FAILED x%d reason=%s code=%s" % (fail["count"], reason, code))
+        if fail["count"] >= 3 and not fail.get("alerted"):
+            wakes.append(("fail", "episode", notice_failing(fail.get("since"), reason, code)))
+    else:
+        st["fail"] = fail = {"count": 0}
+        st.update({"last_ok": iso(t), "open": data["open"], "unack": len(data["new"]), "dropped": data["dropped"]})
+        st["step"] = {"at": iso(t), "result": "ok"}
+        if data["dropped"]:
+            log("CHANNEL-DROPPED %d malformed entries" % data["dropped"])
+        for bucket in ("woken", "queued"):
+            forget_gone(st[bucket], set(data["new"]))
+        forget_gone(st["overdue"], data["open_ids"])
+        for q in data["new"]:
+            key = rec_key(holder, q, data["new_at"][q])
+            if key not in st["woken"] and key not in st["queued"]:
+                wakes.append(("queued", key, notice_new(q)))
+        limit = seat_open_max(seat) * 3600
+        for q, age in data["overdue"]:
+            if age >= limit and rec_key(holder, q, data["sent"].get(q)) not in st["overdue"]:
+                wakes.append(("overdue", rec_key(holder, q, data["sent"].get(q)), notice_overdue(q, int(age // 3600))))
+    undeliverable, refused = 0, None
+    for bucket, key, text in wakes:
+        refused = refused or holder_refusal(holder, host)
+        if refused:
+            undeliverable += 1
+            continue
+        rc, event_id, _ = queue_notice(holder, host, text, "captain-channel-" + bucket)
+        if rc != 0:
+            undeliverable += 1
+            log("CHANNEL-SEND-FAILED holder=%s kind=%s" % (holder[:8], bucket))
+            continue
+        if bucket == "fail":
+            fail["alerted"] = True
+        else:
+            st[bucket][key] = iso(now())
+            if bucket in ("queued", "overdue") and key.count("|") == 2:
+                st[bucket].pop(key.rsplit("|", 1)[0], None)
+        log("CHANNEL-QUEUED holder=%s kind=%s %s journal=%s" % (holder[:8], bucket, key.split("|")[1] if bucket != "fail" else "-", event_id))
+        atomic_write(CHANNEL_STATE, st)
+    if refused:
+        log("CHANNEL-REFUSED holder=%s reason=%s" % (holder[:8], refused))
+    st["undeliverable"] = undeliverable
+    atomic_write(CHANNEL_STATE, st)
+
+
+def channel_step_safe(t):
+    seat, _problem = read_seat()
+    if not (seat and seat_cmd(seat)):
+        return
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        fd = os.open(CHANNEL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        log("CHANNEL-ERROR lock %s" % type(e).__name__)
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log("CHANNEL-SKIP another tick holds channel.lock")
+            return
+        try:
+            channel_step(t)
+        except Exception as e:  # isolated: must not change watch processing
+            log("CHANNEL-ERROR %s" % type(e).__name__)
+            try:
+                st = load_channel_state()
+                st["step"] = {"at": iso(t), "result": "raised %s" % type(e).__name__}
+                atomic_write(CHANNEL_STATE, st)
+            except Exception:
+                pass
+    finally:
+        os.close(fd)
+
+
+def channel_line():
+    seat, problem = read_seat()
+    if problem == "missing":
+        return "channel: off (no seat file)"
+    if problem:
+        return "channel: SEAT FILE UNREADABLE"
+    if not seat_cmd(seat):
+        return "channel: off"
+    holder = seat_holder(seat)
+    if not holder:
+        return "channel: NO SEAT HOLDER"
+    st = load_channel_state()
+    fail, extra = st["fail"], ""
+    last_ok = st.get("last_ok")
+    if fail.get("count"):
+        line = "channel: FAILING x%d since %s (%s)" % (fail["count"], fail.get("since"), fail.get("reason"))
+    elif last_ok:
+        line = "channel: ok %.0f min ago; open=%s unacknowledged=%s holder %s" % (
+            minutes_since(last_ok), st.get("open"), st.get("unack"), holder[:8])
+    else:
+        line = "channel: on, no successful check yet; holder %s" % holder[:8]
+    if st.get("undeliverable"):
+        line += " UNDELIVERABLE x%d" % st["undeliverable"]
+    try:
+        if last_ok and minutes_since(last_ok) > STALE_MIN:
+            line += " STALE"
+    except ValueError:
+        line += " STALE"
+    return line
+
+
+def new_seat():
+    return {"seat": "chief-of-staff", "agent_id": None, "host": None, "since": iso(now()),
+            "channel_cmd": None, "open_max_hours": 8}
+
+
+def writable_seat():
+    seat, problem = read_seat()
+    if problem == "unreadable":
+        sys.exit("seat file %s is unreadable; fix or remove it first" % SEAT)
+    return seat if seat is not None else new_seat()
+
+
+def cmd_seat(a):
+    if a.seat_cmd == "show":
+        seat, problem = read_seat()
+        if problem:
+            sys.exit("seat file %s: %s" % (SEAT, problem))
+        print("seat file: " + SEAT)
+        print(json.dumps(seat, indent=1, sort_keys=True))
+        return
+    if seat_directory():
+        sys.exit("seat holder changes are recorded through the configured Spacedock intake")
+    seat = writable_seat()
+    if not AGENT_RE.fullmatch(a.agent_id):
+        sys.exit("invalid agent id %r" % a.agent_id)
+    rc, out, err = paseo(["inspect", a.agent_id, "--json"], seat_host(seat))
+    if rc != 0:
+        sys.exit("cannot inspect agent %s: %s" % (a.agent_id, (err or out).strip()[:200]))
+    d = json.loads(out)
+    if d.get("Archived"):
+        sys.exit("agent %s is archived; a seat holder must be live" % a.agent_id)
+    full = d["Id"]
+    if not (isinstance(full, str) and AGENT_RE.fullmatch(full)):
+        sys.exit("inspect returned an unusable id")
+    old = seat.get("agent_id")
+    if old != full:
+        seat["since"] = iso(now())
+    seat["agent_id"] = full
+    atomic_write(SEAT, seat)
+    print("seat holder: %s -> %s" % (old or "(none)", full))
+
+
+def cmd_channel(a):
+    seat = writable_seat()
+    if a.channel_cmd == "on":
+        if not (os.path.isabs(a.path) and os.path.isfile(a.path) and os.access(a.path, os.X_OK)):
+            sys.exit("%s must be an absolute path to an existing executable file" % a.path)
+        seat["channel_cmd"] = a.path
+    else:
+        seat["channel_cmd"] = None
+    atomic_write(SEAT, seat)
+    print("channel_cmd = %s" % seat["channel_cmd"])
+
+
+# ------------------------------------------------------------------- commands
+
+def parse_levels(text):
+    parts = text.split(",")
+    if not all(re.fullmatch(r"[0-9]{1,3}", x) for x in parts):
+        sys.exit("register refused: --levels must be whole percent values like 60,88")
+    lv = [int(x) for x in parts]
+    if len(lv) > 6:
+        sys.exit("register refused: --levels takes at most 6 values")
+    if any(x <= 0 or x > 100 for x in lv) or any(b <= a for a, b in zip(lv, lv[1:])):
+        sys.exit("register refused: --levels must be strictly increasing, each above 0 and at most 100")
+    return lv
+
+
+def cmd_register(a):
+    host = a.host
+    rc, out, err = paseo(["inspect", a.target, "--json"], host)
+    if rc != 0:
+        sys.exit("cannot inspect target %s on %s: %s" % (a.target, host, (err or out).strip()[:200]))
+    d = json.loads(out)
+    alert_on = [c.strip() for c in a.alert_on.split(",") if c.strip()]
+    bad = [c for c in alert_on if c not in ("idle", "permission", "context", "compacted")]
+    if bad:
+        sys.exit("unknown --alert-on %s (idle, permission, context, compacted)" % bad)
+    ssh = is_ssh(host)
+    reading = None
+    if "compacted" in alert_on and not ssh:
+        sys.exit("register refused: compacted is only available for an ssh:// host target")
+    if a.ctx_tokens is not None:
+        if a.ctx_tokens <= 0 or a.ctx_max is not None:
+            sys.exit("register refused: --ctx-tokens must be positive and cannot be combined with --ctx-max")
+        if "context" not in alert_on:
+            sys.exit("register refused: --ctx-tokens needs context in --alert-on")
+    if a.ctx_max is not None and a.ctx_max <= 0:
+        sys.exit("register refused: --ctx-max must be positive")
+    levels = None
+    if a.levels is not None:
+        levels = parse_levels(a.levels)
+        if a.ctx_tokens is not None:
+            sys.exit("register refused: --levels cannot be combined with --ctx-tokens")
+        if a.ctx_pct is not None:
+            sys.exit("register refused: --levels is retired; give --ctx-pct alone")
+        if "context" not in alert_on:
+            sys.exit("register refused: --levels needs context in --alert-on")
+        if ssh and a.ctx_max is None:
+            sys.exit("register refused: --levels on a remote watch needs an explicit --ctx-max "
+                     "(no percentage without a stated window)")
+    if ssh and "context" in alert_on and a.ctx_tokens is None and a.ctx_max is None \
+            and "compacted" not in alert_on:
+        sys.exit("register refused: a remote context watch needs --ctx-tokens or --ctx-max "
+                 "(no window size is assumed); or add compacted to --alert-on")
+    if ssh and ("context" in alert_on or "compacted" in alert_on):
+        if not ssh_name(host):
+            sys.exit("register refused: ssh-failed (unusable host name)")
+        reading, why = remote_read(host, d["Id"])
+        if reading is None:
+            sys.exit("register refused: remote context read failed (%s); no watch saved" % why)
+    if a.alert_to != "seat":
+        why = holder_refusal(a.alert_to, a.alert_to_host)
+        why = "recipient-check-failed" if why == "inspect-failed" else why
+        if why:
+            if not a.allow_missing_recipient:
+                sys.exit("register refused: alert recipient %s %s; no watch saved (--allow-missing-recipient "
+                         "registers anyway)" % (a.alert_to[:8], why))
+            print("WARNING: alert recipient %s could not be found (%s); alerts for this watch will not be "
+                  "delivered" % (a.alert_to[:8], why), file=sys.stderr)
+    end = now() + dt.timedelta(hours=a.hours) if a.until is None else parse(a.until)
+    ctx_max = a.ctx_max if a.ctx_max is not None else (None if ssh else 1000000)
+    w = {"id": "w-" + uuid.uuid4().hex[:6], "target": d["Id"], "target_name": d.get("Name"),
+         "host": host, "alert_on": alert_on, "alert_to": a.alert_to,
+         "alert_to_host": a.alert_to_host, "created_at": iso(now()), "expire_at": iso(end),
+         "ctx_pct": HANDOVER_PCT, "ctx_max": ctx_max, "perm_min": a.perm_min, "idle_min": a.idle_min,
+         "status": "active", "stop_reason": None, "perm_first_seen": None, "errors": 0,
+         "conds": {}, "last_tick": None, "last_obs": None, "ctx_last": None}
+    if levels or (a.ctx_pct is not None and a.ctx_pct != HANDOVER_PCT):
+        print("NOTICE: --levels and --ctx-pct are retired; every watch alerts once on context, at %d%%" % HANDOVER_PCT, file=sys.stderr)
+    if a.ctx_tokens is not None:
+        w["ctx_tokens"] = a.ctx_tokens
+    if a.ctx_max is not None:
+        w["ctx_max_explicit"] = True
+    if a.seat_role:
+        directory = seat_directory()
+        if directory is None:
+            sys.exit("register refused: seat role requires private Spacedock intake")
+        try:
+            with directory.locked():
+                role = directory.active(a.seat_role)
+        except (OSError, KeyError, TypeError, ValueError) as e:
+            sys.exit("register refused: Spacedock role unavailable (%s)" % (e if str(e) == "retired role" else type(e).__name__))
+        holder = role["holder"]
+        if holder["agent_id"] != w["target"] or holder.get("host", "local") != host:
+            sys.exit("register refused: target does not hold the Spacedock role")
+        w["seat_role"], w["seat_generation"] = a.seat_role, role["generation"]
+    if reading:
+        w["ctx_model"] = reading["model"]
+        w["compact_base"], w["compact_last"] = reading["compactions"], reading["compactions"]
+        w["ctx_last"] = {"used": reading["used"], "at": iso(now())}
+        if ctx_max:
+            w["ctx_last"]["pct"] = round(100.0 * reading["used"] / ctx_max, 1)
+    save(w)
+    if window_assumed(w):
+        print(WINDOW_WARNING, file=sys.stderr)
+    if reading:
+        print("context now: %d tokens, %d compactions seen" % (reading["used"], reading["compactions"]))
+        hit = ceiling_above(w)
+        if hit:
+            e, line = hit
+            print("WARNING: the alert line of this watch (%d tokens) is above the size at which sessions of this "
+                  "model were observed to compact on this host (%d tokens: %s); the line will not fire before "
+                  "compaction" % (line, e["compacts_at_tokens"], e["observed"]), file=sys.stderr)
+    elif "context" in alert_on:
+        if host != "local":
+            reason = "remote host: CLI exposes no context fields"
+        else:
+            try:
+                reason = context_reading(d["Id"])[1]
+            except Exception as e:
+                reason = "reader error: %s" % type(e).__name__
+        if reason not in ("transcript", "codex transcript"):
+            print("WARNING: context cannot be read for this target (%s); the context alert will not fire"
+                  % reason, file=sys.stderr)
+    print(w["id"])
+
+
+def hb_line():
+    sk = read_skips()
+    try:
+        with open(HEARTBEAT) as f:
+            hb = json.load(f)
+    except (OSError, ValueError):
+        if sk.get("count"):
+            return "watcher last completed a pass: NEVER; %d ticks skipped since (lock held)  STALE" % sk["count"]
+        return "watcher last ran: NEVER  STALE"
+    ago = minutes_since(hb["started"])
+    mark = "  STALE" if ago > STALE_MIN else ""
+    extra = "" if hb.get("result") in ("ok", "running") else (
+        "  (%s)" if re.match(r"[0-9]+ watch file\(s\) unreadable", str(hb["result"])) else "  (last result: %s)") % hb["result"]
+    try:
+        newer = sk.get("count") and parse(sk["last"]) > parse(hb["finished"] or hb["started"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        newer = sk.get("count")
+    by = "  by %s" % hb["program"] if hb.get("program") else ""
+    if newer:
+        return "watcher last completed a pass: %.0f min ago; %d ticks skipped since (lock held)%s%s%s" % (
+            ago, sk["count"], mark, extra, by)
+    return "watcher last ran: %.0f min ago%s%s%s" % (ago, mark, extra, by)
+
+
+def level_marks(w):
+    out = []
+    for x in w["levels"]:
+        s = w["conds"].get("context", {}) if x == w["levels"][-1] else (w.get("levels_state") or {}).get(str(x), {})
+        if s.get("alerted_at"):
+            mark = "acked" if s.get("acked_at") else "ALERTED"
+        else:
+            mark = "passed" if s.get("passed_at") else "-"
+        out.append("context@%d:%s" % (x, mark))
+    return out
+
+
+def cmd_list(a):
+    print(hb_line() + (" (ceilings file unreadable)" if load_ceilings()[1] else ""))
+    print(channel_line())
+    gap = read_gap()
+    if gap.get("from") and not gap.get("sent_at"):
+        print("GAP-ALERT-UNSENT (no pass for %s min, from %s; retried next tick)" % (gap.get("minutes"), gap["from"]))
+    ws, bad, list_err = load_watches()
+    if list_err:
+        print("WATCH-FOLDER-UNREADABLE (%s)" % list_err)
+    elif not ws and not bad:
+        print("(no watches registered)")
+    for w in ws:
+        try:
+            print(watch_line(w))
+            wl = wait_line(w)
+            if wl:
+                print(wl)
+        except Exception as e:
+            print("WATCH-ERROR %s (%s)" % (safe_name(str(w.get("id"))), type(e).__name__))
+    for name, reason, _m in bad:
+        print("BAD-WATCH-FILE %s (%s)" % (safe_name(name), reason))
+
+
+def unsent_n(s):
+    n = s.get("send_failures")
+    return " x%d" % n if _num(n) else ""
+
+
+def watch_line(w):
+    if True:
+        open_c = []
+        lv_at = 0
+        for c, s in w["conds"].items():
+            if c == "context" and w.get("levels"):
+                lv_at = len(open_c)
+                continue
+            if s.get("alerted_at") and not s.get("acked_at"):
+                open_c.append(c + ":ALERTED")
+            elif s.get("acked_at"):
+                open_c.append(c + ":acked")
+        ctx = ""
+        tokens_only = w.get("ctx_tokens") or not window(w)
+        if w.get("ctx_last") and w["ctx_last"].get("used") is not None and tokens_only:
+            ctx = " ctx=%d tokens" % w["ctx_last"]["used"]
+        elif w.get("ctx_last") and w["ctx_last"].get("used") is not None:
+            ctx = " ctx=%s%%(%d/%d)" % (w["ctx_last"]["pct"], w["ctx_last"]["used"], w["ctx_max"])
+        elif w.get("ctx_last"):
+            ctx = " ctx=n/a(%s)" % w["ctx_last"].get("note")
+        if "context" in w["alert_on"] and (w.get("ctx_last") or {}).get("used", 0) is None:
+            open_c.append("CONTEXT-UNREADABLE")
+        if w.get("remote_fail"):
+            open_c.append("REMOTE-READ-FAILED(%s)" % w["remote_fail"])
+        if w.get("continuity_gap"):
+            open_c.append("CONTINUITY-OPEN(%s)" % w["continuity_gap"])
+        for c, s in w["conds"].items():
+            if s.get("send_failures") and not s.get("alerted_at"):
+                open_c.append("ALERT-UNSENT:" + ("context@%d" % w["levels"][-1]
+                                                 if c == "context" and w.get("levels") else c) + unsent_n(s))
+        for x, s in (w.get("levels_state") or {}).items():
+            if s.get("send_failures") and not s.get("alerted_at"):
+                open_c.append("ALERT-UNSENT:context@" + x + unsent_n(s))
+        for c, s in (("context-unreadable", w.get("ctx_na")), ("ends-soon", w.get("ends_soon")),
+                     ("end-notice", w.get("end_retry"))):
+            if isinstance(s, dict):
+                n = s.get("seat_failures") if c == "end-notice" else s.get("send_failures")
+                if n and not s.get("alerted_at") and not s.get("seat_sent_at"):
+                    open_c.append("ALERT-UNSENT:" + c + unsent_n({"send_failures": n}))
+        if w.get("levels"):
+            open_c[lv_at:lv_at] = level_marks(w)
+        if window_assumed(w):
+            open_c.append(WINDOW_ASSUMED)
+
+        hit = ceiling_above(w)
+        if hit:
+            open_c.append("LINE-ABOVE-COMPACTION(%d)" % hit[0]["compacts_at_tokens"])
+        if w.get("levels"):
+            thr = "thr=%s%%" % "/".join(str(x) for x in w["levels"])
+        elif w.get("ctx_tokens"):
+            thr = "thr=%dtok" % w["ctx_tokens"]
+        elif window(w) or ("context" not in w["alert_on"] and w.get("ctx_max")):
+            thr = "thr=%s%%" % w["ctx_pct"]
+        else:
+            thr = "thr=no size threshold" if "context" in w["alert_on"] else "thr=-"
+        if "compact_last" in w:
+            ctx += " compactions=%d" % w["compact_last"]
+        left = minutes_left(w, now()) if w["status"] == "active" else None
+        line = "%s %-7s %s@%s on=%s to=%s@%s ends=%s %s last=%s%s [%s]%s%s" % (
+            w["id"], w["status"], w["target"][:8], w["host"], ",".join(w["alert_on"]),
+            w["alert_to"][:8], w["alert_to_host"], w["expire_at"], thr,
+            w["last_obs"], ctx, " ".join(open_c) or "no open alerts",
+            "" if not w["stop_reason"] else " stopped=" + w["stop_reason"],
+            "" if left is None else " ENDS-SOON(%d min)" % left)
+        if w.get("tick_error"):
+            line += " TICK-ERROR(%s)" % (re.sub(r"[^A-Za-z0-9_]", "?", str(w["tick_error"]))[:40])
+        return line
+
+
+def cmd_ack(a):
+    loaded = find(a.watch)
+    with watch_lock(loaded["id"]):
+        w = read_fresh(loaded["id"])
+        if w is None:
+            sys.exit("watch file %s could not be read; nothing was changed" % safe_name(loaded["id"]))
+        n = ack_conditions(w, a)
+        save(w)
+    log("ACK watch=%s cond=%s count=%d" % (w["id"], a.condition or "all", n))
+    print("acknowledged %d open alert(s) on %s" % (n, w["id"]))
+
+
+def ack_conditions(w, a):
+    n = 0
+    cond, want = a.condition, None
+    if cond and w.get("levels") and re.fullmatch(r"context@[0-9]+", cond):
+        want = cond.split("@")[1]
+        cond = "context" if int(want) == w["levels"][-1] else "-"
+    for c, s in w["conds"].items():
+        if cond and c != cond:
+            continue
+        if s.get("alerted_at") and not s.get("acked_at"):
+            s["acked_at"] = iso(now())
+            n += 1
+    if w.get("levels") and (a.condition is None or a.condition == "context" or want is not None):
+        for x, s in (w.get("levels_state") or {}).items():
+            if want is not None and x != want:
+                continue
+            if s.get("alerted_at") and not s.get("acked_at"):
+                s["acked_at"] = iso(now())
+                n += 1
+    return n
+
+
+def cmd_stop(a):
+    loaded = find(a.watch)
+    with watch_lock(loaded["id"]):
+        w = read_fresh(loaded["id"])
+        if w is None:
+            sys.exit("watch file %s could not be read; nothing was changed" % safe_name(loaded["id"]))
+        w["status"], w["stop_reason"] = "stopped", a.reason
+        w.pop("wait", None)
+        save(w)
+    log("STOP watch=%s reason=%s" % (w["id"], a.reason))
+    print("stopped " + w["id"])
+
+
+# -------------------------------------------------------------- scheduled jobs
+# A job names a command from the fixed list in the watcher's own folder; the job file never holds a program.
+
+JOBS = os.path.join(STATE, "jobs")
+ALLOWED = os.path.join(CONFIG, "jobs-allowed.json")
+JOB_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+DAILY_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+JOB_TIMEOUT_MAX = 480  # under the 600 s tick.lock stale bound
+JOBS_HELP = """Scheduled jobs: model-free commands the watcher's tick runs when due.
+A job runs only a command named in the fixed list, the file jobs-allowed.json in the
+watcher's own folder. Adding a new kind of command to that list is the Captain's act,
+as a crontab line is; an agent never edits it. Any other name is refused.
+
+  watcher job commands
+      print the names on the fixed list.
+  watcher job add ID --command NAME (--daily HH:MM --zone ZONE | --every MINUTES) [--alert-to AGENT]
+      ID: lowercase letters, digits and dashes. NAME: a name on the fixed list.
+      --daily runs once a day at that time in that zone (e.g. Asia/Taipei);
+      --every runs every MINUTES (5 or more). The first run is the next due time.
+      --alert-to AGENT [--alert-to-host HOST]: who is told of a failure; needed where this
+      folder has no seat.json, otherwise the seat is told.
+  watcher job list
+      one line per job: its command, schedule, next run, last exit.
+  watcher job remove ID
+      removes the job; its runs stay in the alert log.
+  watcher job ack ID
+      closes an open failure alert; a later success also closes it.
+
+The tick runs a due job with no model and no paseo session, under the command's
+timeout, records its start, exit and the last lines of its output, and sends the
+seat one alert per failure (a non-zero exit, a timeout, or a refused name).
+"""
+
+
+def allowed_commands():
+    """({name: spec}, problem or None). Read at every use; never cached in state."""
+    try:
+        with open(ALLOWED) as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return {}, "no fixed list (%s)" % os.path.basename(ALLOWED)
+    except (OSError, ValueError):
+        return {}, "fixed list unreadable"
+    cmds = d.get("commands") if isinstance(d, dict) else None
+    if not isinstance(cmds, dict):
+        return {}, "fixed list unreadable"
+    good = {}
+    for n, s in cmds.items():
+        if isinstance(n, str) and JOB_ID_RE.fullmatch(n) and isinstance(s, dict) \
+                and isinstance(s.get("argv"), list) and s["argv"] and all(isinstance(x, str) for x in s["argv"]):
+            good[n] = s
+    return good, None
+
+
+def resolve_argv(spec):
+    return [HOME + x[1:] if x.startswith("~/") else x for x in spec["argv"]]
+
+
+def job_timeout(spec):
+    t = spec.get("timeout_seconds", 240)
+    return min(t, JOB_TIMEOUT_MAX) if _num(t) and t > 0 else 240
+
+
+def next_due(sched, after):
+    if "every_min" in sched:
+        return after + dt.timedelta(minutes=sched["every_min"])
+    from zoneinfo import ZoneInfo
+    z = ZoneInfo(sched["zone"])
+    hh, mm = (int(x) for x in sched["daily"].split(":"))
+    local = after.astimezone(z)
+    cand = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if cand <= local:
+        cand = (local + dt.timedelta(days=1)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return cand.astimezone(dt.timezone.utc)
+
+
+def jpath(jid):
+    return os.path.join(JOBS, jid + ".json")
+
+
+def load_jobs():
+    out = []
+    for p in sorted(glob.glob(os.path.join(JOBS, "*.json"))):
+        try:
+            with open(p) as f:
+                j = json.load(f)
+            if isinstance(j, dict) and j.get("id") == os.path.basename(p)[:-5]:
+                out.append(j)
+        except (OSError, ValueError):
+            log("JOB-FILE-UNREADABLE %s" % safe_name(os.path.basename(p)))
+    return out
+
+
+def cmd_job(a):
+    sc = a.job_cmd
+    if sc == "commands":
+        cmds, prob = allowed_commands()
+        if prob:
+            print(prob)
+        for n, s in sorted(cmds.items()):
+            print("%s  %s" % (n, s.get("what", "")))
+        return
+    if sc == "list":
+        js = load_jobs()
+        if not js:
+            print("(no jobs)")
+        for j in js:
+            s = j["schedule"]
+            when = ("daily %s %s" % (s["daily"], s["zone"])) if "daily" in s else "every %s min" % s["every_min"]
+            last = j.get("last") or {}
+            al = " FAILED-ALERT-OPEN" if (j.get("alert") or {}).get("open") else ""
+            print("JOB %s command=%s %s next=%s last=%s exit=%s%s"
+                  % (j["id"], j["command"], when, j["next_due"], last.get("finished", "never"),
+                     last.get("exit", "-"), al))
+        return
+    if not JOB_ID_RE.fullmatch(a.id or ""):
+        sys.exit("refused: a job id is 1 to 48 lowercase letters, digits and dashes")
+    if sc == "remove":
+        try:
+            os.remove(jpath(a.id))
+        except FileNotFoundError:
+            sys.exit("no job %s" % a.id)
+        log("JOB-REMOVED %s" % a.id)
+        print("removed " + a.id)
+        return
+    if sc == "ack":
+        j = jread(jpath(a.id))
+        if not j:
+            sys.exit("no job %s" % a.id)
+        j.setdefault("alert", {})["open"] = False
+        atomic_write(jpath(a.id), j)
+        print("acked " + a.id)
+        return
+    # add
+    cmds, prob = allowed_commands()
+    if a.command not in cmds:
+        sys.exit("refused: '%s' is not on the fixed list (%s). Adding a kind of command to the list is the "
+                 "Captain's act; see: watcher job commands" % (a.command, prob or ", ".join(sorted(cmds)) or "empty"))
+    to, to_host = "seat", "local"
+    if a.alert_to is not None:
+        if not AGENT_RE.fullmatch(a.alert_to) or not (a.alert_to_host == "local" or ssh_name(a.alert_to_host)):
+            sys.exit("refused: --alert-to is an agent id, --alert-to-host local or a paseo host")
+        why = holder_refusal(a.alert_to, a.alert_to_host)
+        if why:
+            sys.exit("refused: alert recipient %s %s" % (a.alert_to[:8], "cannot be found" if why == "unknown" else why))
+        to, to_host = a.alert_to, a.alert_to_host
+    else:
+        seat, _p = read_seat()
+        if not (seat and seat_holder(seat)):
+            sys.exit("refused: no seat.json in this watcher's folder, so no one would hear of a failure; "
+                     "give --alert-to AGENT [--alert-to-host HOST]")
+    prog = resolve_argv(cmds[a.command])
+    if not any(os.path.isfile(x) for x in prog):
+        sys.exit("refused: the program of '%s' is not on this machine" % a.command)
+    if os.path.exists(jpath(a.id)):
+        sys.exit("refused: job %s exists; remove it first" % a.id)
+    if a.every is not None:
+        if a.daily or a.zone or a.every < 5:
+            sys.exit("refused: --every MINUTES (5 or more) alone, or --daily HH:MM --zone ZONE")
+        sched = {"every_min": a.every}
+    else:
+        if not (a.daily and DAILY_RE.fullmatch(a.daily) and a.zone):
+            sys.exit("refused: --daily HH:MM (24-hour) needs --zone ZONE, e.g. Asia/Taipei")
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(a.zone)
+        except Exception:
+            sys.exit("refused: unknown zone %s" % a.zone)
+        sched = {"daily": a.daily, "zone": a.zone}
+    t = now()
+    j = {"id": a.id, "command": a.command, "schedule": sched, "created": iso(t), "next_due": iso(next_due(sched, t)),
+         "alert": {"to": to, "to_host": to_host}}
+    os.makedirs(JOBS, exist_ok=True)
+    atomic_write(jpath(a.id), j)
+    log("JOB-ADDED %s command=%s" % (a.id, a.command))
+    print("added %s: %s, next run %s UTC" % (a.id, a.command, j["next_due"]))
+
+
+def tail_of(text, n=8):
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    return [l[:200] for l in lines[-n:]]
+
+
+def job_alert(j, what):
+    al = j.setdefault("alert", {})
+    if al.get("open"):
+        return
+    to, host = al.get("to", "seat"), al.get("to_host", "local")
+    if to != "seat" and not (isinstance(to, str) and AGENT_RE.fullmatch(to) and (host == "local" or ssh_name(host))):
+        to, host = "seat", "local"
+    ok, info, _to, _h = send_alert({"alert_to": to, "alert_to_host": host}, "blind", None, {},"[watcher] job %s (%s) %s. Close with: %s job ack %s . One alert per failure "
+                                   "until a run succeeds or it is acked." % (j["id"], j["command"], what,
+                                                                             COMMAND, j["id"]))
+    al.update({"open": True, "queued": ok, "at": iso(now()), "info": info})
+    al.pop("sent", None)
+    log("JOB-ALERT %s queued=%s %s" % (j["id"], ok, info))
+
+
+def jobs_step(t):
+    """Run each due job once, model-free; returns a note for the heartbeat or None."""
+    js = load_jobs()
+    if not js:
+        return None
+    cmds, prob = allowed_commands()
+    failed = 0
+    for j in js:
+        try:
+            if parse(j["next_due"]) > t:
+                continue
+        except Exception:
+            continue
+        j["next_due"] = iso(next_due(j["schedule"], t))
+        spec = cmds.get(j.get("command"))
+        if spec is None:  # whatever the job file says, a name off the list never runs
+            j["last"] = {"started": iso(t), "finished": iso(t), "exit": "refused", "tail": [prob or "not on the fixed list"]}
+            log("JOB-REFUSED %s command=%s" % (j["id"], safe_name(str(j.get("command")))))
+            job_alert(j, "was refused: its command is not on the fixed list")
+            failed += 1
+        else:
+            j["last"] = {"started": iso(now())}
+            atomic_write(jpath(j["id"]), j)
+            rc, so, se = run(resolve_argv(spec), timeout=job_timeout(spec))
+            j["last"].update({"finished": iso(now()), "exit": rc, "tail": tail_of(so + "\n" + se)})
+            log("JOB-RAN %s exit=%s" % (j["id"], rc))
+            if rc == 0:
+                j.setdefault("alert", {})["open"] = False
+            else:
+                failed += 1
+                job_alert(j, "failed: exit %s%s; last line: %s" % (
+                    rc, " (timeout)" if rc == 124 else "", (j["last"]["tail"] or ["-"])[-1]))
+        atomic_write(jpath(j["id"]), j)
+    return "%d job(s) failed" % failed if failed else None
+
+
+class _JobsHelp(argparse.Action):
+    def __call__(self, parser, ns, values, option_string=None):
+        print(JOBS_HELP, end="")
+        parser.exit()
+
+
+def main():
+    p = argparse.ArgumentParser(prog="watcher")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    tick = sub.add_parser("tick")
+    tick.set_defaults(f=cmd_tick)
+    for flag, env in (("--episodes", "WATCHER_EPISODES"), ("--episodes-base", "WATCHER_EPISODES_BASE"),
+                      ("--role-pin", "WATCHER_ROLE_PIN")):
+        p.add_argument(flag, default=os.environ.get(env))
+        tick.add_argument(flag, default=argparse.SUPPRESS)
+    r = sub.add_parser("register")
+    r.add_argument("target")
+    r.add_argument("--host", default="local", help="local or a Paseo --host value, e.g. ssh://host.example")
+    r.add_argument("--seat-role", help="bind to the current holder and generation of this Spacedock role")
+    r.add_argument("--alert-on", default="idle,permission,context")
+    r.add_argument("--alert-to", required=True, help="intended recipient of the service notice")
+    r.add_argument("--alert-to-host", default="local")
+    r.add_argument("--hours", type=float, default=24, help="end time = now + HOURS (default 24)")
+    r.add_argument("--until", help="end time, UTC ISO, overrides --hours")
+    r.add_argument("--ctx-pct", type=float, default=None, help="retired: accepted and ignored; the context line is 90 percent for every watch")
+    r.add_argument("--levels", default=None,
+                   help="retired: accepted and ignored; the context line is 90 percent for every watch")
+    r.add_argument("--ctx-max", type=int, default=None,
+                   help="context window tokens (CLI cannot report it); local default 1000000, "
+                        "never assumed for an ssh:// host")
+    r.add_argument("--ctx-tokens", type=int, default=None,
+                   help="fire the context condition when used tokens >= N (no percentage)")
+    r.add_argument("--allow-missing-recipient", action="store_true",
+                   help="register even if the --alert-to agent cannot be found (alerts will not be delivered)")
+    r.add_argument("--perm-min", type=float, default=10)
+    r.add_argument("--idle-min", type=float, default=0)
+    r.set_defaults(f=cmd_register)
+    sub.add_parser("list").set_defaults(f=cmd_list)
+    journal = sub.add_parser("journal", help="read pending service notices or acknowledge one exact event")
+    journal.add_argument("--recipient", help="filter by the full recipient ID")
+    journal.add_argument("--all", action="store_true", help="include acknowledged notices")
+    journal.add_argument("--ack", metavar="EVENT_ID", help="record an operator's review of one event")
+    journal.set_defaults(f=cmd_journal)
+    sender = sub.add_parser("service-sender", help="run the registered Paseo service sender over ACP stdio")
+    sender.add_argument("--version", action="version", version="watcher-service-sender 1")
+    sender.add_argument("--paseo", required=True, help="absolute path to the approved Paseo executable")
+    sender.add_argument("--paseo-home", required=True, help="absolute path to the sender's local daemon home")
+    sender.set_defaults(f=cmd_service_sender)
+    k = sub.add_parser("ack")
+    k.add_argument("watch")
+    k.add_argument("condition", nargs="?")
+    k.set_defaults(f=cmd_ack)
+    wp = sub.add_parser("wait", help="a waiting agent says what it waits for and when it looks again")
+    wp.add_argument("target", help="the waiting agent's own id or prefix (a watch on it must exist)")
+    wp.add_argument("--for", dest="what", required=True, help="what it waits for, in plain words")
+    wp.add_argument("--id", required=True, help="id of the heartbeat or report it waits on")
+    wp.add_argument("--every", type=float, required=True, help="minutes between looks")
+    wp.add_argument("--box", type=float, required=True, help="minutes the wait may last in all")
+    wp.add_argument("--task-minutes", type=float,
+                    help="the task's remaining approved minutes, as the builder printed them for this dispatch: a deadline of its own, "
+                         "apart from --box; at its end one time-up alert is sent whatever the target is doing")
+    wp.set_defaults(f=cmd_wait)
+    lp = sub.add_parser("look", help="the waiting agent checked; the next look is one interval away")
+    lp.add_argument("target")
+    lp.add_argument("--id")
+    lp.set_defaults(f=cmd_look)
+    up = sub.add_parser("unwait", help="end a wait; the watch behaves as before it")
+    up.add_argument("target")
+    up.add_argument("--id")
+    up.add_argument("--reason", default="done")
+    up.set_defaults(f=cmd_unwait)
+    jp = sub.add_parser("job", add_help=False, help="model-free scheduled jobs from the fixed list; see: watcher job --help")
+    jp.add_argument("-h", "--help", action=_JobsHelp, nargs=0, help=argparse.SUPPRESS)
+    jps = jp.add_subparsers(dest="job_cmd", required=True)
+    jps.add_parser("commands")
+    ja = jps.add_parser("add")
+    ja.add_argument("id")
+    ja.add_argument("--command", required=True)
+    ja.add_argument("--daily")
+    ja.add_argument("--zone")
+    ja.add_argument("--every", type=int)
+    ja.add_argument("--alert-to")
+    ja.add_argument("--alert-to-host", default="local")
+    jps.add_parser("list")
+    jps.add_parser("remove").add_argument("id")
+    jps.add_parser("ack").add_argument("id")
+    jp.set_defaults(f=cmd_job)
+    s = sub.add_parser("stop")
+    s.add_argument("watch")
+    s.add_argument("--reason", default="stopped-by-operator")
+    s.set_defaults(f=cmd_stop)
+    q = sub.add_parser("seat")
+    qs = q.add_subparsers(dest="seat_cmd", required=True)
+    qs.add_parser("show")
+    qs.add_parser("set").add_argument("agent_id")
+    q.set_defaults(f=cmd_seat)
+    c = sub.add_parser("channel")
+    cs = c.add_subparsers(dest="channel_cmd", required=True)
+    cs.add_parser("on").add_argument("path")
+    cs.add_parser("off")
+    c.set_defaults(f=cmd_channel)
+    intake = sub.add_parser("intake")
+    modes = intake.add_subparsers(dest="intake_cmd", required=True)
+    role = modes.add_parser("role")
+    role.add_argument("role")
+    decide = modes.add_parser("decide")
+    decide.add_argument("question_id")
+    decide.add_argument("--answer-check", required=True, type=Path)
+    decide.add_argument("--grant")
+    decide.add_argument("--decision")
+    modes.add_parser("route").add_argument("role")
+    adopt = modes.add_parser("adopt")
+    adopt.add_argument("role")
+    adopt.add_argument("--first-officer", action="store_true",
+                       help="the role is a first officer under another name: its parent must be the Chief")
+    promote = modes.add_parser("promote")
+    promote.add_argument("role")
+    promote.add_argument("--generation", type=int, required=True)
+    promote.add_argument("--former", type=Path, required=True)
+    promote.add_argument("--successor-readback", type=Path, required=True)
+    promote.add_argument("--checkpoint", required=True)
+    intake.set_defaults(f=cmd_intake)
+    a = p.parse_args()
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,14 @@
+{
+  "name": "delegated-engineering",
+  "description": "Delegated engineering, minimal: plan, build and learn with a first officer, run by Spacedock.",
+  "version": "0.1.4",
+  "skills": [
+    "./workflows/plan/skills/",
+    "./workflows/dev/skills/",
+    "./workflows/review/skills/",
+    "./workflows/learn/skills/",
+    "./workflows/council/skills/",
+    "./watcher/skills/",
+    "./extensions/adr/skills/"
+  ]
+}

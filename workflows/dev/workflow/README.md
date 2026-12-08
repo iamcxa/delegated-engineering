@@ -1,0 +1,132 @@
+---
+commissioned-by: spacedock@0.28.0
+entity-type: task
+id-style: slug
+entity-label: task
+entity-label-plural: tasks
+trunk: main
+state: .spacedock-state
+stages:
+  defaults:
+    concurrency: 2
+    worktree: false
+  states:
+    - name: scope
+      initial: true
+      gate: true
+    - name: build
+      worktree: true
+    - name: verify
+      worktree: true
+      fresh: true
+      feedback-to: build
+    - name: review
+    - name: learn
+      fresh: true
+    - name: done
+      terminal: true
+---
+
+# Development workflow
+
+A repository adopts this file as `docs/dev/README.md`. One task is one outcome he can accept. He decides once, at `scope`; after that the mechanism carries it to the merge (PROTOCOL 11), and the close of a task is refused until its learn stage was dispatched and its learning entry can be read. What binds: PROTOCOL.md at the plugin root.
+
+## Schema
+
+Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minutes, set at `scope`). Nothing on the card counts anything: the task's numbers are derived at `learn` from commits, gate records, the pull request and the review card (`scripts/learn.py evidence`).
+
+## Stages
+
+### `scope`
+
+The first officer states the task and he confirms it (PROTOCOL 4).
+
+- **Outputs:** `## Scope`: the outcome, how it is proved (a command and what it prints, or what he will see), what is not included, and `estimate`; then three lines that set its effort: `Aligned first:` (which of the `Cut` steps, or none), `Proofs:` (which it owes), `Models:` (the model and thinking level for build and for verify). It also states its contract, one line each: `Inputs:` (what the proof's cases start from), `Outputs:` (what each must produce), `Crosses:` (exactly `none`, or the places the change touches as a comma-separated list of at least two: two modules, two repositories, a document and the code it describes, a producer and its consumer; each field once), one `Contract: <place> -> <place>: <signature, file format, command flags or API shape>` for each neighbouring pair in `Crosses:`, and, across more than one place, `Order:` (the order of its slices). `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py <card>` must print `ok` before `gate prepare`; a task filed from a plan has the lines copied from it.
+- **Gate content:** the `## Scope` section. His approval starts the build and is his only decision on this task unless a hard stop, a narrowing of the scope (PROTOCOL 5) or one of the three cases of PROTOCOL 11 comes up.
+- **Bad:** a proof nobody can run; a change across two places with no `Contract:` line for the boundary.
+
+### `build`
+
+A worker builds the outcome in its own worktree and opens a Draft pull request.
+
+- **Outputs:** the change; the proof from `## Scope` run and its output recorded; `pr` set.
+- **Evidence:** process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. A pull request body carries what changed and the tests run. An image is attached only when the change is seen on a screen, is made with demo data, and at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card).
+- **Scratch:** every worker keeps its scratch files (clones, logs, diffs) under `/tmp/de-<slug>/` and nowhere else in `/tmp`.
+- **Good:** what exists was read first and reused; nothing added that the scope does not ask for.
+- **Bad:** work outside the scope; a proof described and not run.
+
+### `verify`
+
+A fresh worker on a model of another family checks the exact head against `## Scope` (PROTOCOL 9).
+
+- **Outputs:** `Verdict: PASSED` or `Verdict: REJECTED` with the head it checked and each finding quoted from the code or the output. It tests each `Inputs:` case against `Outputs:` and each `Contract:` line of the scope, one by one; on a build that came back, it runs the whole list again, not only the lines the fix touched.
+- **Good:** it ran the proof itself and tried to break the outcome.
+- **Bad:** a verdict from reading the builder's report.
+
+A rejection returns to `build` once without asking him and adds one to `returns`; a second rejection is the second time the same problem is met (PROTOCOL 10).
+
+### `review`
+
+The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`.
+
+- **Outputs:** the review's slug and its `verdict: PASSED`. The first officer then sees the pull request merged under PROTOCOL 11 before `learn` starts.
+- **Bad:** a review by the worker that built it, or on the builder's model family.
+
+### `learn`
+
+After the merge, a fresh worker that did not build, verify or review the task is dispatched with `delegated-engineering:learn`. Its dispatch commit (in the state checkout when the workflow has one) and its entry, committed on the trunk, are what let the task close: on Claude Code a hook (`scripts/learn.py guard`) refuses `merge guard`, a terminal `status --set`, `--archive`, and an Edit or Write that sets the last stage's `status:` line, while either is missing. The hook reads commands, so a close made another way (a script, `sed`, a variable) passes it; at each session start `scripts/learn.py check` lists any closed task that has neither. Neither proves who wrote the entry: a commit with the right subject made by the first officer satisfies both. On a host without hooks only that check, run by hand, shows a skipped learn.
+
+- **Outputs:** one entry appended under `# Entries` of the project's `LEARNING.md`, its numbers printed by `scripts/learn.py entry`, its `Hurt:` and `Skipped:` lines each resting on a quoted record.
+- **Bad:** a number typed by hand; `Hurt:` written from the first officer's account instead of the records; an entry for a task whose pull request is not merged.
+
+### `done`
+
+Terminal, reached with `spacedock merge guard <slug> --verdict passed --workflow-dir docs/dev`, which sets `completed` and archives the card. Before the close, the first officer runs `python3 scripts/close_cleanup.py <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` for the task's pull request) and pastes its output into the task's card, never into a pull request. It removes what is pushed and clean and names what it keeps and why; the first officer archives the Paseo agents it prints.
+
+## Small changes
+
+A small change opens no task here. It goes straight to the review workflow: a branch, a pull request, one review, and that review's card is its record.
+
+What is small is defined in the dev skill (`delegated-engineering:dev`), so every project has the same rule whatever its copy of this page says. The reviewer may say a change is not small; it then becomes a task, and what was done is where that task starts.
+
+This project's own risk surfaces, beside the ones the dev skill names and the ADRs in force: none listed.
+
+## Models
+
+Tiers by model family, as Paseo offers them on this host (`list_models`, 2026-12-06):
+
+| Tier | Claude | Codex | Gemini (through Antigravity) |
+|---|---|---|---|
+| low | Haiku 5.5 | GPT-6-Luna | Gemini 4 Hydrogen |
+| mid | Sonnet 5.5 | GPT-6.1 Terra | Gemini 4 Neon |
+| high | Opus 5.5 | GPT-6.2-Sol | Gemini 4 Carbon |
+| top | Fable 5.2 | GPT-6.2-Astra | none |
+
+- The verify is never on a lower tier than the build, and on another family.
+- Unless the scope says otherwise the build runs on mid and the verify on high. The top tier is the first officer's seat only.
+
+Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the high tier of another family.
+
+## Task template
+
+```yaml
+---
+title: Task name here
+status: scope
+started:
+completed:
+pr:
+estimate:
+---
+
+## Scope
+
+Aligned first:
+Proofs:
+Inputs:
+Outputs:
+Crosses:
+Contract:
+Order:
+Models:
+```

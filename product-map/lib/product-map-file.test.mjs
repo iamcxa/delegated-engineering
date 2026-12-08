@@ -1,0 +1,156 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readProductMap, writeProductMap } from './product-map-file.mjs'
+
+const scratch = () => mkdtempSync(join(tmpdir(), 'pm-file-'))
+const base = () => ({
+  title: 'Star',
+  cards: [{ id: 'outcome-a', text: 'Text a', state: null, type: 'outcome' }],
+  placements: [{ board: 'star', card: 'outcome-a' }],
+})
+const edited = () => ({ ...base(), title: 'Edited' })
+
+test('save through a symlink updates the target and keeps the link', () => {
+  const dir = scratch()
+  mkdirSync(join(dir, 'real'))
+  mkdirSync(join(dir, 'links'))
+  const target = join(dir, 'real', 'map.json')
+  const link = join(dir, 'links', 'map.json')
+  writeProductMap(target, base(), { create: true })
+  symlinkSync(target, link)
+  writeProductMap(link, edited())
+  assert.ok(lstatSync(link).isSymbolicLink())
+  assert.equal(readlinkSync(link), target)
+  assert.equal(readProductMap(target).title, 'Edited')
+  assert.deepEqual(readdirSync(join(dir, 'links')), ['map.json'])
+  assert.deepEqual(readdirSync(join(dir, 'real')), ['map.json'])
+})
+
+test('save through a relative symlink chain updates the final file', () => {
+  const dir = scratch()
+  const target = join(dir, 'map.json')
+  writeProductMap(target, base(), { create: true })
+  symlinkSync('map.json', join(dir, 'hop'))
+  symlinkSync('hop', join(dir, 'link'))
+  writeProductMap(join(dir, 'link'), edited())
+  assert.ok(lstatSync(join(dir, 'link')).isSymbolicLink())
+  assert.ok(lstatSync(join(dir, 'hop')).isSymbolicLink())
+  assert.equal(readProductMap(target).title, 'Edited')
+})
+
+test('save of a plain file replaces it in one step with mode 0600 and leaves no temporary file', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, base(), { create: true })
+  const before = statSync(file).ino
+  writeProductMap(file, edited())
+  assert.ok(!lstatSync(file).isSymbolicLink())
+  assert.notEqual(statSync(file).ino, before)
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  assert.equal(readProductMap(file).title, 'Edited')
+  assert.deepEqual(readdirSync(dir), ['map.json'])
+})
+
+test('create refuses an existing file and an invalid map writes nothing', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, base(), { create: true })
+  assert.throws(() => writeProductMap(file, base(), { create: true }), { code: 'EEXIST' })
+  const other = join(dir, 'other.json')
+  assert.throws(() => writeProductMap(other, { title: 'x' }, { create: true }))
+  assert.throws(() => writeProductMap(file, { title: 'x' }))
+  assert.ok(!existsSync(other))
+  assert.equal(readProductMap(file).title, 'Star')
+  assert.deepEqual(readdirSync(dir), ['map.json'])
+})
+
+test('create through a symlink path still refuses', () => {
+  const dir = scratch()
+  const target = join(dir, 'map.json')
+  writeFileSync(target, '{}')
+  symlinkSync(target, join(dir, 'link'))
+  assert.throws(() => writeProductMap(join(dir, 'link'), base(), { create: true }), { code: 'EEXIST' })
+})
+
+test('save follows ".." after a link the way the operating system does', () => {
+  const dir = scratch()
+  for (const d of ['links', 'actual/redirect', 'other/sub']) mkdirSync(join(dir, d), { recursive: true })
+  const actual = join(dir, 'actual', 'map.json')
+  const other = join(dir, 'other', 'map.json')
+  writeProductMap(actual, base(), { create: true })
+  writeProductMap(other, { ...base(), title: 'Other' }, { create: true })
+  rmSync(join(dir, 'actual', 'redirect'), { recursive: true })
+  symlinkSync('../other/sub', join(dir, 'actual', 'redirect'))
+  const link = join(dir, 'links', 'map.json')
+  symlinkSync('../actual/redirect/../map.json', link)
+  const reads = readProductMap(link).title
+  writeProductMap(link, edited())
+  assert.ok(lstatSync(link).isSymbolicLink())
+  assert.equal(reads, 'Other')
+  assert.equal(readProductMap(other).title, 'Edited')
+  assert.equal(readProductMap(actual).title, 'Star')
+})
+
+test('save through a short link to a 220-byte file name works and leaves no temporary file', () => {
+  const dir = scratch()
+  const target = join(dir, `${'a'.repeat(215)}.json`)
+  writeProductMap(join(dir, 'seed.json'), base(), { create: true })
+  renameSync(join(dir, 'seed.json'), target)
+  symlinkSync(target, join(dir, 'm.json'))
+  writeProductMap(join(dir, 'm.json'), edited())
+  assert.equal(readProductMap(target).title, 'Edited')
+  assert.deepEqual(readdirSync(dir).sort(), [`${'a'.repeat(215)}.json`, 'm.json'])
+})
+
+test('create where a link is followed by ".." finds the directory the link points to', () => {
+  const dir = scratch()
+  mkdirSync(join(dir, 'a'))
+  mkdirSync(join(dir, 'b', 'sub', 'inner'), { recursive: true })
+  symlinkSync('../b/sub', join(dir, 'a', 'hop'))
+  writeProductMap(`${dir}/a/hop/../sub/inner/new.json`, base(), { create: true })
+  assert.equal(readProductMap(join(dir, 'b', 'sub', 'inner', 'new.json')).title, 'Star')
+  assert.deepEqual(readdirSync(join(dir, 'b', 'sub', 'inner')), ['new.json'])
+})
+
+test('create through a link and ".." works when the directory named by the text is read-only', { skip: process.getuid?.() === 0 }, () => {
+  const dir = scratch()
+  mkdirSync(join(dir, 'start'))
+  mkdirSync(join(dir, 'actual', 'sub'), { recursive: true })
+  symlinkSync('../actual/sub', join(dir, 'start', 'hop'))
+  chmodSync(join(dir, 'start'), 0o555)
+  try {
+    writeProductMap(`${dir}/start/hop/../map.json`, base(), { create: true })
+  } finally {
+    chmodSync(join(dir, 'start'), 0o755)
+  }
+  assert.equal(readProductMap(join(dir, 'actual', 'map.json')).title, 'Star')
+  assert.deepEqual(readdirSync(join(dir, 'actual')).sort(), ['map.json', 'sub'])
+})
+
+test('create whose link is redirected before the final step leaves no temporary file', () => {
+  const dir = scratch()
+  mkdirSync(join(dir, 'a'))
+  mkdirSync(join(dir, 'b', 'sub'), { recursive: true })
+  mkdirSync(join(dir, 'c'))
+  symlinkSync('../b/sub', join(dir, 'a', 'hop'))
+  const fs = createRequire(import.meta.url)('node:fs')
+  const original = fs.linkSync
+  fs.linkSync = (...args) => {
+    rmSync(join(dir, 'a', 'hop'))
+    symlinkSync('../c/sub', join(dir, 'a', 'hop'))
+    return original(...args)
+  }
+  syncBuiltinESMExports()
+  try {
+    assert.throws(() => writeProductMap(`${dir}/a/hop/../map.json`, base(), { create: true }), { code: 'ENOENT' })
+  } finally {
+    fs.linkSync = original
+    syncBuiltinESMExports()
+  }
+  assert.deepEqual(readdirSync(join(dir, 'b', 'sub')), [])
+  assert.deepEqual(readdirSync(join(dir, 'b')), ['sub'])
+})

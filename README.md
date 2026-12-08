@@ -1,0 +1,39 @@
+# Delegated engineering, minimal
+
+The Captain works with one first officer. Four workflows form one loop, and PROTOCOL.md is the whole agreement, one page.
+
+```mermaid
+flowchart LR
+  P[plan: intent, cut] -->|tasks| D[dev: scope, build, verify, review, learn]
+  D <-->|findings and verdict| R[review: intake, review, repair, closed]
+  D -->|one entry per task in LEARNING.md| L[learn: proposed, trial, closed]
+  L -->|an accepted change is planned and built like any work| P
+```
+
+| Workflow | Page | Entry |
+| --- | --- | --- |
+| Plan | workflows/plan/workflow/README.md | `delegated-engineering:plan` |
+| Dev | workflows/dev/workflow/README.md | `delegated-engineering:dev` |
+| Review | workflows/review/workflow/README.md | `delegated-engineering:review` |
+| Learn | workflows/learn/workflow/README.md | `delegated-engineering:learn` |
+
+The watcher (`delegated-engineering:watcher`) stands beside them. What is not built is in LATER.md.
+
+## Install
+
+    /plugin marketplace add iamcxa/delegated-engineering
+    /plugin install delegated-engineering@de-next
+
+The marketplace is named `de-next` so that it can stand beside an earlier install whose marketplace is named `delegated-engineering`. In a project, install it at project scope and turn the earlier plugin off there: the two share the plugin name and their skills would collide.
+
+## Use in a project
+
+Copy the four workflow pages to `docs/plan/README.md`, `docs/dev/README.md`, `docs/review/README.md` and `docs/learn/README.md`, and `workflows/learn/LEARNING.template.md` to `LEARNING.md` at the project root.
+
+The source pages declare `state: .spacedock-state` (split root): a workflow's cards live on the branch `spacedock-state/<workflow>` of the private repository `iamcxa/delegated-engineering-private`, cloned at `docs/<workflow>/.spacedock-state` (each `docs/<workflow>/.gitignore` ignores that path), so a pull request in this repository carries code and method, not cards. A page that says `state: $inline` keeps its cards beside the page. On every fresh clone, once per workflow (`dev`, `review`, `plan`, `learn`): `git clone -b spacedock-state/<workflow> https://github.com/iamcxa/delegated-engineering-private.git docs/<workflow>/.spacedock-state`. Never `spacedock state init` for this repository: it fetches only from `origin`, the code repository, and fails with `couldn't find remote ref`; a git worktree at that path makes `spacedock state commit` push to the code repository. The scripts here (`scope_check.py audit`, `close_cleanup.py`, `learn.py`, the triage check) stop and name the clone command when the checkout is missing, never reporting an empty result. To adopt split root for another workflow whose cards are already on the trunk, seed its branch with `git subtree split --prefix=docs/<workflow> -b spacedock-state/<workflow>` (not a squashed copy: `scripts/learn.py check` reads the card history) and, when the branch already exists on the records repository, join it with `git merge -s ours --allow-unrelated-histories <remote>/spacedock-state/<workflow>` so the push is a fast-forward; then remove the cards from the trunk.
+
+The pages a project copied are its own; it may change them. A lesson that would change a skill or `PROTOCOL.md` comes back to this repository, not as an edit to the installed plugin copy. A project's `LEARNING.md` entries, one per closed task, stay in that project's `LEARNING.md`, under `# Entries`.
+
+## This repository uses itself
+
+Its own work runs through the same four workflows: the adopted pages are under `docs/plan`, `docs/dev`, `docs/review` and `docs/learn`, and its entries are in `LEARNING.md`. The pages under `workflows/` are the source that other projects copy; the copies under `docs/` change only through the learning workflow.

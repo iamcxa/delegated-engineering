@@ -1,0 +1,1303 @@
+import { createPortal } from 'react-dom'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+ renderPlaintextFromRichText, useValue,
+ type Editor, type TLPageId, type TLShape, type TLShapeId, type TLStore,
+} from 'tldraw'
+import {
+ cardWorkloadInfo, normalizeCardType, pageId, pageLimit, placementId, projectedNoteMeta, room, shapeId, star,
+ type BatchSettings, type Milestone,
+} from '../../lib/product-map.mjs'
+import {
+ cardTypeLabel, formatWarningInfo, LANGUAGE_OPTIONS, normalizeLocale, t,
+} from '../../lib/product-map-labels.mjs'
+import {
+ formatWorkloadDisplay, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
+} from './product-map-note-tools'
+import {
+ normalView, productMapControls, ProductMapBatchPanel, ProductMapCommandPalette,
+ type CommandPaletteCardItem, type CommandPaletteCommandItem,
+} from './ProductMapControls'
+import {
+ ProductMapDetail, ProductMapMenu, type DetailChange, type DetailSaveState, type MenuAction, type PlanPatch,
+} from './ProductMapDetail'
+import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
+import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
+import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
+import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
+import './product-map.css'
+
+const root = 'page:page' as TLPageId
+const orphanHeading = 'shape:product-unreachable' as TLShapeId
+type SavePayload = {
+ state?: string
+ milestones?: Milestone[]
+ milestone_id?: string | null
+ cardType?: string
+ form?: boolean
+ plan?: PlanPatch | null
+ id: TLShapeId
+ card: string
+ board: string
+ text: string
+ baseText: string
+ revision: number
+}
+type NewCard = { id: string; board: string; text: string }
+type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; pending?: boolean }
+type BoardPath = TLPageId[]
+type Feedback = { kind: 'saving' | 'error' | 'pending' | 'saved'; text: string; code?: string }
+type Intent = { path: BoardPath; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
+type DetailTarget = { id: TLShapeId; card: string; board: string; field?: string; nonce: number }
+type MenuTarget = { id: TLShapeId; x: number; y: number; boards: BoardPath; chain?: string[]; trigger?: HTMLElement | null }
+
+const childTypeMap: Record<string, string> = {
+ outcome: 'bet',
+ bet: 'slice',
+ slice: 'sub-slice',
+ 'sub-slice': 'sub-slice',
+}
+
+export function protectProductMapNotes(store: TLStore) {
+ function containsProjectedNote(shape: TLShape): boolean {
+  if (shape.type === 'note') return Boolean(projectedNoteMeta(shape))
+  if (shape.type !== 'group' && shape.type !== 'frame') return false
+  return store.query.exec('shape', { parentId: { eq: shape.id } }).some(containsProjectedNote)
+ }
+ // Removing a containing shape without its note would leave the note without a parent.
+ return store.sideEffects.registerBeforeDeleteHandler('shape', (shape, source) => {
+  if (source === 'user' && containsProjectedNote(shape)) return false
+ })
+}
+
+function readHistory() {
+ const path = window.history.state?.productMapTrail
+ return Array.isArray(path) && path.length > 0 ? path as BoardPath : [root]
+}
+
+function writeHistory(path: BoardPath, mode: 'push' | 'replace') {
+ window.history[mode === 'push' ? 'pushState' : 'replaceState']({ ...window.history.state, productMapTrail: path }, '')
+}
+
+function hasRevision(editor: Editor, id: TLShapeId, saved: SavedRevision) {
+ const shape = editor.getShape(id)
+ const seen = projectedNoteMeta(shape)
+ return shape?.type === 'note' && seen?.revision === saved.revision && seen.renderedText === saved.text &&
+  renderPlaintextFromRichText(editor, shape.props.richText) === saved.text
+}
+
+function waitForProjection(editor: Editor, isVisible: () => boolean, timeoutMessage: string) {
+ return new Promise<void>((resolve, reject) => {
+  const timer = window.setTimeout(() => {
+   stop()
+   reject(new Error(timeoutMessage))
+  }, 4000)
+  const observe = () => {
+   if (!isVisible()) return
+   window.clearTimeout(timer)
+   stop()
+   resolve()
+  }
+  const stop = editor.store.listen(observe, { scope: 'document' })
+  observe()
+ })
+}
+
+export function ProductMapBoard({ editor, switching, loadError, reload, bindRoomGuard }: {
+ editor: Editor
+ switching: boolean
+ loadError: string
+ reload: () => void
+ bindRoomGuard: (guard: (() => Promise<boolean>) | null) => void
+}) {
+ const userLocale = useValue('product map locale', () => normalizeLocale(editor.user.getUserPreferences().locale), [editor])
+ const localeRef = useRef(userLocale)
+ localeRef.current = userLocale
+ const mt = (key: string, values?: Record<string, string | number | undefined>) => t(key, values, userLocale)
+ const page = useValue('product map page', () => editor.getCurrentPage(), [editor])
+ const selection = useValue('product map selection', () => editor.getOnlySelectedShape(), [editor])
+ const storeGraph = useValue('product map graph', () => readProjectedStoreGraph(editor), [editor])
+ const batchSettings = useValue('product map batch settings', () => readBatchSettings(editor), [editor])
+ const [leftPanel, setLeftPanel] = useState<'list' | 'batch' | null>(null)
+ const outlineOpen = leftPanel === 'list'
+ const batchOpen = leftPanel === 'batch'
+ const collapsedLeftForDetailRef = useRef<'list' | 'batch' | null>(null)
+ const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+ const [liveCanvasDrag, setLiveCanvasDrag] = useState<LiveCanvasDrag | null>(null)
+ const [detail, setDetailState] = useState<DetailTarget | null>(null)
+ const detailRef = useRef<DetailTarget | null>(null)
+ const setDetail = useCallback((value: DetailTarget | null) => {
+  detailRef.current = value
+  setDetailState(value)
+ }, [])
+ const detailTriggerRef = useRef<HTMLElement | null>(null)
+ const detailDirtyRef = useRef(false)
+ const detailNonce = useRef(0)
+ const [detailSaveByCard, setDetailSaveByCard] = useState<Record<string, DetailSaveState>>({})
+ const [pendingSwitch, setPendingSwitch] = useState<(() => void) | null>(null)
+ const [menu, setMenu] = useState<MenuTarget | null>(null)
+ const [listCreate, setListCreate] = useState<{ key: string; trigger?: HTMLElement | null } | null>(null)
+ const [expandTrigger, setExpandTrigger] = useState<{ chain: string[]; nonce: number } | null>(null)
+ const [pendingAssignCard, setPendingAssignCard] = useState<string | null>(null)
+ const [searchQuery, setSearchQuery] = useState('')
+ const [batchSettingsError, setBatchSettingsError] = useState('')
+
+ const setOutlineOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+  setLeftPanel(prev => {
+   const want = typeof next === 'function' ? next(prev === 'list') : next
+   if (want) collapsedLeftForDetailRef.current = null
+   return want ? 'list' : prev === 'list' ? null : prev
+  })
+ }, [])
+
+ const canvasWidthWithPanels = (withLeft: boolean, withDetail: boolean) => {
+  const total = editor.getContainer().closest('.product-map-room')?.clientWidth ?? window.innerWidth
+  const leftW = withLeft ? Math.max(280, Math.min(376, total * 0.28)) : 0
+  const detailW = withDetail ? Math.max(310, Math.min(380, total * 0.32)) : 0
+  return total - leftW - detailW
+ }
+
+ const keepRootInView = useCallback(() => {
+  requestAnimationFrame(() => {
+   const roomEl = editor.getContainer().closest('.product-map-room')
+   const canvasEl = editor.getContainer().closest('.product-map-canvas')
+   const rootEl = canvasEl?.querySelector<HTMLElement>('.ia-mindmap-root, .ia-frame')
+   if (!canvasEl || !rootEl) return
+   const cRect = canvasEl.getBoundingClientRect()
+   const rRect = rootEl.getBoundingClientRect()
+   if (cRect.width < 100 || !roomEl) return
+   if (rRect.left < cRect.left + 8 || rRect.right > cRect.right - 8 || rRect.top < cRect.top + 52) {
+    normalView(editor)
+   }
+  })
+ }, [editor])
+
+ useEffect(() => {
+  const enforceFit = () => {
+   if (matchMedia('(max-width: 700px)').matches) return
+   if (leftPanel && detailRef.current && canvasWidthWithPanels(true, true) < 480) {
+    collapsedLeftForDetailRef.current = leftPanel
+    setLeftPanel(null)
+   }
+  }
+  enforceFit()
+  window.addEventListener('resize', enforceFit)
+  return () => window.removeEventListener('resize', enforceFit)
+ }, [leftPanel, detail?.card, editor])
+
+ useEffect(() => {
+  keepRootInView()
+ }, [leftPanel, Boolean(detail), keepRootInView])
+
+ useEffect(() => {
+  const onKeyDown = (event: KeyboardEvent) => {
+   if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    event.stopPropagation()
+    setCommandPaletteOpen(prev => !prev)
+   }
+  }
+  window.addEventListener('keydown', onKeyDown, true)
+  return () => window.removeEventListener('keydown', onKeyDown, true)
+ }, [])
+
+ useEffect(() => {
+  productMapSearchQuery(editor).set(searchQuery)
+  return () => { productMapSearchQuery(editor).set('') }
+ }, [editor, searchQuery])
+
+ const detailMeta = useValue('detail metadata', () => {
+  if (!detail) return undefined
+  const direct = projectedNoteMeta(editor.getShape(detail.id))
+  if (direct) return direct
+  for (const record of editor.store.allRecords()) {
+   if (record.typeName !== 'shape' || record.type !== 'note') continue
+   const info = projectedNoteMeta(record)
+   if (info?.placement && info.card === detail.card) return info
+  }
+  return undefined
+ }, [editor, detail])
+ const detailParents = useValue('detail parents', () => detailMeta ? parentNamesForCard(editor, detailMeta.card) : [], [editor, detailMeta?.card])
+ const empty = useValue('product map empty', () => editor.getCurrentPageShapeIds().size === 0, [editor])
+ const readonly = useValue('product map read only', () => editor.getIsReadonly(), [editor])
+ const unlinked = useValue('unlinked cards', () => page.id === root && editor.getCurrentPageShapes().filter(shape => projectedNoteMeta(shape)?.unreachable).length, [editor, page.id])
+ const atCapacity = useValue('whiteboard capacity', () => editor.getPages().length >= pageLimit, [editor])
+ const [path, setPath] = useState<BoardPath>(readHistory)
+ const pathRef = useRef(path)
+ const committedMapRef = useRef(new Map<string, { saved: SavedRevision; id: TLShapeId; board: string }>())
+ const [intent, setIntentValue] = useState<Intent | null>(null)
+ const intentRef = useRef<Intent | null>(null)
+ const setIntent = useCallback((value: Intent | null) => {
+  intentRef.current = value
+  setIntentValue(value)
+ }, [])
+ const errorRef = useRef(loadError)
+ errorRef.current = loadError
+ const [feedback, setFeedback] = useState<Feedback | null>(null)
+ useEffect(() => {
+  if (!feedback || feedback.kind === 'saving') return
+  const timer = window.setTimeout(() => setFeedback(current => current === feedback ? null : current), 5000)
+  return () => window.clearTimeout(timer)
+ }, [feedback])
+ const [createForm, setCreateForm] = useState<CreateForm | null>(null)
+ const createFormRef = useRef<CreateForm | null>(null)
+ createFormRef.current = createForm
+ const [capacityRefused, setCapacityRefused] = useState(false)
+ const creating = useRef(false)
+ const busy = useRef(false)
+ const [isBusy, setIsBusy] = useState(false)
+ const setBusy = (value: boolean) => { busy.current = value; setIsBusy(value) }
+ const moving = useRef(false)
+ const meta = projectedNoteMeta(selection)
+ useEffect(() => {
+  if (!detail || !selection || !meta?.placement || meta.card === detail.card) return
+  if (detailDirtyRef.current || isBusy || editor.isIn('select.translating')) return
+  setDetail({ id: selection.id, card: meta.card, board: meta.board, nonce: ++detailNonce.current })
+ }, [detail?.card, selection?.id, meta?.card, meta?.placement, meta?.board, isBusy, editor, setDetail])
+ const target = useValue('selected card board', () => {
+  const id = meta && pageId(meta.card) as TLPageId
+  return id && editor.getPage(id) ? id : undefined
+ }, [editor, meta])
+ const previous = path.length > 1 ? path[path.length - 2] : root
+ const projected = editor.store.allRecords()
+  .filter(record => record.typeName === 'shape' && record.type === 'note')
+  .map(record => projectedNoteMeta(record))
+  .filter(info => info !== undefined)
+
+ const clearMobileDetailHistory = () => {
+  if (window.history.state?.productMapMobileDetail) {
+   window.history.back()
+  }
+ }
+
+ const restoreDetailFocus = () => {
+  const trigger = detailTriggerRef.current
+  requestAnimationFrame(() => {
+   if (trigger?.isConnected) trigger.focus()
+  })
+ }
+
+ const closeDetail = useCallback(() => {
+  setDetail(null)
+  setPendingSwitch(null)
+  detailDirtyRef.current = false
+  clearMobileDetailHistory()
+  if (collapsedLeftForDetailRef.current) {
+   setLeftPanel(collapsedLeftForDetailRef.current)
+   collapsedLeftForDetailRef.current = null
+  }
+  restoreDetailFocus()
+ }, [setDetail])
+
+ const perform = useCallback((next: Intent) => {
+  if ('confirm' in next) {
+   setCreateForm(null)
+   setListCreate(null)
+   setDetail(null)
+   setPendingSwitch(null)
+   detailDirtyRef.current = false
+   next.confirm(true)
+   return
+  }
+  const id = next.path.at(-1) ?? root
+  if (!editor.getPage(id)) {
+   setFeedback({ kind: 'error', text: t('board.pageUnavailable', undefined, localeRef.current) })
+   return
+  }
+  const boardId = id === root ? star : id.startsWith('page:product-') ? id.slice('page:product-'.length) : null
+  const currentDetail = detailRef.current
+  if (currentDetail) {
+   const stillOnBoard = editor.getSortedChildIdsForParent(id).some(childId => {
+    const info = projectedNoteMeta(editor.getShape(childId))
+    return info?.placement && info.card === currentDetail.card
+   })
+   if (!stillOnBoard) {
+    setDetail(null)
+    setPendingSwitch(null)
+    detailDirtyRef.current = false
+    if (collapsedLeftForDetailRef.current) {
+     setLeftPanel(collapsedLeftForDetailRef.current)
+     collapsedLeftForDetailRef.current = null
+    }
+   }
+  }
+  setCreateForm(null)
+  setListCreate(null)
+  moving.current = true
+  editor.selectNone()
+  editor.setCurrentPage(id)
+  moving.current = false
+  pathRef.current = next.path
+  setPath(next.path)
+  if (next.history !== 'none') writeHistory(next.path, next.history ?? 'push')
+  if (boardId) syncProjectFrames(editor, boardId)
+  normalView(editor)
+ }, [editor, setDetail])
+
+ const request = useCallback((next: Intent) => {
+  if (creating.current) {
+   if ('confirm' in next) next.confirm(false)
+   return
+  }
+  editor.complete()
+  editor.menus.clearOpenMenus()
+  if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) {
+   const previousIntent = intentRef.current
+   if (previousIntent && 'confirm' in previousIntent) previousIntent.confirm(false)
+   setIntent(next)
+  } else {
+   perform(next)
+  }
+ }, [editor, perform, setIntent])
+
+ useLayoutEffect(() => {
+  const currentPath = readHistory().filter(id => editor.getPage(id))
+  perform({ path: currentPath.length ? currentPath : [root], history: 'replace' })
+  const stopPage = editor.sideEffects.registerBeforeChangeHandler('instance', (prev, next) => {
+   if (moving.current || prev.currentPageId === next.currentPageId) return next
+   queueMicrotask(() => request({ path: [...pathRef.current, next.currentPageId] }))
+   return { ...next, currentPageId: prev.currentPageId }
+  })
+  const stopEdit = editor.sideEffects.registerBeforeChangeHandler('instance_page_state', (prev, next) => {
+   if (!next.editingShapeId || next.editingShapeId === prev.editingShapeId) return next
+   const nextMeta = projectedNoteMeta(editor.getShape(next.editingShapeId))
+   if (!nextMeta) return next
+   return { ...next, editingShapeId: prev.editingShapeId }
+  })
+  function historyChanged() {
+   if (new URLSearchParams(window.location.search).get('room') !== room) return
+   if (detailRef.current && !window.history.state?.productMapMobileDetail) {
+    setDetail(null)
+    setPendingSwitch(null)
+    detailDirtyRef.current = false
+    restoreDetailFocus()
+    return
+   }
+   const next = readHistory()
+   if (next.at(-1) === pathRef.current.at(-1)) return
+   if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) writeHistory(pathRef.current, 'push')
+   request({ path: next, history: busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current ? 'replace' : 'none' })
+  }
+  function beforeUnload(event: BeforeUnloadEvent) {
+   if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) event.preventDefault()
+  }
+  bindRoomGuard(() => new Promise<boolean>(confirm => request({ confirm })))
+  const container = editor.getContainer()
+  function openDoubleClickedCard(event: MouseEvent) {
+   const element = event.target as HTMLElement
+   if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+    !element.closest('.tl-canvas') || element.closest('button, a, [contenteditable="true"]') ||
+    editor.getInstanceState().isCoarsePointer || !editor.isIn('select')) return
+   const point = editor.screenToPage({ x: event.clientX, y: event.clientY })
+   const card = projectedNoteMeta(editor.getShapeAtPoint(point, { hitInside: true }))
+   const targetPage = card && pageId(card.card) as TLPageId
+   if (!targetPage || !editor.getPage(targetPage)) return
+   event.preventDefault()
+   request({ path: [...pathRef.current, targetPage] })
+  }
+  function rightClick(event: MouseEvent) {
+   if (!(event.target as HTMLElement).closest('.tl-canvas')) return
+   const point = editor.screenToPage({ x: event.clientX, y: event.clientY })
+   const shape = editor.getShapeAtPoint(point, { hitInside: true })
+   if (!shape || !projectedNoteMeta(shape)?.placement) return
+   event.preventDefault()
+   event.stopPropagation()
+   editor.select(shape.id)
+   setMenu({ id: shape.id, x: event.clientX, y: event.clientY, boards: pathRef.current })
+  }
+  container.addEventListener('dblclick', openDoubleClickedCard, true)
+  container.addEventListener('contextmenu', rightClick, true)
+  window.addEventListener('popstate', historyChanged)
+  window.addEventListener('beforeunload', beforeUnload)
+  return () => {
+   bindRoomGuard(null)
+   container.removeEventListener('dblclick', openDoubleClickedCard, true)
+   container.removeEventListener('contextmenu', rightClick, true)
+   productMapControls(editor).set({})
+   stopPage()
+   stopEdit()
+   window.removeEventListener('popstate', historyChanged)
+   window.removeEventListener('beforeunload', beforeUnload)
+  }
+ }, [editor, request, perform, bindRoomGuard, setDetail])
+
+ function completeIntent(next: Intent | null) {
+  if (next && next === intentRef.current) {
+   setIntent(null)
+   perform(next)
+  }
+ }
+
+ const setCardSaveState = (card: string, state: DetailSaveState) => {
+  setDetailSaveByCard(previousState => ({ ...previousState, [card]: state }))
+ }
+
+ async function saveDetail(
+  targetDetail: DetailTarget,
+  targetMeta: NonNullable<typeof detailMeta>,
+  change: DetailChange,
+  options?: { successText?: string },
+ ): Promise<boolean> {
+  if (busy.current || readonly || loadError || !targetMeta.placement) return false
+  editor.complete()
+  setFeedback(null)
+  setBusy(true)
+  const item: SavePayload = {
+   id: targetDetail.id,
+   card: targetMeta.card,
+   board: targetMeta.board,
+   text: change.text !== undefined ? change.text : targetMeta.renderedText,
+   baseText: targetMeta.renderedText,
+   revision: targetMeta.revision,
+   form: true,
+   ...(change.plan !== undefined ? { plan: change.plan } : {}),
+   ...(change.state !== undefined ? { state: change.state } : {}),
+   cardType: targetMeta.cardType,
+   ...(change.milestones !== undefined ? { milestones: change.milestones } : {}),
+   ...(change.milestone_id !== undefined ? { milestone_id: change.milestone_id } : {}),
+  }
+  const priorCommit = committedMapRef.current.get(item.card)
+  setCardSaveState(item.card, { busy: true, pendingPublish: Boolean(priorCommit) })
+  try {
+   const saved = priorCommit?.saved ?? await mapRequest('save', item)
+   committedMapRef.current.set(item.card, { saved, id: targetDetail.id, board: targetMeta.board })
+   await mapRequest('publish', saved)
+   await waitForProjection(editor, () => hasRevision(editor, targetDetail.id, saved), mt('board.syncTimeout'))
+   committedMapRef.current.delete(item.card)
+   setCardSaveState(item.card, { busy: false, pendingPublish: false })
+   if (change.milestones !== undefined) {
+    syncProjectFrames(editor, targetMeta.card)
+   } else if (change.milestone_id !== undefined) {
+    syncProjectFrames(editor, targetMeta.board)
+   }
+   const defaultSuccess = (() => {
+    if (change.milestone_id === undefined) return mt('board.saved')
+    if (change.milestone_id === null) return mt('board.milestoneCleared', { card: item.text })
+    const betInfo = projected.find(entry => entry.card === targetMeta.board && normalizeCardType(entry.cardType) === 'bet')
+    const ms = betInfo?.milestones?.find(m => m.id === change.milestone_id)
+    return ms ? mt('board.milestoneAssigned', { card: item.text, milestone: ms.name }) : mt('board.saved')
+   })()
+   setFeedback({ kind: 'saved', text: options?.successText ?? defaultSuccess })
+   return true
+  } catch (error) {
+   const conflict = error instanceof ProductMapRequestError && error.code === 'conflict'
+   if (committedMapRef.current.has(item.card) && !conflict) {
+    const pendingMessage = mt('detail.pendingPublish')
+    setCardSaveState(item.card, { busy: false, pendingPublish: true, error: pendingMessage })
+    setFeedback({ kind: 'pending', text: mt('board.boardNotUpdated') })
+   } else {
+    committedMapRef.current.delete(item.card)
+    const message = error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.saveFailed')
+    const code = error instanceof ProductMapRequestError ? error.code : undefined
+    setCardSaveState(item.card, { busy: false, pendingPublish: false, error: message, code })
+    setFeedback({ kind: 'error', text: message, code })
+   }
+   return false
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ async function retryDetailPublish(card: string, id?: TLShapeId) {
+  const pending = committedMapRef.current.get(card)
+  if (!pending || busy.current || readonly || loadError) return
+  setBusy(true)
+  setCardSaveState(card, { busy: true, pendingPublish: true })
+  const shapeTarget = id ?? pending.id
+  try {
+   await mapRequest('publish', pending.saved)
+   await waitForProjection(editor, () => hasRevision(editor, shapeTarget, pending.saved), mt('board.syncTimeout'))
+   committedMapRef.current.delete(card)
+   setCardSaveState(card, { busy: false, pendingPublish: false })
+   syncProjectFrames(editor, pending.board)
+   setFeedback({ kind: 'saved', text: mt('board.saved') })
+   if (committedMapRef.current.size === 0 && !detailDirtyRef.current) completeIntent(intentRef.current)
+  } catch {
+   setCardSaveState(card, { busy: false, pendingPublish: true, error: mt('detail.pendingPublish') })
+   setFeedback({ kind: 'pending', text: mt('board.boardNotUpdated') })
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ async function refreshFromFile(card: string) {
+  if (busy.current || loadError) return
+  setBusy(true)
+  try {
+   await mapRequest('load')
+   setCardSaveState(card, { busy: false, pendingPublish: false })
+   setFeedback({ kind: 'saved', text: mt('board.reloaded') })
+  } catch (error) {
+   const message = error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.reloadFailed')
+   setCardSaveState(card, { busy: false, pendingPublish: false, error: message })
+   setFeedback({ kind: 'error', text: message })
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ async function saveBatchSettings(next: BatchSettings): Promise<boolean> {
+  if (locked || switching || busy.current) return false
+  setFeedback(null)
+  setBusy(true)
+  setBatchSettingsError('')
+  try {
+   await mapRequest('batch-settings', next)
+   await waitForProjection(editor, () => {
+    const synced = readBatchSettings(editor)
+    return Boolean(synced && synced.length_days === next.length_days &&
+     synced.working_days_per_week === next.working_days_per_week &&
+     synced.daily_minutes === next.daily_minutes)
+   }, mt('board.syncTimeout'))
+   setFeedback({ kind: 'saved', text: mt('board.batchSettingsSaved') })
+   return true
+  } catch (error) {
+   const message = error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.batchSettingsSaveFailed')
+   setBatchSettingsError(message)
+   setFeedback({ kind: 'error', text: message })
+   return false
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ function closeCreateForm() {
+  const restore = listCreate?.trigger
+  setCreateForm(null)
+  setListCreate(null)
+  requestAnimationFrame(() => {
+   if (restore?.isConnected) restore.focus()
+   else editor.getContainer().querySelector<HTMLButtonElement>('[data-testid="product-map.add"]')?.focus()
+  })
+ }
+
+ async function createCard(card: NewCard) {
+  if (locked || switching || editor.getIsReadonly() || busy.current || !card.text.trim()) return
+  setBusy(true)
+  creating.current = true
+  setCreateForm({ card, pending: true })
+  try {
+   await mapRequest('create', card)
+   const createdPage = pageId(card.id) as TLPageId
+   const placement = placementId(card.board, card.id)
+   const createdShape = shapeId(placement) as TLShapeId
+   await waitForProjection(editor, () => Boolean(editor.getPage(createdPage) &&
+    projectedNoteMeta(editor.getShape(createdShape))?.placement === placement), mt('board.syncTimeout'))
+   syncProjectFrames(editor, card.board)
+   if (createFormRef.current?.card.id === card.id) closeCreateForm()
+   setFeedback({ kind: 'saved', text: mt('board.cardCreated') })
+  } catch (error) {
+   const response = error instanceof ProductMapRequestError ? error : null
+   if (response?.code === 'capacity') {
+    setCapacityRefused(true)
+    if (createFormRef.current?.card.id === card.id) closeCreateForm()
+   } else if (createFormRef.current?.card.id === card.id) {
+    const retry = !response || response.code === 'unavailable'
+    setCreateForm({
+     card,
+     failure: {
+      retry,
+      text: retry ? mt('board.createConfirmFailed') : response.localizedMessage(userLocale),
+     },
+    })
+   }
+   setFeedback({ kind: 'error', text: response ? response.localizedMessage(userLocale) : mt('board.createFailed') })
+  } finally {
+   creating.current = false
+   setBusy(false)
+  }
+ }
+
+ async function toggleBetParent(targetDetail: DetailTarget, betCardId: string, outcomeCardId: string, linked: boolean): Promise<boolean> {
+  if (locked || switching || busy.current || loadError) return false
+  const fallback = !linked
+   ? projected.find(info => info.card === betCardId && info.board !== outcomeCardId && info.placement)
+   : undefined
+  setBusy(true)
+  setCardSaveState(betCardId, { busy: true, pendingPublish: false })
+  try {
+   await mapRequest('project-parent', { card: betCardId, board: outcomeCardId, linked })
+   if (!linked && detailRef.current?.id === targetDetail.id && fallback?.placement) {
+    setDetail({ ...targetDetail, id: shapeId(fallback.placement) as TLShapeId, board: fallback.board })
+   }
+   const placementShape = shapeId(placementId(outcomeCardId, betCardId)) as TLShapeId
+   await waitForProjection(editor, () => linked
+    ? Boolean(projectedNoteMeta(editor.getShape(placementShape))?.placement)
+    : !editor.getShape(placementShape), mt('board.syncTimeout'))
+   setCardSaveState(betCardId, { busy: false, pendingPublish: false })
+   setFeedback({ kind: 'saved', text: mt(linked ? 'board.parentAdded' : 'board.parentRemoved') })
+   return true
+  } catch (error) {
+   const message = error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.parentFailed')
+   const code = error instanceof ProductMapRequestError ? error.code : undefined
+   setCardSaveState(betCardId, { busy: false, pendingPublish: false, error: message, code })
+   setFeedback({ kind: 'error', text: message, code })
+   return false
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ const reorderSiblings = useCallback(async (boardId: string, ordered: string[]) => {
+  if (readonly || Boolean(loadError) || switching || busy.current) return
+  setFeedback(null)
+  setBusy(true)
+  try {
+   await mapRequest('reorder', { board: boardId, ordered })
+   await waitForProjection(editor, () => ordered.every((id, index) =>
+    projectedNoteMeta(editor.getShape(shapeId(placementId(boardId, id)) as TLShapeId))?.rank === index + 1), t('board.syncTimeout', undefined, localeRef.current))
+   syncProjectFrames(editor, boardId)
+   setFeedback({ kind: 'saved', text: t('board.rankUpdated', undefined, localeRef.current) })
+  } catch (error) {
+   const message = error instanceof ProductMapRequestError
+    ? error.localizedMessage(localeRef.current)
+    : t('board.rankFailed', undefined, localeRef.current)
+   setFeedback({ kind: 'error', text: message })
+  } finally {
+   setBusy(false)
+  }
+ }, [editor, loadError, readonly, switching])
+
+ const locked = readonly || Boolean(loadError)
+ const full = atCapacity || capacityRefused
+ const board = page.id === root ? star : page.id.startsWith('page:product-') ? page.id.slice('page:product-'.length) : null
+
+ function openDetail(id: TLShapeId, field?: string, trigger?: HTMLElement | null, afterOpen?: () => void) {
+  const shapeMeta = projectedNoteMeta(editor.getShape(id))
+  if (!shapeMeta?.placement || loadError) return
+  const performOpen = () => {
+   detailTriggerRef.current = trigger ?? (document.activeElement as HTMLElement | null)
+   if (matchMedia('(max-width: 700px)').matches) {
+    if (leftPanel) collapsedLeftForDetailRef.current = leftPanel
+    setLeftPanel(null)
+    if (!window.history.state?.productMapMobileDetail) {
+     window.history.pushState({ ...window.history.state, productMapMobileDetail: true }, '')
+    }
+   } else if (leftPanel && canvasWidthWithPanels(true, true) < 480) {
+    collapsedLeftForDetailRef.current = leftPanel
+    setLeftPanel(null)
+   }
+   setPendingSwitch(null)
+   detailDirtyRef.current = false
+   setFeedback(null)
+   if (editor.getShape(id)?.parentId === editor.getCurrentPageId() && editor.getOnlySelectedShapeId() !== id) {
+    editor.select(id)
+   }
+   setDetail({ id, card: shapeMeta.card, board: shapeMeta.board, field, nonce: ++detailNonce.current })
+   afterOpen?.()
+  }
+  const current = detailRef.current
+  if (current && detailDirtyRef.current) {
+   const sameCardSameField = current.card === shapeMeta.card && field && current.field === field
+   if (sameCardSameField) {
+    setDetail({ ...current, field, nonce: ++detailNonce.current })
+    afterOpen?.()
+    return
+   }
+   setPendingSwitch(() => performOpen)
+   return
+  }
+  performOpen()
+ }
+
+ async function assignMilestone(project: string, card: string, milestone: string | null) {
+  if (busy.current || switching || locked) return
+  if (detailDirtyRef.current) {
+   setFeedback({ kind: 'error', text: mt('board.resolveDirtyBeforeMilestone') })
+   return
+  }
+  const id = shapeId(placementId(project, card)) as TLShapeId
+  const info = projectedNoteMeta(editor.getShape(id))
+  const projectInfo = projected.find(entry => entry.card === project && normalizeCardType(entry.cardType) === 'bet')
+  if (normalizeCardType(info?.cardType) !== 'slice' || !projectInfo || !info) return
+  const targetMilestone = milestone ? projectInfo.milestones?.find(value => value.id === milestone) : null
+  if (milestone && !targetMilestone) return
+  if ((info.milestone ?? null) === milestone) return
+  setFeedback(null)
+  setPendingAssignCard(card)
+  try {
+   const successText = targetMilestone
+    ? mt('board.milestoneAssigned', { card: info.renderedText, milestone: targetMilestone.name })
+    : mt('board.milestoneCleared', { card: info.renderedText })
+   await saveDetail(
+    { id, card, board: project, nonce: 0 },
+    info,
+    { milestone_id: milestone },
+    { successText },
+   )
+  } finally {
+   setPendingAssignCard(null)
+  }
+ }
+
+ function startListCreate(key: string, parent: string, trigger?: HTMLElement | null) {
+  if (full || locked || busy.current) return
+  setPendingSwitch(null)
+  setFeedback(null)
+  setListCreate({ key, trigger })
+  setCreateForm({ card: { id: 'card-' + crypto.randomUUID(), board: parent, text: '' } })
+ }
+
+ const buildMenuActions = (
+  shapeTarget: TLShapeId,
+  shapeMeta: NonNullable<ReturnType<typeof projectedNoteMeta>>,
+  boards: BoardPath,
+  chain?: string[],
+  trigger?: HTMLElement | null,
+ ): MenuAction[] => {
+  const targetChain = chain ?? [...boards.map(id => id === root ? star : id.replace(/^page:product-/, '')), shapeMeta.card]
+  const cardType = normalizeCardType(shapeMeta.cardType)
+  const childTypeKey = cardType && childTypeMap[cardType]
+  const childTypeText = childTypeKey ? cardTypeLabel(childTypeKey, userLocale) : undefined
+  const childIcon: MapIconName = childTypeKey === 'bet' || childTypeKey === 'slice' || childTypeKey === 'sub-slice'
+   ? childTypeKey
+   : 'add'
+  const timeActions: MenuAction[] = cardType === 'bet'
+   ? [
+      { id: 'range', label: mt('menu.editRange'), icon: 'schedule', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'range', trigger) },
+      { id: 'appetite', label: mt('menu.editAppetite'), icon: 'workload', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'appetite', trigger) },
+     ]
+   : cardType === 'outcome'
+    ? [
+       { id: 'target', label: mt('menu.editTarget'), icon: 'schedule', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'target', trigger) },
+       { id: 'appetite', label: mt('menu.editAppetite'), icon: 'workload', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'appetite', trigger) },
+      ]
+    : [
+       { id: 'workload', label: mt('menu.editWorkload'), icon: 'workload', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'workload', trigger) },
+       { id: 'batch', label: mt('menu.assignBatch'), icon: 'batch', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'batch', trigger) },
+      ]
+  return [
+   {
+    id: 'open',
+    label: mt('icon.board'),
+    icon: 'board',
+    run: () => {
+     if (detailRef.current) {
+      setDetail(null)
+      setPendingSwitch(null)
+      detailDirtyRef.current = false
+      clearMobileDetailHistory()
+     }
+     request({ path: [...boards, pageId(shapeMeta.card) as TLPageId] })
+    },
+   },
+   {
+    id: 'text',
+    label: mt('icon.text'),
+    icon: 'text',
+    disabled: locked,
+    run: locked ? undefined : () => openDetail(shapeTarget, 'text', trigger),
+   },
+   ...timeActions,
+   ...(cardType === 'slice' ? [{
+    id: 'milestone',
+    label: mt('menu.assignMilestone'),
+    icon: 'milestone' as const,
+    disabled: locked,
+    run: locked ? undefined : () => openDetail(shapeTarget, 'assignment', trigger),
+   }] : []),
+   ...(cardType === 'bet' ? [
+    {
+     id: 'parents',
+     label: mt('menu.parentOutcomes'),
+     icon: 'parents' as const,
+     disabled: locked,
+     run: locked ? undefined : () => openDetail(shapeTarget, 'parents', trigger),
+    },
+    {
+     id: 'milestones',
+     label: mt('menu.manageMilestones'),
+     icon: 'milestone' as const,
+     disabled: locked,
+     run: locked ? undefined : () => openDetail(shapeTarget, 'milestones', trigger),
+    },
+   ] : []),
+   {
+    id: 'add-child',
+    label: childTypeText ? mt('outline.addType', { type: childTypeText }) : mt('outline.addChild'),
+    icon: childIcon,
+    disabled: locked || full || !childTypeKey,
+    run: !locked && !full && childTypeKey ? () => {
+     setOutlineOpen(true)
+     setExpandTrigger({ chain: targetChain, nonce: ++detailNonce.current })
+     startListCreate(targetChain.join('>'), shapeMeta.card, trigger)
+    } : undefined,
+   },
+  ]
+ }
+
+ useEffect(() => {
+  if (feedback?.code?.startsWith('invalid-')) requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+ }, [feedback])
+
+ const addUnavailable = full || switching || Boolean(createForm?.pending)
+ const toggleLeftPanel = (targetPanel: 'list' | 'batch') => {
+  setLeftPanel(prev => {
+   const next = prev === targetPanel ? null : targetPanel
+   collapsedLeftForDetailRef.current = null
+   if (next && detailRef.current) {
+    if (matchMedia('(max-width: 700px)').matches || canvasWidthWithPanels(true, true) < 480) {
+     setDetail(null)
+     setPendingSwitch(null)
+     detailDirtyRef.current = false
+    }
+   }
+   return next
+  })
+ }
+
+ const pageTrailForBoard = (targetBoard: string): TLPageId[] => {
+  if (targetBoard === star) return [root]
+  const seen = new Set<string>([targetBoard])
+  const chain: string[] = [targetBoard]
+  let cur = targetBoard
+  while (cur !== star) {
+   const parentInfo = projected.find(entry => entry.card === cur && entry.placement && !seen.has(entry.board))
+   if (!parentInfo) break
+   seen.add(parentInfo.board)
+   chain.unshift(parentInfo.board)
+   cur = parentInfo.board
+  }
+  if (chain[0] !== star) chain.unshift(star)
+  return chain.map(c => (c === star ? root : pageId(c) as TLPageId))
+ }
+
+ const knownBatches = [...new Set(projected.map(info => info.plan?.batch).filter((v): v is string => Boolean(v)))]
+
+ const paletteCards: CommandPaletteCardItem[] = (() => {
+  const seen = new Set<string>()
+  const list: CommandPaletteCardItem[] = []
+  for (const info of projected) {
+   if (!info.placement || seen.has(info.card)) continue
+   seen.add(info.card)
+   const boardPage = info.board === star ? root : pageId(info.board) as TLPageId
+   const boardLabel = info.board === star
+    ? (editor.getPage(root)?.name ?? mt('type.star'))
+    : (projected.find(p => p.card === info.board)?.renderedText ?? editor.getPage(boardPage)?.name ?? info.board)
+   list.push({
+    id: info.card,
+    board: info.board,
+    text: info.renderedText,
+    cardType: normalizeCardType(info.cardType),
+    boardLabel,
+    pages: pageTrailForBoard(info.board),
+    shapeId: shapeId(info.placement) as TLShapeId,
+   })
+  }
+  return list
+ })()
+
+ const openAddForm = () => {
+  if (addUnavailable || busy.current || locked || !board) return
+  if (createForm && !listCreate) closeCreateForm()
+  else {
+   setFeedback(null)
+   setListCreate(null)
+   setCreateForm({ card: { id: 'card-' + crypto.randomUUID(), board, text: '' } })
+  }
+ }
+
+ const paletteCommands: CommandPaletteCommandItem[] = [
+  {
+   id: 'toggle-list',
+   label: mt('cmd.toggleList'),
+   icon: 'list',
+   run: () => toggleLeftPanel('list'),
+  },
+  {
+   id: 'toggle-batch',
+   label: mt('cmd.toggleBatch'),
+   icon: 'batch',
+   run: () => toggleLeftPanel('batch'),
+  },
+  {
+   id: 'add-slice',
+   label: mt('cmd.addSlice'),
+   icon: 'add',
+   disabled: locked || addUnavailable || !board,
+   run: openAddForm,
+  },
+  {
+   id: 'go-star',
+   label: mt('cmd.goStar'),
+   icon: 'home',
+   disabled: path.length <= 1,
+   run: () => request({ path: [root] }),
+  },
+  {
+   id: 'toggle-grid',
+   label: mt('cmd.toggleGrid'),
+   icon: 'prefs',
+   shortcut: "⌃'",
+   run: () => editor.updateInstanceState({ isGridMode: !editor.getInstanceState().isGridMode }),
+  },
+  {
+   id: 'switch-language',
+   label: mt('cmd.switchLanguage', { lang: userLocale === 'zh-TW' ? LANGUAGE_OPTIONS[1].label : LANGUAGE_OPTIONS[0].label }),
+   icon: 'prefs',
+   run: () => editor.user.updateUserPreferences({ locale: userLocale === 'zh-TW' ? 'en' : 'zh-tw' }),
+  },
+ ]
+
+ const selectCardFromPalette = (targetCard: CommandPaletteCardItem) => {
+  if (detailRef.current && detailRef.current.card !== targetCard.id) {
+   setDetail(null)
+   setPendingSwitch(null)
+   detailDirtyRef.current = false
+  }
+  const zoom = Math.min(editor.getZoomLevel(), 0.85)
+  request({ path: targetCard.pages.length ? targetCard.pages : [root] })
+  setTimeout(() => {
+   const bounds = editor.getShapePageBounds(targetCard.shapeId)
+   if (!bounds || editor.getShape(targetCard.shapeId)?.parentId !== editor.getCurrentPageId()) return
+   editor.select(targetCard.shapeId)
+   editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
+  }, 150)
+ }
+
+ useLayoutEffect(() => {
+  const cardActions = selection && meta && meta.placement && !switching && !createForm
+   ? buildMenuActions(selection.id, meta, path)
+   : undefined
+  const breadcrumbPath = path[0] === root ? path : [root, ...path]
+  const breadcrumbs = breadcrumbPath.map((crumbId, index) => {
+   const isHome = crumbId === root
+   const cardKey = isHome ? star : crumbId.replace(/^page:product-/, '')
+   const cardInfo = isHome ? undefined : projected.find(info => info.card === cardKey)
+   const pageName = editor.getPage(crumbId)?.name
+   return {
+    id: crumbId,
+    label: isHome ? (pageName ?? mt('type.star')) : (cardInfo?.renderedText ?? pageName ?? cardKey),
+    cardType: normalizeCardType(cardInfo?.cardType),
+    isHome,
+    run: () => request({ path: breadcrumbPath.slice(0, index + 1) }),
+   }
+  })
+  const selectedWorkload = selection && meta && meta.placement
+   ? formatWorkloadDisplay(cardWorkloadInfo(storeGraph.cards, storeGraph.children, storeGraph.types, meta.card), meta.cardType, userLocale)
+   : undefined
+  productMapControls(editor).set({
+   add: !locked && board ? {
+    unavailable: addUnavailable, full, expanded: Boolean(createForm && !listCreate),
+    open: openAddForm,
+   } : undefined,
+   card: selection && meta ? {
+    id: selection.id,
+    summary: selectedWorkload?.hasValue ? { compact: selectedWorkload.text, full: selectedWorkload.full } : undefined,
+    open: target ? () => request({ path: [...path, target] }) : undefined,
+    detail: meta.placement && !switching && !createForm ? () => {
+     editor.menus.clearOpenMenus()
+     openDetail(selection.id)
+    } : undefined,
+    menuActions: cardActions,
+    more: meta.placement ? (x: number, y: number, trigger: HTMLElement) => {
+     setMenu({ id: selection.id, x, y, boards: path, trigger })
+    } : undefined,
+   } : undefined,
+   back: page.id !== root ? {
+    name: editor.getPage(previous)?.name ?? mt('board.previousBoardFallback'),
+    run: () => request({ path: path.length > 1 ? path.slice(0, -1) : [root] }),
+   } : undefined,
+   breadcrumbs,
+   search: {
+    query: searchQuery,
+    setQuery: setSearchQuery,
+   },
+   outline: { open: outlineOpen, toggle: () => toggleLeftPanel('list') },
+   batch: {
+    open: batchOpen,
+    toggle: () => toggleLeftPanel('batch'),
+    error: batchSettingsError,
+    knownBatches,
+    onSave: saveBatchSettings,
+   },
+   commandPalette: {
+    open: commandPaletteOpen,
+    setOpen: setCommandPaletteOpen,
+    cards: paletteCards,
+    commands: paletteCommands,
+    onSelectCard: selectCardFromPalette,
+   },
+   locateUnlinked: unlinked ? {
+    count: unlinked,
+    run: () => {
+     const bounds = editor.getShapePageBounds(orphanHeading)
+     if (bounds) editor.zoomToBounds({ x: bounds.x, y: bounds.y, w: 300, h: 335 }, { targetZoom: 0.9, inset: 20 })
+    },
+   } : undefined,
+  })
+ })
+
+ const roomRoot = editor.getContainer().closest('.product-map-room')
+ const canvasRoot = editor.getContainer().closest('.product-map-canvas')
+ const closeOutline = () => {
+  setLeftPanel(null)
+  requestAnimationFrame(() => roomRoot?.querySelector<HTMLElement>('[data-testid="product-map.outline"]')?.focus())
+ }
+ const closeBatch = () => {
+  setLeftPanel(null)
+  requestAnimationFrame(() => roomRoot?.querySelector<HTMLElement>('[data-testid="product-map.batch"]')?.focus())
+ }
+
+ const goTo = (next: TLPageId[], select?: TLShapeId, keepOutline = false) => {
+  if (select && (busy.current || creating.current)) return
+  const zoom = Math.min(editor.getZoomLevel(), 0.85)
+  if (!keepOutline && matchMedia('(max-width: 700px)').matches) setOutlineOpen(false)
+  request({ path: next.length ? next : [root] })
+  if (select) setTimeout(() => {
+   const bounds = editor.getShapePageBounds(select)
+   if (!bounds || editor.getShape(select)?.parentId !== editor.getCurrentPageId()) return
+   editor.select(select)
+   editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
+  }, 150)
+ }
+
+ const rowShape = (chain: string[]) => shapeId(placementId(chain.at(-2)!, chain.at(-1)!)) as TLShapeId
+ const rowPages = (chain: string[]) => chain.slice(0, -1).map(id => (id === star ? root : pageId(id) as TLPageId))
+ const selectedMenu = menu && projectedNoteMeta(editor.getShape(menu.id))
+
+ const sliceOwner = normalizeCardType(detailMeta?.cardType) === 'slice'
+  ? projected.find(info => info.card === detailMeta?.card &&
+     projected.some(parent => parent.card === info.board && normalizeCardType(parent.cardType) === 'bet'))?.board
+  : undefined
+ const ownerMilestones = projected.find(info => info.card === sliceOwner)?.milestones ?? []
+ const progress = (milestoneId: string) => {
+  const slices = projected.filter(info => info.board === detailMeta?.card && normalizeCardType(info.cardType) === 'slice' && info.milestone === milestoneId)
+  return slices.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)).map(info => statusForId(storeGraph, info.card, userLocale))
+ }
+
+ const rowCreate: OutlineCreate | null = listCreate && createForm ? {
+  key: listCreate.key,
+  text: createForm.card.text,
+  pending: createForm.pending,
+  error: createForm.failure?.text,
+  update: text => setCreateForm({ card: { ...createForm.card, text } }),
+  submit: () => void createCard(createForm.card),
+  cancel: closeCreateForm,
+ } : null
+
+ const allOutcomes = (() => {
+  const seen = new Set<string>()
+  const items: { id: string; text: string; rank: number }[] = []
+  for (const info of projected) {
+   if (normalizeCardType(info.cardType) !== 'outcome' || !info.placement || seen.has(info.card)) continue
+   seen.add(info.card)
+   items.push({ id: info.card, text: info.renderedText, rank: info.rank ?? Infinity })
+  }
+  return items.sort((a, b) => a.rank - b.rank).map(({ id, text }) => ({ id, text }))
+ })()
+ const detailParentIds = normalizeCardType(detailMeta?.cardType) === 'bet'
+  ? [...new Set(projected.filter(info => info.card === detailMeta?.card && info.placement).map(info => info.board))]
+  : []
+ const detailWorkloadInfo = detailMeta
+  ? cardWorkloadInfo(storeGraph.cards, storeGraph.children, storeGraph.types, detailMeta.card)
+  : { kind: 'leaf' as const, workload: undefined }
+
+ const activeDetailSave: DetailSaveState = {
+  ...((detailMeta && detailSaveByCard[detailMeta.card]) ?? { busy: false, pendingPublish: false }),
+  busy: isBusy || Boolean(detailMeta && detailSaveByCard[detailMeta.card]?.busy),
+ }
+
+ const closeMenu = (restoreFocus = false) => {
+  const trigger = menu?.trigger
+  setMenu(null)
+  if (restoreFocus) requestAnimationFrame(() => { if (trigger?.isConnected) trigger.focus() })
+ }
+
+ const clearFeedbackCallback = useCallback(() => setFeedback(null), [])
+ const reorderSiblingsRef = useRef(reorderSiblings)
+ reorderSiblingsRef.current = reorderSiblings
+ const assignMilestoneRef = useRef(assignMilestone)
+ assignMilestoneRef.current = assignMilestone
+ const handleBoardReorder = useCallback((boardId: string, ordered: string[]) => {
+  void reorderSiblingsRef.current(boardId, ordered)
+ }, [])
+ const handleAssign = useCallback((project: string, card: string, milestone: string | null) => {
+  void assignMilestoneRef.current(project, card, milestone)
+ }, [])
+ const updateLiveCanvasDrag = useCallback((next: LiveCanvasDrag | null) => {
+  setLiveCanvasDrag(prev => {
+   if (prev === next) return prev
+   if (!prev || !next) return next
+   if (
+    prev.board === next.board &&
+    prev.card === next.card &&
+    prev.targetIndex === next.targetIndex &&
+    prev.currentIndex === next.currentIndex &&
+    prev.inSlotColumn === next.inSlotColumn &&
+    prev.sticky === next.sticky &&
+    prev.outOfBounds === next.outOfBounds &&
+    prev.milestoneId === next.milestoneId
+   ) {
+    return prev
+   }
+   return next
+  })
+ }, [])
+
+ const metaWarningText = formatWarningInfo(meta?.warning, userLocale)
+
+ return <MapLocaleProvider locale={userLocale}>
+  {canvasRoot && createPortal(<MapLocaleProvider locale={userLocale}>
+   <ProductMapMindMap
+    editor={editor}
+    board={board}
+    readonly={locked}
+    busy={isBusy}
+    onReorder={handleBoardReorder}
+    onClearFeedback={clearFeedbackCallback}
+    onDragPreview={updateLiveCanvasDrag}
+   />
+   <ProductMapMilestoneFrames
+    editor={editor}
+    board={board}
+    readonly={locked}
+    busy={isBusy}
+    pendingAssignCard={pendingAssignCard}
+    onAssign={handleAssign}
+    onReorder={handleBoardReorder}
+    onClearFeedback={clearFeedbackCallback}
+    onDragPreview={updateLiveCanvasDrag}
+    onOpenMilestones={(projectBoardId, trigger) => {
+     const placement = projected.find(info => info.card === projectBoardId && info.placement)
+     if (placement?.placement) openDetail(shapeId(placement.placement) as TLShapeId, 'milestones', trigger)
+    }} />
+  </MapLocaleProvider>, canvasRoot)}
+
+  {roomRoot && createPortal(<MapLocaleProvider locale={userLocale}>
+   <ProductMapOutline editor={editor} selected={detail?.card ?? meta?.card} board={board ?? undefined} go={goTo} open={outlineOpen}
+    onClose={closeOutline} create={rowCreate} add={startListCreate} readonly={locked} full={full}
+    query={searchQuery} onClearQuery={() => setSearchQuery('')}
+    onAssign={handleAssign}
+    onClearFeedback={clearFeedbackCallback}
+    onReorder={handleBoardReorder}
+    expandTrigger={expandTrigger}
+    liveCanvasDrag={liveCanvasDrag}
+    detail={(chain, trigger) => {
+     const id = rowShape(chain)
+     const syncPages = rowPages(chain)
+     const syncCanvas = matchMedia('(max-width: 700px)').matches ? undefined : () => goTo(syncPages, id, true)
+     openDetail(id, undefined, trigger, syncCanvas)
+    }}
+    menu={(chain, x, y, trigger) => setMenu({ id: rowShape(chain), x, y, boards: rowPages(chain), chain, trigger })} />
+
+   <ProductMapBatchPanel
+    editor={editor}
+    open={batchOpen}
+    readonly={locked}
+    knownBatches={knownBatches}
+    error={batchSettingsError}
+    onSave={saveBatchSettings}
+    onClose={closeBatch}
+   />
+
+   {detail && detailMeta && <ProductMapDetail key={detail.card}
+    item={{
+     id: detail.id,
+     card: detailMeta.card,
+     board: detailMeta.board,
+     text: detailMeta.renderedText,
+     state: detailMeta.state,
+     hasChildren: (storeGraph.children.get(detailMeta.card)?.size ?? 0) > 0,
+     cardType: detailMeta.cardType,
+     plan: detailMeta.plan,
+     milestone: detailMeta.milestone,
+     milestones: detailMeta.milestones,
+     warning: detailMeta.warning,
+    }}
+    parents={detailParents}
+    parentIds={detailParentIds}
+    allOutcomes={allOutcomes}
+    ownerMilestones={ownerMilestones}
+    progress={progress}
+    statusSummary={statusSegments(storeGraph, detailMeta.card, userLocale)}
+    workloadInfo={detailWorkloadInfo}
+    knownBatches={knownBatches}
+    batchSettings={batchSettings}
+    readonly={locked}
+    initialField={detail.field}
+    fieldNonce={detail.nonce}
+    saveState={activeDetailSave}
+    dirtyRef={detailDirtyRef}
+    onSave={change => saveDetail(detail, detailMeta, change)}
+    onToggleParent={(outcomeCardId, linked) => toggleBetParent(detail, detailMeta.card, outcomeCardId, linked)}
+    onRetryPublish={() => { void retryDetailPublish(detailMeta.card, detail.id) }}
+    onRefresh={() => { void refreshFromFile(detailMeta.card) }}
+    onOpenBatchSettings={() => {
+     setBatchSettingsError('')
+     toggleLeftPanel('batch')
+    }}
+    onClearError={() => {
+     if (detailSaveByCard[detailMeta.card]?.error && !detailSaveByCard[detailMeta.card]?.pendingPublish) {
+      setCardSaveState(detailMeta.card, { busy: false, pendingPublish: false })
+     }
+    }}
+    onClose={closeDetail} />}
+
+   <ProductMapCommandPalette
+    open={commandPaletteOpen}
+    cards={paletteCards}
+    commands={paletteCommands}
+    onSelectCard={selectCardFromPalette}
+    onClose={() => setCommandPaletteOpen(false)}
+   />
+
+   {pendingSwitch && <MapPanel role="dialog" aria-modal="false" aria-label={mt('board.unsavedDialogAria')} className="product-map-switch-guard">
+    <span>{mt('board.unsavedSwitchPrompt')}</span>
+    <MapButton variant="primary" size="sm" onClick={() => { const run = pendingSwitch; setPendingSwitch(null); run() }}>{mt('board.discardAndSwitch')}</MapButton>
+    <MapButton size="sm" onClick={() => setPendingSwitch(null)}>{mt('board.keepEditing')}</MapButton>
+   </MapPanel>}
+
+   {menu && selectedMenu && <ProductMapMenu x={menu.x} y={menu.y} close={restoreFocus => closeMenu(restoreFocus)}
+    actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
+  </MapLocaleProvider>, roomRoot)}
+
+  <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
+   {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}
+   {empty && !loadError && <span>{mt('board.empty')}</span>}
+   {readonly && <span>{mt('board.readonly')}</span>}
+   {loadError && <div role="alert">{loadError} <MapButton size="sm" onClick={reload}>{mt('board.retryOpen')}</MapButton></div>}
+   {full && !loadError && <span id="product-map-full" role="status">{mt('board.capacityReached', { limit: pageLimit })}</span>}
+   {createForm && !listCreate && !locked && <form id="product-map-create" className="product-map-edit product-map-create" onSubmit={event => {
+    event.preventDefault()
+    if (!createForm.failure || createForm.failure.retry) void createCard(createForm.card)
+   }} onKeyDown={event => {
+    if (event.key === 'Escape' && !creating.current && !event.nativeEvent.isComposing) {
+     event.stopPropagation()
+     closeCreateForm()
+    }
+   }}>
+    <label htmlFor="product-map-new-text">{mt('board.cardTextLabel')}</label>
+    <MapInput id="product-map-new-text" autoFocus value={createForm.card.text}
+     readOnly={Boolean(createForm.pending || createForm.failure)}
+     onChange={event => setCreateForm({ card: { ...createForm.card, text: event.currentTarget.value } })} />
+    <MapButton type="submit" variant="primary" size="sm" disabled={Boolean(switching || createForm.pending ||
+     createForm.failure?.retry === false || !createForm.card.text.trim())}>
+     {createForm.pending ? mt('outline.adding') : createForm.failure?.retry ? mt('board.retryCreate') : mt('board.confirmCreate')}
+    </MapButton>
+    <MapButton size="sm" disabled={createForm.pending} onClick={closeCreateForm}>{mt('outline.cancel')}</MapButton>
+    {createForm.failure && <div role="alert" className="product-map-feedback error">{createForm.failure.text}</div>}
+   </form>}
+   {feedback && <span key={`${feedback.kind}:${feedback.text}`} role={feedback.kind === 'error' ? 'alert' : 'status'} className={`product-map-feedback map-toast ${feedback.kind}`}>{feedback.text}{feedback.kind !== 'saving' && <span className="map-toast-countdown" />}</span>}
+   {intent && <div role="dialog" aria-modal="false" aria-label={mt('board.leaveDialogAria')} className="product-map-edit">
+    <span>{committedMapRef.current.size > 0 ? mt('board.leavePendingPublishPrompt') : mt('board.leaveUnsavedPrompt')}</span>
+    {committedMapRef.current.size > 0
+     ? <MapButton variant="primary" size="sm" disabled={isBusy} onClick={() => {
+        for (const [card, pending] of committedMapRef.current.entries()) {
+         void retryDetailPublish(card, pending.id)
+        }
+       }}>{mt('detail.retryPublish')}</MapButton>
+     : <MapButton variant="primary" size="sm" disabled={isBusy} onClick={() => {
+        setDetail(null)
+        setPendingSwitch(null)
+        detailDirtyRef.current = false
+        completeIntent(intent)
+       }}>{mt('board.discardAndLeave')}</MapButton>}
+    <MapButton size="sm" onClick={() => {
+     if ('confirm' in intent) intent.confirm(false)
+     setIntent(null)
+    }}>{mt('board.stayHere')}</MapButton>
+   </div>}
+  </section>
+ </MapLocaleProvider>
+}

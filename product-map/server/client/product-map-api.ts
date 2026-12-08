@@ -1,0 +1,36 @@
+import type { BatchSettings } from '../../lib/product-map.mjs'
+import { formatProductMapError } from '../../lib/product-map-labels.mjs'
+
+export type SavedRevision = { card: string; text: string; revision: number }
+
+export class ProductMapRequestError extends Error {
+ constructor(
+  message: string,
+  public code: string,
+  public messageCode?: string,
+  public params?: Record<string, string | number>,
+ ) {
+  super(message)
+ }
+
+ localizedMessage(locale?: string | null) {
+  return formatProductMapError(this.messageCode ?? this.code, this.params, this.message, locale)
+ }
+}
+
+export function mapRequest(action: 'create', body: object): Promise<{ card: string }>
+export function mapRequest(action: 'reorder', body: { board: string; ordered: string[] }): Promise<{ board: string }>
+export function mapRequest(action: 'project-parent', body: { card: string; board: string; linked: boolean }): Promise<{ card: string; board: string; linked: boolean }>
+export function mapRequest(action: 'batch-settings', body: BatchSettings): Promise<{ batch_settings: BatchSettings }>
+export function mapRequest(action: 'load' | 'save' | 'publish' | 'discard', body?: object): Promise<SavedRevision>
+export async function mapRequest(action: string, body?: object) {
+ const response = await fetch('/product-map-api/' + action, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body ?? {}),
+  signal: AbortSignal.timeout(8000),
+ })
+ const result = await response.json()
+ if (!response.ok) throw new ProductMapRequestError(result.error, result.code, result.messageCode, result.params)
+ return result
+}

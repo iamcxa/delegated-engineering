@@ -1,0 +1,15 @@
+---
+name: review-diff
+description: Read one pull request's change at a pinned head and report findings, as a fresh dispatched worker that did not write it. Use only when a first officer dispatched you to the review stage of a review.
+---
+Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this skill is invoked; on any other host open `PROTOCOL.md` at this plugin's root before you act).
+
+# Review the change
+
+Invocation: `delegated-engineering:review-diff`
+
+1. Confirm the head you were given is the pull request's head now; if it moved, say so and stop.
+2. Read the whole change (`gh pr diff <n>`) and the files around it that it depends on. Do not read the author's summary first.
+3. Look for what would hurt after the merge: wrong behaviour, a claim with no proof run, work outside the stated purpose, something a reader cannot follow, a risk to data or to anything that leaves the machine.
+4. When you were told the change opened no development task: run the smallest check that can fail on the head and report the command and what it printed; and say whether the change is small as the dev skill (`delegated-engineering:dev`) defines it, quoting what makes it not small.
+5. Report each finding on one line: the file and line, the quoted line, what goes wrong and with what input. No finding without a quoted line. Say plainly when you found nothing.

@@ -1,0 +1,47 @@
+{
+  "name": "kc-journey-map-canvas",
+  "private": true,
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "type": "module",
+  "scripts": {
+    "doctor": "node lib/doctor.mjs",
+    "precanvas": "node lib/doctor.mjs",
+    "canvas": "concurrently -n server,client -c red,blue \"tsx watch ./server/canvas-server.ts\" \"vite dev --host\"",
+    "share": "vite dev --config vite.share.config.mts",
+    "typecheck": "tsc",
+    "test": "node --test --test-force-exit lib/*.test.mjs cli/*.test.mjs",
+    "starmap": "node cli/starmap.mjs",
+    "check:popup-browser": "node scripts/popup-browser-check.mjs"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.0.0",
+    "@tldraw/mermaid": "5.4.0",
+    "@tldraw/sync": "5.4.0",
+    "@tldraw/sync-core": "5.4.0",
+    "dompurify": "3.4.15",
+    "fastify": "^5.8.1",
+    "github-slugger": "^2.0.0",
+    "marked": "16.4.2",
+    "mermaid": "11.16.1",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1",
+    "tldraw": "5.4.0",
+    "yaml": "^2.6.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^6.0.1",
+    "concurrently": "^9.1.2",
+    "esbuild": "0.28.2",
+    "miniflare": "4.20260730.0",
+    "playwright": "1.56.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.16"
+  }
+}

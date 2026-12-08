@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "de-next": {
+      "source": {
+        "source": "github",
+        "repo": "iamcxa/delegated-engineering"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "delegated-engineering@de-next": true,
+    "delegated-engineering@delegated-engineering": false
+  }
+}

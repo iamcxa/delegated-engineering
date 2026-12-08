@@ -1,0 +1,340 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readProductMap } from '../lib/product-map-file.mjs'
+import { cardStatus, hierarchy, placementId, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
+
+const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
+const UNREACHABLE = 'unreachable'
+
+const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
+const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
+
+const COMMANDS = {
+  levels: {
+    usage: 'levels',
+    returns: 'Every level of the map (outcome, bet, slice, sub-slice, and unreachable when present) with its card count, in order from the root.',
+  },
+  cards: {
+    usage: 'cards --level LEVEL',
+    returns: 'The cards of one level, each with id, text, state, status, the number of children and the boards it sits on.',
+  },
+  show: {
+    usage: 'show --card CARD_ID',
+    returns: 'One card with its parents and its children in their order on the card\'s own board, first child first.',
+  },
+  find: {
+    usage: 'find --text TEXT',
+    returns: 'The cards whose text or id contains TEXT, ignoring case, each with its level.',
+  },
+  add: {
+    usage: 'add --parent CARD_ID --text TEXT --key KEY [--apply]',
+    returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service. The same KEY under the same parent never makes a second card.',
+  },
+  edit: {
+    usage: 'edit --card CARD_ID --text TEXT [--revision N --apply]',
+    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service, and a stale revision is refused.',
+  },
+}
+
+const DEFAULT_SERVICE_PORT = 5858
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+class Refusal extends Error {
+  constructor(error, next) {
+    super(error)
+    this.next = next
+  }
+}
+
+function parse(argv, helpCommand) {
+  const flags = new Map()
+  const rest = []
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--help' || arg === '-h') flags.set('help', true)
+    else if (arg.startsWith('--')) {
+      const equals = arg.indexOf('=')
+      if (equals > 2) {
+        flags.set(arg.slice(2, equals), arg.slice(equals + 1))
+        continue
+      }
+      const name = arg.slice(2)
+      if (name === 'apply') {
+        flags.set(name, true)
+        continue
+      }
+      const value = argv[i + 1]
+      if (value === undefined || value.startsWith('--')) throw new Refusal(`The flag ${arg} needs a value.`, helpCommand)
+      flags.set(name, value)
+      i++
+    } else rest.push(arg)
+  }
+  return { flags, command: rest[0], extra: rest.slice(1) }
+}
+
+function load(file) {
+  const model = readProductMap(file)
+  const { children, unreachable } = validateProductMap(model, { allowBroken: true })
+  const cards = new Map(model.cards.map((card) => [card.id, card]))
+  const types = hierarchy(model, children)
+  const parents = new Map(model.cards.map(({ id }) => [id, []]))
+  for (const [board, kids] of children) for (const id of kids) parents.get(id)?.push(board)
+  const level = (id) => types.get(id) ?? UNREACHABLE
+  return { model, cards, children, parents, level, unreachable }
+}
+
+function boardOrder(map) {
+  const ordered = []
+  const seen = new Set()
+  const walk = (root) => {
+    const queue = [root]
+    for (const board of queue) {
+      for (const id of map.children.get(board)) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        ordered.push(id)
+        queue.push(id)
+      }
+    }
+  }
+  walk(star)
+  for (const { id } of map.model.cards) {
+    if (seen.has(id) || map.parents.get(id).length) continue
+    seen.add(id)
+    ordered.push(id)
+    walk(id)
+  }
+  for (const { id } of map.model.cards) if (!seen.has(id)) ordered.push(id)
+  return ordered
+}
+
+function summary(map, id) {
+  const card = map.cards.get(id)
+  return {
+    id,
+    text: card.text,
+    level: map.level(id),
+    state: card.state,
+    status: cardStatus(map.cards, map.children, id),
+    children: map.children.get(id).size,
+    boards: map.parents.get(id),
+  }
+}
+
+function present(map, id) {
+  return { id, text: id === star ? map.model.title : map.cards.get(id).text }
+}
+
+const cardIdOf = (parent, key) => {
+  const hex = createHash('sha256').update(`${parent}\0${key}`).digest('hex')
+  return `card-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+async function call(service, action, body) {
+  let response
+  try {
+    response = await fetch(`${service}/product-map-api/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    })
+  } catch {
+    return { down: true }
+  }
+  const raw = await response.text()
+  let json
+  try { json = JSON.parse(raw) } catch { json = undefined }
+  return { ok: response.ok, status: response.status, body: json }
+}
+
+export async function run(argv, { script = process.argv[1] } = {}) {
+  const tool = `node ${quote(script)}`
+  let mapFile
+  let serviceFlag = ''
+  const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
+  let flags
+  let map
+  async function write(command) {
+    const apply = flags.get('apply') === true
+    const raw = flags.get('text')
+    if (!raw?.trim()) throw new Refusal('--text is required.', cmd('levels'))
+    const text = command === 'add' ? raw.trim() : raw
+    let id
+    let board
+    let key
+    let revision
+    let previewFlags
+    if (command === 'add') {
+      board = flags.get('parent')
+      key = flags.get('key')
+      if (!board) throw new Refusal('--parent is required.', cmd('levels'))
+      if (!key) throw new Refusal('--key is required: the same key makes a repeated add safe.', cmd('add', `${flag('parent', board)} ${flag('text', text)} --key a-short-name`))
+      if (board !== star && !map.cards.has(board)) throw new Refusal(`No card with id ${board}.`, cmd('find', `${flag('text', board)}`))
+      id = cardIdOf(board, key)
+      previewFlags = `${flag('parent', board)} ${flag('text', text)} ${flag('key', key)}`
+      const held = map.cards.get(id)
+      if (held && held.text !== text) {
+        throw new Refusal(`The key ${key} under ${board} already made the card ${id} with other text: ${JSON.stringify(held.text)}.`, cmd('show', `${flag('card', id)}`))
+      }
+    } else {
+      id = flags.get('card')
+      if (!id) throw new Refusal('--card is required.', cmd('levels'))
+      if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', `${flag('text', id)}`))
+      board = map.parents.get(id)[0]
+      if (!board) throw new Refusal(`No board holds the card ${id}, so the screen cannot edit it.`, cmd('show', `${flag('card', id)}`))
+      revision = map.cards.get(id).revision ?? 0
+      previewFlags = `${flag('card', id)} ${flag('text', text)}`
+      if (flags.has('revision')) {
+        const given = Number(flags.get('revision'))
+        if (!Number.isSafeInteger(given) || given < 0) throw new Refusal('--revision must be a whole number from 0.', cmd('edit', previewFlags))
+        revision = given
+      } else if (apply) throw new Refusal('--apply needs --revision: the revision of the card the preview showed.', cmd('edit', previewFlags))
+      if (map.cards.get(id).text === text) {
+        const current = map.cards.get(id).revision ?? 0
+        if (revision !== current) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
+        return { code: 0, out: { applied: false, unchanged: true, card: { id, text, revision: map.cards.get(id).revision ?? 0 }, next: cmd('show', `${flag('card', id)}`) } }
+      }
+    }
+    const change = command === 'add'
+      ? { add: { id, parent: board, text, key }, already: map.cards.has(id) }
+      : { edit: { id, from: map.cards.get(id).text, to: text, revision } }
+    if (!apply) {
+      const withRevision = command === 'edit' ? `${previewFlags} --revision ${revision}` : previewFlags
+      return { code: 0, out: { applied: false, change, next: cmd(command, `${withRevision} --apply`) } }
+    }
+
+    const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
+    let url
+    try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
+    if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
+    const base = url.origin
+    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} node --import tsx server/canvas-server.ts`
+    const noService = new Refusal(`No Star Map service answers at ${base}. add and edit write only through the running service; start it with the command in next (the screen needs its web server too, see PRODUCT-MAP.md), then run this command again.`, start)
+    const identity = await call(base, 'identity', {})
+    if (identity.down) throw noService
+    if (!identity.ok || typeof identity.body?.file !== 'string') {
+      throw new Refusal(`${base} answers, but not as a Star Map service that names its map. Start the service from this checkout.`, start)
+    }
+    let served
+    try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
+    if (served !== realpathSync(mapFile)) {
+      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
+    }
+    const send = async (action, body, retryCode) => {
+      let result = await call(base, action, body)
+      if (result.down) throw noService
+      if (!result.ok && result.body?.code === retryCode) {
+        await call(base, 'load', {})
+        result = await call(base, action, body)
+        if (result.down) throw noService
+      }
+      return result
+    }
+    if (command === 'add') {
+      const existed = map.cards.has(id)
+      const created = await send('create', { id, board, text }, 'missing-board')
+      if (!created.ok) throw new Refusal(`${created.body?.error ?? `The service answered ${created.status}.`} Nothing was written.`, cmd('add', previewFlags))
+      return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`) } }
+    }
+    const saved = await send('save', {
+      id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true,
+    }, 'missing-placement')
+    if (!saved.ok) {
+      const now = readProductMap(mapFile).cards.find((card) => card.id === id)
+      const stale = saved.body?.code === 'conflict' ? ` The card is now at revision ${now?.revision ?? 0}; read it again.` : ''
+      throw new Refusal(`${saved.body?.error ?? `The service answered ${saved.status}.`}${stale} Nothing was written.`, cmd('edit', previewFlags))
+    }
+    const published = await call(base, 'publish', saved.body)
+    if (published.down || !published.ok) {
+      throw new Refusal(`The file holds the edit (revision ${saved.body.revision}) but the screen was not updated: ${published.body?.error ?? 'the service stopped answering'}. Reload the screen.`, cmd('show', `${flag('card', id)}`))
+    }
+    return { code: 0, out: { applied: true, card: { id, text: saved.body.text, revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
+  }
+
+  try {
+    const parsed = parse(argv, `${tool} --help`)
+    flags = parsed.flags
+    const { command, extra } = parsed
+    mapFile = flags.get('map') === undefined ? undefined : resolve(flags.get('map'))
+    if (flags.has('service')) serviceFlag = ` ${flag('service', flags.get('service'))}`
+    if (flags.get('help') || command === 'help' || (!command && !flags.has('map'))) {
+      const name = command === 'help' ? extra[0] : command
+      const target = Object.hasOwn(COMMANDS, name ?? '') ? COMMANDS[name] : undefined
+      if (target) {
+        return { code: 0, out: { usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} ${target.usage}`, returns: target.returns, next: cmd('levels')} }
+      }
+      return {
+        code: 0,
+        out: {
+          tool: 'starmap',
+          about: 'Reads a Product Map file; add and edit change it only through the running service, and only with --apply. Every answer is JSON with a "next" field: the command to run next.',
+          usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
+          commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
+          more: cmd('levels', '--help'),
+          next: cmd('levels'),
+        },
+      }
+    }
+    if (!command) throw new Refusal('No command given.', `${tool} --help`)
+    if (!Object.hasOwn(COMMANDS, command)) throw new Refusal(`Unknown command: ${command}.`, `${tool} --help`)
+    if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${command} --help`)
+    try {
+      map = load(mapFile)
+    } catch (error) {
+      throw new Refusal(`Cannot read the map ${mapFile}: ${error.message}`, `${tool} --help`)
+    }
+
+    if (command === 'levels') {
+      const names = [...LEVELS, UNREACHABLE]
+      const counts = new Map(names.map((name) => [name, 0]))
+      for (const { id } of map.model.cards) counts.set(map.level(id), counts.get(map.level(id)) + 1)
+      const levels = names.filter((name) => counts.get(name) > 0).map((name) => ({ level: name, cards: counts.get(name) }))
+      return { code: 0, out: { map: map.model.title, levels, next: cmd('cards', `--level ${levels[0]?.level ?? 'outcome'}`) } }
+    }
+
+    if (command === 'cards') {
+      const level = flags.get('level')
+      if (!level) throw new Refusal('--level is required.', cmd('levels'))
+      if (![...LEVELS, UNREACHABLE].includes(level)) throw new Refusal(`Unknown level: ${level}.`, cmd('levels'))
+      const cards = boardOrder(map).filter((id) => map.level(id) === level).map((id) => summary(map, id))
+      return { code: 0, out: { level, cards, next: cards.length ? cmd('show', `${flag('card', cards[0].id)}`) : cmd('levels') } }
+    }
+
+    if (command === 'show') {
+      const id = flags.get('card')
+      if (!id) throw new Refusal('--card is required.', cmd('levels'))
+      if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', `${flag('text', id)}`))
+      const kids = [...map.children.get(id)].map((kid, index) => ({ order: index + 1, ...summary(map, kid) }))
+      const card = { ...summary(map, id), plan: map.cards.get(id).plan, source: map.cards.get(id).source }
+      const next = kids.length
+        ? cmd('show', `${flag('card', kids[0].id)}`)
+        : map.parents.get(id)[0] && map.parents.get(id)[0] !== star
+          ? cmd('show', `${flag('card', map.parents.get(id)[0])}`)
+          : cmd('levels')
+      return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, next } }
+    }
+
+    if (command === 'add' || command === 'edit') return await write(command)
+
+    const text = flags.get('text')
+    if (!text) throw new Refusal('--text is required.', cmd('levels'))
+    const needle = text.toLowerCase()
+    const matches = boardOrder(map)
+      .filter((id) => map.cards.get(id).text.toLowerCase().includes(needle) || id.toLowerCase().includes(needle))
+      .map((id) => summary(map, id))
+    return { code: 0, out: { text, matches, next: matches.length ? cmd('show', `${flag('card', matches[0].id)}`) : cmd('levels') } }
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    return { code: 1, out: { error: error.message, next: error.next } }
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const { code, out } = await run(process.argv.slice(2))
+  console.log(JSON.stringify(out, null, 2))
+  process.exitCode = code
+}

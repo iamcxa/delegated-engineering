@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "key": "delete_branch_on_merge",
+      "recommended": true,
+      "reason": "Pull requests 22 and 25: deleting merged branches from our own cleanup command could not be made safe; GitHub's own setting does it."
+    }
+  ]
+}

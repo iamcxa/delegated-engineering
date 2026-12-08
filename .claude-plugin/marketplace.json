@@ -1,0 +1,14 @@
+{
+  "name": "de-next",
+  "owner": {
+    "name": "Kent Chen"
+  },
+  "plugins": [
+    {
+      "name": "delegated-engineering",
+      "source": "./",
+      "description": "Delegated engineering, minimal: plan, build and learn with a first officer, run by Spacedock.",
+      "version": "0.1.4"
+    }
+  ]
+}

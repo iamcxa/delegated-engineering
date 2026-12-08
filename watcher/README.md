@@ -1,0 +1,238 @@
+# Watcher
+
+Install the program from the private base plugin with Python 3 on macOS or Linux.
+Choose a program directory and use the package-root path:
+
+```sh
+python3 -B "<package>/watcher/install.py" --program-dir /absolute/program-dir
+/absolute/program-dir/watcher list
+```
+
+There are two kinds of installation and no third.
+
+- Told no `--instance-dir`, the install keeps its settings in `~/.config/delegated-engineering/watcher`
+  and its state in `~/.local/state/delegated-engineering/watcher`, the same two folders for whoever
+  installs, so a reader such as a panel needs no setting to find them. Nothing about them is the
+  caller's to choose. The first install makes them, private, mode 0700. An update makes no folder: it
+  goes on only if the installation's record is exactly these two folders as they resolve for this home,
+  and both are there, private and usable by their owner. A folder that has become a link to somewhere
+  else, a record made under another home, and a folder that has gone are refused.
+  This kind keeps no copy of the watcher program. Its launcher runs `<package>/watcher/launch.py`, which finds the
+  Claude plugin that is installed now (`~/.claude/plugins/installed_plugins.json`, the one user install, at an
+  absolute path) and runs the watcher inside it. So updating the plugin updates the watcher at its next pass, and
+  every plugin update is a change to the running watcher: read `watcher list` afterwards. A list that cannot be
+  read or holds an entry it does not understand, two user installs, a path that is not absolute and a listed copy
+  with no watcher stop the watcher with the reason, and so does no user install at all. The installer refuses in
+  the same cases. A copy of the plugin in Codex is not run: a machine with the plugin in Codex alone uses the
+  other kind of installation.
+- Told `--instance-dir`, the install keeps its state in `<instance-dir>/state`, as it always has, and an
+  update must name the same directory. A reader that looks only in the fixed folders does not see such
+  an install, nor a copy of the program run without the installer, which keeps to its own folder.
+
+Whichever copy starts a pass, one pass runs at a time: the state folder holds the lock (`tick.lock`), and a
+start that finds it held skips. `heartbeat.json` there says when the last pass started and finished, its result
+and the program that ran it, and `watcher list` prints that line, so anyone can tell that the watcher is running
+and from where.
+
+Run the installer from the new plugin bytes when updating an installation told `--instance-dir`, or when
+`<package>/watcher/launch.py` itself has changed. It switches the active program files together and moves no state. After any install, moving the state folder away makes the watcher start
+an empty one at its next tick; the installer cannot see that. A first install leaves the watcher
+without a schedule or registered watch. Schedule the installed `watcher tick`
+entry under the site's existing timer if the operator has that authority.
+The entry is the same for macOS launchd and Linux cron.
+
+## Service notices
+
+The watcher writes notice text and its intended recipient and host to
+`service-notices.jsonl` in its state directory. The journal uses the watcher identity
+and records submissions separately. Keep this file private. A record with
+`status: logged` and `queued_at` is recoverable. The timer only adds journal
+notices; `notified_at` stays empty until the registered service sender
+(below) reads its own message back on the recipient's timeline.
+
+The responsible operator reads outstanding notices with `watcher journal`.
+Use `--recipient AGENT_ID` to narrow the queue or `--all` to include reviewed
+events. After reviewing an exact notice, use `watcher journal --ack EVENT_ID`
+to record the review. Use the notice's ordinary task route for any action and
+the existing `watcher ack` for an open watch condition. A journal acknowledgement
+records the operator's review by event ID. Actual receipt, authority,
+and work completion still need their own task receipts.
+
+To suspend this transport, pause the same watcher timer and retain the journal
+and private state. Restore only a watcher revision with the service transport.
+Keep earlier alert and acknowledgement records alongside the new journal.
+
+## Stopped work
+
+Each timer pass reads `projects.json` in the settings folder (no file: nothing
+happens): a list of `{"root", "notify", "notify_host", "stopped_minutes"}`, with
+`root` an absolute project path, `notify` the first officer's Paseo agent ID,
+`notify_host` `local` (another host is not woken) and `stopped_minutes` the quiet
+time, default 30. An entry may also carry `"workflows"`, absolute workflow
+folders, when `spacedock status --boot --json` in the root cannot pick one.
+
+The watcher's Python (the `python3` its installed wrapper runs) needs PyYAML:
+the stage flags are read from the workflow page with it. Without it no
+stopped-work notice is written, and `alerts.log` shows `STOPPED-WORK-ERROR`
+with `no stage flags from the workflow page`.
+
+For each card at a working stage (the card is not archived, has no
+`gate-readiness`, and its stage is not one the workflow page's `README.md`
+frontmatter flags `initial`, `gate` or `terminal`; and the card is listed by
+`spacedock status --next` as dispatchable, or has a `worktree:`),
+whose newest activity is older than
+`stopped_minutes`, the pass writes one `kind: stopped-work` notice per target to
+the journal: each non-archived Paseo agent whose working directory is the card's
+`worktree:`, and the `notify` agent. Activity is the newer of the card file's (its path from
+`spacedock status --resolve`, so a folder card's `index.md` too) newest commit and the task worktree's `HEAD` commit. A running agent gets no
+notice. A notice is keyed by the workflow folder's full path, so two workflows
+with the same folder name in one root each get their own. The sender enforces the same backoff when it transmits: one send per
+card, target and activity per window, however many notices queued meanwhile. The next notice for the same target and activity waits 30, then 60,
+then 120, then 240 minutes; a new commit starts the count again. Cards come
+from `spacedock status`; nothing registers a card.
+
+A failing `spacedock` or `paseo ls` is logged in `alerts.log` and the rest of
+the pass runs. `alerts.log` is opened without following a link.
+
+## Registered local sender
+
+The host operator registers a dedicated, deterministic Agent Client Protocol
+(ACP) provider on Paseo 0.19.1. Configure a provider with `extends: "acp"`,
+`options: {"supportsMcpServers": false}`, and this command array:
+
+```json
+["/path/to/installed/watcher", "service-sender", "--paseo", "/path/to/paseo", "--paseo-home", "/path/to/local/daemon"]
+```
+
+Start one dedicated service agent with that provider. Its process uses the
+agent identity issued by Paseo. Then write that full agent ID, atomically and
+mode 0600, to `service-sender.json` in the settings folder:
+
+```json
+{"agent_id":"<registered-service-agent-id>"}
+```
+
+Only the agent named there sends, and only while Paseo shows it registered and
+not archived. It delivers every `stopped-work` notice to a local recipient that
+is not running and has not acknowledged it, with
+`paseo send --no-wait --behavior queue` under its own identity, never the
+operator's. Right before it sends,
+the sender checks the card again: if it is archived, at another stage or at a
+non-working one, or has a newer commit than the notice names, the notice is
+dropped, acknowledged in the journal, and one `STOPPED-WORK-DROPPED` line goes to
+`alerts.log`. An optional `"event_ids"` list of 32-hex journal event IDs adds
+other notices by hand.
+
+An accepted queue response appears in `submission.result`. A matching native
+agent message from the service agent on the recipient's timeline supplies
+`notified_at` and `notification_message_id`. If submission was interrupted or
+only acceptance is visible, the sender reads the timeline on later passes for a
+day and never sends the notice again or through another sender. Remove
+`service-sender.json` to stop sending. After a daemon restart or provider
+shutdown, verify the registered service agent resumed before relying on delivery.
+
+## Private state
+
+Keep seat settings, paths to continuity records, allowed job commands
+and watcher state outside the distribution. The installer supplies
+`WATCHER_CONFIG_DIR`, and `WATCHER_INSTALL_STATE` where the state is not inside it.
+`seat.json`, `continuity.json` and `jobs-allowed.json`
+are read from the first; a `seat-context-levels.json` left by an earlier install is
+no longer read. Legacy
+`WATCHER_STATE`, `WATCHER_SEAT` and `WATCHER_CEILINGS` overrides still apply; `WATCHER_STATE`
+comes before the installer's state directory.
+`WATCHER_PASEO_RECORDS`, `WATCHER_CLAUDE_PROJECTS` and `WATCHER_CODEX_SESSIONS`
+select alternate local reader directories.
+
+Set `WATCHER_SPACEDOCK_INTAKE_DIR` to the private Spacedock folder holding
+`intake.json`. The role-aware entry adds a `roles` object to the existing
+schema version 1 intake. The sole duty writer prepares that information in the
+established state checkout. Host-specific directories and identities stay there.
+
+- `chief` and optional `on-duty` identify stable assignments. Each role records `holder`, `generation`,
+  `grant`, `checkpoint`, `conversation_url` and an optional `successor`.
+  A holder has `agent_id`, `server_id`, `workspace` and `parent` (parent
+  identity or null for an actual top-level role). An optional `parent_role`
+  resolves the current responsible parent.
+- `watcher intake role ROLE` reads this assignment. Each holder uses
+  `watcher register TARGET --seat-role ROLE --alert-to seat` with the
+  valid context options for its provider. The watcher reads the current
+  assignment before a tick and suppresses stale bound watches. Every watch alerts once
+  on context, at 90 percent, whatever the provider and the role. `--levels` and
+  `--ctx-pct` are retired: both are accepted and ignored, and a saved watch is moved
+  to that one line where it is next read. A watch registered with `--ctx-tokens`
+  alerts at that count of tokens instead.
+- Use one authoritative duty watcher and one writable checkout. The checkout's
+  lock and generation checks serialize promotion. A confirmed successor joins
+  the existing sibling placement or the verified successor to the responsible
+  parent. The duty actor records `watcher intake promote --help` inputs from
+  the actual launch and checkpoint acknowledgement. Commit the updated record
+  through the private state workflow once verified.
+
+## Decisions and continuity
+
+A question uses its stable source ID, actual presentation time, the written
+grant and `authority` (routine, captain or urgent). The duty record carries
+an `answer_check` with the same `id`, observed `at` and `state`. An
+`answered` check includes the first-hand `source` and `answered_at`.
+The observer supplies the verified answer or absence. At the first tick after
+three minutes with an observable absent answer, the watcher queues one notice
+to the current duty route. The service journal keeps queued notices available
+for review. The current duty writer rechecks the authoritative source
+before running `watcher intake decide` with the result. With no appointed
+on-duty Deputy Chief, the Chief receives the notice and can record the
+Captain's answer. Only the appointed on-duty Deputy Chief may use this entry to
+sign under a matching grant. Silence adds no authority.
+The duty command relies on the private checkout and current Paseo actor. It
+cannot independently certify a user chat or replace the operator's permission
+boundary.
+
+Register the continuity workflow's episode directory and base in the private
+`continuity.json`. The holder publishes the short note from the threshold
+prompt to private Spacedock state. The episode pins the native session, note
+reference, digest and time plus the applicable role documents. On local Codex
+and Claude the watcher reads native compaction records and queues the pinned
+note and role documents for the enrolled holder in the service journal. The verifier accepts the
+episode after checking the holder's substantive readback. Keep observed missing
+events, mismatching records and pending receipts open. The source tests exercise
+these entry points with simulated Paseo and transcript events. Remote watcher
+continuity and other provider adapters need separate evidence.
+
+`python3 -B <package>/watcher/test_package.py` runs the isolated installation, update, seat,
+decision and continuation checks from this directory.
+
+## Adopting the removal of the domain deputy
+
+The package has no domain deputy (docs/adr/0139). A role named `domain-deputy:NAME` is retired. Its row stays
+readable through `watcher intake role`. `watcher register --seat-role` and `watcher intake promote` refuse it. A
+watch bound to it stops at the next tick with `role-retired`; a stopped one with an undelivered end notice sends
+nothing more and keeps that notice under `end_retry_settled`.
+
+A role still answers to a retired one when its `parent_role` names one, or when it has no `parent_role` and its
+literal `parent` holds a retired row and no live one. Until adopted, its alerts go to the `chief` holder and it
+cannot be promoted. A parent that also holds a live role (the on-duty Deputy Chief, a custom role) is a live
+parent and nothing changes for it, with one exception: a first officer's parent is the Chief of Staff
+(`seat-and-first-officer v10` E23). A role named `first-officer:NAME` whose recorded parent is not the `chief` holder
+is treated the same way as a role under a retired parent, whoever else that parent also is. A first officer
+recorded under another name is adopted with `watcher intake adopt ROLE --first-officer`.
+`<package>/watcher/test_package.py` holds each of these on rows
+written before the upgrade.
+
+The duty writer adopts each such role once, in the state checkout, before its first officer resumes:
+
+1. `watcher intake route ROLE` prints who the role's alerts go to now, `to_chief` (whether that is the `chief`
+   holder) and, for each active watch bound to the
+   role, its id, its end time and the recipient that watch itself sends to, an explicit `--alert-to` included.
+2. Carry each open question id and each handback the deputy still owed to the Chief of Staff once, and record where.
+3. `watcher intake adopt ROLE` sets the row's parent to the Chief and `parent_role` to `chief`, and keeps the old
+   values under `adopted_from`. The holder and generation do not change, so the watch already registered stays
+   the one watch; do not register another. Running it again changes nothing. Reparent the session on the host
+   too: the roster and the host must agree, and the watcher changes no host.
+4. `watcher intake route ROLE` again: for a first officer `to_chief` must read `true` (if it does not, the role
+   is one under another name: run step 3 with `--first-officer`); `alerts_to` is the Chief's holder, and `active_watches` lists the original
+   ids, each with the recipient it sends to. Stop and replace, as a renewal is done, only a watch whose own
+   recipient is still the former deputy; `register` always makes a new watch.
+5. Resume the first officer only after step 4.
+
+Not covered: a watch registered with an explicit `--alert-to` naming the former deputy and no `--seat-role`; the
+watcher cannot tell that recipient from any other, so `watcher list` is read for it by hand.

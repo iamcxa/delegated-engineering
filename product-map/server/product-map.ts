@@ -1,0 +1,208 @@
+import { resolve } from 'node:path'
+import type { FastifyInstance } from 'fastify'
+import type { TLSocketRoom } from '@tldraw/sync-core'
+import { TLDOCUMENT_ID } from '@tldraw/tlschema'
+import { patchRoom, prepareDoc } from './host/core'
+import type { NodeHost } from './host/node'
+import {
+ hierarchy, pageId, placementId, ProductMapError, project, readEdit,
+ reorderPlacements, requireCapacity, revisionOf, room, schemaVersion,
+ setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
+} from '../lib/product-map.mjs'
+import { t } from '../lib/product-map-labels.mjs'
+import { readProductMap, writeProductMap } from '../lib/product-map-file.mjs'
+
+type Card = { id: string; text: string; revision?: number; type?: string }
+type CanvasRoom = TLSocketRoom<any, any>
+type RequestFields = {
+ id?: string; card?: string; board?: string; text?: string; revision?: number;
+ ordered?: string[]; linked?: boolean; milestone_id?: string | null;
+ length_days?: number; working_days_per_week?: number; daily_minutes?: number;
+}
+const allRecords = (canvas: CanvasRoom) => new Map(canvas.getCurrentSnapshot().documents.map(
+ ({ state }): [string, typeof state] => [state.id, state],
+))
+const managed = (id: string) => id.startsWith('page:product-') || id.startsWith('shape:product-')
+
+async function createCard(file: string, canvas: CanvasRoom, { id, board, text }: RequestFields) {
+ if (typeof id !== 'string' || !/^card-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ||
+     typeof board !== 'string' || typeof text !== 'string' || !text.trim()) {
+  throw new ProductMapError('invalid-create', t('error.invalid-create'), 422)
+ }
+ await patchRoom(canvas, () => {
+  const model = readProductMap(file)
+  const records = allRecords(canvas)
+  if ((board !== star && !model.cards.some(card => card.id === board)) || records.get(pageId(board))?.typeName !== 'page') {
+   throw new ProductMapError('missing-board', t('error.missing-board'))
+  }
+  if (model.cards.some(card => card.id === id)) {
+   if (!model.placements.some(edge => edge.board === board && edge.card === id)) {
+    throw new ProductMapError('conflict', t('error.conflict-id'), 409, { messageCode: 'conflict-id' })
+   }
+   const missing = project(model, records, id).filter(record => !records.has(record.id))
+   return prepareDoc('PATCH', { put: missing })
+  }
+
+  const pages = new Set([pageId(star), ...model.cards.map(card => pageId(card.id)), pageId(id)])
+  for (const record of records.values()) {
+   if (record.typeName === 'page') pages.add(record.id)
+  }
+  requireCapacity(pages.size)
+  model.cards.push({ id, text: text.trim(), state: null })
+  const rank = model.placements.filter((edge: { board: string }) => edge.board === board).length + 1
+  model.placements.push({ board, card: id, rank })
+  model.schema_version = schemaVersion
+  const patch = prepareDoc('PATCH', { put: project(model, records, id) })
+  writeProductMap(file, model)
+  return patch
+ })
+ return { card: id }
+}
+
+export function registerProductMap(app: FastifyInstance, host: NodeHost) {
+ const configured = process.env.PRODUCT_MAP_FILE
+ if (!configured) return
+ if (process.env.JOURNEY_PRIVATE_DIR || process.env.JOURNEY_HUMAN_CONFIG) {
+  throw new Error('The product map is available only in the local development canvas.')
+ }
+ const file = resolve(configured)
+ let queue: Promise<unknown> = Promise.resolve()
+
+ app.post<{ Params: { action: string } }>('/product-map-api/:action', async (request, response) => {
+  const origin = request.headers.origin
+  if (origin && origin !== host.origin) {
+   return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
+  }
+  const action = request.params.action
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings'].includes(action)) {
+   return response.code(404).send()
+  }
+  const run = queue.then(async () => {
+   if (action === 'identity') return { file }
+   const input: RequestFields = request.body ? JSON.parse(String(request.body)) : {}
+   if (action === 'discard' && (typeof input.card !== 'string' || typeof input.id !== 'string')) {
+    throw new ProductMapError('missing-placement', t('error.missing-placement'), 422)
+   }
+   if (action === 'create') return createCard(file, await host.openRoom(room), input ?? {})
+   const model = readProductMap(file)
+   const canvas = await host.openRoom(room)
+   if (action === 'batch-settings' || action === 'cycle-settings') {
+    const batchSettings = {
+     length_days: input.length_days as number,
+     working_days_per_week: input.working_days_per_week as number,
+     daily_minutes: input.daily_minutes as number,
+    }
+    validateBatchSettings(batchSettings)
+    model.batch_settings = batchSettings
+    delete model.cycle_settings
+    model.schema_version = schemaVersion
+    validateProductMap(model)
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     const docPut = project(model, records).filter((record: { id: string }) => record.id === TLDOCUMENT_ID)
+     writeProductMap(file, model)
+     return prepareDoc('PATCH', { put: docPut })
+    })
+    return { batch_settings: batchSettings }
+   }
+   if (action === 'project-parent') {
+    const { card, board, linked } = input
+    if (typeof card !== 'string' || typeof board !== 'string' || typeof linked !== 'boolean') {
+     throw new ProductMapError('invalid-parents', t('error.invalid-parents'), 422)
+    }
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     const { changed } = setBetParent(model, card, board, linked)
+     if (!changed) return prepareDoc('PATCH', {})
+     const targetPage = pageId(board)
+     const put = project(model, records).filter((record: { typeName?: string; parentId?: string; meta?: { productMap?: { card?: string } } }) =>
+      record.meta?.productMap?.card === card || (record.typeName === 'shape' && record.parentId === targetPage))
+     const removedShape = shapeId(placementId(board, card))
+     const remove = !linked && records.has(removedShape) ? [removedShape] : []
+     writeProductMap(file, model)
+     return prepareDoc('PATCH', { put, remove })
+    })
+    return { card, board, linked }
+   }
+   if (action === 'reorder') {
+    const { board, ordered } = input
+    if (typeof board !== 'string' || !Array.isArray(ordered) || ordered.some(item => typeof item !== 'string')) {
+     throw new ProductMapError('invalid-reorder', t('error.invalid-reorder'), 422)
+    }
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     reorderPlacements(model, board, ordered)
+     model.schema_version = schemaVersion
+     validateProductMap(model)
+     const targetPage = pageId(board)
+     const put = project(model, records).filter((record: { typeName?: string; parentId?: string }) =>
+      record.typeName === 'shape' && record.parentId === targetPage)
+     writeProductMap(file, model)
+     return prepareDoc('PATCH', { put })
+    })
+    return { board }
+   }
+   if (action === 'save') {
+    const { card, changed } = readEdit(model, allRecords(canvas), input)
+    if (changed) model.schema_version = schemaVersion
+    validateProductMap(model)
+    const types = hierarchy(model)
+    const isNoopAssignment = !changed && input.milestone_id !== undefined
+    if (!isNoopAssignment && (changed || model.schema_version !== schemaVersion || model.cards.some((entry: Card) => entry.type !== types.get(entry.id)))) {
+     writeProductMap(file, model)
+    }
+    return { card: card.id, text: card.text, revision: revisionOf(card) }
+   }
+
+   const card = model.cards.find((item: Card) => item.id === input.card)
+   if (action === 'publish' && (!card || revisionOf(card) !== input.revision || card.text !== input.text)) {
+    throw new ProductMapError('conflict', t('error.conflict'))
+   }
+
+   await patchRoom(canvas, () => {
+    const records = allRecords(canvas)
+    const putAll = project(model, records)
+    const put = action === 'load' ? putAll : putAll.filter((record: { id: string; parentId?: string; meta?: { productMap?: { card?: string; board?: string } } }) => {
+     if (record.meta?.productMap?.card === input.card) return true
+     const boardMatch = model.placements.some((edge: { board: string; card: string }) => edge.card === input.card && pageId(edge.board) === record.parentId)
+     return boardMatch
+    })
+    const wanted = new Set(putAll.map(({ id }: { id: string }) => id))
+    if (action === 'discard') {
+     return prepareDoc('PATCH', { put: putAll.filter((record: { id: string }) => record.id === input.id && managed(record.id)) })
+    }
+    const remove: string[] = []
+    if (action === 'load') {
+     const obsoletePages = new Set<string>()
+     for (const [id, value] of records) {
+      if (!managed(id) || wanted.has(id)) continue
+      remove.push(id)
+      if (value.typeName === 'page') obsoletePages.add(id)
+     }
+     if ([...records.values()].some(record => 'parentId' in record && typeof record.parentId === 'string' && obsoletePages.has(record.parentId) && !managed(record.id))) {
+      throw new ProductMapError('board-in-use', t('error.board-in-use'), 422)
+     }
+     requireCapacity(putAll.filter((record: { typeName: string }) => record.typeName === 'page').length +
+      [...records.values()].filter(record => record.typeName === 'page' && !managed(record.id) && !wanted.has(record.id)).length)
+    }
+    return prepareDoc('PATCH', { put, remove })
+   })
+   return { card: card?.id, text: card?.text, revision: card ? revisionOf(card) : undefined }
+  })
+  queue = run.catch(() => {})
+  try {
+   return await run
+  } catch (error) {
+   if (error instanceof ProductMapError) {
+    return response.code(error.status).send({
+     code: error.code,
+     messageCode: error.messageCode,
+     params: error.params,
+     error: error.message,
+    })
+   }
+   request.log.error(error)
+   return response.code(503).send({ code: 'unavailable', messageCode: 'unavailable', error: t('error.unavailable') })
+  }
+ })
+}
