@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sys
 
-PLUGIN = "delegated-engineering@delegated-engineering"
+PLUGIN = "delegated-engineering@de-next"
 
 
 class Unusable(Exception):

@@ -243,7 +243,7 @@ else:
     def installer(self, *args, code=0):
         return self.command(sys.executable, "-B", PACKAGE / "install.py", "--program-dir", self.prefix, *args, code=code)
 
-    PLUGIN = "delegated-engineering@delegated-engineering"
+    PLUGIN = "delegated-engineering@de-next"
 
     def plugin(self, home, side="claude", version="0.44.0", listed=True):
         """A copy of this package's watcher as the plugin installed on one side of a home folder; returns the program."""
@@ -437,6 +437,7 @@ else:
                  ("only Codex", dict(codex=1), "lists no user install"),
                  ("Claude has only a project install", dict(claude=entry(scope="project"), codex=1), "lists no user install"),
                  ("Claude lists other plugins", dict(claude=lambda copy: {"version": 2, "plugins": {}}, codex=1), "lists no user install"),
+                 ("Claude lists only the old id", dict(claude=lambda copy: {"version": 2, "plugins": {"delegated-engineering@delegated-engineering": [user(copy)]}}, codex=1), "lists no user install"),
                  ("Claude lists no install of this one", dict(claude=lambda copy: listed(), codex=1), "lists no user install"),
                  ("neither", dict(), "lists no user install"),
                  ("Claude's list is not JSON", dict(claude=lambda copy: "{", codex=1), "cannot be read"),
