@@ -12,10 +12,10 @@ spec.loader.exec_module(walk)
 
 
 class WalkTests(unittest.TestCase):
-    def run_card(self, scope, report='', older=''):
+    def run_card(self, scope, report='', older='', heading='verify'):
         with tempfile.TemporaryDirectory() as tmp:
             card = Path(tmp) / 'card.md'
-            card.write_text('## Scope\n' + scope + '\n' + older + '\n## Stage Report: verify\n' + report, encoding='utf-8')
+            card.write_text('## Scope\n' + scope + '\n' + older + '\n## Stage Report: ' + heading + '\n' + report, encoding='utf-8')
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = walk.check_walk(Path('.'), [str(card)])
@@ -67,3 +67,14 @@ class WalkTests(unittest.TestCase):
             missing = subprocess.run([str(entry), 'check', 'walk', str(card.parent / 'missing')], capture_output=True, text=True)
             self.assertEqual(missing.returncode, 2)
             self.assertEqual(len(missing.stderr.splitlines()), 1)
+
+    def test_newest_suffixed_report_with_walk(self):
+        self.assertEqual(self.run_card('Walk: user | see it', 'Walk run: user | v1 | proof | see it', heading='verify (cycle 2)'), (0, 'ok\n'))
+
+    def test_newest_suffixed_report_without_walk(self):
+        older = '## Stage Report: verify\nWalk run: user | v1 | proof | see it'
+        self.assertEqual(self.run_card('Walk: user | see it', older=older, heading='verify (cycle 2)'), (1, 'see it\n'))
+
+    def test_none_reason_contains_separator(self):
+        self.assertEqual(self.run_card('Walk: user | see it', 'Walk run: none | a | b | see it'), (0, 'ok\n'))
+        self.assertEqual(self.run_card('Walk: user | see it', 'Walk run: none |  |  | see it'), (1, 'see it\n'))

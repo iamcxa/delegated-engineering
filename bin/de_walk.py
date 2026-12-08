@@ -14,7 +14,7 @@ def check_walk(plugin_root, rest_args):
         return 2
     sections = re.split(r'(?m)^## (.+?)\s*$', card)
     scope = next((sections[i + 1] for i in range(1, len(sections) - 1, 2) if sections[i] == 'Scope'), '')
-    reports = [sections[i + 1] for i in range(1, len(sections) - 1, 2) if sections[i] == 'Stage Report: verify']
+    reports = [sections[i + 1] for i in range(1, len(sections) - 1, 2) if re.fullmatch(r'Stage Report: verify(?: \(.*\))?', sections[i])]
     normalize = lambda value: ' '.join(value.split())
     owed = []
     for line in scope.splitlines():
@@ -29,8 +29,8 @@ def check_walk(plugin_root, rest_args):
         fields = [normalize(field) for field in match[1].split(' | ')]
         if len(fields) == 4 and fields[0] in ('user', 'agent') and all(fields):
             answered.add((fields[0], fields[3]))
-        elif len(fields) == 3 and fields[0] == 'none' and all(fields):
-            answered.update((reader, fields[2]) for reader in ('user', 'agent'))
+        elif len(fields) >= 3 and fields[0] == 'none' and any(fields[1:-1]) and fields[-1]:
+            answered.update((reader, fields[-1]) for reader in ('user', 'agent'))
     missing = [criterion for reader, criterion in owed if '|' in criterion or (reader, criterion) not in answered]
     if missing:
         print('\n'.join(missing))
