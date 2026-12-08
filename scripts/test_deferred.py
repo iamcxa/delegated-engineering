@@ -4,6 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import io
+import os
+from contextlib import redirect_stdout
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,6 +127,22 @@ class Lookup(unittest.TestCase):
         self.put("pr-1/deeper/index.md", card("- src/e.py | pr-1/f3 | too deep"))
         self.put("_archive/old/rv-three.md", card("- src/f.py | rv-three/f1 | too deep"))
         self.assertEqual([l.split(" | ")[0] for l in self.find(".")], ["src/parser.py", "src/b.py", "src/c.py"])
+
+    def test_cards_in_a_separate_state_folder_are_all_read(self):
+        state = self.dir / deferred.STATE
+        stub = self.dir / "stub"
+        stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{{\"entity_dir\":\"{state}\",\"state_backend\":\"split-root\"}}'\n")
+        stub.chmod(0o755)
+        self.put("README.md", "# workflow\n")
+        self.put(f"{deferred.STATE}/README.md", card("- src/x.py | readme/f1 | not a card"))
+        self.put(f"{deferred.STATE}/rv-one.md", card("- src/a.py | rv-one/f1 | flat"))
+        self.put(f"{deferred.STATE}/pr-1/index.md", card("- src/b.py | pr-1/f1 | folder"))
+        self.put(f"{deferred.STATE}/_archive/rv-two.md", card("- src/c.py | rv-two/f1 | archived"))
+        self.put(f"{deferred.STATE}/{deferred.STATE}/index.md", card("- src/d.py | nested/f1 | nested state"))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SPACEDOCK_BIN": str(stub)}), redirect_stdout(out):
+            self.assertEqual(deferred.main(["deferred.py", str(self.dir), "."]), 0)
+        self.assertEqual([l.split(" | ")[0] for l in out.getvalue().splitlines()], ["src/a.py", "src/b.py", "src/c.py"])
 
 
 class Command(unittest.TestCase):

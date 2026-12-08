@@ -39,7 +39,7 @@ def cards(cards_dir):
     for base in (root, root / "_archive"):
         found = sorted(base.glob("*.md")) + sorted(base.glob("*/index.md"))
         for card in found:
-            if card.name != "README.md" and card.parent.name != STATE:
+            if card.name != "README.md" and (card.parent.name != STATE or card.parent in (root, base)):
                 yield card
 
 
