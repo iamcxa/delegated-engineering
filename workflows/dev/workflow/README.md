@@ -41,7 +41,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minute
 
 The first officer states the task and he confirms it (PROTOCOL 4).
 
-- **Outputs:** `## Scope`: the outcome, how it is proved (a command and what it prints, or what he will see), what is not included, and `estimate`; then three lines that set its effort: `Aligned first:` (which of the `Cut` steps, or none), `Proofs:` (which it owes), `Models:` (the model and thinking level for build and for verify). It also states its contract, one line each: `Inputs:` (what the proof's cases start from), `Outputs:` (what each must produce), `Crosses:` (exactly `none`, or the places the change touches as a comma-separated list of at least two: two modules, two repositories, a document and the code it describes, a producer and its consumer; each field once), one `Contract: <place> -> <place>: <signature, file format, command flags or API shape>` for each neighbouring pair in `Crosses:`, and, across more than one place, `Order:` (the order of its slices); and three lines that name its shortest path, each stated once with text after the colon: `Shortest path:` (the shortest way to meet the need), `Does not touch:` (the existing rules, formats, files or behaviours it leaves alone), `Why not shorter:` (what a still shorter way would cost), which a task filed from a plan gets at `scope`. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py <card>` must print `ok` before `gate prepare`; a task filed from a plan has the lines copied from it.
+- **Outputs:** `## Scope`: the outcome, how it is proved (a command and what it prints, or what he will see), what is not included, and `estimate`; then three lines that set its effort: `Aligned first:` (which of the `Cut` steps, or none), `Proofs:` (which it owes), `Models:` (the level for build, verify and review). It also states its contract, one line each: `Inputs:` (what the proof's cases start from), `Outputs:` (what each must produce), `Crosses:` (exactly `none`, or the places the change touches as a comma-separated list of at least two: two modules, two repositories, a document and the code it describes, a producer and its consumer; each field once), one `Contract: <place> -> <place>: <signature, file format, command flags or API shape>` for each neighbouring pair in `Crosses:`, and, across more than one place, `Order:` (the order of its slices); and three lines that name its shortest path, each stated once with text after the colon: `Shortest path:` (the shortest way to meet the need), `Does not touch:` (the existing rules, formats, files or behaviours it leaves alone), `Why not shorter:` (what a still shorter way would cost), which a task filed from a plan gets at `scope`. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py <card>` must print `ok` before `gate prepare`; a task filed from a plan has the lines copied from it.
 - **Gate content:** the `## Scope` section. His approval starts the build and is his only decision on this task unless a hard stop, a narrowing of the scope (PROTOCOL 5) or one of the three cases of PROTOCOL 11 comes up.
 - **Bad:** a proof nobody can run; a change across two places with no `Contract:` line for the boundary.
 
@@ -93,12 +93,12 @@ This project's own risk surfaces, beside the ones the dev skill names and the AD
 
 ## Models
 
-The model and reasoning of each role are in `MODELS.md` at the plugin root; one table serves every workflow and `scripts/council.py`.
+Take the model and reasoning from the level in the scope's `Models:` line using `MODELS.md` at the plugin root. If no level is named, use `medium`.
 
-- The verify and review run in another family than the build (PROTOCOL 9).
-- Whether the work is simple or complex is judged at scope.
+- Dispatch the build on Codex first.
+- Verify and review run in another family than the build (PROTOCOL 9).
 
-Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the `verify-review complex` row (`MODELS.md`) of another family.
+Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the `complex` level in `MODELS.md` of another family.
 
 ## Task template
 
