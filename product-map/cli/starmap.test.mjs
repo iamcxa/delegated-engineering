@@ -60,7 +60,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['levels', 'cards', 'show', 'find', 'add', 'edit', 'export', 'import'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'init', 'levels', 'cards', 'show', 'find', 'add', 'edit', 'export', 'import'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -307,7 +307,14 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   writeFileSync(clashing, JSON.stringify({ ...carried, assets: carried.assets.map((upload) => ({ ...upload, data: Buffer.from('other bytes').toString('base64') })) }))
   const clash = await apply(target.service, target.mapFile, 'import', '--in', clashing, '--apply')
   assert.equal(clash.code, 1)
-  assert.match(clash.out.error, /already holds an uploaded file named probe\.png with other bytes/)
+  assert.match(clash.out.error, /would change or remove: upload probe\.png\. Nothing was replaced/)
+  assert.ok(Buffer.from(await (await fetch(`${target.service}${uploadPath}`)).arrayBuffer()).equals(PNG))
+  const preview = await apply(target.service, target.mapFile, 'import', '--in', clashing)
+  assert.deepEqual(preview.out.loses, ['upload probe.png'])
+  assert.doesNotMatch(preview.out.next, /--replace/)
+  assert.equal((await apply(target.service, target.mapFile, 'import', '--in', clashing, '--apply', '--replace')).code, 0)
+  assert.equal(Buffer.from(await (await fetch(`${target.service}${uploadPath}`)).arrayBuffer()).toString(), 'other bytes')
+  assert.equal((await apply(target.service, target.mapFile, 'import', '--in', file, '--apply', '--replace')).code, 0)
   assert.ok(Buffer.from(await (await fetch(`${target.service}${uploadPath}`)).arrayBuffer()).equals(PNG))
 
   const stripped = join(dir, 'stripped.tldr')
@@ -338,6 +345,33 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   const malformed = await apply(target.service, target.mapFile, 'import', '--in', invalid)
   assert.equal(malformed.code, 1)
   assert.match(malformed.out.error, /not a tldraw file/)
+})
+
+test('init creates an empty map once, and its next adds an outcome', async () => {
+  const fresh = join(dir, 'new-folder', 'fresh.json')
+  const made = starmap('--map', fresh, 'init', '--title', 'Fresh map')
+  assert.equal(made.code, 0, JSON.stringify(made.out))
+  assert.equal(starmap('--map', fresh, 'levels').out.map, 'Fresh map')
+  const again = starmap('--map', fresh, 'init', '--title', 'Other')
+  assert.equal(again.code, 1)
+  assert.match(again.out.error, /already exists/)
+  assert.equal(starmap('--map', fresh, 'levels').out.map, 'Fresh map')
+  assert.match(made.out.next, /add --parent star --text 'First outcome' --key first-outcome$/)
+})
+
+test('start prints the command that starts the canvas and says whether one answers', async () => {
+  const dead = `http://127.0.0.1:${await freePort()}`
+  const off = await apply(dead, main.mapFile, 'start')
+  assert.equal(off.code, 0)
+  assert.equal(off.out.running, false)
+  assert.match(off.out.start, /server\/canvas-server\.ts$/)
+  const on = await apply(main.service, main.mapFile, 'start')
+  assert.equal(on.out.running, true)
+  const other = join(dir, 'other.json')
+  writeFileSync(other, readFileSync(main.mapFile))
+  const taken = await apply(main.service, other, 'start')
+  assert.equal(taken.code, 1)
+  assert.match(taken.out.error, /already answers, but serves .*main\.json, not .*other\.json/)
 })
 
 test('export and import need the running service and say how to start it', async () => {
@@ -393,6 +427,22 @@ test('what was drawn comes back the same on a fresh canvas, and reopening the sc
   const plain = JSON.parse(readFileSync(first, 'utf8'))
   writeFileSync(reordered, JSON.stringify({ ...plain, records: plain.records.map((record) => Object.fromEntries(Object.entries(record).reverse())) }))
   assert.deepEqual((await apply(target.service, target.mapFile, 'import', '--in', reordered)).out.change.change, [])
+  assert.match(changed.out.next, /export --out OTHER_FILE\.tldr$/)
+  const kept = await apply(target.service, target.mapFile, 'import', '--in', edited, '--apply')
+  assert.equal(kept.code, 1)
+  assert.match(kept.out.error, /would change or remove: shape:hand-note\. Nothing was replaced/)
+  assert.deepEqual(records(await doc(target.service))['shape:hand-note'], restored['shape:hand-note'])
+  const extra = { ...restored['shape:hand-note'], id: 'shape:unexported', x: 80 }
+  assert.equal((await fetch(`${target.service}/doc?room=product-map`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [extra] }) })).ok, true)
+  const dropping = await apply(target.service, target.mapFile, 'import', '--in', first, '--apply')
+  assert.equal(dropping.code, 1)
+  assert.match(dropping.out.error, /would change or remove: shape:unexported\./)
+  assert.ok(records(await doc(target.service))['shape:unexported'])
+  const replaced = await apply(target.service, target.mapFile, 'import', '--in', edited, '--apply', '--replace')
+  assert.equal(replaced.code, 0, JSON.stringify(replaced.out))
+  const after = records(await doc(target.service))
+  assert.equal(after['shape:hand-note'].x, 9000)
+  assert.ok(!after['shape:unexported'])
 
   const bare = JSON.parse(readFileSync(target.mapFile, 'utf8'))
   const withoutO1 = { ...bare, cards: bare.cards.filter(({ id }) => id !== 'o1'), placements: bare.placements.filter(({ board, card }) => board !== 'o1' && card !== 'o1') }
@@ -597,3 +647,131 @@ for (const [label, tool] of [['the file', script], ['a symlink to it', link]]) {
     assert.ok(ran >= 8, `ran ${ran} printed commands`)
   })
 }
+
+test('a drawing made while an import writes stays on the canvas', async () => {
+  const target = await startService('concurrent')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const file = join(dir, 'concurrent.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const docUrl = `${target.service}/doc?room=product-map`
+  const seed = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id.startsWith('shape:product-'))
+  const late = { ...seed, id: 'shape:drawn-meanwhile', x: 700, y: 500, meta: {} }
+  const proxy = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    if (req.url.startsWith('/doc') && (req.method === 'PATCH' || req.method === 'PUT')) {
+      await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [late] }) })
+    }
+    const upstream = await fetch(`${target.service}${req.url}`, { method: req.method, headers: req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {}, body: chunks.length ? Buffer.concat(chunks) : undefined })
+    res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  })
+  await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+  try {
+    const imported = await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply')
+    assert.equal(imported.code, 0, JSON.stringify(imported.out))
+  } finally { proxy.close() }
+  const after = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state.id)
+  assert.ok(after.includes(late.id))
+})
+
+test('an upload that reaches the canvas while an import runs is not overwritten', async () => {
+  const target = await startService('upload-race')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const file = join(dir, 'upload-race.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  const docUrl = `${target.service}/doc?room=product-map`
+  const seed = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id.startsWith('shape:product-'))
+  const asset = { id: 'asset:race', typeName: 'asset', type: 'image', props: { name: 'race.png', src: 'asset:race.png', w: 1, h: 1, mimeType: 'image/png', isAnimated: false }, meta: {} }
+  const image = { ...seed, id: 'shape:race-image', type: 'image', index: 'a9', meta: {}, props: { w: 100, h: 100, assetId: asset.id, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' } }
+  writeFileSync(file, JSON.stringify({ ...plain, records: [...plain.records, asset, image], assets: [{ name: 'race.png', contentType: 'image/png', data: Buffer.from('from the file').toString('base64') }] }))
+  const uploadUrl = `${target.service}/uploads/race.png?room=product-map`
+  const theirs = Buffer.from('uploaded meanwhile')
+  const proxy = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    if (req.url.startsWith('/uploads/race.png') && req.method === 'PUT') {
+      await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: theirs })
+    }
+    const headers = {}
+    for (const name of ['content-type', 'if-none-match']) if (req.headers[name]) headers[name] = req.headers[name]
+    const upstream = await fetch(`${target.service}${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined })
+    res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  })
+  await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+  let imported
+  try {
+    imported = await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply')
+  } finally { proxy.close() }
+  assert.equal(imported.code, 1)
+  assert.match(imported.out.error, /race\.png reached the canvas while the import ran/)
+  assert.ok(Buffer.from(await (await fetch(uploadUrl)).arrayBuffer()).equals(theirs))
+})
+
+test('a plain import keeps a page renamed on the canvas, and reads a file from an older tldraw', async () => {
+  const target = await startService('older')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const file = join(dir, 'older.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const docUrl = `${target.service}/doc?room=product-map`
+  const state = async () => Object.fromEntries((await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => [state.id, state]))
+  const now = await state()
+  const seed = Object.values(now).find(({ id }) => id.startsWith('shape:product-'))
+  const page = { id: 'page:mine', typeName: 'page', index: 'a9', meta: {}, name: 'Renamed here' }
+  assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [page] }) })).ok, true)
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  const older = structuredClone(plain)
+  older.schema.sequences['com.tldraw.shape.image'] -= 1
+  const { altText, ...props } = { w: 100, h: 100, assetId: null, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' }
+  older.records.push({ ...seed, id: 'shape:old-image', type: 'image', index: 'a8', meta: {}, props })
+  older.records.push({ ...page, name: 'From the file' })
+  const oldFile = join(dir, 'older-version.tldr')
+  writeFileSync(oldFile, JSON.stringify(older))
+  const imported = await apply(target.service, target.mapFile, 'import', '--in', oldFile, '--apply')
+  assert.equal(imported.code, 0, JSON.stringify(imported.out))
+  const after = await state()
+  assert.equal(after[page.id].name, 'Renamed here')
+  assert.equal(after['shape:old-image'].props.altText, '')
+})
+
+test('a --replace import that fails after overwriting an upload puts it back, or says it could not', async () => {
+  const target = await startService('replace-undo')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const uploadUrl = `${target.service}/uploads/held.png?room=product-map`
+  const ours = Buffer.from('held on the canvas')
+  assert.equal((await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: ours })).ok, true)
+  const docUrl = `${target.service}/doc?room=product-map`
+  const seed = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id.startsWith('shape:product-'))
+  const asset = { id: 'asset:held', typeName: 'asset', type: 'image', props: { name: 'held.png', src: 'asset:held.png', w: 1, h: 1, mimeType: 'image/png', isAnimated: false }, meta: {} }
+  const image = { ...seed, id: 'shape:held-image', type: 'image', index: 'a9', meta: {}, props: { w: 100, h: 100, assetId: asset.id, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' } }
+  assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [asset, image] }) })).ok, true)
+  const file = join(dir, 'replace-undo.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...plain, assets: plain.assets.map((upload) => ({ ...upload, data: Buffer.from('from the file').toString('base64') })) }))
+  const through = async (refuse) => {
+    const proxy = createServer(async (req, res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = chunks.length ? Buffer.concat(chunks) : undefined
+      if (refuse(req, body)) { res.writeHead(500); res.end('refused'); return }
+      const headers = {}
+      for (const name of ['content-type', 'if-none-match']) if (req.headers[name]) headers[name] = req.headers[name]
+      const upstream = await fetch(`${target.service}${req.url}`, { method: req.method, headers, body })
+      res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+      res.end(Buffer.from(await upstream.arrayBuffer()))
+    })
+    await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+    try { return await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply', '--replace') } finally { proxy.close() }
+  }
+  const held = async () => Buffer.from(await (await fetch(uploadUrl)).arrayBuffer())
+  const docRefused = await through((req) => req.method === 'PUT' && req.url.startsWith('/doc'))
+  assert.equal(docRefused.code, 1)
+  assert.match(docRefused.out.error, /The canvas refused the file \(500: refused\)\. Nothing was replaced\./)
+  assert.ok((await held()).equals(ours))
+  const stuck = await through((req, body) => (req.method === 'PUT' && req.url.startsWith('/doc')) || (req.method === 'PUT' && req.url.startsWith('/uploads/held.png') && body?.equals(ours)))
+  assert.equal(stuck.code, 1)
+  assert.match(stuck.out.error, /putting back the uploaded files held\.png failed: they now hold the file's bytes/)
+})

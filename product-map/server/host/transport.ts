@@ -110,6 +110,10 @@ async function route(host: Host, req: Request): Promise<Response> {
    if (host.private && (raw !== id || !id || id === '.' || id === '..')) throw new HostError(403, 'asset forbidden')
    if (method === 'PUT') {
     const bytes=new Uint8Array(await req.arrayBuffer())
+    if (req.headers.get('if-none-match') === '*') {
+     const held = await host.getAsset(room, id).then(() => true, (error) => { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error instanceof HostError && error.status === 404)) return false; throw error })
+     if (held) return new Response('asset exists', { status: 412 })
+    }
     await audited(host,admission,room,'asset:PUT',()=>host.putAsset(room,id,bytes,req.headers.get('content-type')||'application/octet-stream'),req.headers.get('x-journey-operation')||undefined)
     return json({ ok: true })
    }

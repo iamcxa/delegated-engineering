@@ -3,7 +3,7 @@
 Not built. Each returns only when a named pain asks for it (learn/skills/learn).
 
 - **Manager protocol.** A second-level protocol under PROTOCOL.md: one Manager holds one thing, a project or a theme, between the Captain and its first officers. Not designed here.
-- **Product map, the rest.** The tool and its read-only command are in product-map/; writing to a map, a plan workflow that draws on it, and the Paseo plugin are not built.
+- **Product map, the rest.** The tool and its command are in product-map/, and the plan workflow draws on it (extensions/product-map); the card's detail and links, the views, the tech tree and the Paseo plugin are not built.
 - **Dispatch-time registration.** The dispatch registers each worker and its wait with the watcher, so nobody has to remember to.
 - **A hard gate for merging into a public repository.** Today the review's verdict lives on its card; nothing on the host refuses a merge without it. Outside reviewers are read, never waited for, so they cannot be that gate.
 - **A learning entry for a plan.** Only development tasks write one; what a plan cost has no home yet.

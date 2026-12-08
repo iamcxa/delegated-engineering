@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { readProductMap } from '../lib/product-map-file.mjs'
+import { readProductMap, writeProductMap } from '../lib/product-map-file.mjs'
 import { cardStatus, hierarchy, pageId, placementId, room, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
@@ -14,6 +14,14 @@ const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${valu
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
 
 const COMMANDS = {
+  start: {
+    usage: 'start',
+    returns: 'The command that starts the canvas service for this map (run it in its own shell and leave it running), and whether one already answers. Starts nothing.',
+  },
+  init: {
+    usage: 'init --title TEXT',
+    returns: 'Creates an empty map file with that title at --map; refuses if the file exists.',
+  },
   levels: {
     usage: 'levels',
     returns: 'Every level of the map (outcome, bet, slice, sub-slice, and unreachable when present) with its card count, in order from the root.',
@@ -43,8 +51,8 @@ const COMMANDS = {
     returns: 'Writes what was drawn by hand on the running canvas of this map to a tldraw file for git; the cards stay in the map file, which the canvas lays out again on every open. Records are sorted by id, so an unchanged canvas exports byte for byte the same. Needs the running service.',
   },
   import: {
-    usage: 'import --in FILE.tldr [--apply]',
-    returns: 'What bringing a tldraw file back onto the running canvas would add and remove; with --apply it replaces what was drawn with the file, then lays the cards out again from the map file. Needs the running service.',
+    usage: 'import --in FILE.tldr [--apply [--replace]]',
+    returns: 'What bringing a tldraw file back onto the running canvas would add, change and remove, and which drawings and uploads it would lose; with --apply it adds what the canvas lacks, then lays the cards out again from the map file. It refuses to lose anything unless --replace is given, which puts the file in place of the whole canvas. Needs the running service.',
   },
 }
 
@@ -77,7 +85,7 @@ function parse(argv, helpCommand) {
         continue
       }
       const name = arg.slice(2)
-      if (name === 'apply') {
+      if (name === 'apply' || name === 'replace') {
         flags.set(name, true)
         continue
       }
@@ -173,16 +181,20 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
   let flags
   let map
-  async function connect(command) {
+  function serviceOf() {
     const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
     let url
     try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
     if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
-    const base = url.origin
     const home = join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16))
     const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
     const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
+    return { base: url.origin, start }
+  }
+
+  async function connect(command) {
+    const { base, start } = serviceOf()
     const identity = await call(base, 'identity', {})
     if (identity.down) {
       throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
@@ -241,10 +253,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!Array.isArray(file?.records) || !file.schema || file.records.some((record) => typeof record?.id !== 'string' || typeof record.typeName !== 'string')) {
       throw new Refusal(`${input} is not a tldraw file: it has no records, no schema, or a record with no id or type.`, cmd('export', '--out map.tldr'))
     }
+    const tlschema = (await import('@tldraw/tlschema')).createTLSchema()
+    const migrated = tlschema.migrateStoreSnapshot({ store: Object.fromEntries(file.records.map((record) => [record.id, record])), schema: file.schema })
+    if (migrated.type !== 'success') throw new Refusal(`${input} was written by a tldraw this canvas cannot read (${migrated.reason}). Nothing was replaced.`, cmd('levels'))
+    const records = Object.values(migrated.value)
     const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
-    const missing = [...new Set(file.records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
+    const missing = [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
     if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
-    const drawn = file.records.filter(({ id }) => !derived(id))
+    const drawn = records.filter(({ id }) => !derived(id))
     const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
     const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
     const homeless = drawn.filter(({ parentId }) => typeof parentId === 'string' && parentId.startsWith('page:') && !pages.has(parentId)).map(({ id, parentId }) => ({ id, page: parentId }))
@@ -258,41 +274,85 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       remove: [...now.keys()].filter((id) => !incoming.has(id)),
     }
     const absent = []
+    const clashing = []
     for (const [name, asset] of carried) {
       if (typeof name !== 'string' || typeof asset?.data !== 'string') continue
       let held
       try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
       if (held?.status === 404) { absent.push([name, asset]); continue }
       if (!held?.ok) throw new Refusal(`The canvas did not say whether it holds the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
-      if (!Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) {
-        throw new Refusal(`The canvas already holds an uploaded file named ${name} with other bytes than the file carries. Nothing was replaced.`, cmd('export', '--out OTHER_FILE'))
-      }
+      const bytes = Buffer.from(await held.arrayBuffer())
+      if (!bytes.equals(Buffer.from(asset.data, 'base64'))) clashing.push({ name, asset, bytes, contentType: held.headers.get('content-type') ?? 'application/octet-stream' })
     }
-    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply`) } }
+    const loses = [...[...change.change, ...change.remove].filter((id) => ['shape', 'binding', 'asset'].includes(now.get(id)?.typeName)), ...clashing.map(({ name }) => `upload ${name}`)]
+    const replace = flags.get('replace') === true
+    const keep = cmd('export', '--out OTHER_FILE.tldr')
+    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, loses, next: loses.length ? keep : cmd('import', `${inFlag} --apply`) } }
+    if (loses.length && !replace) {
+      throw new Refusal(`The canvas holds drawings ${input} would change or remove: ${loses.join(', ')}. Nothing was replaced. To keep them, export the canvas to another file first; only the person whose drawings they are decides to drop them with --replace.`, keep)
+    }
+    const overwritten = []
+    const putBack = async () => {
+      const left = []
+      for (const { name, bytes, contentType } of overwritten) {
+        let back
+        try { back = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes, signal: AbortSignal.timeout(15000) }) } catch { back = undefined }
+        if (!back?.ok) left.push(name)
+      }
+      return left
+    }
+    const undone = async (what, next) => {
+      const left = await putBack()
+      if (left.length) return new Refusal(`${what}, and putting back the uploaded files ${left.join(', ')} failed: they now hold the file's bytes. Import the last good export with --replace.`, cmd('levels'))
+      return new Refusal(`${what}. Nothing was replaced.`, next)
+    }
+    for (const clash of clashing) {
+      let uploaded
+      try { uploaded = await fetch(`${base}/uploads/${encodeURIComponent(clash.name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': clash.asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(clash.asset.data, 'base64'), signal: AbortSignal.timeout(15000) }) } catch { uploaded = undefined }
+      if (!uploaded?.ok) throw await undone(`The canvas refused the uploaded file ${clash.name}`, cmd('import', inFlag))
+      overwritten.push(clash)
+    }
     for (const [name, asset] of absent) {
       let uploaded
       try {
-        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })
+        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream', 'If-None-Match': '*' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })
       } catch { uploaded = undefined }
-      if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
+      if (uploaded?.status === 412) {
+        let held
+        try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
+        if (held?.ok && Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) continue
+        throw await undone(`An uploaded file named ${name} reached the canvas while the import ran`, cmd('import', inFlag))
+      }
+      if (!uploaded?.ok) throw await undone(`The canvas refused the uploaded file ${name}`, cmd('import', inFlag))
     }
-    const previous = await getDoc(base)
-    const restore = async () => {
+    const patch = async (body) => {
+      try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
+    }
+    let restore
+    let written
+    if (replace) {
+      const previous = await getDoc(base)
+      restore = async () => {
+        try {
+          const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+          return back.ok && (await putBack()).length === 0
+        } catch { return false }
+      }
       try {
-        const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
-        return back.ok
-      } catch { return false }
+        written = await fetch(`${base}/doc?room=${room}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: tlschema.serialize() } }),
+          signal: AbortSignal.timeout(15000),
+        })
+      } catch { written = undefined }
+    } else {
+      const put = drawn.filter((record) => !now.has(record.id))
+      const undo = { remove: change.add }
+      restore = async () => (await patch(undo))?.ok === true
+      written = await patch({ put })
     }
-    let put
-    try {
-      put = await fetch(`${base}/doc?room=${room}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: file.schema } }),
-        signal: AbortSignal.timeout(15000),
-      })
-    } catch { put = undefined }
-    if (!put?.ok) throw new Refusal(`The canvas refused the file${put ? ` (${put.status}: ${await put.text()})` : ''}. Nothing was replaced.`, cmd('import', inFlag))
+    if (!written?.ok) throw await undone(`The canvas refused the file${written ? ` (${written.status}: ${await written.text()})` : ''}`, cmd('import', inFlag))
     const laid = await call(base, 'load', {})
     if (laid.down || !laid.ok) {
       const reason = laid.body?.error ?? 'the service stopped answering'
@@ -411,6 +471,18 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!command) throw new Refusal('No command given.', `${tool} --help`)
     if (!Object.hasOwn(COMMANDS, command)) throw new Refusal(`Unknown command: ${command}.`, `${tool} --help`)
     if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${command} --help`)
+    if (command === 'init') {
+      const title = flags.get('title')?.trim()
+      if (!title) throw new Refusal('--title is required.', cmd('init', '--title "Product name"'))
+      try {
+        mkdirSync(dirname(mapFile), { recursive: true })
+        writeProductMap(mapFile, { title, cards: [], placements: [] }, { create: true })
+      } catch (error) {
+        if (error.code === 'EEXIST') throw new Refusal(`${mapFile} already exists. Nothing was written.`, cmd('levels'))
+        throw new Refusal(`Cannot create ${mapFile}: ${error.message}`, cmd('init', `${flag('title', title)}`))
+      }
+      return { code: 0, out: { created: mapFile, title, next: cmd('add', `--parent star ${flag('text', 'First outcome')} --key first-outcome`) } }
+    }
     try {
       map = load(mapFile)
     } catch (error) {
@@ -447,6 +519,17 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, next } }
     }
 
+    if (command === 'start') {
+      const { base, start } = serviceOf()
+      const identity = await call(base, 'identity', {})
+      if (identity.down) return { code: 0, out: { running: false, service: base, start, next: cmd('levels') } }
+      let served = typeof identity.body?.file === 'string' ? identity.body.file : undefined
+      try { if (served) served = realpathSync(served) } catch {}
+      if (!identity.ok || served !== realpathSync(mapFile)) {
+        throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Star Map service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
+      }
+      return { code: 0, out: { running: true, service: base, start, next: cmd('levels') } }
+    }
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 

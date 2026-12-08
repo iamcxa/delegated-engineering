@@ -43,7 +43,7 @@ node cli/starmap.mjs --map /path/to/product-map.json export --out /path/to/produ
 node cli/starmap.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
 ```
 
-Both need the running service. To re-render a map from git, start the service on the committed map file with an empty rooms directory, then import. `npm link` in this folder puts the same command on your PATH as `blueprint`.
+Both need the running service. To re-render a map from git, start the service on the committed map file, then import. Import adds what the canvas lacks and refuses to change or remove a drawing the canvas holds, unless `--replace` is given. `npm link` in this folder puts the same command on your PATH as `blueprint`.
 
 ## Curate a map
 
