@@ -4,7 +4,7 @@ import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } fro
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { readProductMap } from '../lib/product-map-file.mjs'
+import { readProductMap, writeProductMap } from '../lib/product-map-file.mjs'
 import { cardStatus, hierarchy, pageId, placementId, room, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
@@ -14,6 +14,10 @@ const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${valu
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
 
 const COMMANDS = {
+  init: {
+    usage: 'init --title TEXT',
+    returns: 'Creates an empty map file with that title at --map; refuses if the file exists.',
+  },
   levels: {
     usage: 'levels',
     returns: 'Every level of the map (outcome, bet, slice, sub-slice, and unreachable when present) with its card count, in order from the root.',
@@ -411,6 +415,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!command) throw new Refusal('No command given.', `${tool} --help`)
     if (!Object.hasOwn(COMMANDS, command)) throw new Refusal(`Unknown command: ${command}.`, `${tool} --help`)
     if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${command} --help`)
+    if (command === 'init') {
+      const title = flags.get('title')?.trim()
+      if (!title) throw new Refusal('--title is required.', cmd('init', '--title "Product name"'))
+      try { writeProductMap(mapFile, { title, cards: [], placements: [] }, { create: true }) } catch (error) {
+        if (error.code === 'EEXIST') throw new Refusal(`${mapFile} already exists. Nothing was written.`, cmd('levels'))
+        throw new Refusal(`Cannot create ${mapFile}: ${error.message}`, cmd('init', `${flag('title', title)}`))
+      }
+      return { code: 0, out: { created: mapFile, title, next: cmd('add', `--parent star ${flag('text', 'First outcome')} --key first-outcome`) } }
+    }
     try {
       map = load(mapFile)
     } catch (error) {

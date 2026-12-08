@@ -60,7 +60,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['levels', 'cards', 'show', 'find', 'add', 'edit', 'export', 'import'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['init', 'levels', 'cards', 'show', 'find', 'add', 'edit', 'export', 'import'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -338,6 +338,18 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   const malformed = await apply(target.service, target.mapFile, 'import', '--in', invalid)
   assert.equal(malformed.code, 1)
   assert.match(malformed.out.error, /not a tldraw file/)
+})
+
+test('init creates an empty map once, and its next adds an outcome', async () => {
+  const fresh = join(dir, 'fresh.json')
+  const made = starmap('--map', fresh, 'init', '--title', 'Fresh map')
+  assert.equal(made.code, 0, JSON.stringify(made.out))
+  assert.equal(starmap('--map', fresh, 'levels').out.map, 'Fresh map')
+  const again = starmap('--map', fresh, 'init', '--title', 'Other')
+  assert.equal(again.code, 1)
+  assert.match(again.out.error, /already exists/)
+  assert.equal(starmap('--map', fresh, 'levels').out.map, 'Fresh map')
+  assert.match(made.out.next, /add --parent star --text 'First outcome' --key first-outcome$/)
 })
 
 test('export and import need the running service and say how to start it', async () => {
