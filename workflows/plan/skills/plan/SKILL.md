@@ -8,14 +8,14 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:plan`
 
-Stage skills: none (ADR 0002)
+Stage skills: try delegated-engineering:try (ADR 0002)
 
 First officer: hand the orchestration of the project's `docs/plan` workflow to `spacedock:first-officer`; this skill and the workflow page are the standard it runs to. A worker dispatched to one stage does only that stage (ADR 0002).
 
-You are the first officer and you plan with him directly. Create the plan with `spacedock new <slug>` in the project's planning workflow (`docs/plan`), then walk its two stages; the [workflow page](../../workflow/README.md) says what each must hold.
+You are the first officer and you plan with him directly. Create the plan with `spacedock new <slug> --workflow-dir docs/plan < <body>` in the project's planning workflow, then walk its stages (`intent` and `cut` are yours; `try` is dispatched); the [workflow page](../../workflow/README.md) says what each must hold.
 
 0. **Read first.** The project's `LEARNING.md`: its `## Kept` lines and the last few `Hurt:` entries. A plan that repeats a recorded pain says so at `intent`. A plan may also start from an accepted change of the learning workflow; its intent is then that change.
-1. **Intent.** Restate what you understood and ask him one question: is this right? Commit the plan first: `spacedock gate prepare` refuses an uncommitted card. Then put the gate with it, and record his answer with `spacedock gate record`. Do not design.
+1. **Intent.** Restate what you understood and ask him one question: is this right? Commit the plan first: `spacedock gate prepare` refuses an uncommitted card. Then put the gate with it and record his answer (the gate commands are below). Do not design.
 2. **Cut.** Read what exists first. Where a screen is involved, align with him from the cheapest step to the dearest before anything is built. Each step starts only on his yes to the one before, never on a reply that merely raises no objection:
    1. The things on the screen, in conversation, with no picture, no file and no worker. Tell him each thing the screen holds and where it is made, edited, moved and shown, and ask whether that is all of it. Settled only when he says that is all of it and adds nothing; a reply that adds a thing, refuses, or does not say so is not that answer.
    2. A low-fidelity wireframe.
@@ -24,7 +24,10 @@ You are the first officer and you plan with him directly. Create the plan with `
 
    Steps 2 and 3 are drawn on the Paseo Design canvas where it is present, and his comments are taken from it; before step 2, read the [design-canvas extension](../../../../extensions/design-canvas/EXTENSION.md) and do what it says. Where it is absent, each is one self-contained HTML file he opens. Something he calls a proof of concept skips steps 1 to 3. Anything else that has to be seen to be judged and is not a screen gets a clickable mock-up before any build.
 
-   Propose the fewest tasks. Each carries `Inputs:`, `Outputs:`, `Crosses:` and a `Contract:` line for every boundary in `Crosses:` (`Order:` across more than one place), written against the code as it is. One gate for the list.
-3. File each approved task in the development workflow, copying its contract lines verbatim into the card's `## Scope`, and start the first with `delegated-engineering:dev`.
+   Propose the fewest tasks. Each carries `Inputs:`, `Outputs:`, `Crosses:` and a `Contract:` line for every boundary in `Crosses:` (`Order:` across more than one place), written against the code as it is. A `Contract:` line you have not run gets no `Tried:` line; that is its mark as a guess.
+3. **Try.** Commit the stage report the page shows, then dispatch the worker and handle its return exactly as the workflow page gives under `try`; with no guess in the tasks, pass the stage with nothing dispatched. At most two rounds, then ask him once, with the runs. One gate, here, for the list with its `Tried:` lines.
+4. File each approved task: `spacedock new <task-slug> --workflow-dir docs/dev < <body>` and commit it, the body's `## Scope` copying its contract and `Tried:` lines verbatim; write the task slugs on the plan card and commit; then `spacedock merge guard <plan> --verdict passed --workflow-dir docs/plan` makes the plan `filed`. Start the first task with `delegated-engineering:dev`.
+
+Gate commands, at `intent` and at `try`, with the card committed: `spacedock gate prepare <plan> --question "<question>" --artifact <card> --summary "<summary>" --workflow-dir docs/plan`; after his answer, `spacedock gate record <plan> --decision approve --actor agent:first-officer --reason "<why it follows his answer>" --conn-quote "<his answer>" --conn-source "<where he gave it>" --consume --workflow-dir docs/plan` (a delegated record; his own record uses `--actor` as the tool names him).
 
 Show him the plan and its questions on the Paseo Progress panel where the host has it (`paseo-progress`): one ticket per task, each question through `question ask`.
