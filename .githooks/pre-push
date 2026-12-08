@@ -3,10 +3,16 @@
 # not only the tip: an earlier commit stays readable on the pull request.
 set -e
 scan="$(cd "$(dirname "$0")/.." && pwd)/scripts/private-markers.sh"
+remote=$1
 zero=0000000000000000000000000000000000000000
-while read -r _ local_sha _ _; do
+while read -r _ local_sha _ remote_sha; do
   [ "$local_sha" = "$zero" ] && continue
-  for c in $(git rev-list "$local_sha" --not --remotes); do
+  if [ "$remote_sha" = "$zero" ]; then
+    commits=$(git rev-list "$local_sha" --not --remotes="$remote") || exit 1
+  else
+    commits=$(git rev-list "$local_sha" --not "$remote_sha" --remotes="$remote") || exit 1
+  fi
+  for c in $commits; do
     "$scan" "$c"
   done
 done
