@@ -114,7 +114,7 @@ async function route(host: Host, req: Request): Promise<Response> {
     return json({ ok: true })
    }
    if (method === 'GET') {
-    const asset = await host.getAsset(room, id)
+    const asset = await host.getAsset(room, id).catch((error) => { throw (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? new HostError(404, 'asset not found') : error })
     return new Response(asset.data as BodyInit, { headers: { 'Content-Type': asset.contentType, 'Content-Security-Policy': "default-src 'none'", 'X-Content-Type-Options': 'nosniff' } })
    }
   }

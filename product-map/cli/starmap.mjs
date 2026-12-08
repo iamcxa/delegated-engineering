@@ -257,9 +257,19 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       change: drawn.filter((record) => now.has(record.id) && canonical(now.get(record.id)) !== canonical(record)).map(({ id }) => id),
       remove: [...now.keys()].filter((id) => !incoming.has(id)),
     }
-    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply`) } }
+    const absent = []
     for (const [name, asset] of carried) {
       if (typeof name !== 'string' || typeof asset?.data !== 'string') continue
+      let held
+      try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
+      if (held?.status === 404) { absent.push([name, asset]); continue }
+      if (!held?.ok) throw new Refusal(`The canvas did not say whether it holds the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
+      if (!Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) {
+        throw new Refusal(`The canvas already holds an uploaded file named ${name} with other bytes than the file carries. Nothing was replaced.`, cmd('export', '--out OTHER_FILE'))
+      }
+    }
+    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply`) } }
+    for (const [name, asset] of absent) {
       let uploaded
       try {
         uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })

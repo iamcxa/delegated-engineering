@@ -183,7 +183,7 @@ async function startService(name) {
   const child = spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root,
     stdio: 'ignore',
-    env: { ...env, PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
+    env: { ...env, PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ASSETS_DIR: join(dir, `${name}-assets`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
   })
   services.push(child)
   const service = `http://127.0.0.1:${port}`
@@ -301,6 +301,14 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   const restored = await fetch(`${target.service}${uploadPath}`)
   assert.equal(restored.ok, true)
   assert.ok(Buffer.from(await restored.arrayBuffer()).equals(PNG))
+
+  const clashing = join(dir, 'clashing.tldr')
+  const carried = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(clashing, JSON.stringify({ ...carried, assets: carried.assets.map((upload) => ({ ...upload, data: Buffer.from('other bytes').toString('base64') })) }))
+  const clash = await apply(target.service, target.mapFile, 'import', '--in', clashing, '--apply')
+  assert.equal(clash.code, 1)
+  assert.match(clash.out.error, /already holds an uploaded file named probe\.png with other bytes/)
+  assert.ok(Buffer.from(await (await fetch(`${target.service}${uploadPath}`)).arrayBuffer()).equals(PNG))
 
   const stripped = join(dir, 'stripped.tldr')
   const plain = JSON.parse(readFileSync(file, 'utf8'))
