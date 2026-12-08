@@ -100,6 +100,30 @@ class Lookup(unittest.TestCase):
         self.put("rv-one.md", card("- src/parser.py:42 | rv-one/f1 | drops the last row"))
         self.assertEqual(self.find("src/parser.py"), ["src/parser.py:42 | rv-one/f1 | drops the last row"])
 
+    def test_dot_matches_every_recorded_file_except_none(self):
+        self.put("rv-one.md", card(f"- {LINE}\n- none | rv-one/f2 | no file"))
+        self.assertEqual(self.find("."), [LINE])
+
+    def test_path_is_normalised_on_both_sides(self):
+        self.put("rv-one.md", card("- src//./parser.py | rv-one/f1 | drops the last row"))
+        self.assertEqual(len(self.find("src/./parser.py")), 1)
+        self.assertEqual(len(self.find("./src/../src/")), 1)
+
+    def test_escaping_or_absolute_path_matches_nothing(self):
+        self.put("rv-one.md", card(f"- {LINE}"))
+        for path in ("..", "../src", "src/../..", "/src/parser.py"):
+            self.assertEqual(self.find(path), [])
+
+    def test_only_cards_are_read(self):
+        self.put("pr-1/index.md", card(f"- {LINE}"))
+        self.put("pr-1/proof.md", card("- src/a.py | pr-1/f2 | from an attachment"))
+        self.put("_archive/rv-two.md", card("- src/b.py | rv-two/f1 | archived"))
+        self.put("_archive/pr-2/index.md", card("- src/c.py | pr-2/f1 | archived folder card"))
+        self.put("_archive/pr-2/proof.md", card("- src/d.py | pr-2/f2 | attachment"))
+        self.put("pr-1/deeper/index.md", card("- src/e.py | pr-1/f3 | too deep"))
+        self.put("_archive/old/rv-three.md", card("- src/f.py | rv-three/f1 | too deep"))
+        self.assertEqual([l.split(" | ")[0] for l in self.find(".")], ["src/parser.py", "src/b.py", "src/c.py"])
+
 
 class Command(unittest.TestCase):
     def run_cli(self, *args):
@@ -116,6 +140,14 @@ class Command(unittest.TestCase):
             hit, miss = self.run_cli(tmp, "src"), self.run_cli(tmp, "docs")
         self.assertEqual((hit.returncode, hit.stdout), (0, LINE + "\n"))
         self.assertEqual((miss.returncode, miss.stdout), (0, ""))
+
+    def test_missing_or_non_folder_exits_2_naming_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "plain").write_text("x")
+            for name in ("absent", "plain"):
+                done = self.run_cli(str(Path(tmp) / name), "src")
+                self.assertEqual((done.returncode, done.stdout), (2, ""))
+                self.assertIn(name, done.stderr)
 
 
 if __name__ == "__main__":

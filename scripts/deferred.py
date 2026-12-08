@@ -5,10 +5,11 @@
 
 Prints, for every review card (open, closed and archived), each `## Deferred` line whose file is one of the
 paths or lies under a path that is a folder, as `<file> | <review slug>/<finding id> | <summary>`. Paths are
-repository-relative. Prints nothing and exits 0 when none match; exits 1 without arguments.
+repository-relative. Prints nothing and exits 0 when none match; exits 1 without arguments and 2 when the folder does not exist.
 It reads the `## Deferred` section of a review card and skips fenced blocks; other Markdown constructs
 (indented code, block quotes, comments) are not interpreted.
 """
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -21,9 +22,25 @@ STATE = ".spacedock-state"
 
 def norm(path):
     path = path.strip()
-    while path.startswith("./"):
-        path = path[2:]
-    return path.rstrip("/")
+    return posixpath.normpath(path) if path else ""
+
+
+def matches(target, wanted):
+    if target == "none":
+        return False
+    for p in wanted:
+        if p == "." or target == p or target.startswith(p + "/"):
+            return True
+    return False
+
+
+def cards(cards_dir):
+    root = Path(cards_dir)
+    for base in (root, root / "_archive"):
+        found = sorted(base.glob("*.md")) + sorted(base.glob("*/index.md"))
+        for card in found:
+            if card.name != "README.md" and card.parent.name != STATE:
+                yield card
 
 
 def deferred_lines(text):
@@ -49,14 +66,12 @@ def deferred_lines(text):
 
 
 def lookup(cards_dir, paths):
-    wanted = [p for p in map(norm, paths) if p]
+    wanted = [p for p in map(norm, paths) if p and not p.startswith("/") and p != ".." and not p.startswith("../")]
     found = []
-    for card in sorted(Path(cards_dir).rglob("*.md")):
-        if card.name == "README.md" or STATE in card.relative_to(cards_dir).parts:
-            continue
+    for card in cards(cards_dir):
         for file, finding, summary in deferred_lines(card.read_text(errors="replace")):
             target = norm(re.sub(r":\d+$", "", file))
-            if target != "none" and any(target == p or target.startswith(p + "/") for p in wanted):
+            if matches(target, wanted):
                 found.append(f"{file} | {finding} | {summary}")
     return found
 
@@ -66,6 +81,9 @@ def main(argv):
         print(__doc__)
         return 1
     folder = Path(argv[1])
+    if not folder.is_dir():
+        print(f"deferred.py: not a folder: {folder}", file=sys.stderr)
+        return 2
     cards_dir = state_root.resolve(Path("."), folder, "deferred")[0] if (folder / "README.md").is_file() else folder
     for line in lookup(cards_dir, argv[2:]):
         print(line)
