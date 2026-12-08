@@ -1,0 +1,24 @@
+name: release-please
+
+# The manifest is the version source of truth. The marketplace update rewrites
+# only the version string of the matched plugin entry.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        with:
+          # RELEASE_PLEASE_TOKEN (contents and pull requests: write) lets CI
+          # run on the release PR without approving the workflow runs first.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
