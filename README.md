@@ -34,6 +34,8 @@ The source pages declare `state: .spacedock-state` (split root): a workflow's ca
 
 The pages a project copied are its own; it may change them. A lesson that would change a skill or `PROTOCOL.md` comes back to this repository, not as an edit to the installed plugin copy. A project's `LEARNING.md` entries, one per closed task, stay in that project's `LEARNING.md`, under `# Entries`.
 
+This repository is public. On every fresh clone, also run `git config core.hooksPath "$(pwd)/.githooks"` from the main checkout: an absolute path, so every worktree, whatever its branch, runs the main checkout's hook. The pre-push hook runs `scripts/private-markers.sh`, the same scan CI runs, on every commit the push makes readable, so a home-folder path or a full agent id is refused before it is readable on GitHub. `git push --no-verify` skips it; CI still runs.
+
 ## This repository uses itself
 
 Its own work runs through the same four workflows: the adopted pages are under `docs/plan`, `docs/dev`, `docs/review` and `docs/learn`, and its entries are in `LEARNING.md`. The pages under `workflows/` are the source that other projects copy; the copies under `docs/` change only through the learning workflow.

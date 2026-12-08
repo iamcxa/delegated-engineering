@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Every commit this push makes readable on the public repository is scanned,
+# not only the tip: an earlier commit stays readable on the pull request.
+set -e
+scan="$(cd "$(dirname "$0")/.." && pwd)/scripts/private-markers.sh"
+remote=$1
+known="--remotes=$remote"
+# Cached refs prove what the destination holds only when it is fetched from
+# where it is pushed to; otherwise exclude nothing but the ref's old tip.
+fetch_url=$(git remote get-url "$remote" 2>/dev/null) || fetch_url=""
+push_url=$(git remote get-url --push --all "$remote" 2>/dev/null) || push_url=""
+if [ -z "$fetch_url" ] || [ "$push_url" != "$fetch_url" ]; then
+  known=""
+fi
+zero=0000000000000000000000000000000000000000
+while read -r _ local_sha _ remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$remote_sha" = "$zero" ]; then
+    commits=$(git rev-list "$local_sha" --not $known) || exit 1
+  else
+    commits=$(git rev-list "$local_sha" --not "$remote_sha" $known) || exit 1
+  fi
+  for c in $commits; do
+    "$scan" "$c"
+  done
+done
