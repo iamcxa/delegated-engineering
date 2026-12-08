@@ -13,7 +13,7 @@ FAKE_PASEO = textwrap.dedent("""\
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
       "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '{"error": {}}'; exit 1 ;;
-      "plugin install") case "$3" in git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; esac ;;
+      "plugin install") case "$3" in git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
     esac
     exit 0
     """)
@@ -65,12 +65,21 @@ class Install(unittest.TestCase):
         self.assertEqual(calls, ["paseo plugin update watcher-activity --yes"])
 
     def test_a_failed_github_install_puts_the_local_panel_back(self):
-        folder = "/work/paseo-plugin"
+        folder = tempfile.mkdtemp()
+        self.addCleanup(subprocess.run, ["rm", "-rf", folder])
         run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder), fail_git=True)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(calls, ["paseo plugin remove watcher-activity",
                                  "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin",
                                  f"paseo plugin install {folder}"])
+
+    def test_a_failed_github_install_puts_back_a_folder_whose_name_has_quotes(self):
+        folder = Path(tempfile.mkdtemp()) / 'local "panel"'
+        folder.mkdir()
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(folder.parent)])
+        run, calls = self.run_script(listing({"kind": "directory", "path": str(folder)}, str(folder)), fail_git=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(calls[-1], f"paseo plugin install {folder}")
 
     def test_without_paseo_only_the_claude_plugin_is_installed(self):
         run, calls = self.run_script(paseo=False)
