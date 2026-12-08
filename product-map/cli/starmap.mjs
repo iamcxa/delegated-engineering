@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { readProductMap, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 import { cardStatus, hierarchy, pageId, placementId, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
@@ -188,7 +188,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     let url
     try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
     if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
-    const home = join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16))
+    const home = mapHome(mapFile)
     const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
     const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
@@ -360,7 +360,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
   async function savedStores() {
     const { rooms, start } = serviceOf()
-    const files = [...new Set([rooms, resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms')])].map((dir) => join(dir, `${room}.db`))
+    let recorded
+    try { recorded = recordedRoomDirs(mapFile) } catch (error) { throw new Refusal(`The list of room stores for ${mapFile} could not be read (${error.message}), so the page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start) }
+    const files = [...new Set([resolve(rooms), resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms'), ...recorded])].map((dir) => join(dir, `${room}.db`))
     const stores = []
     for (const file of files) {
       const unreadable = (error) => new Refusal(`The saved canvas ${file} could not be read (${error.message}), so its page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start)

@@ -182,7 +182,7 @@ function spawnService(name, mapFile, port) {
   const child = spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root,
     stdio: 'ignore',
-    env: { ...env, PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ASSETS_DIR: join(dir, `${name}-assets`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
+    env: { ...env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ASSETS_DIR: join(dir, `${name}-assets`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
   })
   services.push(child)
   return child
@@ -480,6 +480,36 @@ test('what was drawn comes back the same on a fresh canvas, and reopening the sc
   const refused = await apply(target.service, target.mapFile, 'import', '--in', notTldraw, '--apply')
   assert.equal(refused.code, 1)
   assert.match(refused.out.error, /not a tldraw file/)
+})
+
+test('an offline add counts the pages of a canvas that kept its room store elsewhere', async () => {
+  const mapFile = join(dir, 'far.json')
+  const cards = Array.from({ length: 197 }, (_, i) => ({ id: `f${i}`, text: `Far ${i}`, state: null }))
+  writeFileSync(mapFile, JSON.stringify({ title: 'Far', cards, placements: cards.map(({ id }, i) => ({ board: 'star', card: id, rank: i + 1 })) }, null, 2))
+  const port = await freePort()
+  const child = spawnService('far', mapFile, port)
+  for (let waited = 0; !(await post(`http://127.0.0.1:${port}`, 'identity').then((r) => r.ok, () => false)); waited += 200) {
+    if (waited > 40000) throw new Error('the far service did not answer')
+    await new Promise((done) => setTimeout(done, 200))
+  }
+  await post(`http://127.0.0.1:${port}`, 'load')
+  child.kill('SIGTERM')
+  await new Promise((done) => child.once('exit', done))
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(dir, 'far-rooms', 'product-map.db'))
+  for (const id of ['page:drawing-a', 'page:drawing-b']) db.prepare('INSERT INTO documents (id, state, lastChangedClock) VALUES (?, ?, 0)').run(id, '{}')
+  db.close()
+  const before = bytes(mapFile)
+  const result = await new Promise((done) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_')))
+    const cli = spawn(process.execPath, [script, '--map', mapFile, '--service', `http://127.0.0.1:${port}`, 'add', '--parent', 'star', '--text', 'One too many', '--key', 'over', '--apply'], { env: { ...env, HOME: join(dir, 'home') } })
+    let stdout = ''
+    cli.stdout.on('data', (chunk) => { stdout += chunk })
+    cli.on('close', (status) => done(parsed({ status, stdout, stderr: '' })))
+  })
+  assert.equal(result.code, 1, JSON.stringify(result.out))
+  assert.match(result.out.error, /Nothing was written/)
+  assert.equal(bytes(mapFile), before)
 })
 
 test('a service that serves another map is refused before anything is sent to it', async () => {

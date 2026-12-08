@@ -10,6 +10,7 @@ import { admit, handle } from './host/transport'
 import { HostError } from './host/core'
 import { exportRoom, restoreRoom } from './host/recovery'
 import { registerProductMap } from './product-map'
+import { recordRoomDir } from '../lib/product-map-file.mjs'
 
 const host = new NodeHost()
 const stopOwner = await startLocalOwner(host)
@@ -73,6 +74,7 @@ if (process.env.PRODUCT_MAP_FILE) {
  // A page loads the file only when it opens; a tab still open from before a restart sees only what the room holds. After listen, so a start that loses the port changes nothing and a CLI write waits behind this load.
  if (!existsSync(process.env.PRODUCT_MAP_FILE)) console.error(`The map file ${process.env.PRODUCT_MAP_FILE} does not exist, so nothing was shown on the canvas at start.`)
  else {
+  try { recordRoomDir(process.env.PRODUCT_MAP_FILE, host.roomsDir) } catch (error) { console.error(`The room store ${host.roomsDir} was not recorded for ${process.env.PRODUCT_MAP_FILE} (${(error as Error).message}); an offline add may miss its pages.`) }
   const projected = await app.inject({ method: 'POST', url: '/product-map-api/load' })
   if (projected.statusCode !== 200) console.error(`The map file was not shown on the canvas at start (${projected.statusCode} ${projected.json().code}): ${projected.json().error}`)
  }
