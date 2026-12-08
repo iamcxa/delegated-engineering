@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -164,6 +164,7 @@ async function call(service, action, body) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
+      redirect: 'manual',
     })
   } catch (error) {
     return { down: true, refused: error?.cause?.code === 'ECONNREFUSED' }
@@ -191,7 +192,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
     const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
-    return { base: url.origin, start }
+    return { base: url.origin, start, rooms: places.JOURNEY_ROOMS_DIR }
   }
 
   async function connect(command, answered) {
@@ -357,7 +358,20 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, change, next: cmd('levels') } }
   }
 
-  function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
+  async function savedPages() {
+    const { rooms, start } = serviceOf()
+    const file = join(rooms, `${room}.db`)
+    if (!existsSync(file)) return []
+    try {
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(file, { readOnly: true })
+      try { return db.prepare("SELECT id FROM documents WHERE id LIKE 'page:%'").all().map((row) => row.id) } finally { db.close() }
+    } catch (error) {
+      throw new Refusal(`The saved canvas ${file} could not be read (${error.message}), so its page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start)
+    }
+  }
+
+  async function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
     const model = readProductMap(target)
     const show = cmd('show', `${flag('card', id)}`)
     const canvas = 'No canvas runs, so the map file was written directly; a canvas started later shows it after it loads the file.'
@@ -369,7 +383,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} exists but not under ${board}. Nothing was written.`, show)
         return { code: 0, out: { applied: true, created: false, canvas, card: { id, parent: board, text }, next: show } }
       }
-      requireCapacity(model.cards.length + 2)
+      requireCapacity(new Set([pageId(star), ...model.cards.map((card) => pageId(card.id)), pageId(id), ...await savedPages()]).size)
       model.cards.push({ id, text, state: null })
       model.placements.push({ board, card: id, rank: model.placements.filter((edge) => edge.board === board).length + 1 })
       model.schema_version = schemaVersion
@@ -379,6 +393,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
     const card = model.cards.find((item) => item.id === id)
     if (!card) throw new Refusal(`No card with id ${id}. Nothing was written.`, cmd('levels'))
+    if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} is no longer under ${board}. Nothing was written.`, show)
     const current = card.revision ?? 0
     if (current !== revision) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
     card.text = text
@@ -442,6 +457,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (identity.down && identity.refused) {
       try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, revision, previewFlags })) } catch (error) {
         if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, cmd(command, previewFlags))
+        if (error.code === 'capacity') throw new Refusal(`${error.message} Nothing was written.`, cmd('levels'))
         throw error
       }
     }
