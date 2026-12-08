@@ -49,6 +49,24 @@ class DeCli(unittest.TestCase):
         with patch.dict(cli["SUBCOMMANDS"], commands):
             return cli["main"](list(args), self.root)
 
+    def run_bp(self, path, *args):
+        env = {**os.environ, "PATH": path}
+        return subprocess.run([sys.executable, self.root / "bin" / "de", "bp", *args], cwd=self.project,
+                              env=env, capture_output=True, text=True, check=False)
+
+    def test_bp_runs_blueprint_with_its_arguments_and_exit_code(self):
+        fake = self.project / "fakebin"
+        fake.mkdir()
+        (fake / "blueprint").write_text('#!/bin/sh\nprintf "%s|" "$@"\nexit 3\n')
+        (fake / "blueprint").chmod(0o755)
+        result = self.run_bp(str(fake), "--map", "a b.json", "levels")
+        self.assertEqual((result.returncode, result.stdout), (3, "--map|a b.json|levels|"))
+
+    def test_bp_without_blueprint_says_how_to_install_it(self):
+        result = self.run_bp(str(self.project))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("product-map/install.sh | bash", result.stderr)
+
     def test_subcommand_receives_trailing_arguments(self):
         command = Mock(return_value=0)
         self.assertEqual(self.dispatch({("sample",): command}, "sample", "--flag", "two words"), 0)

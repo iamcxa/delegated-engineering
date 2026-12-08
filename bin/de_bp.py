@@ -1,0 +1,14 @@
+import os
+import shutil
+import sys
+
+INSTALL = "curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/product-map/install.sh | bash"
+
+
+def run_blueprint(plugin_root, args):
+    program = shutil.which("blueprint")
+    if program is None:
+        print(f"de bp runs the blueprint command, which is not on PATH. Install it: {INSTALL}", file=sys.stderr)
+        return 1
+    sys.stdout.flush()
+    os.execv(program, [program, *args])
