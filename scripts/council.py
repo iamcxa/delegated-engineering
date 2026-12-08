@@ -192,14 +192,15 @@ def premises(text):
     found = []
     for match in PREMISE.finditer(section(text, "Premises tried", fences=True)):
         first, _, output = match.group(3).partition("\n")
-        if not first.startswith("$ "):
+        if not first.startswith("$ ") or not first[2:].strip():
             return None
         found.append((first[2:].strip(), output))
     return found
 
 
 def printed(output):
-    return "\n".join(line.rstrip() for line in output.splitlines()).strip("\n")
+    """A fenced block cannot hold a final newline, so only those are ignored; every other byte must match."""
+    return output.rstrip("\n")
 
 
 def facts(card):
@@ -211,9 +212,8 @@ def facts(card):
     lines, contradicted = [], 0
     for command, output in found:
         try:
-            run = subprocess.run(["bash", "-c", command], cwd=project_root(card), capture_output=True, text=True,
-                                 timeout=120)
-            now = run.stdout + run.stderr
+            now = subprocess.run(["bash", "-c", command], cwd=project_root(card), stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, timeout=120).stdout
         except subprocess.TimeoutExpired:
             now = "(timed out after 120 seconds)"
         if printed(now) == printed(output):
@@ -252,19 +252,27 @@ def answered(root):
     lines = []
     for name, path in progress_files(root):
         try:
-            events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-        except (OSError, ValueError):
+            raw = path.read_text().splitlines()
+        except OSError:
             continue
+        events = []
+        for line in raw:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                events.append(event)
         asked, answers = {}, {}
         for event in events:  # in order, so an answer pairs with the wording it was given to
-            kind, qid = event.get("type"), event.get("id")
+            kind, qid = event.get("type"), (event.get("ws"), event.get("id"))  # each workspace numbers its own
             if kind == "question.ask":
                 asked[qid] = dict(event)
             elif kind == "question.update" and qid in asked:
                 asked[qid].update({key: event[key] for key in ("title", "question") if key in event})
             elif kind == "question.answer":
                 answers[qid] = (event, dict(asked.get(qid, {})))
-        for qid, (answer, ask) in answers.items():
+        for (_, qid), (answer, ask) in answers.items():
             choice = str(answer.get("choice", ""))
             option = next((o for o in ask.get("options") or [] if o.get("letter") == choice), None)
             picked = f"{choice} ({option.get('label')}: {option.get('consequence')})" if option else choice

@@ -130,10 +130,13 @@ class BriefTest(unittest.TestCase):
                   {"type": "question.answer", "id": "Q7", "choice": "A", "words": "PAST-WORDS"},
                   {"type": "question.update", "id": "Q7", "question": "LATE-EDIT"},
                   {"type": "question.ask", "id": "Q8", "title": "OPEN-QUESTION", "question": "x"}]
-        (store / "progress.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+        events += [{"type": "question.ask", "ws": "other", "id": "Q7", "title": "OTHER-TITLE", "question": "OTHER-QUESTION"},
+                   {"type": "question.answer", "ws": "other", "id": "Q7", "choice": "B", "words": "OTHER-WORDS"}]
+        (store / "progress.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events) + '{"broken"\n[]\n')
         with mock.patch.object(Path, "home", return_value=home):
             text = council.brief(self.card)
-        for needed in ("PAST-TITLE", "PAST-QUESTION", "PAST-LABEL", "PAST-CONSEQUENCE", "PAST-WORDS"):
+        for needed in ("PAST-TITLE", "PAST-QUESTION", "PAST-LABEL", "PAST-CONSEQUENCE", "PAST-WORDS", "OTHER-QUESTION He chose B",
+                       "OTHER-WORDS"):
             self.assertIn(needed, text)
         self.assertIn("PAST-QUESTION as reworded", text)
         for hidden in ("OPEN-QUESTION", "LATE-EDIT"):
@@ -180,9 +183,16 @@ class FactsTest(unittest.TestCase):
         self.assertEqual((code, out.strip()), (1, "facts: 0 holds, 1 contradicted"))
 
     def test_a_premise_block_without_a_command_is_refused(self):
-        code, _, text = self.run_facts("```premise\nIN-ROOT\n```\n")
-        self.assertEqual(code, 2)
-        self.assertIn("OLD-FACTS", text)
+        for block in ("```premise\nIN-ROOT\n```\n", "```premise\n$  \n\n```\n"):
+            code, _, text = self.run_facts(block)
+            self.assertEqual(code, 2, block)
+            self.assertIn("OLD-FACTS", text)
+
+    def test_output_is_compared_in_the_order_printed_and_to_the_byte(self):
+        code, _, _ = self.run_facts("```premise\n$ printf 'a\\n'; printf 'b\\n' >&2; printf 'c\\n'\na\nb\nc\n```\n")
+        self.assertEqual(code, 0)
+        code, _, _ = self.run_facts("```premise\n$ printf 'x \\n'\nx\n```\n")
+        self.assertEqual(code, 1)
 
 
 class GuardTest(unittest.TestCase):
