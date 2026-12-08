@@ -93,7 +93,7 @@ These three rules bind every verifier and every reviewer, and the first officer 
 2. Two fix rounds at most. After round 2, the work merges if nothing blocks. If what blocks is findings that each name their own fix, the first officer runs one last round on exactly those findings and sends what is still left back to the same reviewer, each with a known-limit disposition; when the reviewer rules the verdict passed with those limits, the work merges and he is told in the impact statement. He is asked only when a finding that blocks needs a design change or a narrower scope, or the reviewer still rejects.
 3. The open-ended attack is round 1 only. A later round checks the criteria and the findings still open, and a new attack-style finding there is a note.
 
-Verify rounds and review rounds are counted separately, and rules 1 to 3 hold in each. For verify, "the reviewer" is the verifier: what is left after round 2 goes back to the same verifier for a ruling, then on to `review`. A review round is a `round` of the review card; a verify round is a `returns` of the task.
+Verify rounds and review rounds are counted separately, and rules 1 to 3 hold in each. For verify, "the reviewer" is the verifier: what is left after round 2 goes back to the same verifier for a ruling, then on to `review`. A review round is a `round` of the review card; a verify round is one verify stage report on the task's card (its cycle), round 1 being the first.
 
 ## Review template
 

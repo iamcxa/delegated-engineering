@@ -63,7 +63,7 @@ A fresh worker on a model of another family checks the exact head against `## Sc
 - **Good:** it ran the proof itself and tried to break the outcome.
 - **Bad:** a verdict from reading the builder's report.
 
-A rejection returns to `build` without asking him and adds one to `returns`. The [rules of a round](../../review/workflow/README.md#rules-of-a-round) govern it: what blocks, how many rounds, and what happens after round 2.
+A rejection returns to `build` without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
 
 ### `review`
 
