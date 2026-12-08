@@ -358,20 +358,20 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, change, next: cmd('levels') } }
   }
 
-  async function savedPages() {
+  async function savedStores() {
     const { rooms, start } = serviceOf()
-    const stores = [...new Set([rooms, resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms')])].map((dir) => join(dir, `${room}.db`))
-    const pages = []
-    for (const file of stores) {
+    const files = [...new Set([rooms, resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms')])].map((dir) => join(dir, `${room}.db`))
+    const stores = []
+    for (const file of files) {
       const unreadable = (error) => new Refusal(`The saved canvas ${file} could not be read (${error.message}), so its page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start)
       try { statSync(file) } catch (error) { if (error.code === 'ENOENT') continue; throw unreadable(error) }
       try {
         const { DatabaseSync } = await import('node:sqlite')
         const db = new DatabaseSync(file, { readOnly: true })
-        try { pages.push(...db.prepare("SELECT id FROM documents WHERE id LIKE 'page:%'").all().map((row) => row.id)) } finally { db.close() }
+        try { stores.push(db.prepare("SELECT id FROM documents WHERE id LIKE 'page:%'").all().map((row) => row.id)) } finally { db.close() }
       } catch (error) { throw unreadable(error) }
     }
-    return pages
+    return stores
   }
 
   async function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
@@ -386,7 +386,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} exists but not under ${board}. Nothing was written.`, show)
         return { code: 0, out: { applied: true, created: false, canvas, card: { id, parent: board, text }, next: show } }
       }
-      requireCapacity(new Set([pageId(star), ...model.cards.map((card) => pageId(card.id)), pageId(id), ...await savedPages()]).size)
+      const mapPages = [pageId(star), ...model.cards.map((card) => pageId(card.id)), pageId(id)]
+      for (const saved of [[], ...await savedStores()]) requireCapacity(new Set([...mapPages, ...saved]).size)
       model.cards.push({ id, text, state: null })
       model.placements.push({ board, card: id, rank: model.placements.filter((edge) => edge.board === board).length + 1 })
       model.schema_version = schemaVersion

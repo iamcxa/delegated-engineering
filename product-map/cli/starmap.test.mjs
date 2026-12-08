@@ -515,11 +515,11 @@ test('an offline add counts the drawing pages either room store saved, and refus
   const cards = Array.from({ length: 197 }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
   writeFileSync(mapFile, JSON.stringify({ title: 'Full', cards, placements: cards.map(({ id }, i) => ({ board: 'star', card: id, rank: i + 1 })) }, null, 2))
   const { DatabaseSync } = await import('node:sqlite')
-  const store = (rooms) => {
+  const store = (rooms, drawings = ['page:drawing-a', 'page:drawing-b']) => {
     mkdirSync(rooms, { recursive: true })
     const db = new DatabaseSync(join(rooms, 'product-map.db'))
     db.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, state BLOB NOT NULL, lastChangedClock INTEGER NOT NULL)')
-    for (const id of ['page:page', 'page:drawing-a', 'page:drawing-b']) db.prepare('INSERT INTO documents VALUES (?, ?, 0)').run(id, '{}')
+    for (const id of ['page:page', ...drawings]) db.prepare('INSERT INTO documents VALUES (?, ?, 0)').run(id, '{}')
     db.close()
     return rooms
   }
@@ -552,8 +552,9 @@ test('an offline add counts the drawing pages either room store saved, and refus
     assert.equal(bytes(mapFile), before, name)
   }
   rmSync(join(pkg, '.rooms'), { recursive: true })
-  const added = await run({ JOURNEY_ROOMS_DIR: join(dir, 'full-no-rooms') }, join(pkg, 'cli', 'starmap.mjs'))
-  assert.equal(added.code, 0, JSON.stringify(added.out))
+  store(join(pkg, '.rooms'), ['page:drawing-c'])
+  const added = await run({ JOURNEY_ROOMS_DIR: store(join(dir, 'one-each-rooms'), ['page:drawing-d']) }, join(pkg, 'cli', 'starmap.mjs'))
+  assert.equal(added.code, 0, `one drawing page in each store fits either canvas: ${JSON.stringify(added.out)}`)
 })
 
 test('an offline edit is refused when the card left its board while it waited for the lock', async () => {
