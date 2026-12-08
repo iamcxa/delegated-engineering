@@ -360,6 +360,11 @@ test('start prints the command that starts the canvas and says whether one answe
   assert.match(off.out.start, /server\/canvas-server\.ts$/)
   const on = await apply(main.service, main.mapFile, 'start')
   assert.equal(on.out.running, true)
+  const other = join(dir, 'other.json')
+  writeFileSync(other, readFileSync(main.mapFile))
+  const taken = await apply(main.service, other, 'start')
+  assert.equal(taken.code, 1)
+  assert.match(taken.out.error, /already answers, but serves .*main\.json, not .*other\.json/)
 })
 
 test('export and import need the running service and say how to start it', async () => {

@@ -474,7 +474,13 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'start') {
       const { base, start } = serviceOf()
       const identity = await call(base, 'identity', {})
-      return { code: 0, out: { running: !identity.down, service: base, start, next: cmd('levels') } }
+      if (identity.down) return { code: 0, out: { running: false, service: base, start, next: cmd('levels') } }
+      let served = typeof identity.body?.file === 'string' ? identity.body.file : undefined
+      try { if (served) served = realpathSync(served) } catch {}
+      if (!identity.ok || served !== realpathSync(mapFile)) {
+        throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Star Map service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
+      }
+      return { code: 0, out: { running: true, service: base, start, next: cmd('levels') } }
     }
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
