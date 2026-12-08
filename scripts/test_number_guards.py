@@ -5,8 +5,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = str(ROOT / "scripts/number_guards.py")
-MIGRATIONS = "apps/api/migrations"
-SLOTS = "-- capacity slots\n-- keep per shop\n-- see ADR\nCREATE TABLE slots (id int);\n"
+MIGRATIONS = "db/migrations"
+SLOTS = "-- example table\n-- example filler\n-- see ADR\nCREATE TABLE slots (id int);\n"
 
 
 class Fixture:
@@ -118,6 +118,12 @@ class CrossWorkflowTests(unittest.TestCase):
         self.task.write_text(f"## Number guards\nADR: {number:04d}\n")
         self.fx.git("checkout", "-qb", "feature")
         self.fx.commit("candidate", **{f"docs__adr__{number:04d}-distinct.md": "x"})
+
+    def test_check_without_workflow_dir_reports_r8_skipped(self):
+        self.candidate()
+        code, output = self.fx.run("check", "--base", "main", "--repo", self.repo, "--task", str(self.task))
+        self.assertEqual(code, 0, output)
+        self.assertIn("R8 skipped: no --workflow-dir", output)
 
     def test_single_branch_clone_fetches_foreign_holder_at_reserve(self):
         self.assertNotIn("origin/spacedock-state/", self.state_fx.git("branch", "-r"))

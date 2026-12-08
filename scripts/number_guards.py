@@ -12,6 +12,7 @@ check   exit 0 clean, 1 findings, 2 misconfiguration. Rules: R1 a migration pres
         the ADR rules R4, R5 and R8 still run, and a db task is no longer exit 2.
 reserve prints 'Migration: NNNN' or 'ADR: NNNN' (one above the base tip and every other live task, never
         filling a gap); a task that already holds a line gets it back. One number per kind per task.
+An unreachable records remote exits 2.
 Holders: live cards in workflow state folders and spacedock-state/* refs from a records clone's origin.
         Exclude the checked task in both places.
 Limits: only files named NNNN_name.sql count as migrations, so meta/_journal.json and snapshots are not checked (R6 does check them);
@@ -245,6 +246,8 @@ def check(args):
                     fail("R7", path, "added, but the README declares migrations-path: none")
     adr_base = numbered(repo, base, cfg["adr"], ADR)
     holders = reservation_holders(args, cfg)["adr"]
+    if not args.workflow_dir:
+        out.append("R8 skipped: no --workflow-dir")
     for _, path in added_changed(repo, merge_base, head, cfg["adr"], ADR)[0]:
         number = int(ADR.match(posixpath.basename(path)).group(1))
         if number in adr_base:

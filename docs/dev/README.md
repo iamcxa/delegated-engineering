@@ -61,7 +61,7 @@ A worker builds the outcome in its own worktree and opens a Draft pull request.
 
 ### `verify`
 
-For a task with a reservation or database changes, run `python3 <package>/scripts/number_guards.py check --workflow-dir <workflow-dir> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
+For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
 
 A fresh worker on a model of another family checks the exact head against `## Scope` (PROTOCOL 9).
 
