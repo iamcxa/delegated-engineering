@@ -53,11 +53,20 @@ def seated(kind):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if line.lstrip().startswith("|") and len(cells) == 4:
             rows[cells[0].lower()] = cells[1:]
+    if "tier" not in rows:
+        raise ValueError(f"{TABLE.name} has no header row starting `Tier`")
+    columns = {}
+    for position, heading in enumerate(rows["tier"]):
+        name = heading.split()[0].lower() if heading.split() else ""
+        if name not in {family.lower() for family, _ in PROVIDERS} or name in columns:
+            raise ValueError(f"{TABLE.name}: column heading `{heading}` is not one of Claude, Codex, Gemini, or repeats one")
+        columns[name] = position
     tier = CLASS_TIER[kind]
     if tier not in rows:
         raise ValueError(f"{TABLE.name} has no `{tier}` row")
     seats = []
-    for (family, provider), cell in zip(PROVIDERS, rows[tier]):
+    for family, provider in PROVIDERS:
+        cell = rows[tier][columns[family.lower()]]
         found = CELL.match(cell)
         if not found:
             raise ValueError(f"{TABLE.name}: the {tier} tier of {family} is `{cell}`, not `<model id> at <reasoning>`")

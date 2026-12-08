@@ -68,6 +68,27 @@ class TableTest(unittest.TestCase):
             with mock.patch.object(council, "TABLE", table):
                 self.assertEqual(council.seated("complex")[0], ("claude", "claude-opus-9", "medium"))
 
+    def test_columns_are_bound_by_heading_not_position(self):
+        swapped = []
+        for line in council.TABLE.read_text().splitlines():
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            swapped.append("| " + " | ".join([c[0], c[2], c[1], c[3]]) + " |" if line.startswith("|") and len(c) == 4 else line)
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            table.write_text("\n".join(swapped) + "\n")
+            with mock.patch.object(council, "TABLE", table):
+                self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "medium"),
+                                                             ("antigravity", TOP[2], "medium")])
+
+    def test_a_missing_or_unknown_family_heading_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            for old, new in (("| Codex |", "|  |"), ("| Codex |", "| Mistral |"), ("| Gemini (through Antigravity) |", "| Claude |")):
+                table.write_text(council.TABLE.read_text().replace(old, new, 1))
+                with mock.patch.object(council, "TABLE", table):
+                    with self.assertRaises(ValueError, msg=new):
+                        council.seated("complex")
+
     def test_a_missing_tier_or_table_fails_loudly(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
