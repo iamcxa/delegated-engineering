@@ -78,5 +78,5 @@ if (process.env.PRODUCT_MAP_FILE) {
  }
 }
 const printHost = (process.env.JOURNEY_ALLOWED_HOSTS || '').split(',').find(Boolean) || hostname()
-console.log(`doc API on ${address}  (canvas: http://${printHost}:3737/?room=default)`)
+console.log(`doc API on ${address}  (canvas: ${process.env.JOURNEY_ORIGIN || `http://${printHost}:3737`}/?room=default)`)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopOwner(); host.close(); app.close().finally(() => process.exit()) })
