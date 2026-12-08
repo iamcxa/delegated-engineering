@@ -98,8 +98,37 @@ class Closing(Fixture):
         for command in self.CLOSES:
             self.assertEqual(self.guard(command), 2, command)
 
+    def test_a_close_with_an_unreadable_card_name_is_refused(self):
+        for close in (
+            "spacedock merge guard {} --verdict passed --workflow-dir docs/dev",
+            "spacedock status --workflow-dir docs/dev --archive {}",
+            "spacedock status --workflow-dir docs/dev --set {} status=done",
+        ):
+            for name, marker in (("$M", "$M"), ("$(printf add-item)", "$("), ("`printf add-item`", "`")):
+                command = "M=add-item; " + close.format(name)
+                with self.subTest(command=command):
+                    call = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
+                    code, out = self.learn("guard", stdin=json.dumps(call))
+                    self.assertEqual(code, 2)
+                    self.assertIn(marker, out)
+                    self.assertIn("Write out the card name", out)
+
+    def test_a_literal_close_without_a_learn_dispatch_is_refused(self):
+        call = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": self.CLOSES[0]}}
+        code, out = self.learn("guard", stdin=json.dumps(call))
+        self.assertEqual(code, 2)
+        self.assertIn("no commit `dispatch: add-item entering learn`", out)
+
+    def test_a_literal_close_with_a_learn_dispatch_and_entry_passes(self):
+        self.learned()
+        self.book(ROW.format(slug="add-item", m=10))
+        call = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": self.CLOSES[0]}}
+        self.assertEqual(self.learn("guard", stdin=json.dumps(call)), (0, ""))
+
     def test_work_that_closes_no_task_passes(self):
-        for command in self.PASSES:
+        for command in (*self.PASSES,
+                        "spacedock status --workflow-dir docs/dev --set $M status=learn",
+                        "spacedock merge guard $M --rework --workflow-dir docs/dev"):
             self.assertEqual(self.guard(command), 0, command)
 
     def test_an_edit_that_sets_the_last_stage_is_refused(self):

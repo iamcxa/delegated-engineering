@@ -316,7 +316,7 @@ def check(root):
 
 
 def closing(call, root):
-    """[(workflow folder, slug)] for each task card this tool call would close."""
+    """(task card hits as (workflow folder, slug) pairs, refusal reason or '')."""
     tool, data = call.get("tool_name", "Bash"), call.get("tool_input") or {}
     pages = task_pages(root)
     hits = []
@@ -329,7 +329,7 @@ def closing(call, root):
             if page.parent.resolve() in [p.resolve() for p in path.parents] and path.name != "README.md" and \
                     re.search(rf"^status:[ \t]*{last}[ \t]*$", text, re.M):
                 hits.append((page.parent, path.stem if path.name != "index.md" else path.parent.name))
-        return hits
+        return hits, ""
     command = data.get("command", "")
     try:
         lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|")
@@ -373,9 +373,11 @@ def closing(call, root):
             last = (stages(page) or ["done"])[-1]
             if sets is not None and f"status={last}" not in sets:
                 continue
+            if "$" in slug or "`" in slug:
+                return [], f"Cannot read the card name {slug!r} in this closing command. Write out the card name."
             if find_card(page.parent, slug):
                 hits.append((page.parent, slug))
-    return hits
+    return hits, ""
 
 
 def guard(call):
@@ -385,7 +387,10 @@ def guard(call):
     if not re.search(r"guard|--set|--archive|status:", quick):
         return 0, ""
     root = main_root(call.get("cwd") or ".")
-    why = [missing(root, folder, slug) for folder, slug in closing(call, root)]
+    hits, refusal = closing(call, root)
+    if refusal:
+        return 2, refusal
+    why = [missing(root, folder, slug) for folder, slug in hits]
     why = [w for w in why if w]
     return (2, "; ".join(why) + ". Run delegated-engineering:learn; do not close the task another way.") if why else (0, "")
 
