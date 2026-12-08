@@ -1037,9 +1037,12 @@ test('a second canvas that cannot take a busy port leaves the room as the first 
   try { assert.equal(db.prepare('SELECT id FROM documents WHERE id = ?').get(pageId('by-hand')), undefined) } finally { db.close() }
 })
 
-test('an offline write refuses when a canvas starts while it waits for the map lock', async () => {
+test('an offline write refuses when a canvas starts while it waits for the map lock, and the canvas still shows what was saved', async () => {
   const mapFile = join(dir, 'late.json')
-  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const saved = structuredClone(svcModel)
+  saved.cards.push({ id: 'saved-earlier', text: 'Saved earlier', state: null, type: 'outcome' })
+  saved.placements.push({ board: 'star', card: 'saved-earlier' })
+  writeFileSync(mapFile, JSON.stringify(saved, null, 2))
   const port = await freePort()
   const service = `http://127.0.0.1:${port}`
   writeFileSync(mapLockPath(mapFile), `${process.pid} other`)
@@ -1055,6 +1058,16 @@ test('an offline write refuses when a canvas starts while it waits for the map l
   assert.equal(late.code, 1, JSON.stringify(late.out))
   assert.match(late.out.error, /A canvas started while this command waited/)
   assert.ok(!bytes(mapFile).includes('Waited for the lock'))
+  const { DatabaseSync } = await import('node:sqlite')
+  let shown
+  for (let waited = 0; !shown && waited < 10000; waited += 250) {
+    await new Promise((done) => setTimeout(done, 250))
+    try {
+      const db = new DatabaseSync(join(dir, 'late-rooms', 'product-map.db'), { readOnly: true })
+      try { shown = db.prepare('SELECT id FROM documents WHERE id = ?').get(pageId('saved-earlier')) } finally { db.close() }
+    } catch {}
+  }
+  assert.ok(shown, 'the card saved before the canvas started is not on the canvas')
 })
 
 test('with no canvas running, add and edit write the map file directly under the map lock', async () => {
