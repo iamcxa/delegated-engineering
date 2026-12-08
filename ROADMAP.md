@@ -4,7 +4,7 @@ The path from here to outcomes 1 to 3 in `OUTCOMES.md`, approved by the Captain 
 
 ## The end
 
-When these three hold, the method stops changing and is used to build the product map:
+When these three hold, the method stops changing and is used to build Blueprint (藍圖), the map tool:
 
 1. One measured pair exists: like changes, half through the light level and half through the full workflow, compared on four numbers fixed before the run (defects found after the merge, proofs met, minutes, questions put to him).
 2. A small change has a light level, it has been used to merge, and its minutes are on record.
@@ -28,10 +28,10 @@ When these three hold, the method stops changing and is used to build the produc
 
 - Later: Release Please, merge automation, the check after a merge, the automatic fix loop; the hard merge gate and making the repository public; the gaps of the five lines; the comparison with Spacedock Review; steps 3 and 4 of the learning loop.
 - Not this plan: the four draft pull requests of the first repository, and what the earlier review first officer left; each waits for his own word.
-- After the end, first (his words, 2026-12-07: 「我們要先針對 plan 這個 flow 做規劃跟實做，趕快把 plan 講好。不然現在這樣子，還是一樣在東改西改」): the plan workflow itself is planned with him and then built. Then the product map (the star map tool), planned with him through that plan workflow.
+- After the end, first (his words, 2026-12-07: 「我們要先針對 plan 這個 flow 做規劃跟實做，趕快把 plan 講好。不然現在這樣子，還是一樣在東改西改」): the plan workflow itself is planned with him and then built. Then Blueprint (藍圖), the map tool, planned with him through that plan workflow.
 - What that planning is for (his words, 2026-12-07, in the first officer's conversation; "Sharp Up" in the dictation is read as Shape Up, "bat" as bet):
   - 「我說 plan 流程規劃指的是 plan workflow。這個 plan workflow 可能要按照 Sharp Up 的方法論來做，重點是它可以把圖畫到產品地圖上。」
-  - The product map: 「我要的是把產品地圖設計成一個 UI 加上一個 CLI。其實這兩個東西已經有了，我只是要你重新打包成 CLI」; the CLI is agent-native, with progressive disclosure, so that its help and output carry the next step and the skill that operates it stays small (「所有的線索應該要藏在 CLI 裏面，你要查一下這個有沒有規範」); 「最後再把這個東西封裝成一個 paseo plugin」, used inside Paseo like Follow-up or Progress. The facts come from the agent that built the tool (Paseo agent `1ab6cd16`).
+  - Blueprint, the map tool: 「我要的是把產品地圖設計成一個 UI 加上一個 CLI。其實這兩個東西已經有了，我只是要你重新打包成 CLI」; the CLI is agent-native, with progressive disclosure, so that its help and output carry the next step and the skill that operates it stays small (「所有的線索應該要藏在 CLI 裏面，你要查一下這個有沒有規範」); 「最後再把這個東西封裝成一個 paseo plugin」, used inside Paseo like Follow-up or Progress. The facts come from the agent that built the tool (Paseo agent `1ab6cd16`).
   - The map is an evergreen carrier for planning of several kinds; 「agent 可以透過這個 CLI 取得規劃的 outcome、bat 跟 slice」.
   - The tech tree: given a wanted outcome, how the bets and slices between now and it are derived, forward and backward, and grown like a seed.
   - 「這整串東西你們要來規劃一下怎麼做，然後你要 prioritize」; it is dogfooding: 「plan workflow 怎麼樣做到，就是拉起科技樹，亮起來這一條最短路徑。」
@@ -48,7 +48,7 @@ When these three hold, the method stops changing and is used to build the produc
   - Whether PROTOCOL 10 gains a step: when the second try was aimed right, step back and look for a better way before a third (he asked, 2026-12-07: 「退一步看有沒有更好的做法」; the rule has no such step, and nothing is changed until he rules).
   - Whether a read by someone independent follows repeated rejections, and whether the chief engineer's seat of the earlier method returns (he asked both, 2026-12-07; neither exists now).
 - Later, from his annotations on the one-page loop map (2026-12-07, Spacedock Review): the watcher becomes required step by step (「看守應該逐步要變成必備」); the Progress and Follow-up panels become optional and complement it (「某種程度上反而變成是可選的，跟看守互補，看守是 DE 內建的 cli + paseo plugin」); the plan workflow's output joins the Blueprint tool (「這個的產出會是跟藍圖 tool 整合」). First, on the same map, the learning loop running by itself (plan `docs/plan/self-improving-loop.md`).
-- A name: this file is the route of the method's own repairs. It is not the product map; he uses 「地圖」 for that tool only.
+- A name: this file is the route of the method's own repairs. It is not Blueprint (藍圖), the map tool; he uses 「地圖」 for that tool only.
 
 ## Questions still to come
 
