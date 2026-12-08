@@ -1,9 +1,31 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 
 
+def codex_installed_version(plugin_root, name):
+    codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve()
+    cache = codex_home / "plugins" / "cache"
+    try:
+        relative = plugin_root.resolve().relative_to(cache)
+    except ValueError:
+        return False, None
+    if len(relative.parts) != 3 or relative.parts[1] != name:
+        return False, None
+    result = subprocess.run(["codex", "plugin", "list", "--json"], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError("cannot read Codex plugin list: " + result.stderr.strip())
+    registry = json.loads(result.stdout)
+    plugin_id = f"{name}@{relative.parts[0]}"
+    return True, next((entry["version"] for entry in registry["installed"]
+                       if entry["pluginId"] == plugin_id and entry["enabled"]), None)
+
+
 def installed_version(plugin_root, name, project):
+    is_codex, version = codex_installed_version(plugin_root, name)
+    if is_codex:
+        return version
     marketplace = plugin_root.parent.parent
     cache = marketplace.parent
     plugins = cache.parent

@@ -95,6 +95,25 @@ class DeCli(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("de:", result.stderr)
 
+    def test_codex_install_lookup_uses_enabled_matching_plugin(self):
+        with patch.object(sys, "path", [str(BIN), *sys.path]):
+            import de_version
+        home = self.project.parent / "codex"
+        root = home / "plugins/cache/de-next/delegated-engineering/0.1.4"
+        payload = {"installed": [
+            {"pluginId": "delegated-engineering@other", "version": "9", "enabled": True},
+            {"pluginId": "delegated-engineering@de-next", "version": "0.1.5", "enabled": True},
+        ]}
+        result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        with patch.dict(os.environ, {"CODEX_HOME": str(home)}), patch.object(de_version.subprocess, "run", return_value=result):
+            self.assertEqual(de_version.installed_version(root, "delegated-engineering", self.project), "0.1.5")
+            payload["installed"][1]["enabled"] = False
+            result.stdout = json.dumps(payload)
+            self.assertIsNone(de_version.installed_version(root, "delegated-engineering", self.project))
+            result.returncode = 1
+            with self.assertRaises(ValueError):
+                de_version.installed_version(root, "delegated-engineering", self.project)
+
     def test_unknown_subcommand_lists_help_and_exits_one(self):
         result = self.run_de("check", "unknown")
         self.assertEqual(result.returncode, 1, result.stderr)
