@@ -1,0 +1,83 @@
+"""install.sh against fake `claude` and `paseo` commands that record every call."""
+import json
+import os
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "install.sh"
+FAKE_PASEO = textwrap.dedent("""\
+    #!/bin/bash
+    echo "paseo $*" >> "$CALLS"
+    case "$1 $2" in
+      "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '{"error": {}}'; exit 1 ;;
+      "plugin install") case "$3" in git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; esac ;;
+    esac
+    exit 0
+    """)
+
+
+def listing(identity, path):
+    entry = {"id": "watcher-activity", "path": path, "enabled": True, "installation": {"identity": identity}}
+    if identity["kind"] == "git":
+        entry.update(source="git", remote=identity["remote"])
+    return json.dumps([entry], indent=2)
+
+
+class Install(unittest.TestCase):
+    def run_script(self, ls=None, paseo=True, fail_git=False):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
+        bin_dir = work / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n')
+        if paseo:
+            (bin_dir / "paseo").write_text(FAKE_PASEO)
+        for tool in bin_dir.iterdir():
+            tool.chmod(0o755)
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(work)}
+        if ls is not None:
+            (work / "ls.json").write_text(ls + "\n")
+        if fail_git:
+            env["FAIL_GIT"] = "1"
+        run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+        calls = (work / "calls").read_text().splitlines() if (work / "calls").exists() else []
+        return run, [c for c in calls if c.startswith("paseo") and " ls " not in c and " logs " not in c]
+
+    def test_no_panel_installs_from_github(self):
+        run, calls = self.run_script()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
+
+    def test_a_local_folder_named_like_the_repository_is_replaced(self):
+        folder = "/src/github.com/iamcxa/delegated-engineering/paseo-plugin"
+        run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(calls, ["paseo plugin remove watcher-activity",
+                                 "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
+
+    def test_a_github_install_is_updated(self):
+        identity = {"kind": "git", "remote": "https://github.com/iamcxa/delegated-engineering.git", "pluginPath": "paseo-plugin"}
+        run, calls = self.run_script(listing(identity, "/home/.paseo/plugins/watcher-activity/x/checkout/paseo-plugin"))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(calls, ["paseo plugin update watcher-activity --yes"])
+
+    def test_a_failed_github_install_puts_the_local_panel_back(self):
+        folder = "/work/paseo-plugin"
+        run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder), fail_git=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(calls, ["paseo plugin remove watcher-activity",
+                                 "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin",
+                                 f"paseo plugin install {folder}"])
+
+    def test_without_paseo_only_the_claude_plugin_is_installed(self):
+        run, calls = self.run_script(paseo=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("Paseo is not on PATH", run.stdout)
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

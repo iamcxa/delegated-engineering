@@ -22,11 +22,22 @@ if ! command -v paseo >/dev/null 2>&1; then
 fi
 source="git:$repo:paseo-plugin"
 ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
-current=$(paseo plugin ls "$panel" --json 2>/dev/null || true)
-if printf '%s' "$current" | grep -q "github.com/$repo"; then
+current=$(paseo plugin ls "$panel" --json 2>/dev/null) || current=
+has() { printf '%s\n' "$current" | grep -Eq "$1"; }
+if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?",?$' && has '^    "source": "git",?$'; then
   if [ ${#ref[@]} -gt 0 ]; then paseo plugin update "$panel" "${ref[@]}"; else paseo plugin update "$panel" --yes; fi
 else
+  previous=
+  if has '^        "kind": "directory",?$'; then
+    previous=$(printf '%s\n' "$current" | sed -n 's/^    "path": "\(.*\)",$/\1/p' | head -n 1)
+  fi
   if [ -n "$current" ]; then paseo plugin remove "$panel"; fi
-  paseo plugin install "$source" ${ref[@]+"${ref[@]}"}
+  if ! paseo plugin install "$source" ${ref[@]+"${ref[@]}"}; then
+    if [ -n "$previous" ]; then
+      echo "The GitHub install failed; putting back the panel from $previous" >&2
+      paseo plugin install "$previous"
+    fi
+    exit 1
+  fi
 fi
 paseo plugin logs "$panel" | tail -n 3
