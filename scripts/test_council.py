@@ -105,12 +105,12 @@ class BriefTest(unittest.TestCase):
         (self.root / "docs/adr/0002-draft.md").write_text("# 0002. Draft\n\n## Status\n\nProposed\n\n## Decision\n\nDRAFT-RULE\n")
         self.card = self.root / "docs/council/.spacedock-state/q.md"
         self.card.write_text(card(members=members("A", "A", "SECRET-VOTE"), ruling="SECRET-RULING")
-                             .replace("## Members", "## Premises tried\n\n- PREMISE-ONE\n\n## Members"))
+                             .replace("## Members", "## Premises tried\n\n- PREMISE-ONE\n\n```text\n## FENCED-EVIDENCE\n```\n\n## Members"))
 
     def test_the_brief_holds_what_a_member_decides_from_and_nothing_it_must_not_see(self):
         text = council.brief(self.card)
         for needed in ("Answer from it in one turn", "- A. one", "PREMISE-ONE", "## OUTCOMES.md", "## PROTOCOL.md",
-                       "**12**", "KEPT-RULE"):
+                       "**12**", "KEPT-RULE", "## FENCED-EVIDENCE"):
             self.assertIn(needed, text)
         for hidden in ("SECRET-VOTE", "SECRET-RULING", "DRAFT-RULE", "Protocol: @"):
             self.assertNotIn(hidden, text)

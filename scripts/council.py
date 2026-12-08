@@ -61,13 +61,21 @@ def classify(text):
     return "complex" if risk == "yes" or places >= 2 or undo == "hard" or options >= 3 else "simple"
 
 
-def section(text, name):
-    match = re.search(rf"^## {name}\n(.*?)(?=^## |\Z)", unfenced(text), re.S | re.M)
-    return match.group(1) if match else ""
+FENCE = r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$"
+
+
+def section(text, name, fences=False):
+    """A section's text; headings inside a fenced block never count. With `fences`, the fenced blocks are kept."""
+    if not fences:
+        match = re.search(rf"^## {name}\n(.*?)(?=^## |\Z)", unfenced(text), re.S | re.M)
+        return match.group(1) if match else ""
+    masked = re.sub(FENCE, lambda block: re.sub(r"[^\n]", " ", block.group(0)), text, flags=re.S | re.M)
+    match = re.search(rf"^## {name}\n(.*?)(?=^## |\Z)", masked, re.S | re.M)
+    return text[match.start(1):match.end(1)] if match else ""
 
 
 def unfenced(text):
-    return re.sub(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", "", text, flags=re.S | re.M)
+    return re.sub(FENCE, "", text, flags=re.S | re.M)
 
 
 def tally(text):
@@ -168,7 +176,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 def brief(card):
     """The one prompt a member answers from, so it needs no file, command or tool."""
     text = card.read_text()
-    question = section(text, "Question").strip()
+    question = section(text, "Question", fences=True).strip()
     if not question:
         return None
     root = card.resolve().parent
@@ -178,7 +186,7 @@ def brief(card):
     member = "\n".join(line for line in member.splitlines() if not line.startswith("Protocol:"))
     parts = [member.strip(), "This is analysis only. Do NOT edit, create, or delete any files. Do NOT write code. "
              "Do not open files, run commands or call tools: everything you need is below.",
-             "## Question\n\n" + question, "## Premises tried\n\n" + (section(text, "Premises tried").strip() or "(none)")]
+             "## Question\n\n" + question, "## Premises tried\n\n" + (section(text, "Premises tried", fences=True).strip() or "(none)")]
     for name in ("OUTCOMES.md", "PROTOCOL.md"):
         parts.append(f"## {name}\n\n" + (PLUGIN / name).read_text().strip())
     for adr in sorted((root / "docs/adr").glob("[0-9]*.md")):
