@@ -49,9 +49,15 @@ def seated(kind):
     except OSError as error:
         raise ValueError(f"cannot read the model table {TABLE.name}: {error}")
     rows = {}
-    for line in text.splitlines():
+    for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if line.lstrip().startswith("|") and len(cells) == 4:
+        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "tier"):
+            continue
+        if not line.lstrip().startswith("|"):
+            break
+        if len(cells) == 4:
+            if cells[0].lower() in rows:
+                raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
             rows[cells[0].lower()] = cells[1:]
     if "tier" not in rows:
         raise ValueError(f"{TABLE.name} has no header row starting `Tier`")

@@ -89,6 +89,29 @@ class TableTest(unittest.TestCase):
                     with self.assertRaises(ValueError, msg=new):
                         council.seated("complex")
 
+    def test_a_commented_out_row_neither_overrides_nor_supplies_a_tier(self):
+        text = council.TABLE.read_text()
+        high = next(line for line in text.splitlines() if line.startswith("| high |"))
+        commented = "\n<!-- old:\n" + high.replace("gemini-4-carbon at medium", "gemini-4-carbon at high") + "\n-->\n"
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            with mock.patch.object(council, "TABLE", table):
+                table.write_text(text + commented)
+                self.assertEqual(council.seated("complex")[2], ("antigravity", TOP[2], "medium"))
+                table.write_text(text.replace(high + "\n", "") + commented)
+                with self.assertRaises(ValueError):
+                    council.seated("complex")
+
+    def test_a_tier_row_that_appears_twice_fails(self):
+        text = council.TABLE.read_text()
+        high = next(line for line in text.splitlines() if line.startswith("| high |"))
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            table.write_text(text.replace(high + "\n", high + "\n" + high.replace("at medium", "at low") + "\n"))
+            with mock.patch.object(council, "TABLE", table):
+                with self.assertRaises(ValueError):
+                    council.seated("complex")
+
     def test_a_missing_tier_or_table_fails_loudly(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
