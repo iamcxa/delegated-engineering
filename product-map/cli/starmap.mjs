@@ -599,7 +599,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (!identity.ok || served !== realpathSync(mapFile)) {
         throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Star Map service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
       }
-      const address = typeof identity.body.page === 'string' ? `${identity.body.page}/` : page
+      let address = page
+      try { const reported = new URL(identity.body.page); if (LOOPBACK.has(reported.hostname)) address = `${reported.origin}/` } catch {}
       const shown = await call(address.slice(0, -1), 'identity', {})
       let viaPage = typeof shown.body?.file === 'string' ? shown.body.file : undefined
       try { if (viaPage) viaPage = realpathSync(viaPage) } catch {}

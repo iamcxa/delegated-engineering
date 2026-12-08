@@ -395,17 +395,22 @@ test('the command start prints opens the page and the service together, an edit 
   const terminal = spawn('/bin/sh', ['-c', off.out.start], { env, detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
   services.push(terminal)
   assert.match(await opened(terminal), new RegExp(`is open at http://127\\.0\\.0\\.1:${pagePort}/ `))
-  const { id } = cli('add', '--parent', 'b1', '--text', 'Added on the page', '--key', 'on-page').out.change.add
-  await fetch(`http://127.0.0.1:${pagePort}/product-map-api/load`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` } })
-  const created = await fetch(`http://127.0.0.1:${pagePort}/product-map-api/create`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` }, body: JSON.stringify({ id, board: 'b1', text: 'Added on the page' }) })
-  assert.equal(created.status, 200, await created.text())
-  assert.ok(JSON.parse(readFileSync(mapFile, 'utf8')).cards.some((card) => card.id === id && card.text === 'Added on the page'))
-  const on = cli('start')
-  assert.equal(on.out.running, true, JSON.stringify(on.out))
-  assert.equal(on.out.page, `http://127.0.0.1:${pagePort}/`)
-  process.kill(-terminal.pid, 'SIGINT')
-  await new Promise((done) => terminal.once('exit', done))
-  await new Promise((done) => setTimeout(done, 1000))
+  try {
+    const { id } = cli('add', '--parent', 'b1', '--text', 'Added on the page', '--key', 'on-page').out.change.add
+    await fetch(`http://127.0.0.1:${pagePort}/product-map-api/load`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` } })
+    const created = await fetch(`http://127.0.0.1:${pagePort}/product-map-api/create`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` }, body: JSON.stringify({ id, board: 'b1', text: 'Added on the page' }) })
+    assert.equal(created.status, 200, await created.text())
+    assert.ok(JSON.parse(readFileSync(mapFile, 'utf8')).cards.some((card) => card.id === id && card.text === 'Added on the page'))
+    const on = cli('start')
+    assert.equal(on.out.running, true, JSON.stringify(on.out))
+    assert.equal(on.out.page, `http://127.0.0.1:${pagePort}/`)
+  } finally {
+    if (terminal.exitCode === null && terminal.signalCode === null) {
+      process.kill(-terminal.pid, 'SIGINT')
+      await new Promise((done) => terminal.once('exit', done))
+    }
+    await new Promise((done) => setTimeout(done, 1000))
+  }
   for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
 })
 

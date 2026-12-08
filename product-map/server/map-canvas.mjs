@@ -21,11 +21,27 @@ if (!env.PRODUCT_MAP_FILE) {
   console.error('PRODUCT_MAP_FILE is not set; start this through the command the start command prints.')
   process.exit(1)
 }
+let expected
+try { expected = realpathSync(env.PRODUCT_MAP_FILE) } catch (error) {
+  console.error(`The map file ${env.PRODUCT_MAP_FILE} cannot be opened (${error.message}); nothing was started.`)
+  process.exit(1)
+}
 
 const children = [
-  ['service', spawn(process.execPath, ['--import', 'tsx', 'server/canvas-server.ts'], { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] })],
-  ['page', spawn(join(root, 'node_modules', '.bin', 'vite'), ['dev'], { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] })],
+  ['service', spawn(process.execPath, ['--import', 'tsx', 'server/canvas-server.ts'], { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] })],
+  ['page', spawn(join(root, 'node_modules', '.bin', 'vite'), ['dev'], { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] })],
 ]
+// Each child prints its own address once it listens; only that, not any listener on the port, counts as the child being up.
+const listening = { service: `127.0.0.1:${apiPort}`, page: `127.0.0.1:${pagePort}/` }
+const up = new Set()
+for (const [name, child] of children) {
+  let seen = ''
+  child.stdout?.on('data', (chunk) => {
+    if (up.has(name)) return
+    seen = (seen + chunk).slice(-4096)
+    if (seen.includes(listening[name])) up.add(name)
+  })
+}
 const running = (child) => child.pid !== undefined && child.exitCode === null && child.signalCode === null
 const gone = (child) => running(child) ? new Promise((done) => child.once('exit', done)) : Promise.resolve()
 let stopping
@@ -58,10 +74,9 @@ const identity = async (base) => {
     return response.ok ? (await response.json()).file : undefined
   } catch { return undefined }
 }
-const expected = realpathSync(env.PRODUCT_MAP_FILE)
 const mine = async (base) => { const file = await identity(base); try { return file !== undefined && realpathSync(file) === expected } catch { return false } }
 const deadline = Date.now() + 60000
-while (!(await mine(`http://127.0.0.1:${apiPort}`) && await mine(page))) {
+while (!(up.size === 2 && await mine(`http://127.0.0.1:${apiPort}`) && await mine(page) && Date.now() <= deadline)) {
   if (stopping) await stopping
   if (Date.now() > deadline) {
     console.error('The canvas did not answer within 60 seconds, so it was stopped.')
