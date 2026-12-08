@@ -1,8 +1,27 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, linkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, linkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { convertLegacyModelInMemory, importBoard, schemaDocumentation, schemaVersion, validateProductMap, withHierarchy } from './product-map.mjs'
+
+export function mapHome(file) {
+  return join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(file)).digest('hex').slice(0, 16))
+}
+
+// Every room store a canvas for this map has used, one JSON string per line, so a CLI started anywhere can count its pages.
+export function recordedRoomDirs(file) {
+  let text
+  try { text = readFileSync(join(mapHome(file), 'rooms-dirs'), 'utf8') } catch (error) { if (error.code === 'ENOENT') return []; throw error }
+  return text.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+}
+
+export function recordRoomDir(file, rooms) {
+  const dir = resolve(rooms)
+  if (recordedRoomDirs(file).includes(dir)) return
+  mkdirSync(mapHome(file), { recursive: true })
+  appendFileSync(join(mapHome(file), 'rooms-dirs'), `${JSON.stringify(dir)}\n`)
+}
 
 export function readProductMap(file) {
   const model = JSON.parse(readFileSync(file, 'utf8'))
