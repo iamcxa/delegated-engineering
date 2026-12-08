@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
 import { readProductMap } from '../lib/product-map-file.mjs'
 import { cardStatus, hierarchy, pageId, placementId, room, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
@@ -51,6 +52,8 @@ const DEFAULT_SERVICE_PORT = 5858
 // The screen rebuilds every card's page and note from the map file each time it opens, with new fractional
 // indexes, so they are left out of an export: the map file carries the cards, the tldraw file what was drawn.
 const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : item))
+const ASSET = 'asset:'
+const uploaded = (record) => record.typeName === 'asset' && typeof record.props?.src === 'string' && record.props.src.startsWith(ASSET)
 const derived = (id) => id.startsWith('page:product-') || id.startsWith('shape:product-')
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
@@ -176,7 +179,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
     if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
     const base = url.origin
-    const carried = ['JOURNEY_ROOMS_DIR', 'JOURNEY_ORIGIN'].filter((name) => process.env[name]).map((name) => ` ${name}=${quote(process.env[name])}`).join('')
+    const home = join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16))
+    const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
+    const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
     const identity = await call(base, 'identity', {})
     if (identity.down) {
@@ -217,16 +222,28 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         try { held = JSON.parse(readFileSync(existing, 'utf8')) } catch {}
         if (typeof held?.tldrawFileFormatVersion !== 'number' || !Array.isArray(held.records) || !held.schema) throw new Refusal(`${out} exists and is not a tldraw file. Nothing was written.`, cmd('export', '--out map.tldr'))
       }
+      const assets = []
+      for (const name of [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].sort()) {
+        let response
+        try { response = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { response = undefined }
+        if (!response?.ok) throw new Refusal(`The canvas did not return the uploaded file ${name}${response ? ` (${response.status})` : ''}. Nothing was written.`, cmd('export', `${flag('out', out)}`))
+        assets.push({ name, contentType: response.headers.get('content-type') ?? 'application/octet-stream', data: Buffer.from(await response.arrayBuffer()).toString('base64') })
+      }
       const temporary = `${target}.${randomUUID()}.next`
-      writeFileSync(temporary, JSON.stringify({ tldrawFileFormatVersion: 1, schema: snapshot.schema, records }, null, 2) + '\n', { flag: 'wx' })
+      writeFileSync(temporary, JSON.stringify({ tldrawFileFormatVersion: 1, schema: snapshot.schema, records, ...(assets.length ? { assets } : {}) }, null, 2) + '\n', { flag: 'wx' })
       try { renameSync(temporary, target) } catch (error) { try { unlinkSync(temporary) } catch {} throw error }
-      return { code: 0, out: { exported: target, records: records.length, next: cmd('import', `${flag('in', target)}`) } }
+      return { code: 0, out: { exported: target, records: records.length, uploads: assets.length, next: cmd('import', `${flag('in', target)}`) } }
     }
     const input = flags.get('in')
     if (!input) throw new Refusal('--in is required.', cmd('import', '--in map.tldr'))
     let file
     try { file = JSON.parse(readFileSync(resolve(input), 'utf8')) } catch (error) { throw new Refusal(`Cannot read ${input}: ${error.message}`, cmd('import', '--in map.tldr')) }
-    if (!Array.isArray(file?.records) || !file.schema) throw new Refusal(`${input} is not a tldraw file: it has no records or no schema.`, cmd('export', '--out map.tldr'))
+    if (!Array.isArray(file?.records) || !file.schema || file.records.some((record) => typeof record?.id !== 'string' || typeof record.typeName !== 'string')) {
+      throw new Refusal(`${input} is not a tldraw file: it has no records, no schema, or a record with no id or type.`, cmd('export', '--out map.tldr'))
+    }
+    const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
+    const missing = [...new Set(file.records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
+    if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
     const drawn = file.records.filter(({ id }) => !derived(id))
     const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
     const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
@@ -241,6 +258,21 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       remove: [...now.keys()].filter((id) => !incoming.has(id)),
     }
     if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply`) } }
+    for (const [name, asset] of carried) {
+      if (typeof name !== 'string' || typeof asset?.data !== 'string') continue
+      let uploaded
+      try {
+        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })
+      } catch { uploaded = undefined }
+      if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
+    }
+    const previous = await getDoc(base)
+    const restore = async () => {
+      try {
+        const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+        return back.ok
+      } catch { return false }
+    }
     let put
     try {
       put = await fetch(`${base}/doc?room=${room}`, {
@@ -252,7 +284,11 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     } catch { put = undefined }
     if (!put?.ok) throw new Refusal(`The canvas refused the file${put ? ` (${put.status}: ${await put.text()})` : ''}. Nothing was replaced.`, cmd('import', inFlag))
     const laid = await call(base, 'load', {})
-    if (laid.down || !laid.ok) throw new Refusal(`The canvas holds the file, but the cards were not laid out again from the map: ${laid.body?.error ?? 'the service stopped answering'}. Reopen the screen.`, cmd('levels'))
+    if (laid.down || !laid.ok) {
+      const reason = laid.body?.error ?? 'the service stopped answering'
+      if (await restore()) throw new Refusal(`The cards could not be laid out with the file (${reason}), so the canvas was put back as it was. Nothing was replaced.`, cmd('levels'))
+      throw new Refusal(`The cards could not be laid out with the file (${reason}), and putting the canvas back failed too. Import the last good export again.`, cmd('levels'))
+    }
     return { code: 0, out: { applied: true, change, next: cmd('levels') } }
   }
 

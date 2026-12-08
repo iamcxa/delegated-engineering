@@ -275,9 +275,61 @@ test('with no service running an apply says so, prints the start command and wri
     const result = await apply(dead, main.mapFile, ...args)
     assert.equal(result.code, 1)
     assert.match(result.out.error, /No Star Map service answers at .*running canvas/)
-    assert.match(result.out.next, new RegExp(`^cd ${root.replace(/\/$/, '')} && PRODUCT_MAP_FILE=${main.mapFile} JOURNEY_API_PORT=${new URL(dead).port} node --import tsx server/canvas-server.ts$`))
+    assert.match(result.out.next, new RegExp(`^cd ${root.replace(/\/$/, '')} && PRODUCT_MAP_FILE=${main.mapFile} JOURNEY_API_PORT=${new URL(dead).port} JOURNEY_ROOMS_DIR=\\S+/\\.cache/starmap/[0-9a-f]{16}/rooms JOURNEY_ASSETS_DIR=\\S+/\\.cache/starmap/[0-9a-f]{16}/assets node --import tsx server/canvas-server.ts$`))
   }
   assert.equal(bytes(main.mapFile), before)
+})
+
+test('an uploaded image travels in the export, and an import the canvas cannot lay out puts the canvas back', async () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+  const source = await startService('uploader')
+  const target = await startService('receiver')
+  assert.equal((await post(source.service, 'load')).ok, true)
+  const uploadPath = '/uploads/probe.png?room=product-map'
+  assert.equal((await fetch(`${source.service}${uploadPath}`, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: PNG })).ok, true)
+  const doc = async (service) => (await (await fetch(`${service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state)
+  const note = (await doc(source.service)).find(({ typeName }) => typeName === 'shape')
+  const asset = { id: 'asset:probe', typeName: 'asset', type: 'image', props: { name: 'probe.png', src: 'asset:probe.png', w: 1, h: 1, mimeType: 'image/png', isAnimated: false }, meta: {} }
+  const image = { ...note, id: 'shape:probe-image', type: 'image', index: 'a9', meta: {}, props: { w: 100, h: 100, assetId: asset.id, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' } }
+  assert.equal((await fetch(`${source.service}/doc?room=product-map`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [asset, image] }) })).ok, true)
+  const file = join(dir, 'probe.tldr')
+  const exported = await apply(source.service, source.mapFile, 'export', '--out', file)
+  assert.equal(exported.out.uploads, 1, JSON.stringify(exported.out))
+  writeFileSync(target.mapFile, readFileSync(source.mapFile))
+  const applied = await apply(target.service, target.mapFile, 'import', '--in', file, '--apply')
+  assert.equal(applied.code, 0, JSON.stringify(applied.out))
+  const restored = await fetch(`${target.service}${uploadPath}`)
+  assert.equal(restored.ok, true)
+  assert.ok(Buffer.from(await restored.arrayBuffer()).equals(PNG))
+
+  const stripped = join(dir, 'stripped.tldr')
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(stripped, JSON.stringify({ ...plain, assets: undefined }))
+  const unsupported = await apply(target.service, target.mapFile, 'import', '--in', stripped)
+  assert.equal(unsupported.code, 1)
+  assert.match(unsupported.out.error, /does not carry: probe\.png/)
+
+  const full = JSON.parse(readFileSync(target.mapFile, 'utf8'))
+  const cards = Array.from({ length: 199 - full.cards.length }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
+  writeFileSync(target.mapFile, JSON.stringify({ ...full, cards: [...full.cards, ...cards] }, null, 2))
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const before = await doc(target.service)
+  const page = plain.records.find(({ typeName }) => typeName === 'page')
+  const overCapacity = join(dir, 'extra-page.tldr')
+  writeFileSync(overCapacity, JSON.stringify({ ...plain, records: [...plain.records, { ...page, id: 'page:extra', name: 'Extra', index: 'a9' }] }))
+  const refused = await apply(target.service, target.mapFile, 'import', '--in', overCapacity, '--apply')
+  assert.equal(refused.code, 1)
+  assert.match(refused.out.error, /put back as it was/)
+  const after = await doc(target.service)
+  assert.ok(after.some(({ id }) => id === image.id))
+  assert.ok(!after.some(({ id }) => id === 'page:extra'))
+  assert.equal(after.length, before.length)
+
+  const invalid = join(dir, 'invalid-record.tldr')
+  writeFileSync(invalid, JSON.stringify({ ...plain, records: [{}] }))
+  const malformed = await apply(target.service, target.mapFile, 'import', '--in', invalid)
+  assert.equal(malformed.code, 1)
+  assert.match(malformed.out.error, /not a tldraw file/)
 })
 
 test('export and import need the running service and say how to start it', async () => {
