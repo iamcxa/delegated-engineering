@@ -8,6 +8,8 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:build`
 
+Use each reserved number from the card's `## Number guards`. For an owed ADR, follow `delegated-engineering:decision-records` and report its path.
+
 1. Read the task's `## Scope` at the card path the dispatch gives you (with a state checkout, `docs/<w>/.spacedock-state/<slug>.md` in the main checkout, never a copy in your worktree; the card is not part of your pull request) and, when you were sent back, the verifier's findings. Fix what is material; say which findings you decline and why.
 2. Read what exists before adding anything; reuse it.
 3. Build the outcome and nothing else. Run the proof named in the scope and paste its real output into your report.
