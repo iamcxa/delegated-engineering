@@ -3,14 +3,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import hashlib
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import council  # noqa: E402
 
-TOP = ["claude-opus-5-5", "gpt-6.2-sol", "gemini-4-neon"]
+TOP = ["claude-opus-5-5", "gpt-6.2-sol", "gemini-4-carbon"]
 QUESTION = "**Options:**\n- A. one\n- B. two\n- C. three\n"
 
 
@@ -65,12 +67,12 @@ class TallyTest(unittest.TestCase):
 
     def test_any_his_wins_and_carries_a_recommendation(self):
         self.assertEqual(self.result(card(members=members("A — x", "A — y", "his H2: B — a GitHub setting"))),
-                         "his A: gemini-4-neon names PROTOCOL H2")
+                         "his A: gemini-4-carbon names PROTOCOL H2")
 
     def test_formats_tolerated(self):
         text = members("A — x", "A — y", "his   PROTOCOL 5: A — z").replace("- gpt", "* gpt").replace("- gemini", "  - `gemini")
-        text = text.replace("gemini-4-neon (", "gemini-4-neon` (").replace("): his", "):\t`his").replace("— z", "— z`")
-        self.assertEqual(self.result(card(members=text)), "his A: gemini-4-neon names PROTOCOL 5")
+        text = text.replace("gemini-4-carbon (", "gemini-4-carbon` (").replace("): his", "):\t`his").replace("— z", "— z`")
+        self.assertEqual(self.result(card(members=text)), "his A: gemini-4-carbon names PROTOCOL 5")
 
     def test_bare_letters_count(self):
         self.assertEqual(self.result(card(members=members("A", "A", "B"))), "ruled A")
@@ -83,7 +85,7 @@ class TallyTest(unittest.TestCase):
             "his without an item": members("A", "A", "his — c"),
             "his with an unknown item": members("A", "A", "his 99: A — c"),
             "an option not on the card": members("Z", "Z", "A"),
-            "the wrong tier": members("A", "A", "A", models=["claude-sonnet-5-5", "gpt-6-luna", "gemini-4-carbon"],
+            "the wrong tier": members("A", "A", "A", models=["claude-sonnet-5-5", "gpt-6.1-terra", "gemini-4-neon"],
                                       reasoning="high"),
             "the wrong reasoning": members("A", "A", "A", reasoning="high"),
             "votes in a fenced block": "```\n" + members("A", "A", "B") + "```\n",
@@ -92,6 +94,110 @@ class TallyTest(unittest.TestCase):
             result, why = council.tally(card(members=text))
             self.assertIsNone(result, name)
             self.assertTrue(why, name)
+
+
+class BriefTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "docs/council/.spacedock-state").mkdir(parents=True)
+        (self.root / "docs/council/README.md").write_text("x\n")
+        (self.root / "docs/adr").mkdir(parents=True)
+        (self.root / "docs/adr/0001-kept.md").write_text("# 0001. Kept rule\n\n## Status\n\nAccepted\n\n## Decision\n\nKEPT-RULE\n")
+        (self.root / "docs/adr/0002-draft.md").write_text("# 0002. Draft\n\n## Status\n\nProposed\n\n## Decision\n\nDRAFT-RULE\n")
+        self.card = self.root / "docs/council/.spacedock-state/q.md"
+        self.card.write_text(card(members=members("A", "A", "SECRET-VOTE"), ruling="SECRET-RULING")
+                             .replace("## Members", "## Premises tried\n\n- PREMISE-ONE\n\n```text\n## FENCED-EVIDENCE\n```\n\n"
+                                       "## Facts\n\n- FACT-ONE: Q61 A, his words\n\n## Members"))
+
+    def test_the_brief_holds_what_a_member_decides_from_and_nothing_it_must_not_see(self):
+        text = council.brief(self.card)
+        for needed in ("Answer from it in one turn", "- A. one", "PREMISE-ONE", "## OUTCOMES.md", "## PROTOCOL.md",
+                       "**12**", "KEPT-RULE", "## FENCED-EVIDENCE", "FACT-ONE"):
+            self.assertIn(needed, text)
+        for hidden in ("SECRET-VOTE", "SECRET-RULING", "DRAFT-RULE", "Protocol: @"):
+            self.assertNotIn(hidden, text)
+
+    def test_the_brief_carries_every_question_he_answered_in_his_words(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        real = str(self.root.resolve())
+        store = home / ".local/state/paseo-progress" / f"{Path(real).name}-{hashlib.sha1(real.encode()).hexdigest()[:8]}"
+        store.mkdir(parents=True)
+        events = [{"type": "question.ask", "id": "Q7", "title": "PAST-TITLE", "question": "PAST-QUESTION",
+                   "options": [{"letter": "A", "label": "PAST-LABEL", "consequence": "PAST-CONSEQUENCE"}]},
+                  {"type": "question.update", "id": "Q7", "question": "PAST-QUESTION as reworded"},
+                  {"type": "question.answer", "id": "Q7", "choice": "A", "words": "PAST-WORDS"},
+                  {"type": "question.update", "id": "Q7", "question": "LATE-EDIT"},
+                  {"type": "question.ask", "id": "Q8", "title": "OPEN-QUESTION", "question": "x"}]
+        events += [{"type": "question.ask", "ws": "other", "id": "Q7", "title": "OTHER-TITLE", "question": "OTHER-QUESTION"},
+                   {"type": "question.answer", "ws": "other", "id": "Q7", "choice": "B", "words": "OTHER-WORDS"},
+                   {"type": "question.ask", "ws": ["bad"], "id": "Q9", "title": "BAD-WS", "options": "x"},
+                   {"type": "question.answer", "ws": ["bad"], "id": "Q9", "choice": "A"},
+                   {"type": "question.answer", "ws": "third", "id": "Q7", "choice": "A", "words": "INHERITED-WORDS"}]
+        (store / "progress.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events) + '{"broken"\n[]\n')
+        with mock.patch.object(Path, "home", return_value=home):
+            text = council.brief(self.card)
+        for needed in ("PAST-TITLE", "PAST-QUESTION", "PAST-LABEL", "PAST-CONSEQUENCE", "PAST-WORDS", "OTHER-QUESTION He chose B",
+                       "OTHER-WORDS", "PAST-QUESTION as reworded He chose A (PAST-LABEL: PAST-CONSEQUENCE). His words: \"PAST-WORDS\"",
+                       "LATE-EDIT He chose A (PAST-LABEL: PAST-CONSEQUENCE). His words: \"INHERITED-WORDS\""):
+            self.assertIn(needed, text)
+        self.assertIn("PAST-QUESTION as reworded", text)
+        self.assertNotIn("OPEN-QUESTION", text)
+
+    def test_a_card_without_a_question_has_no_brief(self):
+        self.card.write_text("---\ntitle: q\n---\n")
+        out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "brief", str(self.card)],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2)
+
+
+class FactsTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "docs/council/.spacedock-state").mkdir(parents=True)
+        (self.root / "docs/council/README.md").write_text("x\n")
+        (self.root / "here.txt").write_text("IN-ROOT\n")
+        self.card = self.root / "docs/council/.spacedock-state/q.md"
+
+    def run_facts(self, premises):
+        self.card.write_text(card(members="KEPT-MEMBERS\n").replace(
+            "## Members", f"## Premises tried\n\n{premises}\n## Facts\n\nOLD-FACTS\n\n## Members"))
+        out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "facts", str(self.card)],
+                             capture_output=True, text=True)
+        return out.returncode, out.stdout, self.card.read_text()
+
+    def test_premises_that_still_print_the_same_hold(self):
+        code, out, text = self.run_facts("- in root\n\n```premise\n$ cat here.txt\nIN-ROOT\n```\n")
+        self.assertEqual((code, out.strip()), (0, "facts: 1 holds, 0 contradicted"))
+        self.assertIn("- holds: `cat here.txt`", text)
+        self.assertNotIn("OLD-FACTS", text)
+        self.assertIn("KEPT-MEMBERS", text)
+
+    def test_a_premise_that_prints_otherwise_now_is_contradicted(self):
+        code, out, text = self.run_facts("```premise\n$ cat here.txt\nIN-ROOT\n```\n\n```premise\n$ echo NOW\nTHEN\n```\n")
+        self.assertEqual((code, out.strip()), (1, "facts: 1 holds, 1 contradicted"))
+        self.assertIn("- contradicted: `echo NOW` now prints:", text)
+        self.assertIn("NOW", text.split("## Facts")[1])
+
+    def test_a_longer_closing_fence_still_closes_the_block(self):
+        code, out, _ = self.run_facts("```premise\n$ echo NOW\nTHEN\n````\n")
+        self.assertEqual((code, out.strip()), (1, "facts: 0 holds, 1 contradicted"))
+
+    def test_a_premise_block_without_a_command_is_refused(self):
+        for block in ("```premise\nIN-ROOT\n```\n", "```premise\n$  \n\n```\n"):
+            code, _, text = self.run_facts(block)
+            self.assertEqual(code, 2, block)
+            self.assertIn("OLD-FACTS", text)
+
+    def test_output_is_compared_in_the_order_printed_and_to_the_byte(self):
+        code, _, _ = self.run_facts("```premise\n$ printf 'a\\n'; printf 'b\\n' >&2; printf 'c\\n'\na\nb\nc\n```\n")
+        self.assertEqual(code, 0)
+        code, _, _ = self.run_facts("```premise\n$ printf 'x \\n'\nx\n```\n")
+        self.assertEqual(code, 1)
+        code, _, _ = self.run_facts("```premise\n$ printf 'a\\r\\nb\\n'\na\nb\n```\n")
+        self.assertEqual(code, 1)
 
 
 class GuardTest(unittest.TestCase):
@@ -107,7 +213,7 @@ class GuardTest(unittest.TestCase):
         (folder / "q-open.md").write_text(card(members=members("A", "A", "his H2: A — x"), status="deliberate"))
         (folder / "q-stub.md").write_text("---\ntitle: q\nverdict: his\nstatus: done\n---\n")
         (folder / "q-mislabelled.md").write_text(card(members=members("A", "A", "his H2: A — x"), verdict="ruled"))
-        (folder / "q-unavailable.md").write_text(card(verdict="unavailable", ruling="gemini-4-neon failed twice\n"))
+        (folder / "q-unavailable.md").write_text(card(verdict="unavailable", ruling="gemini-4-carbon failed twice\n"))
         (folder / "q-unavailable-bare.md").write_text(card(verdict="unavailable"))
         (folder / "q-bytes.md").write_bytes(b"\xff")
 

@@ -13,6 +13,7 @@ stages:
   states:
     - name: frame
       initial: true
+    - name: check
     - name: deliberate
       fresh: true
     - name: rule
@@ -34,15 +35,24 @@ Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, re
 
 The first officer writes the question as he would have asked it.
 
-- **Outputs:** `## Question` (title, question, options, recommendation, background); `## Premises tried`: every premise of the question a command can settle, with the command and what it printed; the four classifier fields; `class` from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py classify <card>`.
+- **Outputs:** `## Question` (title, question, options, recommendation, background); `## Premises tried`: every premise of the question a command can settle, each a line saying what it shows and a fenced block with the info string `premise` whose first line is `$ <command>` and whose other lines are exactly what it printed; the four classifier fields; `class` from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py classify <card>`.
 - **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here.
+
+### `check`
+
+The premises are run again by a script, so the members decide from what is true now, not from what the first officer saw when he framed it.
+
+- **Outputs:** `## Facts`, written by `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py facts <card>`: each premise run again in the project root, marked `holds` when it prints the same and `contradicted` with what it prints now.
+- **Bad:** `## Facts` written or edited by hand.
+
+A `contradicted` premise sends the card back to `frame`: the first officer rewrites the question, and the check runs again. His answered questions are not copied here; `council.py brief` reads every one from Progress when the members start.
 
 ### `deliberate`
 
 Three fresh members, one from each of three model families, each decide as he would. The class sets the members (`council.py classify` prints them).
 
 - **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him.
-- **Good:** each member read his recorded rulings, not the first officer's account of them.
+- **Good:** each member decided from the brief `council.py brief` prints: his outcomes, protocol, ADRs and answered questions verbatim, and the facts the check found, not the first officer's account of them.
 - **Bad:** a member who saw another member's answer before giving its own.
 
 ### `rule`
@@ -80,6 +90,8 @@ decided:
 ## Question
 
 ## Premises tried
+
+## Facts
 
 ## Members
 
