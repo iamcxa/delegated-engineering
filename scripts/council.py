@@ -35,16 +35,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
-# A simple question sits the `council simple` row of MODELS.md, a complex one the `council complex` row.
 TABLE = Path(__file__).resolve().parent.parent / "MODELS.md"
 PROVIDERS = (("Claude", "claude"), ("Codex", "codex"), ("Gemini", "antigravity"))
-CLASS_ROLE = {"simple": "council simple", "complex": "council complex"}
+CLASS_LEVEL = {"simple": "medium", "complex": "complex"}
 CELL = re.compile(r"^`?([\w.-]+)`?[ \t]+at[ \t]+(\w+)$")
 
 
 def seated(kind):
-    """[(provider, model, reasoning)] the class seats: the `council simple` or `council complex` row of `MODELS.md`.
-    ValueError when the table or a role it needs is missing."""
+    """Read the (provider, model, reasoning) seats for this question class from MODELS.md."""
     try:
         text = TABLE.read_text()
     except OSError as error:
@@ -52,7 +50,7 @@ def seated(kind):
     rows, width = {}, 0
     for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "role"):
+        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "level"):
             continue
         if not line.lstrip().startswith("|"):
             break
@@ -63,11 +61,11 @@ def seated(kind):
         if cells[0].lower() in rows:
             raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
         rows[cells[0].lower()] = (cells + [""] * (width - len(cells)))[1:]
-    if "role" not in rows:
-        raise ValueError(f"{TABLE.name} has no header row starting `Role`")
+    if "level" not in rows:
+        raise ValueError(f"{TABLE.name} has no header row starting `Level`")
     families = {family.lower() for family, _ in PROVIDERS}
     columns = {}
-    for position, heading in enumerate(rows["role"]):
+    for position, heading in enumerate(rows["level"]):
         name = heading.split()[0].lower() if heading.split() else ""
         if name in columns:
             raise ValueError(f"{TABLE.name}: column heading `{heading}` repeats a family")
@@ -75,15 +73,15 @@ def seated(kind):
             columns[name] = position
     if set(columns) != families:
         raise ValueError(f"{TABLE.name}: the header needs one column each for Claude, Codex and Gemini")
-    role = CLASS_ROLE[kind]
-    if role not in rows:
-        raise ValueError(f"{TABLE.name} has no `{role}` row")
+    level = CLASS_LEVEL[kind]
+    if level not in rows:
+        raise ValueError(f"{TABLE.name} has no `{level}` row")
     seats = []
     for family, provider in PROVIDERS:
-        cell = rows[role][columns[family.lower()]]
+        cell = rows[level][columns[family.lower()]]
         found = CELL.match(cell)
         if not found:
-            raise ValueError(f"{TABLE.name}: the {role} cell of {family} is `{cell}`, not `<model id> at <reasoning>`")
+            raise ValueError(f"{TABLE.name}: the {level} cell of {family} is `{cell}`, not `<model id> at <reasoning>`")
         seats.append((provider, found.group(1), found.group(2)))
     return seats
 

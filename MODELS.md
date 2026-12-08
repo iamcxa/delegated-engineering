@@ -1,17 +1,16 @@
 # Models
 
-The one model table for every workflow and for `scripts/council.py`. Ids are as Paseo lists them (`list_models`). Each cell is `<model id> at <reasoning>`. A workflow page that names a model points here and does not copy it.
+The one model table for build, verify, review and `scripts/council.py`. Each cell is `<model id> at <reasoning>` as Paseo lists them (`list_models`). Workflow pages refer to a level, not a copy of its cells.
 
-| Role | Claude | Codex | Gemini (through Antigravity) | First choice | Must differ in family from |
-|---|---|---|---|---|---|
-| design (first officer's seat) | claude-opus-5-5 at medium | gpt-6.2-astra at xhigh | gemini-pro-orchestrator-argon at high | Claude | build |
-| build | claude-fable-5-2 at medium | gpt-6.2-sol at high | gemini-4-hydrogen at high | Codex | design, verify-review |
-| verify-review simple | claude-opus-5-5 at medium | gpt-6.2-sol at high | gemini-4-hydrogen at high | Gemini | build |
-| verify-review complex | claude-fable-5-2 at medium | gpt-6.2-astra at high | gemini-4-neon at high | Gemini | build |
-| council simple | claude-sonnet-5-5 at high | gpt-6.2-sol at high | gemini-4-hydrogen at high | all three | one seat per family |
-| council complex | claude-fable-5-2 at medium | gpt-6.2-astra at high | gemini-4-neon at high | all three | one seat per family |
+| Level | Claude | Codex | Gemini (through Antigravity) |
+|---|---|---|---|
+| simple | claude-haiku-5-5 at medium | gpt-6-luna at medium | gemini-4-hydrogen at medium |
+| medium | claude-sonnet-5-5 at medium | gpt-6.2-sol at high | gemini-4-neon at medium |
+| complex | claude-fable-5-2 at medium | gpt-6.2-astra at high | gemini-4-neon at high |
 
-- The first officer's seat may move up to claude-fable-5-2 at medium when the work needs it; watch the cost.
-- Each cell is the point of that family nearest the Artificial Analysis cost line (Intelligence Index against cost per task), fetched 2026-12-08.
-- When one family's quota is out, the work goes on with the other two: take that role's cell of another family; build and verify-review still differ in family. A council seat whose family is out stays empty and the council sits with two.
-- A model the host lists as an Orchestrator can take the first officer's seat.
+- Use `simple` for a version string or one line of text and `complex` for work across components or code the worker has not seen. The scope's `Models:` line names the level. Use `medium` when it names none.
+- Dispatch the build on Codex first, in a different family from the first officer. Verify and review prefer Gemini and must differ in family from the build.
+- The first officer's seat prefers Claude (`claude-opus-5-5 at medium`). Its other seats are `gpt-6.2-astra at xhigh` and `gemini-pro-orchestrator-argon at high`. A model the host lists as an Orchestrator can take the seat. The first officer may move up to `claude-fable-5-2 at medium` when the work needs it.
+- The council uses all three families, one seat per family. It seats the `medium` row for a simple question and the `complex` row for a complex question.
+- When a family's quota is out, use another family's cell on the same level without putting build and verify or review in the same family. The council leaves the unavailable seat empty and sits with two.
+- Worker cells were checked at their stated reasoning against the [Artificial Analysis Intelligence Index versus cost per task](https://artificialanalysis.ai/models) line, fetched 2026-12-08.

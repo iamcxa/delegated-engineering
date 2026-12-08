@@ -48,7 +48,7 @@ class ClassifyTest(unittest.TestCase):
     def test_cli_prints_class_and_three_members_of_three_families(self):
         for kwargs, kind, seats in (
                 ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.2-astra", "high"], ["gemini-4-neon", "high"]]),
-                ({"options": "2"}, "simple", [["claude-sonnet-5-5", "high"], ["gpt-6.2-sol", "high"], ["gemini-4-hydrogen", "high"]])):
+                ({"options": "2"}, "simple", [["claude-sonnet-5-5", "medium"], ["gpt-6.2-sol", "high"], ["gemini-4-neon", "medium"]])):
             with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
                 f.write(card(**kwargs))
                 f.flush()
@@ -64,32 +64,37 @@ class TableTest(unittest.TestCase):
     def test_members_follow_the_table(self):
         self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "high"),
                                                      ("antigravity", TOP[2], "high")])
-        self.assertEqual(council.seated("simple"), [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6.2-sol", "high"),
-                                                    ("antigravity", "gemini-4-hydrogen", "high")])
+        self.assertEqual(council.seated("simple"), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "high"),
+                                                    ("antigravity", "gemini-4-neon", "medium")])
 
     def test_changing_the_table_changes_the_members(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
-            table.write_text(council.TABLE.read_text().replace("claude-fable-5-2", "claude-fable-9"))
+            table.write_text(council.TABLE.read_text()
+                             .replace("| complex | claude-fable-5-2 at medium |",
+                                      "| complex | complex-fixture at low |")
+                             .replace("| medium | claude-sonnet-5-5 at medium |",
+                                      "| medium | medium-fixture at high |"))
             with mock.patch.object(council, "TABLE", table):
-                self.assertEqual(council.seated("complex")[0], ("claude", "claude-fable-9", "medium"))
+                self.assertEqual(council.seated("complex")[0], ("claude", "complex-fixture", "low"))
+                self.assertEqual(council.seated("simple")[0], ("claude", "medium-fixture", "high"))
 
     def test_columns_are_bound_by_heading_not_position(self):
         moved = []
         for line in council.TABLE.read_text().splitlines():
             c = [x.strip() for x in line.strip().strip("|").split("|")]
-            if line.startswith("|") and len(c) == 6:
+            if line.startswith("|") and len(c) == 4:
                 c[1], c[2] = c[2], c[1]
                 line = "| " + " | ".join(c) + " |"
             moved.append(line)
-        self.assertIn("| Role | Codex | Claude |", "\n".join(moved))
+        self.assertIn("| Level | Codex | Claude |", "\n".join(moved))
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             table.write_text("\n".join(moved) + "\n")
             with mock.patch.object(council, "TABLE", table):
                 self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "high"),
                                                              ("antigravity", TOP[2], "high")])
-                self.assertEqual(council.seated("simple")[:2], [("claude", "claude-sonnet-5-5", "high"),
+                self.assertEqual(council.seated("simple")[:2], [("claude", "claude-sonnet-5-5", "medium"),
                                                                 ("codex", "gpt-6.2-sol", "high")])
 
     def test_a_missing_or_unknown_family_heading_fails(self):
@@ -101,24 +106,24 @@ class TableTest(unittest.TestCase):
                     with self.assertRaises(ValueError, msg=new):
                         council.seated("complex")
 
-    def test_a_commented_out_row_neither_overrides_nor_supplies_a_role(self):
+    def test_a_commented_out_row_neither_overrides_nor_supplies_a_level(self):
         text = council.TABLE.read_text()
-        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
+        row = next(line for line in text.splitlines() if line.startswith("| complex |"))
         old = text.replace("claude-sonnet-5-5", "claude-sonnet-old").replace("claude-fable-5-2", "claude-fable-old")
-        commented = "<!-- old table:\n" + old + "| council bonus | a at low | b at low | c at low | all | x |\n-->\n\n"
+        commented = "<!-- old table:\n" + old + "| bonus | a at low | b at low | c at low |\n-->\n\n"
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             with mock.patch.object(council, "TABLE", table):
                 table.write_text(commented + text)
                 self.assertEqual(council.seated("complex")[0], ("claude", TOP[0], "medium"))
-                self.assertEqual(council.seated("simple")[0], ("claude", "claude-sonnet-5-5", "high"))
+                self.assertEqual(council.seated("simple")[0], ("claude", "claude-sonnet-5-5", "medium"))
                 table.write_text(commented + text.replace(row + "\n", ""))
                 with self.assertRaises(ValueError):
                     council.seated("complex")
 
-    def test_a_role_row_that_appears_twice_fails(self):
+    def test_a_level_row_that_appears_twice_fails(self):
         text = council.TABLE.read_text()
-        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
+        row = next(line for line in text.splitlines() if line.startswith("| complex |"))
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             table.write_text(text.replace(row + "\n", row + "\n" + row.replace("at high", "at low") + "\n"))
@@ -126,23 +131,23 @@ class TableTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     council.seated("complex")
 
-    def test_a_repeated_role_row_fails_whatever_its_width(self):
+    def test_a_repeated_level_row_fails_whatever_its_width(self):
         text = council.TABLE.read_text()
-        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
+        row = next(line for line in text.splitlines() if line.startswith("| complex |"))
         short = "| " + " | ".join(c.strip() for c in row.strip().strip("|").split("|")[:-1]) + " |"
         long = row + " extra |"
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             with mock.patch.object(council, "TABLE", table):
-                for again in (short, long, "| council complex |"):
+                for again in (short, long, "| complex |"):
                     table.write_text(text.replace(row + "\n", row + "\n" + again + "\n"))
                     with self.assertRaises(ValueError, msg=again):
                         council.seated("complex")
 
     def test_a_row_missing_a_family_cell_it_needs_fails(self):
         text = council.TABLE.read_text()
-        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
-        cut = "| council complex | claude-fable-5-2 at medium |"
+        row = next(line for line in text.splitlines() if line.startswith("| complex |"))
+        cut = "| complex | claude-fable-5-2 at medium |"
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             table.write_text(text.replace(row, cut))
@@ -151,10 +156,10 @@ class TableTest(unittest.TestCase):
                     council.seated("complex")
                 self.assertEqual(council.seated("simple")[0][0], "claude")
 
-    def test_a_missing_role_or_table_fails_loudly(self):
+    def test_a_missing_level_or_table_fails_loudly(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
-            for text in ("| Role | Claude | Codex | Gemini |\n|---|---|---|---|\n| council simple | a at high | b at high | c at high |\n",
+            for text in ("| Level | Claude | Codex | Gemini |\n|---|---|---|---|\n| medium | a at high | b at high | c at high |\n",
                          council.TABLE.read_text().replace("claude-fable-5-2 at medium", "claude-fable-5-2")):
                 table.write_text(text)
                 with mock.patch.object(council, "TABLE", table):

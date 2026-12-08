@@ -65,7 +65,7 @@ The first officer pins what is reviewed.
 
 ### `review`
 
-A fresh worker on a model of another family than the builder reads the change at `head`. For a colleague's pull request any model does.
+A fresh worker on a model of another family than the builder reads the change at `head`. Choose the model and reasoning from the scope's `Models:` level in `MODELS.md` at the plugin root, or `medium` when there is no level. For a colleague's pull request any family may sit.
 
 - **Outputs:** its findings added to the list; then every finding given a class and a disposition by the first officer. For a small change that opened no task, also `## Proof`: the smallest check that can fail, run by the reviewer on `head`, with the command and what it printed; and the reviewer's word on whether the change is small. A check that failed, or a change that is not small, is a finding. When the change is not small, the card is not closed: it waits at `repair`, a development task is opened that starts from what was done, and the card starts again at `intake` when that task reaches its `review` stage, on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9).
 - **Good:** each finding quotes the line; the reviewer read the change, not the author's account of it.
