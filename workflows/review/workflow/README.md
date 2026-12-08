@@ -85,6 +85,16 @@ A new head returns to `intake`. Where the reviewer ruled a no-task change not sm
 
 Terminal. `verdict: PASSED` when no finding is left to fix on `head`, with the comments read once more just before; `verdict: REJECTED` when the review is given up, with why. `findings` and `round` are final. For a development task this verdict is the pull request review that PROTOCOL H1 and 11 ask for; for a small change that opened no task it is that review too, and its card is the change's only record. Once the card is set `closed`, the first officer runs `python3 scripts/close_cleanup.py pr-<n> --remove --pr <n> --agents <the Paseo agent listing>` for the review's clones and agents and pastes its output into this card, never into a pull request. Every worker of a review keeps its scratch files, clones included, under `/tmp/de-pr-<n>/` (`/tmp/de-<slug>/` with the card's slug).
 
+## Rules of a round
+
+These three rules bind every verifier and every reviewer, and the first officer who runs their rounds. They are written here once; the development workflow's `verify` stage, `delegated-engineering:verify`, `delegated-engineering:review` and `delegated-engineering:review-diff` point here, and no dispatch pastes them.
+
+1. A finding blocks only if it breaks a criterion or a failure written in the task's `## Scope` before the build, and it comes with a failing test or a concrete reproduction. Every other finding is a note, proposed as a known limit or a new task; it does not send the work back.
+2. Two fix rounds at most. After round 2, the work merges if nothing blocks. If what blocks is findings that each name their own fix, the first officer runs one last round on exactly those findings and sends what is still left back to the same reviewer, each with a known-limit disposition; when the reviewer rules the verdict passed with those limits, the work merges and he is told in the impact statement. He is asked only when a finding that blocks needs a design change or a narrower scope, or the reviewer still rejects.
+3. The open-ended attack is round 1 only. A later round checks the criteria and the findings still open, and a new attack-style finding there is a note.
+
+Verify rounds and review rounds are counted separately, and rules 1 to 3 hold in each. For verify, "the reviewer" is the verifier: what is left after round 2 goes back to the same verifier for a ruling, then on to `review`. A review round is a `round` of the review card; a verify round is a `returns` of the task.
+
 ## Review template
 
 ```yaml
