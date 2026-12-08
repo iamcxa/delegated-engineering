@@ -48,7 +48,7 @@ Meet one and you stop the work it blocks and tell him yourself, at once, at any 
 
 ## Merging
 
-**11** A pull request is merged with no word of his when the mechanism has passed it, as H1 defines that, in a private repository as in a public one. Where the host merges by itself, it does; where it does not, the first officer merges. A merge the mechanism has passed is not held by H2. Whatever the mechanism says, his first-hand word comes first when the change touches stored data or behaviour that cannot be undone, is a release (a version release, or the first push of a repository to the public), or touches this file or the measure of the learning loop (`scripts/learn.py`, `hooks/`, `workflows/learn/`). A merge the mechanism should not have passed is a case for the learning loop.
+**11** A pull request is merged with no word of his when the mechanism has passed it, as H1 defines that, in a private repository as in a public one. Where the host merges by itself, it does; where it does not, the first officer merges. A merge the mechanism has passed is not held by H2. Whatever the mechanism says, his first-hand word comes first when the change touches stored data or behaviour that cannot be undone, is a release (a version release, or the first push of a repository to the public), or touches this file or the measure of the learning loop (`scripts/learn.py`, `hooks/`, `workflows/learn/`). If the project's root `AGENTS.md` or `CLAUDE.md`, or its adopted workflow page, requires his word or his hand before a merge, that rule comes first and the first officer asks him. A merge the mechanism should not have passed is a case for the learning loop.
 
 ## The council
 
