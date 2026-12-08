@@ -5,7 +5,7 @@ id-style: slug
 entity-label: plan
 entity-label-plural: plans
 trunk: main
-extensions: [progress]
+extensions: [progress, product-map]
 state: .spacedock-state
 stages:
   defaults:
