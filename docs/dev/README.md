@@ -5,6 +5,8 @@ id-style: slug
 entity-label: task
 entity-label-plural: tasks
 trunk: main
+adr-path: docs/adr
+migrations-path: none
 extensions: [progress]
 state: .spacedock-state
 stages:
@@ -47,6 +49,8 @@ The first officer states the task and he confirms it (PROTOCOL 4), unless he alr
 
 ### `build`
 
+When the task adds a migration or an architecture decision record (ADR), the first officer follows `delegated-engineering:number-guards` at build dispatch and records the printed `Migration: NNNN` or `ADR: NNNN` under the card's `## Number guards`. For a binding ruling, follow `delegated-engineering:decision-records`. Set `migrations-path:` to the project's migration directory when it has one.
+
 A worker builds the outcome in its own worktree and opens a Draft pull request.
 
 - **Outputs:** the change; the proof from `## Scope` run and its output recorded; `pr` set.
@@ -56,6 +60,8 @@ A worker builds the outcome in its own worktree and opens a Draft pull request.
 - **Bad:** work outside the scope; a proof described and not run.
 
 ### `verify`
+
+For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
 
 A fresh worker on a model of another family checks the exact head against `## Scope` (PROTOCOL 9).
 

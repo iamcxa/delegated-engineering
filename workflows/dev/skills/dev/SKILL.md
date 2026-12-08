@@ -8,6 +8,8 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:dev`
 
+At build dispatch, use `delegated-engineering:decision-records` for a binding ruling and `delegated-engineering:number-guards` to reserve each required ADR or migration number on the card before handing it to the worker.
+
 First, run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check version` and, if it exits nonzero, stop and tell the Captain to reload the session.
 
 Stage skills: build delegated-engineering:build, verify delegated-engineering:verify, learn delegated-engineering:learn (ADR 0002)
