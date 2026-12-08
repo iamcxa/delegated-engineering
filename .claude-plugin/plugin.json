@@ -9,6 +9,7 @@
     "./workflows/learn/skills/",
     "./workflows/council/skills/",
     "./watcher/skills/",
-    "./extensions/adr/skills/"
+    "./extensions/adr/skills/",
+    "./skills/"
   ]
 }
