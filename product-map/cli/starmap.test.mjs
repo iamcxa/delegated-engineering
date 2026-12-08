@@ -861,3 +861,15 @@ test('a failed --replace import keeps a drawing made while it uploaded, and a lo
   assert.equal(Buffer.from(await (await fetch(`${target.service}/uploads/${src.slice('asset:'.length)}?room=product-map`)).arrayBuffer()).toString(), 'from the file')
   assert.equal(Buffer.from(await (await fetch(`${target.service}/uploads/${name}?room=product-map`)).arrayBuffer()).toString(), 'held')
 })
+
+test('create-only uploads whose names differ only by case never both succeed into one file', async () => {
+  const target = await startService('upload-case-alias')
+  for (let round = 0; round < 3; round++) {
+    const names = [`Alias${round}.png`, `alias${round}.png`]
+    const answers = await Promise.all(names.map((name) => fetch(`${target.service}/uploads/${name}?room=product-map`, { method: 'PUT', headers: { 'Content-Type': 'image/png', 'If-None-Match': '*' }, body: Buffer.from(name) })))
+    for (const [i, answer] of answers.entries()) {
+      assert.ok(answer.ok || answer.status === 412, String(answer.status))
+      if (answer.ok) assert.equal(Buffer.from(await (await fetch(`${target.service}/uploads/${names[i]}?room=product-map`)).arrayBuffer()).toString(), names[i])
+    }
+  }
+})
