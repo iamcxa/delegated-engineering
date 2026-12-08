@@ -165,8 +165,8 @@ async function call(service, action, body) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     })
-  } catch {
-    return { down: true }
+  } catch (error) {
+    return { down: true, refused: error?.cause?.code === 'ECONNREFUSED' }
   }
   const raw = await response.text()
   let json
@@ -406,14 +406,16 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     const base = await connect(command)
-    const noService = new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
+    const noService = (result) => result.refused
+      ? new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
+      : new Refusal(`The Star Map service at ${base} did not answer, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
     const send = async (action, body, retryCode) => {
       let result = await call(base, action, body)
-      if (result.down) throw noService
+      if (result.down) throw noService(result)
       if (!result.ok && result.body?.code === retryCode) {
         await call(base, 'load', {})
         result = await call(base, action, body)
-        if (result.down) throw noService
+        if (result.down) throw noService(result)
       }
       return result
     }
