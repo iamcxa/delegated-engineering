@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One line installs delegated-engineering for Claude Code and, when Paseo is here, its watcher panel:
+# One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
 set -euo pipefail
@@ -15,6 +15,10 @@ claude plugin marketplace add "$repo"
 claude plugin marketplace update de-next
 claude plugin install delegated-engineering@de-next
 claude plugin update delegated-engineering@de-next
+
+if ! curl -fsSL "https://raw.githubusercontent.com/$repo/${BLUEPRINT_REF:-main}/product-map/install.sh" | bash; then
+  echo "Blueprint was not installed; the rest continues." >&2
+fi
 
 if ! command -v paseo >/dev/null 2>&1; then
   echo "Paseo is not on PATH: the watcher panel was not installed."

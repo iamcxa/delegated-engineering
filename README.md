@@ -23,7 +23,7 @@ The watcher (`delegated-engineering:watcher`) stands beside them. What is not bu
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 
-It installs the Claude Code plugin and, when `paseo` is on PATH, the watcher panel (a Paseo plugin in `paseo-plugin/`). Running it again updates both. By hand, in Claude Code:
+It installs the Claude Code plugin, Blueprint (the `blueprint` command, from `product-map/install.sh`, which also installs it alone) and, when `paseo` is on PATH, the watcher panel (a Paseo plugin in `paseo-plugin/`). Running it again updates all three. By hand, in Claude Code:
 
     /plugin marketplace add iamcxa/delegated-engineering
     /plugin install delegated-engineering@de-next

@@ -177,7 +177,7 @@ async function call(service, action, body) {
 }
 
 export async function run(argv, { script = process.argv[1] } = {}) {
-  const tool = `node ${quote(script)}`
+  const tool = process.env.BLUEPRINT_COMMAND || `node ${quote(script)}`
   let mapFile
   let serviceFlag = ''
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
