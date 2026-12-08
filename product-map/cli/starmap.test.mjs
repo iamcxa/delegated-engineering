@@ -866,10 +866,14 @@ test('create-only uploads whose names differ only by case never both succeed int
   const target = await startService('upload-case-alias')
   for (let round = 0; round < 3; round++) {
     const names = [`Alias${round}.png`, `alias${round}.png`]
-    const answers = await Promise.all(names.map((name) => fetch(`${target.service}/uploads/${name}?room=product-map`, { method: 'PUT', headers: { 'Content-Type': 'image/png', 'If-None-Match': '*' }, body: Buffer.from(name) })))
+    const types = ['image/png', 'image/svg+xml']
+    const answers = await Promise.all(names.map((name, i) => fetch(`${target.service}/uploads/${name}?room=product-map`, { method: 'PUT', headers: { 'Content-Type': types[i], 'If-None-Match': '*' }, body: Buffer.from(name) })))
     for (const [i, answer] of answers.entries()) {
       assert.ok(answer.ok || answer.status === 412, String(answer.status))
-      if (answer.ok) assert.equal(Buffer.from(await (await fetch(`${target.service}/uploads/${names[i]}?room=product-map`)).arrayBuffer()).toString(), names[i])
+      if (!answer.ok) continue
+      const held = await fetch(`${target.service}/uploads/${names[i]}?room=product-map`)
+      assert.equal(held.headers.get('content-type'), types[i])
+      assert.equal(Buffer.from(await held.arrayBuffer()).toString(), names[i])
     }
   }
 })

@@ -23,7 +23,8 @@ const creating = new Map<string, Promise<unknown>>()
 
 export async function storeAssetIfAbsent(id: string, bytes: Uint8Array, contentType?: string): Promise<boolean> {
 	const path = join(DIR, sanitizeAssetId(id))
-	const before = creating.get(path) ?? Promise.resolve()
+	const queue = path.toLowerCase()
+	const before = creating.get(queue) ?? Promise.resolve()
 	const run = before.catch(() => {}).then(async () => {
 		await mkdir(DIR, { recursive: true })
 		if (await access(path).then(() => true, () => false)) return false
@@ -38,8 +39,8 @@ export async function storeAssetIfAbsent(id: string, bytes: Uint8Array, contentT
 		}
 		return true
 	})
-	creating.set(path, run)
-	try { return await run } finally { if (creating.get(path) === run) creating.delete(path) }
+	creating.set(queue, run)
+	try { return await run } finally { if (creating.get(queue) === run) creating.delete(queue) }
 }
 
 export async function loadAsset(id: string): Promise<{ data: Buffer; contentType: string }> {
