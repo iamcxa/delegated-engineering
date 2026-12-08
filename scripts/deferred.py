@@ -28,10 +28,11 @@ def deferred_lines(text):
     """The `<file> | <id> | <summary>` lines of the card's `## Deferred` section, malformed ones left out."""
     inside = False
     for line in text.splitlines():
-        if line.startswith("## "):
+        heading = re.match(r"(#{1,6}) ", line)
+        if heading and len(heading.group(1)) <= 2:
             inside = line.rstrip() == "## Deferred"
         elif inside and line.startswith("- "):
-            fields = line[2:].split(" | ")
+            fields = line[2:].split(" | ", 2)
             if len(fields) == 3:
                 yield [field.strip() for field in fields]
 

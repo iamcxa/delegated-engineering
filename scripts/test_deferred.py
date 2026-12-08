@@ -52,6 +52,19 @@ class Lookup(unittest.TestCase):
         self.assertEqual(self.find("./src"), [LINE])
         self.assertEqual(self.find("src/par"), [])
 
+    def test_summary_containing_the_separator_is_printed_whole(self):
+        line = "src/a.py | pr-1/F1 | A | B"
+        self.put("rv-one.md", card(f"- {line}"))
+        self.assertEqual(self.find("src/a.py"), [line])
+
+    def test_bullet_under_a_later_top_heading_is_ignored(self):
+        self.put("rv-one.md", card("There are none.", after="\n# Appendix\n\n- src/parser.py | rv-one/f7 | under a top heading\n"))
+        self.assertEqual(self.find("src/parser.py"), [])
+
+    def test_third_level_heading_does_not_end_the_section(self):
+        self.put("rv-one.md", card(f"### Parser\n\n- {LINE}"))
+        self.assertEqual(self.find("src/parser.py"), [LINE])
+
     def test_text_outside_the_section_is_ignored(self):
         before = "## Findings\n\n- src/parser.py | rv-one/f9 | a bullet under findings\n\n"
         after = "\n## Notes\n\n- src/parser.py | rv-one/f8 | a bullet after the section\n"
