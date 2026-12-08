@@ -1,6 +1,6 @@
 # kc-journey-map
 
-The local Pilot fork adds [Product Map](PRODUCT-MAP.md) with one card record and multiple board placements.
+The local Pilot fork adds [Blueprint (藍圖)](PRODUCT-MAP.md) with one card record and multiple board placements.
 
 Draw a user journey from what a codebase actually does, or check an existing journey board
 against it. Every story carries a status — `gap`, `unverified` or `exists` — and an `exists`
@@ -226,6 +226,7 @@ The legacy loopback defaults remain unchanged; hosted acceptance, provider costs
 | Skill | Does |
 |---|---|
 | `kc-journey-map` | Map, plan-release, draw, check, and the optional sequence companion. The entrypoint for everything above |
+| `blueprint` | Reads and changes a Blueprint map file, prints the one command that starts its canvas, and carries the canvas to and from git, through `cli/blueprint.mjs` |
 | `kc-journey-progress` | Refreshes release story progress once from local Spacedock tasks and optionally draws that observation. Its derived display leaves authored status and evidence intact |
 
 `kc-journey-progress` needs each opted-in task to carry scalar `journey`,
@@ -275,8 +276,8 @@ node --test lib/*.test.mjs
 
 MIT
 
-## Read and change a map as an agent (`starmap`)
+## Read and change a map as an agent (`blueprint`)
 
-`node cli/starmap.mjs --map FILE COMMAND` reads a product map. Commands: `levels`, `cards --level LEVEL`, `show --card ID`, `find --text TEXT`. Every answer is JSON with a `next` field naming the command to run next; start from `node cli/starmap.mjs --help`.
+`node cli/blueprint.mjs --map FILE COMMAND` reads a product map. Commands: `levels`, `cards --level LEVEL`, `show --card ID`, `find --text TEXT`. Every answer is JSON with a `next` field naming the command to run next; start from `node cli/blueprint.mjs --help`.
 
 `add --parent ID --text TEXT --key KEY` and `edit --card ID --text TEXT` print the change they would make and write nothing. With `--apply` (and, for `edit`, the `--revision` the preview printed) they write through the running service that serves the same map: the one command `start` prints, which runs the service and its page together and prints the page address. The service is found at `--service URL` (default `http://127.0.0.1:$JOURNEY_API_PORT`, else port 5858). When the connection to that address is refused (no canvas runs), they write the map file directly under the map lock instead, refusing an add that would pass the page limit counting the pages saved in the room store the command names, and separately those in the package's `.rooms` and in every store a canvas for this map has used since it recorded its store at start in `~/.cache/starmap/<map hash>/rooms-dirs` (each store's page ids counted once together with the map's) (a store it cannot read refuses; a canvas that has not started since this record existed is not seen); a canvas started later shows the change, also on a page left open, because the service puts the file on the canvas when it starts; when it cannot (a removed board that still holds drawings, another writer holding the map lock for 5 s) it logs the status and reason, and the page shows the file once it is reopened after that is fixed. A canvas that starts while the command waits for the map lock makes the command refuse, with nothing written. `export` and `import` still need the service. A stale revision is refused; the same `--key` under the same parent never makes a second card. Tests (they start the service on scratch ports): `npm test`.

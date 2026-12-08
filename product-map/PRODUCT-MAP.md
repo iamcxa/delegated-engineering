@@ -1,4 +1,4 @@
-# Local product map
+# Blueprint (藍圖)
 
 Run this canvas on a development machine. The drawing package and its license-key checks are the pinned versions from kc-journey-map 1.11.0. The fork's copy of the licenses is under [third-party/tldraw](third-party/tldraw).
 
@@ -13,22 +13,22 @@ node lib/product-map-file.mjs import /path/to/board.json /path/to/data/product-m
 Ask the command line how to start the canvas for that file, then run the command it prints in its own terminal and leave it running:
 
 ```sh
-node cli/starmap.mjs --map /path/to/data/product-map.json start
+node cli/blueprint.mjs --map /path/to/data/product-map.json start
 ```
 
 That command runs the service and its page together and prints the page address once both answer; Ctrl+C stops both. Run `start` again to see whether the canvas answers and at which address. The ports default to 5858 for the service and 3737 for the page; put `JOURNEY_API_PORT=<port>` or `JOURNEY_CANVAS_PORT=<port>` before `start` to choose others.
 
 Open the address it printed. On a writable board, choose 「＋卡片」 in the canvas toolbar, type the card's text and choose 「確認新增」 or press Enter. Use 「取消」 or Escape to close an unsent form. The card appears on the current board and opens into its own empty board. If the result is uncertain, retry from the same form or reopen the board to see what was saved.
 
-Select a card for 「開啟白板」, 「詳情」, and 「⋯」. On desktop, double-click a card to enter its board or right-click to open the shared card menu (same field-targeted actions on canvas cards and hierarchy list rows: 開啟白板, 編輯文字, 編輯排程, 指派里程碑／所屬 Initiative 與管理里程碑, 調整清單順序, 新增子卡). Every edit runs through the single detail panel. Assign an Issue's milestone from the detail panel, by dragging onto a milestone group (including 未指定里程碑) in the list, or by dragging onto a milestone frame on the Project board; manual list ordering never moves canvas positions. Use the top product-map bar to go back, toggle the hierarchy list, open the zoom menu (fit the board, card view, zoom steps), or open canvas options (`⋯`, including unlinked cards, room switching, export, annotation edit commands, and canvas preferences); use the bottom toolbar for 「＋ 卡片」, 「選取」, 「移動」, and 「註記」 (plus 「樣式」 when non-card annotations are selected); and open or collapse the canvas legend for card colours, frames, and badges. See [the product map screen rules](design/product-map-screen-rules.md), [information architecture](design/product-map-information-architecture.md), [visual language](design/product-map-visual-language.md), [shared component set](design/component-set.md), and [canvas interface](design/canvas-interface.md). A shared card refreshes every placement. If the file write succeeded but the whiteboard cannot update, retry from the detail panel. Each card has a text status label. The Add card form is the canvas entry point for making a card, and the hierarchy list adds Initiatives and child cards inline. The existing room export and download buttons produce room snapshots. Preserve the JSON and the room directory to retain the map and its layout.
+Select a card for 「開啟白板」, 「詳情」, and 「⋯」. On desktop, double-click a card to enter its board or right-click to open the shared card menu (same field-targeted actions on canvas cards and hierarchy list rows: 開啟白板, 編輯文字, 編輯排程, 指派里程碑／所屬 Initiative 與管理里程碑, 調整清單順序, 新增子卡). Every edit runs through the single detail panel. Assign an Issue's milestone from the detail panel, by dragging onto a milestone group (including 未指定里程碑) in the list, or by dragging onto a milestone frame on the Project board; manual list ordering never moves canvas positions. Use the top Blueprint bar to go back, toggle the hierarchy list, open the zoom menu (fit the board, card view, zoom steps), or open canvas options (`⋯`, including unlinked cards, room switching, export, annotation edit commands, and canvas preferences); use the bottom toolbar for 「＋ 卡片」, 「選取」, 「移動」, and 「註記」 (plus 「樣式」 when non-card annotations are selected); and open or collapse the canvas legend for card colours, frames, and badges. See [the Blueprint screen rules](design/product-map-screen-rules.md), [information architecture](design/product-map-information-architecture.md), [visual language](design/product-map-visual-language.md), [shared component set](design/component-set.md), and [canvas interface](design/canvas-interface.md). A shared card refreshes every placement. If the file write succeeded but the whiteboard cannot update, retry from the detail panel. Each card has a text status label. The Add card form is the canvas entry point for making a card, and the hierarchy list adds Initiatives and child cards inline. The existing room export and download buttons produce room snapshots. Preserve the JSON and the room directory to retain the map and its layout.
 
 ## Keep a map in git
 
 Commit two files: the map file (the cards) and a tldraw file of what was drawn by hand on the canvas. The canvas lays the cards out again from the map file every time it opens, so the tldraw file leaves them out.
 
 ```sh
-node cli/starmap.mjs --map /path/to/product-map.json export --out /path/to/product-map.tldr
-node cli/starmap.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
+node cli/blueprint.mjs --map /path/to/product-map.json export --out /path/to/product-map.tldr
+node cli/blueprint.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
 ```
 
 Both need the running service. To re-render a map from git, start the service on the committed map file, then import. Import adds what the canvas lacks and refuses to change or remove a drawing the canvas holds, unless `--replace` is given. `npm link` in this folder puts the same command on your PATH as `blueprint`.
