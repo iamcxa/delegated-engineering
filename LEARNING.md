@@ -293,3 +293,9 @@ Skipped: The required PR review ran but did not change the candidate. It passed 
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: The learning entry could not count elapsed time, returns, or review findings. The state history records the transition to build in 7fe9f45, but no commit has the build-dispatch subject the counter reads. The release review records one declined note, but names the task only in its body, not in the frontmatter the counter reads (`docs/review/public-pr-38.md`, `## Findings`, and `enterings` and `evidence` in `scripts/learn.py` at release merge b187032).
 Skipped: The required review changed neither version file. It approved the tested head and its only note was declined as pre-existing (`docs/review/public-pr-38.md`, `## Findings`).
+
+## docs/dev/model-table-three-levels 2026-12-08T18:13+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=41 merge=unknown
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The learning script left the build timing, returns, review counts, and merge unknown. Reading the records separately recovered the build gate (state commit `d57a75b`), the review outcome (review card `public-pr-41`, Findings), and the merge (PR #41, `01d8764`). The review card links the task in prose, not in its `task:` field.
+Skipped: The review of PR #41 passed without changing the verified head. It recorded two declined notes, one about a test label and one about a pre-existing model setting outside the worker table (review card `public-pr-41`, Findings; verified and reviewed head `1cc3ed8`).
