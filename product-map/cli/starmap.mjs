@@ -291,15 +291,26 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (loses.length && !replace) {
       throw new Refusal(`The canvas holds drawings ${input} would change or remove: ${loses.join(', ')}. Nothing was replaced. To keep them, export the canvas to another file first; only the person whose drawings they are decides to drop them with --replace.`, keep)
     }
+    const overwritten = []
     const putBack = async () => {
-      for (const { name, bytes, contentType } of clashing) {
-        try { await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes, signal: AbortSignal.timeout(15000) }) } catch {}
+      const left = []
+      for (const { name, bytes, contentType } of overwritten) {
+        let back
+        try { back = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes, signal: AbortSignal.timeout(15000) }) } catch { back = undefined }
+        if (!back?.ok) left.push(name)
       }
+      return left
     }
-    for (const { name, asset } of clashing) {
+    const undone = async (what, next) => {
+      const left = await putBack()
+      if (left.length) return new Refusal(`${what}, and putting back the uploaded files ${left.join(', ')} failed: they now hold the file's bytes. Import the last good export with --replace.`, cmd('levels'))
+      return new Refusal(`${what}. Nothing was replaced.`, next)
+    }
+    for (const clash of clashing) {
       let uploaded
-      try { uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) }) } catch { uploaded = undefined }
-      if (!uploaded?.ok) { await putBack(); throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag)) }
+      try { uploaded = await fetch(`${base}/uploads/${encodeURIComponent(clash.name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': clash.asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(clash.asset.data, 'base64'), signal: AbortSignal.timeout(15000) }) } catch { uploaded = undefined }
+      if (!uploaded?.ok) throw await undone(`The canvas refused the uploaded file ${clash.name}`, cmd('import', inFlag))
+      overwritten.push(clash)
     }
     for (const [name, asset] of absent) {
       let uploaded
@@ -310,9 +321,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         let held
         try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
         if (held?.ok && Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) continue
-        throw new Refusal(`An uploaded file named ${name} reached the canvas while the import ran. Nothing was replaced.`, cmd('import', inFlag))
+        throw await undone(`An uploaded file named ${name} reached the canvas while the import ran`, cmd('import', inFlag))
       }
-      if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
+      if (!uploaded?.ok) throw await undone(`The canvas refused the uploaded file ${name}`, cmd('import', inFlag))
     }
     const patch = async (body) => {
       try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
@@ -324,8 +335,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       restore = async () => {
         try {
           const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
-          await putBack()
-          return back.ok
+          return back.ok && (await putBack()).length === 0
         } catch { return false }
       }
       try {
@@ -342,7 +352,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       restore = async () => (await patch(undo))?.ok === true
       written = await patch({ put })
     }
-    if (!written?.ok) throw new Refusal(`The canvas refused the file${written ? ` (${written.status}: ${await written.text()})` : ''}. Nothing was replaced.`, cmd('import', inFlag))
+    if (!written?.ok) throw await undone(`The canvas refused the file${written ? ` (${written.status}: ${await written.text()})` : ''}`, cmd('import', inFlag))
     const laid = await call(base, 'load', {})
     if (laid.down || !laid.ok) {
       const reason = laid.body?.error ?? 'the service stopped answering'

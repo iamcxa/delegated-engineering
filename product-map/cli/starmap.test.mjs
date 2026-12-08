@@ -735,3 +735,43 @@ test('a plain import keeps a page renamed on the canvas, and reads a file from a
   assert.equal(after[page.id].name, 'Renamed here')
   assert.equal(after['shape:old-image'].props.altText, '')
 })
+
+test('a --replace import that fails after overwriting an upload puts it back, or says it could not', async () => {
+  const target = await startService('replace-undo')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  const uploadUrl = `${target.service}/uploads/held.png?room=product-map`
+  const ours = Buffer.from('held on the canvas')
+  assert.equal((await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: ours })).ok, true)
+  const docUrl = `${target.service}/doc?room=product-map`
+  const seed = (await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => state).find(({ id }) => id.startsWith('shape:product-'))
+  const asset = { id: 'asset:held', typeName: 'asset', type: 'image', props: { name: 'held.png', src: 'asset:held.png', w: 1, h: 1, mimeType: 'image/png', isAnimated: false }, meta: {} }
+  const image = { ...seed, id: 'shape:held-image', type: 'image', index: 'a9', meta: {}, props: { w: 100, h: 100, assetId: asset.id, playing: true, url: '', crop: null, flipX: false, flipY: false, altText: '' } }
+  assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [asset, image] }) })).ok, true)
+  const file = join(dir, 'replace-undo.tldr')
+  assert.equal((await apply(target.service, target.mapFile, 'export', '--out', file)).code, 0)
+  const plain = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...plain, assets: plain.assets.map((upload) => ({ ...upload, data: Buffer.from('from the file').toString('base64') })) }))
+  const through = async (refuse) => {
+    const proxy = createServer(async (req, res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = chunks.length ? Buffer.concat(chunks) : undefined
+      if (refuse(req, body)) { res.writeHead(500); res.end('refused'); return }
+      const headers = {}
+      for (const name of ['content-type', 'if-none-match']) if (req.headers[name]) headers[name] = req.headers[name]
+      const upstream = await fetch(`${target.service}${req.url}`, { method: req.method, headers, body })
+      res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+      res.end(Buffer.from(await upstream.arrayBuffer()))
+    })
+    await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+    try { return await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply', '--replace') } finally { proxy.close() }
+  }
+  const held = async () => Buffer.from(await (await fetch(uploadUrl)).arrayBuffer())
+  const docRefused = await through((req) => req.method === 'PUT' && req.url.startsWith('/doc'))
+  assert.equal(docRefused.code, 1)
+  assert.match(docRefused.out.error, /The canvas refused the file \(500: refused\)\. Nothing was replaced\./)
+  assert.ok((await held()).equals(ours))
+  const stuck = await through((req, body) => (req.method === 'PUT' && req.url.startsWith('/doc')) || (req.method === 'PUT' && req.url.startsWith('/uploads/held.png') && body?.equals(ours)))
+  assert.equal(stuck.code, 1)
+  assert.match(stuck.out.error, /putting back the uploaded files held\.png failed: they now hold the file's bytes/)
+})
