@@ -5,9 +5,10 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 from de_version import check_version
+from de_walk import check_walk
 
 
-SUBCOMMANDS = {("check", "version"): check_version}
+SUBCOMMANDS = {("check", "version"): check_version, ("check", "walk"): check_walk}
 
 
 def print_help(stream):

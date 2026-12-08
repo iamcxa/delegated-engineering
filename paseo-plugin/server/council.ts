@@ -11,6 +11,7 @@ const timeline = summary.extend({ events: z.array(cardEvent) });
 const council = summary.extend({ cards: z.array(councilCard) });
 
 export class CardReader {
+  private definitions = new Map<string, unknown>();
   private cache = new Map<string, { until: number; read: Promise<unknown> }>();
 
   private read<T>(root: string, arg: string[], shape: z.ZodType<T>) {
@@ -19,11 +20,21 @@ export class CardReader {
     const cached = this.cache.get(key);
     if (cached && cached.until > now) return cached.read as Promise<T>;
     for (const [entry, value] of this.cache) if (value.until <= now) this.cache.delete(entry);
-    const read = reader('python3', ['-c', timelineSource, root, ...arg, '--json'], {
+    const child = reader('python3', ['-c', timelineSource, root, ...arg, '--json', '--definition-cache'], {
       timeout: 15_000, maxBuffer: 16 * 1024 * 1024,
-    }).then(({ stdout, stderr }) => {
+    });
+    child.child.stdin?.on('error', () => {});
+    child.child.stdin?.end(JSON.stringify(Object.fromEntries(this.definitions)));
+    const read = child.then(({ stdout, stderr }) => {
       if (stderr) console.warn(stderr.trim());
-      return shape.parse(JSON.parse(stdout));
+      const { result, definitions } = JSON.parse(stdout) as { result: unknown; definitions: Record<string, unknown> };
+      const output = shape.parse(result);
+      for (const [id, definition] of Object.entries(definitions)) {
+        this.definitions.delete(id);
+        this.definitions.set(id, definition);
+      }
+      while (this.definitions.size > 256) this.definitions.delete(this.definitions.keys().next().value!);
+      return output;
     }).catch(error => {
       this.cache.delete(key);
       throw error;
