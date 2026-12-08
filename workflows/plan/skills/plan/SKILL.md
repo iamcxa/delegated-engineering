@@ -37,3 +37,5 @@ When you create a card, write `owner: <short name>` and, if you already made a P
 Gate commands, at `try`, with the card committed: `spacedock gate prepare <plan> --question "<question>" --artifact <card> --summary "<summary>" --workflow-dir docs/plan`; after his answer, `spacedock gate record <plan> --decision approve --actor agent:first-officer --reason "<why it follows his answer>" --conn-quote "<his answer>" --conn-source "<where he gave it>" --consume --workflow-dir docs/plan` (a delegated record; his own record uses `--actor` as the tool names him).
 
 Show him the plan and its questions on the Paseo Progress panel where the host has it (`paseo-progress`): one ticket per task, each question through `question ask`.
+
+Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.

@@ -5,11 +5,12 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 from de_version import check_version
+from de_dispatch import command as dispatch_model
 from de_walk import check_walk
 from de_bp import run_blueprint
 
 
-SUBCOMMANDS = {("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint}
+SUBCOMMANDS = {("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint, ("dispatch", "model"): dispatch_model}
 
 
 def print_help(stream):
@@ -17,6 +18,7 @@ def print_help(stream):
     for command in SUBCOMMANDS:
         print("  " + " ".join(command), file=stream)
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
+    print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
 
 
 def main(args, plugin_root):
@@ -34,7 +36,7 @@ def main(args, plugin_root):
         return command(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 2 if args[0] == "check" else 1
+        return 2 if args[0] in ("check", "dispatch") else 1
 
 
 if __name__ == "__main__":
