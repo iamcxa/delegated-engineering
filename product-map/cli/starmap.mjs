@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -360,15 +360,18 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
   async function savedPages() {
     const { rooms, start } = serviceOf()
-    const file = join(rooms, `${room}.db`)
-    if (!existsSync(file)) return []
-    try {
-      const { DatabaseSync } = await import('node:sqlite')
-      const db = new DatabaseSync(file, { readOnly: true })
-      try { return db.prepare("SELECT id FROM documents WHERE id LIKE 'page:%'").all().map((row) => row.id) } finally { db.close() }
-    } catch (error) {
-      throw new Refusal(`The saved canvas ${file} could not be read (${error.message}), so its page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start)
+    const stores = [...new Set([rooms, resolve(dirname(fileURLToPath(import.meta.url)), '..', '.rooms')])].map((dir) => join(dir, `${room}.db`))
+    const pages = []
+    for (const file of stores) {
+      const unreadable = (error) => new Refusal(`The saved canvas ${file} could not be read (${error.message}), so its page count is unknown. Nothing was written; start the canvas with the command in next and run this command again.`, start)
+      try { statSync(file) } catch (error) { if (error.code === 'ENOENT') continue; throw unreadable(error) }
+      try {
+        const { DatabaseSync } = await import('node:sqlite')
+        const db = new DatabaseSync(file, { readOnly: true })
+        try { pages.push(...db.prepare("SELECT id FROM documents WHERE id LIKE 'page:%'").all().map((row) => row.id)) } finally { db.close() }
+      } catch (error) { throw unreadable(error) }
     }
+    return pages
   }
 
   async function writeOffline(target, command, { id, board, text, revision, previewFlags }) {

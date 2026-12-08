@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -510,31 +510,49 @@ test('an offline add and edit save the same map the service saves', async () => 
   assert.deepEqual(JSON.parse(readFileSync(mapFile, 'utf8')), JSON.parse(readFileSync(online.mapFile, 'utf8')))
 })
 
-test('an offline add counts the drawing pages the canvas saved, and a full map is refused as JSON', async () => {
+test('an offline add counts the drawing pages either room store saved, and refuses when a store cannot be read', async () => {
   const mapFile = join(dir, 'full.json')
   const cards = Array.from({ length: 197 }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
   writeFileSync(mapFile, JSON.stringify({ title: 'Full', cards, placements: cards.map(({ id }, i) => ({ board: 'star', card: id, rank: i + 1 })) }, null, 2))
-  const rooms = join(dir, 'full-rooms')
-  mkdirSync(rooms)
   const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(rooms, 'product-map.db'))
-  db.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, state BLOB NOT NULL, lastChangedClock INTEGER NOT NULL)')
-  for (const id of ['page:page', 'page:drawing-a', 'page:drawing-b']) db.prepare('INSERT INTO documents VALUES (?, ?, 0)').run(id, '{}')
-  db.close()
+  const store = (rooms) => {
+    mkdirSync(rooms, { recursive: true })
+    const db = new DatabaseSync(join(rooms, 'product-map.db'))
+    db.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, state BLOB NOT NULL, lastChangedClock INTEGER NOT NULL)')
+    for (const id of ['page:page', 'page:drawing-a', 'page:drawing-b']) db.prepare('INSERT INTO documents VALUES (?, ?, 0)').run(id, '{}')
+    db.close()
+    return rooms
+  }
+  const pkg = join(dir, 'copied-package')
+  mkdirSync(join(pkg, 'cli'), { recursive: true })
+  cpSync(join(root, 'lib'), join(pkg, 'lib'), { recursive: true })
+  copyFileSync(script, join(pkg, 'cli', 'starmap.mjs'))
+  symlinkSync(join(root, 'node_modules'), join(pkg, 'node_modules'))
   const down = `http://127.0.0.1:${await freePort()}`
-  const run = (env) => new Promise((done) => {
-    const child = spawn(process.execPath, [script, '--map', mapFile, '--service', down, 'add', '--parent', 'star', '--text', 'One too many', '--key', 'over', '--apply'], { env: { ...process.env, ...env } })
+  const run = (env, cli = script) => new Promise((done) => {
+    const child = spawn(process.execPath, [cli, '--map', mapFile, '--service', down, 'add', '--parent', 'star', '--text', 'One too many', '--key', 'over', '--apply'], { env: { ...process.env, ...env } })
     let stdout = ''
     child.stdout.on('data', (chunk) => { stdout += chunk })
     child.on('close', (status) => done(parsed({ status, stdout, stderr: '' })))
   })
   const before = bytes(mapFile)
-  const refused = await run({ JOURNEY_ROOMS_DIR: rooms })
-  assert.equal(refused.code, 1)
-  assert.match(refused.out.error, /Nothing was written/)
-  assert.ok(refused.out.next)
-  assert.equal(bytes(mapFile), before)
-  const added = await run({ JOURNEY_ROOMS_DIR: join(dir, 'full-no-rooms') })
+  const locked = join(dir, 'locked-rooms')
+  mkdirSync(locked)
+  chmodSync(locked, 0o000)
+  const cases = [
+    ['the store the CLI names', await run({ JOURNEY_ROOMS_DIR: store(join(dir, 'full-rooms')) }), /Nothing was written/],
+    ['the package .rooms a canvas started by hand uses', await run({ JOURNEY_ROOMS_DIR: join(dir, 'full-no-rooms') }, (store(join(pkg, '.rooms')), join(pkg, 'cli', 'starmap.mjs'))), /Nothing was written/],
+    ['a store that cannot be read', await run({ JOURNEY_ROOMS_DIR: locked }), /could not be read .* Nothing was written/],
+  ]
+  chmodSync(locked, 0o700)
+  for (const [name, result, error] of cases) {
+    assert.equal(result.code, 1, `${name}: ${JSON.stringify(result.out)}`)
+    assert.match(result.out.error, error, name)
+    assert.ok(result.out.next, name)
+    assert.equal(bytes(mapFile), before, name)
+  }
+  rmSync(join(pkg, '.rooms'), { recursive: true })
+  const added = await run({ JOURNEY_ROOMS_DIR: join(dir, 'full-no-rooms') }, join(pkg, 'cli', 'starmap.mjs'))
   assert.equal(added.code, 0, JSON.stringify(added.out))
 })
 
