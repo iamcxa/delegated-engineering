@@ -93,12 +93,12 @@ This project's own risk surfaces, beside the ones the dev skill names and the AD
 
 ## Models
 
-The tiers, the model id and reasoning of each, and the first officer's seat are in `MODELS.md` at the plugin root; one table serves every workflow and `scripts/council.py`.
+The model and reasoning of each role are in `MODELS.md` at the plugin root; one table serves every workflow and `scripts/council.py`.
 
-- The verify is never on a lower tier than the build, and on another family.
-- Unless the scope says otherwise the build runs on mid and the verify on high. The top tier and the seat row are the first officer's only.
+- The verify and review run in another family than the build (PROTOCOL 9).
+- Whether the work is simple or complex is judged at scope.
 
-Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the high tier (`MODELS.md`) of another family.
+Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the `verify-review complex` row (`MODELS.md`) of another family.
 
 ## Task template
 

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import council  # noqa: E402
 
-TOP = ["claude-opus-5-5", "gpt-6.2-sol", "gemini-4-carbon"]
+TOP = ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-neon"]
 QUESTION = "**Options:**\n- A. one\n- B. two\n- C. three\n"
 
 
@@ -21,8 +21,11 @@ def card(risk="no", places="1", undo="easy", options="3", members="", status="do
             f"## Question\n\n{QUESTION}\n## Members\n\n{members}\n## Ruling\n{ruling}")
 
 
-def members(*answers, models=TOP, reasoning="medium"):
-    return "".join(f"- {m} ({reasoning}): {a}\n" for m, a in zip(models, answers))
+REASONING = ["medium", "high", "high"]
+
+
+def members(*answers, models=TOP, reasoning=None):
+    return "".join(f"- {m} ({reasoning or REASONING[i]}): {a}\n" for i, (m, a) in enumerate(zip(models, answers)))
 
 
 class ClassifyTest(unittest.TestCase):
@@ -43,30 +46,33 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(council.classify(card(places="1 # one place", options="2")), "simple")
 
     def test_cli_prints_class_and_three_members_of_three_families(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
-            f.write(card())
-            f.flush()
-            out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "classify", f.name],
-                                 capture_output=True, text=True)
-        lines = out.stdout.splitlines()
-        self.assertEqual((out.returncode, lines[0]), (0, "complex"))
-        self.assertEqual([line.split()[0] for line in lines[1:]], ["claude", "codex", "antigravity"])
-        self.assertTrue(all(line.endswith(" medium") for line in lines[1:]))
+        for kwargs, kind, seats in (
+                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.2-astra", "high"], ["gemini-4-neon", "high"]]),
+                ({"options": "2"}, "simple", [["claude-sonnet-5-5", "high"], ["gpt-6.2-sol", "high"], ["gemini-4-hydrogen", "high"]])):
+            with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+                f.write(card(**kwargs))
+                f.flush()
+                out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "classify", f.name],
+                                     capture_output=True, text=True)
+            lines = out.stdout.splitlines()
+            self.assertEqual((out.returncode, lines[0]), (0, kind))
+            self.assertEqual([line.split()[0] for line in lines[1:]], ["claude", "codex", "antigravity"])
+            self.assertEqual([line.split()[1:] for line in lines[1:]], seats)
 
 
 class TableTest(unittest.TestCase):
     def test_members_follow_the_table(self):
-        self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "medium"),
-                                                     ("antigravity", TOP[2], "medium")])
-        self.assertEqual([m for _, m, r in council.seated("simple") if r == "high"],
-                         ["claude-sonnet-5-5", "gpt-6.1-terra", "gemini-4-neon"])
+        self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "high"),
+                                                     ("antigravity", TOP[2], "high")])
+        self.assertEqual(council.seated("simple"), [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6.2-sol", "high"),
+                                                    ("antigravity", "gemini-4-hydrogen", "high")])
 
     def test_changing_the_table_changes_the_members(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
-            table.write_text(council.TABLE.read_text().replace("claude-opus-5-5", "claude-opus-9"))
+            table.write_text(council.TABLE.read_text().replace("claude-fable-5-2", "claude-fable-9"))
             with mock.patch.object(council, "TABLE", table):
-                self.assertEqual(council.seated("complex")[0], ("claude", "claude-opus-9", "medium"))
+                self.assertEqual(council.seated("complex")[0], ("claude", "claude-fable-9", "medium"))
 
     def test_columns_are_bound_by_heading_not_position(self):
         swapped = []
@@ -77,8 +83,8 @@ class TableTest(unittest.TestCase):
             table = Path(d) / "MODELS.md"
             table.write_text("\n".join(swapped) + "\n")
             with mock.patch.object(council, "TABLE", table):
-                self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "medium"),
-                                                             ("antigravity", TOP[2], "medium")])
+                self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "high"),
+                                                             ("antigravity", TOP[2], "high")])
 
     def test_a_missing_or_unknown_family_heading_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -89,34 +95,34 @@ class TableTest(unittest.TestCase):
                     with self.assertRaises(ValueError, msg=new):
                         council.seated("complex")
 
-    def test_a_commented_out_row_neither_overrides_nor_supplies_a_tier(self):
+    def test_a_commented_out_row_neither_overrides_nor_supplies_a_role(self):
         text = council.TABLE.read_text()
-        high = next(line for line in text.splitlines() if line.startswith("| high |"))
-        commented = "\n<!-- old:\n" + high.replace("gemini-4-carbon at medium", "gemini-4-carbon at high") + "\n-->\n"
+        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
+        commented = "\n<!-- old:\n" + row.replace("gemini-4-neon at high", "gemini-4-neon at low") + "\n-->\n"
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             with mock.patch.object(council, "TABLE", table):
                 table.write_text(text + commented)
-                self.assertEqual(council.seated("complex")[2], ("antigravity", TOP[2], "medium"))
-                table.write_text(text.replace(high + "\n", "") + commented)
+                self.assertEqual(council.seated("complex")[2], ("antigravity", TOP[2], "high"))
+                table.write_text(text.replace(row + "\n", "") + commented)
                 with self.assertRaises(ValueError):
                     council.seated("complex")
 
-    def test_a_tier_row_that_appears_twice_fails(self):
+    def test_a_role_row_that_appears_twice_fails(self):
         text = council.TABLE.read_text()
-        high = next(line for line in text.splitlines() if line.startswith("| high |"))
+        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
-            table.write_text(text.replace(high + "\n", high + "\n" + high.replace("at medium", "at low") + "\n"))
+            table.write_text(text.replace(row + "\n", row + "\n" + row.replace("at high", "at low") + "\n"))
             with mock.patch.object(council, "TABLE", table):
                 with self.assertRaises(ValueError):
                     council.seated("complex")
 
-    def test_a_missing_tier_or_table_fails_loudly(self):
+    def test_a_missing_role_or_table_fails_loudly(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
-            for text in ("| Tier | Claude | Codex | Gemini |\n|---|---|---|---|\n| mid | a at high | b at high | c at high |\n",
-                         council.TABLE.read_text().replace("claude-opus-5-5 at medium", "claude-opus-5-5")):
+            for text in ("| Role | Claude | Codex | Gemini |\n|---|---|---|---|\n| council simple | a at high | b at high | c at high |\n",
+                         council.TABLE.read_text().replace("claude-fable-5-2 at medium", "claude-fable-5-2")):
                 table.write_text(text)
                 with mock.patch.object(council, "TABLE", table):
                     with self.assertRaises(ValueError):
@@ -140,12 +146,12 @@ class TallyTest(unittest.TestCase):
 
     def test_any_his_wins_and_carries_a_recommendation(self):
         self.assertEqual(self.result(card(members=members("A — x", "A — y", "his H2: B — a GitHub setting"))),
-                         "his A: gemini-4-carbon names PROTOCOL H2")
+                         "his A: gemini-4-neon names PROTOCOL H2")
 
     def test_formats_tolerated(self):
         text = members("A — x", "A — y", "his   PROTOCOL 5: A — z").replace("- gpt", "* gpt").replace("- gemini", "  - `gemini")
-        text = text.replace("gemini-4-carbon (", "gemini-4-carbon` (").replace("): his", "):\t`his").replace("— z", "— z`")
-        self.assertEqual(self.result(card(members=text)), "his A: gemini-4-carbon names PROTOCOL 5")
+        text = text.replace("gemini-4-neon (", "gemini-4-neon` (").replace("): his", "):\t`his").replace("— z", "— z`")
+        self.assertEqual(self.result(card(members=text)), "his A: gemini-4-neon names PROTOCOL 5")
 
     def test_bare_letters_count(self):
         self.assertEqual(self.result(card(members=members("A", "A", "B"))), "ruled A")
@@ -158,8 +164,8 @@ class TallyTest(unittest.TestCase):
             "his without an item": members("A", "A", "his — c"),
             "his with an unknown item": members("A", "A", "his 99: A — c"),
             "an option not on the card": members("Z", "Z", "A"),
-            "the wrong tier": members("A", "A", "A", models=["claude-sonnet-5-5", "gpt-6.1-terra", "gemini-4-neon"],
-                                      reasoning="high"),
+            "the simple row on a complex card": members("A", "A", "A", models=["claude-sonnet-5-5", "gpt-6.2-sol", "gemini-4-hydrogen"],
+                                                       reasoning="high"),
             "the wrong reasoning": members("A", "A", "A", reasoning="high"),
             "votes in a fenced block": "```\n" + members("A", "A", "B") + "```\n",
         }
@@ -286,7 +292,7 @@ class GuardTest(unittest.TestCase):
         (folder / "q-open.md").write_text(card(members=members("A", "A", "his H2: A — x"), status="deliberate"))
         (folder / "q-stub.md").write_text("---\ntitle: q\nverdict: his\nstatus: done\n---\n")
         (folder / "q-mislabelled.md").write_text(card(members=members("A", "A", "his H2: A — x"), verdict="ruled"))
-        (folder / "q-unavailable.md").write_text(card(verdict="unavailable", ruling="gemini-4-carbon failed twice\n"))
+        (folder / "q-unavailable.md").write_text(card(verdict="unavailable", ruling="gemini-4-neon failed twice\n"))
         (folder / "q-unavailable-bare.md").write_text(card(verdict="unavailable"))
         (folder / "q-bytes.md").write_bytes(b"\xff")
 
