@@ -1,0 +1,5 @@
+{
+  "id": "watcher-activity",
+  "name": "看守活動",
+  "requirements": { "paseo": ">=0.18.1" }
+}
