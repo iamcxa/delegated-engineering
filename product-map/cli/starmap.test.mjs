@@ -594,11 +594,17 @@ test('a service address that redirects elsewhere is not taken for no canvas', as
 })
 
 test('a write the service may have received is reported as possibly written, not as nothing written', async () => {
-  for (const ending of ['silence', 'reset', 'cut']) {
+  for (const ending of ['silence', 'reset', 'cut', '503', '307']) {
     const stub = createServer((request, response) => {
       if (request.url === '/product-map-api/identity') {
         response.setHeader('content-type', 'application/json')
         response.end(JSON.stringify({ file: main.mapFile }))
+      } else if (ending === '503') {
+        response.writeHead(503, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ code: 'unavailable', error: 'The canvas is unavailable.' }))
+      } else if (ending === '307') {
+        response.writeHead(307, { location: 'http://127.0.0.1:9/' })
+        response.end()
       } else if (ending === 'reset') request.socket.destroy()
       else if (ending === 'cut') {
         response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' })
@@ -615,6 +621,37 @@ test('a write the service may have received is reported as possibly written, not
     assert.doesNotMatch(result.out.error, /Nothing was written/, ending)
     assert.match(result.out.next, / show --card /, ending)
   }
+})
+
+test('an edit the service answers with 503 is reported as possibly written', async () => {
+  const stub = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json')
+    if (request.url === '/product-map-api/identity') return response.end(JSON.stringify({ file: main.mapFile }))
+    response.statusCode = 503
+    response.end(JSON.stringify({ code: 'unavailable', error: 'The canvas is unavailable.' }))
+  })
+  await new Promise((done) => stub.listen(0, '127.0.0.1', done))
+  const service = `http://127.0.0.1:${stub.address().port}`
+  const preview = await apply(service, main.mapFile, 'edit', '--card', 'b1', '--text', 'Maybe saved')
+  const result = await apply(service, main.mapFile, 'edit', '--card', 'b1', '--text', 'Maybe saved', '--revision', String(preview.out.change.edit.revision), '--apply')
+  stub.close()
+  assert.equal(result.code, 1, JSON.stringify(result.out))
+  assert.match(result.out.error, /answered 503 .*may or may not be written/)
+  assert.doesNotMatch(result.out.error, /Nothing was written/)
+  assert.match(result.out.next, / show --card /)
+})
+
+test('a service that takes the connection but never answers is not called absent', async () => {
+  const stub = createServer(() => {})
+  await new Promise((done) => stub.listen(0, '127.0.0.1', done))
+  const before = bytes(main.mapFile)
+  const result = await apply(`http://127.0.0.1:${stub.address().port}`, main.mapFile, 'add', '--parent', 'b1', '--text', 'Silent', '--key', 'silent', '--apply')
+  stub.closeAllConnections()
+  stub.close()
+  assert.equal(result.code, 1)
+  assert.match(result.out.error, /gave no answer within 8 seconds\. Nothing was written/)
+  assert.doesNotMatch(result.out.error, /No Star Map service answers/)
+  assert.equal(bytes(main.mapFile), before)
 })
 
 const hostile = [' --draft', '=pr17-starmap-no-such-command', '  padded both sides  ', "it's", 'say "hi"', '$HOME `date` $(echo x)', 'wow!', 'a # b', '--text', '-x', 'back\\slash', '~tilde']
