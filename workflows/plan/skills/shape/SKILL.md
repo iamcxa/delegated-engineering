@@ -2,13 +2,15 @@
 name: shape
 description: Ask about what to build and shape a plan's signing package. Use within the intent, cut and try stages of planning.
 ---
+Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this skill is invoked; on any other host open `PROTOCOL.md` at this plugin's root before you act).
+
 Changed from [Anthropic's product-brainstorming skill](https://github.com/anthropics/knowledge-work-plugins/blob/a518709449b0a32276af38c9b2a2f38c3219f5bc/product-management/skills/product-brainstorming/SKILL.md). Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 # Shape
 
 Invocation: `delegated-engineering:shape`
 
-Ask as many questions about what to build as alignment needs. Show the cheapest thing that can be judged, ask again, and step back when it shows a wrong turn. Keep only what fills the signing package. This skill does not ask a process question. The plan asks once, at `try`.
+Ask as many questions about what to build as alignment needs. Show the cheapest thing that can be judged, ask again, and step back when it shows a wrong turn. Keep only what fills the signing package. This skill does not ask a process question. The plan’s one process question is the signing package at `try`. Keep his wireframe and mock-up approvals at `cut`. After two failed `try` rounds, ask him whether to narrow or drop the plan. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
 
 ## Shape Up pitch
 

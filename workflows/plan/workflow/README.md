@@ -31,7 +31,7 @@ A repository adopts this file as `docs/plan/README.md`. One plan takes one goal 
 
 ### `intent`
 
-The first officer restates what he wants (PROTOCOL 4). Questions about what to build are as many as alignment needs. There is no gate here. The intent is approved with the signing package at `try`.
+The first officer restates what he wants. Questions about what to build are as many as alignment needs. There is no gate at `intent`, and no separate confirmation is asked there. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
 
 - **Inputs:** his words. Engage `delegated-engineering:shape` for Jobs-to-be-Done and The Mom Test.
 - **Outputs:** `## Intent` in the plan: the outcome in his words with where and when he said them; for whom and the example he gave; what he would do or see to say yes; the bound (time, cost, deadline) or "he set none"; what he does not want. Trace each statement to his words.
@@ -75,10 +75,10 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 - **Outputs:** the worker reports its `Tried:` and `Failed:` lines in its final message and never edits, commits or pushes the card, whatever the generated assignment says; the first officer writes them onto the card (inline: the card in the project checkout; split-root: the card in the state checkout; never the worker's worktree copy). Before running, the worker looks in `LEARNING.md` for a closed task that already rejected the same design and quotes it, then runs the least certain guess first. What the worker wrote to try is thrown away and never enters a pull request.
 - **Gate content:** the signing package, as one process question. Do not prepare it while any `Contract:` line has no `Tried:` line. Include:
   - `## Intent`, in his words made precise.
-  - The Shape Up pitch: problem, appetite, solution (what is built and how), rabbit holes and no-gos. For a screen designed for the first time, include the IA, wireframe and mock-up or prototype.
+  - The Shape Up pitch: problem, appetite, solution (what is built and how), rabbit holes and no-gos. Include the wireframe and mock-up or prototype for every screen that went through the Cut steps, and the IA for each screen designed for the first time.
   - `## Tasks` with each result and its `Tried:` lines. Keep the plan-wide `Shortest path:`, `Does not touch:` and `Why not shorter:` above the list, except on a plan already past `cut` when those lines became required.
   - The first task’s whole `## Scope`, with its own shortest-path lines and `Tried:` lines as it will be filed.
-  - `## QA` with three to five questions he would ask and their answers. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
+  - `## QA` with at least three questions he would ask and their answers. Aim for three to five, and add more as needed. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
 
   He may take it away and answer later. His approval after seeing the QA passes the intent, the task list and the first task’s scope. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
 - **File:** file each approved task (`spacedock new <task-slug> --workflow-dir <dev-dir> < <body>`, committed). Copy the first task’s whole `## Scope` unchanged and use the plan’s `try` answer at its development `scope` stage. For later tasks copy each contract and `Tried:` line verbatim into its `## Scope`; those tasks still have their own scope question. Then `spacedock merge guard <plan-slug> --verdict passed --workflow-dir <dir>` makes the plan `filed`; remove a try worktree that was made with the first two commands under Returns.
