@@ -95,6 +95,49 @@ class DeCli(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("de:", result.stderr)
 
+    def test_codex_install_lookup_uses_enabled_matching_plugin(self):
+        with patch.object(sys, "path", [str(BIN), *sys.path]):
+            import de_version
+        home = self.project.parent / "codex"
+        root = home / "plugins/cache/de-next/delegated-engineering/0.1.4"
+        payload = {"installed": [
+            {"pluginId": "delegated-engineering@other", "version": "9", "enabled": True},
+            {"pluginId": "delegated-engineering@de-next", "version": "0.1.5", "enabled": True},
+        ]}
+        result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        with patch.dict(os.environ, {"CODEX_HOME": str(home)}), patch.object(de_version.subprocess, "run", return_value=result):
+            self.assertEqual(de_version.installed_version(root, "delegated-engineering", self.project), "0.1.5")
+            payload["installed"][1]["enabled"] = False
+            result.stdout = json.dumps(payload)
+            self.assertIsNone(de_version.installed_version(root, "delegated-engineering", self.project))
+            result.returncode = 1
+            with self.assertRaises(ValueError):
+                de_version.installed_version(root, "delegated-engineering", self.project)
+
+    def test_codex_list_failures_exit_two(self):
+        home = self.project.parent / "codex-home"
+        root = home / "plugins/cache/de-next/delegated-engineering/0.1.4"
+        shutil.copytree(self.root, root)
+        path = self.project.parent / "path"
+        path.mkdir()
+        executable = path / "codex"
+        env = {**os.environ, "CODEX_HOME": str(home), "PATH": str(path)}
+        for script, message in (("#!/bin/sh\nexec /bin/sleep 30\n", "timed out"),
+                                (None, "not found"),
+                                ("#!/bin/sh\nprintf invalid\n", "invalid JSON")):
+            with self.subTest(message=message):
+                if script is None:
+                    executable.unlink()
+                else:
+                    executable.write_text(script)
+                    executable.chmod(0o755)
+                result = subprocess.run([sys.executable, "-B", str(root / "bin/de"), "check", "version"],
+                                        cwd=self.project, env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertIn(message, result.stderr)
+
     def test_unknown_subcommand_lists_help_and_exits_one(self):
         result = self.run_de("check", "unknown")
         self.assertEqual(result.returncode, 1, result.stderr)
