@@ -15,10 +15,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check for GitHub App credentials
+        id: check-creds
+        env:
+          HAS_APP_ID: ${{ vars.RELEASE_PLEASE_APP_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.RELEASE_PLEASE_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_APP_ID" = "true" ] && [ "$HAS_PRIVATE_KEY" = "true" ]; then
+            echo "has_creds=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_creds=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release Please GitHub App credentials are missing. Falling back to the default GitHub token."
+          fi
+
+      - name: Generate GitHub App token
+        id: app-token
+        if: steps.check-creds.outputs.has_creds == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_PRIVATE_KEY }}
+
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
-          # RELEASE_PLEASE_TOKEN (contents and pull requests: write) lets CI
-          # run on the release PR without approving the workflow runs first.
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
