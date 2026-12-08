@@ -114,6 +114,30 @@ class DeCli(unittest.TestCase):
             with self.assertRaises(ValueError):
                 de_version.installed_version(root, "delegated-engineering", self.project)
 
+    def test_codex_list_failures_exit_two(self):
+        home = self.project.parent / "codex-home"
+        root = home / "plugins/cache/de-next/delegated-engineering/0.1.4"
+        shutil.copytree(self.root, root)
+        path = self.project.parent / "path"
+        path.mkdir()
+        executable = path / "codex"
+        env = {**os.environ, "CODEX_HOME": str(home), "PATH": str(path)}
+        for script, message in (("#!/bin/sh\nexec /bin/sleep 30\n", "timed out"),
+                                (None, "not found"),
+                                ("#!/bin/sh\nprintf invalid\n", "invalid JSON")):
+            with self.subTest(message=message):
+                if script is None:
+                    executable.unlink()
+                else:
+                    executable.write_text(script)
+                    executable.chmod(0o755)
+                result = subprocess.run([sys.executable, "-B", str(root / "bin/de"), "check", "version"],
+                                        cwd=self.project, env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertIn(message, result.stderr)
+
     def test_unknown_subcommand_lists_help_and_exits_one(self):
         result = self.run_de("check", "unknown")
         self.assertEqual(result.returncode, 1, result.stderr)

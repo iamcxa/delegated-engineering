@@ -13,10 +13,18 @@ def codex_installed_version(plugin_root, name):
         return False, None
     if len(relative.parts) != 3 or relative.parts[1] != name:
         return False, None
-    result = subprocess.run(["codex", "plugin", "list", "--json"], capture_output=True, text=True)
+    try:
+        result = subprocess.run(["codex", "plugin", "list", "--json"], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("Codex plugin list timed out after 10 seconds") from error
+    except FileNotFoundError as error:
+        raise ValueError("codex executable not found in PATH") from error
     if result.returncode:
         raise ValueError("cannot read Codex plugin list: " + result.stderr.strip())
-    registry = json.loads(result.stdout)
+    try:
+        registry = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError("Codex plugin list returned invalid JSON") from error
     plugin_id = f"{name}@{relative.parts[0]}"
     return True, next((entry["version"] for entry in registry["installed"]
                        if entry["pluginId"] == plugin_id and entry["enabled"]), None)
