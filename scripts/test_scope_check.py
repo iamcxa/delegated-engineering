@@ -181,8 +181,6 @@ class Guard(Repo):
         for status in ("build", "review", "done"):
             self.write("docs/dev/t.md", TWO.replace("status: scope", f"status: {status}"))
             self.assertEqual(self.prepare(), (0, ""), status)
-        self.write("docs/dev/t.md", TWO.replace("status: scope\n", ""))
-        self.assertEqual(self.prepare(), (0, ""))
 
     def test_a_card_at_scope_is_judged_and_a_passing_one_is_let_through(self):
         self.write("docs/dev/t.md", TWO)
@@ -192,11 +190,22 @@ class Guard(Repo):
         self.write("docs/dev/t.md", NONE)
         self.assertEqual(self.prepare(), (0, ""))
 
-    def test_a_status_with_an_inline_comment_is_still_read(self):
-        self.write("docs/dev/t.md", TWO.replace("status: scope\n", "status: scope # still at scope\n"))
-        self.assertEqual(self.prepare()[0], 2)
-        self.write("docs/dev/t.md", TWO.replace("status: scope\n", "status: build # past scope\n"))
-        self.assertEqual(self.prepare(), (0, ""))
+    def test_only_a_plain_later_stage_skips_the_check(self):
+        for line in ("status: scope # still at scope", 'status: "scope" # note', "status: 'scope' # note",
+                     'status: "scope"', "status:", "status: nonsense"):
+            with self.subTest(line=line):
+                self.write("docs/dev/t.md", TWO.replace("status: scope", line))
+                self.assertEqual(self.prepare()[0], 2)
+        with self.subTest(line="no status line"):
+            self.write("docs/dev/t.md", TWO.replace("status: scope\n", ""))
+            self.assertEqual(self.prepare()[0], 2)
+        page = (self.root / "docs/dev/README.md").read_text()
+        later = re.findall(r"^\s+- name: ([a-z0-9-]+)", page.split("---")[1], re.M)[1:]
+        self.assertTrue(later)
+        for stage in later:
+            with self.subTest(stage=stage):
+                self.write("docs/dev/t.md", TWO.replace("status: scope", f"status: {stage}"))
+                self.assertEqual(self.prepare(), (0, ""))
 
     def test_the_guard_is_installed_for_bash(self):
         hooks = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
