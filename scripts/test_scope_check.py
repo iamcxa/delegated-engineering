@@ -13,7 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "scope_check.py"
 HEAD = "---\ntitle: T\nstatus: scope\n---\n\n"
-FULL = "## Scope\n\nAn outcome.\n\nInputs: a card path\nOutputs: ok or a refusal\nCrosses: {crosses}\n{extra}\nProofs: x\n"
+PATH = "Shortest path: one change\nDoes not touch: the guard\nWhy not shorter: nothing is left to drop\n"
+FULL = "## Scope\n\nAn outcome.\n\nInputs: a card path\nOutputs: ok or a refusal\nCrosses: {crosses}\n{extra}\nProofs: x\n" + PATH
 NONE = HEAD + FULL.format(crosses="none", extra="")
 TWO = HEAD + FULL.format(crosses="plugin, Review Web", extra="")
 NO_INPUTS = HEAD + FULL.format(crosses="none", extra="").replace("Inputs: a card path\n", "")
@@ -99,6 +100,30 @@ class Check(unittest.TestCase):
             code, out = run(self.card(HEAD + FULL.format(crosses=crosses, extra="Contract: plugin -> plugin: x\nContract: a -> a: x")))
             self.assertEqual(code, 1, crosses)
             self.assertIn("at least two places", out)
+
+    def test_each_missing_path_line_is_named(self):
+        for name in ("Shortest path", "Does not touch", "Why not shorter"):
+            code, out = run(self.card(re.sub(rf"^{name}:.*\n", "", NONE, flags=re.M)))
+            self.assertEqual((code, out.strip()), (1, f"{name}: is missing"), name)
+
+    def test_an_empty_path_line_is_named(self):
+        code, out = run(self.card(NONE.replace("Why not shorter: nothing is left to drop", "Why not shorter:")))
+        self.assertEqual((code, out.strip()), (1, "Why not shorter: is missing"))
+
+    def test_a_path_line_stated_twice_is_named(self):
+        code, out = run(self.card(NONE + "- **Does not touch:** the plan page\n"))
+        self.assertEqual((code, out.strip()), (1, "Does not touch: is stated more than once"))
+
+    def test_path_lines_in_a_fence_do_not_count(self):
+        fenced = NONE.replace(PATH, "```\n" + PATH + "```\n")
+        code, out = run(self.card(fenced))
+        self.assertEqual(code, 1)
+        for name in ("Shortest path", "Does not touch", "Why not shorter"):
+            self.assertIn(f"{name}: is missing", out)
+
+    def test_the_list_and_bold_forms_of_the_path_lines_count(self):
+        bold = NONE.replace("Shortest path: one change", "- **Shortest path:** one change").replace("Why not shorter:", "* Why not shorter:")
+        self.assertEqual(run(self.card(bold)), (0, "ok\n"))
 
     def test_lines_in_another_section_do_not_count(self):
         self.assertEqual(run(self.card(HEAD + "## Scope\n\nnothing\n\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))[0], 1)
@@ -228,7 +253,8 @@ class Audit(Repo):
         lines = out.strip().splitlines()
         self.assertEqual(code, 0)
         self.assertEqual(len(lines), 2, out)
-        self.assertRegex(lines[0], r"^docs/dev/old  attempt 1  [0-9a-f]{7}  Inputs: is missing; Outputs: is missing; Crosses: is missing$")
+        self.assertRegex(lines[0], r"^docs/dev/old  attempt 1  [0-9a-f]{7}  Inputs: is missing; Outputs: is missing; Crosses: is missing; "
+                                  r"Shortest path: is missing; Does not touch: is missing; Why not shorter: is missing$")
         self.assertRegex(lines[1], r"^docs/dev/new  attempt 1  [0-9a-f]{7}  ok$")
 
     def test_every_attempt_of_a_gate_gets_its_own_line_from_its_own_room(self):

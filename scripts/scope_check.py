@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The scope check: a task card states its contract before it is built.
 
-  scope_check.py [check] <card>   exit 0 and `ok` when `## Scope` holds `Inputs:`, `Outputs:` and `Crosses:`, and a
+  scope_check.py [check] <card>   exit 0 and `ok` when `## Scope` holds `Inputs:`, `Outputs:`, `Crosses:`, `Shortest path:`,
+                                  `Does not touch:` and `Why not shorter:`, and a
                                   `Contract: <place> -> <place>: <text>` line for each pair of neighbouring places in
                                   `Crosses:` (anything but `none`); exit 1 and one line per missing item; exit 2 when
                                   the file or its `## Scope` is missing
@@ -25,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import learn  # noqa: E402  (the guard finds trunk, workflow pages and cards the way learn.py does)
 import state_root  # noqa: E402
 
-LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order):(?:\*\*)?[ \t]*(.*)$", re.M)
+LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order|Shortest path|Does not touch|Why not shorter):(?:\*\*)?[ \t]*(.*)$", re.M)
 CONTRACT = re.compile(r"(.+?)[ \t]*->[ \t]*(.+?):[ \t]*\S")
 
 
@@ -60,7 +61,7 @@ def lacks(text):
         if value.strip():
             lines.setdefault(name, []).append(value.strip())
     out = []
-    for name in ("Inputs", "Outputs", "Crosses"):
+    for name in ("Inputs", "Outputs", "Crosses", "Shortest path", "Does not touch", "Why not shorter"):
         if name not in lines:
             out.append(f"{name}: is missing")
         elif stated[name] > 1:
