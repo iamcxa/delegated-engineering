@@ -27,7 +27,7 @@ class RegistryMetadata implements Metadata {
  async human(operation: string, input: any) { return this.call('human', { operation, input }) }
  async agent(operation: string, input: any) { return this.call('agent', { operation, input }) }
  async security(operation: string, input: any) { return this.call('security', { operation, input }) }
- async replaceAsset(room: string, id: string, value: unknown) { return await this.call('replace-asset', { room, id, value }) as { previous: { blobKey: string } | null } }
+ async replaceAsset(room: string, id: string, value: unknown, ifAbsent = false) { return await this.call('replace-asset', { room, id, value, ifAbsent }) as { previous: { blobKey: string } | null; exists?: true } }
  async list<T>(prefix: string): Promise<Array<{ key: string; value: T }>> { return await this.call('list', { prefix }) as any }
 }
 export class JourneyRegistry {
@@ -80,9 +80,11 @@ export class JourneyRegistry {
    const previous = this.ctx.storage.transactionSync(() => {
     const key = 'asset:' + body.room + ':' + body.id, old = this.get(key)
     if (!ownsAsset(body.room, body.value?.blobKey) || (old && !ownsAsset(body.room, old.blobKey))) throw new HostError(503, 'invalid asset ownership')
+    if (old && body.ifAbsent) return { exists: true }
     this.put(key, body.value)
     return old
    })
+   if (previous?.exists === true) return Response.json({ previous: null, exists: true })
    return Response.json({ previous })
   }
   if (op === '/put') { if (!body.key.startsWith('room:') || !this.get(body.key)) this.put(body.key, body.value); return Response.json({ ok: true }) }
@@ -149,14 +151,15 @@ export class CloudflareHost implements Host {
   return { rooms, active }
  }
  capabilities(_room: string) { return { save: false, repoDoc: false, assets: !!this.env.ASSETS } }
- async putAsset(room: string, id: string, bytes: Uint8Array, type: string) {
+ async putAsset(room: string, id: string, bytes: Uint8Array, type: string, ifAbsent = false) {
   if (!this.env.ASSETS) throw new HostError(501, 'assets unsupported')
   if (!await this.meta.get('room:' + room)) throw new HostError(404, 'room not found')
   const blobKey = room + '/' + crypto.randomUUID()
   try {
    if (!await this.env.ASSETS.put(blobKey, bytes, { httpMetadata: { contentType: type } })) throw new HostError(503, 'asset upload failed')
   } catch (error) { await this.env.ASSETS.delete(blobKey).catch(() => {}); throw error }
-  const { previous } = await this.meta.replaceAsset(room, id, { blobKey, contentType: type, size: bytes.length })
+  const { previous, exists } = await this.meta.replaceAsset(room, id, { blobKey, contentType: type, size: bytes.length }, ifAbsent)
+  if (exists) { await this.env.ASSETS.delete(blobKey).catch(() => {}); throw new HostError(412, 'asset exists') }
   if (previous && previous.blobKey !== blobKey) await this.env.ASSETS.delete(previous.blobKey)
  }
  async getAsset(room: string, id: string) {

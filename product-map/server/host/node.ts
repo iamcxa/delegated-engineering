@@ -13,7 +13,7 @@ import { bootstrapAgent, agentOperation, captureAgent, agentResult, type AgentSc
 import { nodeHumanConfig } from './node-human-config'
 import { securityOperation, matchesTarget } from './security-store'
 import { canSend, renewLease, type StreamLease } from './stream-lease'
-import { loadAsset, storeAsset } from '../assets'
+import { loadAsset, storeAsset, storeAssetIfAbsent } from '../assets'
 import { saveBoard, saveDir, saveTarget } from '../save'
 import { readRepoDoc } from '../repo-doc'
 
@@ -133,8 +133,12 @@ export class NodeHost implements Host {
  agentScope(roomId: string): AgentScope {
   return { roomId, records: 'full-replacement', assets: true, saveDirectory: process.env.JOURNEY_SAVE_DIR ? resolve(process.env.JOURNEY_SAVE_DIR) : null, repositories: [...(this.roomRepos[roomId] || [])].sort() }
  }
- async putAsset(room: string, id: string, bytes: Uint8Array, type: string) {
-  if (!this.private) return storeAsset(id, Readable.from([bytes]), type)
+ async putAsset(room: string, id: string, bytes: Uint8Array, type: string, ifAbsent = false) {
+  if (!this.private) {
+   if (!ifAbsent) return storeAsset(id, Readable.from([bytes]), type)
+   if (!await storeAssetIfAbsent(id, bytes, type)) throw new HostError(412, 'asset exists')
+   return
+  }
   if (!await this.meta.get('room:' + room)) throw new HostError(404, 'room not found')
   const blobKey = crypto.randomUUID()
   await mkdir(join(this.root, 'assets'), { recursive: true })
@@ -146,6 +150,7 @@ export class NodeHost implements Host {
    const key = 'asset:' + room + ':' + id
    const row = this.db.prepare('SELECT value FROM metadata WHERE key = ?').get(key) as { value: string } | undefined
    previous = row ? JSON.parse(row.value) : null
+   if (previous && ifAbsent) throw new HostError(412, 'asset exists')
    if (previous && (typeof previous.blobKey !== 'string' || !assetBlobKey.test(previous.blobKey))) throw new HostError(503, 'invalid asset ownership')
    this.db.prepare('INSERT OR REPLACE INTO metadata VALUES (?, ?)').run(key, JSON.stringify({ blobKey, contentType: type, size: bytes.length }))
    this.db.exec('COMMIT')
