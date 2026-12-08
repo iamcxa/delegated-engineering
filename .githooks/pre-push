@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Blocks a push whose tip tree holds a home-folder path or a full agent id,
+# before it is readable on the public repository.
+set -e
+zero=0000000000000000000000000000000000000000
+while read -r _ local_sha _ _; do
+  [ "$local_sha" = "$zero" ] && continue
+  "$(git rev-parse --show-toplevel)/scripts/private-markers.sh" "$local_sha"
+done
