@@ -138,6 +138,7 @@ test('reader uses the boot entity directory and recorded statuses in inline and 
     ['stage', 'done', 'deliberate', undefined],
     ['stage', 'deliberate', 'done', undefined], ['council-ruled', undefined, undefined, 'his'],
   ]);
+  assert.deepEqual(events.filter(e => e.returned).map(e => [e.from, e.to]), [['done', 'deliberate']]);
   assert.deepEqual(fallback.events.map(e => e.event), ['opened', 'stage', 'council-ruled', 'closed']);
   assert.equal(new Set(events.map(e => e.id)).size, events.length);
   for (const e of events) assert.match(e.id, new RegExp(`^${e.workflow}/${e.card}/${e.ref}(?:/\\d+)?$`));

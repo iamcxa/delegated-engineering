@@ -97,6 +97,47 @@ export async function seedTimelineLoad(root: string, day: string) {
   commit(root, day, '12:00');
 }
 
+export async function seedWorkflowDemo(root: string, merge = false) {
+  await init(root);
+  const day = demoDay;
+  const definition = (states: string, state = '') =>
+    '---\nentity-type: demo\nid-style: slug\ntrunk: main\n' + state + 'stages:\n  states: ' + states + '\n---\n';
+  await put(root, 'docs/dev/README.md', definition('[{name: build, initial: true}, {name: verify, feedback-to: build}, {name: done, terminal: true}]'));
+  await put(root, 'docs/dev/demo.md', contents('Demo development card', 'build', ''));
+  commit(root, day, '08:00');
+  if (merge) git(root, ['switch', '-c', 'demo-return']);
+  await put(root, 'docs/dev/demo.md', contents('Demo development card', 'verify', ''));
+  commit(root, day, '08:10');
+  await put(root, 'docs/dev/demo.md', contents('Demo development card', 'build', ''));
+  commit(root, day, '08:20');
+  const returned = String(git(root, ['rev-parse', 'HEAD'])).trim();
+  if (merge) {
+    git(root, ['switch', 'main']);
+    await put(root, 'demo.txt', 'Synthetic main change\n');
+    commit(root, day, '08:25');
+    const stamp = iso(day, '08:30');
+    git(root, ['merge', '--no-ff', '-m', 'Merge demo return', 'demo-return'], {
+      GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp,
+    });
+  }
+  const arbitrary = () => definition('[{name: start, initial: true, feedback-to: revise}, {name: revise}, {name: end, terminal: true}]', 'state: records\n');
+  async function commission() {
+    await put(root, 'docs/demo-flow/README.md', arbitrary());
+    await put(root, 'docs/demo-flow/.gitignore', 'records/\n');
+    commit(root, day, '09:00');
+    const state = join(root, 'docs/demo-flow/records');
+    await init(state);
+    git(state, ['branch', '-m', 'spacedock-state/demo-flow']);
+    await put(state, 'demo.md', contents('Demo commissioned card', 'start', ''));
+    commit(state, day, '09:01');
+    await put(state, 'demo.md', contents('Demo commissioned card', 'revise', ''));
+    commit(state, day, '09:02');
+    await put(state, 'demo.md', contents('Demo commissioned card', 'unknown-stage', ''));
+    commit(state, day, '09:03');
+  }
+  return { returned, commission };
+}
+
 export async function seedGateDemo(root: string, day = demoDay) {
   await init(root);
   await put(root, 'docs/plan/README.md', workflow());
