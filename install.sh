@@ -29,7 +29,8 @@ if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?
 else
   previous=
   if has '^        "kind": "directory",?$'; then
-    previous=$(printf '%s\n' "$current" | sed -n 's/^    "path": "\(.*\)",$/\1/p' | head -n 1 | sed 's/\\\(["\\/]\)/\1/g')
+    raw=$(printf '%s\n' "$current" | sed -n 's/^    "path": "\(.*\)",$/\1/p' | head -n 1)
+    printf '%s' "$raw" | grep -q '\\[^"\\/]' || previous=$(printf '%s' "$raw" | sed 's/\\\(["\\/]\)/\1/g')
   fi
   if [ -n "$current" ]; then
     if has '^        "kind": "directory",?$' && [ ! -d "$previous" ]; then

@@ -93,6 +93,16 @@ class Install(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertIn("Replace it by hand", run.stderr)
 
+    def test_a_tab_name_is_not_read_as_a_folder_spelled_with_backslash_t(self):
+        parent = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(parent)])
+        (parent / "a\tb").mkdir()
+        (parent / "a\\tb").mkdir()
+        folder = str(parent / "a\tb")
+        run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder), fail_git=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(calls, [])
+
     def test_without_paseo_only_the_claude_plugin_is_installed(self):
         run, calls = self.run_script(paseo=False)
         self.assertEqual(run.returncode, 0, run.stderr)
