@@ -131,16 +131,19 @@ class BriefTest(unittest.TestCase):
                   {"type": "question.update", "id": "Q7", "question": "LATE-EDIT"},
                   {"type": "question.ask", "id": "Q8", "title": "OPEN-QUESTION", "question": "x"}]
         events += [{"type": "question.ask", "ws": "other", "id": "Q7", "title": "OTHER-TITLE", "question": "OTHER-QUESTION"},
-                   {"type": "question.answer", "ws": "other", "id": "Q7", "choice": "B", "words": "OTHER-WORDS"}]
+                   {"type": "question.answer", "ws": "other", "id": "Q7", "choice": "B", "words": "OTHER-WORDS"},
+                   {"type": "question.ask", "ws": ["bad"], "id": "Q9", "title": "BAD-WS", "options": "x"},
+                   {"type": "question.answer", "ws": ["bad"], "id": "Q9", "choice": "A"},
+                   {"type": "question.answer", "ws": "third", "id": "Q7", "choice": "A", "words": "INHERITED-WORDS"}]
         (store / "progress.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events) + '{"broken"\n[]\n')
         with mock.patch.object(Path, "home", return_value=home):
             text = council.brief(self.card)
         for needed in ("PAST-TITLE", "PAST-QUESTION", "PAST-LABEL", "PAST-CONSEQUENCE", "PAST-WORDS", "OTHER-QUESTION He chose B",
-                       "OTHER-WORDS"):
+                       "OTHER-WORDS", "PAST-QUESTION as reworded He chose A (PAST-LABEL: PAST-CONSEQUENCE). His words: \"PAST-WORDS\"",
+                       "LATE-EDIT He chose A (PAST-LABEL: PAST-CONSEQUENCE). His words: \"INHERITED-WORDS\""):
             self.assertIn(needed, text)
         self.assertIn("PAST-QUESTION as reworded", text)
-        for hidden in ("OPEN-QUESTION", "LATE-EDIT"):
-            self.assertNotIn(hidden, text)
+        self.assertNotIn("OPEN-QUESTION", text)
 
     def test_a_card_without_a_question_has_no_brief(self):
         self.card.write_text("---\ntitle: q\n---\n")
@@ -192,6 +195,8 @@ class FactsTest(unittest.TestCase):
         code, _, _ = self.run_facts("```premise\n$ printf 'a\\n'; printf 'b\\n' >&2; printf 'c\\n'\na\nb\nc\n```\n")
         self.assertEqual(code, 0)
         code, _, _ = self.run_facts("```premise\n$ printf 'x \\n'\nx\n```\n")
+        self.assertEqual(code, 1)
+        code, _, _ = self.run_facts("```premise\n$ printf 'a\\r\\nb\\n'\na\nb\n```\n")
         self.assertEqual(code, 1)
 
 

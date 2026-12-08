@@ -200,12 +200,12 @@ def premises(text):
 
 def printed(output):
     """A fenced block cannot hold a final newline, so only those are ignored; every other byte must match."""
-    return output.rstrip("\n")
+    return output.rstrip(b"\n")
 
 
 def facts(card):
     """Runs every premise again; returns (the `## Facts` body, how many contradicted), or None when unreadable."""
-    text = card.read_text()
+    text = card.read_bytes().decode()  # not read_text: it would turn a recorded CRLF into LF
     found = premises(text)
     if not section(text, "Question").strip() or found is None:
         return None
@@ -213,14 +213,14 @@ def facts(card):
     for command, output in found:
         try:
             now = subprocess.run(["bash", "-c", command], cwd=project_root(card), stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+                                 stderr=subprocess.STDOUT, timeout=120).stdout
         except subprocess.TimeoutExpired:
-            now = "(timed out after 120 seconds)"
-        if printed(now) == printed(output):
+            now = b"(timed out after 120 seconds)"
+        if printed(now) == printed(output.encode()):
             lines.append(f"- holds: `{command}`")
         else:
             contradicted += 1
-            lines.append(f"- contradicted: `{command}` now prints:\n\n```text\n{printed(now)}\n```")
+            lines.append(f"- contradicted: `{command}` now prints:\n\n```text\n{printed(now).decode(errors='replace')}\n```")
     lines.append(f"\nfacts: {len(found) - contradicted} holds, {contradicted} contradicted")
     return "\n".join(lines) + "\n", contradicted
 
@@ -265,16 +265,23 @@ def answered(root):
                 events.append(event)
         asked, answers = {}, {}
         for event in events:  # in order, so an answer pairs with the wording it was given to
-            kind, qid = event.get("type"), (event.get("ws"), event.get("id"))  # each workspace numbers its own
+            ws, qid = event.get("ws"), event.get("id")
+            if not isinstance(qid, str):
+                continue
+            # Each workspace numbers its own questions; one asked with no workspace is shared by all of them.
+            key = (ws if isinstance(ws, str) else None, qid)
+            known = key if key in asked else (None, qid)
+            kind = event.get("type")
             if kind == "question.ask":
-                asked[qid] = dict(event)
-            elif kind == "question.update" and qid in asked:
-                asked[qid].update({key: event[key] for key in ("title", "question") if key in event})
+                asked[key] = dict(event)
+            elif kind == "question.update" and known in asked:
+                asked[known].update({k: event[k] for k in ("title", "question") if k in event})
             elif kind == "question.answer":
-                answers[qid] = (event, dict(asked.get(qid, {})))
+                answers[key] = (event, dict(asked.get(known, {})))
         for (_, qid), (answer, ask) in answers.items():
             choice = str(answer.get("choice", ""))
-            option = next((o for o in ask.get("options") or [] if o.get("letter") == choice), None)
+            options = ask.get("options") if isinstance(ask.get("options"), list) else []
+            option = next((o for o in options if isinstance(o, dict) and o.get("letter") == choice), None)
             picked = f"{choice} ({option.get('label')}: {option.get('consequence')})" if option else choice
             words = f' His words: "{answer["words"]}"' if answer.get("words") else ""
             lines.append(f"- {name} {qid} {ask.get('title', '')}: {ask.get('question', '')} He chose {picked}.{words}")
