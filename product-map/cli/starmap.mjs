@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -14,6 +14,10 @@ const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${valu
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
 
 const COMMANDS = {
+  start: {
+    usage: 'start',
+    returns: 'The command that starts the canvas service for this map (run it in its own shell and leave it running), and whether one already answers. Starts nothing.',
+  },
   init: {
     usage: 'init --title TEXT',
     returns: 'Creates an empty map file with that title at --map; refuses if the file exists.',
@@ -177,16 +181,20 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
   let flags
   let map
-  async function connect(command) {
+  function serviceOf() {
     const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
     let url
     try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
     if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
-    const base = url.origin
     const home = join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16))
     const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
     const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
+    return { base: url.origin, start }
+  }
+
+  async function connect(command) {
+    const { base, start } = serviceOf()
     const identity = await call(base, 'identity', {})
     if (identity.down) {
       throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
@@ -418,7 +426,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'init') {
       const title = flags.get('title')?.trim()
       if (!title) throw new Refusal('--title is required.', cmd('init', '--title "Product name"'))
-      try { writeProductMap(mapFile, { title, cards: [], placements: [] }, { create: true }) } catch (error) {
+      try {
+        mkdirSync(dirname(mapFile), { recursive: true })
+        writeProductMap(mapFile, { title, cards: [], placements: [] }, { create: true })
+      } catch (error) {
         if (error.code === 'EEXIST') throw new Refusal(`${mapFile} already exists. Nothing was written.`, cmd('levels'))
         throw new Refusal(`Cannot create ${mapFile}: ${error.message}`, cmd('init', `${flag('title', title)}`))
       }
@@ -460,6 +471,11 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, next } }
     }
 
+    if (command === 'start') {
+      const { base, start } = serviceOf()
+      const identity = await call(base, 'identity', {})
+      return { code: 0, out: { running: !identity.down, service: base, start, next: cmd('levels') } }
+    }
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 

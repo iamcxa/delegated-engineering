@@ -4,15 +4,21 @@ Draws each filed plan on the project's Blueprint map, so he and agents find a pl
 
 A project turns it on by listing `product-map` under `extensions:` in the frontmatter of its planning page (`docs/plan/README.md`).
 
-- **Needs:** Node 22.13 or later and `npm ci` in this plugin's `product-map/` folder. Below, `starmap` stands for `node <plugin root>/product-map/cli/starmap.mjs`.
-- **Where the map lives:** `blueprint/map.json` at the project's root, committed. What is drawn by hand on the canvas goes beside it as `blueprint/map.tldr` (`export`, below). The first plan creates the map: `starmap --map blueprint/map.json init --title "<product name>"`.
-- **When:** at filing, after his approval of the task list and before `spacedock merge guard` archives the plan.
-- **What is drawn**, each with `--apply`, through the running canvas; with none running, the command refuses and its `next` is the command that starts one:
-  1. The outcome the plan serves. Look for it first with `starmap --map blueprint/map.json find --text "<a word of it>"`; reuse a card that states it. Otherwise `starmap --map blueprint/map.json add --parent star --text "<the outcome>" --key <plan-slug>-outcome`.
-  2. The plan as a bet under it: `add --parent <outcome card id> --text "<plan title>" --key <plan-slug>`.
-  3. Each filed task as a slice under the bet, in the order filed: `add --parent <bet card id> --text "<task title>" --key <task-slug>`.
+- **Needs:** Node 22.13 or later and `npm ci` in this plugin's `product-map/` folder. Below, `starmap` stands for `node <plugin root>/product-map/cli/starmap.mjs`; run it from the project's root.
+- **Where the map lives:** `blueprint/map.json` at the project's root, committed, with what was drawn by hand on the canvas beside it as `blueprint/map.tldr`.
+- **When:** at filing, after the task cards are filed and before `spacedock merge guard` archives the plan.
 
-  A repeated add with the same key makes no second card, so a filing that stopped half way is run again from the top.
-- **On the cards:** each task's `## Scope` gets the line `Blueprint: <slice card id>`; the plan card gets `Blueprint: <bet card id>`.
-- **After:** `starmap --map blueprint/map.json export --out blueprint/map.tldr`, then commit `blueprint/` with the filing.
+At filing:
+
+1. If `blueprint/map.json` does not exist: `starmap --map blueprint/map.json init --title "<repository name>"`.
+2. Start the canvas: `starmap --map blueprint/map.json start` prints, under `start`, the command that starts it; unless `running` is true, run that command in a separate shell and leave it running.
+3. If `blueprint/map.tldr` exists: `starmap --map blueprint/map.json import --in blueprint/map.tldr --apply`, so that what was drawn before is on the canvas before anything is exported.
+4. The outcome the plan serves: `starmap --map blueprint/map.json find --text "<a word of the plan's outcome>"`, and reuse a match whose `level` is `outcome` and whose text states it. Otherwise `starmap --map blueprint/map.json add --parent star --text "<the outcome, from the plan's ## Intent>" --key <plan-slug>-outcome --apply`. Its `card.id` is the outcome id.
+5. The plan as a bet: `starmap --map blueprint/map.json add --parent <outcome id> --text "<plan title>" --key <plan-slug> --apply`. Its `card.id` is the bet id.
+6. Each filed task as a slice, in the order filed: `starmap --map blueprint/map.json add --parent <bet id> --text "<task title>" --key <task-slug> --apply`.
+7. `starmap --map blueprint/map.json export --out blueprint/map.tldr`, then stop the canvas.
+8. Write `Blueprint: <slice id>` into each task card's `## Scope` and `Blueprint: <bet id>` into the plan card; commit those cards and `blueprint/` before `spacedock merge guard`.
+
+A filing that stopped half way is run again from step 2: an add with the same key and text under the same parent makes no second card; the same key with other text is refused.
+
 - **Not here:** progress on the map; the map knows nothing of what is under a card.
