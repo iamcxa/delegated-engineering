@@ -71,6 +71,22 @@ class Lookup(unittest.TestCase):
         self.put("rv-one.md", card("There are none.", before, after))
         self.assertEqual(self.find("src/parser.py"), [])
 
+    def test_fenced_example_under_another_heading_is_ignored(self):
+        before = "## Proof\n\n```\n## Deferred\n\n- src/parser.py | rv-one/f5 | inside a fence\n```\n\n"
+        self.put("rv-one.md", card("There are none.", before))
+        self.assertEqual(self.find("src/parser.py"), [])
+
+    def test_fence_inside_the_section_is_skipped_and_real_lines_around_it_print(self):
+        other = "src/parser.py | rv-one/f2 | after the fence"
+        fenced = "```\n- src/parser.py | rv-one/f5 | inside a fence\n```"
+        self.put("rv-one.md", card(f"- {LINE}\n\n{fenced}\n\n- {other}"))
+        self.assertEqual(self.find("src/parser.py"), [LINE, other])
+
+    def test_tilde_fence_is_skipped(self):
+        fenced = "  ~~~\n- src/parser.py | rv-one/f5 | inside a fence\n  ~~~"
+        self.put("rv-one.md", card(f"{fenced}\n- {LINE}"))
+        self.assertEqual(self.find("src/parser.py"), [LINE])
+
     def test_malformed_line_is_ignored(self):
         self.put("rv-one.md", card("- src/parser.py | rv-one/f1\n* src/parser.py | rv-one/f3 | not a dash bullet"))
         self.assertEqual(self.find("src/parser.py"), [])

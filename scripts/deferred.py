@@ -6,6 +6,8 @@
 Prints, for every review card (open, closed and archived), each `## Deferred` line whose file is one of the
 paths or lies under a path that is a folder, as `<file> | <review slug>/<finding id> | <summary>`. Paths are
 repository-relative. Prints nothing and exits 0 when none match; exits 1 without arguments.
+It reads the `## Deferred` section of a review card and skips fenced blocks; other Markdown constructs
+(indented code, block quotes, comments) are not interpreted.
 """
 import re
 import sys
@@ -27,7 +29,16 @@ def norm(path):
 def deferred_lines(text):
     """The `<file> | <id> | <summary>` lines of the card's `## Deferred` section, malformed ones left out."""
     inside = False
+    fence = None
     for line in text.splitlines():
+        marker = re.match(r"\s*(```|~~~)", line)
+        if fence:
+            if marker and marker.group(1) == fence:
+                fence = None
+            continue
+        if marker:
+            fence = marker.group(1)
+            continue
         heading = re.match(r"(#{1,6}) ", line)
         if heading and len(heading.group(1)) <= 2:
             inside = line.rstrip() == "## Deferred"
