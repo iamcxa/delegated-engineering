@@ -16,8 +16,17 @@ done
 node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 13) ? 0 : 1)' \
   || { echo "Blueprint needs Node 22.13 or later; this is $(node --version)." >&2; exit 1; }
 
+mkdir -p "$home" "$bin"
+home=$(cd "$home" && pwd -P)
+bin=$(cd "$bin" && pwd -P)
+launcher="$bin/blueprint"
+mark='BLUEPRINT_COMMAND=blueprint exec node'
+if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! grep -q "$mark" "$launcher"; }; then
+  echo "$launcher exists and was not written by this installer; move it away, or set BLUEPRINT_BIN to another folder." >&2
+  exit 1
+fi
+
 if [ ! -d "$home/.git" ]; then
-  mkdir -p "$(dirname "$home")"
   git clone -q --filter=blob:none --no-checkout "$repo" "$home"
   git -C "$home" sparse-checkout set product-map
 fi
@@ -25,12 +34,12 @@ git -C "$home" fetch -q --depth 1 origin "$ref"
 git -C "$home" checkout -q --detach FETCH_HEAD
 (cd "$home/product-map" && npm_config_update_notifier=false npm ci --no-audit --no-fund --loglevel=error </dev/null)
 
-mkdir -p "$bin"
-printf '#!/usr/bin/env bash\nBLUEPRINT_COMMAND=blueprint exec node %q "$@"\n' "$home/product-map/cli/blueprint.mjs" > "$bin/blueprint"
-chmod +x "$bin/blueprint"
+printf '#!/usr/bin/env bash\n%s %q "$@"\n' "$mark" "$home/product-map/cli/blueprint.mjs" > "$launcher.new"
+chmod +x "$launcher.new"
+mv -f "$launcher.new" "$launcher"
 
-echo "Blueprint $(git -C "$home" rev-parse --short HEAD) installed: $bin/blueprint"
+echo "Blueprint $(git -C "$home" rev-parse --short HEAD) installed: $launcher"
 case ":$PATH:" in
   *":$bin:"*) echo "Run: blueprint --help" ;;
-  *) echo "$bin is not on PATH. Add it, or run: $bin/blueprint --help" ;;
+  *) printf '%s is not on PATH. Add it, or run: %q --help\n' "$bin" "$launcher" ;;
 esac
