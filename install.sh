@@ -31,7 +31,14 @@ else
   if has '^        "kind": "directory",?$'; then
     previous=$(printf '%s\n' "$current" | sed -n 's/^    "path": "\(.*\)",$/\1/p' | head -n 1 | sed 's/\\\(["\\/]\)/\1/g')
   fi
-  if [ -n "$current" ]; then paseo plugin remove "$panel"; fi
+  if [ -n "$current" ]; then
+    if has '^        "kind": "directory",?$' && [ ! -d "$previous" ]; then
+      echo "The installed panel's folder could not be read back from Paseo, so it was left in place." >&2
+      echo "Replace it by hand: paseo plugin remove $panel && paseo plugin install $source" >&2
+      exit 1
+    fi
+    paseo plugin remove "$panel"
+  fi
   if ! paseo plugin install "$source" ${ref[@]+"${ref[@]}"}; then
     if [ -n "$previous" ]; then
       echo "The GitHub install failed; putting back the panel from $previous" >&2

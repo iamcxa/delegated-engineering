@@ -52,7 +52,10 @@ class Install(unittest.TestCase):
         self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
 
     def test_a_local_folder_named_like_the_repository_is_replaced(self):
-        folder = "/src/github.com/iamcxa/delegated-engineering/paseo-plugin"
+        folder = Path(tempfile.mkdtemp()) / "src/github.com/iamcxa/delegated-engineering/paseo-plugin"
+        folder.mkdir(parents=True)
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(folder.parents[3])])
+        folder = str(folder)
         run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(calls, ["paseo plugin remove watcher-activity",
@@ -80,6 +83,15 @@ class Install(unittest.TestCase):
         run, calls = self.run_script(listing({"kind": "directory", "path": str(folder)}, str(folder)), fail_git=True)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(calls[-1], f"paseo plugin install {folder}")
+
+    def test_a_folder_name_it_cannot_read_back_is_left_in_place(self):
+        folder = Path(tempfile.mkdtemp()) / "local\tpanel"
+        folder.mkdir()
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(folder.parent)])
+        run, calls = self.run_script(listing({"kind": "directory", "path": str(folder)}, str(folder)), fail_git=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(calls, [])
+        self.assertIn("Replace it by hand", run.stderr)
 
     def test_without_paseo_only_the_claude_plugin_is_installed(self):
         run, calls = self.run_script(paseo=False)
