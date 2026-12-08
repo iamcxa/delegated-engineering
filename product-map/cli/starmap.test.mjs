@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mapLockPath } from '../lib/product-map-file.mjs'
+import { pageId } from '../lib/product-map.mjs'
 
 const script = fileURLToPath(new URL('./starmap.mjs', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'starmap-test-'))
@@ -176,10 +177,10 @@ const post = async (service, action, body = {}) => {
   return { ok: response.ok, body: await response.json() }
 }
 const services = []
-async function startService(name) {
+async function startService(name, again) {
   const mapFile = join(dir, `${name}.json`)
-  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
-  const port = await freePort()
+  if (!again) writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const port = again?.port ?? await freePort()
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_') && key !== 'PRODUCT_MAP_FILE'))
   const child = spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root,
@@ -193,7 +194,7 @@ async function startService(name) {
     if (waited > 40000) throw new Error(`the service ${name} did not answer`)
     try { if ((await post(service, 'identity')).ok) break } catch { await new Promise((done) => setTimeout(done, 200)) }
   }
-  return { mapFile, service, port }
+  return { mapFile, service, port, child }
 }
 let main
 before(async () => { main = await startService('main') })
@@ -998,6 +999,20 @@ test('the service waits for a map lock another writer holds before it writes the
   const result = await added
   assert.equal(result.code, 0, JSON.stringify(result.out))
   assert.ok(JSON.parse(readFileSync(target.mapFile, 'utf8')).cards.some(({ text }) => text === 'Waits for the lock'))
+})
+
+test('a canvas that starts again shows cards written while it was stopped, and leaves the map file as it was', async () => {
+  const first = await startService('restart')
+  assert.ok((await post(first.service, 'load')).ok)
+  await new Promise((done) => { first.child.once('exit', done); first.child.kill('SIGTERM') })
+  const added = await apply(first.service, first.mapFile, 'add', '--parent', 'star', '--text', 'Written while stopped', '--key', 'stopped', '--apply')
+  assert.equal(added.code, 0, JSON.stringify(added.out))
+  const before = bytes(first.mapFile)
+  await startService('restart', first)
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(dir, 'restart-rooms', 'product-map.db'), { readOnly: true })
+  try { assert.ok(db.prepare('SELECT id FROM documents WHERE id = ?').get(pageId(added.out.card.id)), 'the new card has no page in the room') } finally { db.close() }
+  assert.equal(bytes(first.mapFile), before)
 })
 
 test('with no canvas running, add and edit write the map file directly under the map lock', async () => {
