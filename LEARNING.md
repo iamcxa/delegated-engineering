@@ -320,3 +320,9 @@ Numbers against the records: `merge=unknown` because the card's `pr` field reads
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: nothing recorded. The task moved from build to verify to review without a return, and the same head `03548eb` merged in PR #50 (task card, build, verify, and review reports).
 Skipped: review did not change the candidate. Its two notes were declined for later command-line work (review card `public-pr-50`, Findings, round 1).
+
+## docs/dev/release-please 2026-12-08T19:51+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=42 merge=aa04108022949f9ce42b890e3ef78f218eedc79b
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The choice of how to authenticate Release Please was left until verification. Verification on `74b427a` stopped without a verdict when the project chose a GitHub App token, and the task returned to build for `1e9a215` (`docs/dev/release-please.md`, first `## Stage Report: verify` and `## Stage Report: build (round 2)`).
+Skipped: The required review passed the verified head `1e9a215` without a code change. Its three notes were declined (`docs/review/public-pr-42.md`, `## Findings` and `## Verdict`).
