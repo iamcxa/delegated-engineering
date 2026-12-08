@@ -353,3 +353,9 @@ Numbers against the records: `returns=0` counts the one commit entering build; r
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: One timing sample exceeded the benchmark maximum. The first officer checked the same benchmark against main before recording no regression (`docs/dev/progress-ticket-owner-and-hand-ticket.md`, `## Stage Report: verify`; `benchmark` in `scripts/test_progress_sync.py` at `ba219ee`).
 Skipped: The required review passed the verified head `ba219ee` without a repair. Its notes were declined as known limits, with timing of the first live pass left to release monitoring (`docs/review/public-pr-55.md`, `## Findings`).
+
+## docs/dev/project-merge-rule-first 2026-12-08T21:24+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=58 merge=unknown
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: An adopter raised conflicting merge instructions and needed a ruling on which came first (`adopter-gaps`, Tasks item 1; `project-merge-rule-first`, Scope). The old instructions also stopped the verifier in the control walk, so the recorded walk did not show a change in merge behaviour (`project-merge-rule-first`, Stage Report: verify; `public-pr-58`, Findings N5).
+Skipped: The required close re-read at `55d41ff` found no new comments, and review passed without a repair (`public-pr-58`, Findings and Verdict).
