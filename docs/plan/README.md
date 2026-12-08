@@ -44,6 +44,7 @@ The first officer restates what he wants and he confirms it (PROTOCOL 4).
 The goal is cut into the fewest tasks that each ship something he can accept.
 
 - **Outputs:** `## Tasks`: each with one outcome, how it is proved, and what it waits for; each also with `Inputs:`, `Outputs:`, `Crosses:` and one `Contract:` line per boundary in `Crosses:` as the development page's `scope` stage defines them (and `Order:` across more than one place); the first one small enough to finish in a day. Where a screen is involved, it is aligned with him before any build, step by step from the cheapest, as the plan skill (`delegated-engineering:plan`) says at `Cut`. Where anything else has to be seen to be judged and is not a screen, a clickable mock-up before any build.
+- **Shortest path:** Before the tasks are tried or shown to him, the first officer writes three lines on the plan card above the task list, against the plan's end point: `Shortest path:` (the fewest tasks, in the order that reaches the end point), `Does not touch:` (what the cut leaves alone on purpose) and `Why not shorter:` (which task could be dropped or which order would be shorter, and why the end point would then not be reached); the lines are committed before the plan is set to `try`.
 - **Guess:** a `Contract:` line with no `Tried:` line under it. A `Failed:` line under it does not make it tried.
 - **Before `try`:** every `cut -> try`, first lap and later, is preceded by a committed stage report in this form, which Spacedock accepts:
 
@@ -69,7 +70,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 - **Set to `try`:** after the committed stage report, every plan, with a guess or without, is set to `try` with `spacedock status --workflow-dir <dir> --set <slug> status=try` and committed.
 - **Dispatch:** only when the tasks hold a guess, the first officer runs `echo "Run the guesses in the plan's tasks (delegated-engineering:try). Model: <model>. Report your Tried: and Failed: lines in your final message; never edit, commit or push the card." | spacedock dispatch build --workflow-dir <dir> --entity-path <card> --stage try --checklist-file - --stamp`. The first officer launches the worker on a model of another family than his own and names it as `<model>`; nothing checks the family, a known limit.
 - **Outputs:** the worker reports its `Tried:` and `Failed:` lines in its final message and never edits, commits or pushes the card, whatever the generated assignment says; the first officer writes them onto the card (inline: the card in the project checkout; split-root: the card in the state checkout; never the worker's worktree copy). Before running, the worker looks in `LEARNING.md` for a closed task that already rejected the same design and quotes it, then runs the least certain guess first. What the worker wrote to try is thrown away and never enters a pull request.
-- **Gate content:** the `## Tasks` list with its `Tried:` lines; the gate is not prepared while any `Contract:` line has no `Tried:` line. His approval files each task in the development workflow (`spacedock new <task-slug> --workflow-dir <dev-dir> < <body>`, committed, with the contract and `Tried:` lines copied verbatim into its `## Scope`), then `spacedock merge guard <plan-slug> --verdict passed --workflow-dir <dir>` makes the plan `filed`; a try worktree that was made is then removed with the first two commands under Returns.
+- **Gate content:** the `## Tasks` list with its `Tried:` lines and the `Shortest path:`, `Does not touch:` and `Why not shorter:` lines above it; the gate is not prepared while any `Contract:` line has no `Tried:` line. His approval files each task in the development workflow (`spacedock new <task-slug> --workflow-dir <dev-dir> < <body>`, committed, with the contract and `Tried:` lines copied verbatim into its `## Scope`), then `spacedock merge guard <plan-slug> --verdict passed --workflow-dir <dir>` makes the plan `filed`; a try worktree that was made is then removed with the first two commands under Returns.
 - **Returns:** a guess that does not hold goes back to `cut`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.
 - **Two rounds:** after the second failed round the first officer writes `Asked: <question ref>, <date>; both failed runs quoted` on the card, commits it, leaves the plan at `cut` and dispatches nothing until he answers: narrow or drop (PROTOCOL 5, 6).
 - **Bad:** a `Tried:` line written from reading the code; a guess run on the real repository; a failed run written as `Tried:`.
@@ -91,4 +92,8 @@ completed:
 ## Intent
 
 ## Tasks
+
+Shortest path:
+Does not touch:
+Why not shorter:
 ```
