@@ -27,7 +27,7 @@ The loop: a plan is cut into tasks; a task is built, verified and recorded; reco
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `verdict` (`PASSED` kept, `REJECTED` reverted), `rests_on` (the `LEARNING.md` entries, by task slug), `expects` (one number and its direction: `minutes`, `returns`, `gate_attempts` or `findings`), `after` (how many closed tasks before it is read; five by default), `baseline` (the key of the last `LEARNING.md` entry when the trial began), `task` (the development task that made the change).
+Frontmatter: `title`, `status`, `started`, `completed`, `verdict` (`PASSED` kept, `REJECTED` reverted), `rests_on` (the `LEARNING.md` entries by task slug, or cards of the other workflows as `<workflow>/<slug>`), `expects` (one number and its direction: `minutes`, `returns`, `gate_attempts` or `findings`), `after` (how many closed tasks before it is read; five by default), `baseline` (the key of the last `LEARNING.md` entry when the trial began), `task` (the development task that made the change).
 
 ## Stages
 
@@ -48,6 +48,22 @@ The change is in force and tasks run under it. One trial at a time per project.
 ### `closed`
 
 Terminal. `verdict: PASSED` when the expected number moved, none got worse and no task came back: the change stays. `verdict: REJECTED` otherwise: the change is reverted by a development task and the numbers are written here. Either way one line goes under `## Kept` or `## Reverted` of `LEARNING.md`.
+
+## The nightly pass
+
+Run by hand, one day at a time, by a fresh worker who did none of that day's work. There is no schedule yet. For the day `<yyyy-mm-dd>` it reads:
+
+- **Cards changed that day.** In each of the plan, council and review workflows, the card folder is the `entity_dir` printed by `spacedock status --boot --json --workflow-dir <dir>`. The candidates are the plan, council and review cards named by `git log --since <day> --until <day+1> --name-only` in that folder's repository. Each is read as committed at the day's end.
+- **The day's Progress questions** (`paseo-progress show` where the host has it), each with what the chosen option meant, not its letter. `show` prints an answered question's title and letter only, so take the option's text from the question's own record or the card that cites it. A day with none is fine.
+- **Memory files written that day on this machine** (by modification time) in the host's project memory folder. None is fine.
+
+A candidate is **finished** when it is under `_archive/`, or its `status:` is a terminal stage of its workflow page, or its body holds a verdict line (a line starting PASS, PASSED, REJECT or REJECTED under `## Verdict`, or such a whole sentence in the last paragraph), whatever its `status:` says. It is **returned** when the last gate `decision:` recorded on it that day is `revise`. A card deleted that day and not moved to `_archive/` is **removed**, listed and not judged. A card none of these decides is written under `Skipped:` with the reason, never dropped.
+
+The digest is `daily/<yyyy-mm-dd>.md` in the learning workflow's card folder, under 80 lines: what finished, returned and removed (`<workflow>/<slug>`), the questions and memories read, then one `Hurt:` line for each pain (the pain, the record it quotes, the pieces it shows on) and the `Skipped:` lines. A day with nothing finished gets one line and no change. It is not a card, and `spacedock state commit` refuses a path, so it is committed with plain git in that folder's repository.
+
+When the same pain shows on two or more pieces, the pass opens at most one change at `proposed` with `spacedock new <slug> --workflow-dir <learn dir>`: `rests_on` names those cards as `<workflow>/<slug>`, `expects` and `after` stay empty, and `## Change` is written; the card is committed with `spacedock state commit <slug> --workflow-dir <learn dir>`. It opens none when an open change already answers that pain. A trial already running does not stop it: the change waits at `proposed` for him.
+
+If `daily/<yyyy-mm-dd>.md` already exists, the pass stops: no second change, and the digest is not rewritten.
 
 ## Change template
 
