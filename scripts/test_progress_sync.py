@@ -167,14 +167,22 @@ class Sync(unittest.TestCase):
         self.git("add", "review.md", "docs/dev/t")
         self.git("commit", "-m", "create synthetic card and gate artifact")
         self.spacedock("gate", "prepare", "t", "--question", "Proceed?", "--artifact", str(artifact), "--summary", "Synthetic approval")
+        self.mirror()
+        self.spacedock("gate", "withdraw", "t", "--reason", "Synthetic withdrawal")
+        self.mirror()
+        self.spacedock("gate", "prepare", "t", "--question", "Proceed now?", "--artifact", str(artifact), "--summary", "Synthetic approval")
+        self.mirror()
         self.spacedock("gate", "record", "t", "--decision", "approve", "--actor", "person:captain", "--consume")
         self.mirror()
         self.assertIn("status: build", card.read_text())
+        self.spacedock("status", "--set", "t", "worktree=.worktrees/t")
+        self.mirror()
         card.write_text(card.read_text().replace("status: build", "status: review"))
         self.git("add", "docs/dev/t")
         self.git("commit", "-m", "edit card status")
         self.mirror(command="git commit -m 'edit card status'")
         self.spacedock("gate", "prepare", "t", "--question", "Finish?", "--artifact", str(artifact), "--summary", "Synthetic approval")
+        self.mirror()
         self.spacedock("gate", "record", "t", "--decision", "approve", "--actor", "person:captain", "--consume")
         self.spacedock("merge", "guard", "t", "--verdict", "passed")
         self.assertTrue((workflow / "_archive/t/index.md").is_file())
@@ -184,9 +192,14 @@ class Sync(unittest.TestCase):
         changes = [line.split(" --estimate")[0].split(" --source")[0]
                    for line in before if line.startswith("ticket update ")]
         self.assertEqual(changes, [
-            "ticket update T1 --status working --stage scope",
+            "ticket update T1 --status not_started --stage scope",
+            "ticket update T1 --status blocked --stage scope",
+            "ticket update T1 --status not_started --stage scope",
+            "ticket update T1 --status blocked --stage scope",
+            "ticket update T1 --status not_started --stage build",
             "ticket update T1 --status working --stage build",
             "ticket update T1 --status working --stage review",
+            "ticket update T1 --status blocked --stage review",
             "ticket update T1 --status done --stage done",
         ])
         scratch = self.tmp / "scratch"
@@ -215,7 +228,7 @@ class Sync(unittest.TestCase):
         data = json.loads((self.repo / ".git/de-progress.json").read_text())
         self.assertEqual(data["entity_dirs"]["docs/dev"], str(self.repo / "docs/dev"))
         self.assertNotIn("docs/disabled", data["entity_dirs"])
-        self.assertEqual(data["cards"]["docs/dev/t"], {"ticket": "T1", "status": "scope", "archived": False})
+        self.assertEqual(data["cards"]["docs/dev/t"], {"ticket": "T1", "status": "not_started", "stage": "scope", "owner": ""})
         (self.repo / "docs/stale/README.md").unlink()
         done, _, _ = self.mirror(resolver_says="null")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -234,6 +247,33 @@ class Sync(unittest.TestCase):
         self.mirror()
         self.assertEqual(sum(line.startswith("ticket add ") for line in self.calls()), 1)
         self.assertIn("ticket update T1 --status done --stage scope", self.calls()[-1])
+
+    def test_hand_ticket_is_updated_and_keeps_its_title(self):
+        self.layout("$inline", False)
+        self.spacedock("status", "--set", "t", "owner=blueprint", "ticket=T5")
+        self.mirror(fail_update=True)
+        self.mirror()
+        before = self.calls()
+        self.assertEqual(len(before), 2)
+        self.assertEqual(before[0], before[1])
+        self.assertTrue(before[1].startswith("ticket update T5 --status not_started --stage scope"))
+        self.assertTrue(before[1].endswith("--note Owner: blueprint"))
+        self.assertNotIn("--title", before[1])
+        self.mirror()
+        self.assertEqual(self.calls(), before)
+
+    def test_owner_on_add_and_hand_ticket_takes_precedence_over_cached_ticket(self):
+        self.layout("$inline", False)
+        self.spacedock("status", "--set", "t", "owner=blueprint")
+        _, added, updated = self.mirror()
+        self.assertIn("(Owner: blueprint)", added)
+        self.assertIn("--note Owner: blueprint", updated)
+        self.spacedock("status", "--set", "t", "ticket=T5", "owner=helm")
+        count = len(self.calls())
+        self.mirror()
+        self.assertEqual(len(self.calls()), count + 1)
+        self.assertTrue(self.calls()[-1].startswith("ticket update T5 "))
+        self.assertTrue(self.calls()[-1].endswith("--note Owner: helm"))
 
     def test_failed_update_is_retried_without_adding_again(self):
         self.layout("$inline", False)

@@ -30,6 +30,22 @@ def scalar(value):
     return quoted[2] if quoted else re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
 
 
+def waiting_on_gate(block, stage):
+    gates = re.search(r"^gates:[^\S\n]*\n((?:[ \t][^\n]*\n)+)", block, re.M)
+    if not gates:
+        return False
+    for gate in re.split(r"^ +-[ \t]+id: gate:", gates[1], flags=re.M)[1:]:
+        name = re.search(r"^ +stage:[ \t]*(.+)$", gate, re.M)
+        if not name or scalar(name[1]) != stage:
+            continue
+        attempts = re.split(r"^ +-[ \t]+id: gate-attempt:", gate, flags=re.M)
+        if len(attempts) > 1:
+            latest = attempts[-1]
+            if re.search(r"^ +briefing:", latest, re.M) and not re.search(r"^ +(resolution|withdrawal):", latest, re.M):
+                return True
+    return False
+
+
 def progress(cwd, *args):
     try:
         done = subprocess.run(["paseo-progress", *args], cwd=cwd, capture_output=True, text=True, timeout=20)
@@ -143,12 +159,23 @@ def mirror(root, enabled, store):
             archived = archived or bool(scalar(field(body, "archived")))
             key = f"{workflow}/{slug}"
             record = known.get(key, {})
-            if record.get("status") == stage and record.get("archived") == archived:
+            hand_ticket = scalar(field(body, "ticket"))
+            ticket = hand_ticket if re.fullmatch(r"T[0-9]+", hand_ticket) else record.get("ticket")
+            owner = scalar(field(body, "owner"))
+            owner_label = f"Owner: {owner}" if owner else ""
+            if archived or stage == terminal:
+                status = "done"
+            elif waiting_on_gate(body, stage):
+                status = "blocked"
+            else:
+                status = "working" if scalar(field(body, "worktree")) else "not_started"
+            snapshot = dict(ticket=ticket, status=status, stage=stage, owner=owner)
+            if record == snapshot:
                 continue
             source = str(card.relative_to(root)) if card.is_relative_to(root) else str(card)
             estimate = scalar(field(body, "estimate"))
             detail = ["--estimate", estimate if estimate.isascii() and estimate.isdigit() else "30", "--source", source]
-            if not record:
+            if not ticket:
                 if not panel_ready:
                     _, shown = progress(root, "show")
                     if "No run yet" in shown:
@@ -156,17 +183,20 @@ def mirror(root, enabled, store):
                     panel_ready = True
                 kind = LABEL.get(scalar(field(head, "entity-type")), "Item")
                 title = scalar(field(body, "title")) or slug
+                if owner_label:
+                    title = f"{title} ({owner_label})"
                 code, out = progress(root, "ticket", "add", f"{kind} {slug}: {title}", *detail)
                 added = re.search(r"Added (T\d+)\b", out)
                 if code or not added:
                     continue
-                record = known[key] = {"ticket": added.group(1)}
+                ticket = snapshot["ticket"] = added.group(1)
+                known[key] = {"ticket": ticket}
                 save(store, data)
-            status = "done" if archived or stage == terminal else "working"
-            code, _ = progress(root, "ticket", "update", record["ticket"], "--status", status, "--stage", stage, *detail)
+            note = ["--note", owner_label] if owner_label else []
+            code, _ = progress(root, "ticket", "update", ticket, "--status", status, "--stage", stage, *detail, *note)
             if not code:
-                record.update(status=stage, archived=archived)
-                dirty = True
+                known[key] = snapshot
+                panel_ready = dirty = True
     if dirty:
         save(store, data)
     return error
