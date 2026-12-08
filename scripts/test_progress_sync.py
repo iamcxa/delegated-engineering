@@ -1,23 +1,30 @@
 """The progress mirror, run against a stub `paseo-progress` that records its arguments and a real `spacedock`."""
 import json
 import os
+import shlex
+import statistics
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "extensions" / "progress" / "sync.py"
 PAGE = ("---\nentity-type: task\nid-style: slug\nextensions: [progress]\nstate: {state}\nstages:\n  states:\n"
-        "    - name: scope\n    - name: done\n---\n")
+        "    - name: scope\n      initial: true\n      gate: true\n    - name: build\n    - name: review\n      gate: true\n    - name: done\n      terminal: true\n---\n")
 CARD = "---\ntitle: {title}\nestimate: {estimate}\nstatus: scope\n---\n"
 STUB = """#!/bin/sh
 echo "$@" >> "$STUB_LOG"
-case "$1" in show) echo "Run going";; ticket) [ "$2" = add ] && echo "Added T1";; esac
-exit 0
+case "$1 $2" in
+  "show ") echo "Run going";;
+  "ticket add") echo "Added T$(grep -c '^ticket add ' "$STUB_LOG")";;
+  "ticket update") [ "${FAIL_UPDATE:-0}" = 0 ] || exit 1;;
+esac
 """
+
 
 
 @unittest.skipUnless(shutil.which("spacedock"), "needs the spacedock command on PATH")
@@ -41,6 +48,8 @@ class Sync(unittest.TestCase):
         (self.repo / "docs/dev/README.md").write_text(PAGE.format(state=state))
         (self.repo / ".gitignore").write_text("docs/dev/.spacedock-state/\n")
         self.git("init", "-q", "-b", "main", ".")
+        for key, value in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false"), ("core.hooksPath", str(self.bin))):
+            self.git("config", key, value)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "page")
         where = self.repo / "docs/dev"
@@ -50,19 +59,33 @@ class Sync(unittest.TestCase):
             where = where / ".spacedock-state"
         (where / "t.md").write_text(CARD.format(title=title, estimate=estimate))
 
-    def mirror(self, resolver_says=None, command="spacedock new t --workflow-dir docs/dev", seeded=None):
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STUB_LOG": str(self.log)}
+    def spacedock(self, *args, body=None):
+        done = subprocess.run([os.environ.get("SPACEDOCK_BIN", "spacedock"), *args, "--workflow-dir", "docs/dev"],
+                              input=body, cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, f"{args}: {done.stdout}{done.stderr}")
+        return done
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.is_file() else []
+
+    def stub_env(self):
+        return {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STUB_LOG": str(self.log)}
+
+    def mirror(self, resolver_says=None, command="true", seeded=None, cwd=None, fail_update=False):
+        env = self.stub_env()
         if resolver_says is not None:
             resolver = self.bin / "resolver"
-            resolver.write_text(f"#!/bin/sh\nprintf '%s\\n' '{resolver_says}'\n")
+            resolver.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(resolver_says)}\n")
             resolver.chmod(0o755)
             env["SPACEDOCK_BIN"] = str(resolver)
         if seeded:
             (self.repo / ".git" / "de-progress.json").write_text(json.dumps(seeded))
-        call = {"tool_input": {"command": command}, "cwd": str(self.repo)}
+        if fail_update:
+            env["FAIL_UPDATE"] = "1"
+        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.repo)}
         done = subprocess.run([sys.executable, "-B", str(SYNC)], input=json.dumps(call), text=True, env=env,
                               capture_output=True)
-        lines = self.log.read_text().splitlines() if self.log.is_file() else []
+        lines = self.calls()
         return done, next((line for line in lines if line.startswith("ticket add")), None), \
             next((line for line in lines if line.startswith("ticket update")), None)
 
@@ -132,6 +155,139 @@ class Sync(unittest.TestCase):
                 self.assertIn("progress/sync.py:", done.stderr)
                 self.assertIsNone(ticket)
 
+    def test_real_spacedock_lifecycle_uses_the_card_not_the_command(self):
+        self.layout("$inline", False)
+        workflow = self.repo / "docs/dev"
+        (workflow / "t.md").unlink()
+        card = workflow / "t/index.md"
+        artifact = self.repo / "review.md"
+        artifact.write_text("# Synthetic approval\n")
+        self.spacedock("new", "--folder", "t", body=CARD.format(title="Synthetic card", estimate=30) + "\n## Scope\n")
+        self.mirror()
+        self.git("add", "review.md", "docs/dev/t")
+        self.git("commit", "-m", "create synthetic card and gate artifact")
+        self.spacedock("gate", "prepare", "t", "--question", "Proceed?", "--artifact", str(artifact), "--summary", "Synthetic approval")
+        self.spacedock("gate", "record", "t", "--decision", "approve", "--actor", "person:captain", "--consume")
+        self.mirror()
+        self.assertIn("status: build", card.read_text())
+        card.write_text(card.read_text().replace("status: build", "status: review"))
+        self.git("add", "docs/dev/t")
+        self.git("commit", "-m", "edit card status")
+        self.mirror(command="git commit -m 'edit card status'")
+        self.spacedock("gate", "prepare", "t", "--question", "Finish?", "--artifact", str(artifact), "--summary", "Synthetic approval")
+        self.spacedock("gate", "record", "t", "--decision", "approve", "--actor", "person:captain", "--consume")
+        self.spacedock("merge", "guard", "t", "--verdict", "passed")
+        self.assertTrue((workflow / "_archive/t/index.md").is_file())
+        self.mirror()
+        before = self.calls()
+        self.assertEqual(sum(line.startswith("ticket add ") for line in before), 1)
+        changes = [line.split(" --estimate")[0].split(" --source")[0]
+                   for line in before if line.startswith("ticket update ")]
+        self.assertEqual(changes, [
+            "ticket update T1 --status working --stage scope",
+            "ticket update T1 --status working --stage build",
+            "ticket update T1 --status working --stage review",
+            "ticket update T1 --status done --stage done",
+        ])
+        scratch = self.tmp / "scratch"
+        shutil.copytree(workflow, scratch)
+        (scratch / "stray.md").write_text(CARD.format(title="Scratch only", estimate=5))
+        self.mirror(command="spacedock status --set $s status=build --workflow-dir docs/dev")
+        self.mirror(command=f"spacedock new stray --workflow-dir {scratch}")
+        self.mirror(cwd=scratch, command="true")
+        self.assertEqual(self.calls(), before)
+
+    def test_one_workflow_cache_survives_another_workflow_missing_state(self):
+        self.layout("$inline", False)
+        for name, extensions, state in (("disabled", "[not-progress]", "$inline"),
+                                        ("second", "[progress]", "$inline"),
+                                        ("stale", "[progress]", ".spacedock-state")):
+            directory = self.repo / "docs" / name
+            directory.mkdir()
+            (directory / "README.md").write_text(PAGE.format(state=state).replace("[progress]", extensions))
+            (directory / "t.md").write_text(CARD.format(title=name, estimate=10))
+        (self.repo / ".git/de-progress.json").write_text(json.dumps({
+            "entity_dirs": {"docs/dev": str(self.tmp / "missing")}, "cards": {},
+        }))
+        self.mirror()
+        before = self.calls()
+        self.assertEqual(len([line for line in before if line.startswith("ticket add ")]), 2)
+        data = json.loads((self.repo / ".git/de-progress.json").read_text())
+        self.assertEqual(data["entity_dirs"]["docs/dev"], str(self.repo / "docs/dev"))
+        self.assertNotIn("docs/disabled", data["entity_dirs"])
+        self.assertEqual(data["cards"]["docs/dev/t"], {"ticket": "T1", "status": "scope", "archived": False})
+        (self.repo / "docs/stale/README.md").unlink()
+        done, _, _ = self.mirror(resolver_says="null")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.calls(), before)
+
+    def test_archive_with_unchanged_status_marks_done_and_does_not_add_again(self):
+        self.layout("$inline", False)
+        self.mirror()
+        workflow = self.repo / "docs/dev"
+        archive = workflow / "_archive"
+        archive.mkdir()
+        card = workflow / "t.md"
+        target = archive / "t.md"
+        target.write_text(card.read_text().replace("status: scope", "status: scope\narchived: 2026-01-01"))
+        card.unlink()
+        self.mirror()
+        self.assertEqual(sum(line.startswith("ticket add ") for line in self.calls()), 1)
+        self.assertIn("ticket update T1 --status done --stage scope", self.calls()[-1])
+
+    def test_failed_update_is_retried_without_adding_again(self):
+        self.layout("$inline", False)
+        self.mirror(fail_update=True)
+        self.mirror()
+        before = self.calls()
+        self.assertEqual(sum(line.startswith("ticket add ") for line in before), 1)
+        self.assertEqual(sum(line.startswith("ticket update ") for line in before), 2)
+        self.mirror()
+        self.assertEqual(self.calls(), before)
+
+    def test_linked_code_checkout_uses_the_project_card_and_same_ticket(self):
+        self.layout("$inline", False)
+        self.mirror()
+        linked = self.tmp / "linked"
+        self.git("worktree", "add", "--detach", str(linked), "HEAD")
+        (linked / "docs/dev/t.md").write_text(CARD.format(title="Non-project copy", estimate=30))
+        before = self.calls()
+        self.mirror(cwd=linked)
+        self.assertEqual(self.calls(), before)
+        card = self.repo / "docs/dev/t.md"
+        card.write_text(card.read_text().replace("status: scope", "status: done"))
+        self.mirror(cwd=linked)
+        self.assertEqual(len(self.calls()), len(before) + 1)
+        self.assertIn("ticket update T1 --status done --stage done", self.calls()[-1])
+
+    def benchmark(self):
+        self.layout("$inline", False)
+        for index in range(99):
+            (self.repo / f"docs/dev/card-{index}.md").write_text(CARD.format(title="Synthetic", estimate=30))
+        self.mirror()
+        before = self.calls()
+        assert sum(line.startswith("ticket add ") for line in before) == 100
+        times = []
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "true"}, "cwd": str(self.repo)})
+        env = {**self.stub_env(), "SPACEDOCK_BIN": "/unneeded-on-a-cache-hit"}
+        for _ in range(20):
+            start = time.perf_counter()
+            done = subprocess.run([sys.executable, "-B", str(SYNC)], input=payload, text=True, env=env,
+                                  capture_output=True)
+            times.append((time.perf_counter() - start) * 1000)
+            assert done.returncode == 0, done.stderr
+        assert self.calls() == before
+        print(f"100 unchanged cards, 20 passes: median_ms={statistics.median(times):.2f} max_ms={max(times):.2f}")
+        assert max(times) < 150, times
+
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--benchmark"]:
+        case = Sync()
+        case.setUp()
+        try:
+            case.benchmark()
+        finally:
+            case.doCleanups()
+    else:
+        unittest.main()
