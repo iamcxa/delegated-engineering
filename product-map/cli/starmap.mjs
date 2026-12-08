@@ -51,8 +51,8 @@ const COMMANDS = {
     returns: 'Writes what was drawn by hand on the running canvas of this map to a tldraw file for git; the cards stay in the map file, which the canvas lays out again on every open. Records are sorted by id, so an unchanged canvas exports byte for byte the same. Needs the running service.',
   },
   import: {
-    usage: 'import --in FILE.tldr [--apply]',
-    returns: 'What bringing a tldraw file back onto the running canvas would add and remove; with --apply it replaces what was drawn with the file, then lays the cards out again from the map file. Needs the running service.',
+    usage: 'import --in FILE.tldr [--apply [--replace]]',
+    returns: 'What bringing a tldraw file back onto the running canvas would add, change and remove; with --apply it puts the file on the canvas, then lays the cards out again from the map file. A drawing the file would change or remove is refused unless --replace is given. Needs the running service.',
   },
 }
 
@@ -85,7 +85,7 @@ function parse(argv, helpCommand) {
         continue
       }
       const name = arg.slice(2)
-      if (name === 'apply') {
+      if (name === 'apply' || name === 'replace') {
         flags.set(name, true)
         continue
       }
@@ -280,7 +280,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         throw new Refusal(`The canvas already holds an uploaded file named ${name} with other bytes than the file carries. Nothing was replaced.`, cmd('export', '--out OTHER_FILE'))
       }
     }
-    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply`) } }
+    const loses = [...change.change, ...change.remove].filter((id) => ['shape', 'binding', 'asset'].includes(now.get(id)?.typeName))
+    const replace = flags.get('replace') === true
+    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply${loses.length ? ' --replace' : ''}`) } }
+    if (loses.length && !replace) {
+      throw new Refusal(`The canvas holds drawings ${input} would change or remove: ${loses.join(', ')}. Nothing was replaced. To keep them, export the canvas to another file first; to drop them, add --replace.`, cmd('export', '--out OTHER_FILE.tldr'))
+    }
     for (const [name, asset] of absent) {
       let uploaded
       try {

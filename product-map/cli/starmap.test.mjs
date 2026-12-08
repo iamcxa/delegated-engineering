@@ -420,6 +420,22 @@ test('what was drawn comes back the same on a fresh canvas, and reopening the sc
   const plain = JSON.parse(readFileSync(first, 'utf8'))
   writeFileSync(reordered, JSON.stringify({ ...plain, records: plain.records.map((record) => Object.fromEntries(Object.entries(record).reverse())) }))
   assert.deepEqual((await apply(target.service, target.mapFile, 'import', '--in', reordered)).out.change.change, [])
+  assert.match(changed.out.next, /--apply --replace$/)
+  const kept = await apply(target.service, target.mapFile, 'import', '--in', edited, '--apply')
+  assert.equal(kept.code, 1)
+  assert.match(kept.out.error, /would change or remove: shape:hand-note\. Nothing was replaced/)
+  assert.deepEqual(records(await doc(target.service))['shape:hand-note'], restored['shape:hand-note'])
+  const extra = { ...restored['shape:hand-note'], id: 'shape:unexported', x: 80 }
+  assert.equal((await fetch(`${target.service}/doc?room=product-map`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [extra] }) })).ok, true)
+  const dropping = await apply(target.service, target.mapFile, 'import', '--in', first, '--apply')
+  assert.equal(dropping.code, 1)
+  assert.match(dropping.out.error, /would change or remove: shape:unexported\./)
+  assert.ok(records(await doc(target.service))['shape:unexported'])
+  const replaced = await apply(target.service, target.mapFile, 'import', '--in', edited, '--apply', '--replace')
+  assert.equal(replaced.code, 0, JSON.stringify(replaced.out))
+  const after = records(await doc(target.service))
+  assert.equal(after['shape:hand-note'].x, 9000)
+  assert.ok(!after['shape:unexported'])
 
   const bare = JSON.parse(readFileSync(target.mapFile, 'utf8'))
   const withoutO1 = { ...bare, cards: bare.cards.filter(({ id }) => id !== 'o1'), placements: bare.placements.filter(({ board, card }) => board !== 'o1' && card !== 'o1') }
