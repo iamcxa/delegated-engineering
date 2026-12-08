@@ -10,7 +10,7 @@ import {
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
 import { t } from '../lib/product-map-labels.mjs'
-import { readProductMap, writeProductMap } from '../lib/product-map-file.mjs'
+import { readProductMap, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 
 type Card = { id: string; text: string; revision?: number; type?: string }
 type CanvasRoom = TLSocketRoom<any, any>
@@ -77,8 +77,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings'].includes(action)) {
    return response.code(404).send()
   }
-  const run = queue.then(async () => {
-   if (action === 'identity') return { file }
+  const run = queue.then(async () => action === 'identity' ? { file } : withMapLock(file, async () => {
    const input: RequestFields = request.body ? JSON.parse(String(request.body)) : {}
    if (action === 'discard' && (typeof input.card !== 'string' || typeof input.id !== 'string')) {
     throw new ProductMapError('missing-placement', t('error.missing-placement'), 422)
@@ -188,7 +187,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     return prepareDoc('PATCH', { put, remove })
    })
    return { card: card?.id, text: card?.text, revision: card ? revisionOf(card) : undefined }
-  })
+  }))
   queue = run.catch(() => {})
   try {
    return await run
@@ -201,6 +200,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
      error: error.message,
     })
    }
+   if ((error as { code?: string }).code === 'MAP_LOCKED') return response.code(409).send({ code: 'map-locked', messageCode: 'unavailable', error: (error as Error).message })
    request.log.error(error)
    return response.code(503).send({ code: 'unavailable', messageCode: 'unavailable', error: t('error.unavailable') })
   }

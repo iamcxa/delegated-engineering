@@ -877,3 +877,18 @@ test('create-only uploads whose names differ only by case never both succeed int
     }
   }
 })
+
+test('the service waits for a map lock another writer holds before it writes the map file', async () => {
+  const target = await startService('map-lock')
+  assert.equal((await post(target.service, 'load')).ok, true)
+  writeFileSync(`${target.mapFile}.lock`, String(process.pid))
+  let done = false
+  const added = apply(target.service, target.mapFile, 'add', '--parent', 'star', '--text', 'Waits for the lock', '--key', 'waits', '--apply').then((result) => { done = true; return result })
+  await new Promise((wait) => setTimeout(wait, 500))
+  assert.equal(done, false)
+  assert.ok(!JSON.parse(readFileSync(target.mapFile, 'utf8')).cards.some(({ text }) => text === 'Waits for the lock'))
+  rmSync(`${target.mapFile}.lock`)
+  const result = await added
+  assert.equal(result.code, 0, JSON.stringify(result.out))
+  assert.ok(JSON.parse(readFileSync(target.mapFile, 'utf8')).cards.some(({ text }) => text === 'Waits for the lock'))
+})

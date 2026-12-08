@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readProductMap, writeProductMap } from './product-map-file.mjs'
+import { readProductMap, withMapLock, writeProductMap } from './product-map-file.mjs'
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'pm-file-'))
 const base = () => ({
@@ -153,4 +153,19 @@ test('create whose link is redirected before the final step leaves no temporary 
   }
   assert.deepEqual(readdirSync(join(dir, 'b', 'sub')), [])
   assert.deepEqual(readdirSync(join(dir, 'b')), ['sub'])
+})
+
+test('withMapLock runs one writer at a time and takes over a lock whose holder is gone', async () => {
+  const write = writeFileSync
+  const file = join(mkdtempSync(join(tmpdir(), 'map-lock-')), 'map.json')
+  write(file, '{}')
+  const order = []
+  const slow = (name) => withMapLock(file, async () => { order.push(`${name} in`); await new Promise((done) => setTimeout(done, 100)); order.push(`${name} out`) })
+  await Promise.all([slow('a'), slow('b')])
+  assert.deepEqual(order.map((step) => step.slice(2)), ['in', 'out', 'in', 'out'])
+  write(`${file}.lock`, '999999999')
+  assert.equal(await withMapLock(file, async () => 'taken over'), 'taken over')
+  assert.equal(existsSync(`${file}.lock`), false)
+  write(`${file}.lock`, String(process.pid))
+  await assert.rejects(withMapLock(file, async () => 'never', { timeoutMs: 200 }), { code: 'MAP_LOCKED' })
 })
