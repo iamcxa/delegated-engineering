@@ -6,12 +6,14 @@ import json
 import os
 from pathlib import Path
 import re
+from shutil import which
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 
-def run(*args, cwd=None):
-    return subprocess.run(args, cwd=cwd, capture_output=True, check=True).stdout
+def run(*args, cwd=None, env=None):
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, check=True).stdout
 
 
 def git(folder, *args):
@@ -66,9 +68,10 @@ def card(text):
     ]
 
 
-def discover(page):
+def discover(page, spacedock, env):
     try:
-        result = json.loads(run("spacedock", "status", "--boot", "--json", "--workflow-dir", str(page)))
+        result = json.loads(run(spacedock, "status", "--boot", "--json", "--workflow-dir", str(page),
+                                cwd=page, env=env))
         return Path(result["entity_dir"])
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         print(f"Timeline: {page.name} workflow unavailable", file=sys.stderr)
@@ -231,24 +234,43 @@ def main():
     args = parser.parse_args()
     if not args.day and not args.council:
         parser.error("--day is required")
-    docs = args.root / "docs"
+    docs = args.root.absolute() / "docs"
     pages = sorted(page for page in docs.iterdir() if (page / "README.md").is_file()
                    and (not args.council or page.name == "council")) if docs.is_dir() else []
     result = {"adopted": False, ("cards" if args.council else "events"): [], "unreadable": 0}
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        for page, folder in zip(pages, pool.map(discover, pages)):
-            if folder is None:
-                continue
-            result["adopted"] = True
-            try:
-                if args.council:
-                    result = council(folder)
-                else:
-                    events, unreadable = history(folder, page.name, args.day)
-                    result["events"].extend(events)
-                    result["unreadable"] += unreadable
-            except (subprocess.CalledProcessError, OSError):
-                print(f"Timeline: {page.name} history unavailable", file=sys.stderr)
+
+    def read_page(page, spacedock, env):
+        folder = discover(page, spacedock, env)
+        if folder is None:
+            return None
+        try:
+            if args.council:
+                return council(folder)
+            events, unreadable = history(folder, page.name, args.day)
+            return {"events": events, "unreadable": unreadable}
+        except (subprocess.CalledProcessError, OSError):
+            print(f"Timeline: {page.name} history unavailable", file=sys.stderr)
+            return {}
+
+    if pages:
+        spacedock, git_bin = which("spacedock"), which("git")
+        if not spacedock or not git_bin:
+            print("Timeline: spacedock and git are required", file=sys.stderr)
+        else:
+            spacedock = str(Path(spacedock).absolute())
+            with TemporaryDirectory(prefix="timeline-boot-") as boot_path, ThreadPoolExecutor(max_workers=5) as pool:
+                # Boot also looks up PRs via gh, which does not contribute to entity_dir.
+                Path(boot_path, "git").symlink_to(Path(git_bin).absolute())
+                env = {**os.environ, "PATH": boot_path}
+                for read in pool.map(lambda page: read_page(page, spacedock, env), pages):
+                    if read is None:
+                        continue
+                    result["adopted"] = True
+                    if args.council:
+                        result.update(read)
+                    else:
+                        result["events"].extend(read.get("events", []))
+                        result["unreadable"] += read.get("unreadable", 0)
     if not args.council:
         result["events"].sort(key=lambda event: timestamp(event["time"]))
     if args.json or args.council:

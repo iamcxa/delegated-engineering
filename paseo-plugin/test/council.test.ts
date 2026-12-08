@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,70 @@ async function scratch(t: TestContext) {
 
 const t = (key: string, args?: Record<string, string>) => args?.choice ?? key;
 const cli = fileURLToPath(new URL('../scripts/timeline.py', import.meta.url));
+
+async function councilHistory(t: TestContext) {
+  const root = await scratch(t);
+  const folder = join(root, 'docs/council');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'README.md'), [
+    '---', 'entity-type: demo', 'id-style: slug', 'trunk: main', 'stages:',
+    '  states:', '    - name: frame', '      initial: true', '    - name: done', '      terminal: true', '---', '',
+  ].join('\n'));
+  const git = (args: string[], env?: Record<string, string>) =>
+    execFileSync('git', ['-C', root, ...args], { env: { ...process.env, ...env }, stdio: 'pipe' });
+  git(['init', '-b', 'main']);
+  async function record(slug: string, body: string, time: string) {
+    await writeFile(join(folder, slug + '.md'), body);
+    git(['add', '.']);
+    git(['-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', 'commit', '-m', 'Record demo card'], {
+      GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time,
+    });
+  }
+  return { root, record };
+}
+
+const demoCard = (...fields: string[]) => ['---', ...fields, '---', ''].join('\n');
+
+test('committed council cards preserve quotes, omit unset fields and strip trailing comments', async t => {
+  const { root, record } = await councilHistory(t);
+  const now = '2026-02-03T09:00:00+08:00';
+  await record('quotes', demoCard('title: "A: quoted # title"', "verdict: 'ruled'",
+    'applied_to: Demo change # trailing comment'), now);
+  await record('unset', demoCard('title: # comment-only', 'asked_by: null', 'applied_to: ~', 'choice: '), now);
+  const { cards } = await new CardReader().council(root);
+  const quotes = cards.find(card => card.slug === 'quotes')!;
+  const unset = cards.find(card => card.slug === 'unset')!;
+  assert.deepEqual([quotes.title, quotes.verdict, quotes.appliedTo], ['A: quoted # title', 'ruled', 'Demo change']);
+  assert.deepEqual([unset.title, unset.askedBy, unset.appliedTo, unset.choice],
+    [undefined, undefined, undefined, undefined]);
+});
+
+test('a chosen option comes from the question, not either kind of fence or the ruling', async ctx => {
+  const { root, record } = await councilHistory(ctx);
+  await record('choice', demoCard('status: done', 'verdict: ruled', 'choice: A') + [
+    '', '## Question', '', '```', '- A. Backtick decoy', '```', '', '~~~', '- A. Tilde decoy', '~~~',
+    '', '- **A.** Keep the file', '- B. Replace it', '', '## Ruling', '', '- A. Ruling decoy', '',
+  ].join('\n'), '2026-02-03T09:00:00+08:00');
+  const { cards: [card] } = await new CardReader().council(root);
+  assert.deepEqual(card.options, [['A', 'Keep the file'], ['B', 'Replace it']]);
+  assert.equal(councilRow(card, t).decision, 'councilRuled A Keep the file');
+});
+
+test('the council server sorts by instant across offsets, with an undated card last', async t => {
+  const { root, record } = await councilHistory(t);
+  await record('east', demoCard('status: done', 'verdict: ruled'), '2026-02-03T12:00:00+08:00');
+  await record('utc', demoCard('status: done', 'verdict: ruled'), '2026-02-03T05:30:00Z');
+  await record('aaa-undated', 'Not a card yet\n', '2026-02-03T06:00:00Z');
+  await record('aaa-undated', demoCard('status: frame'), '2026-02-03T07:00:00Z');
+  let handler: ((input: object, context: object) => Promise<unknown>) | undefined;
+  contribute({ handle(contract: unknown, fn: typeof handler) {
+    if (contract === councilCards) handler = fn;
+  } } as unknown as PluginServerContext);
+  const context = { paseo: { workspaces: { list: async () => ({ entries: [{ id: 'demo', projectRootPath: root }] }) } } };
+  const { cards } = councilCards.output.parse(await handler!({ workspaceId: 'demo', all: false }, context));
+  assert.deepEqual(cards.map(card => card.slug), ['utc', 'east', 'aaa-undated']);
+  assert.deepEqual(cards[2].steps, []);
+});
 
 test('reader uses the boot entity directory and recorded statuses in inline and split-root commits', async t => {
   const { local, other } = await seedCouncilDemo(await scratch(t));
