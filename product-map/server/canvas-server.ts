@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { createInterface } from 'node:readline'
 import websocketPlugin from '@fastify/websocket'
@@ -68,6 +69,14 @@ if (process.env.JOURNEY_CONTROL_STDIO === '1') {
  })
 }
 const address = await app.listen({ port: host.port, host: '127.0.0.1' })
+if (process.env.PRODUCT_MAP_FILE) {
+ // A page loads the file only when it opens; a tab still open from before a restart sees only what the room holds. After listen, so a start that loses the port changes nothing and a CLI write waits behind this load.
+ if (!existsSync(process.env.PRODUCT_MAP_FILE)) console.error(`The map file ${process.env.PRODUCT_MAP_FILE} does not exist, so nothing was shown on the canvas at start.`)
+ else {
+  const projected = await app.inject({ method: 'POST', url: '/product-map-api/load' })
+  if (projected.statusCode !== 200) console.error(`The map file was not shown on the canvas at start (${projected.statusCode} ${projected.json().code}): ${projected.json().error}`)
+ }
+}
 const printHost = (process.env.JOURNEY_ALLOWED_HOSTS || '').split(',').find(Boolean) || hostname()
 console.log(`doc API on ${address}  (canvas: http://${printHost}:3737/?room=default)`)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopOwner(); host.close(); app.close().finally(() => process.exit()) })

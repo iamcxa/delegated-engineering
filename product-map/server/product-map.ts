@@ -77,7 +77,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings'].includes(action)) {
    return response.code(404).send()
   }
-  const run = queue.then(async () => action === 'identity' ? { file } : withMapLock(file, async (file: string) => {
+  if (action === 'identity') return { file }
+  const run = queue.then(async () => withMapLock(file, async (file: string) => {
    const input: RequestFields = request.body ? JSON.parse(String(request.body)) : {}
    if (action === 'discard' && (typeof input.card !== 'string' || typeof input.id !== 'string')) {
     throw new ProductMapError('missing-placement', t('error.missing-placement'), 422)

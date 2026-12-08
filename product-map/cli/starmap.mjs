@@ -375,9 +375,11 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   }
 
   async function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
+    const again = await call(serviceOf().base, 'identity', {})
+    if (!(again.down && again.refused)) throw new Refusal('A canvas started while this command waited for the map file. Nothing was written; run this command again.', cmd(command, previewFlags))
     const model = readProductMap(target)
     const show = cmd('show', `${flag('card', id)}`)
-    const canvas = 'No canvas runs, so the map file was written directly; a canvas started later shows it after it loads the file.'
+    const canvas = 'No canvas runs, so the map file was written directly; a canvas started later shows it when it starts, also on a page left open, or logs why it could not.'
     if (command === 'add') {
       if (board !== star && !model.cards.some((card) => card.id === board)) throw new Refusal(`No card with id ${board}. Nothing was written.`, cmd('levels'))
       const held = model.cards.find((card) => card.id === id)
