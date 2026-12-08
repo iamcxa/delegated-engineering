@@ -27,7 +27,7 @@ You did not build, verify or review this task. Work from records, not from anyon
 
 ## The nightly pass (a dispatched worker, by hand, one day)
 
-You did none of that day's work. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): list the day's changed plan, council and review cards from the card folders' git history, judge each finished, returned, removed or Skipped, read the day's Progress questions and the host's project memory files written that day, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout, committed with plain git. Every `Hurt:` quotes a record. If the same pain shows on two or more pieces, open one change at `proposed` resting on them; open none otherwise, and none when `daily/<yyyy-mm-dd>.md` already exists. Change no skill, page or script.
+You did none of that day's work. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): list the day's changed plan, council and review cards from the card folders' git history, judge each finished, returned, removed or Skipped, read the day's Progress questions and the host's project memory files written that day, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout, committed with plain git and pushed (or, with no remote, say so in your report). Every `Hurt:` quotes a record. If the same pain shows on two or more pieces, open one change at `proposed` resting on them; open none otherwise, and none when `daily/<yyyy-mm-dd>.md` already exists. Change no skill, page or script.
 
 ## The running trial (first officer)
 
