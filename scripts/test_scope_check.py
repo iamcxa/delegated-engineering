@@ -177,6 +177,27 @@ class Guard(Repo):
         self.assertEqual(self.prepare(workflow="docs/plan")[0], 0)
         self.assertEqual(self.prepare(workflow="docs/review")[0], 0)
 
+    def test_a_card_past_scope_is_not_judged(self):
+        for status in ("build", "review", "done"):
+            self.write("docs/dev/t.md", TWO.replace("status: scope", f"status: {status}"))
+            self.assertEqual(self.prepare(), (0, ""), status)
+        self.write("docs/dev/t.md", TWO.replace("status: scope\n", ""))
+        self.assertEqual(self.prepare(), (0, ""))
+
+    def test_a_card_at_scope_is_judged_and_a_passing_one_is_let_through(self):
+        self.write("docs/dev/t.md", TWO)
+        code, out = self.prepare()
+        self.assertEqual(code, 2)
+        self.assertIn("Contract: plugin -> Review Web", out)
+        self.write("docs/dev/t.md", NONE)
+        self.assertEqual(self.prepare(), (0, ""))
+
+    def test_the_guard_is_installed_for_bash(self):
+        hooks = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
+        entry = next(e for e in hooks if "scope_check.py" in e["hooks"][0]["command"])
+        self.assertIn("Bash", entry["matcher"].split("|"))
+        self.assertEqual(entry["hooks"][0]["command"], 'python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py" guard')
+
     def test_other_commands_and_tools_pass(self):
         self.write("docs/dev/t.md", NO_SCOPE)
         for call in ({"tool_name": "Bash", "tool_input": {"command": "spacedock gate record t --decision approve"}},

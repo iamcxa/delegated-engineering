@@ -18,6 +18,15 @@
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/council.py\" guard"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py\" guard"
+          }
+        ]
       }
     ],
     "SessionStart": [
