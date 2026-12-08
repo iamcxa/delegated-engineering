@@ -10,21 +10,29 @@ from de_version import check_version
 SUBCOMMANDS = {("check", "version"): check_version}
 
 
+def print_help(stream):
+    print("Usage: de <subcommand>\n\nSubcommands:", file=stream)
+    for command in SUBCOMMANDS:
+        print("  " + " ".join(command), file=stream)
+    print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
+
+
 def main(args, plugin_root):
     if args in ([], ["--help"], ["-h"]):
-        print("Usage: de <subcommand>\n\nSubcommands:")
-        for command in SUBCOMMANDS:
-            print("  " + " ".join(command))
+        print_help(sys.stdout)
         return 0
-    command = SUBCOMMANDS.get(tuple(args))
-    if command is None:
+    prefix = max((key for key in SUBCOMMANDS if tuple(args[:len(key)]) == key),
+                 key=len, default=None)
+    if prefix is None:
         print("Unknown subcommand. Run de --help.", file=sys.stderr)
+        print_help(sys.stderr)
         return 1
+    command = SUBCOMMANDS[prefix]
     try:
-        return command(plugin_root)
+        return command(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 1
+        return 2 if args[0] == "check" else 1
 
 
 if __name__ == "__main__":
