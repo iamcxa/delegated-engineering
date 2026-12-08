@@ -192,6 +192,12 @@ class Guard(Repo):
         self.write("docs/dev/t.md", NONE)
         self.assertEqual(self.prepare(), (0, ""))
 
+    def test_a_status_with_an_inline_comment_is_still_read(self):
+        self.write("docs/dev/t.md", TWO.replace("status: scope\n", "status: scope # still at scope\n"))
+        self.assertEqual(self.prepare()[0], 2)
+        self.write("docs/dev/t.md", TWO.replace("status: scope\n", "status: build # past scope\n"))
+        self.assertEqual(self.prepare(), (0, ""))
+
     def test_the_guard_is_installed_for_bash(self):
         hooks = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
         entry = next(e for e in hooks if "scope_check.py" in e["hooks"][0]["command"])

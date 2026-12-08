@@ -146,7 +146,7 @@ def guard(call):
             if there != folder or (learn.stages(page) or [""])[0] != "scope":
                 continue
             card = find_card(cards_dir(root.resolve(), page)[0], slug)
-            code, text = check(card) if card and learn.field(learn.front(card), "status") == "scope" else (0, "")
+            code, text = check(card) if card and re.split(r"\s+#", learn.field(learn.front(card), "status") or "")[0].strip() == "scope" else (0, "")
             if code:
                 why.append(f"{slug}: " + text.replace("\n", "; "))
     return (2, "; ".join(why) + ". State them in the card's `## Scope` (workflows/dev/workflow/README.md, `scope`), "
