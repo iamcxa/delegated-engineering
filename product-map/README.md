@@ -226,7 +226,7 @@ The legacy loopback defaults remain unchanged; hosted acceptance, provider costs
 | Skill | Does |
 |---|---|
 | `kc-journey-map` | Map, plan-release, draw, check, and the optional sequence companion. The entrypoint for everything above |
-| `blueprint` | Reads and changes a Blueprint map file, starts its canvas, and carries the canvas to and from git, through `cli/blueprint.mjs` |
+| `blueprint` | Reads and changes a Blueprint map file, prints the one command that starts its canvas, and carries the canvas to and from git, through `cli/blueprint.mjs` |
 | `kc-journey-progress` | Refreshes release story progress once from local Spacedock tasks and optionally draws that observation. Its derived display leaves authored status and evidence intact |
 
 `kc-journey-progress` needs each opted-in task to carry scalar `journey`,
