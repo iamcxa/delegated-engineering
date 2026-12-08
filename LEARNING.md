@@ -392,3 +392,9 @@ Skipped: nothing. The first review found F1, and the second checked the repair o
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: The first port shortened two instruction sets that the scope said to carry over whole. Reservation tests passed, but verification sent the task back because the instructions had dropped the collision tie-break and did not say that `check` needs the main checkout's workflow directory. The full instructions were restored in `f841d99` (PR #68, `number-guards` and `decision-records`). Review then sent the task back again: `check` could silently skip the cross-task collision check without `--workflow-dir`, and verify did not trigger when an ADR file was added without a reservation line (PR #68 review findings N1 and N8, fixed in `14df61b`).
 Skipped: nothing.
+
+## docs/dev/de-dispatch-model 2026-12-08T23:21+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=70 merge=42c0dcf0b173a1d3366399a09705f47944cb8758
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The builder's GitHub API call failed, so the first officer opened the draft (task card, Stage Report: build). Both changes registered commands in `bin/de`, so the branch conflicted with main and needed a merge and another check (`dfcb7df`, review `public-pr-70`, Findings).
+Skipped: The required close re-read found no new comments and changed nothing (review `public-pr-70`, Findings).
