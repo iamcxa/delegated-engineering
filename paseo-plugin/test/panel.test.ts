@@ -18,7 +18,8 @@ import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
 import { watchTime } from '../client/time.ts';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server.ts';
-import { recent } from '../shared/recent.ts';
+import { activityPage, recent } from '../shared/recent.ts';
+import { demoDay, seedWorkflowDemo } from '../preview/council-fixture.ts';
 
 type Element = ReactElement<Record<string, unknown>>;
 function findElements(node: unknown, matches: (element: Element) => boolean): Element[] {
@@ -198,7 +199,7 @@ async function mountPanel(t: TestContext, fixture: Pick<Awaited<ReturnType<typeo
     './scope': withScope ? scope : legacyScope,
     './scope-lookup': { useScopeLookups: ({ identities }: { identities?: unknown }) => ({ ...scopeLookups, ready: scopeLookups.ready && identities !== undefined }) },
     './council': { CouncilPanel: () => null },
-    './council-rows': { cardEventLabel: () => '' },
+    './council-rows': await import('../client/council-rows.ts'),
     './schedules': { Schedules: () => null },
     './events': events,
     './messages': messages,
@@ -976,6 +977,30 @@ test('missing fixed source shows the localized install guide on both views and h
 const dayPage = (snapshot: Awaited<ReturnType<typeof loadFixture>>['snapshot']) => ({
   ...snapshot, total: 5500, generation: 'g', replace: true, seq: 1, timeZone: 'Asia/Singapore',
   days: [{ day: '2026-12-06', count: 55 }, { day: '2026-12-05', count: 812 }, { day: '2026-11-27', count: 630 }],
+});
+
+test('committed build → verify → build shows exactly one 退回 on the activity timeline', async t => {
+  const { root, fixtures } = await loadFixture(t);
+  const projectRootPath = join(root, 'demo-project');
+  await seedWorkflowDemo(projectRootPath);
+  const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
+  contribute({ handle: (contract: unknown, fn: (input: object, context: object) => Promise<unknown>) => handlers.set(contract, fn) } as unknown as PluginServerContext);
+  process.env.WATCHER_PREVIEW_FIXTURES = fixtures;
+  const page = activityPage.output.parse(await handlers.get(activityPage)!({
+    kind: 'newest', day: demoDay, scope: { choice: 'workspace', workspaceId: 'preview', archived: true, self: [] },
+  }, { paseo: {
+    workspaces: { list: async () => ({ entries: [{ id: 'preview', projectRootPath }] }) },
+    agents: { list: async () => ({ entries: [], pageInfo: {} }) },
+  } }));
+  const panel = await mountPanel(t, { snapshot: page }, 'zh-Hant');
+  await panel.loadPage();
+  const tree = panel.render();
+  const cards = page.events.filter(event => event.cardEvent);
+  assert.equal(cards.length, 3);
+  const rows = cards.map(event => renderedText(byId(tree, 'watcher-row-' + event.id)));
+  assert.equal(rows.filter(row => row.includes('退回')).length, 1);
+  assert.match(rows[0], /退回.*verify → build/);
+  assert.match(rows[1], /dev.*build → verify/);
 });
 
 test('AC-6: the header is three rows and the old refresh row, count line and check block are gone', async t => {

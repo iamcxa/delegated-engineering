@@ -8,10 +8,12 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:verify`
 
+When the card reserves a number or the task changes the database or adds an ADR file, run the candidate check in `delegated-engineering:number-guards`. For an owed ADR, require its reserved number with the existing ADR lint in `delegated-engineering:decision-records`.
+
 1. Confirm the head you were told to check is the head of the pull request; say so with its id.
 2. Run the proof in `## Scope` yourself, and test each `Inputs:` case against `Outputs:` and each `Contract:` line, one by one. When the build came back from an earlier verify, run the whole list again, not only what the fix touched. Then try to break the outcome: the inputs and cases the builder did not show.
 3. Read the diff for anything outside the scope.
-4. When the scope holds a `Walk: agent | <criterion>` line, read the walk report the first officer gives you (`<task slug>/walk/<N>.md`) and judge each point where its worker stopped or guessed as a finding. For each such line your report carries `Walk run: agent | <the version, commit or address walked> | <evidence path> | <the criterion>`, or `Walk run: none | <reason> | <the criterion>` when you were given no walk report.
+4. When the scope holds a `Walk: agent | <criterion>` line, read the walk report the first officer gives you (`<task slug>/walk/<N>.md`) and judge each point where its worker stopped or guessed as a finding. For each such line your report carries `Walk run: agent | <the version, commit or address walked> | <evidence path> | <the criterion>`, or `Walk run: none | <reason> | <the criterion>` when you were given no walk report. When the scope holds a `Walk: user | <criterion>` line, walk it yourself as he would meet it, signed in where that is needed, on the preview and never on production, save what you met as `<task slug>/walk/<N>.md`, and carry `Walk run: user | <the version, commit or address walked> | <evidence path> | <the criterion>`.
 5. Judge each finding by the rules of a round (the section "Rules of a round" of the review workflow page): only one that breaks a criterion or failure written in the scope before the build, with a failing test or a concrete reproduction, is material; the open-ended attack in step 2 is for the first round only.
 6. Report `Verdict: PASSED` or `Verdict: REJECTED`, the head, and each finding with the quoted line or output and whether it is material.
 

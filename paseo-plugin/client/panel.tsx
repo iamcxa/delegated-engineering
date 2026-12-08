@@ -494,6 +494,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
   function matches(event: Event, nextType: EventType | '', nextAgent: string, term = search) {
     return matchesEvent(event, nextType, nextAgent, term, [
       kindLabel(event), registrarLabel(registrarKey(event)), subjectLabel(identityKey(event.subject)),
+      ...(event.cardEvent?.returned ? [t('cardReturned')] : []),
       agentAddress(event.subject), agentAddress(event.recipient), recipientLabel(event.recipient),
     ]);
   }
@@ -553,15 +554,16 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
     if (event.cardEvent) {
       const entry = event.cardEvent;
       const council = entry.workflow === 'council';
+      const color = entry.returned ? colors.statusWarning : council ? colors.accent : colors.foregroundMuted;
       const font = Platform.OS === 'web' ? { fontFamily: 'system-ui' } : {};
       const body = <>
         <Text style={{ ...muted, ...font, lineHeight: 19.2, width: 46, textAlign: 'right', fontVariant: ['tabular-nums'] }}>
           {new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: page?.timeZone }).format(new Date(entry.time))}
         </Text>
         <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 20.8, ...font, flex: 1 }}>
-          <Text style={{ color: council ? colors.accent : colors.foregroundMuted, fontSize: 11, borderWidth: 1,
-            borderRadius: 4, borderColor: council ? colors.accent : colors.border, paddingHorizontal: 5 }}>
-            {council ? t('councilTitle') : entry.workflow}
+          <Text style={{ color, fontSize: 11, borderWidth: 1, borderStyle: entry.returned ? 'dashed' : 'solid',
+            borderRadius: 4, borderColor: entry.returned || council ? color : colors.border, paddingHorizontal: 5 }}>
+            {entry.returned ? t('cardReturned') : council ? t('councilTitle') : entry.workflow}
           </Text>{'  '}{cardLabel(entry)}
           {entry.detail && <Text style={muted}>{'　'}{entry.detail}</Text>}
         </Text>

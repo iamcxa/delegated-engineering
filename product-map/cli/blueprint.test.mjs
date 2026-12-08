@@ -69,6 +69,12 @@ test('help names every command and its next command runs', () => {
   assert.equal(detail.out.next, `node ${script} --map MAP_FILE levels`)
 })
 
+test('BLUEPRINT_COMMAND names the command every printed command starts with', () => {
+  const run = (env) => parsed(spawnSync(process.execPath, [script, '--map', file, 'levels'], { encoding: 'utf8', env: { ...process.env, ...env } }))
+  assert.equal(run({ BLUEPRINT_COMMAND: 'blueprint' }).out.next, withMap('levels').out.next.replace(`node ${script}`, 'blueprint'))
+  assert.equal(run({ BLUEPRINT_COMMAND: '' }).out.next, withMap('levels').out.next)
+})
+
 test('more keeps the supplied --map', () => {
   assert.equal(starmap('--map', file, '--help').out.more, `node ${script} --map ${file} levels --help`)
   assert.equal(starmap('--help').out.more, `node ${script} --map MAP_FILE levels --help`)

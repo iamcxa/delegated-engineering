@@ -9,6 +9,7 @@
       "release-type": "simple",
       "exclude-paths": ["docs/dev"],
       "extra-files": [
+        { "type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/marketplace.json", "jsonpath": "$.plugins[?(@.name==\"delegated-engineering\")].version" }
       ]

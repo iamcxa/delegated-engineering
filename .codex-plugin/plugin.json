@@ -1,0 +1,29 @@
+{
+  "name": "delegated-engineering",
+  "description": "Delegated engineering, minimal: plan, build and learn with a first officer, run by Spacedock.",
+  "version": "0.1.5",
+  "skills": [
+    "./workflows/plan/skills/",
+    "./workflows/dev/skills/",
+    "./workflows/review/skills/",
+    "./workflows/learn/skills/",
+    "./workflows/council/skills/",
+    "./watcher/skills/",
+    "./extensions/adr/skills/"
+  ],
+  "interface": {
+    "displayName": "Delegated Engineering",
+    "shortDescription": "Delegated engineering workflow",
+    "longDescription": "Delegated engineering, minimal: plan, build and learn with a first officer, run by Spacedock.",
+    "developerName": "Kent Chen",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Use delegated-engineering to start or resume a task"
+    ],
+    "brandColor": "#2563EB"
+  }
+}
