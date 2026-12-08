@@ -28,9 +28,12 @@ if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?
   if [ ${#ref[@]} -gt 0 ]; then paseo plugin update "$panel" "${ref[@]}"; else paseo plugin update "$panel" --yes; fi
 else
   previous=
+  aside=$(printf '\001')
   if has '^        "kind": "directory",?$'; then
     raw=$(printf '%s\n' "$current" | sed -n 's/^    "path": "\(.*\)",$/\1/p' | head -n 1)
-    printf '%s' "$raw" | grep -q '\\[^"\\/]' || previous=$(printf '%s' "$raw" | sed 's/\\\(["\\/]\)/\1/g')
+    # JSON escapes: an escaped backslash pair is set aside first, so "\\t" is a backslash and a t, never a tab.
+    held=$(printf '%s' "$raw" | sed "s/\\\\\\\\/$aside/g")
+    printf '%s' "$held" | grep -q '\\[^"/]' || previous=$(printf '%s' "$held" | sed -e 's/\\\(["/]\)/\1/g' -e "s/$aside/\\\\/g")
   fi
   if [ -n "$current" ]; then
     if has '^        "kind": "directory",?$' && [ ! -d "$previous" ]; then

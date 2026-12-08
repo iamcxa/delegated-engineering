@@ -103,6 +103,14 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertEqual(calls, [])
 
+    def test_a_folder_named_with_a_literal_backslash_t_is_replaced(self):
+        folder = Path(tempfile.mkdtemp()) / "a\\tb"
+        folder.mkdir()
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(folder.parent)])
+        run, calls = self.run_script(listing({"kind": "directory", "path": str(folder)}, str(folder)), fail_git=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(calls[-1], f"paseo plugin install {folder}")
+
     def test_without_paseo_only_the_claude_plugin_is_installed(self):
         run, calls = self.run_script(paseo=False)
         self.assertEqual(run.returncode, 0, run.stderr)
