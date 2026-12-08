@@ -771,7 +771,7 @@ test('AC-1: two available views preserve the heading and Activity', async (t) =>
   }
 });
 
-test('workspace panel registrations resolve the bilingual titles of the watcher and council panels', async () => {
+test('the only workspace panel is the watcher, with its bilingual title', async () => {
   // A separate or hard-coded registration title would diverge from the panel heading.
   const filename = fileURLToPath(new URL('../index.client.tsx', import.meta.url));
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
@@ -781,7 +781,6 @@ test('workspace panel registrations resolve the bilingual titles of the watcher 
   compileFunction(outputText, ['exports', 'require'], { filename })(module, (name: string) => {
     if (name === './client/messages') return messages;
     if (name === './client/panel') return { WatcherPanel: () => null };
-    if (name === './client/council') return { CouncilPanel: () => null };
     throw new Error(`Unexpected import ${name}`);
   });
   const titles = new Map<string, Parameters<PluginTranslationRuntime['resolve']>[0]>();
@@ -792,15 +791,14 @@ test('workspace panel registrations resolve the bilingual titles of the watcher 
     },
     paseo: { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} } },
   });
-  assert.deepEqual([...titles.keys()], ['activity', 'council']);
-  for (const [locale, watcher, council] of [['en', 'Watcher', 'Council'], ['zh-Hant', '值班', '議會']] as const) {
+  assert.deepEqual([...titles.keys()], ['activity']);
+  for (const [locale, watcher] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
     const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
     assert.equal(runtime.resolve(titles.get('activity')!), watcher);
-    assert.equal(runtime.resolve(titles.get('council')!), council);
     runtime.dispose();
   }
   stop();
-  assert.equal(removed, 2);
+  assert.equal(removed, 1);
 });
 
 

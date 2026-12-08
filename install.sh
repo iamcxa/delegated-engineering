@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# One line installs delegated-engineering for Claude Code and, when Paseo is here, its watcher panel:
+#   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
+# Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
+set -euo pipefail
+
+repo=iamcxa/delegated-engineering
+panel=watcher-activity
+
+if ! command -v claude >/dev/null 2>&1; then
+  echo "Claude Code (claude) is not on PATH; install it first: https://claude.com/claude-code" >&2
+  exit 1
+fi
+claude plugin marketplace add "$repo"
+claude plugin marketplace update de-next
+claude plugin install delegated-engineering@de-next
+claude plugin update delegated-engineering@de-next
+
+if ! command -v paseo >/dev/null 2>&1; then
+  echo "Paseo is not on PATH: the watcher panel was not installed."
+  exit 0
+fi
+source="git:$repo:paseo-plugin"
+ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
+current=$(paseo plugin ls "$panel" --json 2>/dev/null || true)
+if printf '%s' "$current" | grep -q "github.com/$repo"; then
+  if [ ${#ref[@]} -gt 0 ]; then paseo plugin update "$panel" "${ref[@]}"; else paseo plugin update "$panel" --yes; fi
+else
+  if [ -n "$current" ]; then paseo plugin remove "$panel"; fi
+  paseo plugin install "$source" ${ref[@]+"${ref[@]}"}
+fi
+paseo plugin logs "$panel" | tail -n 3

@@ -21,12 +21,14 @@ The watcher (`delegated-engineering:watcher`) stands beside them. What is not bu
 
 ## Install
 
+    curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
+
+It installs the Claude Code plugin and, when `paseo` is on PATH, the watcher panel (a Paseo plugin in `paseo-plugin/`). Running it again updates both. By hand, in Claude Code:
+
     /plugin marketplace add iamcxa/delegated-engineering
     /plugin install delegated-engineering@de-next
 
-With Paseo, the 值班 and 議會 panels are a separate Paseo plugin in the same repository:
-
-    paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin
+and for the panel, `paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin`.
 
 The marketplace is named `de-next` so that it can stand beside an earlier install whose marketplace is named `delegated-engineering`. In a project, install it at project scope and turn the earlier plugin off there: the two share the plugin name and their skills would collide.
 
