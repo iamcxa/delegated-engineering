@@ -16,7 +16,7 @@ const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quot
 const COMMANDS = {
   start: {
     usage: 'start',
-    returns: 'The command that starts the canvas service for this map (run it in its own shell and leave it running), and whether one already answers. Starts nothing.',
+    returns: 'Whether a canvas for this map already answers, the address of its page, and the one command that starts the canvas (its service and page): run it in its own shell and leave it running; it prints the page address once both answer. Starts nothing.',
   },
   init: {
     usage: 'init --title TEXT',
@@ -190,9 +190,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
     const home = mapHome(mapFile)
     const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
-    const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
-    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
-    return { base: url.origin, start, rooms: places.JOURNEY_ROOMS_DIR }
+    const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('')
+    const pagePort = process.env.JOURNEY_CANVAS_PORT || '3737'
+    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} JOURNEY_CANVAS_PORT=${pagePort}${carried} node server/map-canvas.mjs`
+    return { base: url.origin, start, page: `http://127.0.0.1:${pagePort}/`, rooms: places.JOURNEY_ROOMS_DIR }
   }
 
   async function connect(command, answered) {
@@ -589,15 +590,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     if (command === 'start') {
-      const { base, start } = serviceOf()
+      const { base, start, page } = serviceOf()
       const identity = await call(base, 'identity', {})
-      if (identity.down) return { code: 0, out: { running: false, service: base, start, next: cmd('levels') } }
+      if (identity.down) return { code: 0, out: { running: false, service: base, page, start, next: cmd('levels') } }
       let served = typeof identity.body?.file === 'string' ? identity.body.file : undefined
       try { if (served) served = realpathSync(served) } catch {}
       if (!identity.ok || served !== realpathSync(mapFile)) {
         throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Star Map service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
       }
-      return { code: 0, out: { running: true, service: base, start, next: cmd('levels') } }
+      return { code: 0, out: { running: true, service: base, page: typeof identity.body.page === 'string' ? `${identity.body.page}/` : page, next: cmd('levels') } }
     }
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)

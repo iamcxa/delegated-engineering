@@ -366,7 +366,7 @@ test('start prints the command that starts the canvas and says whether one answe
   const off = await apply(dead, main.mapFile, 'start')
   assert.equal(off.code, 0)
   assert.equal(off.out.running, false)
-  assert.match(off.out.start, /server\/canvas-server\.ts$/)
+  assert.match(off.out.start, /server\/map-canvas\.mjs$/)
   const on = await apply(main.service, main.mapFile, 'start')
   assert.equal(on.out.running, true)
   const other = join(dir, 'other.json')
@@ -376,13 +376,40 @@ test('start prints the command that starts the canvas and says whether one answe
   assert.match(taken.out.error, /already answers, but serves .*main\.json, not .*other\.json/)
 })
 
+test('the command start prints opens the page and the service together, and the page can edit the map', async () => {
+  const mapFile = join(dir, 'opened.json')
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const apiPort = await freePort()
+  const pagePort = await freePort()
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_'))), HOME: join(dir, 'home'), JOURNEY_CANVAS_PORT: String(pagePort) }
+  const cli = (...args) => parsed(spawnSync(process.execPath, [script, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, ...args], { env, encoding: 'utf8' }))
+  const off = cli('start')
+  assert.equal(off.out.page, `http://127.0.0.1:${pagePort}/`)
+  const launcher = spawn('/bin/sh', ['-c', `exec sh -c ${JSON.stringify(off.out.start.replace(' node ', ' exec node '))}`], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  services.push(launcher)
+  const ready = await new Promise((done, fail) => {
+    let stdout = ''
+    const timer = setTimeout(() => fail(new Error('the canvas did not open')), 60000)
+    launcher.stdout.on('data', (chunk) => { stdout += chunk; if (stdout.includes('\n')) { clearTimeout(timer); done(stdout) } })
+  })
+  assert.match(ready, new RegExp(`is open at http://127\\.0\\.0\\.1:${pagePort}/ `))
+  const viaPage = await fetch(`http://127.0.0.1:${pagePort}/product-map-api/load`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` } })
+  assert.equal(viaPage.status, 200)
+  const on = cli('start')
+  assert.equal(on.out.running, true)
+  assert.equal(on.out.page, `http://127.0.0.1:${pagePort}/`)
+  launcher.kill('SIGTERM')
+  await new Promise((done) => launcher.once('exit', done))
+  for (const port of [apiPort, pagePort]) assert.equal(await fetch(`http://127.0.0.1:${port}/`).then(() => 'open', () => 'closed'), 'closed')
+})
+
 test('export and import need the running service and say how to start it', async () => {
   const dead = `http://127.0.0.1:${await freePort()}`
   const out = join(dir, 'nothing.tldr')
   const result = await apply(dead, main.mapFile, 'export', '--out', out)
   assert.equal(result.code, 1)
   assert.match(result.out.error, /No Star Map service answers .*export needs the running canvas/)
-  assert.match(result.out.next, /server\/canvas-server\.ts$/)
+  assert.match(result.out.next, /server\/map-canvas\.mjs$/)
   assert.throws(() => statSync(out))
 })
 

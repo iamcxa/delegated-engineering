@@ -78,7 +78,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings'].includes(action)) {
    return response.code(404).send()
   }
-  if (action === 'identity') return { file }
+  if (action === 'identity') return { file, page: host.origin }
   const run = queue.then(async () => withMapLock(file, async (file: string) => {
    if (!recorded.has(file)) {
     try { recordRoomDir(file, host.roomsDir); recorded.add(file) } catch (error) { console.error(`The room store ${host.roomsDir} was not recorded for ${file} (${(error as Error).message}); an offline add may miss its pages.`) }
