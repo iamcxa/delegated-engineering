@@ -1,4 +1,4 @@
-# 產品地圖共用元件
+# 藍圖共用元件
 
 從[桌面與手機實景](pictures.md)開始。排版沿用核准的 `product-map-visual-language.md`。桌面列 38px 起、手機觸控 44×44px 起，1px 細線、6px 控制圓角、11px 卡、13px 框，4/8/12/16/24px 間距，主文字 #22262B、輔助文字 #565F68、白面板及 #F4F5F4 畫布。綠色 #17685C 搭淡綠 #E6F3EF 表示操作及選取，深色使用核准對應色。使用同一套選取、一般、停用和焦點狀態。
 
@@ -31,7 +31,7 @@
 
 ### 圖示對照表
 
-所有畫面（頂欄、底部工具列、選取列、清單列、詳情面板、白板卡片與所有選單）與星圖（Star Map）只使用下表對應的單一圖示與雙語名稱，由 `product-map/lib/product-map-labels.mjs` 集中提供文字，並由 `ProductMapUI.tsx` 的 `MapIcon` / `MapTypeIcon` 集中提供圖示（`data-map-icon`）。
+所有畫面（頂欄、底部工具列、選取列、清單列、詳情面板、白板卡片與所有選單）與藍圖（Blueprint）只使用下表對應的單一圖示與雙語名稱，由 `product-map/lib/product-map-labels.mjs` 集中提供文字，並由 `ProductMapUI.tsx` 的 `MapIcon` / `MapTypeIcon` 集中提供圖示（`data-map-icon`）。
 
 | 概念 | 圖示鍵 | 樣式 | 繁體中文 | English |
 | --- | --- | --- | --- | --- |

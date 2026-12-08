@@ -700,7 +700,7 @@ try {
         await route.continue()
       }, { times: 1 })
       await view.goto(origin)
-      await view.getByText('正在開啟產品地圖…').waitFor()
+      await view.getByText('正在開啟藍圖…').waitFor()
       assert.equal(await ui.dock.count(), 0)
       startLoad()
       await ui.board('star')

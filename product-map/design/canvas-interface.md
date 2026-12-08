@@ -8,7 +8,7 @@
 | `DefaultToolbarContent: SelectToolbarItem`、`HandToolbarItem` | **替換** · 兩個 `MapButton` | 選取、移動常在，作用狀態可見 |
 | `DrawToolbarItem`、`EraserToolbarItem`、`ArrowToolbarItem`、`TextToolbarItem` | **替換** · 註記 `MapMenu` | 動作保留，箭頭清楚叫註記箭頭；相依箭頭屬後續工作 |
 | `AssetToolbarItem` | **替換** · 註記選單「附件」 | 用同一 asset 指令及檔案選擇，移除版寬造成的顯隱差異 |
-| `NoteToolbarItem` | **隱藏** · 沿用已被 `productMapToolOverrides` 移除 | 卡片由產品地圖建立，`preventCanvasNoteCreation` 與 `productMapClipboard` 原接法保留 |
+| `NoteToolbarItem` | **隱藏** · 沿用已被 `productMapToolOverrides` 移除 | 卡片由藍圖建立，`preventCanvasNoteCreation` 與 `productMapClipboard` 原接法保留 |
 | `RectangleToolbarItem`、`EllipseToolbarItem`、`TriangleToolbarItem`、`DiamondToolbarItem` | **替換** · 註記 > 圖形 | 用既有工具 ID 和目前樣式 |
 | `HexagonToolbarItem`、`OvalToolbarItem`、`RhombusToolbarItem`、`StarToolbarItem`、`CloudToolbarItem`、`HeartToolbarItem`、`XBoxToolbarItem`、`CheckBoxToolbarItem` | **替換** · 註記 > 圖形 | 同上；讓常用控制保持固定 |
 | `ArrowLeftToolbarItem`、`ArrowUpToolbarItem`、`ArrowDownToolbarItem`、`ArrowRightToolbarItem` | **替換** · 註記 > 圖形 | 用原有圖形 ID，命名指出非相依 |
@@ -20,7 +20,7 @@
 | `PreferencesGroup`、`AccessibilityMenu`、`InputModeMenu`、`ColorSchemeMenu`、`LanguageMenu`、`KeyboardShortcutsMenuItem` | **替換** · 畫布選項 > 白板設定 | 保留貼齊、工具鎖、格線、換行、專注模式、邊緣捲動、動態大小、游標處貼上及條件式除錯，以及既有無障礙、輸入、配色、語言、鍵盤捷徑；利用現有選項內容而非自行維護第二套 |
 | `NativeMainMenu: AccountDialog` | **保留** · 有登入設定才出現，移入畫布選項 | 既有帳號、配對及登出安全流程 |
 | `RoomPageMenu` 的房間選擇、搜尋、重新整理、連線回報 | **替換** · 畫布選項內的 `MapSelect` 和狀態 | 保留房間權限、切換及凍結；與產品卡片白板導覽分開 |
-| `RoomPageMenu → DefaultPageMenu → PageItemSubmenu`，頁清單、拖曳／上移下移、改名、另建、刪除、複製 | **隱藏** · 產品地圖模式只從導覽、清單與「開啟白板」切換 | 投影頁由卡片和既有模型管理，原複製已由 CSS 隱藏。通用頁管理留在其他房間，避免給產品投影第二個入口 |
+| `RoomPageMenu → DefaultPageMenu → PageItemSubmenu`，頁清單、拖曳／上移下移、改名、另建、刪除、複製 | **隱藏** · 藍圖模式只從導覽、清單與「開啟白板」切換 | 投影頁由卡片和既有模型管理，原複製已由 CSS 隱藏。通用頁管理留在其他房間，避免給產品投影第二個入口 |
 | `SharePanel → SaveButton`：匯出房間、下載房間、輸入檔名、覆寫／取消、結果 | **替換** · 畫布選項、`MapInput`、`MapPopover` | 沿用匯出 API、凍結及唯讀檢查；顯出是房間檔 |
 | `ProductMapNavigationPanel / ProductMapZoomMenu`：返回、清單、未歸屬、查看全圖、卡片視圖、縮放百分比及動作 | **替換** · 單一頂欄，未歸屬放選項，縮放放共用選單 | 保留返回路徑與既有清單同步，百分比不重複，適應 390 寬 |
 | `DefaultNavigationPanel` 的 minimap、展開／收合、小地圖放大縮小 | **隱藏** · 縮放和清單定位保留 | 空間留給卡片，保有同樣定位出口 |

@@ -7,7 +7,7 @@
   },
   "type": "module",
   "bin": {
-    "blueprint": "cli/starmap.mjs"
+    "blueprint": "cli/blueprint.mjs"
   },
   "scripts": {
     "doctor": "node lib/doctor.mjs",
@@ -16,7 +16,7 @@
     "share": "vite dev --config vite.share.config.mts",
     "typecheck": "tsc",
     "test": "node --test --test-force-exit lib/*.test.mjs cli/*.test.mjs",
-    "starmap": "node cli/starmap.mjs",
+    "blueprint": "node cli/blueprint.mjs",
     "check:popup-browser": "node scripts/popup-browser-check.mjs"
   },
   "dependencies": {

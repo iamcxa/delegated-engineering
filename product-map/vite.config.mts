@@ -22,7 +22,7 @@ export default defineConfig(({ command }) => {
 	plugins: [react(), agentGuidePlugin(), {
    name: 'private-local-entry-loopback',
    configResolved(config) {
-    if (productMap && config.server.host !== '127.0.0.1') throw new Error('Product map requires host 127.0.0.1')
+    if (productMap && config.server.host !== '127.0.0.1') throw new Error('Blueprint requires host 127.0.0.1')
    },
    configureServer(server) {
     const file = process.env.JOURNEY_HUMAN_CONFIG

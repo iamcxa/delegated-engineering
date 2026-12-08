@@ -115,7 +115,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       throw new Error('Usage: node lib/product-map-file.mjs import BOARD_JSON NEW_PRODUCT_MAP_JSON | check PRODUCT_MAP_JSON')
     }
   } catch (error) {
-    console.error(error.code === 'EEXIST' ? 'Product map already exists. Choose a new filename.' : error.message)
+    console.error(error.code === 'EEXIST' ? 'A Blueprint map already exists there. Choose a new filename.' : error.message)
     process.exitCode = 1
   }
 }
