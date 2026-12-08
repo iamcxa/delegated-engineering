@@ -177,10 +177,7 @@ const post = async (service, action, body = {}) => {
   return { ok: response.ok, body: await response.json() }
 }
 const services = []
-async function startService(name, again) {
-  const mapFile = join(dir, `${name}.json`)
-  if (!again) writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
-  const port = again?.port ?? await freePort()
+function spawnService(name, mapFile, port) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_') && key !== 'PRODUCT_MAP_FILE'))
   const child = spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root,
@@ -188,6 +185,13 @@ async function startService(name, again) {
     env: { ...env, PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ASSETS_DIR: join(dir, `${name}-assets`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
   })
   services.push(child)
+  return child
+}
+async function startService(name, again) {
+  const mapFile = join(dir, `${name}.json`)
+  if (!again) writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const port = again?.port ?? await freePort()
+  const child = spawnService(name, mapFile, port)
   const service = `http://127.0.0.1:${port}`
   for (let waited = 0; ; waited += 200) {
     if (child.exitCode !== null) throw new Error(`the service ${name} exited ${child.exitCode}`)
@@ -1011,8 +1015,46 @@ test('a canvas that starts again shows cards written while it was stopped, and l
   await startService('restart', first)
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(dir, 'restart-rooms', 'product-map.db'), { readOnly: true })
-  try { assert.ok(db.prepare('SELECT id FROM documents WHERE id = ?').get(pageId(added.out.card.id)), 'the new card has no page in the room') } finally { db.close() }
+  try {
+    assert.ok(db.prepare('SELECT id FROM documents WHERE id = ?').get(pageId(added.out.card.id)), 'the new card has no page in the room')
+    assert.ok(db.prepare("SELECT id FROM documents WHERE id LIKE 'shape:%' AND state LIKE ?").get('%Written while stopped%'), 'the new card has no note in the room')
+  } finally { db.close() }
   assert.equal(bytes(first.mapFile), before)
+})
+
+test('a second canvas that cannot take a busy port leaves the room as the first canvas holds it', async () => {
+  const first = await startService('busy')
+  assert.ok((await post(first.service, 'load')).ok)
+  const model = JSON.parse(bytes(first.mapFile))
+  model.cards.push({ id: 'by-hand', text: 'Added by hand', state: null, type: 'outcome' })
+  model.placements.push({ board: 'star', card: 'by-hand' })
+  writeFileSync(first.mapFile, JSON.stringify(model, null, 2))
+  const second = spawnService('busy', first.mapFile, first.port)
+  const code = await new Promise((done) => second.once('exit', done))
+  assert.notEqual(code, 0)
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(dir, 'busy-rooms', 'product-map.db'), { readOnly: true })
+  try { assert.equal(db.prepare('SELECT id FROM documents WHERE id = ?').get(pageId('by-hand')), undefined) } finally { db.close() }
+})
+
+test('an offline write refuses when a canvas starts while it waits for the map lock', async () => {
+  const mapFile = join(dir, 'late.json')
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const port = await freePort()
+  const service = `http://127.0.0.1:${port}`
+  writeFileSync(mapLockPath(mapFile), `${process.pid} other`)
+  const waiting = apply(service, mapFile, 'add', '--parent', 'star', '--text', 'Waited for the lock', '--key', 'late', '--apply')
+  await new Promise((done) => setTimeout(done, 500))
+  const child = spawnService('late', mapFile, port)
+  for (let waited = 0; ; waited += 200) {
+    if (child.exitCode !== null) throw new Error(`the service exited ${child.exitCode}`)
+    try { await fetch(`${service}/product-map-api/identity`, { method: 'POST', signal: AbortSignal.timeout(200) }); break } catch { await new Promise((done) => setTimeout(done, 200)) }
+  }
+  rmSync(mapLockPath(mapFile))
+  const late = await waiting
+  assert.equal(late.code, 1, JSON.stringify(late.out))
+  assert.match(late.out.error, /A canvas started while this command waited/)
+  assert.ok(!bytes(mapFile).includes('Waited for the lock'))
 })
 
 test('with no canvas running, add and edit write the map file directly under the map lock', async () => {
