@@ -1,0 +1,93 @@
+"""The deferred-fault lookup, run against a throwaway folder of cards."""
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import deferred  # noqa: E402
+
+LINE = "src/parser.py | rv-one/f1 | drops the last row"
+
+
+def card(deferred_lines, before="", after=""):
+    return f"---\nstatus: closed\n---\n\n{before}## Deferred\n\n{deferred_lines}\n{after}"
+
+
+class Lookup(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def put(self, name, text):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def find(self, *paths):
+        return deferred.lookup(self.dir, paths)
+
+    def test_closed_card_line_is_printed(self):
+        self.put("rv-one.md", card(f"- {LINE}"))
+        self.assertEqual(self.find("src/parser.py"), [LINE])
+
+    def test_archived_card_line_is_printed(self):
+        self.put("_archive/rv-old.md", card(f"- {LINE}"))
+        self.assertEqual(self.find("src/parser.py"), [LINE])
+
+    def test_other_file_is_not_printed(self):
+        self.put("rv-one.md", card(f"- {LINE}"))
+        self.assertEqual(self.find("src/other.py"), [])
+
+    def test_none_is_never_matched(self):
+        self.put("rv-one.md", card("- none | rv-one/f2 | a fault with no file"))
+        self.assertEqual(self.find("none", "src"), [])
+
+    def test_directory_matches_files_under_it_but_not_a_name_prefix(self):
+        self.put("rv-one.md", card(f"- {LINE}"))
+        self.assertEqual(self.find("src/"), [LINE])
+        self.assertEqual(self.find("./src"), [LINE])
+        self.assertEqual(self.find("src/par"), [])
+
+    def test_text_outside_the_section_is_ignored(self):
+        before = "## Findings\n\n- src/parser.py | rv-one/f9 | a bullet under findings\n\n"
+        after = "\n## Notes\n\n- src/parser.py | rv-one/f8 | a bullet after the section\n"
+        self.put("rv-one.md", card("There are none.", before, after))
+        self.assertEqual(self.find("src/parser.py"), [])
+
+    def test_malformed_line_is_ignored(self):
+        self.put("rv-one.md", card("- src/parser.py | rv-one/f1\n* src/parser.py | rv-one/f3 | not a dash bullet"))
+        self.assertEqual(self.find("src/parser.py"), [])
+
+    def test_card_without_section_and_empty_folder_give_nothing(self):
+        self.assertEqual(self.find("src/parser.py"), [])
+        self.put("rv-one.md", "---\nstatus: closed\n---\n\n## Findings\n")
+        self.assertEqual(self.find("src/parser.py"), [])
+
+    def test_line_number_suffix_matches_and_is_kept(self):
+        self.put("rv-one.md", card("- src/parser.py:42 | rv-one/f1 | drops the last row"))
+        self.assertEqual(self.find("src/parser.py"), ["src/parser.py:42 | rv-one/f1 | drops the last row"])
+
+
+class Command(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "deferred.py"), *args], capture_output=True, text=True)
+
+    def test_without_paths_prints_usage_and_exits_1(self):
+        done = self.run_cli("somewhere")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("deferred.py <review workflow dir>", done.stdout)
+
+    def test_prints_only_matched_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "rv-one.md").write_text(card(f"- {LINE}"))
+            hit, miss = self.run_cli(tmp, "src"), self.run_cli(tmp, "docs")
+        self.assertEqual((hit.returncode, hit.stdout), (0, LINE + "\n"))
+        self.assertEqual((miss.returncode, miss.stdout), (0, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
