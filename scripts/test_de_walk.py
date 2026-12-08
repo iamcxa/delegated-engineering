@@ -3,6 +3,7 @@ import importlib.util
 import io
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 
 spec = importlib.util.spec_from_file_location('de_walk', Path(__file__).resolve().parents[1] / 'bin/de_walk.py')
@@ -43,3 +44,26 @@ class WalkTests(unittest.TestCase):
             with contextlib.redirect_stderr(err):
                 self.assertEqual(walk.check_walk(Path('.'), args), 2)
             self.assertEqual(len(err.getvalue().splitlines()), 1)
+
+    def test_pipe_criterion_is_held(self):
+        self.assertEqual(self.run_card('Walk: user | a | b', 'Walk run: none | reason | a | b'), (1, 'a | b\n'))
+
+    def test_list_scope_items(self):
+        for marker in ('-', '*'):
+            with self.subTest(marker=marker):
+                self.assertEqual(self.run_card(f'{marker} Walk: user | see it'), (1, 'see it\n'))
+                self.assertEqual(self.run_card(f'{marker} Walk: user | see it', 'Walk run: user | v1 | proof | see it'), (0, 'ok\n'))
+
+    def test_entry_process(self):
+        entry = Path(__file__).resolve().parents[1] / 'bin/de'
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / 'card.md'
+            card.write_text('## Scope\nWalk: user | see it\n## Stage Report: verify\n', encoding='utf-8')
+            held = subprocess.run([str(entry), 'check', 'walk', str(card)], capture_output=True, text=True)
+            self.assertEqual((held.returncode, held.stdout), (1, 'see it\n'))
+            card.write_text(card.read_text() + 'Walk run: user | v1 | proof | see it\n', encoding='utf-8')
+            passed = subprocess.run([str(entry), 'check', 'walk', str(card)], capture_output=True, text=True)
+            self.assertEqual((passed.returncode, passed.stdout), (0, 'ok\n'))
+            missing = subprocess.run([str(entry), 'check', 'walk', str(card.parent / 'missing')], capture_output=True, text=True)
+            self.assertEqual(missing.returncode, 2)
+            self.assertEqual(len(missing.stderr.splitlines()), 1)

@@ -18,7 +18,7 @@ def check_walk(plugin_root, rest_args):
     normalize = lambda value: ' '.join(value.split())
     owed = []
     for line in scope.splitlines():
-        match = re.fullmatch(r'Walk: (user|agent) \| ([^|]+)', line.strip())
+        match = re.fullmatch(r'(?:[-*] )?Walk: (user|agent) \| (.+)', line.strip())
         if match and normalize(match[2]):
             owed.append((match[1], normalize(match[2])))
     answered = set()
@@ -31,11 +31,10 @@ def check_walk(plugin_root, rest_args):
             answered.add((fields[0], fields[3]))
         elif len(fields) == 3 and fields[0] == 'none' and all(fields):
             answered.update((reader, fields[2]) for reader in ('user', 'agent'))
-    missing = [criterion for reader, criterion in owed if (reader, criterion) not in answered]
+    missing = [criterion for reader, criterion in owed if '|' in criterion or (reader, criterion) not in answered]
     if missing:
         print('\n'.join(missing))
         return 1
     print('ok')
     return 0
 
-command = check_walk
