@@ -76,7 +76,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 
 ### `filed`
 
-Terminal. The tasks exist in the development workflow and the plan card lists them by slug, not by path.
+Terminal. The tasks exist in the development workflow and the plan card lists them by slug, not by path. A filed plan is archived and leaves the plain listing: `spacedock status --workflow-dir <dir> --archived` shows it.
 
 ## Plan template
 
