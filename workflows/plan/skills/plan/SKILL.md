@@ -18,6 +18,8 @@ First officer: hand the orchestration of the project's `docs/plan` workflow to `
 
 You are the first officer and you plan with him directly. Create the plan with `spacedock new <slug> --workflow-dir docs/plan < <body>` in the project's planning workflow, then walk its stages (`intent` and `cut` are yours; `try` is dispatched); the [workflow page](../../workflow/README.md) says what each must hold.
 
+When you create a card, write `owner: <short name>` and, if you already made a Progress ticket for it, `ticket: T<n>` in the YAML frontmatter of the body you pass to `spacedock new`, or set those fields with `spacedock status --workflow-dir <dir> --set <slug> owner=<name> ticket=T<n>` (omit `ticket` when there is none).
+
 0. **Read first.** The project's `LEARNING.md`: its `## Kept` lines and the last few `Hurt:` entries. A plan that repeats a recorded pain says so at `intent`. A plan may also start from an accepted change of the learning workflow; its intent is then that change.
 1. **Intent.** Use `delegated-engineering:shape` (Jobs-to-be-Done and The Mom Test) to turn his loose words into precise statements, each traced to what he said. Restate what you understood and clarify what to build as much as alignment needs. Do not design or ask a separate process question. The intent goes into the one process question at `try`.
 2. **Cut.** Read what exists first. Use the Shape Up pitch in `shape` to bound the solution and its opportunity solution tree to choose tasks by the results they deliver. Where a screen is involved, align with him from the cheapest step to the dearest before anything is built, and step back when a step shows a wrong turn. Each step starts only on his yes to the one before, never on a reply that merely raises no objection:
