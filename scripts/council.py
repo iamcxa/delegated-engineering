@@ -34,14 +34,37 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
-# His words, Progress question Q80 B (2026-12-08): a simple question goes to three middle-tier models at high
-# reasoning; a complex one to the three top-tier models at medium reasoning. Tiers are the dev workflow's model table.
-MEMBERS = {
-    "simple": [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6.1-terra", "high"),
-               ("antigravity", "gemini-4-neon", "high")],
-    "complex": [("claude", "claude-opus-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
-                ("antigravity", "gemini-4-carbon", "medium")],
-}
+# A simple question sits the mid tier, a complex one the high tier (never the top tier, the first officer's seat).
+TABLE = Path(__file__).resolve().parent.parent / "MODELS.md"
+PROVIDERS = (("Claude", "claude"), ("Codex", "codex"), ("Gemini", "antigravity"))
+CLASS_TIER = {"simple": "mid", "complex": "high"}
+CELL = re.compile(r"^`?([\w.-]+)`?[ \t]+at[ \t]+(\w+)$")
+
+
+def seated(kind):
+    """[(provider, model, reasoning)] the class seats: a simple question the mid tier, a complex one the high tier,
+    each as `MODELS.md` gives it. ValueError when the table or a tier it needs is missing."""
+    try:
+        text = TABLE.read_text()
+    except OSError as error:
+        raise ValueError(f"cannot read the model table {TABLE.name}: {error}")
+    rows = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.lstrip().startswith("|") and len(cells) == 4:
+            rows[cells[0].lower()] = cells[1:]
+    tier = CLASS_TIER[kind]
+    if tier not in rows:
+        raise ValueError(f"{TABLE.name} has no `{tier}` row")
+    seats = []
+    for (family, provider), cell in zip(PROVIDERS, rows[tier]):
+        found = CELL.match(cell)
+        if not found:
+            raise ValueError(f"{TABLE.name}: the {tier} tier of {family} is `{cell}`, not `<model id> at <reasoning>`")
+        seats.append((provider, found.group(1), found.group(2)))
+    return seats
+
+
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
@@ -91,15 +114,19 @@ def tally(text):
     kind = classify(text)
     if kind is None:
         return None, "the card's classifier fields are missing or unreadable"
+    try:
+        sitting = seated(kind)
+    except ValueError as error:
+        return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
-    seated = {model: reasoning for _, model, reasoning in MEMBERS[kind]}
+    want = {model: reasoning for _, model, reasoning in sitting}
     answers = MEMBER.findall(unfenced(section(text, "Members")))
-    if sorted(m for m, _, _ in answers) != sorted(seated):
-        return None, f"the members must be exactly {', '.join(sorted(seated))}, once each"
+    if sorted(m for m, _, _ in answers) != sorted(want):
+        return None, f"the members must be exactly {', '.join(sorted(want))}, once each"
     choices, his = [], []
     for model, reasoning, answer in answers:
-        if reasoning != seated[model]:
-            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {seated[model]}"
+        if reasoning != want[model]:
+            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {want[model]}"
         parsed = ANSWER.match(answer)
         if not parsed:
             return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
@@ -388,7 +415,12 @@ def main(argv):
             print("missing or unreadable: risk (yes|no), places (1 or more), undo (easy|hard), options (2 or more)")
             return 2
         print(kind)
-        for provider, model, reasoning in MEMBERS[kind]:
+        try:
+            sitting = seated(kind)
+        except ValueError as error:
+            print(error)
+            return 2
+        for provider, model, reasoning in sitting:
             print(f"{provider} {model} {reasoning}")
         return 0
     result, why = tally(text)

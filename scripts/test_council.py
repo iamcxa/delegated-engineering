@@ -54,6 +54,35 @@ class ClassifyTest(unittest.TestCase):
         self.assertTrue(all(line.endswith(" medium") for line in lines[1:]))
 
 
+class TableTest(unittest.TestCase):
+    def test_members_follow_the_table(self):
+        self.assertEqual(council.seated("complex"), [("claude", TOP[0], "medium"), ("codex", TOP[1], "medium"),
+                                                     ("antigravity", TOP[2], "medium")])
+        self.assertEqual([m for _, m, r in council.seated("simple") if r == "high"],
+                         ["claude-sonnet-5-5", "gpt-6.1-terra", "gemini-4-neon"])
+
+    def test_changing_the_table_changes_the_members(self):
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            table.write_text(council.TABLE.read_text().replace("claude-opus-5-5", "claude-opus-9"))
+            with mock.patch.object(council, "TABLE", table):
+                self.assertEqual(council.seated("complex")[0], ("claude", "claude-opus-9", "medium"))
+
+    def test_a_missing_tier_or_table_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            for text in ("| Tier | Claude | Codex | Gemini |\n|---|---|---|---|\n| mid | a at high | b at high | c at high |\n",
+                         council.TABLE.read_text().replace("claude-opus-5-5 at medium", "claude-opus-5-5")):
+                table.write_text(text)
+                with mock.patch.object(council, "TABLE", table):
+                    with self.assertRaises(ValueError):
+                        council.seated("complex")
+                    self.assertIsNone(council.tally(card(risk="yes", members=members("A", "A", "B")))[0])
+            with mock.patch.object(council, "TABLE", Path(d) / "absent.md"):
+                with self.assertRaises(ValueError):
+                    council.seated("simple")
+
+
 class TallyTest(unittest.TestCase):
     def result(self, text):
         return council.tally(text)[0]

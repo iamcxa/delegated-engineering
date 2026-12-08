@@ -93,19 +93,12 @@ This project's own risk surfaces, beside the ones the dev skill names and the AD
 
 ## Models
 
-Tiers by model family, as Paseo offers them on this host (`list_models`, 2026-12-06):
-
-| Tier | Claude | Codex | Gemini (through Antigravity) |
-|---|---|---|---|
-| low | Haiku 5.5 | GPT-6-Luna | Gemini 4 Hydrogen |
-| mid | Sonnet 5.5 | GPT-6.1 Terra | Gemini 4 Neon |
-| high | Opus 5.5 | GPT-6.2-Sol | Gemini 4 Carbon |
-| top | Fable 5.2 | GPT-6.2-Astra | none |
+The tiers, the model id and reasoning of each, and the first officer's seat are in `MODELS.md` at the plugin root; one table serves every workflow and `scripts/council.py`.
 
 - The verify is never on a lower tier than the build, and on another family.
-- Unless the scope says otherwise the build runs on mid and the verify on high. The top tier is the first officer's seat only.
+- Unless the scope says otherwise the build runs on mid and the verify on high. The top tier and the seat row are the first officer's only.
 
-Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the high tier of another family.
+Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the high tier (`MODELS.md`) of another family.
 
 ## Task template
 
