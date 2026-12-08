@@ -495,12 +495,17 @@ test('a service that serves another map is refused before anything is sent to it
 })
 
 test('a write the service may have received is reported as possibly written, not as nothing written', async () => {
-  for (const ending of ['silence', 'reset']) {
+  for (const ending of ['silence', 'reset', 'cut']) {
     const stub = createServer((request, response) => {
       if (request.url === '/product-map-api/identity') {
         response.setHeader('content-type', 'application/json')
         response.end(JSON.stringify({ file: main.mapFile }))
       } else if (ending === 'reset') request.socket.destroy()
+      else if (ending === 'cut') {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' })
+        response.write('{"card"')
+        setTimeout(() => request.socket.destroy(), 200)
+      }
     })
     await new Promise((done) => stub.listen(0, '127.0.0.1', done))
     const result = await apply(`http://127.0.0.1:${stub.address().port}`, main.mapFile, 'add', '--parent', 'b1', '--text', `Unknown ${ending}`, '--key', `unknown-${ending}`, '--apply')

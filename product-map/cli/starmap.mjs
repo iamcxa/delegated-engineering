@@ -168,7 +168,8 @@ async function call(service, action, body) {
   } catch (error) {
     return { down: true, refused: error?.cause?.code === 'ECONNREFUSED' }
   }
-  const raw = await response.text()
+  let raw
+  try { raw = await response.text() } catch { return { down: true, refused: false } }
   let json
   try { json = JSON.parse(raw) } catch { json = undefined }
   return { ok: response.ok, status: response.status, body: json }
