@@ -68,14 +68,53 @@ def card(text):
     ]
 
 
-def discover(page, spacedock, env):
+def discover(page, spacedock, env, types_only):
     try:
         result = json.loads(run(spacedock, "status", "--boot", "--json", "--workflow-dir", str(page),
                                 cwd=page, env=env))
-        return Path(result["entity_dir"])
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
-        print(f"Timeline: {page.name} workflow unavailable", file=sys.stderr)
-        return None
+        return Path(result["definition_dir"]), Path(result["entity_dir"])
+    except subprocess.CalledProcessError as error:
+        if types_only:
+            try:
+                if json.loads(error.stdout).get("error") == "state-checkout-missing":
+                    return page, None
+            except (ValueError, AttributeError):
+                pass
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    print(f"Timeline: {page.name} workflow unavailable", file=sys.stderr)
+    return None
+
+
+def definition(raw, ruby):
+    frontmatter = re.match(rb"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", raw, re.S)
+    if not frontmatter:
+        raise ValueError("Missing workflow frontmatter")
+    output = subprocess.run([ruby, "-rpsych", "-rjson", "-e",
+                             "puts JSON.generate(Psych.safe_load(STDIN.read))"],
+                            input=frontmatter[1], capture_output=True, check=True).stdout
+    page = json.loads(output)
+    states = page["stages"]["states"]
+    return ([{key: state[key] for key in ("name", "feedback-to") if isinstance(state.get(key), str)}
+             for state in states if isinstance(state.get("name"), str)], page.get("state"))
+
+
+def retired_definitions(root, docs):
+    try:
+        log = git(root, "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--diff-filter=D",
+                  "--format=%x1e%H", "--name-only", "--relative", "-z", "--", ":(glob)docs/*/README.md")
+        prefix = os.fsdecode(git(root, "rev-parse", "--show-prefix")).rstrip("\n")
+    except subprocess.CalledProcessError:
+        return {}
+    retired = {}
+    for group in log.split(b"\x1e")[1:]:
+        ref, *paths = group.split(b"\0")
+        for raw in paths:
+            path = Path(os.fsdecode(raw.lstrip(b"\n")))
+            if path.name == "README.md" and not (docs / path.parent.name / path.name).is_file():
+                retired.setdefault(path.parent.name, f"{ref.decode()}^:{prefix}{path}")
+    objects = blobs(root, retired.values())
+    return {name: objects[ref] for name, ref in retired.items() if ref in objects}
 
 
 def blobs(folder, names):
@@ -103,15 +142,19 @@ def timestamp(value):
     return datetime.fromisoformat(value).timestamp()
 
 
-def history(folder, workflow, day=None, snapshots=None):
+def history(folder, workflow, day=None, snapshots=None, states=(), path="."):
     prefix = os.fsdecode(git(folder, "rev-parse", "--show-prefix")).rstrip("\n")
+    if path != ".":
+        prefix += path + "/"
+    order = {state["name"]: index for index, state in enumerate(states)}
+    feedback = {state["name"]: state["feedback-to"] for state in states if "feedback-to" in state}
     bounds = []
     if day:
         start = datetime.combine(day, datetime.min.time()).astimezone()
         end = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone()
         bounds = [f"--since={start.isoformat()}", f"--until={end.isoformat()}"]
     log = git(folder, "log", *bounds, "--reverse", "--full-history", "--name-only", "-z", "--no-renames",
-              "--no-diff-merges", "--format=%x1e%H %P %cI", "--", ".")
+              "--no-diff-merges", "--format=%x1e%H %P %cI", "--", path)
     changes = []
     names = []
     for group in log.split(b"\x1e")[1:]:
@@ -167,7 +210,9 @@ def history(folder, workflow, day=None, snapshots=None):
             if not oldname:
                 emit("opened")
             elif old and old_fields.get("status") != fields.get("status"):
-                emit("stage", **{"from": old_fields.get("status"), "to": fields.get("status")})
+                source, target = old_fields.get("status"), fields.get("status")
+                returned = source in order and target in order and (order[target] < order[source] or feedback.get(source) == target)
+                emit("stage", **{"from": source, "to": target, "returned": True if returned else None})
             previous = {identity for identity, _ in old_attempts}
             for identity, gate in attempts:
                 if identity not in previous:
@@ -195,9 +240,9 @@ def council_record(slug, fields, options, steps):
     })
 
 
-def council(folder):
+def council(folder, states):
     snapshots = {}
-    events, _ = history(folder, "council", snapshots=snapshots)
+    events, _ = history(folder, "council", snapshots=snapshots, states=states)
     paths = os.fsdecode(git(folder, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ".")).split("\0")
     prefix = os.fsdecode(git(folder, "rev-parse", "--show-prefix")).rstrip("\n")
     paths = [path for path in sorted(paths, key=lambda path: path.startswith("_archive/")) if
@@ -228,31 +273,66 @@ def council(folder):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
-    parser.add_argument("--day", type=date.fromisoformat)
+    parser.add_argument("command", nargs="?", choices=["types"])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--day", type=date.fromisoformat)
+    mode.add_argument("--council", action="store_true")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--council", action="store_true")
     args = parser.parse_args()
-    if not args.day and not args.council:
-        parser.error("--day is required")
-    docs = args.root.absolute() / "docs"
+    types_only = args.command == "types"
+    if types_only == bool(args.day or args.council):
+        parser.error("choose one of types, --day or --council")
+    root = args.root.resolve()
+    docs = root / "docs"
     pages = sorted(page for page in docs.iterdir() if (page / "README.md").is_file()
                    and (not args.council or page.name == "council")) if docs.is_dir() else []
+    ruby = which("ruby")
+    if types_only and not ruby:
+        parser.exit(1, "Timeline: ruby with Psych is required for types\n")
+    retired = retired_definitions(root, docs) if args.day and ruby else {}
     result = {"adopted": False, ("cards" if args.council else "events"): [], "unreadable": 0}
+    types = []
 
     def read_page(page, spacedock, env):
-        folder = discover(page, spacedock, env)
-        if folder is None:
-            return None
+        path = "."
+        raw = retired.get(page.name)
+        if raw is None:
+            discovered = discover(page, spacedock, env, types_only)
+            if discovered is None:
+                return None
+            definition_dir, folder = discovered
+        states, state, unreadable = [], None, 0
+        try:
+            if ruby is None:
+                raise OSError("Missing ruby")
+            states, state = definition(raw if raw is not None else (definition_dir / "README.md").read_bytes(), ruby)
+        except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
+            if raw is not None or types_only:
+                return None
+            unreadable = 1
+        if types_only:
+            return {"workflow": page.name, "states": states}
+        if raw is not None:
+            # Boot cannot resolve a removed page. Use its last committed state path, if still present.
+            if state:
+                if not isinstance(state, str):
+                    return None
+                folder = (page / state).resolve()
+                if not folder.is_relative_to(page) or not (folder / ".git").exists():
+                    return None
+            else:
+                folder, path = root, f"docs/{page.name}"
         try:
             if args.council:
-                return council(folder)
-            events, unreadable = history(folder, page.name, args.day)
-            return {"events": events, "unreadable": unreadable}
+                return council(folder, states)
+            events, unreadable_cards = history(folder, page.name, args.day, states=states, path=path)
+            return {"events": events, "unreadable": unreadable + unreadable_cards}
         except (subprocess.CalledProcessError, OSError):
             print(f"Timeline: {page.name} history unavailable", file=sys.stderr)
             return {}
 
-    if pages:
+    if pages or retired:
         spacedock, git_bin = which("spacedock"), which("git")
         if not spacedock or not git_bin:
             print("Timeline: spacedock and git are required", file=sys.stderr)
@@ -262,8 +342,12 @@ def main():
                 # Boot also looks up PRs via gh, which does not contribute to entity_dir.
                 Path(boot_path, "git").symlink_to(Path(git_bin).absolute())
                 env = {**os.environ, "PATH": boot_path}
-                for read in pool.map(lambda page: read_page(page, spacedock, env), pages):
+                for read in pool.map(lambda page: read_page(page, spacedock, env),
+                                     pages + [docs / name for name in retired]):
                     if read is None:
+                        continue
+                    if types_only:
+                        types.append(read)
                         continue
                     result["adopted"] = True
                     if args.council:
@@ -271,13 +355,23 @@ def main():
                     else:
                         result["events"].extend(read.get("events", []))
                         result["unreadable"] += read.get("unreadable", 0)
+    if types_only:
+        if args.json:
+            print(json.dumps(types, ensure_ascii=False))
+        else:
+            for entry in types:
+                print(entry["workflow"] + ":", ", ".join(
+                    state["name"] + (f' (feedback-to: {state["feedback-to"]})' if "feedback-to" in state else "")
+                    for state in entry["states"]))
+        return
     if not args.council:
         result["events"].sort(key=lambda event: timestamp(event["time"]))
     if args.json or args.council:
         print(json.dumps(result, ensure_ascii=False))
     else:
         for event in result["events"]:
-            print(event["time"], f'{event["workflow"]}/{event["card"]}', event["event"], event.get("detail", ""))
+            label = event["event"] + (" 退回" if event.get("returned") else "")
+            print(event["time"], f'{event["workflow"]}/{event["card"]}', label, event.get("detail", ""))
         print("Only questions recorded on cards are shown.")
 
 

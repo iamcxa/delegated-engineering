@@ -18,7 +18,7 @@ export function councilDecision(verdict: string | undefined, t: Translate) {
 export function cardEventLabel(event: CardEvent, t: Translate) {
   switch (event.event) {
     case 'opened': return t(event.workflow === 'council' ? 'councilOpened' : 'cardOpened');
-    case 'stage': return event.workflow === 'council' && event.to === 'deliberate' ? t('councilDeliberating')
+    case 'stage': return !event.returned && event.workflow === 'council' && event.to === 'deliberate' ? t('councilDeliberating')
       : [event.from, event.to].filter(Boolean).join(' → ') || t('cardStage');
     case 'asked': return [t('cardAsked'), event.gate].filter(Boolean).join(' · ');
     case 'answered': return [t('cardAnswered'), event.gate, event.decision].filter(Boolean).join(' · ');
