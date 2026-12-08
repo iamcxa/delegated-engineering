@@ -22,7 +22,7 @@ bin=$(cd "$bin" && pwd -P)
 launcher="$bin/blueprint"
 mark='BLUEPRINT_COMMAND=blueprint exec node'
 ours=$(printf '#!/usr/bin/env bash\n%s %q "$@"' "$mark" "$home/product-map/cli/blueprint.mjs")
-if [ -L "$launcher" ] || { [ -e "$launcher" ] && [ "$(cat "$launcher")" != "$ours" ]; }; then
+if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! printf '%s\n' "$ours" | cmp -s - "$launcher"; }; then
   echo "$launcher exists and was not written by this installer; move it away, or set BLUEPRINT_BIN to another folder." >&2
   exit 1
 fi
