@@ -7,6 +7,8 @@ import { ActivityIndex } from './server/activity-index.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
 import { readActivity, readJournal, readHealth } from './server/reader.ts';
+import { readCouncil } from './server/council.ts';
+import { councilCards } from './shared/council.ts';
 
 export default function contribute(server: PluginServerContext) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
@@ -69,6 +71,13 @@ export default function contribute(server: PluginServerContext) {
     ]);
     return { ...page, source: source.kind, health: watcherHealth, catalog: agents ?? [],
       incomplete: page.incomplete || agents === null };
+  });
+  server.handle(councilCards, async ({ workspaceId }, context) => {
+    const list = await context.paseo.workspaces.list({ filter: { idPrefix: workspaceId, includeBackground: true }, page: { limit: 20 } });
+    const workspace = list.entries.find(entry => entry.id === workspaceId);
+    if (!workspace) return { state: 'no-workspace' as const, cards: [], unreadable: 0 };
+    const read = await readCouncil(workspace.projectRootPath);
+    return read ? { state: 'found' as const, ...read } : { state: 'not-adopted' as const, cards: [], unreadable: 0 };
   });
   return () => {};
 }
