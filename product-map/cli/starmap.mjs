@@ -52,7 +52,7 @@ const COMMANDS = {
   },
   import: {
     usage: 'import --in FILE.tldr [--apply [--replace]]',
-    returns: 'What bringing a tldraw file back onto the running canvas would add, change and remove; with --apply it puts the file on the canvas, then lays the cards out again from the map file. A drawing the file would change or remove is refused unless --replace is given. Needs the running service.',
+    returns: 'What bringing a tldraw file back onto the running canvas would add, change and remove, and which drawings and uploads it would lose; with --apply it adds what the canvas lacks, then lays the cards out again from the map file. It refuses to lose anything unless --replace is given, which puts the file in place of the whole canvas. Needs the running service.',
   },
 }
 
@@ -253,10 +253,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!Array.isArray(file?.records) || !file.schema || file.records.some((record) => typeof record?.id !== 'string' || typeof record.typeName !== 'string')) {
       throw new Refusal(`${input} is not a tldraw file: it has no records, no schema, or a record with no id or type.`, cmd('export', '--out map.tldr'))
     }
+    const tlschema = (await import('@tldraw/tlschema')).createTLSchema()
+    const migrated = tlschema.migrateStoreSnapshot({ store: Object.fromEntries(file.records.map((record) => [record.id, record])), schema: file.schema })
+    if (migrated.type !== 'success') throw new Refusal(`${input} was written by a tldraw this canvas cannot read (${migrated.reason}). Nothing was replaced.`, cmd('levels'))
+    const records = Object.values(migrated.value)
     const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
-    const missing = [...new Set(file.records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
+    const missing = [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
     if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
-    const drawn = file.records.filter(({ id }) => !derived(id))
+    const drawn = records.filter(({ id }) => !derived(id))
     const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
     const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
     const homeless = drawn.filter(({ parentId }) => typeof parentId === 'string' && parentId.startsWith('page:') && !pages.has(parentId)).map(({ id, parentId }) => ({ id, page: parentId }))
@@ -270,21 +274,32 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       remove: [...now.keys()].filter((id) => !incoming.has(id)),
     }
     const absent = []
+    const clashing = []
     for (const [name, asset] of carried) {
       if (typeof name !== 'string' || typeof asset?.data !== 'string') continue
       let held
       try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
       if (held?.status === 404) { absent.push([name, asset]); continue }
       if (!held?.ok) throw new Refusal(`The canvas did not say whether it holds the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
-      if (!Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) {
-        throw new Refusal(`The canvas already holds an uploaded file named ${name} with other bytes than the file carries. Nothing was replaced.`, cmd('export', '--out OTHER_FILE'))
+      const bytes = Buffer.from(await held.arrayBuffer())
+      if (!bytes.equals(Buffer.from(asset.data, 'base64'))) clashing.push({ name, asset, bytes, contentType: held.headers.get('content-type') ?? 'application/octet-stream' })
+    }
+    const loses = [...[...change.change, ...change.remove].filter((id) => ['shape', 'binding', 'asset'].includes(now.get(id)?.typeName)), ...clashing.map(({ name }) => `upload ${name}`)]
+    const replace = flags.get('replace') === true
+    const keep = cmd('export', '--out OTHER_FILE.tldr')
+    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, loses, next: loses.length ? keep : cmd('import', `${inFlag} --apply`) } }
+    if (loses.length && !replace) {
+      throw new Refusal(`The canvas holds drawings ${input} would change or remove: ${loses.join(', ')}. Nothing was replaced. To keep them, export the canvas to another file first; only the person whose drawings they are decides to drop them with --replace.`, keep)
+    }
+    const putBack = async () => {
+      for (const { name, bytes, contentType } of clashing) {
+        try { await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes, signal: AbortSignal.timeout(15000) }) } catch {}
       }
     }
-    const loses = [...change.change, ...change.remove].filter((id) => ['shape', 'binding', 'asset'].includes(now.get(id)?.typeName))
-    const replace = flags.get('replace') === true
-    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply${loses.length ? ' --replace' : ''}`) } }
-    if (loses.length && !replace) {
-      throw new Refusal(`The canvas holds drawings ${input} would change or remove: ${loses.join(', ')}. Nothing was replaced. To keep them, export the canvas to another file first; to drop them, add --replace.`, cmd('export', '--out OTHER_FILE.tldr'))
+    for (const { name, asset } of clashing) {
+      let uploaded
+      try { uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) }) } catch { uploaded = undefined }
+      if (!uploaded?.ok) { await putBack(); throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag)) }
     }
     for (const [name, asset] of absent) {
       let uploaded
@@ -309,6 +324,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       restore = async () => {
         try {
           const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+          await putBack()
           return back.ok
         } catch { return false }
       }
@@ -316,13 +332,13 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         written = await fetch(`${base}/doc?room=${room}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: file.schema } }),
+          body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: tlschema.serialize() } }),
           signal: AbortSignal.timeout(15000),
         })
       } catch { written = undefined }
     } else {
-      const put = drawn.filter((record) => !now.has(record.id) || change.change.includes(record.id))
-      const undo = { put: change.change.map((id) => now.get(id)), remove: change.add }
+      const put = drawn.filter((record) => !now.has(record.id))
+      const undo = { remove: change.add }
       restore = async () => (await patch(undo))?.ok === true
       written = await patch({ put })
     }
