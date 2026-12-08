@@ -293,23 +293,34 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       } catch { uploaded = undefined }
       if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
     }
-    const previous = await getDoc(base)
-    const restore = async () => {
-      try {
-        const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
-        return back.ok
-      } catch { return false }
+    const patch = async (body) => {
+      try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
     }
-    let put
-    try {
-      put = await fetch(`${base}/doc?room=${room}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: file.schema } }),
-        signal: AbortSignal.timeout(15000),
-      })
-    } catch { put = undefined }
-    if (!put?.ok) throw new Refusal(`The canvas refused the file${put ? ` (${put.status}: ${await put.text()})` : ''}. Nothing was replaced.`, cmd('import', inFlag))
+    let restore
+    let written
+    if (replace) {
+      const previous = await getDoc(base)
+      restore = async () => {
+        try {
+          const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+          return back.ok
+        } catch { return false }
+      }
+      try {
+        written = await fetch(`${base}/doc?room=${room}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: file.schema } }),
+          signal: AbortSignal.timeout(15000),
+        })
+      } catch { written = undefined }
+    } else {
+      const put = drawn.filter((record) => !now.has(record.id) || change.change.includes(record.id))
+      const undo = { put: change.change.map((id) => now.get(id)), remove: change.add }
+      restore = async () => (await patch(undo))?.ok === true
+      written = await patch({ put })
+    }
+    if (!written?.ok) throw new Refusal(`The canvas refused the file${written ? ` (${written.status}: ${await written.text()})` : ''}. Nothing was replaced.`, cmd('import', inFlag))
     const laid = await call(base, 'load', {})
     if (laid.down || !laid.ok) {
       const reason = laid.body?.error ?? 'the service stopped answering'
