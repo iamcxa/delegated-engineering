@@ -5,6 +5,6 @@ Shows on the Paseo Progress panel what every card of the three workflows is doin
 A project turns it on by listing `progress` under `extensions:` in the frontmatter of each workflow page it wants mirrored (`docs/plan/README.md`, `docs/dev/README.md`, `docs/learn/README.md`).
 
 - **Needs:** the `paseo-progress` command on the host, and Claude Code, whose hook (hooks/hooks.json) runs `extensions/progress/sync.py` after each shell command. On a host without hooks nothing is mirrored.
-- **What is mirrored:** `spacedock new <slug>` adds a ticket; `spacedock status --set <slug> status=<stage>` sets its stage, and the workflow's last stage marks it done. Commands given without `--workflow-dir` are not seen.
+- **What is mirrored:** After each Bash call, the hook reads cards in each enabled workflow’s state directory, including its archive. A card gets one ticket and changes are mirrored from its own status. Archived cards and cards in the last stage are marked done. Command text is ignored.
 - **Not mirrored:** a question to the Captain. The first officer asks it with `paseo-progress question ask`; the gate record in Spacedock stays the ruling.
 - **Limits:** the panel is one per working folder and its file is outside the repository, so it is not shared between machines and cannot be the learning record; numbers for learning come from the cards (scripts/learn.py).
