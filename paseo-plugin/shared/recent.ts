@@ -1,6 +1,7 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import { scheduleResult } from './schedules.ts';
+import { cardEvent } from './timeline.ts';
 import { scopeRequest } from './scope.ts';
 
 const identity = z.object({ host: z.string(), id: z.string() });
@@ -35,6 +36,8 @@ export type CurrentWatch = z.infer<typeof currentWatch>;
 
 const event = z.object({
   id: z.union([z.number().int().nonnegative(), z.string()]),
+  cardEvent: cardEvent.optional(),
+  projectKey: z.string().optional(),
   raw: z.string(),
   message: z.string(),
   watchId: z.string().optional(),
@@ -68,8 +71,8 @@ export const activityPage = defineRpc({
     day: z.iso.date().optional(),
     scope: scopeRequest.optional(),
     generation: z.string().max(36).optional(),
-    cursor: z.string().max(64).optional(),
-    oldest: z.string().max(64).optional(),
+    cursor: z.string().max(4096).optional(),
+    oldest: z.string().max(4096).optional(),
     since: z.number().int().nonnegative().optional(),
     watchVersions: z.record(z.string().regex(/^w-[a-f0-9]{6}$/u), z.number().int().nonnegative()).optional(),
   }),

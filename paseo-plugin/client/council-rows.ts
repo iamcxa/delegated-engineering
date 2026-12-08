@@ -1,18 +1,47 @@
 import type { CouncilCard } from '../shared/council';
+import type { CardEvent } from '../shared/timeline';
 
-type Key = 'councilDateMissing' | 'councilAskedBy' | 'councilAskedByMissing' | 'councilRuled' | 'councilHis'
-  | 'councilUnavailable' | 'councilAppliedTo' | 'councilAppliedMissing' | 'councilTitleMissing' | 'councilChoiceMissing';
-type Translate = (key: Key, args?: Record<string, string>) => string;
+export type CouncilKey = 'councilRuled' | 'councilHis' | 'councilUnavailable' | 'councilChoice' | 'councilRecommended'
+  | 'councilAppliedTo' | 'councilAppliedMissing' | 'councilRunning' | 'councilDeliberating'
+  | 'cardOpened' | 'councilOpened' | 'cardStage' | 'cardAsked' | 'cardAnswered' | 'cardRuled' | 'cardClosed' | 'cardRemoved';
+export type Translate = (key: CouncilKey, args?: Record<string, string>) => string;
 
-/** What one row says about a finished council card; every value comes from the card, a missing one says so. */
+export function councilDecision(verdict: string | undefined, t: Translate) {
+  switch (verdict) {
+    case 'ruled': return t('councilRuled');
+    case 'his': return t('councilHis');
+    case 'unavailable': return t('councilUnavailable');
+    default: return verdict;
+  }
+}
+
+export function cardEventLabel(event: CardEvent, t: Translate) {
+  switch (event.event) {
+    case 'opened': return t(event.workflow === 'council' ? 'councilOpened' : 'cardOpened');
+    case 'stage': return event.workflow === 'council' && event.to === 'deliberate' ? t('councilDeliberating')
+      : [event.from, event.to].filter(Boolean).join(' → ') || t('cardStage');
+    case 'asked': return [t('cardAsked'), event.gate].filter(Boolean).join(' · ');
+    case 'answered': return [t('cardAnswered'), event.gate, event.decision].filter(Boolean).join(' · ');
+    case 'council-ruled': return [t('cardRuled'), [councilDecision(event.verdict, t), event.choice].filter(Boolean).join(' ')].filter(Boolean).join(' → ');
+    case 'closed': return t('cardClosed');
+    case 'removed': return t('cardRemoved');
+  }
+}
+
 export function councilRow(card: CouncilCard, t: Translate) {
-  const choice = !card.choice ? t('councilChoiceMissing') : card.choiceText ? `${card.choice} — ${card.choiceText}` : card.choice;
+  const opened = card.steps.find(step => step.event === 'opened')?.time;
+  const ruled = card.steps.filter(step => step.event === 'council-ruled').at(-1)?.time;
+  const deliberating = card.status === 'deliberate' && card.steps.some(step => step.event === 'stage' && step.to === 'deliberate');
+  const active = card.status !== undefined && card.status !== 'done';
+  const option = card.options.find(([key]) => key === card.choice)?.[1];
+  const choice = card.choice && (option ? card.choice + ' ' + option : card.choice);
   return {
-    key: card.slug,
-    date: card.decided ?? t('councilDateMissing'),
-    askedBy: card.askedBy ? t('councilAskedBy', { task: card.askedBy }) : t('councilAskedByMissing'),
-    title: card.title ?? t('councilTitleMissing'),
-    decision: t(card.verdict === 'ruled' ? 'councilRuled' : card.verdict === 'his' ? 'councilHis' : 'councilUnavailable', { choice }),
+    opened, askedBy: card.askedBy, title: card.title,
+    decision: active ? t(deliberating ? 'councilDeliberating' : 'councilRunning') :
+      [councilDecision(card.verdict, t), choice && t(card.verdict === 'ruled' ? 'councilChoice' : 'councilRecommended', { choice })].filter(Boolean).join(' '),
+    tone: active ? 'running' : card.verdict,
     appliedTo: card.appliedTo ? t('councilAppliedTo', { place: card.appliedTo }) : t('councilAppliedMissing'),
+    minutes: !active && opened && ruled && Date.parse(ruled) >= Date.parse(opened)
+      ? Math.floor((Date.parse(ruled) - Date.parse(opened)) / 60_000) : undefined,
   };
 }

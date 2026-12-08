@@ -186,6 +186,8 @@ async function mountPanel(t: TestContext, snapshot: Record<string, unknown>, loc
     },
     '../shared/recent': { recent: {} },
     '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
+    './council': { CouncilPanel: () => null },
+    './council-rows': { cardEventLabel: () => '' },
     './schedules': { Schedules: () => null },
     './events': events,
     './messages': messages,

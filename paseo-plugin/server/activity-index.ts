@@ -4,6 +4,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { activityDayKey } from '../shared/day-key.ts';
 import { compareEvents, rowKey } from '../shared/event-order.ts';
+import type { WatcherEvent } from '../shared/recent.ts';
 import type { Identity } from '../shared/activity.ts';
 import { noMembers, scopeFilter, scopeKey, type Members, type ScopeRequest } from '../shared/scope.ts';
 import type { Membership } from './membership.ts';
@@ -11,6 +12,7 @@ import { activityAgents, activityTime, hydrateActivity, parseNotice, readWatchSt
 
 const names = ['alerts.log', 'service-notices.jsonl'] as const;
 const pageSize = 50;
+type CardPosition = { seq: number; id: string; time?: string; derived: WatcherEvent };
 type Position = { seq: number; id: string | number; time?: string; file: number; offset: number; length: number; agents: string[] };
 type FileState = {
   fileId: string; size: number; partial: Buffer; offset: number; line: number;
@@ -35,6 +37,7 @@ export class ActivityIndex {
   private seq = 0;
   private watchSeq = 0;
   private seen = new Map<string, { json: string; version: number }>();
+  private cardSequence = new Map<string, { seq: number; seen: number }>();
   private ordered: Position[] = [];
   private identities = new Map<string, Identity>();
   private byDay = new Map<string, Position[]>();
@@ -50,8 +53,8 @@ export class ActivityIndex {
     this.observe = observe;
   }
 
-  read(request: Request, membership?: () => Membership) {
-    const turn = this.queue.then(() => this.page(request, membership));
+  read(request: Request, membership?: () => Membership, cards?: () => Promise<{ events: WatcherEvent[]; incomplete: boolean }>) {
+    const turn = this.queue.then(() => this.page(request, membership, cards));
     this.queue = turn.catch(() => {});
     return turn;
   }
@@ -116,7 +119,7 @@ export class ActivityIndex {
     return membership().read(own, scope.choice === 'repo' ? scope.projectId : undefined);
   }
 
-  private async page(request: Request, membership: (() => Membership) | undefined) {
+  private async page(request: Request, membership: (() => Membership) | undefined, cards: Parameters<ActivityIndex['read']>[2]) {
     const handles: (FileHandle | null)[] = [null, null];
     const fresh = new Map<Position, string>();
     const lookups: Parameters<typeof activityAgents>[2] = new Map();
@@ -151,16 +154,39 @@ export class ActivityIndex {
           if (bucket) bucket.push(row); else this.byDay.set(day, [row]);
         }
       }
-      if (!this.files[0] && !this.ordered.length) throw new Error('Watcher history is unavailable');
-      const inScope = scopeFilter(request.scope, await this.members(request.scope, membership));
-      const visible = (request.day === undefined ? this.ordered : this.byDay.get(request.day) ?? []).filter(row => inScope(row.agents));
+      const [members, derived] = await Promise.all([this.members(request.scope, membership), cards?.()]);
+      const inScope = scopeFilter(request.scope, members);
+      const cardRows: CardPosition[] = [];
+      const now = Date.now();
+      const batch = new Set<string>();
+      for (const event of derived?.events ?? []) {
+        if (typeof event.id !== 'string' || !event.cardEvent) continue;
+        const old = this.cardSequence.get(event.id);
+        if (batch.has(event.id)) continue;
+        batch.add(event.id);
+        const seq = old?.seq ?? ++this.seq;
+        this.cardSequence.set(event.id, { seq, seen: now });
+        cardRows.push({ id: event.id, time: event.time, seq, derived: event });
+      }
+      for (const [key, old] of this.cardSequence) if (old.seen < now - 300_000) this.cardSequence.delete(key);
+      if (!this.files[0] && !this.ordered.length && !cardRows.length) throw new Error('Watcher history is unavailable');
+      incomplete ||= derived?.incomplete ?? false;
+      const visible = [
+        ...(request.day === undefined ? this.ordered : this.byDay.get(request.day) ?? []).filter(row => inScope(row.agents)),
+        ...cardRows.filter(row => !request.day || this.dayOf(row.time) === request.day),
+      ].sort((a, b) => compareEvents('derived' in a ? a.derived : a, 'derived' in b ? b.derived : b));
       const total = visible.length;
-      const days = [...this.byDay].map(([day, rows]) => ({ day, count: rows.filter(row => inScope(row.agents)).length }))
+      const counts = new Map([...this.byDay].map(([day, rows]) => [day, rows.filter(row => inScope(row.agents)).length]));
+      for (const row of cardRows) {
+        const day = this.dayOf(row.time);
+        if (day) counts.set(day, (counts.get(day) ?? 0) + 1);
+      }
+      const days = [...counts].map(([day, count]) => ({ day, count }))
         .filter(entry => entry.count > 0).sort((a, b) => b.day.localeCompare(a.day));
       const agents = [...new Set(this.ordered.flatMap(row => row.agents))].flatMap(key => this.identities.get(key) ?? []);
       incomplete ||= this.files.some(file => !!file?.incomplete || !!file?.partial.length);
-      const point = request.cursor === undefined ? -1 : visible.findIndex(row => rowKey(row) === request.cursor);
-      const oldest = request.oldest === undefined ? total - 1 : visible.findIndex(row => rowKey(row) === request.oldest);
+      const point = request.cursor === undefined ? -1 : visible.findIndex(row => rowKey('derived' in row ? row.derived : row) === request.cursor);
+      const oldest = request.oldest === undefined ? total - 1 : visible.findIndex(row => rowKey('derived' in row ? row.derived : row) === request.oldest);
       const replace = request.kind === 'newest' || request.generation !== this.generation
         || (request.kind === 'older' && request.cursor !== undefined && point < 0)
         || (request.kind === 'newer' && (request.since === undefined || oldest < 0));
@@ -170,6 +196,7 @@ export class ActivityIndex {
       const watches = new Map();
       const events = [];
       for (const row of rows) {
+        if ('derived' in row) { events.push(row.derived); continue; }
         let raw = fresh.get(row);
         if (raw === undefined) {
           raw = (await readRange(handles[row.file]!, row.offset, row.length)).toString('utf8');
@@ -198,7 +225,7 @@ export class ActivityIndex {
         }
       }
       return { events, total, days, agents, timeZone: this.timeZone, generation: this.generation, replace, hasOlder, seq: this.seq, watches: states,
-        tail: last ? rowKey(last) : undefined, incomplete };
+        tail: last ? rowKey('derived' in last ? last.derived : last) : undefined, incomplete };
     } finally {
       await Promise.all(handles.map(handle => handle?.close()));
     }

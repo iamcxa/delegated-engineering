@@ -197,6 +197,8 @@ async function mountPanel(t: TestContext, fixture: Pick<Awaited<ReturnType<typeo
     '../shared/scope': await import('../shared/scope.ts'),
     './scope': withScope ? scope : legacyScope,
     './scope-lookup': { useScopeLookups: ({ identities }: { identities?: unknown }) => ({ ...scopeLookups, ready: scopeLookups.ready && identities !== undefined }) },
+    './council': { CouncilPanel: () => null },
+    './council-rows': { cardEventLabel: () => '' },
     './schedules': { Schedules: () => null },
     './events': events,
     './messages': messages,
@@ -761,7 +763,7 @@ test('AC-1: two available views preserve the heading and Activity', async (t) =>
     const panel = await mountPanel(t, fixture, locale);
     const tree = panel.render();
     assert.equal(findElements(tree, el => el.props.testID === 'watcher-views').length, 1);
-    assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID), ['watcher-tab-activity', 'watcher-tab-schedules']);
+    assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID), ['watcher-tab-activity', 'watcher-tab-schedules', 'watcher-tab-council']);
     assert.equal(findElements(tree, el => el.props.testID === 'watcher-purpose').length, 0);
     assert.ok(findElements(tree, el => el.props.accessibilityRole === 'header').some(el => renderedText(el) === expected));
     byId(tree, 'watcher-health');
@@ -808,7 +810,7 @@ test('component with available views retains choices across a tab round trip', a
   const panel = await mountPanel(t, fixture, 'en', true);
   let tree = panel.render();
   assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(renderedText),
-    ['Overview', 'Activity', 'Schedules', 'Metrics']);
+    ['Overview', 'Activity', 'Schedules', 'Council', 'Metrics']);
   activate(byId(tree, 'watcher-by-agent'));
   tree = panel.render();
   const getFilter = (node: unknown, id: string) => findElements(node, el => el.props.id === id && typeof el.props.choose === 'function')[0];
@@ -844,6 +846,22 @@ test('component with available views retains choices across a tab round trip', a
 });
 
 
+test('switching from Council to Activity closes the scope dropdown', async t => {
+  const fixture = await loadFixture(t);
+  const panel = await mountPanel(t, fixture);
+  const dropdown = (id: string) => {
+    const [element] = findElements(panel.render(), el => el.props.id === id);
+    assert.ok(element);
+    return element;
+  };
+  activate(byId(panel.render(), 'watcher-tab-council'));
+  activate(dropdown('council-scope'), 'toggle');
+  assert.equal(dropdown('council-scope').props.expanded, true);
+
+  activate(byId(panel.render(), 'watcher-tab-activity'));
+  assert.equal(dropdown('scope').props.expanded, false);
+});
+
 test('enabling one future view reveals only that tab and preserves Activity search', async t => {
   // A single delivered view must not expose other empty views or reset the user's search.
   const fixture = await loadFixture(t);
@@ -852,7 +870,7 @@ test('enabling one future view reveals only that tab and preserves Activity sear
     let tree = panel.render();
     const tabs = findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-'));
     assert.deepEqual(tabs.map(el => el.props.testID),
-      ['overview', 'activity', 'schedules', 'metrics'].filter(key => key === enabled || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key));
+      ['overview', 'activity', 'schedules', 'metrics'].filter(key => key === enabled || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key).flatMap(id => id === 'watcher-tab-schedules' ? [id, 'watcher-tab-council'] : [id]));
     assert.equal(byId(tree, 'watcher-tab-activity').props['aria-selected'], true);
     (byId(tree, 'watcher-search').props.onChangeText as (value: string) => void)('retained search');
     tree = panel.render();
@@ -923,7 +941,7 @@ test('views regression: enabling a hidden view shows its tab row and keeps Activ
     let tree = panel.render();
     const tabs = findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID);
     assert.deepEqual(tabs, ['overview', 'activity', 'schedules', 'metrics']
-      .filter(key => key === enabled || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key));
+      .filter(key => key === enabled || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key).flatMap(id => id === 'watcher-tab-schedules' ? [id, 'watcher-tab-council'] : [id]));
     (byId(tree, 'watcher-search').props.onChangeText as (value: string) => void)('retained search');
     activate(byId(panel.render(), 'watcher-by-agent'));
     activate(byId(panel.render(), 'watcher-tab-' + enabled));

@@ -108,6 +108,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
       getPaseoClient: () => ({}),
       useTranslation: () => ({ locale: 'en', t: (key: string, args: Record<string, unknown> = {}) => (dictionary[key] ?? key).replace(/{{(\w+)}}/g, (_, name) => String(args[name])) }),
     },
+    './council': { CouncilPanel: () => null },
     '../shared/recent': { recent: {} },
     '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
   };
@@ -175,7 +176,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
 test('behaviour 1: the tab row offers Activity then Schedules and returns to Activity', () => {
   // A missing tab, another default or a tab that does not switch back leaves one view unreachable.
   const panel = mount([item('job')]);
-  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-activity', 'watcher-tab-schedules']);
+  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-activity', 'watcher-tab-schedules', 'watcher-tab-council']);
   assert.equal(panel.one('watcher-tab-activity').props['aria-selected'], true);
   panel.openSchedules();
   assert.equal(panel.one('watcher-tab-schedules').props['aria-selected'], true);

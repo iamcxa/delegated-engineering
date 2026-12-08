@@ -47,6 +47,7 @@ test('the shared refresh button refetches the query of the view that is showing 
       defineTranslations: (value: unknown) => value, useRpc: () => () => ({}), useHosts: () => [{ serverId: 'preview', label: 'Preview', status: 'online' }],
       getPaseoClient: () => ({}), useTranslation: () => ({ locale: 'en', t: (key: string) => key }),
     },
+    './council': { CouncilPanel: () => null },
     '../shared/recent': { recent: {} },
     '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
   };
