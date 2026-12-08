@@ -195,6 +195,13 @@ class TallyTest(unittest.TestCase):
             lines[out] = f"- {TOP[out]} ({REASONING[out]}): out — its family's quota is out\n"
             self.assertEqual(self.result(card(members="".join(lines))), "ruled A", out)
 
+    def test_an_out_record_without_a_reason_is_refused(self):
+        for out in ("out", "out —", "out -", "out —  "):
+            text = f"- {TOP[0]} (medium): A — x\n- {TOP[1]} (high): A — y\n- {TOP[2]} (high): {out}\n"
+            result, why = council.tally(card(members=text))
+            self.assertIsNone(result, out)
+            self.assertTrue(why, out)
+
     def test_two_votes_that_differ_go_to_him(self):
         text = f"- {TOP[0]} (medium): A — x\n- {TOP[1]} (high): B — y\n- {TOP[2]} (high): out — failed twice\n"
         self.assertEqual(self.result(card(members=text)), "his A: the two members chose different options")

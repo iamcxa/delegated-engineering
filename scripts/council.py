@@ -90,7 +90,7 @@ def seated(kind):
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
-OUT = re.compile(r"^out\b[ \t]*(?:—|-|$)")
+OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
 
