@@ -199,7 +199,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const { base, start } = serviceOf()
     const identity = answered ?? await call(base, 'identity', {})
     if (identity.down && !identity.refused) {
-      throw new Refusal(`Something at ${base} took the connection but gave no answer within 8 seconds. Nothing was written. If a canvas runs there, wait for it and run this command again; otherwise start one with the command in next.`, start)
+      throw new Refusal(`Something at ${base} took the connection but gave no answer (it closed the connection or waited 8 seconds). Nothing was written. If a canvas runs there, wait for it and run this command again; otherwise start one with the command in next.`, start)
     }
     if (identity.down) {
       throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
@@ -475,12 +475,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       ? new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
       : unsure('did not answer')
     const unsure = (what) => new Refusal(`The Star Map service at ${base} ${what}, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
-    // Only a refusal the service names with a code (status below 500) is raised before the map file is written.
-    const refusedBeforeWrite = (result) => result.status < 500 && typeof result.body?.code === 'string'
+    // Only a refusal the service names with a code and a 4xx status is raised before the map file is written.
+    const refusedBeforeWrite = (result) => result.status >= 400 && result.status < 500 && typeof result.body?.code === 'string'
     const send = async (action, body, retryCode) => {
       let result = await call(base, action, body)
       if (result.down) throw noService(result)
-      if (!result.ok && result.body?.code === retryCode) {
+      if (!result.ok && refusedBeforeWrite(result) && result.body.code === retryCode) {
         await call(base, 'load', {})
         result = await call(base, action, body)
         if (result.down) throw noService(result)

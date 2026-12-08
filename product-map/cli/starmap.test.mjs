@@ -594,7 +594,7 @@ test('a service address that redirects elsewhere is not taken for no canvas', as
 })
 
 test('a write the service may have received is reported as possibly written, not as nothing written', async () => {
-  for (const ending of ['silence', 'reset', 'cut', '503', '307']) {
+  for (const ending of ['silence', 'reset', 'cut', '503', '307', 'coded-307', 'retry-503']) {
     const stub = createServer((request, response) => {
       if (request.url === '/product-map-api/identity') {
         response.setHeader('content-type', 'application/json')
@@ -602,6 +602,12 @@ test('a write the service may have received is reported as possibly written, not
       } else if (ending === '503') {
         response.writeHead(503, { 'content-type': 'application/json' })
         response.end(JSON.stringify({ code: 'unavailable', error: 'The canvas is unavailable.' }))
+      } else if (ending === 'coded-307') {
+        response.writeHead(307, { 'content-type': 'application/json', location: 'http://127.0.0.1:9/' })
+        response.end(JSON.stringify({ code: 'endpoint-moved', error: 'Moved.' }))
+      } else if (ending === 'retry-503') {
+        response.writeHead(503, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ code: 'missing-board', error: 'No such board.' }))
       } else if (ending === '307') {
         response.writeHead(307, { location: 'http://127.0.0.1:9/' })
         response.end()
@@ -649,7 +655,7 @@ test('a service that takes the connection but never answers is not called absent
   stub.closeAllConnections()
   stub.close()
   assert.equal(result.code, 1)
-  assert.match(result.out.error, /gave no answer within 8 seconds\. Nothing was written/)
+  assert.match(result.out.error, /gave no answer \(it closed the connection or waited 8 seconds\)\. Nothing was written/)
   assert.doesNotMatch(result.out.error, /No Star Map service answers/)
   assert.equal(bytes(main.mapFile), before)
 })
