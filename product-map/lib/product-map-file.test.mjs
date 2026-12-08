@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readProductMap, withMapLock, writeProductMap } from './product-map-file.mjs'
+import { mapLockPath, readProductMap, withMapLock, writeProductMap } from './product-map-file.mjs'
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'pm-file-'))
 const base = () => ({
@@ -163,9 +163,48 @@ test('withMapLock runs one writer at a time and takes over a lock whose holder i
   const slow = (name) => withMapLock(file, async () => { order.push(`${name} in`); await new Promise((done) => setTimeout(done, 100)); order.push(`${name} out`) })
   await Promise.all([slow('a'), slow('b')])
   assert.deepEqual(order.map((step) => step.slice(2)), ['in', 'out', 'in', 'out'])
-  write(`${file}.lock`, '999999999')
-  assert.equal(await withMapLock(file, async () => 'taken over'), 'taken over')
-  assert.equal(existsSync(`${file}.lock`), false)
-  write(`${file}.lock`, String(process.pid))
+  for (const stale of ['999999999 gone', '']) {
+    write(mapLockPath(file), stale)
+    assert.equal(await withMapLock(file, async () => 'taken over'), 'taken over')
+    assert.equal(existsSync(mapLockPath(file)), false)
+  }
+  write(mapLockPath(file), `${process.pid} other`)
   await assert.rejects(withMapLock(file, async () => 'never', { timeoutMs: 200 }), { code: 'MAP_LOCKED' })
+})
+
+test('a writer that saw a stale lock does not remove the lock another writer took over meanwhile', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'map-lock-')), 'map.json')
+  writeFileSync(file, '{}')
+  const lock = mapLockPath(file)
+  writeFileSync(lock, '999999999 gone')
+  const fs = createRequire(import.meta.url)('node:fs')
+  const original = fs.readFileSync
+  let raced = false
+  fs.readFileSync = (path, ...rest) => {
+    const held = original(path, ...rest)
+    if (path === lock && !raced) {
+      raced = true
+      rmSync(lock)
+      writeFileSync(lock, `${process.pid} other`)
+    }
+    return held
+  }
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(withMapLock(file, async () => 'entered', { timeoutMs: 200 }), { code: 'MAP_LOCKED' })
+  } finally {
+    fs.readFileSync = original
+    syncBuiltinESMExports()
+  }
+  assert.equal(readFileSync(lock, 'utf8'), `${process.pid} other`)
+})
+
+test('withMapLock locks the file a link points at, hands that path to the writer, and fits a long map name', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'map-lock-'))
+  const file = join(dir, `${'m'.repeat(247)}.json`)
+  writeFileSync(file, '{}')
+  symlinkSync(file, join(dir, 'link.json'))
+  assert.equal(await withMapLock(join(dir, 'link.json'), async (target) => target), realpathSync(file))
+  assert.equal(mapLockPath(join(dir, 'link.json')), mapLockPath(file))
+  assert.deepEqual(readdirSync(dir).sort(), ['link.json', `${'m'.repeat(247)}.json`].sort())
 })

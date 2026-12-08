@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { mapLockPath } from '../lib/product-map-file.mjs'
 
 const script = fileURLToPath(new URL('./starmap.mjs', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'starmap-test-'))
@@ -505,6 +506,23 @@ test('a service that serves another map is refused before anything is sent to it
   assert.equal(bytes(main.mapFile), before)
 })
 
+test('a write the service does not answer in time is reported as possibly written, not as nothing written', async () => {
+  const stub = createServer((request, response) => {
+    if (request.url === '/product-map-api/identity') {
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ file: main.mapFile }))
+    }
+  })
+  await new Promise((done) => stub.listen(0, '127.0.0.1', done))
+  const result = await apply(`http://127.0.0.1:${stub.address().port}`, main.mapFile, 'add', '--parent', 'b1', '--text', 'Late answer', '--key', 'late', '--apply')
+  stub.closeAllConnections()
+  stub.close()
+  assert.equal(result.code, 1)
+  assert.match(result.out.error, /may or may not be written/)
+  assert.doesNotMatch(result.out.error, /Nothing was written/)
+  assert.match(result.out.next, / show --card /)
+})
+
 const hostile = [' --draft', '=pr17-starmap-no-such-command', '  padded both sides  ', "it's", 'say "hi"', '$HOME `date` $(echo x)', 'wow!', 'a # b', '--text', '-x', 'back\\slash', '~tilde']
 const shells = ['bash', 'zsh'].filter((name) => spawnSync(name, ['-c', 'true']).status === 0)
 test('the shells under test include bash and zsh when installed', (t) => {
@@ -881,13 +899,13 @@ test('create-only uploads whose names differ only by case never both succeed int
 test('the service waits for a map lock another writer holds before it writes the map file', async () => {
   const target = await startService('map-lock')
   assert.equal((await post(target.service, 'load')).ok, true)
-  writeFileSync(`${target.mapFile}.lock`, String(process.pid))
+  writeFileSync(mapLockPath(target.mapFile), String(process.pid))
   let done = false
   const added = apply(target.service, target.mapFile, 'add', '--parent', 'star', '--text', 'Waits for the lock', '--key', 'waits', '--apply').then((result) => { done = true; return result })
   await new Promise((wait) => setTimeout(wait, 500))
   assert.equal(done, false)
   assert.ok(!JSON.parse(readFileSync(target.mapFile, 'utf8')).cards.some(({ text }) => text === 'Waits for the lock'))
-  rmSync(`${target.mapFile}.lock`)
+  rmSync(mapLockPath(target.mapFile))
   const result = await added
   assert.equal(result.code, 0, JSON.stringify(result.out))
   assert.ok(JSON.parse(readFileSync(target.mapFile, 'utf8')).cards.some(({ text }) => text === 'Waits for the lock'))

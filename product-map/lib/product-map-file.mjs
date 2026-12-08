@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, linkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -39,25 +39,54 @@ export function writeProductMap(file, model, { create = false } = {}) {
   }
 }
 
-function holderAlive(lock) {
-  let pid
-  try { pid = Number(readFileSync(lock, 'utf8')) } catch (error) { if (error.code === 'ENOENT') return false; throw error }
-  if (!Number.isSafeInteger(pid) || pid <= 0) return true
+export function mapLockPath(file) {
+  const target = realTarget(file)
+  return join(dirname(target), `.pm-lock-${createHash('sha256').update(target).digest('hex').slice(0, 16)}`)
+}
+
+function holderOf(path) {
+  try { return readFileSync(path, 'utf8') } catch (error) { if (error.code === 'ENOENT') return undefined; throw error }
+}
+
+function alive(holder) {
+  const pid = Number(holder.split(' ')[0])
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
   try { process.kill(pid, 0); return true } catch (error) { return error.code !== 'ESRCH' }
 }
 
-export async function withMapLock(file, fn, { timeoutMs = 10000 } = {}) {
-  const lock = `${realTarget(file)}.lock`
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break } catch (error) {
-      if (error.code !== 'EEXIST') throw error
-      if (!holderAlive(lock)) { try { unlinkSync(lock) } catch (gone) { if (gone.code !== 'ENOENT') throw gone } continue }
-      if (Date.now() > deadline) throw Object.assign(new Error(`Another writer holds ${lock}.`), { code: 'MAP_LOCKED' })
-      await new Promise((done) => setTimeout(done, 50))
-    }
+function publish(path, token) {
+  const staged = `${path}.${randomUUID()}`
+  writeFileSync(staged, token, { flag: 'wx', mode: 0o600 })
+  try { linkSync(staged, path); return true } catch (error) { if (error.code === 'EEXIST') return false; throw error } finally { unlinkSync(staged) }
+}
+
+function release(path, token) {
+  if (holderOf(path) === token) unlinkSync(path)
+}
+
+function removeStale(lock, token) {
+  const stale = holderOf(lock)
+  if (stale === undefined || alive(stale)) return
+  const guard = `${lock}.takeover`
+  if (!publish(guard, token)) {
+    const other = holderOf(guard)
+    if (other !== undefined && !alive(other)) try { unlinkSync(guard) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    return
   }
-  try { return await fn() } finally { try { unlinkSync(lock) } catch (error) { if (error.code !== 'ENOENT') throw error } }
+  try { if (holderOf(lock) === stale) unlinkSync(lock) } finally { release(guard, token) }
+}
+
+export async function withMapLock(file, fn, { timeoutMs = 10000 } = {}) {
+  const target = realTarget(file)
+  const lock = mapLockPath(target)
+  const token = `${process.pid} ${randomUUID()}`
+  const deadline = Date.now() + timeoutMs
+  while (!publish(lock, token)) {
+    removeStale(lock, token)
+    if (Date.now() > deadline) throw Object.assign(new Error(`Another writer holds the lock on ${target}.`), { code: 'MAP_LOCKED' })
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  try { return await fn(target) } finally { release(lock, token) }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
