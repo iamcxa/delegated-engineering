@@ -386,3 +386,9 @@ Numbers against the records: `findings=unknown` because `docs/review/public-pr-2
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: Review sent the PR back once. The initial verification exercised the successful install and version checks but did not cover a stuck plugin-list call. On the reviewer's configured Codex home, `codex plugin list --json` did not return within 30 seconds. The repair bounded the call and the check was verified and reviewed again on the repaired head (review card `public-pr-67`, `## Findings`, F1; `codex_installed_version` and `test_codex_list_failures_exit_two` at `d097184` in PR #67).
 Skipped: nothing. The first review found F1, and the second checked the repair on the new head (review card `public-pr-67`, `## Findings`).
+
+## docs/dev/de-dispatch-model 2026-12-08T23:21+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=70 merge=42c0dcf0b173a1d3366399a09705f47944cb8758
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The builder's GitHub API call failed, so the first officer opened the draft (task card, Stage Report: build). Both changes registered commands in `bin/de`, so the branch conflicted with main and needed a merge and another check (`dfcb7df`, review `public-pr-70`, Findings).
+Skipped: The required close re-read found no new comments and changed nothing (review `public-pr-70`, Findings).
