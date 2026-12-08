@@ -198,6 +198,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   async function connect(command, answered) {
     const { base, start } = serviceOf()
     const identity = answered ?? await call(base, 'identity', {})
+    if (identity.down && !identity.refused) {
+      throw new Refusal(`No answer came from ${base} (the connection failed, was closed, or waited 8 seconds). Nothing was written. If a canvas runs there, wait for it and run this command again; otherwise start one with the command in next.`, start)
+    }
     if (identity.down) {
       throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
     }
@@ -470,11 +473,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const base = await connect(command, identity)
     const noService = (result) => result.refused
       ? new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
-      : new Refusal(`The Star Map service at ${base} did not answer, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
+      : unsure('did not answer')
+    const unsure = (what) => new Refusal(`The Star Map service at ${base} ${what}, so the change may or may not be written. Check the card with the command in next before running this command again.`, cmd('show', flag('card', id)))
+    // The service refuses before any byte of the map file changes only with a coded 403, 409 or 422.
+    const refusedBeforeWrite = (result) => [403, 409, 422].includes(result.status) && typeof result.body?.code === 'string'
     const send = async (action, body, retryCode) => {
       let result = await call(base, action, body)
       if (result.down) throw noService(result)
-      if (!result.ok && result.body?.code === retryCode) {
+      if (!result.ok && refusedBeforeWrite(result) && result.body.code === retryCode) {
         await call(base, 'load', {})
         result = await call(base, action, body)
         if (result.down) throw noService(result)
@@ -484,12 +490,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'add') {
       const existed = map.cards.has(id)
       const created = await send('create', { id, board, text }, 'missing-board')
+      if (!created.ok && !refusedBeforeWrite(created)) throw unsure(`answered ${created.status} without naming a refusal`)
       if (!created.ok) throw new Refusal(`${created.body?.error ?? `The service answered ${created.status}.`} Nothing was written.`, cmd('add', previewFlags))
       return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`) } }
     }
     const saved = await send('save', {
       id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true,
     }, 'missing-placement')
+    if (!saved.ok && !refusedBeforeWrite(saved)) throw unsure(`answered ${saved.status} without naming a refusal`)
     if (!saved.ok) {
       const now = readProductMap(mapFile).cards.find((card) => card.id === id)
       const stale = saved.body?.code === 'conflict' ? ` The card is now at revision ${now?.revision ?? 0}; read it again.` : ''
