@@ -1,6 +1,6 @@
 ---
 name: learn
-description: Write a closed task's learning entry from its records as a fresh dispatched worker that did not do the task, and, as first officer, read a running trial or open one proposed change of the method. Use when dispatched to the learn stage of a development task, and when a change in the learning workflow is opened, read or closed.
+description: Write a closed task's learning entry from its records as a fresh dispatched worker that did not do the task, run the nightly pass over a day's work as a fresh worker, and, as first officer, read a running trial or open one proposed change of the method. Use when dispatched to the learn stage of a development task, when asked for the nightly pass, and when a change in the learning workflow is opened, read or closed.
 ---
 Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this skill is invoked; on any other host open `PROTOCOL.md` at this plugin's root before you act).
 
@@ -24,6 +24,10 @@ You did not build, verify or review this task. Work from records, not from anyon
    - `Hurt:` what cost time, a return or a question to him that the method could have prevented. `nothing` when the records show nothing.
    - `Skipped:` a step the method required that changed nothing in this task. `nothing` when there was none.
 4. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
+
+## The nightly pass (a dispatched worker, by hand, one day)
+
+You did none of that day's work. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): list the day's changed plan, council and review cards from the card folders' git history, judge each finished, returned, removed or Skipped, read the day's Progress questions and the host's project memory files written that day, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout, committed with plain git and pushed (or, with no remote, say so in your report). Every `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
 
 ## The running trial (first officer)
 
