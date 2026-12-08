@@ -1,6 +1,6 @@
 # kc-journey-map
 
-The local Pilot fork adds [Product Map](PRODUCT-MAP.md) with one card record and multiple board placements.
+The local Pilot fork adds [Blueprint (藍圖)](PRODUCT-MAP.md) with one card record and multiple board placements.
 
 Draw a user journey from what a codebase actually does, or check an existing journey board
 against it. Every story carries a status — `gap`, `unverified` or `exists` — and an `exists`
@@ -226,6 +226,7 @@ The legacy loopback defaults remain unchanged; hosted acceptance, provider costs
 | Skill | Does |
 |---|---|
 | `kc-journey-map` | Map, plan-release, draw, check, and the optional sequence companion. The entrypoint for everything above |
+| `blueprint` | Reads and changes a Blueprint map file, starts its canvas, and carries the canvas to and from git, through `cli/blueprint.mjs` |
 | `kc-journey-progress` | Refreshes release story progress once from local Spacedock tasks and optionally draws that observation. Its derived display leaves authored status and evidence intact |
 
 `kc-journey-progress` needs each opted-in task to carry scalar `journey`,
