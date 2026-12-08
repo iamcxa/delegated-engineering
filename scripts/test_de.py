@@ -62,6 +62,16 @@ class DeCli(unittest.TestCase):
         result = self.run_bp(str(fake), "--map", "a b.json", "levels")
         self.assertEqual((result.returncode, result.stdout), (3, "--map|a b.json|levels|"))
 
+    def test_bp_dies_of_sigpipe_like_blueprint_does(self):
+        fake = self.project / "fakebin"
+        fake.mkdir()
+        (fake / "blueprint").write_text("#!/bin/sh\nexec yes x\n")
+        (fake / "blueprint").chmod(0o755)
+        script = f'"{sys.executable}" "{self.root / "bin" / "de"}" bp | head -c 1 >/dev/null; echo ${{PIPESTATUS[0]}}'
+        result = subprocess.run(["bash", "-c", script], env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"},
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.stdout.strip(), "141")
+
     def test_bp_without_blueprint_says_how_to_install_it(self):
         result = self.run_bp(str(self.project))
         self.assertEqual(result.returncode, 1)
