@@ -5,6 +5,7 @@
                                           exit 2 naming the clone command when the state checkout is missing
 """
 import json
+from functools import lru_cache
 import os
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import sys
 from pathlib import Path
 
 
+@lru_cache(maxsize=None)
 def resolve(root, folder, who):
     """(entity_dir, backend) of `folder` (relative to `root`), as `spacedock status --boot --json` reports; exits 2 with a diagnostic on any failure, a missing `spacedock` command included."""
     binary = os.environ.get("SPACEDOCK_BIN") or shutil.which("spacedock") or "spacedock"

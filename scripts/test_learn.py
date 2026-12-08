@@ -340,6 +340,7 @@ class ResolverAgrees(Fixture):
         page = self.root / "docs/dev/README.md"
         base = page.read_text()
         for line, want in PAGES:
+            state_root.resolve.cache_clear()
             page.write_text(base.replace("state: $inline\n", "" if line is None else line + "\n", 1))
             done = subprocess.run(["spacedock", "status", "--boot", "--json", "--workflow-dir", "docs/dev"], cwd=self.root,
                                   capture_output=True, text=True)
@@ -526,6 +527,39 @@ class Numbers(Fixture):
         self.git("commit", "-q", "--allow-empty", "-m", f'Revert "the merge"\n\nThis reverts commit {sha}.')
         self.git("checkout", "-q", "main")
         self.assertIn("came back: 0 of 1", self.learn("numbers", "LEARNING.md")[1])
+
+
+class LookupCount(Fixture):
+    NEEDS_SPACEDOCK = False
+
+    def test_check_looks_up_each_workflow_once(self):
+        shutil.rmtree(self.root / "docs/plan")
+        shutil.rmtree(self.root / "docs/review")
+        shutil.copytree(self.root / "docs/dev", self.root / "docs/dev2")
+        for folder in ("dev", "dev2"):
+            for card in (self.root / "docs" / folder).glob("*.md"):
+                if card.name != "README.md":
+                    card.unlink()
+            page = self.root / "docs" / folder / "README.md"
+            last = re.findall(r"^\s+- name: ([a-z0-9-]+)", page.read_text(), re.M)[-1]
+            for n in range(15):
+                (page.parent / f"card-{n}.md").write_text(f"---\nstatus: {last}\n---\n")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "spacedock"
+        stub.write_text(f"#!{sys.executable}\n" +
+                        "import json, os, sys\n"
+                        "assert sys.argv[1:4] == ['status', '--boot', '--json']\n"
+                        "folder = sys.argv[sys.argv.index('--workflow-dir') + 1]\n"
+                        "open(os.environ['CALLS'], 'a').write(folder + '\\n')\n"
+                        "print(json.dumps({'entity_dir': os.path.abspath(folder), 'state_backend': 'single-root'}))\n")
+        stub.chmod(0o755)
+        calls = self.root / "calls"
+        code, out = self.learn("check", "--hook", ".", env={"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                                                            "SPACEDOCK_BIN": "", "CALLS": str(calls)})
+        self.assertEqual(code, 0, out)
+        counts = calls.read_text().splitlines()
+        self.assertCountEqual(counts, ["docs/dev", "docs/dev2"], f"{len(counts)} calls: {counts}")
 
 
 class Check(Fixture):
