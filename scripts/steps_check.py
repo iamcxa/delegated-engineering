@@ -6,7 +6,9 @@
 The message asks something when it holds a non-blank line inside a ``` or ~~~ fence or a link (http:// or https://).
 A message that asks nothing passes without reading the record. The record holds `### Step <N>` blocks, each
 with `Asked:` and then `Ran:` with `Observed:`, or `Only he can: <what is left> — <why>`, or all three; lines
-before the first block are ignored. A field runs to the next field, heading or step; a command or link is covered only by an exact line or link of an `Asked:`. `Ran: none ...` counts as not run.
+before the first block are ignored. `Ran:` and `Observed:` count only with text on the label's own line, and
+`Ran: none ...` counts as not run. Every line inside a fence is a command and is covered only by an exact line of
+an `Asked:`; a link only by an equal link of an `Asked:`.
 Prints one line per problem and exits 1; otherwise prints `steps complete: <N> steps, <M> left to him` and
 exits 0. Exits 2 with one line on stderr when a file that is needed cannot be read.
 """
@@ -15,11 +17,10 @@ import sys
 from pathlib import Path
 
 STEP = re.compile(r"^###\s+Step\s+(\d+)\b")
-HEADING = re.compile(r"^#{1,6}\s")
 FIELD = re.compile(r"^(Asked|Ran|Observed|Only he can):[ \t]*(.*)$")
 FENCE = re.compile(r"^(`{3,}|~{3,})")
 LINK_START = re.compile(r"https?://")
-LINK_STOP = set(" \t\r\n<>\"'`]")
+LINK_STOP = set("<>\"'`]")
 SEPARATOR = re.compile(r"\s*(?:—|–|--)\s*|\s+-\s+")
 
 
@@ -28,12 +29,12 @@ def squash(text):
 
 
 def links(text):
-    """The links of the text, parentheses kept when balanced, trailing `.,;:` stripped."""
+    """The links of the text: each runs to whitespace, a closing quote, bracket or backtick, or an unmatched `)`."""
     found = []
     for start in LINK_START.finditer(text):
         end = start.start()
         depth = 0
-        while end < len(text) and text[end] not in LINK_STOP:
+        while end < len(text) and not text[end].isspace() and text[end] not in LINK_STOP:
             if text[end] == "(":
                 depth += 1
             elif text[end] == ")":
@@ -41,7 +42,7 @@ def links(text):
                     break
                 depth -= 1
             end += 1
-        found.append(text[start.start():end].rstrip(".,;:"))
+        found.append(text[start.start():end])
     return found
 
 
@@ -55,7 +56,7 @@ def asked_items(message):
         if fence:
             if opening and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
                 fence = None
-            elif not opening and stripped:
+            elif stripped:
                 items.append(squash(line))
         elif opening:
             fence = opening.group(1)
@@ -64,7 +65,7 @@ def asked_items(message):
 
 
 def steps(record):
-    """`[(number, {field: text})]` for each step block of the record, duplicates included."""
+    """`[(number, {field: text})]` for each step block; only `Asked:` and `Only he can:` continue on later lines."""
     found = []
     field = None
     for line in record.splitlines():
@@ -73,19 +74,15 @@ def steps(record):
             found.append((int(head.group(1)), {}))
             field = None
             continue
-        if HEADING.match(line):
-            found.append((None, {}))
-            field = None
-            continue
-        if not found or found[-1][0] is None:
+        if not found:
             continue
         match = FIELD.match(line)
         if match:
             field = match.group(1)
             found[-1][1][field] = match.group(2)
-        elif field:
+        elif field in ("Asked", "Only he can"):
             found[-1][1][field] += "\n" + line
-    return [(n, fields) for n, fields in found if n is not None]
+    return found
 
 
 def reason_after_separator(text):
@@ -107,7 +104,6 @@ def problems(items, found, message):
     flat = squash(message)
     for n, fields in found:
         asked = fields.get("Asked", "")
-        covered_lines.add(squash(asked))
         covered_lines.update(squash(line) for line in asked.splitlines() if line.strip())
         covered_links.update(links(asked))
         if n in seen:

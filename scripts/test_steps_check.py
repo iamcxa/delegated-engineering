@@ -91,11 +91,6 @@ class Check(unittest.TestCase):
         code, out, _ = self.run_check(rec, message(CMD))
         self.assertEqual((code, out), (0, ["steps complete: 1 steps, 1 left to him"]))
 
-    def test_observed_on_the_lines_below_counts(self):
-        rec = record("### Step 1\nAsked: " + CMD + "\nRan: in a fresh shell\nObserved:\n  exit 0\n  12 passed\n")
-        code, out, _ = self.run_check(rec, message(CMD))
-        self.assertEqual((code, out), (0, ["steps complete: 1 steps, 0 left to him"]))
-
     def test_empty_observed_does_not_count(self):
         rec = record("### Step 1\nAsked: " + CMD + "\nRan: in a fresh shell\nObserved:\n\n### Step 2\nAsked: x\n")
         code, out, _ = self.run_check(rec, message(CMD))
@@ -167,16 +162,6 @@ class Check(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("rm -rf build", out[0])
 
-    def test_inner_fence_in_a_longer_fence_is_all_commands(self):
-        msg = f"````\n{CMD}\n```\nrm -rf build\n```\n````\n"
-        code, out, _ = self.run_check(record(RAN), msg)
-        self.assertEqual((code, len(out)), (1, 1))
-        self.assertIn("rm -rf build", out[0])
-
-    def test_inner_fence_marker_lines_are_not_commands(self):
-        code, out, _ = self.run_check(record(RAN), f"````\n```\n{CMD}\n```\n````\n")
-        self.assertEqual((code, out), (0, ["steps complete: 1 steps, 0 left to him"]))
-
     def test_unclosed_fence_treats_the_rest_as_commands(self):
         code, out, _ = self.run_check(record(RAN), f"{FENCE}\n{CMD}\nthen do rm -rf build\n")
         self.assertEqual(code, 1)
@@ -199,12 +184,6 @@ class Check(unittest.TestCase):
         rec = record(step(1, url, "fetched", " 200"))
         code, out, _ = self.run_check(rec, f"See [x]({url}) now\n")
         self.assertEqual((code, out), (0, ["steps complete: 1 steps, 0 left to him"]))
-
-    def test_text_under_another_heading_is_not_observed(self):
-        rec = record(f"### Step 1\nAsked: {CMD}\nRan: in a fresh shell\nObserved:\n\n## Unrelated\nnotes\n")
-        code, out, _ = self.run_check(rec, message(CMD))
-        self.assertEqual(code, 1)
-        self.assertIn("step 1", out[0])
 
     def test_only_he_can_without_a_separator_is_held(self):
         rec = record(step(1, CMD, only="nothing needed from him at all"))
@@ -248,6 +227,57 @@ class Check(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(len(proc.stderr.strip().splitlines()), 1)
         self.assertIn("bad.md", proc.stderr)
+
+
+    def test_observed_text_only_on_the_lines_below_is_held(self):
+        rec = record("### Step 1\nAsked: " + CMD + "\nRan: in a fresh shell\nObserved:\n  exit 0\n  12 passed\n")
+        code, out, _ = self.run_check(rec, message(CMD))
+        self.assertEqual(code, 1)
+        self.assertIn("step 1", out[0])
+
+    def test_observed_with_text_on_its_line_and_more_below_passes(self):
+        rec = record("### Step 1\nAsked: " + CMD + "\nRan: in a fresh shell\nObserved: exit 0\n  12 passed\n  more\n")
+        code, out, _ = self.run_check(rec, message(CMD))
+        self.assertEqual((code, out), (0, ["steps complete: 1 steps, 0 left to him"]))
+
+    def test_empty_observed_then_an_indented_heading_and_notes_is_held(self):
+        rec = record("### Step 1\nAsked: " + CMD + "\nRan: in a fresh shell\nObserved:\n  ## Unrelated\n  notes\n")
+        code, out, _ = self.run_check(rec, message(CMD))
+        self.assertEqual(code, 1)
+        self.assertIn("step 1", out[0])
+
+    def test_empty_observed_then_text_and_a_dashed_underline_is_held(self):
+        rec = record("### Step 1\nAsked: " + CMD + "\nRan: in a fresh shell\nObserved:\nUnrelated\n---------\nnotes\n")
+        code, out, _ = self.run_check(rec, message(CMD))
+        self.assertEqual(code, 1)
+        self.assertIn("step 1", out[0])
+
+    def test_every_line_in_a_longer_fence_is_a_command_including_inner_markers(self):
+        msg = f"````\n{CMD}\n```\nrm -rf build\n```\n````\n"
+        code, out, _ = self.run_check(record(RAN), msg)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["not in any step: ```", "not in any step: rm -rf build"])
+
+    def test_other_fence_marker_line_inside_a_fence_is_a_command(self):
+        code, out, _ = self.run_check(record(RAN), f"{FENCE}\n{CMD}\n~~~ note\n{FENCE}\n")
+        self.assertEqual((code, out), (1, ["not in any step: ~~~ note"]))
+
+    def test_commands_joined_across_two_recorded_lines_are_held(self):
+        rec = record(step(1, "echo first\necho second", "in a fresh shell", " ok"))
+        code, out, _ = self.run_check(rec, message("echo first echo second"))
+        self.assertEqual((code, out), (1, ["not in any step: echo first echo second"]))
+
+    def test_link_in_angle_brackets_with_a_trailing_dot_is_held(self):
+        rec = record(step(1, "https://example.com/ready", "fetched", " 200"))
+        code, out, _ = self.run_check(rec, "See <https://example.com/ready.> now\n")
+        self.assertEqual(code, 1)
+        self.assertIn("https://example.com/ready.", out[-1])
+
+    def test_link_ending_a_sentence_is_held(self):
+        rec = record(step(1, "https://example.com/ready", "fetched", " 200"))
+        code, out, _ = self.run_check(rec, "The page is at https://example.com/ready.\n")
+        self.assertEqual(code, 1)
+        self.assertIn("https://example.com/ready.", out[-1])
 
 
 if __name__ == "__main__":
