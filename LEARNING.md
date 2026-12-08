@@ -287,3 +287,9 @@ Numbers against the records: `returns=0` counts the commits entering build (one)
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: The first timing probe exceeded the 150 ms limit on 19 of 20 passes because it looked up the state directory on every call. Separating lookup from scanning exposed the cost and led to a second probe with the directory cached, before build (task card, Scope timing probes; PR #37, Evidence).
 Skipped: The required PR review ran but did not change the candidate. It passed the verified head with two declined notes (review of PR #37, Findings N1 and N2).
+
+## docs/dev/release-0-1-5 2026-12-08T17:57+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=38 merge=b187032ca2f3cf84acaf3535ed57ad38e7da35ce
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The learning entry could not count elapsed time, returns, or review findings. The state history records the transition to build in 7fe9f45, but no commit has the build-dispatch subject the counter reads. The release review records one declined note, but names the task only in its body, not in the frontmatter the counter reads (`docs/review/public-pr-38.md`, `## Findings`, and `enterings` and `evidence` in `scripts/learn.py` at release merge b187032).
+Skipped: The required review changed neither version file. It approved the tested head and its only note was declined as pre-existing (`docs/review/public-pr-38.md`, `## Findings`).
