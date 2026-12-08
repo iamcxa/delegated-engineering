@@ -14,3 +14,5 @@ Invocation: `delegated-engineering:verify`
 4. When the scope holds a `Walk: agent | <criterion>` line, read the walk report the first officer gives you (`<task slug>/walk/<N>.md`) and judge each point where its worker stopped or guessed as a finding. For each such line your report carries `Walk run: agent | <the version, commit or address walked> | <evidence path> | <the criterion>`, or `Walk run: none | <reason> | <the criterion>` when you were given no walk report.
 5. Judge each finding by the rules of a round (the section "Rules of a round" of the review workflow page): only one that breaks a criterion or failure written in the scope before the build, with a failing test or a concrete reproduction, is material; the open-ended attack in step 2 is for the first round only.
 6. Report `Verdict: PASSED` or `Verdict: REJECTED`, the head, and each finding with the quoted line or output and whether it is material.
+
+Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.

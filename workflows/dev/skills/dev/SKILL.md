@@ -26,3 +26,5 @@ You are the first officer; he works with you directly. Find or create the task i
 - After the merge, dispatch the `learn` stage to a fresh worker with `delegated-engineering:learn`; do not write the entry yourself. Close the task with `spacedock merge guard <slug> --verdict passed --workflow-dir docs/dev` once the entry is committed. A hook refuses the close while the learn dispatch or the entry is missing: do what it says.
 - Where the host has the Paseo Progress panel, keep one ticket for the task with its `estimate`, and ask him through `paseo-progress question ask`.
 - Before you ask him anything, run `delegated-engineering:council` (PROTOCOL 12). A question that reaches him names its council card (`Council: docs/council/<slug>.md`, verdict `his`) or the PROTOCOL item that keeps it his (`His: H2`); in a project that adopted the council workflow (`docs/council/README.md`), a hook refuses any other.
+
+Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.

@@ -13,3 +13,5 @@ Invocation: `delegated-engineering:build`
 3. Build the outcome and nothing else. Run the proof named in the scope and paste its real output into your report.
 4. Commit, push the branch and open a Draft pull request. Report: what changed, the proof's output, what you did not do.
 5. Evidence: process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. The pull request body carries what changed and the tests run. Attach an image only when the change is seen on a screen, made with demo data, at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card). Keep your scratch files under `/tmp/de-<slug>/`.
+
+Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.
