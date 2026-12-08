@@ -164,6 +164,9 @@ const traditional = {
   cardAnswered: '已回覆',
   cardRuled: '裁決',
   cardClosed: '歸檔',
+  passRan: '已跑每日覆盤',
+  cardLearned: '已學習',
+  cardNotLearned: '未學習',
   cardRemoved: '移除',
 };
 
@@ -333,6 +336,9 @@ export const messages = defineTranslations({
       cardAnswered: 'Answered',
       cardRuled: 'Ruled',
       cardClosed: 'Archived',
+      passRan: 'Daily review ran',
+      cardLearned: 'Learned',
+      cardNotLearned: 'Not learned',
       cardRemoved: 'Removed',
     },
     'zh-Hant': traditional,

@@ -155,3 +155,32 @@ ${stage ? '          stage: ' + stage + '\n' : ''}          resolution:
   await rm(join(root, 'docs/plan/remove.md'));
   commit(root, day, '08:10');
 }
+
+export async function seedLearningDemo(root: string, day = demoDay) {
+  await put(root, 'docs/learn/README.md', workflow('records').replace('name: done', 'name: closed'));
+  const state = join(root, 'docs/learn/records');
+  await init(state);
+  git(state, ['branch', '-m', 'spacedock-state/learn']);
+  const changes = [
+    ['kept', 'Demo kept change', 'PASSED'],
+    ['reverted', 'Demo reverted change', 'REJECTED'],
+  ];
+  for (const [slug, title] of changes) await put(state, slug + '.md', contents(title, 'frame', ''));
+  commit(state, previousDay(day), '08:00');
+
+  for (const [slug, title, verdict] of changes) {
+    await put(state, slug + '.md', contents(title, 'closed', 'verdict: ' + verdict));
+  }
+  await mkdir(join(state, '_archive'));
+  await rename(join(state, 'reverted.md'), join(state, '_archive/reverted.md'));
+  const path = `daily/${day}.md`;
+  await put(state, path, '# Demo digest\n');
+  commit(state, day, '09:00');
+  const ref = String(git(state, ['rev-parse', 'HEAD'])).trim();
+
+  await put(state, path, '# Updated demo digest\n');
+  await put(state, 'daily/README.md', '# Not a digest\n');
+  await rename(join(state, 'kept.md'), join(state, '_archive/kept.md'));
+  commit(state, day, '09:10');
+  return { ref, time: iso(day, '09:00') };
+}

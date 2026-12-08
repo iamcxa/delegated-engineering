@@ -5,7 +5,7 @@ export const cardEvent = z.object({
   time: z.iso.datetime({ offset: true }),
   workflow: z.string(),
   card: z.string(),
-  event: z.enum(['opened', 'stage', 'asked', 'answered', 'council-ruled', 'closed', 'removed']),
+  event: z.enum(['opened', 'stage', 'asked', 'answered', 'council-ruled', 'closed', 'removed', 'pass-ran']),
   from: z.string().optional(),
   to: z.string().optional(),
   returned: z.literal(true).optional(),
