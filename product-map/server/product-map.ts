@@ -63,7 +63,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  const configured = process.env.PRODUCT_MAP_FILE
  if (!configured) return
  if (process.env.JOURNEY_PRIVATE_DIR || process.env.JOURNEY_HUMAN_CONFIG) {
-  throw new Error('The product map is available only in the local development canvas.')
+  throw new Error('Blueprint is available only in the local development canvas.')
  }
  const file = resolve(configured)
  let queue: Promise<unknown> = Promise.resolve()
