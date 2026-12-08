@@ -7,9 +7,13 @@
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
                                -> <reason>`; exit 2 when the members are not exactly the three its class seats, or an
                                answer names no option of the card or no PROTOCOL item that keeps it his
+  council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
+                               `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
+                               contradicted, 2 when the card has no question or a premise block has no `$ ` command
   council.py brief <card>     the whole prompt one member answers from in one turn: the member skill's steps, the
-                               card's `## Question` and `## Premises tried`, the plugin's OUTCOMES.md and PROTOCOL.md,
-                               and the project's accepted ADRs; exit 2 when the card has no question
+                               card's `## Question`, `## Premises tried` and `## Facts`, every question he answered in
+                               Progress in this repository, the plugin's OUTCOMES.md and PROTOCOL.md, and the project's
+                               accepted ADRs; exit 2 when the card has no question
   council.py guard             a host hook: one tool call as JSON on stdin; in a project that adopted the council
                                workflow (`docs/council/README.md`), exit 2 refuses a question to him through
                                `paseo-progress question ask`, the Progress question tool or the Progress tool's
@@ -19,6 +23,7 @@
                                and tally both say `his`, or whose `verdict: unavailable` gives a reason under
                                `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5 or 11
 """
+import hashlib
 import json
 import re
 import shlex
@@ -30,12 +35,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
 # His words, Progress question Q80 B (2026-12-08): a simple question goes to three middle-tier models at high
-# reasoning; a complex one to the three top-tier models (Opus, Sol, Gemini) at medium reasoning.
+# reasoning; a complex one to the three top-tier models at medium reasoning. Tiers are the dev workflow's model table.
 MEMBERS = {
-    "simple": [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6-luna", "high"),
-               ("antigravity", "gemini-4-carbon", "high")],
+    "simple": [("claude", "claude-sonnet-5-5", "high"), ("codex", "gpt-6.1-terra", "high"),
+               ("antigravity", "gemini-4-neon", "high")],
     "complex": [("claude", "claude-opus-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
-                ("antigravity", "gemini-4-neon", "medium")],
+                ("antigravity", "gemini-4-carbon", "medium")],
 }
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
@@ -171,6 +176,94 @@ def card_hands_back(card):
 
 
 PLUGIN = Path(__file__).resolve().parent.parent
+PREMISE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1[ \t]*$", re.S | re.M)
+
+
+def project_root(card):
+    root = card.resolve().parent
+    while root != root.parent and not (root / "docs/council/README.md").is_file():
+        root = root.parent
+    return root
+
+
+def premises(text):
+    """(command, output) per `premise` block: its first line is `$ <command>`, the rest what it printed."""
+    found = []
+    for match in PREMISE.finditer(section(text, "Premises tried", fences=True)):
+        first, _, output = match.group(2).partition("\n")
+        if not first.startswith("$ "):
+            return None
+        found.append((first[2:].strip(), output))
+    return found
+
+
+def printed(output):
+    return "\n".join(line.rstrip() for line in output.splitlines()).strip("\n")
+
+
+def facts(card):
+    """Runs every premise again; returns (the `## Facts` body, how many contradicted), or None when unreadable."""
+    text = card.read_text()
+    found = premises(text)
+    if not section(text, "Question").strip() or found is None:
+        return None
+    lines, contradicted = [], 0
+    for command, output in found:
+        try:
+            run = subprocess.run(["bash", "-c", command], cwd=project_root(card), capture_output=True, text=True,
+                                 timeout=120)
+            now = run.stdout + run.stderr
+        except subprocess.TimeoutExpired:
+            now = "(timed out after 120 seconds)"
+        if printed(now) == printed(output):
+            lines.append(f"- holds: `{command}`")
+        else:
+            contradicted += 1
+            lines.append(f"- contradicted: `{command}` now prints:\n\n```text\n{printed(now)}\n```")
+    lines.append(f"\nfacts: {len(found) - contradicted} holds, {contradicted} contradicted")
+    return "\n".join(lines) + "\n", contradicted
+
+
+def write_facts(card, body):
+    text = card.read_text()
+    masked = re.sub(FENCE, lambda block: re.sub(r"[^\n]", " ", block.group(0)), text, flags=re.S | re.M)
+    match = re.search(r"^## Facts\n(.*?)(?=^## |\Z)", masked, re.S | re.M)
+    if match:
+        text = text[:match.start(1)] + "\n" + body + "\n" + text[match.end(1):]
+    else:
+        text = text.rstrip("\n") + "\n\n## Facts\n\n" + body
+    card.write_text(text)
+
+
+def progress_files(root):
+    """The Progress plugin's record of each worktree of this repository: one folder per worktree, named for the
+    worktree's real path (`<name>-<first 8 of its sha1>`) under ~/.local/state/paseo-progress."""
+    listed = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"], capture_output=True, text=True)
+    trees = [line[9:] for line in listed.stdout.splitlines() if line.startswith("worktree ")] or [str(root)]
+    for tree in trees:
+        real = str(Path(tree).resolve())
+        folder = f"{Path(real).name}-{hashlib.sha1(real.encode()).hexdigest()[:8]}"
+        yield Path(real).name, Path.home() / ".local/state/paseo-progress" / folder / "progress.jsonl"
+
+
+def answered(root):
+    """Every question he answered in Progress in this repository, in his words, none selected out."""
+    lines = []
+    for name, path in progress_files(root):
+        try:
+            events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        except (OSError, ValueError):
+            continue
+        asked = {e.get("id"): e for e in events if e.get("type") == "question.ask"}
+        answers = {e.get("id"): e for e in events if e.get("type") == "question.answer"}
+        for qid, answer in answers.items():
+            ask = asked.get(qid, {})
+            choice = str(answer.get("choice", ""))
+            option = next((o for o in ask.get("options") or [] if o.get("letter") == choice), None)
+            picked = f"{choice} ({option.get('label')}: {option.get('consequence')})" if option else choice
+            words = f' His words: "{answer["words"]}"' if answer.get("words") else ""
+            lines.append(f"- {name} {qid} {ask.get('title', '')}: {ask.get('question', '')} He chose {picked}.{words}")
+    return "\n".join(lines) or "(no answered question found)"
 
 
 def brief(card):
@@ -179,14 +272,14 @@ def brief(card):
     question = section(text, "Question", fences=True).strip()
     if not question:
         return None
-    root = card.resolve().parent
-    while root != root.parent and not (root / "docs/council/README.md").is_file():
-        root = root.parent
+    root = project_root(card)
     member = (PLUGIN / "workflows/council/skills/council-member/SKILL.md").read_text().split("---", 2)[2]
     member = "\n".join(line for line in member.splitlines() if not line.startswith("Protocol:"))
     parts = [member.strip(), "This is analysis only. Do NOT edit, create, or delete any files. Do NOT write code. "
              "Do not open files, run commands or call tools: everything you need is below.",
-             "## Question\n\n" + question, "## Premises tried\n\n" + (section(text, "Premises tried", fences=True).strip() or "(none)")]
+             "## Question\n\n" + question, "## Premises tried\n\n" + (section(text, "Premises tried", fences=True).strip() or "(none)"),
+             "## Facts\n\n" + (section(text, "Facts", fences=True).strip() or "(none)"),
+             "## His answered questions\n\n" + answered(root)]
     for name in ("OUTCOMES.md", "PROTOCOL.md"):
         parts.append(f"## {name}\n\n" + (PLUGIN / name).read_text().strip())
     for adr in sorted((root / "docs/adr").glob("[0-9]*.md")):
@@ -244,7 +337,7 @@ def main(argv):
         if why:
             print(why, file=sys.stderr)
         return code
-    if len(argv) != 3 or argv[1] not in ("classify", "tally", "brief"):
+    if len(argv) != 3 or argv[1] not in ("classify", "tally", "brief", "facts"):
         print(__doc__.strip())
         return 2
     try:
@@ -252,6 +345,14 @@ def main(argv):
     except OSError as error:
         print(f"cannot read {argv[2]}: {error}")
         return 2
+    if argv[1] == "facts":
+        result = facts(Path(argv[2]))
+        if result is None:
+            print("the card has no `## Question`, or a `premise` block does not start with `$ <command>`")
+            return 2
+        write_facts(Path(argv[2]), result[0])
+        print(result[0].splitlines()[-1])
+        return 1 if result[1] else 0
     if argv[1] == "brief":
         prompt = brief(Path(argv[2]))
         if prompt is None:
