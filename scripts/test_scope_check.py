@@ -55,9 +55,7 @@ class Check(unittest.TestCase):
 
     def test_missing_inputs_is_named(self):
         code, out = run(self.card(NO_INPUTS))
-        self.assertEqual(code, 1)
-        self.assertIn("Inputs:", out)
-        self.assertNotIn("Outputs:", out)
+        self.assertEqual((code, out.strip()), (1, "Inputs: is missing"))
 
     def test_an_empty_line_counts_as_missing(self):
         code, out = run(self.card(NONE.replace("Inputs: a card path", "Inputs:")))
@@ -80,8 +78,10 @@ class Check(unittest.TestCase):
 
     def test_fenced_blocks_are_not_scope(self):
         fence = "```\nInputs: a\nOutputs: b\nCrosses: none\n```\n"
-        self.assertEqual(run(self.card(HEAD + "## Scope\n\n" + fence))[0], 1)
-        self.assertEqual(run(self.card(TWO.replace("Crosses: plugin, Review Web\n", "Crosses: plugin, Review Web\n```\nContract: plugin -> Review Web: x\n```\n")))[0], 1)
+        code, out = run(self.card(HEAD + "## Scope\n\n" + fence + PATH))
+        self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
+        code, out = run(self.card(TWO.replace("Crosses: plugin, Review Web\n", "Crosses: plugin, Review Web\n```\nContract: plugin -> Review Web: x\n```\n")))
+        self.assertEqual((code, out.strip()), (1, "Contract: plugin -> Review Web: is missing (a boundary named in Crosses:)"))
         self.assertEqual(run(self.card(HEAD + "```\n## Scope\n\n" + FULL.format(crosses="none", extra="") + "```\n"))[0], 2)
 
     def test_a_fenced_heading_does_not_end_the_section(self):
@@ -89,7 +89,8 @@ class Check(unittest.TestCase):
         self.assertEqual(run(self.card(HEAD + FULL.format(crosses="plugin, Review Web", extra=extra)))[0], 0)
 
     def test_a_level_one_heading_ends_the_scope(self):
-        self.assertEqual(run(self.card(HEAD + "## Scope\n\nnothing\n\n# Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))[0], 1)
+        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + "\n# Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
+        self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
 
     def test_a_blank_repeated_field_counts_as_repeated(self):
         code, out = run(self.card(NONE + "Inputs:\n"))
@@ -117,16 +118,15 @@ class Check(unittest.TestCase):
     def test_path_lines_in_a_fence_do_not_count(self):
         fenced = NONE.replace(PATH, "```\n" + PATH + "```\n")
         code, out = run(self.card(fenced))
-        self.assertEqual(code, 1)
-        for name in ("Shortest path", "Does not touch", "Why not shorter"):
-            self.assertIn(f"{name}: is missing", out)
+        self.assertEqual((code, out.strip()), (1, "Shortest path: is missing\nDoes not touch: is missing\nWhy not shorter: is missing"))
 
     def test_the_list_and_bold_forms_of_the_path_lines_count(self):
         bold = NONE.replace("Shortest path: one change", "- **Shortest path:** one change").replace("Why not shorter:", "* Why not shorter:")
         self.assertEqual(run(self.card(bold)), (0, "ok\n"))
 
     def test_lines_in_another_section_do_not_count(self):
-        self.assertEqual(run(self.card(HEAD + "## Scope\n\nnothing\n\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))[0], 1)
+        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + "\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
+        self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
 
 
 @unittest.skipUnless(shutil.which("spacedock"), "needs the spacedock command on PATH")
