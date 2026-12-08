@@ -24,12 +24,14 @@ export const eventTypes = {
   endsSoon: '◈',
   continuity: '≡',
   waitingNotice: '◴',
+  cardActivity: '◇',
   other: '◇',
 };
 
 export type EventType = keyof typeof eventTypes;
 
 export function eventType(event: Event): EventType {
+  if (event.cardEvent) return 'cardActivity';
   switch (event.action) {
     case 'WAIT': return 'waiting';
     case 'LOOK': return 'look';
@@ -223,6 +225,11 @@ export function applyWatches(events: Event[], watches: WatchStates | undefined):
 
 export function insertAppended(loaded: Event[], appended: Event[]): Event[] {
   const known = new Set(loaded.map(rowKey));
-  const added = appended.filter(event => !known.has(rowKey(event)));
+  const added = appended.filter(event => {
+    const key = rowKey(event);
+    if (known.has(key)) return false;
+    known.add(key);
+    return true;
+  });
   return added.length ? [...loaded, ...added].sort(compareEvents) : loaded;
 }

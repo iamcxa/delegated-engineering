@@ -1,4 +1,4 @@
-type Order = { id: number | string; time?: string };
+type Order = { id: number | string; time?: string; cardEvent?: object };
 
 export function compareEvents(a: Order, b: Order): number {
   const at = (event: Order) => event.time ? Date.parse(event.time) : -Infinity;
@@ -7,5 +7,5 @@ export function compareEvents(a: Order, b: Order): number {
 }
 
 export function rowKey(event: Order): string {
-  return typeof event.id === 'number' ? String(event.id) : 'journal-' + event.id;
+  return event.cardEvent ? String(event.id) : typeof event.id === 'number' ? String(event.id) : 'journal-' + event.id;
 }

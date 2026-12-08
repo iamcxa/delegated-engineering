@@ -1,3 +1,6 @@
+import { CouncilPanel } from './council';
+import { cardEventLabel } from './council-rows';
+import type { CardEvent } from '../shared/timeline';
 import { Schedules } from './schedules';
 import { LiveAgentNames } from './live-agents';
 import { DetailField, FilterIcon, GroupHeading, HintText, MessageCard, OpenAgent, PanelRow, StateBadge, TimeLabel, Tooltip, useTooltip, useTooltipLayer, type TooltipLayer } from './components';
@@ -28,12 +31,13 @@ const noLayer: TooltipLayer = { show: () => {}, hide: () => {} };
 const monospace = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
 type Filter = 'type' | 'agent' | 'date' | 'scope';
+type DropdownId = Filter | 'council-scope';
 type Mode = 'time' | 'agent';
 type Control = ElementRef<typeof Pressable>;
 type Colors = PluginWorkspacePanelProps['theme']['colors'];
 
 function Dropdown({ id, label, fullLabel, hint, value, options, expanded, toggle, choose, colors, extra, retry }: {
-  id: Filter;
+  id: DropdownId;
   label: string;
   fullLabel?: string;
   hint?: TooltipLayer;
@@ -73,11 +77,11 @@ function Dropdown({ id, label, fullLabel, hint, value, options, expanded, toggle
         testID={`watcher-${id}`} onPress={toggle}
         {...{ onKeyDown: (event: Parameters<typeof keyboard>[0]) => keyboard(event, current) }}
         style={({ pressed }) => ({
-          minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8,
+          minHeight: id === 'council-scope' ? 31 : 36, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: id === 'council-scope' ? 10 : 8,
           borderWidth: 1, borderColor: colors.border, borderRadius: 8,
           backgroundColor: pressed || expanded ? colors.surface1 : colors.surface0,
         })}>
-        <FilterIcon kind={id} color={colors.foregroundMuted} />
+        {id !== 'council-scope' && <FilterIcon kind={id} color={colors.foregroundMuted} />}
         <Text testID={`watcher-${id}-label`} numberOfLines={1}
           style={{ flexShrink: 1, minWidth: 0, color: colors.foreground, fontSize: 13 }}>{label}</Text>
         <View aria-hidden testID={`watcher-${id}-arrow`}
@@ -89,8 +93,8 @@ function Dropdown({ id, label, fullLabel, hint, value, options, expanded, toggle
       </Pressable>
       {expanded && (
         <View role={'listbox' as ComponentProps<typeof View>['role']} nativeID={`watcher-${id}-options`} style={{
-          position: 'absolute', top: 40, ...(id === 'date' ? { right: 0, minWidth: 170 } : { left: 0, minWidth: 124 }), width: '100%',
-          ...(id === 'scope' ? { right: 0, left: undefined, width: 250 } : {}),
+          position: 'absolute', top: id === 'council-scope' ? 30 : 40, ...(id === 'scope' ? { right: 0, width: 250 } : id === 'date' ? { right: 0, minWidth: 170, width: '100%' }
+            : { left: 0, minWidth: id === 'council-scope' ? 140 : 124, width: '100%' }),
           borderWidth: 1, borderRadius: 6, borderColor: colors.border, backgroundColor: colors.surface1,
           maxHeight: 245,
         }}>
@@ -193,6 +197,7 @@ export const panelViews = [
   { key: 'overview', hasContent: false },
   { key: 'activity', hasContent: true },
   { key: 'schedules', hasContent: true },
+  { key: 'councilTitle', hasContent: true },
   { key: 'metrics', hasContent: false },
 ] as const;
 
@@ -227,6 +232,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
   const padding = layout.compact ? 12 : 16;
   const { locale, t } = useTranslation(messages);
   const lang = language(locale);
+  const [councilDetail, setCouncilDetail] = useState<{ slug: string; projectKey: string; event?: CardEvent } | null>(null);
   const [view, setView] = useState<PanelView>('activity');
   const [healthPinned, setHealthPinned] = useState(false);
   const [healthHover, setHealthHover] = useState(false);
@@ -274,7 +280,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
       if (activeScope.current !== asked) return;
       setDays(next.days ?? []);
       if (!last || next.replace) {
-        snapshot.current = next;
+        snapshot.current = { ...next, events: insertAppended([], next.events) };
         watchSeen.current = {};
         setDetail(null);
         setSelected(null);
@@ -384,6 +390,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
   const [agent, setAgent] = useState('');
   const [search, setSearch] = useState('');
   const [mode, setMode] = useState<Mode>('time');
+  const [dateEntry, setDateEntry] = useState('');
   const [filter, setFilter] = useState<Filter | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [selectedKey, setSelected] = useState<string | null>(null);
@@ -455,6 +462,10 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
     const [, month, dayOfMonth] = key.split('-');
     return t('date', { month, day: dayOfMonth });
   };
+  const dateMillis = Date.parse(dateEntry);
+  const dateValid = /^\d{4}-\d{2}-\d{2}$/u.test(dateEntry) && Number.isFinite(dateMillis)
+    && new Date(dateMillis).toISOString().startsWith(dateEntry);
+  const jumpToDay = () => { if (dateValid) { applyDay(dateEntry); setDateEntry(''); } };
   const shortDay = day.slice(5).replace('-', '/');
   const scopeName = day ? shortDay : t('allDays');
   const searchPlaceholder = page?.total != null && !lookingUp ? t(day ? 'searchCountDay' : 'searchCount',
@@ -468,7 +479,8 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
     borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface1 } as const;
   const mainHint = useTooltipLayer();
   const detailHint = useTooltipLayer();
-  const kindLabel = (event: Event) => eventType(event) === 'other' && event.condition
+  const cardLabel = (event: CardEvent) => cardEventLabel(event, (key, args) => (t as (key: string, args: object) => string)(key, args ?? {}));
+  const kindLabel = (event: Event) => event.cardEvent ? cardLabel(event.cardEvent) : eventType(event) === 'other' && event.condition
     ? event.condition : t(eventType(event));
   const agentAddress = (identity: Identity | null) => identity ? identity.id + '@' + identity.host : t('unknown');
   const recipientLabel = (identity: Identity | null) => agents.get(identityKey(identity))?.title[lang]
@@ -537,8 +549,30 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
   }
 
   function renderRow(event: Event) {
-    const kind = eventType(event);
     const key = rowKey(event);
+    if (event.cardEvent) {
+      const entry = event.cardEvent;
+      const council = entry.workflow === 'council';
+      const font = Platform.OS === 'web' ? { fontFamily: 'system-ui' } : {};
+      const body = <>
+        <Text style={{ ...muted, ...font, lineHeight: 19.2, width: 46, textAlign: 'right', fontVariant: ['tabular-nums'] }}>
+          {new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: page?.timeZone }).format(new Date(entry.time))}
+        </Text>
+        <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 20.8, ...font, flex: 1 }}>
+          <Text style={{ color: council ? colors.accent : colors.foregroundMuted, fontSize: 11, borderWidth: 1,
+            borderRadius: 4, borderColor: council ? colors.accent : colors.border, paddingHorizontal: 5 }}>
+            {council ? t('councilTitle') : entry.workflow}
+          </Text>{'  '}{cardLabel(entry)}
+          {entry.detail && <Text style={muted}>{'　'}{entry.detail}</Text>}
+        </Text>
+      </>;
+      const style = { flexDirection: 'row', gap: 10, paddingVertical: 6, paddingHorizontal: 4, borderRadius: 6 } as const;
+      return council && event.projectKey ? <Pressable key={key} testID={`watcher-row-${key}`} accessibilityRole="button"
+        onPress={() => { setFilter(null); setCouncilDetail({ slug: entry.card, projectKey: event.projectKey!, event: entry }); }}
+        style={({ pressed }) => ({ ...style, backgroundColor: pressed ? colors.surface1 : undefined })}>{body}</Pressable>
+        : <View key={key} testID={`watcher-row-${key}`} style={style}>{body}</View>;
+    }
+    const kind = eventType(event);
     const isSelected = selectedKey === key;
     const subject = subjectLabel(identityKey(event.subject));
     const owner = registrarLabel(registrarKey(event));
@@ -697,7 +731,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
             {query.isError && page && <Text style={muted}>{t('healthRefreshFailed')}</Text>}
           </View>}
           </View>
-          <Pressable testID="watcher-refresh" accessibilityRole="button" accessibilityLabel={t('refresh')}
+          {view !== 'councilTitle' && !councilDetail && <Pressable testID="watcher-refresh" accessibilityRole="button" accessibilityLabel={t('refresh')}
             accessibilityState={{ busy: showing.isFetching }} onPress={refresh}
             onHoverIn={() => setRefreshFace(face => ({ ...face, hover: true }))} onHoverOut={() => setRefreshFace(face => ({ ...face, hover: false }))}
             onFocus={() => setRefreshFace(face => ({ ...face, focus: true }))} onBlur={() => setRefreshFace(face => ({ ...face, focus: false }))}
@@ -707,16 +741,17 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
               backgroundColor: refreshFace.hover || refreshFace.focus ? colors.surface1 : 'transparent' }}>
               <Text aria-hidden style={{ color: colors.accent, fontSize: 15, lineHeight: 18 }}>↻</Text>
             </View>
-          </Pressable>
+          </Pressable>}
         </>}
       </View>
       <View testID="watcher-navigation-row" style={{ zIndex: filter === 'scope' ? 3 : 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: padding, paddingVertical: 5, borderBottomWidth: 1, borderColor: colors.border }}>
         <View testID="watcher-views" accessibilityRole="tablist" accessibilityLabel={t('views')} style={{ flexDirection: 'row' }}>
           {visibleViews.map(({ key: tab }) => (
-            <Pressable key={tab} testID={`watcher-tab-${tab}`} accessibilityRole="tab" aria-selected={view === tab}
+            <Pressable key={tab} testID={`watcher-tab-${tab === 'councilTitle' ? 'council' : tab}`} accessibilityRole="tab" aria-selected={view === tab}
               onPress={() => {
                 closeHealth();
+                setCouncilDetail(null);
                 if (tab !== 'activity') {
                   setFilter(null); setDetail(null); setShowRaw(false);
                   mainHint.layer.hide(); detailHint.layer.hide();
@@ -729,7 +764,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
             </Pressable>
           ))}
         </View>
-        {view === 'activity' && source !== 'not-found' &&
+        {view === 'activity' && !councilDetail && source !== 'not-found' &&
           <View testID="watcher-grouping" accessibilityRole="tablist" accessibilityLabel={t('grouping')}
             style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View pointerEvents="none" style={{ position: 'absolute', top: 11, bottom: 11, left: 0, right: 0,
@@ -757,16 +792,25 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
         {view === 'schedules' && source !== 'not-found' && scopeControl}
       </View>
       {source === 'fixed' && <LiveAgentNames hostId={host.id} events={events} targets={scheduleTargets} onCatalog={setLiveCatalog} />}
-      {source === 'not-found' && <View testID="watcher-not-found" style={{ padding, gap: 4 }}>
+      {source === 'not-found' && view !== 'councilTitle' && <View testID="watcher-not-found" style={{ padding, gap: 4 }}>
         <Text accessibilityRole="header" style={heading}>{t('sourceNotFound')}</Text>
         <Text style={muted}>{t('expectedPath', { path: page?.expectedPath ?? '' })}</Text>
         <Text style={muted}>{t('installWatcherHint')}</Text>
       </View>}
       {source !== 'not-found' && view === 'schedules' && <Schedules data={scheduleData} scoped={effectiveChoice !== 'all'} lookupFailed={effectiveChoice !== 'all' ? scheduleFailed : 0} retry={lookups.retry} catalog={catalog} loading={scheduleQuery.isPending || scheduleDerived.looking || schedulesLooking} error={scheduleQuery.isError} theme={theme} layout={layout} host={host} navigation={navigation} />}
-      {view !== 'activity' && view !== 'schedules' && <Text testID="watcher-purpose" style={{ ...muted, padding: padding }}>{t(({ overview: 'overviewPurpose', schedules: 'schedulesPurpose', metrics: 'metricsPurpose' } as const)[view])}</Text>}
-      {source !== 'not-found' && <View ref={mainHint.surface} testID="watcher-tooltip-surface" collapsable={false} accessibilityElementsHidden={!!detail || view !== 'activity'}
-        importantForAccessibility={detail || view !== 'activity' ? 'no-hide-descendants' : 'auto'}
-        pointerEvents={detail || view !== 'activity' ? 'none' : 'auto'} style={{ flex: 1, minHeight: 0, display: view === 'activity' ? 'flex' : 'none' }}>
+      {view === 'councilTitle' && !councilDetail && <View style={{ zIndex: 3, flexDirection: 'row', marginTop: 6, marginBottom: 10, paddingHorizontal: 16 }}>
+        <Dropdown id="council-scope" value={effectiveChoice === 'all' ? 'all' : 'project'}
+          label={t('scopeButton', { scope: t(effectiveChoice === 'all' ? 'councilScopeAll' : 'councilScopeHere') })}
+          options={[[ 'project', t('councilScopeHere') ], [ 'all', t('councilScopeAll') ]]}
+          expanded={filter === 'scope'} toggle={() => setFilter(filter === 'scope' ? null : 'scope')}
+          choose={value => { setChoice(value === 'all' ? 'all' : 'workspace'); setFilter(null); }} colors={colors} />
+      </View>}
+      {(view === 'councilTitle' || councilDetail) && <CouncilPanel theme={theme} workspaceId={workspaceId}
+        all={effectiveChoice === 'all'} selection={councilDetail} select={setCouncilDetail} />}
+      {view !== 'activity' && view !== 'schedules' && view !== 'councilTitle' && <Text testID="watcher-purpose" style={{ ...muted, padding: padding }}>{t(({ overview: 'overviewPurpose', schedules: 'schedulesPurpose', metrics: 'metricsPurpose' } as const)[view])}</Text>}
+      {source !== 'not-found' && <View ref={mainHint.surface} testID="watcher-tooltip-surface" collapsable={false} accessibilityElementsHidden={!!detail || !!councilDetail || view !== 'activity'}
+        importantForAccessibility={detail || councilDetail || view !== 'activity' ? 'no-hide-descendants' : 'auto'}
+        pointerEvents={detail || councilDetail || view !== 'activity' ? 'none' : 'auto'} style={{ flex: 1, minHeight: 0, display: view === 'activity' && !councilDetail ? 'flex' : 'none' }}>
         <View style={{ zIndex: 1, backgroundColor: colors.surface0 }}>
           <View testID="watcher-filter-area" style={{ paddingHorizontal: padding, paddingVertical: 8, gap: 6,
             borderBottomWidth: 1, borderColor: colors.border }}>
@@ -797,7 +841,17 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
                 options={[[ '', t('allDays') ], ...(lookingUp ? [] : days).map(({ day: key, count }): [string, string, string] =>
                   [key, key.replaceAll('-', '/'), t('dayTotal', { count })])]}
                 expanded={filter === 'date'} toggle={() => { closeHealth(); setFilter(filter === 'date' ? null : 'date'); }}
-                choose={applyDay} colors={colors} />
+                choose={applyDay} colors={colors} extra={
+                  <View style={{ padding: 8, gap: 6, borderTopWidth: 1, borderColor: colors.border }}>
+                    <TextInput testID="watcher-date-entry" value={dateEntry} onChangeText={setDateEntry} onSubmitEditing={jumpToDay}
+                      accessibilityLabel={t('dayEntry')} placeholder="YYYY-MM-DD" placeholderTextColor={colors.foregroundMuted}
+                      autoCapitalize="none" autoCorrect={false} style={{ color: colors.foreground, fontSize: 13 }} />
+                    <Pressable testID="watcher-date-go" accessibilityRole="button" disabled={!dateValid}
+                      accessibilityState={{ disabled: !dateValid }} onPress={jumpToDay}>
+                      <Text style={{ color: dateValid ? colors.accent : colors.foregroundMuted, fontSize: 13 }}>{t('dayGo')}</Text>
+                    </Pressable>
+                  </View>
+                } />
             </View>
           </View>
         </View>

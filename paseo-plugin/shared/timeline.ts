@@ -1,0 +1,19 @@
+import { z } from 'zod';
+
+export const cardEvent = z.object({
+  id: z.string(),
+  time: z.iso.datetime({ offset: true }),
+  workflow: z.string(),
+  card: z.string(),
+  event: z.enum(['opened', 'stage', 'asked', 'answered', 'council-ruled', 'closed', 'removed']),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  gate: z.string().optional(),
+  decision: z.string().optional(),
+  verdict: z.string().optional(),
+  choice: z.string().optional(),
+  ref: z.string().optional(),
+  detail: z.string().optional(),
+});
+
+export type CardEvent = z.infer<typeof cardEvent>;

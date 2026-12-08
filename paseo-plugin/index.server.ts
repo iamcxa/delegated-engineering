@@ -7,13 +7,15 @@ import { ActivityIndex } from './server/activity-index.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
 import { readActivity, readJournal, readHealth } from './server/reader.ts';
-import { readCouncil } from './server/council.ts';
+import { CardReader } from './server/council.ts';
+import { activityDayKey } from './shared/day-key.ts';
 import { councilCards } from './shared/council.ts';
 
 export default function contribute(server: PluginServerContext) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
   let index: { directory: string; reader: ActivityIndex } | undefined;
   let membership: Membership | undefined;
+  const cards = new CardReader();
   server.handle(recent, async (request) => {
     const source = await resolveSource(fixtureDirectory);
     if (source.kind === 'not-found') {
@@ -64,7 +66,24 @@ export default function contribute(server: PluginServerContext) {
     const reader = index?.directory === directory ? index.reader : new ActivityIndex(directory);
     index = { directory, reader };
     const [page, watcherHealth, agents] = await Promise.all([
-      reader.read(request, () => membership ??= new Membership(context.paseo)),
+      reader.read(request, () => membership ??= new Membership(context.paseo), async () => {
+        const scope = request.scope;
+        if (!scope || 'pending' in scope) return { events: [], incomplete: false };
+        const day = request.day ?? activityDayKey(Intl.DateTimeFormat().resolvedOptions().timeZone)(new Date().toISOString())!;
+        try {
+          const roots = await (membership ??= new Membership(context.paseo)).projectRoots(scope.choice === 'all' ? undefined : scope.workspaceId);
+          const reads = await Promise.allSettled(roots.map(async project => ({ project, ...await cards.timeline(project.root, day) })));
+          return {
+            incomplete: reads.some(result => result.status === 'rejected' || !!result.value.unreadable),
+            events: reads.flatMap(result => result.status !== 'fulfilled' ? [] : result.value.events.map(event => ({
+              id: event.id, time: event.time, message: event.detail ?? '', raw: '',
+              subject: null, registrar: null, recipient: null, cardEvent: event, projectKey: result.value.project.key,
+            }))),
+          };
+        } catch {
+          return { events: [], incomplete: true };
+        }
+      }),
       readHealth(directory).catch(() => ({ state: 'unreadable' as const })),
       source.kind === 'fixture' ? readFile(join(directory, 'catalog.json'), 'utf8')
         .then(raw => catalog.parse(JSON.parse(raw))).catch(() => null) : [],
@@ -72,12 +91,20 @@ export default function contribute(server: PluginServerContext) {
     return { ...page, source: source.kind, health: watcherHealth, catalog: agents ?? [],
       incomplete: page.incomplete || agents === null };
   });
-  server.handle(councilCards, async ({ workspaceId }, context) => {
-    const list = await context.paseo.workspaces.list({ filter: { idPrefix: workspaceId, includeBackground: true }, page: { limit: 20 } });
-    const workspace = list.entries.find(entry => entry.id === workspaceId);
-    if (!workspace) return { state: 'no-workspace' as const, cards: [], unreadable: 0 };
-    const read = await readCouncil(workspace.projectRootPath);
-    return read ? { state: 'found' as const, ...read } : { state: 'not-adopted' as const, cards: [], unreadable: 0 };
+  server.handle(councilCards, async ({ workspaceId, all }, context) => {
+    const projects = await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
+    if (!projects.length) return { state: 'no-workspace' as const, cards: [], unreadable: 0 };
+    const reads = await Promise.allSettled(projects.map(async project => ({ project, ...await cards.council(project.root) })));
+    const adopted = reads.flatMap(read => read.status === 'fulfilled' && read.value.adopted ? [read.value] : []);
+    if (!adopted.length && reads.some(read => read.status === 'rejected')) throw new Error('Council records unavailable');
+    const time = (card: { steps: { time: string; event: string }[] }) =>
+      Date.parse(card.steps.filter(step => ['opened', 'stage', 'council-ruled'].includes(step.event)).at(-1)?.time ?? '') || 0;
+    return {
+      state: adopted.length ? 'found' as const : 'not-adopted' as const,
+      unreadable: adopted.reduce((total, read) => total + read.unreadable, 0) + reads.filter(read => read.status === 'rejected').length,
+      cards: adopted.flatMap(read => read.cards.map(card => ({ ...card, projectKey: read.project.key })))
+        .sort((a, b) => time(b) - time(a) || a.slug.localeCompare(b.slug) || a.projectKey.localeCompare(b.projectKey)),
+    };
   });
   return () => {};
 }
