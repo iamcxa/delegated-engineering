@@ -150,7 +150,6 @@ export class NodeHost implements Host {
    const key = 'asset:' + room + ':' + id
    const row = this.db.prepare('SELECT value FROM metadata WHERE key = ?').get(key) as { value: string } | undefined
    previous = row ? JSON.parse(row.value) : null
-   if (previous && ifAbsent) throw new HostError(412, 'asset exists')
    if (previous && (typeof previous.blobKey !== 'string' || !assetBlobKey.test(previous.blobKey))) throw new HostError(503, 'invalid asset ownership')
    this.db.prepare('INSERT OR REPLACE INTO metadata VALUES (?, ?)').run(key, JSON.stringify({ blobKey, contentType: type, size: bytes.length }))
    this.db.exec('COMMIT')

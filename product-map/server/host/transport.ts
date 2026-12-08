@@ -111,6 +111,10 @@ async function route(host: Host, req: Request): Promise<Response> {
    if (method === 'PUT') {
     const bytes=new Uint8Array(await req.arrayBuffer())
     const ifAbsent = req.headers.get('if-none-match') === '*'
+    if (ifAbsent) {
+     const held = await host.getAsset(room, id).then(() => true, (error) => { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error instanceof HostError && error.status === 404)) return false; throw error })
+     if (held) return new Response('asset exists', { status: 412 })
+    }
     try { await audited(host,admission,room,'asset:PUT',()=>host.putAsset(room,id,bytes,req.headers.get('content-type')||'application/octet-stream',ifAbsent),req.headers.get('x-journey-operation')||undefined) }
     catch (error) { if (ifAbsent && error instanceof HostError && error.status === 412) return new Response('asset exists', { status: 412 }); throw error }
     return json({ ok: true })

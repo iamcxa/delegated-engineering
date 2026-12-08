@@ -1,6 +1,6 @@
 // Adapted from tldraw's `templates/simple-server-example` (MIT).
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 
@@ -19,22 +19,28 @@ export async function storeAsset(id: string, stream: Readable, contentType?: str
 	await writeFile(`${path}.type`, contentType || 'application/octet-stream')
 }
 
+const creating = new Map<string, Promise<unknown>>()
+
 export async function storeAssetIfAbsent(id: string, bytes: Uint8Array, contentType?: string): Promise<boolean> {
-	await mkdir(DIR, { recursive: true })
 	const path = join(DIR, sanitizeAssetId(id))
-	const temporary = `${path}.${randomUUID()}.next`
-	await writeFile(temporary, bytes)
-	await writeFile(`${temporary}.type`, contentType || 'application/octet-stream')
-	try {
-		await link(temporary, path)
-	} catch (error) {
-		await Promise.all([unlink(temporary), unlink(`${temporary}.type`)].map((p) => p.catch(() => {})))
-		if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-		throw error
-	}
-	await unlink(temporary)
-	await rename(`${temporary}.type`, `${path}.type`)
-	return true
+	const before = creating.get(path) ?? Promise.resolve()
+	const run = before.catch(() => {}).then(async () => {
+		await mkdir(DIR, { recursive: true })
+		if (await access(path).then(() => true, () => false)) return false
+		const staging = join(DIR, `.staging-${randomUUID()}`)
+		try {
+			await writeFile(staging, bytes)
+			await writeFile(`${staging}.type`, contentType || 'application/octet-stream')
+			await rename(`${staging}.type`, `${path}.type`)
+			await rename(staging, path)
+		} catch (error) {
+			await Promise.all([unlink(staging), unlink(`${staging}.type`)].map((p) => p.catch(() => {})))
+			throw error
+		}
+		return true
+	})
+	creating.set(path, run)
+	try { return await run } finally { if (creating.get(path) === run) creating.delete(path) }
 }
 
 export async function loadAsset(id: string): Promise<{ data: Buffer; contentType: string }> {

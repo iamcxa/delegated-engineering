@@ -319,6 +319,11 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   assert.equal((await doc(target.service)).find(({ id }) => id === 'asset:probe').props.src, `asset:${fresh}`)
   assert.equal((await apply(target.service, target.mapFile, 'import', '--in', file, '--apply', '--replace')).code, 0)
   assert.equal((await doc(target.service)).find(({ id }) => id === 'asset:probe').props.src, 'asset:probe.png')
+  const squatted = join(dir, 'squatted.tldr')
+  writeFileSync(squatted, JSON.stringify({ ...carried, assets: [...carried.assets.map((upload) => ({ ...upload, data: Buffer.from('other bytes').toString('base64') })), { name: fresh, contentType: 'image/png', data: Buffer.from('third bytes').toString('base64') }] }))
+  const squat = await apply(target.service, target.mapFile, 'import', '--in', squatted)
+  assert.equal(squat.code, 1)
+  assert.match(squat.out.error, new RegExp(`carries other bytes under ${fresh}`))
 
   const stripped = join(dir, 'stripped.tldr')
   const plain = JSON.parse(readFileSync(file, 'utf8'))
@@ -770,15 +775,21 @@ test('a --replace import never overwrites an upload the canvas holds, whether it
     try { return await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply', '--replace') } finally { proxy.close() }
   }
   const held = async () => Buffer.from(await (await fetch(uploadUrl)).arrayBuffer())
+  const overwrites = (req) => req.method === 'PUT' && req.url.startsWith('/uploads/held.png')
+  let reads = 0
+  let uploadsBeforeFailedRead = 0
+  const readFails = await through((req) => {
+    if (req.method === 'PUT' && req.url.startsWith('/uploads/') && reads < 2) uploadsBeforeFailedRead++
+    return overwrites(req) || (req.method === 'GET' && req.url.startsWith('/doc') && ++reads === 2)
+  })
+  assert.equal(reads, 2)
+  assert.equal(uploadsBeforeFailedRead, 0)
+  assert.equal(readFails.code, 1)
+  assert.match(readFails.out.error, /Nothing was written/)
+  assert.ok((await held()).equals(ours))
   const docRefused = await through((req) => req.method === 'PUT' && req.url.startsWith('/doc'))
   assert.equal(docRefused.code, 1)
   assert.match(docRefused.out.error, /The canvas refused the file \(500: refused\)\. Nothing was replaced\./)
-  assert.ok((await held()).equals(ours))
-  const overwrites = (req) => req.method === 'PUT' && req.url.startsWith('/uploads/held.png')
-  let reads = 0
-  const readFails = await through((req) => overwrites(req) || (req.method === 'GET' && req.url.startsWith('/doc') && ++reads === 2))
-  assert.equal(reads, 2)
-  assert.equal(readFails.code, 1)
   assert.ok((await held()).equals(ours))
   const replaced = await through(overwrites)
   assert.equal(replaced.code, 0, JSON.stringify(replaced.out))
@@ -797,4 +808,14 @@ test('of many uploads racing for one absent name with If-None-Match, exactly one
   assert.equal(won.length, 1, answers.map(({ status }) => status).join(','))
   assert.ok(answers.every((answer) => answer.ok || answer.status === 412))
   assert.ok(Buffer.from(await (await fetch(url)).arrayBuffer()).equals(bodies[won[0]]))
+})
+
+test('a create-only upload with a long name is stored with its content type', async () => {
+  const target = await startService('upload-long-name')
+  const name = `${'n'.repeat(238)}.png`
+  const url = `${target.service}/uploads/${name}?room=product-map`
+  assert.equal((await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'image/png', 'If-None-Match': '*' }, body: Buffer.from('long') })).ok, true)
+  const held = await fetch(url)
+  assert.equal(held.headers.get('content-type'), 'image/png')
+  assert.equal(Buffer.from(await held.arrayBuffer()).toString(), 'long')
 })
