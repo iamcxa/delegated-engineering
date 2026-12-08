@@ -34,6 +34,17 @@ Open the address in `JOURNEY_ORIGIN`. On a writable board, choose 「＋卡片�
 
 Select a card for 「開啟白板」, 「詳情」, and 「⋯」. On desktop, double-click a card to enter its board or right-click to open the shared card menu (same field-targeted actions on canvas cards and hierarchy list rows: 開啟白板, 編輯文字, 編輯排程, 指派里程碑／所屬 Initiative 與管理里程碑, 調整清單順序, 新增子卡). Every edit runs through the single detail panel. Assign an Issue's milestone from the detail panel, by dragging onto a milestone group (including 未指定里程碑) in the list, or by dragging onto a milestone frame on the Project board; manual list ordering never moves canvas positions. Use the top product-map bar to go back, toggle the hierarchy list, open the zoom menu (fit the board, card view, zoom steps), or open canvas options (`⋯`, including unlinked cards, room switching, export, annotation edit commands, and canvas preferences); use the bottom toolbar for 「＋ 卡片」, 「選取」, 「移動」, and 「註記」 (plus 「樣式」 when non-card annotations are selected); and open or collapse the canvas legend for card colours, frames, and badges. See [the product map screen rules](design/product-map-screen-rules.md), [information architecture](design/product-map-information-architecture.md), [visual language](design/product-map-visual-language.md), [shared component set](design/component-set.md), and [canvas interface](design/canvas-interface.md). A shared card refreshes every placement. If the file write succeeded but the whiteboard cannot update, retry from the detail panel. Each card has a text status label. The Add card form is the canvas entry point for making a card, and the hierarchy list adds Initiatives and child cards inline. The existing room export and download buttons produce room snapshots. Preserve the JSON and the room directory to retain the map and its layout.
 
+## Keep a map in git
+
+Commit two files: the map file (the cards) and a tldraw file of what was drawn by hand on the canvas. The canvas lays the cards out again from the map file every time it opens, so the tldraw file leaves them out.
+
+```sh
+node cli/starmap.mjs --map /path/to/product-map.json export --out /path/to/product-map.tldr
+node cli/starmap.mjs --map /path/to/product-map.json import --in /path/to/product-map.tldr --apply
+```
+
+Both need the running service. To re-render a map from git, start the service on the committed map file with an empty rooms directory, then import. `npm link` in this folder puts the same command on your PATH as `blueprint`.
+
 ## Curate a map
 
 `cards` contains one record for each card. `placements` connects a board ID to a card ID. `star` names the root board. Set a card's state to `null`, `no-acceptance-method`, `incomplete`, `agent-observed`, or `person-observed`. The importer preserves source labels and leaves the state unset.

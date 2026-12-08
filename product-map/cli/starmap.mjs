@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
 import { readProductMap } from '../lib/product-map-file.mjs'
-import { cardStatus, hierarchy, placementId, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
+import { cardStatus, hierarchy, pageId, placementId, room, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
 const UNREACHABLE = 'unreachable'
@@ -35,11 +36,25 @@ const COMMANDS = {
   },
   edit: {
     usage: 'edit --card CARD_ID --text TEXT [--revision N --apply]',
-    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service, and a stale revision is refused.',
+    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service. A stale revision is refused.',
+  },
+  export: {
+    usage: 'export --out FILE.tldr',
+    returns: 'Writes what was drawn by hand on the running canvas of this map to a tldraw file for git; the cards stay in the map file, which the canvas lays out again on every open. Records are sorted by id, so an unchanged canvas exports byte for byte the same. Needs the running service.',
+  },
+  import: {
+    usage: 'import --in FILE.tldr [--apply]',
+    returns: 'What bringing a tldraw file back onto the running canvas would add and remove; with --apply it replaces what was drawn with the file, then lays the cards out again from the map file. Needs the running service.',
   },
 }
 
 const DEFAULT_SERVICE_PORT = 5858
+// The screen rebuilds every card's page and note from the map file each time it opens, with new fractional
+// indexes, so they are left out of an export: the map file carries the cards, the tldraw file what was drawn.
+const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : item))
+const ASSET = 'asset:'
+const uploaded = (record) => record.typeName === 'asset' && typeof record.props?.src === 'string' && record.props.src.startsWith(ASSET)
+const derived = (id) => id.startsWith('page:product-') || id.startsWith('shape:product-')
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 class Refusal extends Error {
@@ -158,6 +173,135 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
   let flags
   let map
+  async function connect(command) {
+    const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
+    let url
+    try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
+    if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
+    const base = url.origin
+    const home = join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16))
+    const places = { JOURNEY_ROOMS_DIR: process.env.JOURNEY_ROOMS_DIR || join(home, 'rooms'), JOURNEY_ASSETS_DIR: process.env.JOURNEY_ASSETS_DIR || join(home, 'assets') }
+    const carried = Object.entries(places).map(([name, value]) => ` ${name}=${quote(value)}`).join('') + (process.env.JOURNEY_ORIGIN ? ` JOURNEY_ORIGIN=${quote(process.env.JOURNEY_ORIGIN)}` : '')
+    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80}${carried} node --import tsx server/canvas-server.ts`
+    const identity = await call(base, 'identity', {})
+    if (identity.down) {
+      throw new Refusal(`No Star Map service answers at ${base}. ${command} needs the running canvas; start it with the command in next, then run this command again.`, start)
+    }
+    if (!identity.ok || typeof identity.body?.file !== 'string') {
+      throw new Refusal(`${base} answers, but not as a Star Map service that names its map. Start the service from this checkout.`, start)
+    }
+    let served
+    try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
+    if (served !== realpathSync(mapFile)) {
+      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
+    }
+    return base
+  }
+
+  async function getDoc(base) {
+    let response
+    try { response = await fetch(`${base}/doc?room=${room}`, { signal: AbortSignal.timeout(8000) }) } catch { response = undefined }
+    if (!response?.ok) throw new Refusal(`The canvas at ${base} did not return its document${response ? ` (${response.status})` : ''}. Nothing was written.`, cmd('levels'))
+    const { snapshot } = await response.json()
+    return snapshot
+  }
+
+  async function exchange(command) {
+    const base = await connect(command)
+    if (command === 'export') {
+      const out = flags.get('out')
+      if (!out) throw new Refusal('--out is required.', cmd('export', '--out map.tldr'))
+      const snapshot = await getDoc(base)
+      const records = snapshot.documents.map(({ state }) => state).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const target = resolve(out)
+      let existing
+      try { existing = realpathSync(target) } catch {}
+      if (existing && existing === realpathSync(mapFile)) throw new Refusal('--out names the map file itself. Nothing was written.', cmd('export', '--out map.tldr'))
+      if (existing) {
+        let held
+        try { held = JSON.parse(readFileSync(existing, 'utf8')) } catch {}
+        if (typeof held?.tldrawFileFormatVersion !== 'number' || !Array.isArray(held.records) || !held.schema) throw new Refusal(`${out} exists and is not a tldraw file. Nothing was written.`, cmd('export', '--out map.tldr'))
+      }
+      const assets = []
+      for (const name of [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].sort()) {
+        let response
+        try { response = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { response = undefined }
+        if (!response?.ok) throw new Refusal(`The canvas did not return the uploaded file ${name}${response ? ` (${response.status})` : ''}. Nothing was written.`, cmd('export', `${flag('out', out)}`))
+        assets.push({ name, contentType: response.headers.get('content-type') ?? 'application/octet-stream', data: Buffer.from(await response.arrayBuffer()).toString('base64') })
+      }
+      const temporary = `${target}.${randomUUID()}.next`
+      writeFileSync(temporary, JSON.stringify({ tldrawFileFormatVersion: 1, schema: snapshot.schema, records, ...(assets.length ? { assets } : {}) }, null, 2) + '\n', { flag: 'wx' })
+      try { renameSync(temporary, target) } catch (error) { try { unlinkSync(temporary) } catch {} throw error }
+      return { code: 0, out: { exported: target, records: records.length, uploads: assets.length, next: cmd('import', `${flag('in', target)}`) } }
+    }
+    const input = flags.get('in')
+    if (!input) throw new Refusal('--in is required.', cmd('import', '--in map.tldr'))
+    let file
+    try { file = JSON.parse(readFileSync(resolve(input), 'utf8')) } catch (error) { throw new Refusal(`Cannot read ${input}: ${error.message}`, cmd('import', '--in map.tldr')) }
+    if (!Array.isArray(file?.records) || !file.schema || file.records.some((record) => typeof record?.id !== 'string' || typeof record.typeName !== 'string')) {
+      throw new Refusal(`${input} is not a tldraw file: it has no records, no schema, or a record with no id or type.`, cmd('export', '--out map.tldr'))
+    }
+    const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
+    const missing = [...new Set(file.records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
+    if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
+    const drawn = file.records.filter(({ id }) => !derived(id))
+    const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
+    const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
+    const homeless = drawn.filter(({ parentId }) => typeof parentId === 'string' && parentId.startsWith('page:') && !pages.has(parentId)).map(({ id, parentId }) => ({ id, page: parentId }))
+    const inFlag = flag('in', resolve(input))
+    if (homeless.length) throw new Refusal(`These drawn records sit on pages of cards the map file no longer has, so the canvas would hold them with no page: ${homeless.map(({ id, page }) => `${id} on ${page}`).join(', ')}. Nothing was replaced; put those cards back in the map, or export again from a canvas without them.`, cmd('levels'))
+    const incoming = new Set(drawn.map(({ id }) => id))
+    const change = {
+      records: incoming.size,
+      add: drawn.filter(({ id }) => !now.has(id)).map(({ id }) => id),
+      change: drawn.filter((record) => now.has(record.id) && canonical(now.get(record.id)) !== canonical(record)).map(({ id }) => id),
+      remove: [...now.keys()].filter((id) => !incoming.has(id)),
+    }
+    const absent = []
+    for (const [name, asset] of carried) {
+      if (typeof name !== 'string' || typeof asset?.data !== 'string') continue
+      let held
+      try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
+      if (held?.status === 404) { absent.push([name, asset]); continue }
+      if (!held?.ok) throw new Refusal(`The canvas did not say whether it holds the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
+      if (!Buffer.from(await held.arrayBuffer()).equals(Buffer.from(asset.data, 'base64'))) {
+        throw new Refusal(`The canvas already holds an uploaded file named ${name} with other bytes than the file carries. Nothing was replaced.`, cmd('export', '--out OTHER_FILE'))
+      }
+    }
+    if (flags.get('apply') !== true) return { code: 0, out: { applied: false, change, next: cmd('import', `${inFlag} --apply`) } }
+    for (const [name, asset] of absent) {
+      let uploaded
+      try {
+        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream' }, body: Buffer.from(asset.data, 'base64'), signal: AbortSignal.timeout(15000) })
+      } catch { uploaded = undefined }
+      if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
+    }
+    const previous = await getDoc(base)
+    const restore = async () => {
+      try {
+        const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+        return back.ok
+      } catch { return false }
+    }
+    let put
+    try {
+      put = await fetch(`${base}/doc?room=${room}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: file.schema } }),
+        signal: AbortSignal.timeout(15000),
+      })
+    } catch { put = undefined }
+    if (!put?.ok) throw new Refusal(`The canvas refused the file${put ? ` (${put.status}: ${await put.text()})` : ''}. Nothing was replaced.`, cmd('import', inFlag))
+    const laid = await call(base, 'load', {})
+    if (laid.down || !laid.ok) {
+      const reason = laid.body?.error ?? 'the service stopped answering'
+      if (await restore()) throw new Refusal(`The cards could not be laid out with the file (${reason}), so the canvas was put back as it was. Nothing was replaced.`, cmd('levels'))
+      throw new Refusal(`The cards could not be laid out with the file (${reason}), and putting the canvas back failed too. Import the last good export again.`, cmd('levels'))
+    }
+    return { code: 0, out: { applied: true, change, next: cmd('levels') } }
+  }
+
   async function write(command) {
     const apply = flags.get('apply') === true
     const raw = flags.get('text')
@@ -207,23 +351,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { applied: false, change, next: cmd(command, `${withRevision} --apply`) } }
     }
 
-    const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
-    let url
-    try { url = new URL(service) } catch { throw new Refusal(`--service ${service} is not a URL.`, cmd('levels')) }
-    if (!LOOPBACK.has(url.hostname)) throw new Refusal(`--service must be on this machine (127.0.0.1), not ${url.hostname}.`, cmd('levels'))
-    const base = url.origin
-    const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} node --import tsx server/canvas-server.ts`
-    const noService = new Refusal(`No Star Map service answers at ${base}. add and edit write only through the running service; start it with the command in next (the screen needs its web server too, see PRODUCT-MAP.md), then run this command again.`, start)
-    const identity = await call(base, 'identity', {})
-    if (identity.down) throw noService
-    if (!identity.ok || typeof identity.body?.file !== 'string') {
-      throw new Refusal(`${base} answers, but not as a Star Map service that names its map. Start the service from this checkout.`, start)
-    }
-    let served
-    try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
-    if (served !== realpathSync(mapFile)) {
-      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
-    }
+    const base = await connect(command)
+    const noService = new Refusal(`The Star Map service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
     const send = async (action, body, retryCode) => {
       let result = await call(base, action, body)
       if (result.down) throw noService
@@ -271,7 +400,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'starmap',
-          about: 'Reads a Product Map file; add and edit change it only through the running service, and only with --apply. Every answer is JSON with a "next" field: the command to run next.',
+          about: 'Reads a Product Map file; add and edit change it only with --apply, through the running service. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
@@ -319,6 +448,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     if (command === 'add' || command === 'edit') return await write(command)
+    if (command === 'export' || command === 'import') return await exchange(command)
 
     const text = flags.get('text')
     if (!text) throw new Refusal('--text is required.', cmd('levels'))

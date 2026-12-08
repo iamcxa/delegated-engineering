@@ -6,6 +6,9 @@
     "node": ">=22.13.0"
   },
   "type": "module",
+  "bin": {
+    "blueprint": "cli/starmap.mjs"
+  },
   "scripts": {
     "doctor": "node lib/doctor.mjs",
     "precanvas": "node lib/doctor.mjs",
