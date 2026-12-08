@@ -315,6 +315,37 @@ def check(root):
     return found
 
 
+def quote_set_name_substitutions(command):
+    # shlex handles quoting but treats unquoted substitution bodies as outer command syntax.
+    tokens = re.finditer(
+        r"""\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|"""
+        r"""(?P<set>(?<![^\s;&|])--set(?:=|[ \t]+)[\w./-]*)(?=\$\(|`)|\$\(|[()]""",
+        command,
+    )
+    parts, bodies, pos, start, depth = [], [], 0, None, 0
+    for token in tokens:
+        word = token.group()
+        if depth:
+            depth += (word in ("$(", "(")) - (word == ")")
+            if depth:
+                continue
+        elif token.lastgroup == "set":
+            start = token.end()
+            continue
+        elif token.start() != start:
+            continue
+        elif word == "$(":
+            depth = 1
+            continue
+        substitution = command[start:token.end()]
+        # A substitution can itself run a literal close.
+        bodies.append(substitution[2:-1] if substitution.startswith("$(") else substitution[1:-1])
+        parts.extend((command[pos:start].replace("\n", " ; "), shlex.quote(substitution)))
+        pos, start = token.end(), None
+    parts.append(command[pos:].replace("\n", " ; "))
+    return " ; ".join(["".join(parts), *(body.replace("\n", " ; ") for body in bodies)])
+
+
 def closing(call, root):
     """(task card hits as (workflow folder, slug) pairs, refusal reason or '')."""
     tool, data = call.get("tool_name", "Bash"), call.get("tool_input") or {}
@@ -332,7 +363,7 @@ def closing(call, root):
         return hits, ""
     command = data.get("command", "")
     try:
-        lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|")
+        lexer = shlex.shlex(quote_set_name_substitutions(command), posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
         words = list(lexer)
     except ValueError:

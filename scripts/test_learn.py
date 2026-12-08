@@ -113,6 +113,29 @@ class Closing(Fixture):
                     self.assertIn(marker, out)
                     self.assertIn("Write out the card name", out)
 
+    def test_a_set_close_refuses_command_substitutions_with_flags_or_pipes(self):
+        for name in (
+            "$(git branch --show-current)",
+            "`git branch --show-current`",
+            "$(echo -n slug)",
+            "$(echo slug | cat)",
+        ):
+            command = f"spacedock status --workflow-dir docs/dev --set {name} status=done"
+            with self.subTest(command=command):
+                call = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
+                code, out = self.learn("guard", stdin=json.dumps(call))
+                self.assertEqual(code, 2)
+                self.assertIn(name, out)
+                self.assertIn("Write out the card name", out)
+
+    def test_a_status_inside_a_substitution_does_not_make_the_set_a_close(self):
+        command = "spacedock status --workflow-dir docs/dev --set $(printf status=done slug) status=learn"
+        self.assertEqual(self.guard(command), 0)
+
+    def test_a_literal_close_inside_a_substitution_is_still_checked(self):
+        command = f"spacedock status --set $({self.CLOSES[0]}) status=learn"
+        self.assertEqual(self.guard(command), 2)
+
     def test_a_literal_close_without_a_learn_dispatch_is_refused(self):
         call = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": self.CLOSES[0]}}
         code, out = self.learn("guard", stdin=json.dumps(call))
