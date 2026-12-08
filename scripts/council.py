@@ -5,7 +5,8 @@
                                `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
-                               -> <reason>`; exit 2 when the members are not exactly the three its class seats, or an
+                               -> <reason>`; exit 2 when the members are not exactly the three its class seats (a seat
+                               may answer `out — <why>`; fewer than two votes is refused), or an
                                answer names no option of the card or no PROTOCOL item that keeps it his
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
                                `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
@@ -57,10 +58,11 @@ def seated(kind):
             break
         if not rows:
             width = len(cells)
-        if len(cells) == width:
-            if cells[0].lower() in rows:
-                raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
-            rows[cells[0].lower()] = cells[1:]
+        if all(re.fullmatch(r":?-+:?", c) for c in cells):
+            continue
+        if cells[0].lower() in rows:
+            raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
+        rows[cells[0].lower()] = (cells + [""] * (width - len(cells)))[1:]
     if "role" not in rows:
         raise ValueError(f"{TABLE.name} has no header row starting `Role`")
     families = {family.lower() for family, _ in PROVIDERS}
@@ -88,6 +90,7 @@ def seated(kind):
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
+OUT = re.compile(r"^out\b[ \t]*(?:—|-|$)")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
 
@@ -130,8 +133,9 @@ def unfenced(text):
 
 def tally(text):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
-    option it would recommend to him. Any `his` hands the question to him with the most recommended option; two or
-    three on one option rule it; three different options hand it to him."""
+    option it would recommend to him. A member may be recorded `out — <why>` (its family's quota is out, or it failed
+    twice) and is then not counted; fewer than two votes is refused. Any `his` hands the question to him with the
+    most recommended option; two on one option rule it; all different options hand it to him."""
     kind = classify(text)
     if kind is None:
         return None, "the card's classifier fields are missing or unreadable"
@@ -148,6 +152,8 @@ def tally(text):
     for model, reasoning, answer in answers:
         if reasoning != want[model]:
             return None, f"{model} sat at {reasoning}; the {kind} class seats it at {want[model]}"
+        if OUT.match(answer):
+            continue
         parsed = ANSWER.match(answer)
         if not parsed:
             return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
@@ -158,11 +164,15 @@ def tally(text):
         choices.append(option)
         if item:
             his.append(f"{model} names PROTOCOL {item}")
+    if len(choices) < 2:
+        return None, "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
         return f"his {best}: " + "; ".join(his), ""
     if choices.count(best) >= 2:
         return f"ruled {best}", ""
+    if len(choices) == 2:
+        return f"his {choices[0]}: the two members chose different options", ""
     return f"his {choices[0]}: the three members chose three different options", ""
 
 

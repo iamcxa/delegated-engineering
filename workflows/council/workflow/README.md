@@ -51,7 +51,7 @@ A `contradicted` premise sends the card back to `frame`: the first officer rewri
 
 Three fresh members, one from each of three model families, each decide as he would. The class sets the members (`council.py classify` prints them).
 
-- **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him.
+- **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him. A member whose family's quota is out, or that failed twice, is written `- <model> (<reasoning>): out — <why>`; the tally rules on the other two, and refuses fewer than two votes.
 - **Good:** each member decided from the brief `council.py brief` prints: his outcomes, protocol, ADRs and answered questions verbatim, and the facts the check found, not the first officer's account of them.
 - **Bad:** a member who saw another member's answer before giving its own.
 

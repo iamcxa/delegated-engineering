@@ -126,6 +126,31 @@ class TableTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     council.seated("complex")
 
+    def test_a_repeated_role_row_fails_whatever_its_width(self):
+        text = council.TABLE.read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
+        short = "| " + " | ".join(c.strip() for c in row.strip().strip("|").split("|")[:-1]) + " |"
+        long = row + " extra |"
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            with mock.patch.object(council, "TABLE", table):
+                for again in (short, long, "| council complex |"):
+                    table.write_text(text.replace(row + "\n", row + "\n" + again + "\n"))
+                    with self.assertRaises(ValueError, msg=again):
+                        council.seated("complex")
+
+    def test_a_row_missing_a_family_cell_it_needs_fails(self):
+        text = council.TABLE.read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| council complex |"))
+        cut = "| council complex | claude-fable-5-2 at medium |"
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "MODELS.md"
+            table.write_text(text.replace(row, cut))
+            with mock.patch.object(council, "TABLE", table):
+                with self.assertRaises(ValueError):
+                    council.seated("complex")
+                self.assertEqual(council.seated("simple")[0][0], "claude")
+
     def test_a_missing_role_or_table_fails_loudly(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
@@ -163,6 +188,27 @@ class TallyTest(unittest.TestCase):
 
     def test_bare_letters_count(self):
         self.assertEqual(self.result(card(members=members("A", "A", "B"))), "ruled A")
+
+    def test_a_seat_recorded_out_leaves_two_votes_that_rule(self):
+        for out in range(3):
+            lines = [f"- {m} ({REASONING[i]}): A — x\n" for i, m in enumerate(TOP)]
+            lines[out] = f"- {TOP[out]} ({REASONING[out]}): out — its family's quota is out\n"
+            self.assertEqual(self.result(card(members="".join(lines))), "ruled A", out)
+
+    def test_two_votes_that_differ_go_to_him(self):
+        text = f"- {TOP[0]} (medium): A — x\n- {TOP[1]} (high): B — y\n- {TOP[2]} (high): out — failed twice\n"
+        self.assertEqual(self.result(card(members=text)), "his A: the two members chose different options")
+
+    def test_fewer_than_two_votes_is_refused(self):
+        text = f"- {TOP[0]} (medium): A — x\n- {TOP[1]} (high): out — quota\n- {TOP[2]} (high): out — quota\n"
+        result, why = council.tally(card(members=text))
+        self.assertIsNone(result)
+        self.assertTrue(why)
+
+    def test_a_missing_vote_not_recorded_out_is_refused(self):
+        for text in (members("A", "A"), members("A", "A") + f"- {TOP[2]} (high): —\n",
+                     members("A", "A") + f"- {TOP[2]} (high): outage\n"):
+            self.assertIsNone(council.tally(card(members=text))[0], text)
 
     def test_refused_shapes(self):
         cases = {
