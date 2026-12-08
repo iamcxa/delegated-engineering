@@ -846,6 +846,22 @@ test('component with available views retains choices across a tab round trip', a
 });
 
 
+test('switching from Council to Activity closes the scope dropdown', async t => {
+  const fixture = await loadFixture(t);
+  const panel = await mountPanel(t, fixture);
+  const dropdown = (id: string) => {
+    const [element] = findElements(panel.render(), el => el.props.id === id);
+    assert.ok(element);
+    return element;
+  };
+  activate(byId(panel.render(), 'watcher-tab-council'));
+  activate(dropdown('council-scope'), 'toggle');
+  assert.equal(dropdown('council-scope').props.expanded, true);
+
+  activate(byId(panel.render(), 'watcher-tab-activity'));
+  assert.equal(dropdown('scope').props.expanded, false);
+});
+
 test('enabling one future view reveals only that tab and preserves Activity search', async t => {
   // A single delivered view must not expose other empty views or reset the user's search.
   const fixture = await loadFixture(t);

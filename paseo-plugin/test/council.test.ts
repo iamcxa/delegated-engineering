@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
+import { z } from 'zod';
 import contribute from '../index.server.ts';
 import { cardEventLabel, councilRow } from '../client/council-rows.ts';
 import { insertAppended, compareEvents, rowKey } from '../client/events.ts';
 import { CardReader } from '../server/council.ts';
 import { ActivityIndex } from '../server/activity-index.ts';
 import { activityPage, type WatcherEvent } from '../shared/recent.ts';
-import { councilCards } from '../shared/council.ts';
+import { councilCard, councilCards } from '../shared/council.ts';
 import { cardEvent } from '../shared/timeline.ts';
 import { demoDay, seedCouncilDemo, seedGateDemo } from '../preview/council-fixture.ts';
 
@@ -34,19 +35,56 @@ async function councilHistory(t: TestContext) {
     '  states:', '    - name: frame', '      initial: true', '    - name: done', '      terminal: true', '---', '',
   ].join('\n'));
   const git = (args: string[], env?: Record<string, string>) =>
-    execFileSync('git', ['-C', root, ...args], { env: { ...process.env, ...env }, stdio: 'pipe' });
+    execFileSync('git', ['-C', root, ...args], { env: { ...process.env, ...env }, stdio: 'pipe', encoding: 'utf8' });
   git(['init', '-b', 'main']);
+  const dated = (time: string, ...args: string[]) =>
+    git(['-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', ...args], {
+      GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time,
+    });
   async function record(slug: string, body: string, time: string) {
     await writeFile(join(folder, slug + '.md'), body);
     git(['add', '.']);
-    git(['-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', 'commit', '-m', 'Record demo card'], {
-      GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time,
-    });
+    dated(time, 'commit', '-m', 'Record demo card');
   }
-  return { root, record };
+  return { root, record, git, dated };
 }
 
 const demoCard = (...fields: string[]) => ['---', ...fields, '---', ''].join('\n');
+
+for (const [name, read] of [
+  ['CardReader', (root: string) => {
+    const reader = new CardReader();
+    return Promise.all([reader.timeline(root, demoDay), reader.council(root)]);
+  }],
+  ['Python CLI', async (root: string) => {
+    const cliRead = (...args: string[]) => JSON.parse(execFileSync('python3', [cli, root, ...args, '--json'], { encoding: 'utf8' }));
+    return [z.object({ events: z.array(cardEvent) }).parse(cliRead('--day', demoDay)),
+      z.object({ cards: z.array(councilCard) }).parse(cliRead('--council'))] as const;
+  }],
+] as const) {
+  test(`${name} attributes merged council changes to the original branch commit`, async t => {
+    const { root, record, git, dated } = await councilHistory(t);
+    const at = (minute: string) => `${demoDay}T09:${minute}:00+08:00`;
+    await record('q1', demoCard('status: frame'), at('00'));
+    const opened = git(['rev-parse', 'HEAD']).trim();
+    git(['switch', '-c', 'rule-q1']);
+    await record('q1', demoCard('status: done', 'verdict: ruled', 'choice: B'), at('10'));
+    const ruled = git(['rev-parse', 'HEAD']).trim();
+    git(['switch', 'main']);
+    await writeFile(join(root, 'unrelated.txt'), 'Synthetic main change\n');
+    git(['add', 'unrelated.txt']);
+    dated(at('15'), 'commit', '-m', 'Record unrelated change');
+    dated(at('20'), 'merge', '--no-ff', '-m', 'Merge demo ruling', 'rule-q1');
+
+    const [{ events }, { cards }] = await read(root);
+    assert.deepEqual(events.map(({ event, ref, time }) => [event, ref, time]), [
+      ['opened', opened, at('00')], ['stage', ruled, at('10')], ['council-ruled', ruled, at('10')],
+    ]);
+    assert.equal(cards.length, 1);
+    assert.deepEqual(cards[0].steps, events);
+    assert.equal(councilRow(cards[0], (key: string) => key).minutes, 10);
+  });
+}
 
 test('committed council cards preserve quotes, omit unset fields and strip trailing comments', async t => {
   const { root, record } = await councilHistory(t);

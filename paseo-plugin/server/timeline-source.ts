@@ -110,8 +110,8 @@ def history(folder, workflow, day=None, snapshots=None):
         start = datetime.combine(day, datetime.min.time()).astimezone()
         end = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone()
         bounds = [f"--since={start.isoformat()}", f"--until={end.isoformat()}"]
-    log = git(folder, "log", *bounds, "--reverse", "--name-only", "-z", "--no-renames",
-              "--diff-merges=first-parent", "--format=%x1e%H %P %cI", "--", ".")
+    log = git(folder, "log", *bounds, "--reverse", "--full-history", "--name-only", "-z", "--no-renames",
+              "--no-diff-merges", "--format=%x1e%H %P %cI", "--", ".")
     changes = []
     names = []
     for group in log.split(b"\x1e")[1:]:

@@ -752,8 +752,9 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
               onPress={() => {
                 closeHealth();
                 setCouncilDetail(null);
+                setFilter(null);
                 if (tab !== 'activity') {
-                  setFilter(null); setDetail(null); setShowRaw(false);
+                  setDetail(null); setShowRaw(false);
                   mainHint.layer.hide(); detailHint.layer.hide();
                 }
                 setView(tab);
