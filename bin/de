@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import os
 import shlex
-import subprocess
 import sys
 from pathlib import Path
 
@@ -27,7 +26,7 @@ def main(args, plugin_root):
         try:
             own = f"{shlex.quote(str(Path(__file__).resolve()))} {args[0]}"
             env = {**os.environ, "BLUEPRINT_COMMAND": own}
-            return subprocess.call([program, str(plugin_root / script), *args[1:]], env=env)
+            os.execvpe(program, [program, str(plugin_root / script), *args[1:]], env)
         except OSError as error:
             print(f"de: {error}", file=sys.stderr)
             return 1
