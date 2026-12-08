@@ -185,6 +185,16 @@ class FactsTest(unittest.TestCase):
         code, out, _ = self.run_facts("```premise\n$ echo NOW\nTHEN\n````\n")
         self.assertEqual((code, out.strip()), (1, "facts: 0 holds, 1 contradicted"))
 
+    def test_facts_keep_every_byte_outside_their_section(self):
+        self.card.write_bytes(card().replace("## Members", "## Premises tried\n\n```premise\n$ printf 'a\\r\\nb\\n'\na\r\nb\n```\n\n"
+                                                         "## Facts\n\n## Members").encode())
+        before = self.card.read_bytes()
+        for _ in range(2):
+            out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "facts", str(self.card)],
+                                 capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(self.card.read_bytes().split(b"## Facts")[0], before.split(b"## Facts")[0])
+
     def test_a_premise_block_without_a_command_is_refused(self):
         for block in ("```premise\nIN-ROOT\n```\n", "```premise\n$  \n\n```\n"):
             code, _, text = self.run_facts(block)

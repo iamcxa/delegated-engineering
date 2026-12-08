@@ -226,14 +226,14 @@ def facts(card):
 
 
 def write_facts(card, body):
-    text = card.read_text()
+    text = card.read_bytes().decode()  # every byte outside `## Facts` stays as it was, CRLF included
     masked = re.sub(FENCE, lambda block: re.sub(r"[^\n]", " ", block.group(0)), text, flags=re.S | re.M)
     match = re.search(r"^## Facts\n(.*?)(?=^## |\Z)", masked, re.S | re.M)
     if match:
         text = text[:match.start(1)] + "\n" + body + "\n" + text[match.end(1):]
     else:
         text = text.rstrip("\n") + "\n\n## Facts\n\n" + body
-    card.write_text(text)
+    card.write_bytes(text.encode())
 
 
 def progress_files(root):
