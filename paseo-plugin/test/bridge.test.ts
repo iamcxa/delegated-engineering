@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { BridgeReader, bridgeNumbers, buildBridge, orphanNotices, parseAgents, prNumber, projectNotices, readQuietMinutes, type Agent } from '../server/bridge.ts';
+import { BridgeReader, bridgeNumbers, buildBridge, isOpenCard, orphanNotices, parseAgents, parseWaiting, prFingerprint, prNumber, projectNotices, readQuietMinutes, type Agent } from '../server/bridge.ts';
 import { CardReader, type WorkflowCard } from '../server/council.ts';
 import { readFile, writeFile as write } from 'node:fs/promises';
 import { hydrateActivity, readNotices, readOldWatches, parseNotice } from '../server/reader.ts';
@@ -345,4 +345,98 @@ test('a quiet time below one minute is accepted as the watcher accepts it', asyn
   assert.equal(await readQuietMinutes(root, config), 0.5);
   const old = '2026-12-09T11:58:00Z';
   assert.equal(build([card('a', { updated: old })], [], { quietMinutes: 0.5 }).cards[0].stalled, true);
+});
+
+test('the card reader carries a card owner and its waiting field', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Review nine\nstatus: build\nowner: seat-a\nwaiting: the captain until 2026-12-10T08:00:00Z\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const [entry] = (await new CardReader().cards(project)).cards;
+  assert.deepEqual([entry.owner, entry.waiting], ['seat-a', 'the captain until 2026-12-10T08:00:00Z']);
+});
+
+test('a waiting card shows its reason and is not stalled until the time passes', () => {
+  const quiet = '2026-12-09T08:00:00Z';
+  const wait = (until: string) => build([card('w', { updated: quiet, waiting: `a decision from the captain until ${until}` })], []).cards[0];
+  const held = wait('2026-12-09T15:00:00Z');
+  assert.equal(held.stalled, false);
+  assert.deepEqual(held.waiting, { reason: 'a decision from the captain', until: '2026-12-09T15:00:00.000Z' });
+  const expired = wait('2026-12-09T11:00:00Z');
+  assert.equal(expired.stalled, true);
+  assert.equal(expired.waiting, undefined);
+  assert.equal(build([card('w', { updated: quiet, waiting: 'no time given' })], []).cards[0].stalled, true);
+  assert.deepEqual(parseWaiting('x until 2026-12-10'), { reason: 'x', until: Date.parse('2026-12-10T00:00:00Z') });
+  assert.equal(parseWaiting('x until 2026-12-10T08:00')?.until, Date.parse('2026-12-10T08:00:00Z'));
+  assert.equal(parseWaiting('x until never'), undefined);
+});
+
+test('a notice the watcher journaled as acted on is read with how, and no longer counts as delivered and not acted on', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-acted-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const at = (minute: number) => new Date(now + minute * 60_000).toISOString();
+  const logged = (id: string, slug: string) => ({ source: 'watcher', id, time: at(-30), status: 'logged', kind: 'stopped-work', slug, stage: 'build', workflow: join(root, 'docs/dev'), root, message: 'm', recipient: 'r', recipient_host: 'local' });
+  const a = 'a'.repeat(32);
+  const b = 'b'.repeat(32);
+  await writeFile(join(dir, 'service-notices.jsonl'), [
+    logged(a, 'one'), logged(b, 'two'),
+    { source: 'watcher', id: a, time: at(-20), status: 'notified', message_id: 'x' },
+    { source: 'watcher', id: b, time: at(-20), status: 'notified', message_id: 'x' },
+    { source: 'watcher', id: a, time: at(-5), status: 'acted', slug: 'one', how: 'commit' },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  const notices = await readNotices(dir);
+  assert.deepEqual(notices.map(entry => [entry.slug, entry.actedAt, entry.actedHow]), [['one', at(-5), 'commit'], ['two', undefined, undefined]]);
+  const built = build([card('one'), card('two')], [], { notices });
+  assert.deepEqual(built.cards.map(entry => [entry.slug, entry.undelivered, entry.notices[0].actedHow]), [['one', 0, 'commit'], ['two', 1, undefined]]);
+  assert.equal(bridgeNumbers(built.cards, 0, notices, now).undelivered, 1);
+  assert.deepEqual(orphanNotices(notices, []).map(entry => entry.slug), ['two']);
+});
+
+test('pull request state is read once per card change and not again on later refreshes', async () => {
+  const seen: string[] = [];
+  const reader = new BridgeReader(async args => {
+    seen.push(args[2]!);
+    return { stdout: JSON.stringify({ number: Number(args[2]), state: 'OPEN', isDraft: false }) };
+  });
+  const cards = [card('a', { pr: '#7', updated: '2026-12-09T10:00:00Z' }), card('b', { pr: '#8', updated: '2026-12-09T10:00:00Z' })];
+  const refresh = () => Promise.all(cards.map(entry => reader.pullRequest(root, prNumber(entry.pr)!, prFingerprint(entry))));
+  for (let index = 0; index < 5; index++) assert.deepEqual((await refresh()).map(read => typeof read === 'string' ? read : read.state), ['open', 'open']);
+  assert.deepEqual(seen, ['7', '8']);
+  assert.equal(reader.ghCalls, 2);
+  cards[0] = card('a', { pr: '#7', updated: '2026-12-09T11:00:00Z' });
+  await refresh();
+  assert.deepEqual(seen, ['7', '8', '7']);
+});
+
+test('a failed pull request read is tried again after a minute, not on every refresh', async t => {
+  let answer: string | Error = new Error('offline');
+  const reader = new BridgeReader(async () => {
+    if (answer instanceof Error) throw answer;
+    return { stdout: answer };
+  });
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => clock);
+  assert.equal(await reader.pullRequest(root, 7, 'f'), 'prReadFailed');
+  clock += 30_000;
+  assert.equal(await reader.pullRequest(root, 7, 'f'), 'prReadFailed');
+  assert.equal(reader.ghCalls, 1);
+  answer = JSON.stringify({ number: 7, state: 'MERGED', isDraft: false });
+  clock += 31_000;
+  assert.deepEqual(await reader.pullRequest(root, 7, 'f'), { number: 7, state: 'merged', draft: false });
+  assert.equal(reader.ghCalls, 2);
+  clock += 3_600_000;
+  await reader.pullRequest(root, 7, 'f');
+  assert.equal(reader.ghCalls, 2);
+});
+
+test('only an open card needs its pull request read', () => {
+  const states = flags.dev;
+  assert.deepEqual([card('a'), card('b', { archived: true }), card('c', { status: 'done' }), card('d', { removed: true }),
+    card('e', { verdict: 'PASSED', completed: '2026-12-08' })].map(entry => isOpenCard(entry, states)), [true, false, false, false, false]);
+});
+
+test('a waiting card line shows the reason and an acted-on notice shows how', async () => {
+  const source = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
+  assert.match(source, /testID=\{`bridge-waiting-\$\{entry\.slug\}`\}/u);
+  assert.match(source, /notice\.actedHow/u);
 });

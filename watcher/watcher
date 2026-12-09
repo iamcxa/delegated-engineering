@@ -1178,6 +1178,9 @@ def journal_read(stream):
                 continue
             if status == "acknowledged":
                 event["acknowledged_at"] = at
+            elif status == "acted" and isinstance(row.get("how"), str):
+                event.setdefault("acted_at", at)
+                event.setdefault("acted_how", row["how"])
             elif status == "submission-started" and isinstance(row.get("sender"), str):
                 event.setdefault("submission", {"sender": row["sender"], "started_at": at})
             elif isinstance(event.get("submission"), dict):
@@ -1311,6 +1314,9 @@ def card_current(event, t):
     rel = found[0][2]
     if rel != noticed:
         return "the card moved to another worktree"
+    waiting = card_waiting(found[0][3].get("waiting"))
+    if waiting and t < waiting[1]:
+        return "the card is waiting until %s" % waiting[1].isoformat()
     tree = os.path.realpath(os.path.join(root, rel)) if rel else None
     activity = card_activity(root, workflow, slug, tree, 0, t)
     if not activity or activity[0] != event["activity"]:
@@ -1536,24 +1542,74 @@ def stage_flags(definition):
         raise StepFailed("no stage flags from the workflow page (%s: %s)" % (type(e).__name__, e))
 
 
+def card_listing(root, definition):
+    listing = tool_json([SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", definition], root)
+    return [c for c in listing.get("entities", []) if isinstance(c, dict)] if isinstance(listing, dict) else []
+
+
+def registered_worktrees(root):
+    """Real paths of the worktrees git lists for the project root."""
+    rc, out, _ = run_in(root, ["git", "-c", "core.fsmonitor=false", "-C", root, "worktree", "list", "--porcelain"])
+    if rc != 0:
+        return set()
+    return {os.path.realpath(line[9:]) for line in out.splitlines() if line.startswith("worktree ")}
+
+
+def card_worktree(root, rel, trees):
+    """The card's worktree path as written, when it is relative, stays inside the project root and is a worktree git
+    lists for it; None otherwise."""
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel) or ".." in Path(rel).parts:
+        return None
+    base = os.path.realpath(root)
+    tree = os.path.realpath(os.path.join(base, rel))
+    if tree != base and not tree.startswith(base + os.sep):
+        return None
+    return rel if tree in trees and os.path.isdir(tree) else None
+
+
+WAITING_RE = re.compile(r"^(?P<reason>.*\S)\s+until\s+(?P<until>\S+)$")
+
+
+def card_waiting(value):
+    """(reason, until) from a card's `waiting: <reason> until <ISO time>`, or None when it is absent or unreadable."""
+    found = WAITING_RE.match(value.strip()) if isinstance(value, str) else None
+    if not found:
+        return None
+    try:
+        until = parse(found["until"])
+    except ValueError:
+        return None
+    return found["reason"], until if until.tzinfo else until.replace(tzinfo=dt.timezone.utc)
+
+
 def working_cards(root, definition):
     """Cards at a working stage: not at a stage the workflow page flags initial, gate or terminal. A card in such
     a stage is never woken, whatever its worktree or completion time. A card is working when it is dispatchable
-    or holds a worktree."""
+    or holds a worktree. Each is (slug, stage, worktree, fields); fields carries the card's `owner` and `waiting`."""
     flagged = stage_flags(definition)
-    listing = tool_json([SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", definition], root)
+    entities = card_listing(root, definition)
     dispatch = tool_json([SPACEDOCK, "status", "--next", "--json", "--workflow-dir", definition], root)
     ready = {d.get("slug"): d for d in dispatch.get("dispatchable", []) if isinstance(d, dict)} \
         if isinstance(dispatch, dict) and isinstance(dispatch.get("dispatchable", []), list) else {}
+    trees = None
     cards = []
-    for card in listing.get("entities", []) if isinstance(listing, dict) else []:
+    for card in entities:
         slug, stage = card.get("slug"), card.get("status")
         if (not (isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug) and isinstance(stage, str))
                 or card.get("archived") or card.get("gate-readiness") or stage in flagged):
             continue
         rel = card.get("worktree")
-        if slug in ready or (isinstance(rel, str) and rel):
-            cards.append((slug, stage, rel if isinstance(rel, str) and rel else None))
+        if isinstance(rel, str) and rel:
+            trees = registered_worktrees(root) if trees is None else trees
+            checked = card_worktree(root, rel, trees)
+            if checked is None:
+                log("STOPPED-WORK-ERROR %s worktree is not a registered worktree inside the project" % slug)
+            rel = checked
+        else:
+            rel = None
+        if slug in ready or rel:
+            fields = {k: card[k] for k in ("owner", "waiting") if isinstance(card.get(k), str)}
+            cards.append((slug, stage, rel, fields))
     return cards
 
 
@@ -1587,14 +1643,17 @@ def listed_agents():
     return agents
 
 
-def wake_targets(notify, worktree, slug, agents, host):
-    """The agents a stopped card's notice may reach: whoever works in its worktree, and the first officer named by
-    the parent label of a worker that is labelled with this card, else `notify`."""
+def wake_targets(notify, worktree, slug, agents, host, owner=None):
+    """The agents a stopped card's notice may reach: whoever works in its worktree, and the card's first officer:
+    the live agent labelled `seat=<owner>` when the card names an owner, else the one named by the parent label of
+    a worker labelled with this card, else `notify`."""
     targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
     if host == "local":
         by_id = {a["id"]: a for a in agents}
+        seated = {a["id"] for a in agents if owner and a["labels"].get("seat") == owner
+                  and a["status"] not in ("closed", "error")}
         officers = {a["labels"].get("paseo.parent-agent-id") for a in targets.values() if a["labels"].get("task") == slug}
-        for officer in {o for o in officers if o in by_id} or {notify}:
+        for officer in seated or {o for o in officers if o in by_id} or {notify}:
             targets.setdefault(officer, by_id.get(officer))
     return targets
 
@@ -1608,7 +1667,7 @@ def recipient_gone(event):
     rel = event.get("worktree")
     worktree = os.path.realpath(os.path.join(root, rel)) if isinstance(rel, str) and rel else None
     if event.get("recipient") not in wake_targets(project["notify"], worktree, event.get("slug"), listed_agents(),
-                                                   project.get("notify_host", "local")):
+                                                   project.get("notify_host", "local"), event.get("owner")):
         return "the card's first officer is now another agent"
     return None
 
@@ -1654,7 +1713,10 @@ def stopped_work_project(project, agents, t):
 
 
 def stopped_work_workflow(project, root, definition, limit, host, agents, t):
-    for slug, stage, rel in working_cards(root, definition):
+    for slug, stage, rel, fields in working_cards(root, definition):
+        waiting = card_waiting(fields.get("waiting"))
+        if waiting and t < waiting[1]:
+            continue
         worktree = os.path.realpath(os.path.join(root, rel)) if rel else None
         try:
             activity = card_activity(root, definition, slug, worktree, limit, t)
@@ -1664,7 +1726,8 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
         if not activity or (t - activity[1]).total_seconds() / 60 < limit:
             continue
         minutes = int((t - activity[1]).total_seconds() // 60)
-        targets = wake_targets(project["notify"], worktree, slug, agents, host)
+        owner = fields.get("owner")
+        targets = wake_targets(project["notify"], worktree, slug, agents, host, owner)
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue
@@ -1676,9 +1739,51 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
                                                                            activity[0], minutes),
                                            STOPPED_KIND, extra={"wake_key": key, "activity": activity[0], "wake_at": t.isoformat(),
                                                   "root": root, "workflow": definition, "slug": slug, "stage": stage,
-                                                  "worktree": rel})
+                                                  "worktree": rel, "owner": owner})
             log("STOPPED-WORK %s %s target=%s %s" % ("queued" if rc == 0 else "failed", slug, target[:8],
                                                      event_id if rc == 0 else ""))
+
+
+def card_change(event, entity, ident):
+    """How a delivered notice's card changed after the delivery (`status`, `waiting` or `commit`), or None."""
+    if entity is None or entity.get("archived") or entity.get("status") != event.get("stage"):
+        return "status"
+    waiting = card_waiting(entity.get("waiting"))
+    if waiting and waiting[1] > parse(event["queued_at"]):
+        return "waiting"
+    path = card_path(*ident)
+    own = last_commit(os.path.dirname(path), "--", os.path.basename(path))
+    return "commit" if own and own[1] > parse(event["notified_at"]) else None
+
+
+def acted_step(t):
+    """Journal `acted` for each delivered stopped-work notice whose card changed after it was delivered."""
+    roots = {os.path.realpath(p["root"]) for p in load_projects()}
+    try:
+        with service_journal() as stream:
+            events = journal_read(stream)
+    except FileNotFoundError:
+        return
+    listings = {}
+    for event in events.values():
+        root, workflow, slug = event.get("root"), event.get("workflow"), event.get("slug")
+        if (event.get("kind") != STOPPED_KIND or not event.get("notified_at") or event.get("acted_at")
+                or root not in roots or not all(isinstance(v, str) and v for v in (workflow, slug, event.get("stage"),
+                                                                                  event.get("queued_at")))):
+            continue
+        try:
+            if (root, workflow) not in listings:
+                listings[(root, workflow)] = {c.get("slug"): c for c in card_listing(root, workflow)}
+            how = card_change(event, listings[(root, workflow)].get(slug), (root, workflow, slug))
+        except (StepFailed, ValueError) as e:
+            log("ACTED-ERROR %s %s" % (slug, e))
+            continue
+        if how:
+            with service_journal(write=True) as stream:
+                if not journal_read(stream).get(event["id"], {}).get("acted_at"):
+                    append_notice(stream, {"source": "watcher", "id": event["id"], "time": t.isoformat(),
+                                           "status": "acted", "slug": slug, "how": how})
+            log("ACTED %s %s %s" % (slug, event["id"][:8], how))
 
 
 def stopped_work_step(t):
@@ -1686,6 +1791,10 @@ def stopped_work_step(t):
     projects = load_projects()
     if not projects:
         return
+    try:
+        acted_step(t)
+    except OSError as e:
+        log("ACTED-ERROR %s" % type(e).__name__)
     agents = listed_agents()
     for project in projects:
         try:

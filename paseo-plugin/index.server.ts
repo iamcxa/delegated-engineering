@@ -7,7 +7,7 @@ import { ActivityIndex } from './server/activity-index.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
 import { readActivity, readJournal, readHealth, readNotices, readOldWatches } from './server/reader.ts';
-import { BridgeReader, buildBridge, projectNotices, bridgeNumbers, prNumber, readQuietMinutes, orphanNotices, defaultQuietMinutes } from './server/bridge.ts';
+import { BridgeReader, buildBridge, projectNotices, bridgeNumbers, prNumber, isOpenCard, prFingerprint, readQuietMinutes, orphanNotices, defaultQuietMinutes } from './server/bridge.ts';
 import { CardReader } from './server/council.ts';
 import { activityDayKey } from './shared/day-key.ts';
 import { councilCards } from './shared/council.ts';
@@ -135,10 +135,16 @@ export default function contribute(server: PluginServerContext) {
     const projected = 'notices' in noticeRead ? projectNotices(noticeRead.notices, roots) : undefined;
     const notices = projected?.scoped;
     const prs = new Map<number, Awaited<ReturnType<BridgeReader['pullRequest']>>>();
-    const open = adopted.map(read => ({ read, numbers: new Set(read.cards.flatMap(card => prNumber(card.pr) ?? [])) }));
-    await Promise.all(open.flatMap(({ read, numbers: wanted }) => [...wanted].map(async number => {
-      prs.set(number, await bridge.pullRequest(read.project.root, number));
-    })));
+    await Promise.all(adopted.flatMap(read => {
+      const wanted = new Map<number, string>();
+      for (const card of read.cards) {
+        const number = prNumber(card.pr);
+        if (number !== undefined && isOpenCard(card, read.workflows[card.workflow] ?? [])) wanted.set(number, (wanted.get(number) ?? '') + prFingerprint(card));
+      }
+      return [...wanted].map(async ([number, fingerprint]) => {
+        prs.set(number, await bridge.pullRequest(read.project.root, number, fingerprint));
+      });
+    }));
     const quiet = new Map(await Promise.all(adopted.map(async read => [read.project.root, await readQuietMinutes(read.project.root)] as const)));
     const built = adopted.map(read => buildBridge({
       projectKey: read.project.key, root: read.project.root, cards: read.cards, workflows: read.workflows, agents,

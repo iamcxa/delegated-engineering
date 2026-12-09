@@ -312,7 +312,8 @@ def card_record(workflow, slug, fields, options, steps, updated):
         output: fields[key] for key, output in [
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
-            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed")]
+            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed"),
+            ("owner", "owner"), ("waiting", "waiting")]
         if fields.get(key)
     })
 

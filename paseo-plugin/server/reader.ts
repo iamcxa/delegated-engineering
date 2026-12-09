@@ -237,7 +237,7 @@ export async function readJournal(stateDir: string): Promise<{ events: WatcherEv
 
 export type Notice = {
   id: string; kind: string; queuedAt: string; slug?: string; stage?: string; workflow?: string; root?: string;
-  notifiedAt?: string; acknowledgedAt?: string;
+  notifiedAt?: string; acknowledgedAt?: string; actedAt?: string; actedHow?: string;
 };
 
 export async function readNotices(stateDir: string): Promise<Notice[]> {
@@ -249,7 +249,7 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
     throw error;
   }
   const notices = new Map<string, Notice>();
-  const later = new Map<string, { notified?: string; acknowledged?: string }>();
+  const later = new Map<string, { notified?: string; acknowledged?: string; acted?: string; how?: string }>();
   for (const raw of contents.split('\n')) {
     let row: Record<string, unknown>;
     try {
@@ -265,15 +265,18 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
         id, kind: row.kind, queuedAt: str('queued_at') ?? row.time, slug: str('slug'), stage: str('stage'),
         workflow: str('workflow'), root: str('root'),
       });
-    } else if (row.status === 'notified' || row.status === 'acknowledged') {
+    } else if (row.status === 'notified' || row.status === 'acknowledged' || (row.status === 'acted' && typeof row.how === 'string')) {
       const entry = later.get(id) ?? {};
-      if (row.status === 'notified') entry.notified ??= row.time; else entry.acknowledged ??= row.time;
+      if (row.status === 'notified') entry.notified ??= row.time;
+      else if (row.status === 'acted') {
+        if (!entry.acted) { entry.acted = row.time; entry.how = row.how as string; }
+      } else entry.acknowledged ??= row.time;
       later.set(id, entry);
     }
   }
   return [...notices.values()].map(notice => {
     const extra = later.get(notice.id);
-    return { ...notice, notifiedAt: extra?.notified, acknowledgedAt: extra?.acknowledged };
+    return { ...notice, notifiedAt: extra?.notified, acknowledgedAt: extra?.acknowledged, actedAt: extra?.acted, actedHow: extra?.how };
   });
 }
 

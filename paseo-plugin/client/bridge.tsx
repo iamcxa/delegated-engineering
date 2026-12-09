@@ -52,9 +52,12 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   };
   const agent = (value: BridgeCard['worker']) => value ? [value.name ?? value.id, value.status].filter(Boolean).join(' · ') : undefined;
   const pr = (card: BridgeCard) => card.pr ? [`#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ') : undefined;
+  const handled = (notice: BridgeCard['notices'][number]) => notice.acknowledgedAt ? stamp(notice.acknowledgedAt)
+    : notice.actedAt ? `${stamp(notice.actedAt)} (${notice.actedHow ?? ''})` : undefined;
   const noticeLine = (notice: BridgeCard['notices'][number]) => say('bridgeNoticeLine', {
-    queued: stamp(notice.queuedAt) ?? '', notified: stamp(notice.notifiedAt) ?? say('bridgeNone'), acknowledged: stamp(notice.acknowledgedAt) ?? say('bridgeNone'),
+    queued: stamp(notice.queuedAt) ?? '', notified: stamp(notice.notifiedAt) ?? say('bridgeNone'), acknowledged: handled(notice) ?? say('bridgeNone'),
   });
+  const waitingLine = (waiting: NonNullable<BridgeCard['waiting']>) => say('bridgeWaiting', { reason: waiting.reason, until: stamp(waiting.until) ?? '' });
   const status = (label: string, id = 'bridge-status') => <Text testID={id} style={{ ...muted, paddingVertical: 14 }}>{label}</Text>;
   const data = query.data;
   const key = (card: BridgeCard) => card.projectKey + '/' + card.workflow + '/' + card.slug;
@@ -94,6 +97,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         <Text style={muted}>{say('bridgeOfficer') + ' ' + (agent(entry.firstOfficer) ?? say('bridgeDash'))}</Text>
         <Text style={muted}>{say('bridgePr') + ' ' + (pr(entry) ?? say('bridgeDash'))}</Text>
       </View>
+      {entry.waiting && <Text testID={`bridge-waiting-${entry.slug}`} style={muted}>{waitingLine(entry.waiting)}</Text>}
       {entry.notices.slice(0, 1).map(notice => <Text key={notice.id} style={muted}>{noticeLine(notice)}</Text>)}
     </Pressable>;
   };
@@ -155,6 +159,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
             <Text accessibilityRole="header" style={{ ...heading, fontSize: 15, lineHeight: 24 }}>{card.title ?? card.slug}</Text>
             <Text style={muted}>{say('bridgeNow') + '　' + card.stage + (age(card.stageSince) ? '　' + age(card.stageSince) : '')}</Text>
             {card.stalled && badge(say('bridgeBadge', { count: card.quietMinutes ?? 0 }), 'bridge-detail-badge')}
+            {card.waiting && <Text testID="bridge-detail-waiting" style={muted}>{waitingLine(card.waiting)}</Text>}
             <Text style={muted}>{say('bridgeWorker')}{'　'}{agent(card.worker) ?? say('bridgeDash')}</Text>
             <Text style={muted}>{say('bridgeOfficer')}{'　'}{agent(card.firstOfficer) ?? say('bridgeDash')}</Text>
             <Text style={muted}>{say('bridgePr')}{'　'}{pr(card) ?? say('bridgeDash')}</Text>
