@@ -73,38 +73,10 @@ def reader_ok(root, lines, line, literal, python):
 
 def python_assertions(text):
     tree = ast.parse(text)
-    def is_parse(node):
-        return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('loads', 'load', 'json')
-    helpers = set()
+    parsed = set()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            returns = [x for x in ast.walk(node) if isinstance(x, ast.Return)]
-            if returns and all(x.value is not None and any(is_parse(y) for y in (x.value.elts if isinstance(x.value, ast.Tuple) else [x.value])) for x in returns):
-                helpers.add(node.name)
-    def parsed_call(node):
-        return is_parse(node) or isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)) and (node.func.id if isinstance(node.func, ast.Name) else node.func.attr) in helpers
-    scope_of, assigns = {}, {}
-    def mark(node, scope):
-        for child in ast.iter_child_nodes(node):
-            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) else scope
-            scope_of[child] = scope
-            if isinstance(child, ast.Assign):
-                flag = any(parsed_call(x) for x in ast.walk(child.value))
-                for target in child.targets:
-                    for x in ast.walk(target):
-                        if isinstance(x, ast.Name):
-                            assigns.setdefault((scope, x.id), []).append((child.lineno, flag))
-            mark(child, inner)
-    mark(tree, tree)
-
-    def is_parsed(name, node):
-        scope = scope_of.get(node)
-        while scope is not None:
-            last = [e for e in assigns.get((scope, name), []) if e[0] <= node.lineno][-1:]
-            if last:
-                return last[0][1]
-            scope = scope_of.get(scope) if scope is not tree else None
-        return False
+        if isinstance(node, ast.Assign) and any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(node.value)):
+            parsed.update(x.id for target in node.targets for x in ast.walk(target) if isinstance(x, ast.Name))
 
     def literal(node):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value.split()) > 1:
@@ -133,7 +105,7 @@ def python_assertions(text):
                 pairs = [comparison]
             for expected, subject in pairs:
                 literals = literal(expected)
-                if not literals or any(isinstance(x, ast.Name) and is_parsed(x.id, n) or parsed_call(x) for x in ast.walk(subject)):
+                if not literals or any(isinstance(x, ast.Name) and x.id in parsed or isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(subject)):
                     continue
                 yield n.lineno, getattr(n, 'end_lineno', n.lineno), literals, ast.get_source_segment(text, subject) or '', kind
 
@@ -194,17 +166,6 @@ def js_arguments(text, opening):
 
 def js_assertions(text):
     pattern = r'\b(assert(?:\.\w+)?|expect)\s*\('
-    helper_pattern = r'\bfunction\s+([\w$]+)\s*\([^)]*\)\s*\{\s*return\s+JSON\s*\.\s*parse\s*\('
-    arrow_pattern = r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[\w$]+)\s*=>\s*[^\n{;]{0,200}?(?:JSON\s*\.\s*parse\s*\(|\.\s*json\s*\()'
-    json_method = r'(?:await\s+)?[\w$]+\s*\.\s*json\s*\('
-    method_helper = r'\bfunction\s+([\w$]+)\s*\([^)]*\)\s*\{\s*return\s+' + json_method
-    method_arrow = r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:\([^)]*\)|[\w$]+)\s*=>\s*' + json_method
-    parsed_helpers = set(re.findall(helper_pattern, text)) | set(re.findall(arrow_pattern, text)) | set(re.findall(method_helper, text)) | set(re.findall(method_arrow, text))
-    parse_rhs = re.compile(r'(?:await\s+)?(?:JSON\s*\.\s*parse|' + '|'.join(map(re.escape, sorted(parsed_helpers)) if parsed_helpers else ['(?!)']) + r')\s*\(')
-    assigned = {}
-    for m in re.finditer(r'(?<![\w$.])(?:(?:const|let|var)\s+)?([\w$]+)\s*=(?![=>])\s*([^\n]*)', text):
-        assigned.setdefault(m.group(1), []).append((m.start(), bool(parse_rhs.match(m.group(2)))))
-    assigned = {k: v for k, v in assigned.items() if any(e[1] for e in v)}
     for match in re.finditer(pattern, text):
         start = match.start()
         args, end = js_arguments(text, match.end() - 1)
@@ -238,9 +199,7 @@ def js_assertions(text):
             value = messages[0]
         if re.search(r'\bJSON\s*\.\s*parse\s*\(', subject) or re.match(r'\s*[\[{]', value):
             continue
-        parsed_names = [name for name, events in assigned.items() if (last := [e for e in events if e[0] < start][-1:]) and last[0][1]]
-        if any(re.search(r'\b' + re.escape(name) + r'\s*\(', subject) for name in parsed_helpers):
-            continue
+        parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
         if any(re.search(r'\b' + re.escape(name) + r'\b', subject) for name in parsed_names):
             continue
         literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1)[^\\])*?)\1', value) if len(m.group(2).split()) > 1]
@@ -315,33 +274,14 @@ def check_tests(plugin_root, args):
         try:
             aliases = source_aliases(text, path.endswith('.py'))
             assertions = python_assertions(text) if path.endswith('.py') else js_assertions(text)
-            caught = set(re.findall(r'\bcatch\s*\(\s*([\w$]+)', text))
-            caught.update(re.findall(r'\.catch\s*\(\s*(?:\(\s*)?([\w$]+)\s*(?:\)\s*)?=>', text))
-            caught.update(re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:await\s+)?[^;\n]{0,300}\.catch\s*\(', text))
-            caught.update(re.findall(r'\b(?:throws|rejects)\s*\([^;]{0,400}?,\s*(?:async\s+)?\(?\s*([\w$]+)\s*\)?\s*=>', text))
-            for validator in re.findall(r'\b(?:throws|rejects)\s*\([^,;]{1,200},\s*([\w$]+)\s*[,)]', text):
-                caught.update(re.findall(r'\bfunction\s+' + re.escape(validator) + r'\s*\(\s*([\w$]+)', text))
-                caught.update(re.findall(r'\b(?:const|let|var)\s+' + re.escape(validator) + r'\s*=\s*(?:async\s+)?\(?\s*([\w$]+)', text))
-            caught.update(re.findall(r'\bexcept\s+[^:\n]+\s+as\s+(\w+)', text))
-            caught.update(re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*new\s+\w*Error\s*\(', text))
-            raised = set(re.findall(r'\bassert(?:Raises|Warns)(?:Regex)?\s*\([^\n]*\)\s+as\s+(\w+)', text))
-            error_helpers = set(re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:\([^)]*\)|[\w$]+)\s*=>\s*\{[^{}]*\{[^{}]*\}\s*catch\s*\(\s*([\w$]+)\s*\)\s*\{\s*return\s+\2\b', text))
-            error_helpers = {name for name, _ in error_helpers}
-            error_helpers.update(re.findall(r'\bfunction\s+([\w$]+)\s*\([^)]*\)\s*\{\s*return\s+new\s+\w*Error\s*\(', text))
             for start, end, literals, segment, kind in assertions:
                 if not changed.get(path, set()).intersection(range(start, end + 1)):
                     continue
-                exception_subject = kind in ('assert.throws', 'assert.rejects', 'assertRaisesRegex', 'assertWarnsRegex') or any(re.search(r'\b' + re.escape(name) + r'\s*(?:as\s+[\w.<>]+\s*)?\)?\s*!?\s*\??\.\s*message\b', segment) for name in caught) or any(re.search(r'\b' + re.escape(name) + r'\s*\.\s*exception\b', segment) for name in raised) or any(re.search(r'\b' + re.escape(name) + r'\s*\(', segment) for name in error_helpers)
                 for literal in literals:
                     code = re.sub(r'''(["'`])(?:\\.|(?!\1)[^\\])*?\1''', '', segment)
                     sources = resolve_sources(code, aliases)
-                    parsed_fields = re.findall(r'\b([A-Za-z_$][\w$]*)\s*:\s*JSON\s*\.\s*parse\s*\(', sources)
-                    if not re.search(r'\.error\b', code) and any(re.search(r'\.' + re.escape(field) + r'(?:\.|\[)', code) for field in parsed_fields):
-                        continue
                     context = (segment + ' ' + sources + ' ' + kind).lower()
                     code_context = (code + ' ' + sources + ' ' + kind).lower()
-                    if not exception_subject:
-                        code_context = re.sub(r'\bmessage\b', '', code_context)
                     from_page = bool(re.search(r'\.md\b', context) and re.search(r'read_text|\.read\s*\(|readfilesync|readfile|read_file', context))
                     if not from_page and not re.search(r'\.read\s*\(|\b(?:stdout|stderr|output|exception|read_text|readfilesync|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
                         continue
