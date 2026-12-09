@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0](https://github.com/iamcxa/delegated-engineering/compare/v0.2.0...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* **cli:** de dispatch model prints a seat's dispatch arguments ([42c0dcf](https://github.com/iamcxa/delegated-engineering/commit/42c0dcf0b173a1d3366399a09705f47944cb8758))
+* **de:** de bp runs the installed blueprint command ([#60](https://github.com/iamcxa/delegated-engineering/issues/60)) ([77cb6e1](https://github.com/iamcxa/delegated-engineering/commit/77cb6e13d74224340ea5896a37cf059578ea13d5))
+* **dev:** reserve ADR and migration numbers across workflows ([9d8eb15](https://github.com/iamcxa/delegated-engineering/commit/9d8eb15d57eccc623104d5700da99725b79106d1))
+* support Codex plugin installation ([3b048fa](https://github.com/iamcxa/delegated-engineering/commit/3b048fa49be6a2327f215883ad97c4163d4d99b8))
+
+
+### Bug Fixes
+
+* **watcher:** launcher finds the plugin under de-next ([02b32cf](https://github.com/iamcxa/delegated-engineering/commit/02b32cf14148daca0ca182452d0dc4dcb08e8d29))
+
 ## [0.2.0](https://github.com/iamcxa/delegated-engineering/compare/v0.1.5...v0.2.0) (2026-12-08)
 
 
