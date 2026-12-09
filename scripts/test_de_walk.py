@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import tempfile
 import subprocess
@@ -78,3 +79,135 @@ class WalkTests(unittest.TestCase):
     def test_none_reason_contains_separator(self):
         self.assertEqual(self.run_card('Walk: user | see it', 'Walk run: none | a | b | see it'), (0, 'ok\n'))
         self.assertEqual(self.run_card('Walk: user | see it', 'Walk run: none |  |  | see it'), (1, 'see it\n'))
+
+
+PAGES = ['SKILL.md', 'skills/deep/AGENTS.md', 'CLAUDE.md', 'a/PROTOCOL.md', 'workflows/w/workflow/README.md', 'docs/d/README.md']
+NOT_PAGES = ['bin/tool.py', 'scripts/test_tool.py', 'docs/d/notes.md', 'docs/d/e/README.md', 'docs/README.md', 'workflows/w/README.md',
+             'workflows/w/workflow/other/README.md', 'skills/deep/reference.md', 'SKILL.md.bak']
+OWES_NONE = 'Walk: none (nothing an agent reads changed)'
+OWES_AGENT = 'Walk: agent | read it'
+
+
+class WalkRangeTests(unittest.TestCase):
+    def git(self, repo, *args):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', *args],
+                       cwd=repo, check=True, capture_output=True)
+
+    def write(self, repo, name, text='x\n'):
+        path = Path(repo) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def repo_with(self, tmp, before, change):
+        repo = Path(tmp) / 'repo'
+        repo.mkdir()
+        self.git(repo, 'init', '-q')
+        self.write(repo, 'keep.txt')
+        for name in before:
+            self.write(repo, name)
+        self.git(repo, 'add', '-A')
+        self.git(repo, 'commit', '-q', '-m', 'base')
+        change(repo)
+        self.git(repo, 'add', '-A')
+        self.git(repo, 'commit', '-q', '-m', 'head')
+        return repo
+
+    def touch(self, *names):
+        return lambda repo: [self.write(repo, name, 'changed\n') for name in names]
+
+    def judge(self, repo, scope, report='', revision_range='HEAD~1..HEAD', extra=()):
+        card = Path(repo).parent / 'card.md'
+        card.write_text('## Scope\n' + scope + '\n## Stage Report: verify\n' + report, encoding='utf-8')
+        args = [str(card)] + ([revision_range] if revision_range is not None else []) + list(extra)
+        out, err = io.StringIO(), io.StringIO()
+        here = os.getcwd()
+        os.chdir(repo)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = walk.check_walk(Path('.'), args)
+        finally:
+            os.chdir(here)
+        return code, len(out.getvalue().splitlines()), len(err.getvalue().splitlines())
+
+    def test_each_kind_of_page_is_held_unless_the_scope_answers(self):
+        for page in PAGES:
+            with self.subTest(page=page), tempfile.TemporaryDirectory() as tmp:
+                repo = self.repo_with(tmp, [page], self.touch(page))
+                self.assertEqual(self.judge(repo, 'Proof: command'), (1, 1, 0))
+                self.assertEqual(self.judge(repo, OWES_NONE), (0, 1, 0))
+                self.assertEqual(self.judge(repo, '- ' + OWES_NONE), (0, 1, 0))
+                self.assertEqual(self.judge(repo, OWES_AGENT, 'Walk run: agent | v1 | proof | read it'), (0, 1, 0))
+                self.assertEqual(self.judge(repo, OWES_AGENT), (1, 1, 0))
+
+    def test_one_line_per_changed_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, PAGES + NOT_PAGES, self.touch(*PAGES, *NOT_PAGES))
+            self.assertEqual(self.judge(repo, 'Proof: command'), (1, len(PAGES), 0))
+            self.assertEqual(self.judge(repo, OWES_NONE), (0, 1, 0))
+
+    def test_pages_outside_the_list_are_not_held(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, NOT_PAGES, self.touch(*NOT_PAGES))
+            self.assertEqual(self.judge(repo, 'Proof: command'), (0, 1, 0))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, NOT_PAGES, self.touch(*NOT_PAGES, 'SKILL.md'))
+            self.assertEqual(self.judge(repo, 'Proof: command'), (1, 1, 0))
+
+    def test_none_needs_a_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            for scope in ('Walk: none', 'Walk: none ()', 'Walk: none (  )', 'Walk: none reason'):
+                with self.subTest(scope=scope):
+                    self.assertEqual(self.judge(repo, scope)[0], 1)
+            self.assertEqual(self.judge(repo, 'Walk: none (a reason)')[0], 0)
+
+    def test_deleted_and_renamed_pages_are_held(self):
+        changes = {
+            'deleted': ('SKILL.md', lambda repo: (repo / 'SKILL.md').unlink()),
+            'renamed away': ('SKILL.md', lambda repo: (repo / 'SKILL.md').rename(repo / 'other.md')),
+            'renamed to': ('other.md', lambda repo: (repo / 'other.md').rename(repo / 'SKILL.md')),
+        }
+        for name, (before, change) in changes.items():
+            with self.subTest(change=name), tempfile.TemporaryDirectory() as tmp:
+                repo = self.repo_with(tmp, [before], change)
+                self.assertEqual(self.judge(repo, 'Proof: command')[0], 1)
+                self.assertEqual(self.judge(repo, OWES_NONE)[0], 0)
+
+    def test_a_card_that_owes_a_walk_is_judged_by_its_walk_run_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md', 'a.py'], self.touch('a.py'))
+            self.assertEqual(self.judge(repo, 'Walk: user | see it'), (1, 1, 0))
+            self.assertEqual(self.judge(repo, 'Walk: user | see it', 'Walk run: user | v1 | proof | see it'), (0, 1, 0))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            self.assertEqual(self.judge(repo, 'Walk: user | see it', 'Walk run: user | v1 | proof | see it'), (0, 1, 0))
+            self.assertEqual(self.judge(repo, 'Walk: user | see it\n' + OWES_NONE), (1, 1, 0))
+
+    def test_a_range_git_cannot_read_exits_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            self.assertEqual(self.judge(repo, 'Proof: command')[0], 1)
+            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='nosuch..HEAD'), (2, 0, 1))
+            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='--stat'), (2, 0, 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / 'plain'
+            plain.mkdir()
+            self.assertEqual(self.judge(plain, 'Proof: command'), (2, 0, 1))
+
+    def test_more_than_two_arguments_exit_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            self.assertEqual(self.judge(repo, 'Proof: command')[0], 1)
+            self.assertEqual(self.judge(repo, 'Proof: command', extra=['more']), (2, 0, 1))
+
+    def test_entry_process_with_a_range(self):
+        entry = Path(__file__).resolve().parents[1] / 'bin/de'
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            card = Path(tmp) / 'card.md'
+            card.write_text('## Scope\nProof: command\n', encoding='utf-8')
+            held = subprocess.run([str(entry), 'check', 'walk', str(card), 'HEAD~1..HEAD'], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(held.returncode, 1)
+            card.write_text('## Scope\n' + OWES_NONE + '\n', encoding='utf-8')
+            passed = subprocess.run([str(entry), 'check', 'walk', str(card), 'HEAD~1..HEAD'], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0)
