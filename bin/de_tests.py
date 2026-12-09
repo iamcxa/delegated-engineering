@@ -73,10 +73,11 @@ def js_assertions(text):
             elif c == ')': depth -= 1
             i += 1
         segment = text[start:i]
-        # Discard a third argument, which is an assertion failure message.
         pieces = re.split(r',\s*(?=[\'"`])', segment, maxsplit=2)
         if len(pieces) == 3: segment = ','.join(pieces[:2])
         literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1).)*?)\1', segment) if len(m.group(2).split()) > 1]
+        if re.match(r'assert\.(?:match|doesNotMatch|throws|rejects)\b', segment):
+            literals.extend(m.group(1) for m in re.finditer(r'/((?:\\.|[^/\\])+)/[a-z]*', segment) if len(m.group(1).split()) > 1)
         parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
         if 'JSON.parse(' in segment or any(re.search(r'\b' + re.escape(name) + r'\b', segment) for name in parsed_names):
             continue
@@ -88,18 +89,18 @@ def check_tests(plugin_root, args):
     if len(args) != 1 or args[0].startswith('-') or args[0].count('..') != 1 or any(not x for x in args[0].split('..')):
         raise ValueError('expected a range')
     root = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()).resolve()
-    diff = subprocess.run(['git', 'diff', '--no-ext-diff', '--no-renames', '--unified=0', args[0], '--'], cwd=root, capture_output=True, text=True, check=True).stdout
     paths = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=ACM', '--no-renames', '-z', args[0], '--'], cwd=root, capture_output=True, check=True).stdout.decode().split('\0')
     changed = {}
-    path = None
-    for line in diff.splitlines():
-        if line.startswith('+++ b/'):
-            path = line[6:]
-        elif line.startswith('@@') and path:
-            m = re.search(r'\+(\d+)(?:,(\d+))?', line)
-            if m:
-                start, count = int(m[1]), int(m[2] or 1)
-                changed.setdefault(path, set()).update(range(start, start + count))
+    for path in filter(is_test, paths):
+        diff = subprocess.run(['git', 'diff', '--no-ext-diff', '--no-renames', '--unified=0', args[0], '--', path], cwd=root, capture_output=True, text=True, check=True).stdout
+        for line in diff.splitlines():
+            if line.startswith('@@'):
+                match = re.search(r'\+(\d+)(?:,(\d+))?', line)
+                if match:
+                    start, count = int(match[1]), int(match[2] or 1)
+                    changed.setdefault(path, set()).update(range(start, start + count))
+    page_files = subprocess.run(['git', 'ls-files', '-z', '--', '*.md'], cwd=root, capture_output=True, check=True).stdout.decode().split('\0')
+    pages = [(root / path).read_text(encoding='utf-8') for path in page_files if path]
     refused = set()
     for path in filter(is_test, paths):
         text = (root / path).read_text(encoding='utf-8')
@@ -111,7 +112,10 @@ def check_tests(plugin_root, args):
                     continue
                 for literal in literals:
                     context = segment.lower()
-                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', segment, re.I) else 'page' if re.search(r'\.md|skill|readme|prompt', context) else 'text'
+                    from_page = any(literal in page for page in pages)
+                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|out|err|error|exception|page|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', segment, re.I):
+                        continue
+                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', segment, re.I) else 'page' if from_page or re.search(r'\.md|skill|readme|prompt', context) else 'text'
                     if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):
                         continue
                     refused.add((path, start, category))

@@ -50,7 +50,7 @@ class CheckTests(unittest.TestCase):
               '# reader: printer.py', 'assert result.stdout == "printed output text in a line"',
               '# reader: reader.py', 'assert page.read_text() == "page wording here"',
               'assert result.returncode == 1', 'assert count == 2', 'assert value == "ready"',
-              'assert ok, "a failure message"', 'data = json.loads(result.stdout)', 'assert data["value"] == "structured text value"']
+              'assert ok, "a failure message"', 'data = json.loads(result.stdout)', 'assert data["value"] == "structured text value"', 'assert normalize_name("  blue   sky  ") == "Blue Sky"']
         js = ['assert.equal(result.stdout, "old printed text");',
               'assert.equal(page.readFile("guide.md"), "page wording here");',
               'assert.equal(result.stderr, "error sentence here");',
@@ -58,13 +58,20 @@ class CheckTests(unittest.TestCase):
               '// reader: reader.py', 'assert.equal(result.stdout, "printed output text");',
               '// reader: printer.py', 'assert.equal(result.stdout, "printed output text in a line");',
               'assert.equal(result.status, 1);', 'assert.equal(value, "ready");',
-              'assert.equal(value, "ready", "a failure message");', '// reader: missing.py', 'assert.equal(result.stdout, "printed output text");', '// reader: sample.test.mjs', 'assert.equal(result.stdout, "printed output text");', 'const data = JSON.parse(result.stdout);', 'assert.equal(data.value, "structured text value");']
+              'assert.equal(value, "ready", "a failure message");', '// reader: missing.py', 'assert.equal(result.stdout, "printed output text");', '// reader: sample.test.mjs', 'assert.equal(result.stdout, "printed output text");', 'const data = JSON.parse(result.stdout);', 'assert.equal(data.value, "structured text value");', 'assert.match(result.stderr, /error sentence here/);']
         self.write('test_sample.py', '\n'.join(py) + '\n')
         self.write('sample.test.mjs', '\n'.join(js) + '\n')
         self.commit()
-        expected = {('test_sample.py', n) for n in (2, 3, 4, 8, 10, 12)} | {('sample.test.mjs', n) for n in (2, 3, 4, 8, 13, 15)}
+        expected = {('test_sample.py', n) for n in (2, 3, 4, 8, 10, 12)} | {('sample.test.mjs', n) for n in (2, 3, 4, 8, 13, 15, 18)}
         self.assertEqual(self.run_check(), (1, expected))
         self.assertEqual(self.run_check(cwd=self.root / 'subdir'), (1, expected))
+
+    def test_path_with_spaces(self):
+        self.write('a', 'x')
+        self.commit()
+        self.write('dir with space/test_example.py', 'assert result.stdout == "printed text here"\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('dir with space/test_example.py', 1)}))
 
     def test_range_errors(self):
         self.write('a', 'x')

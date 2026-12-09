@@ -36,7 +36,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git diff --name-only --diff-filter=ACM -z "$BASE_SHA..$HEAD_SHA" > "$RUNNER_TEMP/changed-tests"
+          git diff --name-only --no-renames -z "$BASE_SHA..$HEAD_SHA" > "$RUNNER_TEMP/changed-tests"
           changed=false
           while IFS= read -r -d '' path; do
             case "$path" in
