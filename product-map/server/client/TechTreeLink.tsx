@@ -42,8 +42,7 @@ export function TechTreeLink({ model, boxes, zoom, locale, grab, drag, onDrag, o
 
  const at = (event: ReactPointerEvent) => {
   const world = anchorRef.current!.closest('.tt-world')!.getBoundingClientRect()
-  const over = document.elementsFromPoint(event.clientX, event.clientY)
-   .map(element => element.closest<HTMLElement>('.tt-node')).find(Boolean)?.dataset.id
+  const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.tt-node')?.dataset.id
   return { x: (event.clientX - world.left) / zoom, y: (event.clientY - world.top) / zoom, over: over && over !== star ? over : null }
  }
  const move = (source: string, event: ReactPointerEvent) => {
