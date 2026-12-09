@@ -32,7 +32,7 @@ const COMMANDS = {
   },
   show: {
     usage: 'show --card CARD_ID',
-    returns: 'One card with its parents and its children in their order on the card\'s own board, first child first, and blocks / blockedBy: the cards it blocks (阻擋) and the cards that block it (被阻擋).',
+    returns: 'The card id may also be given positionally (show CARD_ID). One card with its parents and its children in their order on the card\'s own board, first child first, and blocks / blockedBy: the cards it blocks (阻擋) and the cards that block it (被阻擋).',
   },
   depend: {
     usage: 'depend BLOCKER_ID BLOCKED_ID',
@@ -619,7 +619,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     if (command === 'show') {
-      const id = flags.get('card')
+      const id = flags.get('card') ?? extra[0]
       if (!id) throw new Refusal('--card is required.', cmd('levels'))
       if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', `${flag('text', id)}`))
       const kids = [...map.children.get(id)].map((kid, index) => ({ order: index + 1, ...summary(map, kid) }))
