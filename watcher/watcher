@@ -2411,13 +2411,20 @@ def progress_read(cwd):
         raise StepFailed("progress show exit %s: %s" % (rc, text.strip()[:120]))
     view = {"norun": "No run yet" in text or "is finished" in text, "tickets": [], "waiting": [], "answered": []}
     part = None
-    names = {"Tickets": "tickets", "Questions waiting": "waiting", "Answered": "answered"}
     for line in text.splitlines():
-        if line in names:
-            part = names[line]
-        elif part and line[:1].isspace() and line.strip():
-            # an unindented line inside a section is the later line of a title that has a line break
-            view[part].append(line.strip())
+        if line in ("Questions waiting", "Answered"):
+            part = line
+            continue
+        if not line[:1].isspace():
+            continue  # a heading, or the later line of a title with a line break: never an item line
+        # An item line is told by its shape, not by the heading over it: the run's own word for a ticket is set
+        # when the run starts (`--item-label`), so the heading may read Steps or anything else.
+        ticket = re.match(r"\s+T\d+\s", line)
+        question = re.match(r"\s+Q\d+ \(", line)
+        if ticket:
+            view["tickets"].append(line.strip())
+        elif question:
+            view["answered" if part == "Answered" else "waiting"].append(line.strip())
     return view
 
 

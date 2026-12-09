@@ -2835,7 +2835,7 @@ for i, a in enumerate(rest):
         pos.append(a)
     elif a == '--':
         bare = True
-    elif a.startswith('-') and a.split('=', 1)[0] not in ('--estimate', '--status', '--recommend', '--background', '--note'):
+    elif a.startswith('-') and a.split('=', 1)[0] not in ('--estimate', '--status', '--recommend', '--background', '--note', '--item-label'):
         print('Unknown option ' + a)
         sys.exit(1)
     elif a.startswith('--') and '=' in a:
@@ -2869,6 +2869,7 @@ if os.environ.get('FIXTURE_PROGRESS_FAIL_ON') and os.environ['FIXTURE_PROGRESS_F
 if command == 'start':
     data.update(finished=False, tickets={}, questions={}, n=0)
     data['run'] = args[1]
+    data['label'] = option('--item-label') or 'Ticket'
     done('Started run: ' + args[1])
 if command == 'finish':
     data['finished'] = True
@@ -2904,7 +2905,7 @@ if command == 'question remove':
 if command == 'show':
     if 'run' not in data:
         done('Worktree: ' + directory + '\\n\\nNo run yet. Start one with: paseo-progress start "<title>"')
-    lines = ['Worktree: ' + directory, '', 'Tickets'] + ['  %s  %s  1m  %s' % (i, t['status'].replace('_', ' ').capitalize(), t['title']) for i, t in data['tickets'].items()]
+    lines = ['Worktree: ' + directory, '', data.get('label', 'Ticket') + 's'] + ['  %s  %s  1m  %s' % (i, t['status'].replace('_', ' ').capitalize(), t['title']) for i, t in data['tickets'].items()]
     lines += ['', 'Questions waiting'] + ['  %s (%s): %s' % (i, q['title'], q['question']) for i, q in data['questions'].items() if not q['answer']]
     lines += ['', 'Answered'] + ['  %s (%s): %s' % (i, q['title'], q['answer']) for i, q in data['questions'].items() if q['answer']]
     done('\\n'.join(lines))
@@ -3277,6 +3278,31 @@ done('unknown command ' + command, 1)
         self.env["FIXTURE_PROGRESS_FAIL"] = "1"
         self.board_pass(0)
         self.assertEqual(len(self.board(root)["calls"]), 1)
+
+    def items_found_under_a_run_labelled(self, label):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / ("paseo-home-" + label))
+        root = self.scratch_project("project" + label, [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        folder = self.root / ("paseo-home-" + label) / "schedules"
+        folder.mkdir(parents=True)
+        (folder / "s.json").write_text(json.dumps({"id": "s", "name": "nightly", "status": "completed", "nextRunAt": None,
+                                                   "runs": [{"id": "r1", "scheduledFor": when, "status": "failed"}]}))
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        subprocess.run([str(self.bin / "paseo-progress"), "start", "mine", "--item-label", label], cwd=root, env=clean,
+                       check=True, capture_output=True)
+        for minute in (0, 1, 2):
+            self.board_pass(minute)
+        self.assertEqual(list(self.board(root)["tickets"]), ["T01"], "one ticket, one reference, over three passes")
+
+    def test_the_items_are_found_in_a_run_whose_tickets_are_called_steps(self):
+        self.items_found_under_a_run_labelled("Step")
+
+    def test_the_items_are_found_under_a_heading_that_is_neither_label(self):
+        self.items_found_under_a_run_labelled("Chore")
 
     def test_a_failed_progress_write_is_logged_and_does_not_stop_the_notices_and_is_retried(self):
         self.install()
