@@ -680,10 +680,13 @@ def main(argv):
         hook = "--hook" in argv
         rest = [a for a in argv[2:] if a != "--hook"]
         project = main_root(rest[0] if rest else ".")
-        try:
-            subprocess.run([str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"], cwd=project, check=False)
-        except OSError as error:
-            print(f"rulings check: {error}", file=sys.stderr)
+        if (project / "docs/plan/.spacedock-state/rulings.md").is_file():
+            ran = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"],
+                                 cwd=project, capture_output=True, text=True)
+            if ran.returncode == 1:
+                print("Rulings with no ADR mark (de check rulings):\n" + "\n".join("- " + l for l in ran.stdout.splitlines()))
+            elif ran.returncode:
+                print("Rulings check could not read Progress or its baseline (de check rulings exit 2).")
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
