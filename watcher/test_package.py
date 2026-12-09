@@ -2957,14 +2957,14 @@ else:
     PROGRESS_STUB = """\
 import json, os, pathlib, re, sys
 raw = sys.argv[1:]
-words = raw[:2] if raw[0] in ('ticket', 'question') else raw[:1]
+words = raw[:2] if raw[0] in ('ticket', 'question', 'deliverable') else raw[:1]
 opts, pos, rest, bare = [], [], raw[len(words):], False
 for i, a in enumerate(rest):
     if bare:
         pos.append(a)
     elif a == '--':
         bare = True
-    elif a.startswith('-') and a.split('=', 1)[0] not in ('--estimate', '--status', '--recommend', '--background', '--note', '--item-label'):
+    elif a.startswith('-') and a.split('=', 1)[0] not in ('--estimate', '--status', '--recommend', '--background', '--note', '--item-label', '--kind'):
         print('Unknown option ' + a)
         sys.exit(1)
     elif a.startswith('--') and '=' in a:
