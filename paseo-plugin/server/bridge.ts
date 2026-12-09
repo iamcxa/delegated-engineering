@@ -79,6 +79,41 @@ function workersOf(card: WorkflowCard, stage: string | undefined, root: string, 
 const finished = (status: string | undefined) => status === 'idle' || status === 'closed';
 const dispatchedStages = ['build', 'verify', 'learn'];
 
+const untilShape = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/u;
+
+export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline'; value: string };
+
+function parseUntil(text: string): number | WaitingProblem['cause'] {
+  const found = untilShape.exec(text);
+  if (!found) return 'unparseable';
+  const [year, month, day, hour, minute, second] = found.slice(1, 7).map(part => Number(part ?? 0)) as [number, number, number, number, number, number];
+  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day
+    || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second) return 'impossibleDate';
+  const until = Date.parse(found[7] ? text : text + 'Z');
+  return Number.isNaN(until) ? 'unparseable' : until;
+}
+
+export function parseWaiting(value: string | undefined): { reason: string; until: number } | { problem: WaitingProblem } | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  const shown = text.slice(0, 120);
+  const found = /^(.*\S)\s+until\s+(\S+)$/su.exec(text);
+  if (!found) return { problem: { cause: /(?:^|\s)until(?:\s|$)/u.test(text) ? 'noTime' : 'noUntil', value: shown } };
+  const until = parseUntil(found[2]!);
+  return typeof until === 'number' ? { reason: found[1]!, until } : { problem: { cause: until, value: found[2]!.slice(0, 120) } };
+}
+
+export function isOpenCard(card: WorkflowCard, states: Flags[]) {
+  if (card.archived || card.removed) return false;
+  if (states.find(state => state.name === card.status)?.terminal || (card.verdict && card.completed)) return false;
+  return true;
+}
+
+export function prFingerprint(card: WorkflowCard) {
+  return JSON.stringify([card.pr, card.status, card.updated, card.fileUpdated]);
+}
+
 export type Unclassified = { workflow: string; slug: string; title?: string; reason: string };
 
 export function buildBridge(input: {
@@ -97,10 +132,9 @@ export function buildBridge(input: {
   const cards: BridgeCard[] = [];
   const unclassified: Unclassified[] = [];
   for (const card of input.cards) {
-    if (card.archived || card.removed) continue;
     const states = input.workflows[card.workflow] ?? [];
+    if (!isOpenCard(card, states)) continue;
     const flags = states.find(state => state.name === card.status);
-    if (flags?.terminal || (card.verdict && card.completed)) continue;
     const uncommitted = card.committedStatus !== undefined && !!card.status && card.committedStatus !== card.status && !!card.fileUpdated;
     const steps = uncommitted
       ? [...card.steps, { id: `uncommitted-${card.slug}`, time: card.fileUpdated!, workflow: card.workflow, card: card.slug, event: 'stage' as const, from: card.committedStatus || undefined, to: card.status, detail: 'uncommitted' }]
@@ -127,7 +161,10 @@ export function buildBridge(input: {
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
-    const stalled = working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
+    const held = card.waitingMultiline ? { problem: { cause: 'multiline' as const, value: (card.waiting ?? '').slice(0, 120) } } : parseWaiting(card.waiting);
+    const waiting = held && 'until' in held && input.now < held.until ? { reason: held.reason, until: new Date(held.until).toISOString() } : undefined;
+    const waitingProblem = held && 'problem' in held ? held.problem : undefined;
+    const stalled = !waiting && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
     if (!input.agents) missing.worker = 'agentsUnreadable';
@@ -162,12 +199,12 @@ export function buildBridge(input: {
       .filter(notice => notice.kind === 'stopped-work' && notice.slug === card.slug && notice.root === input.root
         && notice.workflow?.split('/').at(-1) === card.workflow)
       .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt))
-      .map(({ id, queuedAt, notifiedAt, acknowledgedAt }) => ({ id, queuedAt, notifiedAt, acknowledgedAt }));
+      .map(({ id, queuedAt, notifiedAt, acknowledgedAt, actedAt, actedHow }) => ({ id, queuedAt, notifiedAt, acknowledgedAt, actedAt, actedHow }));
     const ref = (agent: Agent | undefined) => agent && { id: agent.id.slice(0, 8), name: agent.name, status: agent.status || undefined };
     cards.push({
       projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage,
       stageSince, updated: lastActive, quietMinutes: quiet, stalled, dispatched: card.workflow === 'dev' && dispatchedStages.includes(stage),
-      idleOfficer, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt).length,
+      idleOfficer, waiting, waitingProblem, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt).length,
       steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
     });
   }
@@ -187,7 +224,7 @@ export function projectNotices(notices: Notice[], roots: Map<string, string>) {
 
 export function orphanNotices(notices: Notice[], cards: BridgeCard[]) {
   const listed = new Set(cards.flatMap(card => card.notices.map(notice => notice.id)));
-  return notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !listed.has(notice.id))
+  return notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt && !listed.has(notice.id))
     .map(({ id, slug, workflow, stage, queuedAt, notifiedAt }) => ({ id, slug, workflow: workflow?.split('/').at(-1), stage, queuedAt, notifiedAt }));
 }
 
@@ -196,16 +233,25 @@ export function bridgeNumbers(cards: BridgeCard[], idleFirstOfficers: number, no
   startOfDay.setHours(0, 0, 0, 0);
   return {
     stalled: cards.filter(card => card.stalled).length,
-    undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt).length,
+    undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt).length,
     idleFirstOfficers,
     deliveredToday: notices.filter(notice => notice.notifiedAt && Date.parse(notice.notifiedAt) >= startOfDay.getTime()
       && Date.parse(notice.notifiedAt) <= now).length,
   };
 }
 
+type Gh = (args: string[], cwd: string) => Promise<{ stdout: string }>;
+
 export class BridgeReader {
   private agents: { until: number; read: Promise<Agent[]> } | undefined;
-  private prs = new Map<string, { until: number; read: Promise<PullRequest | string> }>();
+  private prs = new Map<string, { fingerprint: string; read: Promise<PullRequest | string> }>();
+  ghCalls = 0;
+
+  private gh: Gh;
+
+  constructor(gh: Gh = (args, cwd) => run('gh', args, { cwd, timeout: 15_000 })) {
+    this.gh = gh;
+  }
 
   listAgents() {
     if (this.agents && this.agents.until > Date.now()) return this.agents.read;
@@ -218,17 +264,19 @@ export class BridgeReader {
     return read;
   }
 
-  pullRequest(root: string, number: number) {
+  pullRequest(root: string, number: number, fingerprint: string) {
     const key = root + '#' + number;
     const cached = this.prs.get(key);
-    if (cached && cached.until > Date.now()) return cached.read;
-    const read = run('gh', ['pr', 'view', String(number), '--json', 'number,state,isDraft'], { cwd: root, timeout: 15_000 })
+    if (cached && cached.fingerprint === fingerprint) return cached.read;
+    this.ghCalls += 1;
+    const entry = { fingerprint, read: undefined as unknown as Promise<PullRequest | string> };
+    entry.read = this.gh(['pr', 'view', String(number), '--json', 'number,state,isDraft'], root)
       .then(({ stdout }): PullRequest | string => {
         const value = JSON.parse(stdout) as { number?: number; state?: string; isDraft?: boolean };
         return typeof value.number === 'number' && typeof value.state === 'string'
           ? { number: value.number, state: value.state.toLowerCase(), draft: value.isDraft === true } : 'prNoState';
       }).catch((): string => 'prReadFailed');
-    this.prs.set(key, { until: Date.now() + 60_000, read });
-    return read;
+    this.prs.set(key, entry);
+    return entry.read;
   }
 }

@@ -49,6 +49,21 @@ def scalar(value):
     return value if value not in ("", "~", "null") else None
 
 
+def waiting_multiline(frontmatter):
+    """True when the card's waiting field is written over several lines: a block scalar, a continued plain value or a
+    quoted value left open on its line. The watcher applies the same rule."""
+    lines = frontmatter.split("\n")
+    for index, line in enumerate(lines):
+        found = re.match(r"waiting:[ \t]*(.*?)[ \t]*$", line)
+        if not found:
+            continue
+        value = found[1]
+        following = next((entry for entry in lines[index + 1:] if entry.strip()), "")
+        return bool(re.fullmatch(r"[>|][+-]?\d*[+-]?", value) or following[:1] in (" ", "\t")
+                    or (value[:1] in ("'", '"') and not re.fullmatch(r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*')[ \t]*(?:#.*)?", value)))
+    return False
+
+
 def card(text):
     block = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
     if not block:
@@ -56,6 +71,8 @@ def card(text):
     fields = {}
     for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
         fields[name] = scalar(value)
+    if waiting_multiline(block[1]):
+        fields["waitingMultiline"] = True
     gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
     attempts, decisions = [], []
     if gates:
@@ -312,7 +329,8 @@ def card_record(workflow, slug, fields, options, steps, updated):
         output: fields[key] for key, output in [
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
-            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed")]
+            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed"),
+            ("owner", "owner"), ("waiting", "waiting"), ("waitingMultiline", "waitingMultiline")]
         if fields.get(key)
     })
 

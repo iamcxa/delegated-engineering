@@ -18,6 +18,8 @@ export const bridgeCard = z.object({
   stalled: z.boolean(),
   dispatched: z.boolean(),
   idleOfficer: z.boolean(),
+  waiting: z.object({ reason: z.string(), until: z.iso.datetime({ offset: true }) }).optional(),
+  waitingProblem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline']), value: z.string() }).optional(),
   undelivered: z.number().int().nonnegative(),
   steps: z.array(cardEvent),
   worker: agentRef.optional(),
@@ -28,6 +30,8 @@ export const bridgeCard = z.object({
     queuedAt: z.string(),
     notifiedAt: z.string().optional(),
     acknowledgedAt: z.string().optional(),
+    actedAt: z.string().optional(),
+    actedHow: z.string().optional(),
   })),
   missing: z.object({
     stage: z.string().optional(),
