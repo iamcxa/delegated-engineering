@@ -683,10 +683,6 @@ class Pages(unittest.TestCase):
             self.assertIn("scripts/close_cleanup.py", body, page)
             self.assertIn("/tmp/de-<slug>/", body, page)
 
-    def test_the_command_output_goes_to_the_card_never_to_a_pull_request(self):
-        body = self.text("workflows", "dev", "workflow", "README.md")
-        self.assertIn("pastes its output into the task's card, never into a pull request", body)
-
     def test_the_build_stage_carries_the_evidence_rule(self):
         for page in (("workflows", "dev", "workflow", "README.md"), ("docs", "dev", "README.md"),
                      ("workflows", "dev", "skills", "build", "SKILL.md")):

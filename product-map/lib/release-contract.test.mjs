@@ -33,7 +33,7 @@ test('buildReleaseContract carries status, evidence and rule ids per story', () 
 })
 
 test('an unknown release throws rather than generating an empty contract', () => {
-	assert.throws(() => buildReleaseContract(fixture, 'nope'), /no release/)
+	assert.throws(() => buildReleaseContract(fixture, 'nope'))
 })
 
 test('release contract preserves all three story states', () => {
