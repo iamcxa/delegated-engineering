@@ -83,7 +83,8 @@ frontmatter flags `initial`, `gate` or `terminal`; and the card is listed by
 whose newest activity is older than
 `stopped_minutes`, the pass writes one `kind: stopped-work` notice per target to
 the journal: each non-archived Paseo agent whose working directory is the card's
-`worktree:`, and the `notify` agent. Activity is the newer of the card file's (its path from
+`worktree:`, and the first officer named by those agents' `paseo.parent-agent-id` label (the `notify`
+agent when none names a live one). Activity is the newer of the card file's (its path from
 `spacedock status --resolve`, so a folder card's `index.md` too) newest commit and the task worktree's `HEAD` commit. A running agent gets no
 notice. A notice is keyed by the workflow folder's full path, so two workflows
 with the same folder name in one root each get their own. The sender enforces the same backoff when it transmits: one send per

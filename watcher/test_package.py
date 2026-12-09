@@ -529,8 +529,9 @@ else:
         return root
 
     def set_agents(self, *agents):
-        self.write(self.root / "agents.json", [{"id": i, "status": status, "cwd": str(cwd), "archivedAt": None}
-                                              for i, status, cwd in agents])
+        self.write(self.root / "agents.json", [{"id": i, "status": status, "cwd": str(cwd), "archivedAt": None,
+                                               "labels": rest[0] if rest else {}}
+                                              for i, status, cwd, *rest in agents])
 
     def stopped(self):
         return [row for row in self.notices() if row.get("kind") == "stopped-work"]
@@ -895,6 +896,24 @@ else:
                     self.assertEqual(log.count("GAP-RETIRED"), 1 if retired else 0)
                     self.assertNotIn("gap sent", log)
                 (self.instance / "state" / "alerts.log").unlink(missing_ok=True)
+
+    def test_a_worker_naming_a_parent_wakes_that_first_officer_and_notify_is_only_the_fallback(self):
+        self.install()
+        root = self.scratch_project("project", [("stuck", "build")], age=45)
+        tree = root / ".worktrees" / "stuck"
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "fallback-fo"}])
+        label = "paseo.parent-agent-id"
+        cases = (("a live parent", {label: "card-fo"}, ["card-fo", "worker"]),
+                 ("no label", {}, ["fallback-fo", "worker"]),
+                 ("a parent that is gone", {label: "gone-fo"}, ["fallback-fo", "worker"]))
+        for name, labels, expected in cases:
+            with self.subTest(name):
+                self.set_agents(("worker", "idle", tree, labels), ("card-fo", "idle", self.root),
+                                ("fallback-fo", "idle", self.root))
+                before = len(self.stopped())
+                with self.installed_runtime() as runtime:
+                    runtime["stopped_work_step"](datetime.now(timezone.utc) + timedelta(days=len(self.stopped())))
+                self.assertEqual(sorted(row["recipient"] for row in self.stopped()[before:]), expected)
 
     def test_a_wake_send_that_fails_or_is_uncertain_is_read_back_and_never_repeated(self):
         self.install()

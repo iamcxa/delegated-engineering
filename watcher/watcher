@@ -1582,8 +1582,14 @@ def listed_agents():
         if (isinstance(agent_id, str) and AGENT_RE.fullmatch(agent_id)
                 and not low.get("archived") and not low.get("archivedat")):
             agents.append({"id": agent_id, "cwd": os.path.realpath(os.path.expanduser(cwd)) if isinstance(cwd, str) else None,
-                           "status": str(low.get("status", "")).lower()})
+                           "status": str(low.get("status", "")).lower(),
+                           "parent": parent_label(low.get("labels"))})
     return agents
+
+
+def parent_label(labels):
+    parent = labels.get("paseo.parent-agent-id") if isinstance(labels, dict) else None
+    return parent if isinstance(parent, str) and AGENT_RE.fullmatch(parent) else None
 
 
 def wake_gap(count):
@@ -1639,8 +1645,10 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
         minutes = int((t - activity[1]).total_seconds() // 60)
         targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
         if host == "local":
-            targets.setdefault(project["notify"], next((a for a in agents if a["id"] == project["notify"]),
-                                                        None))
+            by_id = {a["id"]: a for a in agents}
+            officers = {a["parent"] for a in targets.values() if a["parent"] in by_id}
+            for officer in officers or {project["notify"]}:
+                targets.setdefault(officer, by_id.get(officer))
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue
