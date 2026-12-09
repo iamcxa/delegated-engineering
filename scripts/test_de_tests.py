@@ -69,6 +69,36 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.run_check(), (1, expected))
         self.assertEqual(self.run_check(cwd=self.root / 'subdir'), (1, expected))
 
+    def test_parsed_helper_and_raw_helper(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('test_parsed.py', "def parsed():\n    return json.loads(run().stdout)\ndef raw():\n    return run().stdout\nassert parsed()['value'] == 'structured data value'\nassert raw() == 'printed output value'\ndef mixed(flag):\n    if flag: return json.loads(run().stdout)\n    return run().stdout\nassert mixed(False) == 'printed output value'\n")
+        self.write('parsed.test.mjs', "function parsed() { return JSON.parse(run().stdout); }\nfunction raw() { return run().stdout; }\nassert.equal(parsed().value, 'structured data value');\nassert.equal(raw(), 'printed output value');\nfunction responseData() { return response.json(); }\nassert.equal(responseData().value, 'structured data value');\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('test_parsed.py', 6), ('test_parsed.py', 10), ('parsed.test.mjs', 4)}))
+
+    def test_parsed_helper_wrapper_fields(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('wrapper.test.mjs', "const parsed = result => ({ payload: JSON.parse(result.stdout), stderr: result.stderr });\nfunction run() { return parsed(process()); }\nconst value = run();\nassert.equal(value.payload.title, 'structured data value');\nassert.equal(value.stderr, 'error sentence here');\nassert.equal(value.payload.error, 'error sentence here');\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('wrapper.test.mjs', 5), ('wrapper.test.mjs', 6)}))
+
+    def test_message_fields_and_exceptions(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('test_message.py', "data = {'message': 'structured data message'}\nassert data['message'] == 'structured data message'\ntry:\n    run()\nexcept ValueError as err:\n    assert err.message == 'error sentence here'\n")
+        self.write('message.test.mjs', "const data = {message: 'structured data message'};\nassert.equal(data.message, 'structured data message');\ntry { run(); } catch (err) {\n  assert.equal(err.message, 'error sentence here');\n}\nassert.throws(run, {message: 'error sentence here'});\nconst getError = fn => { try { fn(); } catch (error) { return error } };\nassert.match(getError(run).message, /error sentence here/);\npromise.catch(err => assert.equal(err.message, 'error sentence here'));\nfunction thrownError() { return new Error('failed'); }\nassert.equal(thrownError().message, 'error sentence here');\nassert.throws(run, (problem) => { assert.match(problem.message, /error sentence here/); return true; });\nconst failure = await run().catch((reason) => reason);\nassert.equal(failure.message, 'error sentence here');\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('test_message.py', 6), ('message.test.mjs', 4), ('message.test.mjs', 6), ('message.test.mjs', 8), ('message.test.mjs', 9), ('message.test.mjs', 11), ('message.test.mjs', 12), ('message.test.mjs', 14)}))
+
+    def test_simple_word_regex_and_error_regex(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('regex.test.mjs', "assert.match(result.stderr, /^missing-word$/);\nassert.match(result.stderr, /missing two words/);\nassert.match(result.stderr, /PORT=<port>/);\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('regex.test.mjs', 2), ('regex.test.mjs', 3)}))
+
     def test_nested_javascript_calls_and_messages(self):
         self.write('docs/guide.md', 'A sentence from this page.\n')
         self.commit()
