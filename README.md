@@ -27,6 +27,8 @@ flowchart LR
 
 The watcher (`delegated-engineering:watcher`) stands beside them. What is not built is in LATER.md.
 
+Where each part lives and how the parts connect: [docs/architecture.md](docs/architecture.md).
+
 ## Install
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
