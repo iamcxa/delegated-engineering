@@ -75,7 +75,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 
 One version, `0.4.0` at this writing, is held in four places: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the plugin entry of `.claude-plugin/marketplace.json`, and `.release-please-manifest.json`. release-please updates all four from conventional commit titles on `main`; `CHANGELOG.md` is its output. A squash-merge title that release-please cannot parse drops the change from the changelog, which is why `bin/de check title` runs in `.github/workflows/pr-title.yml`.
 
-CI runs three checks on a pull request: the unit tests under `scripts/` (`ci.yml`), the title check, and the private-marker scan. `bin/de check version` compares the running plugin with the installed one. A release, and any change to `PROTOCOL.md`, `hooks/`, `scripts/learn.py` or `workflows/learn/`, needs the Captain's first-hand word before merge (PROTOCOL 11; `.github/CODEOWNERS`).
+CI runs the unit tests under `scripts/` (`ci.yml`), the title check, and the private-marker scan on a pull request, plus the test-assertion check when test files change. `bin/de check version` compares the running plugin with the installed one. A release, and any change to `PROTOCOL.md`, `hooks/`, `scripts/learn.py` or `workflows/learn/`, needs the Captain's first-hand word before merge (PROTOCOL 11; `.github/CODEOWNERS`).
 
 ## Checks
 
