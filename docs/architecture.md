@@ -1,6 +1,40 @@
 # Architecture
 
-Delegated engineering is a method for building software with agents under one human, the Captain: five workflows carry work from intent to a merged, recorded change, bound by one-page `PROTOCOL.md`. This page is three pictures; the detail is in the [reference pages](reference/README.md), and each arrow below is proved by the checks there.
+Delegated engineering is a method for building software with agents under one human, the Captain: four workflows form one loop from intent to a merged, recorded change, a fifth, the council, rules the questions that are not his, and one-page `PROTOCOL.md` binds them all. This page is the way in: where each thing is, then three pictures.
+
+## Where things are
+
+| Looking for | Open |
+| --- | --- |
+| the agreement every page and skill is bound by | [`PROTOCOL.md`](../PROTOCOL.md) |
+| which model does which job | [`MODELS.md`](../MODELS.md) |
+| a workflow's own page and skills | `workflows/<w>/` (plan, dev, review, learn, council) |
+| the five workflows side by side: stages, loops, who decides what | [reference/workflows.md](reference/workflows.md) |
+| `bin/de`: each subcommand, its exit codes, what a change must keep | [reference/de-command.md](reference/de-command.md) |
+| the programs under `scripts/`, the hooks, who calls whom | [reference/scripts-and-hooks.md](reference/scripts-and-hooks.md) |
+| how a project adopts the plugin; versions and release | [reference/adoption.md](reference/adoption.md) |
+| rulings in force (decision records) | [`docs/adr/`](adr/) |
+| what each closed task cost and taught | [`LEARNING.md`](../LEARNING.md) |
+| how the reference pages are kept, and what no page covers yet | [reference/README.md](reference/README.md) |
+
+Each arrow in the pictures below is proved by the checks in the reference pages.
+
+## The loop
+
+```mermaid
+flowchart LR
+  P[plan: intent, cut, try] -->|tasks| D[dev: scope, build, verify, review, learn]
+  D <-->|findings and verdict| R[review: intake, review, repair, closed]
+  D -->|one entry per task in LEARNING.md| L[learn: proposed, trial, closed]
+  L -->|an accepted change is planned and built like any work| P
+  C[council: frame, check, deliberate, rule]
+  P -.->|a question not his| C
+  D -.-> C
+  R -.-> C
+  L -.-> C
+```
+
+Four workflows form one loop: work enters at `plan`, becomes dev tasks, is reviewed and merged, and ends as a learning entry; an accepted change of the method comes back as a plan, or as a dev task when it is one line. A review can also be entered with no dev task. The council is three models of three families that rule the questions PROTOCOL does not keep the Captain's. The Captain decides at the three gates (`try` in plan, `scope` in dev, `proposed` in learn when PROTOCOL keeps it his) and on what PROTOCOL keeps first-hand. The stage order and the loops inside each workflow are only in [workflows](reference/workflows.md).
 
 ## Structure
 
@@ -52,23 +86,3 @@ flowchart TB
 ```
 
 Among these boxes the arrows only point down. Hooks reach outside tools only through a program; pages and skills may also call them directly. What starts the callers is not drawn: the agent host runs the hooks, and CI and the git pre-push hook run `bin/de` and the scripts. `bin/de` and `scripts/` call each other (`learn.py` runs `de check rulings`; `de check map` and `de progress` run `scripts/de_map.mjs`). Detail: [workflows](reference/workflows.md) for the pages and skills, [the `de` command](reference/de-command.md), [scripts and hooks](reference/scripts-and-hooks.md).
-
-## Flow
-
-```mermaid
-flowchart LR
-  subgraph loop["The loop"]
-    direction LR
-    plan -->|task cards| dev
-    dev <-->|findings and verdict| review
-    dev -->|learning entry| learn
-    learn -->|an accepted change re-enters as work| plan
-  end
-  CAP(["the Captain"])
-  CAP -.->|gates: try, scope, proposed| loop
-  loop -.->|a question that is not his| council
-  council -.->|ruling| loop
-  council -.->|his or unavailable| CAP
-```
-
-Four workflows form one loop: work enters at `plan`, becomes dev tasks, is reviewed and merged, and ends as a learning entry; an accepted change of the method comes back as a plan, or as a dev task when it is one line. A review can also be entered with no dev task. The council is three models of three families that rule the questions PROTOCOL does not keep the Captain's. The Captain decides at the three gates (`try` in plan, `scope` in dev, `proposed` in learn when PROTOCOL keeps it his) and on what PROTOCOL keeps first-hand. The stage order and the loops inside each workflow are only in [workflows](reference/workflows.md).
