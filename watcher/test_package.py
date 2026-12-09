@@ -930,6 +930,82 @@ else:
             confirmed = [row for row in self.notices() if row.get("status") == "notified"]
             self.assertEqual([row["card_rev"] for row in confirmed], [self.revision(root, "one")])
 
+    def delivery_rig(self, root, chief, sender="service-fixture"):
+        """(calls, timeline, deliver_all) for a fake Paseo that records sends and answers readback from `timeline`."""
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        return calls, timeline, cli, deliver_all
+
+    def test_folder_and_flat_cards_that_are_archived_or_removed_end_their_notice_before_or_after_confirmation(self):
+        self.install()
+        chief = "chief-fixture"
+        kinds = [("flat-arch", True), ("flat-rm", False), ("dir-arch", True), ("dir-rm", False)]
+        slugs = [name + "-" + when for when in ("after", "before") for name, _ in kinds]
+        root = self.scratch_project("repo", [(slug, "build") for slug in slugs], age=90, folder=tuple(s for s in slugs if s.startswith("dir-")))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            self.assertEqual(len(calls), 8)
+            timeline.update(agentId=chief, items=[
+                {"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m%d" % i,
+                 "agentMessage": {"sender": {"id": "service-fixture"}, "text": text}}
+                for i, (_, text) in enumerate(calls) if "-after" in text])
+            deliver_all(runtime)
+            confirmed = {row["slug"] for row in self.stopped() if any(r.get("id") == row["id"] and r.get("status") == "notified" for r in self.notices())}
+            self.assertEqual(confirmed, {s for s in slugs if s.endswith("-after")})
+            for name, archive in kinds:
+                for when in ("after", "before"):
+                    self.leave(root, name + "-" + when, datetime.now(timezone.utc) + timedelta(minutes=1), archive=archive)
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+            deliver_all(runtime)
+            deliver_all(runtime)
+        acted = {row["slug"]: row["how"] for row in self.notices() if row.get("status") == "acted"}
+        self.assertEqual(acted, {s: "status" for s in slugs if s.endswith("-after")})
+        by_id = {row["id"]: row["slug"] for row in self.stopped()}
+        closed = {by_id[row["id"]]: row["why"] for row in self.notices() if row.get("status") == "closed"}
+        self.assertEqual(closed, {s: "card-gone" for s in slugs if s.endswith("-before")})
+        self.assertEqual(len(calls), 8, "a closed notice is never sent again")
+
+    def test_a_notice_whose_readback_window_passes_is_closed_and_never_sent_again(self):
+        self.install()
+        chief = "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            deliver_all(runtime)
+            deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "closed"], [])
+            original = runtime["now"]
+            with patch.dict(runtime, now=lambda: original() + timedelta(hours=25)):
+                deliver_all(runtime)
+                deliver_all(runtime)
+            self.assertEqual([row["why"] for row in self.notices() if row.get("status") == "closed"], ["readback-expired"])
+            deliver_all(runtime)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(self.stopped()[0]["id"], self.cli("journal"))
+
     def test_a_gap_alert_whose_seat_holder_is_gone_is_retired_once_and_not_retried(self):
         self.install()
         gap_file = self.instance / "state" / "gap.json"
@@ -1311,6 +1387,22 @@ else:
         self.assertEqual(sorted(row["slug"] for row in self.stopped()), ["free", "late", "odd"])
         self.assertEqual([p.name for p in (self.instance / "state").iterdir() if p.name.startswith("waiting-decisions")], ["waiting-decisions.json"])
 
+    def test_a_card_whose_file_cannot_be_read_is_written_as_an_unreadable_decision(self):
+        self.install()
+        root = self.scratch_project("project", [("gone", "build"), ("here", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        self.wait_on(root, "here", "a reply until 2099-12-10T08:00:00Z")
+        self.wait_on(root, "gone", "a reply until 2099-12-10T08:00:00Z")
+        Path(paths["gone"]).unlink()
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["gone"]["state"], "unreadable")
+        self.assertIn("could not read", by_slug["gone"]["reason"])
+        self.assertEqual(by_slug["here"]["state"], "waiting")
+
     def test_a_commit_dated_after_the_first_stamp_forces_a_new_stamp_and_is_not_acted_on(self):
         self.install()
         sender, chief = "service-fixture", "chief-fixture"
@@ -1523,11 +1615,14 @@ else:
         data["entities"] = [c for c in data["entities"] if c["slug"] != slug]
         self.write(status, configs)
         path = Path(data["paths"][slug])
+        card = path.parent if path.name == "index.md" else path
         if archive:
-            (path.parent / "_archive").mkdir(exist_ok=True)
-            path.rename(path.parent / "_archive" / path.name)
+            (card.parent / "_archive").mkdir(exist_ok=True)
+            card.rename(card.parent / "_archive" / card.name)
+        elif card.is_dir():
+            shutil.rmtree(card)
         else:
-            path.unlink()
+            card.unlink()
         self.git(root, "add", "-A")
         self.git(root, "commit", "-qm", "leave " + slug, when=when)
 

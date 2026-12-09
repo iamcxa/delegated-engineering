@@ -80,7 +80,7 @@ const finished = (status: string | undefined) => status === 'idle' || status ===
 const dispatchedStages = ['build', 'verify', 'learn'];
 
 export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline'; value: string };
-export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none'; reason?: string; until?: string; problem?: WaitingProblem };
+export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string; until?: string; problem?: WaitingProblem };
 
 export function isOpenCard(card: WorkflowCard, states: Flags[]) {
   if (card.archived || card.removed) return false;
@@ -146,7 +146,8 @@ export function buildBridge(input: {
     const waiting = decision?.state === 'waiting' && decision.reason !== undefined && input.now < until
       ? { reason: decision.reason, until: new Date(until).toISOString() } : undefined;
     const waitingProblem = decision?.state === 'malformed' ? decision.problem : undefined;
-    const waitingUnknown = card.hasWaiting && input.waitingUnknown !== undefined ? input.waitingUnknown : undefined;
+    const waitingUnknown = card.hasWaiting && (decision === undefined || decision.state === 'unreadable')
+      ? decision?.reason ?? input.waitingUnknown ?? 'the watcher has no decision for this card' : undefined;
     const stalled = !waiting && waitingUnknown === undefined && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;

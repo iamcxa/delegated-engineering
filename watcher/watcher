@@ -1195,12 +1195,17 @@ def journal_read(stream):
                 continue
             if status == "acknowledged":
                 event["acknowledged_at"] = at
+            elif status == "closed" and row.get("why") in CLOSED_WHY:
+                event.setdefault("closed_at", at)
+                event.setdefault("closed_why", row["why"])
             elif (status == "acted" and row.get("how") in ACTED_HOW and event.get("notified_at")
                     and isinstance(row.get("slug"), str) and row["slug"] == event.get("slug") and valid_after(at, event["notified_at"])):
                 event.setdefault("acted_at", at)
                 event.setdefault("acted_how", row["how"])
             elif status == "submission-started" and isinstance(row.get("sender"), str):
                 event.setdefault("submission", {"sender": row["sender"], "started_at": at})
+                if isinstance(row.get("card_path"), str) and not event.get("card_path"):
+                    event["card_path"] = row["card_path"]
             elif isinstance(event.get("submission"), dict):
                 if status == "submission-receipt" and row.get("result") in ("accepted", "uncertain"):
                     event["submission"]["result"] = row["result"]
@@ -1229,7 +1234,7 @@ def cmd_journal(a):
                 print(json.dumps(event))
                 return
             for event in events.values():
-                if (a.all or event["acknowledged_at"] is None) and (not a.recipient or event["recipient"] == a.recipient):
+                if (a.all or (event["acknowledged_at"] is None and not event.get("closed_at"))) and (not a.recipient or event["recipient"] == a.recipient):
                     print(json.dumps(event))
     except FileNotFoundError:
         if a.ack is not None:
@@ -1241,6 +1246,7 @@ def cmd_journal(a):
 STOPPED_KIND = "stopped-work"
 BACKOFF_MIN = (30, 60, 120, 240)
 READBACK_HORIZON_MIN = 24 * 60
+CLOSED_WHY = ("card-gone", "readback-expired")
 BUSY = ("running", "initializing")
 RECHECK_LOGGED = set()
 
@@ -1302,7 +1308,7 @@ def native_notice_id(timeline, recipient, sender, prompt):
 def sendable(event, selected):
     return (event.get("kind") == STOPPED_KIND or event.get("id") in selected) \
         and event.get("recipient_host") == "local" and not event.get("acknowledged_at") \
-        and not event.get("notified_at") and isinstance(event.get("message"), str)
+        and not event.get("notified_at") and not event.get("closed_at") and isinstance(event.get("message"), str)
 
 
 def backoff_closed(events, event):
@@ -1364,6 +1370,28 @@ def notified_boundary(event, tries=5):
     return None, None
 
 
+def close_notice(event_id, why):
+    """End an unconfirmed notice for good: it is never sent again and no longer counts as pending."""
+    with service_journal(write=True) as stream:
+        current = journal_read(stream).get(event_id)
+        if current and not (current.get("notified_at") or current.get("acknowledged_at") or current.get("closed_at")):
+            sender_transition(stream, event_id, "closed", why=why)
+            log("NOTICE-CLOSED %s %s" % (event_id[:8], why))
+
+
+def card_gone(event):
+    """True when the notice's card file is no longer where it was recorded: archived or removed."""
+    path = event.get("card_path")
+    if event.get("kind") != STOPPED_KIND:
+        return False
+    if not isinstance(path, str):
+        try:
+            path = card_path(event["root"], event["workflow"], event["slug"])
+        except (StepFailed, KeyError):
+            return False
+    return not os.path.isfile(path)
+
+
 def wake_notice(a, sender, event_id):
     selected = sender_event_ids(sender)
     with service_journal() as stream:
@@ -1380,9 +1408,13 @@ def wake_notice(a, sender, event_id):
         return
     if prior:
         if minutes_since(prior["started_at"]) > READBACK_HORIZON_MIN:
+            close_notice(event_id, "readback-expired")
             return
         timeline = sender_paseo(a, "logs", recipient, "--since", prior["started_at"])
         native_id = native_notice_id(timeline, recipient, prior["sender"], prompt)
+        if not native_id and card_gone(event):
+            close_notice(event_id, "card-gone")
+            return
         if native_id:
             with service_journal(write=True) as stream:
                 if not journal_read(stream)[event_id].get("notified_at"):
@@ -1419,7 +1451,13 @@ def wake_notice(a, sender, event_id):
         if (not current or not sendable(current, selected) or current.get("submission")
                 or backoff_closed(events, current)):
             return
-        sender_transition(stream, event_id, "submission-started", sender=sender)
+        held = {}
+        if current.get("kind") == STOPPED_KIND and not current.get("card_path"):
+            try:
+                held["card_path"] = card_path(current["root"], current["workflow"], current["slug"])
+            except (StepFailed, KeyError):
+                pass
+        sender_transition(stream, event_id, "submission-started", sender=sender, **held)
         receipt = sender_paseo(a, "send", recipient, "--no-wait", "--behavior", "queue", "--prompt", prompt)
         accepted = (receipt.get("agentId") == recipient and receipt.get("status") == "queued"
                     and receipt.get("activeTurnBehavior") == "queue")
@@ -1670,13 +1708,16 @@ def waiting_decision(frontmatter, t):
 
 
 def card_waiting_decision(root, definition, slug, t):
-    """The waiting decision for one card, read from its file; None when it has no waiting field or cannot be read."""
+    """The waiting decision for one card, read from its file: `none` when the field is empty, `unreadable` with its
+    cause when the file cannot be read."""
     try:
         with open(card_path(root, definition, slug)) as handle:
             head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
-    except (StepFailed, OSError):
-        return None
-    return waiting_decision(head[1], t) if head else None
+    except (StepFailed, OSError) as error:
+        return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % str(error)[:120]}
+    if not head:
+        return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
+    return waiting_decision(head[1], t) or {"state": "none"}
 
 
 def working_cards(root, definition, t=None, decisions=None):
@@ -1697,7 +1738,7 @@ def working_cards(root, definition, t=None, decisions=None):
         if (not (isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug) and isinstance(stage, str))
                 or card.get("archived")):
             continue
-        wait = card_waiting_decision(root, definition, slug, t) if isinstance(card.get("waiting"), str) else None
+        wait = card_waiting_decision(root, definition, slug, t) if "waiting" in card else None
         if wait and decisions is not None:
             decisions.append({"root": root, "workflow": os.path.basename(definition.rstrip("/")), "slug": slug,
                               "decided_at": now().isoformat(), **wait})
@@ -1854,8 +1895,9 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
         minutes = int((t - activity[1]).total_seconds() // 60)
         try:
             recorded = card_path(root, definition, slug)
-        except StepFailed:
-            recorded = None
+        except StepFailed as e:
+            log("STOPPED-WORK-ERROR %s no card file to track: %s" % (slug, e))
+            continue
         owner = fields.get("owner")
         if owner is not None and not OWNER_RE.fullmatch(owner):
             if (root, slug, owner) not in INVALID_OWNER_LOGGED:
@@ -1922,7 +1964,10 @@ def card_location(event, ident):
     path = event.get("card_path") if isinstance(event.get("card_path"), str) else None
     if path is None:
         path = card_path(*ident)
-    return os.path.dirname(path), os.path.basename(path)
+    folder, name = os.path.dirname(path), os.path.basename(path)
+    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        folder, name = os.path.dirname(folder), os.path.join(os.path.basename(folder), name)
+    return folder, name
 
 
 def card_revision(event):

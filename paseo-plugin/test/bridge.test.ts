@@ -356,11 +356,11 @@ test('the card reader carries a card owner', async t => {
   assert.equal(entry.owner, 'seat-a');
 });
 
-const decide = (state: 'waiting' | 'malformed' | 'none', extra = {}) => new Map([['dev/w', { state, ...extra }]]);
+const decide = (state: 'waiting' | 'malformed' | 'none' | 'unreadable', extra = {}) => new Map([['dev/w', { state, ...extra }]]);
 
 test('a card shows the waiting the watcher decided, and is not stalled until its time passes', () => {
   const quiet = '2026-12-09T08:00:00Z';
-  const row = (decision?: Map<string, { state: 'waiting' | 'malformed' | 'none' }>) =>
+  const row = (decision?: ReturnType<typeof decide>) =>
     build([card('w', { updated: quiet })], [], { waitingDecisions: decision }).cards[0];
   const held = row(decide('waiting', { reason: 'a decision from the captain', until: '2026-12-09T15:00:00.000Z' }));
   assert.equal(held.stalled, false);
@@ -517,7 +517,7 @@ test('a card with a waiting key is unknown, not stopped, when the watcher decisi
   assert.equal(keyed.stalled, false);
   assert.equal(plain.waitingUnknown, undefined);
   assert.equal(plain.stalled, true);
-  assert.equal(rows(undefined)[0].stalled, true);
+  assert.equal(rows(undefined)[0].waitingUnknown, 'the watcher has no decision for this card');
   assert.equal(bridgeNumbers(rows('why'), 0, [], now).stalled, 1);
 });
 
@@ -538,4 +538,18 @@ test('the card reader marks a card that has a waiting key, whatever its value or
   git('commit', '-m', 'Record cards');
   const entries = (await new CardReader().cards(project)).cards;
   assert.deepEqual(entries.map(entry => [entry.slug, entry.hasWaiting]).sort(), [['pr-8', undefined], ['pr-9', true]]);
+});
+
+test('a card with a waiting key and no decision entry of its own is unknown whatever the reason, and an unreadable entry gives its reason', () => {
+  const quiet = '2026-12-09T08:00:00Z';
+  const row = (decisions: Map<string, { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string }>) =>
+    build([card('w', { updated: quiet, hasWaiting: true })], [], { waitingDecisions: decisions }).cards[0];
+  const omitted = row(new Map());
+  assert.equal(omitted.waitingUnknown, 'the watcher has no decision for this card');
+  assert.equal(omitted.stalled, false);
+  const unreadable = row(decide('unreadable', { reason: 'the watcher could not read the card file: gone' }));
+  assert.equal(unreadable.waitingUnknown, 'the watcher could not read the card file: gone');
+  assert.equal(unreadable.stalled, false);
+  for (const state of ['none', 'malformed'] as const) assert.equal(row(decide(state)).waitingUnknown, undefined, state);
+  assert.equal(row(decide('none')).stalled, true);
 });
