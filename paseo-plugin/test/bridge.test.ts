@@ -553,3 +553,16 @@ test('a card with a waiting key and no decision entry of its own is unknown what
   for (const state of ['none', 'malformed'] as const) assert.equal(row(decide(state)).waitingUnknown, undefined, state);
   assert.equal(row(decide('none')).stalled, true);
 });
+
+test('a waiting value that is not a line of text is read from the decision file and named on the row', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-decisions-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cards = [{ root: '/work/project', workflow: 'dev', slug: 'w', state: 'malformed', problem: { cause: 'notString', value: '' } }];
+  await writeFile(join(dir, 'waiting-decisions.json'), JSON.stringify({ decided_at: '2026-12-09T11:59:00+00:00', projects: [], cards }));
+  const read = await readWaitingDecisions(dir, now) as { cards: typeof cards };
+  assert.deepEqual(read.cards, cards);
+  const [entry] = build([card('w')], [], { waitingDecisions: decide('malformed', { problem: cards[0].problem }) }).cards;
+  assert.equal(entry.waitingProblem?.cause, 'notString');
+  const messages = await readFile(new URL('../client/messages.ts', import.meta.url), 'utf8');
+  assert.equal(messages.match(/bridgeWaitingProblem_notString/gu)?.length, 2);
+});

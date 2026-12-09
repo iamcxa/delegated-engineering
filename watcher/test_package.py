@@ -1403,6 +1403,62 @@ else:
         self.assertIn("could not read", by_slug["gone"]["reason"])
         self.assertEqual(by_slug["here"]["state"], "waiting")
 
+    def test_a_waiting_value_with_any_line_break_or_a_non_string_value_is_malformed_with_its_cause(self):
+        self.install()
+        until = "2099-12-10T08:00:00Z"
+        breaks = [("cr", "\\r"), ("line separator", "\\L"), ("paragraph separator", "\\P"), ("next line", "\\N"),
+                  ("vertical tab", "\\v"), ("form feed", "\\f"), ("file separator", "\\x1c"), ("group separator", "\\x1d"),
+                  ("record separator", "\\x1e")]
+        others = [("sequence", "waiting: [a, b]", "notString"), ("mapping", "waiting: {a: b}", "notString"),
+                  ("empty block", "waiting: >-\n", "notString"), ("empty", "waiting:", None), ("empty quoted", 'waiting: ""', None)]
+        cards = [("b%d" % i, 'waiting: "the reply %s until %s"' % (code, until), "multiline") for i, (_, code) in enumerate(breaks)]
+        cards += [("o%d" % i, field, cause) for i, (_, field, cause) in enumerate(others)]
+        root = self.scratch_project("project", [(slug, "build") for slug, _, _ in cards], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        for slug, field, _ in cards:
+            Path(paths[slug]).write_text("---\nstatus: build\n%s\nowner: seat-a\n---\n" % field)
+            self.card_fields(root, slug, waiting="x")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        for slug, field, cause in cards:
+            with self.subTest(field=field):
+                if cause:
+                    self.assertEqual(by_slug[slug]["state"], "malformed")
+                    self.assertEqual(by_slug[slug]["problem"]["cause"], cause)
+                else:
+                    self.assertEqual(by_slug[slug]["state"], "none")
+        self.assertEqual(sorted(row["slug"] for row in self.stopped()), sorted(slug for slug, _, _ in cards))
+
+    def test_a_notice_is_not_confirmed_when_the_git_history_cannot_be_read_or_has_no_revision(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            real = runtime["run_in"]
+
+            def broken(cwd, cmd, timeout=45):
+                return (128, "", "fatal: broken") if cmd[:2] == ["git", "log"] else real(cwd, cmd, timeout)
+
+            with patch.dict(runtime, run_in=broken):
+                deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "notified"], [])
+            with patch.dict(runtime, card_revision=lambda event: None):
+                deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "notified"], [])
+            deliver_all(runtime)
+        confirmed = [row for row in self.notices() if row.get("status") == "notified"]
+        self.assertEqual([row.get("card_rev") for row in confirmed], [self.revision(root, "one")])
+
     def test_a_commit_dated_after_the_first_stamp_forces_a_new_stamp_and_is_not_acted_on(self):
         self.install()
         sender, chief = "service-fixture", "chief-fixture"

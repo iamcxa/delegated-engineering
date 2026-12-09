@@ -299,7 +299,7 @@ const decisionFile = z.object({
   cards: z.array(z.object({
     root: z.string(), workflow: z.string(), slug: z.string(), state: z.enum(['waiting', 'malformed', 'none', 'unreadable']),
     reason: z.string().optional(), until: z.string().optional(),
-    problem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline']), value: z.string() }).optional(),
+    problem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString']), value: z.string() }).optional(),
   })),
 });
 export type WaitingRecord = z.infer<typeof decisionFile>['cards'][number];

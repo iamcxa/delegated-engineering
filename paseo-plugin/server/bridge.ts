@@ -79,7 +79,7 @@ function workersOf(card: WorkflowCard, stage: string | undefined, root: string, 
 const finished = (status: string | undefined) => status === 'idle' || status === 'closed';
 const dispatchedStages = ['build', 'verify', 'learn'];
 
-export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline'; value: string };
+export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline' | 'notString'; value: string };
 export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string; until?: string; problem?: WaitingProblem };
 
 export function isOpenCard(card: WorkflowCard, states: Flags[]) {

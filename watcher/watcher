@@ -1364,6 +1364,9 @@ def notified_boundary(event, tries=5):
         except StepFailed as error:
             log("NOTIFIED-BOUNDARY %s card unreadable; not confirmed, retried next pass: %s" % (event.get("slug"), error))
             return None, None
+        if before is None or revision is None:
+            log("NOTIFIED-BOUNDARY %s no card revision; not confirmed, retried next pass" % event.get("slug"))
+            return None, None
         if before == revision:
             return at, revision
     log("NOTIFIED-BOUNDARY %s card changed during %d reads; not confirmed, retried next pass" % (event.get("slug"), tries))
@@ -1421,7 +1424,7 @@ def wake_notice(a, sender, event_id):
                     at, revision = notified_boundary(event)
                     if at is not None:
                         append_notice(stream, {"source": "watcher", "id": event_id, "time": at.isoformat(), "status": "notified",
-                                               "message_id": native_id, "card_rev": revision})
+                                               "message_id": native_id, **({"card_rev": revision} if revision else {})})
         return
 
     destination = sender_paseo(a, "inspect", recipient)
@@ -1665,14 +1668,21 @@ def waiting_read(frontmatter):
     for key, value in root.value if isinstance(root, yaml.MappingNode) else []:
         if isinstance(key, yaml.ScalarNode) and key.value == "waiting":
             if not isinstance(value, yaml.ScalarNode):
-                return "", False
+                return None, False
             return value.value, value.style not in ("|", ">") and value.start_mark.line == value.end_mark.line
     return None
 
 
+LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def has_line_break(text):
+    return len(text.splitlines()) > 1 or any(c in LINE_BREAKS for c in text)
+
+
 def card_waiting(value):
     """(reason, until) from a card's `waiting: <reason> until <ISO time>`, or None when it is absent or unreadable."""
-    found = WAITING_RE.match(value.strip()) if isinstance(value, str) and "\n" not in value else None
+    found = WAITING_RE.match(value.strip()) if isinstance(value, str) and not has_line_break(value) else None
     if not found or not UNTIL_RE.fullmatch(found["until"]):
         return None
     try:
@@ -1683,16 +1693,20 @@ def card_waiting(value):
 
 
 def waiting_decision(frontmatter, t):
-    """The one decision about a card's waiting field, or None when the card has none. The parsed value must be a
-    string with no newline character and must come from a single source line; otherwise the field is malformed, with
-    its cause. A valid field before its time is `waiting`, after it `none`."""
+    """The one decision about a card's waiting field, or None when the card has none or an empty one. The parsed value
+    must be a string with no line break of any kind and must come from a single source line; a sequence, a mapping or
+    an empty block is malformed too, each with its cause. A valid field before its time is `waiting`, after it `none`."""
     read = waiting_read(frontmatter)
-    if read is None or not read[0].strip():
+    if read is None:
         return None
     text, one_line = read
+    if text is None or (not text.strip() and not one_line):
+        return {"state": "malformed", "problem": {"cause": "notString", "value": ""}}
     shown = " ".join(text.split())[:120]
-    if not one_line or "\n" in text:
+    if has_line_break(text) or (text.strip() and not one_line):
         return {"state": "malformed", "problem": {"cause": "multiline", "value": shown}}
+    if not text.strip():
+        return None
     found = card_waiting(text)
     if found is None:
         match = WAITING_RE.match(text.strip())
@@ -1921,9 +1935,12 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
                                                      event_id if rc == 0 else ""))
 
 
-def card_commits(folder, names):
-    """(sha, commit time) of every commit touching any of the paths, newest first."""
-    rc, out, _ = run_in(folder, ["git", "log", "--format=%H%x09%cI", "--", *names])
+def card_commits(folder, names, strict=False):
+    """(sha, commit time) of every commit touching any of the paths, newest first. A failed history read is an empty
+    answer, or with `strict` a StepFailed."""
+    rc, out, err = run_in(folder, ["git", "log", "--format=%H%x09%cI", "--", *names])
+    if rc != 0 and strict:
+        raise StepFailed("git history of the card could not be read: %s" % err.strip()[:120])
     commits = []
     for line in out.splitlines() if rc == 0 else []:
         sha, _, when = line.partition("\t")
@@ -1973,7 +1990,7 @@ def card_location(event, ident):
 def card_revision(event):
     """The newest commit that touched the notice's card file, or None."""
     folder, name = card_location(event, (event["root"], event["workflow"], event["slug"]))
-    commits = card_commits(folder, [name])
+    commits = card_commits(folder, [name], strict=True)
     return commits[0][0] if commits else None
 
 

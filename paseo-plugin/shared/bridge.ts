@@ -20,7 +20,7 @@ export const bridgeCard = z.object({
   idleOfficer: z.boolean(),
   waiting: z.object({ reason: z.string(), until: z.iso.datetime({ offset: true }) }).optional(),
   waitingUnknown: z.string().optional(),
-  waitingProblem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline']), value: z.string() }).optional(),
+  waitingProblem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString']), value: z.string() }).optional(),
   undelivered: z.number().int().nonnegative(),
   steps: z.array(cardEvent),
   worker: agentRef.optional(),
