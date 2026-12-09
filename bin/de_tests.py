@@ -18,23 +18,40 @@ def reader_ok(root, lines, line, literal, python):
             if token.type == tokenize.COMMENT and token.start[0] in (line - 1, line):
                 candidates.append(token.string)
     else:
-        for source in lines[max(0, line - 2):line]:
+        block = False
+        quote = None
+        for number, source in enumerate(lines[:line], 1):
             index = 0
             while index < len(source):
-                if source[index] in "'\"`":
+                if block:
+                    if source[index:index + 2] == '*/':
+                        block = False
+                        index += 2
+                        continue
+                elif quote:
+                    if source[index] == '\\':
+                        index += 2
+                        continue
+                    if source[index] == quote:
+                        quote = None
+                elif source[index] in "'\"`":
                     quote = source[index]
-                    index += 1
-                    while index < len(source) and source[index] != quote:
-                        index += 2 if source[index] == '\\' else 1
+                elif source[index:index + 2] == '/*':
+                    block = True
+                    index += 2
+                    continue
                 elif source[index:index + 2] == '//':
-                    candidates.append(source[index:])
+                    if number in (line - 1, line):
+                        candidates.append(source[index:])
                     break
                 index += 1
+            if quote != '`':
+                quote = None
     marker = re.search(r'^(?:#|//)\s*reader:\s*([^\s]+)', '\n'.join(candidates), re.M)
     if not marker:
         return False
     target = (root / marker.group(1)).resolve()
-    if not target.is_relative_to(root) or not target.is_file() or is_test(target):
+    if not target.is_relative_to(root) or not target.is_file() or is_test(target) or target.suffix not in ('.py', '.js', '.mjs', '.cjs', '.ts', '.tsx'):
         return False
     text = target.read_text(encoding='utf-8')
     if target.suffix == '.py':
@@ -60,54 +77,132 @@ def python_assertions(text):
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(node.value)):
             parsed.update(x.id for target in node.targets for x in ast.walk(target) if isinstance(x, ast.Name))
+
+    def literal(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value.split()) > 1:
+            return [node.value]
+        return []
+
     for n in ast.walk(tree):
-        args = []
-        kind = ''
+        comparisons, kind = [], ''
         if isinstance(n, ast.Assert):
-            args = [n.test]
+            comparisons = [x for x in ast.walk(n.test) if isinstance(x, ast.Compare)]
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith('assert'):
             kind = n.func.attr
-            args = n.args[:2] if kind not in ('assertTrue', 'assertFalse') else n.args[:1]
-        if not args or any(isinstance(x, ast.Name) and x.id in parsed for a in args for x in ast.walk(a)):
+            if kind in ('assertTrue', 'assertFalse') and n.args:
+                comparisons = [x for x in ast.walk(n.args[0]) if isinstance(x, ast.Compare)]
+            elif kind in ('assertRaisesRegex', 'assertWarnsRegex') and len(n.args) >= 2:
+                comparisons = [(n.args[1], n.args[0])]
+            elif kind in ('assertIn', 'assertNotIn', 'assertRegex', 'assertNotRegex') and len(n.args) >= 2:
+                comparisons = [(n.args[0], n.args[1])] if kind in ('assertIn', 'assertNotIn') else [(n.args[1], n.args[0])]
+            elif kind in ('assertEqual', 'assertNotEqual', 'assertMultiLineEqual') and len(n.args) >= 2:
+                comparisons = [(n.args[0], n.args[1]), (n.args[1], n.args[0])]
+        for comparison in comparisons:
+            if isinstance(comparison, ast.Compare):
+                operands = [comparison.left, *comparison.comparators]
+                pairs = [(operands[0], operands[1]), (operands[1], operands[0])] if len(operands) == 2 else []
+            else:
+                pairs = [comparison]
+            for expected, subject in pairs:
+                literals = literal(expected)
+                if not literals or any(isinstance(x, ast.Name) and x.id in parsed for x in ast.walk(subject)):
+                    continue
+                yield n.lineno, getattr(n, 'end_lineno', n.lineno), literals, ast.get_source_segment(text, subject) or '', kind
+
+
+def js_arguments(text, opening):
+    pairs = {'(': ')', '[': ']', '{': '}'}
+    stack = [')']
+    args, start, i = [], opening + 1, opening + 1
+    while i < len(text) and stack:
+        c = text[i]
+        if c in "'\"`":
+            quote = c
+            i += 1
+            while i < len(text):
+                if text[i] == '\\':
+                    i += 2
+                elif text[i] == quote:
+                    i += 1
+                    break
+                else:
+                    i += 1
             continue
-        literals = [x.value for a in args for x in ast.walk(a) if isinstance(x, ast.Constant) and isinstance(x.value, str) and len(x.value.split()) > 1]
-        if literals:
-            yield n.lineno, getattr(n, 'end_lineno', n.lineno), literals, ast.get_source_segment(text, n) or '', kind
+        if c == '/' and i + 1 < len(text) and text[i + 1] not in '/*':
+            previous = text[opening + 1:i].rstrip()
+            if not previous or previous[-1] in '(,=:[!&|?{};':
+                i += 1
+                inside_class = False
+                while i < len(text):
+                    if text[i] == '\\':
+                        i += 2
+                    elif text[i] == '[':
+                        inside_class = True
+                        i += 1
+                    elif text[i] == ']':
+                        inside_class = False
+                        i += 1
+                    elif text[i] == '/' and not inside_class:
+                        i += 1
+                        while i < len(text) and text[i].isalpha():
+                            i += 1
+                        break
+                    else:
+                        i += 1
+                continue
+        if c in pairs:
+            stack.append(pairs[c])
+        elif c == stack[-1]:
+            stack.pop()
+            if not stack:
+                args.append(text[start:i].strip())
+                return args, i + 1
+        elif c == ',' and len(stack) == 1:
+            args.append(text[start:i].strip())
+            start = i + 1
+        i += 1
+    return [], i
 
 
 def js_assertions(text):
-    pattern = r'\b(?:assert(?:\.\w+)?|expect)\s*\('
+    pattern = r'\b(assert(?:\.\w+)?|expect)\s*\('
     for match in re.finditer(pattern, text):
         start = match.start()
-        i = match.end()
-        depth, quote, escaped = 1, None, False
-        while i < len(text) and depth:
-            c = text[i]
-            if quote:
-                if escaped: escaped = False
-                elif c == '\\': escaped = True
-                elif c == quote: quote = None
-            elif c in "'\"`": quote = c
-            elif c == '(': depth += 1
-            elif c == ')': depth -= 1
-            i += 1
-        segment = text[start:i]
-        pieces = re.split(r',\s*(?=[\'"`])', segment, maxsplit=2)
-        if len(pieces) == 3: segment = ','.join(pieces[:2])
-        literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1).)*?)\1', segment) if len(m.group(2).split()) > 1]
-        if re.match(r'assert\.(?:match|doesNotMatch|throws|rejects)\b', segment):
-            literals.extend(m.group(1) for m in re.finditer(r'/((?:\\.|[^/\\])+)/[a-z]*', segment) if len(m.group(1).split()) > 1)
-        parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
-        if 'JSON.parse(' in segment or any(re.search(r'\b' + re.escape(name) + r'\b', segment) for name in parsed_names):
+        args, end = js_arguments(text, match.end() - 1)
+        kind = match.group(1)
+        if kind == 'expect':
+            chain = re.match(r'\s*\.\s*(?:not\s*\.\s*)?(toBe|toEqual|toContain|toMatch)\s*\(', text[end:])
+            if not chain:
+                continue
+            expected, end = js_arguments(text, end + chain.end() - 1)
+            if not args or not expected:
+                continue
+            subject, value = args[0], expected[0]
+        else:
+            if len(args) < 2:
+                continue
+            subject, value = args[:2]
+        if 'JSON.parse(' in subject or re.match(r'\s*[\[{]', value):
             continue
+        parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
+        if any(re.search(r'\b' + re.escape(name) + r'\b', subject) for name in parsed_names):
+            continue
+        literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1).)*?)\1', value) if len(m.group(2).split()) > 1]
+        regex = re.match(r'\s*/((?:\\.|[^/\\])+)/[a-z]*', value)
+        if regex:
+            literals.append(regex.group(1))
         if literals:
-            yield text.count('\n', 0, start) + 1, text.count('\n', 0, i) + 1, literals, segment, ''
+            yield text.count('\n', 0, start) + 1, text.count('\n', 0, end) + 1, literals, subject, kind
 
 
 def source_aliases(text, python):
     assignments = []
     if python:
         for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for result in ast.walk(node):
+                    if isinstance(result, ast.Return) and result.value is not None:
+                        assignments.append((node.name, ast.get_source_segment(text, result.value) or ''))
             if isinstance(node, ast.ExceptHandler) and node.name:
                 assignments.append((node.name, 'exception'))
             if isinstance(node, (ast.With, ast.AsyncWith)):
@@ -120,13 +215,14 @@ def source_aliases(text, python):
                         assignments.append((target.id, ast.get_source_segment(text, node.value) or ''))
     else:
         assignments = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*([^;\n]+)', text)
+        assignments.extend(re.findall(r'\bfunction\s+([\w$]+)\s*\([^)]*\)\s*\{\s*return\s+([^;\n}]+)', text))
         assignments.extend((name, 'exception') for name in re.findall(r'\bcatch\s*\(\s*([\w$]+)\s*\)', text))
     aliases = {}
     for _ in range(len(assignments) + 1):
         previous = dict(aliases)
         for name, value in assignments:
             expanded = value + ' ' + ' '.join(source for alias, source in aliases.items() if re.search(r'\b' + re.escape(alias) + r'\b', value))
-            if re.search(r'\b(?:stdout|stderr|output|read_text|readfile|read_file|exception|message)\b', expanded, re.I):
+            if re.search(r'\b(?:stdout|stderr|output|read_text|readfile|read_file|exception|message|\.md)\b', expanded, re.I):
                 aliases[name] = expanded[:1000]
         if aliases == previous:
             break
@@ -147,8 +243,6 @@ def check_tests(plugin_root, args):
                 if match:
                     start, count = int(match[1]), int(match[2] or 1)
                     changed.setdefault(path, set()).update(range(start, start + count))
-    page_files = subprocess.run(['git', 'ls-files', '-z', '--', '*.md'], cwd=root, capture_output=True, check=True).stdout.decode().split('\0')
-    pages = [(root / path).read_text(encoding='utf-8') for path in page_files if path]
     refused = {}
     for path in filter(is_test, paths):
         text = (root / path).read_text(encoding='utf-8')
@@ -162,11 +256,12 @@ def check_tests(plugin_root, args):
                 for literal in literals:
                     code = re.sub(r'''(["'`])(?:\\.|(?!\1).)*?\1''', '', segment)
                     sources = ' '.join(value for name, value in aliases.items() if re.search(r'\b' + re.escape(name) + r'\b', code))
-                    context = (code + ' ' + sources).lower()
-                    from_page = any(literal in page for page in pages)
-                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|out|err|error|exception|page|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', context, re.I):
+                    context = (segment + ' ' + sources + ' ' + kind).lower()
+                    code_context = (code + ' ' + sources + ' ' + kind).lower()
+                    from_page = bool(re.search(r'\.md\b', context) and re.search(r'read_text|\.read\s*\(|readfilesync|readfile|read_file', context))
+                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|exception|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
                         continue
-                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', context, re.I) else 'page' if from_page or re.search(r'\.md|skill|readme|prompt', context) else 'text'
+                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', code_context, re.I) else 'page' if from_page else 'text'
                     if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):
                         continue
                     key = (path, start)

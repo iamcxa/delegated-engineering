@@ -37,22 +37,23 @@ class CheckTests(unittest.TestCase):
         self.write('test_sample.py', 'assert result.stdout == "old printed text"\n')
         self.write('sample.test.mjs', 'assert.equal(result.stdout, "old printed text");\n')
         self.write('subdir/placeholder', 'x')
+        self.write('guide.md', 'page wording here\n')
         self.write('reader.py', 'if value == "printed output text": pass\nif value == "page wording here": pass\n')
         self.write('printer.py', 'print("printed output text in a line")\n')
         self.commit()
         py = ['assert result.stdout == "old printed text"',
-              'assert page.read_text() == "page wording here"',
+              'assert Path("guide.md").read_text() == "page wording here"',
               'assert result.stderr == "error sentence here"',
               'assert result.stdout == "printed output text"',
               '# reader: reader.py', 'assert result.stdout == "printed output text"',
               '# reader: missing.py', 'assert result.stdout == "printed output text"',
               '# reader: test_sample.py', 'assert result.stdout == "printed output text"',
               '# reader: printer.py', 'assert result.stdout == "printed output text in a line"',
-              '# reader: reader.py', 'assert page.read_text() == "page wording here"',
+              '# reader: reader.py', 'assert Path("guide.md").read_text() == "page wording here"',
               'assert result.returncode == 1', 'assert count == 2', 'assert value == "ready"',
               'assert ok, "a failure message"', 'data = json.loads(result.stdout)', 'assert data["value"] == "structured text value"', 'assert normalize_name("  blue   sky  ") == "Blue Sky"', 'assert normalize_name("output result") == "Output Result"', 'captured = result.stdout', 'assert captured == "captured output here"', '"# reader: reader.py"', 'assert result.stdout == "printed output text"']
         js = ['assert.equal(result.stdout, "old printed text");',
-              'assert.equal(page.readFile("guide.md"), "page wording here");',
+              'assert.equal(readFileSync("guide.md", "utf8"), "page wording here");',
               'assert.equal(result.stderr, "error sentence here");',
               'assert.equal(result.stdout, "printed output text");',
               '// reader: reader.py', 'assert.equal(result.stdout, "printed output text");',
@@ -65,6 +66,58 @@ class CheckTests(unittest.TestCase):
         expected = {('test_sample.py', n) for n in (2, 3, 4, 8, 10, 12, 24, 26)} | {('sample.test.mjs', n) for n in (2, 3, 4, 8, 13, 15, 18, 20)}
         self.assertEqual(self.run_check(), (1, expected))
         self.assertEqual(self.run_check(cwd=self.root / 'subdir'), (1, expected))
+
+    def test_nested_javascript_calls_and_messages(self):
+        self.write('docs/guide.md', 'A sentence from this page.\n')
+        self.commit()
+        lines = [
+            "assert.equal(run('de','check').stdout, 'checked all the things here');",
+            "assert.equal(run('de','check').stderr, 'unable to complete operation');",
+            "assert.strictEqual(run('de','x').stderr.trim(), 'unable to complete operation');",
+            "assert.equal(readFileSync('docs/guide.md','utf8').trim(), 'A sentence from this page.');",
+            "expect(run('a','b').stderr).toBe('unable to complete operation');",
+            "expect(run('a','b').stdout).toEqual('checked all the things here');",
+            "expect(run('a','b').stdout).toContain('checked all the things here');",
+            "expect(run('a','b').stdout).toMatch(/checked all the things here/);",
+            "assert.equal(run('a', [1, 2], /a,b/).stdout, 'checked all the things here', 'a failure message');",
+            "assert.equal(run(`a,${{key: 'b,c'}}`, 'x').stdout, 'checked all the things here');",
+            "assert.deepEqual(run('a', 'b').stdout, 'checked all the things here');",
+            "assert.equal(status, 0, 'a failure message');",
+            "assert.deepEqual(out, [{ id: 'b', text: 'two words' }]);",
+        ]
+        self.write('fixture.test.mjs', '\n'.join(lines) + '\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('fixture.test.mjs', n) for n in range(1, 12)}))
+
+    def test_page_sources_and_data(self):
+        self.write('guide.md', 'Open the pull request and wait for review.\n')
+        self.write('reader.js', 'if (text.includes("pull request")) {}\n')
+        self.commit()
+        py = ["from pathlib import Path", "PAGE = Path('guide.md')", "def read_page():", "    return PAGE.read_text()", "assert Path('guide.md').read_text() == 'pull request'", "assert read_page() == 'pull request'", "assert PAGE.read_text() == 'pull request'", "assert open('guide.md').read() == 'pull request'", "CONTENTS = PAGE.read_text()", "assert CONTENTS == 'pull request'", "assert x.state == 'pull request'", "self.assertEqual(x, 1, msg='pull request')"]
+        js = ["const PAGE = 'guide.md';", "function readPage() { return readFileSync(PAGE, 'utf8'); }", "assert.equal(readFileSync('guide.md', 'utf8'), 'pull request');", "assert.equal(readPage(), 'pull request');", "assert.equal(readFileSync(PAGE, 'utf8'), 'pull request');", "const CONTENTS = readFileSync(PAGE, 'utf8');", "assert.equal(CONTENTS, 'pull request');", "assert.equal(x.state, 'pull request');", "assert.deepEqual(x, [{text: 'pull request'}]);", "// reader: reader.js", "assert.equal(readFileSync(PAGE, 'utf8'), 'pull request');"]
+        self.write('test_pages.py', '\n'.join(py) + '\n')
+        self.write('pages.test.mjs', '\n'.join(js) + '\n')
+        self.commit()
+        expected = {('test_pages.py', n) for n in (5, 6, 7, 8, 10)} | {('pages.test.mjs', n) for n in (3, 4, 5, 7)}
+        self.assertEqual(self.run_check(), (1, expected))
+
+    def test_shell_and_block_comment_markers_do_not_authorize(self):
+        self.write('reader.sh', 'test "$value" = "printed output text"\n')
+        self.write('reader.js', 'if (value === "printed output text") {}\n')
+        self.commit()
+        lines = ['// reader: reader.sh', 'assert.equal(result.stdout, "printed output text");',
+                 '/* // reader: reader.js */', 'assert.equal(result.stdout, "printed output text");',
+                 '/*', '// reader: reader.js', '*/', 'assert.equal(result.stdout, "printed output text");']
+        self.write('example.test.mjs', '\n'.join(lines) + '\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('example.test.mjs', n) for n in (2, 4, 8)}))
+
+    def test_changed_line_in_multiline_assertion(self):
+        self.write('test_multi.py', 'assert (\n    result.stdout\n    == "original text here"\n)\n')
+        self.commit()
+        self.write('test_multi.py', 'assert (\n    result.stdout\n    == "changed text here"\n)\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('test_multi.py', 1)}))
 
     def test_caught_exception_message(self):
         self.write('other', 'x')

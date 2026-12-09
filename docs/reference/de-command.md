@@ -31,7 +31,7 @@ Holds: path, directory, glob and range behavior (`scripts.test_de_docs`).
 
 ### `de check tests <base>..<head>`
 
-Checks added or changed assertions in test files and reports refused file and line locations. It exits 0 when none are refused, 1 when any are refused, and 2 when the range or a file cannot be read. A `# reader: path` or `// reader: path` comment on the assertion line or preceding line names a non-test program that compares the text. The implementation is `bin/de_tests.py` and its tests are `scripts/test_de_tests.py`.
+Checks added or changed assertions in test files for text read from a repository Markdown page, error sentences and printed text, and reports refused file and line locations; page text is identified by its source, not by matching a literal against page contents. It exits 0 when none are refused, 1 when any are refused, and 2 when the range or a file cannot be read. A `# reader: path` or `// reader: path` comment on the assertion line or preceding line names a non-test program that compares the text. The implementation is `bin/de_tests.py` and its tests are `scripts/test_de_tests.py`.
 
 ### `de check title [<title>]`
 
