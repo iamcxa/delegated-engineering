@@ -123,7 +123,7 @@ def check_tests(plugin_root, args):
                     changed.setdefault(path, set()).update(range(start, start + count))
     page_files = subprocess.run(['git', 'ls-files', '-z', '--', '*.md'], cwd=root, capture_output=True, check=True).stdout.decode().split('\0')
     pages = [(root / path).read_text(encoding='utf-8') for path in page_files if path]
-    refused = set()
+    refused = {}
     for path in filter(is_test, paths):
         text = (root / path).read_text(encoding='utf-8')
         lines = text.splitlines()
@@ -143,9 +143,12 @@ def check_tests(plugin_root, args):
                     category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', context, re.I) else 'page' if from_page or re.search(r'\.md|skill|readme|prompt', context) else 'text'
                     if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):
                         continue
-                    refused.add((path, start, category))
+                    key = (path, start)
+                    rank = {'text': 0, 'page': 1, 'error': 2}
+                    if key not in refused or rank[category] > rank[refused[key]]:
+                        refused[key] = category
         except SyntaxError as error:
             raise ValueError(f'{path}: {error}') from error
-    for path, line, category in sorted(refused):
+    for (path, line), category in sorted(refused.items()):
         print(f'{path}:{line}: {category}')
     return int(bool(refused))
