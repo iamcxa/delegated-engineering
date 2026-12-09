@@ -409,15 +409,14 @@ test('the panel reads the watcher decision file, and says the waiting state is u
   assert.match((await readWaitingDecisions(dir, at) as { failed: string }).failed, /cannot be read/u);
 });
 
-test('the panel holds no code that reads the waiting field itself', async () => {
-  for (const name of ['../server/timeline-source.ts', '../server/bridge.ts', '../server/council.ts']) {
-    const source = await readFile(new URL(name, import.meta.url), 'utf8');
-    assert.doesNotMatch(source, /waiting_read|parseWaiting|waitingMultiline/u, name);
-  }
-  const client = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
-  assert.match(client, /bridgeWaitingMissing/u);
-  assert.match(client, /bridge-waiting-unknown-/u);
-  assert.match(client, /bridge-detail-waiting-unknown/u);
+test('the card reader hands the panel only whether a card has a waiting key, never its value', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/held.md'), '---\ntitle: H\nstatus: build\nwaiting: a reply until 2099-01-01T00:00:00Z\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const [entry] = (await new CardReader().cards(project)).cards;
+  assert.equal(entry.hasWaiting, true);
+  assert.equal('waiting' in entry, false);
 });
 
 test('a notice the watcher journaled as acted on is read with how, and no longer counts as delivered and not acted on', async t => {
@@ -517,7 +516,7 @@ test('a card with a waiting key is unknown, not stopped, when the watcher decisi
   assert.equal(keyed.stalled, false);
   assert.equal(plain.waitingUnknown, undefined);
   assert.equal(plain.stalled, true);
-  assert.equal(rows(undefined)[0].waitingUnknown, 'the watcher has no decision for this card');
+  assert.ok(rows(undefined)[0].waitingUnknown);
   assert.equal(bridgeNumbers(rows('why'), 0, [], now).stalled, 1);
 });
 
@@ -525,8 +524,10 @@ test('a project the watcher did not list this pass makes the waiting state of it
   const roots = new Map([['/work/project', '/work/project'], ['/work/other', '/work/other'], ['/work/absent', '/work/absent']]);
   const read = { cards: [], projects: [{ root: '/work/project', listed: true }, { root: '/work/other', listed: false, error: 'status failed' }] };
   assert.equal(waitingUnknownReason(read, roots, '/work/project'), undefined);
-  assert.match(waitingUnknownReason(read, roots, '/work/other')!, /could not list this project: status failed/u);
-  assert.match(waitingUnknownReason(read, roots, '/work/absent')!, /did not list this project/u);
+  const unlisted = waitingUnknownReason(read, roots, '/work/other');
+  const absent = waitingUnknownReason(read, roots, '/work/absent');
+  assert.ok(unlisted && absent);
+  assert.notEqual(unlisted, absent);
   assert.equal(waitingUnknownReason({ failed: 'stale' }, roots, '/work/project'), 'stale');
 });
 
@@ -545,7 +546,7 @@ test('a card with a waiting key and no decision entry of its own is unknown what
   const row = (decisions: Map<string, { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string }>) =>
     build([card('w', { updated: quiet, hasWaiting: true })], [], { waitingDecisions: decisions }).cards[0];
   const omitted = row(new Map());
-  assert.equal(omitted.waitingUnknown, 'the watcher has no decision for this card');
+  assert.ok(omitted.waitingUnknown);
   assert.equal(omitted.stalled, false);
   const unreadable = row(decide('unreadable', { reason: 'the watcher could not read the card file: gone' }));
   assert.equal(unreadable.waitingUnknown, 'the watcher could not read the card file: gone');

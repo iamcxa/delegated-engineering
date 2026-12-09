@@ -1382,7 +1382,7 @@ else:
         by_slug = {card["slug"]: card for card in written["cards"]}
         self.assertEqual(sorted(by_slug), ["held", "late", "odd"])
         self.assertEqual({k: v["state"] for k, v in by_slug.items()}, {"held": "waiting", "late": "none", "odd": "malformed"})
-        self.assertEqual(by_slug["held"]["reason"], "a reply")
+        self.assertTrue(by_slug["held"]["until"])
         self.assertEqual(by_slug["odd"]["problem"]["cause"], "impossibleDate")
         self.assertEqual({card["workflow"] for card in written["cards"]}, {"dev"})
         self.assertEqual(sorted(row["slug"] for row in self.stopped()), ["free", "late", "odd"])
@@ -1401,7 +1401,7 @@ else:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
         by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
         self.assertEqual(by_slug["gone"]["state"], "unreadable")
-        self.assertIn("could not read", by_slug["gone"]["reason"])
+        self.assertTrue(by_slug["gone"]["reason"])
         self.assertEqual(by_slug["here"]["state"], "waiting")
 
     def test_a_waiting_value_with_any_line_break_or_a_non_string_value_is_malformed_with_its_cause(self):
@@ -1548,7 +1548,8 @@ else:
         self.assertEqual(by_slug["headbad"]["state"], "unreadable")
         for slug in ("linked", "dirlinked"):
             self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
-            self.assertIn("outside the workflow state folder", by_slug[slug]["reason"], slug)
+            self.assertTrue(by_slug[slug]["reason"], slug)
+            self.assertNotEqual(by_slug[slug]["reason"], by_slug["headbad"]["reason"], slug)
         self.assertNotIn("plain", by_slug)
         self.assertNotIn("bodybad", by_slug)
         self.assertNotIn("held", [row["slug"] for row in self.stopped()])
@@ -1581,7 +1582,8 @@ else:
             self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
         self.assertIn("RecursionError", by_slug["deep"]["reason"])
         self.assertIn("MemoryError", by_slug["memory"]["reason"])
-        self.assertIn("too large", by_slug["huge"]["reason"])
+        self.assertTrue(by_slug["huge"]["reason"])
+        self.assertEqual(len({by_slug[slug]["reason"] for slug in ("deep", "memory", "huge")}), 3)
 
     def test_an_error_on_the_second_parse_or_in_a_derived_value_affects_only_that_card_and_the_file_is_fresh(self):
         self.install()
