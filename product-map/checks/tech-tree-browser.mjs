@@ -19,16 +19,19 @@ await mkdir(runtime)
 await mkdir(shots, { recursive: true })
 const canonicalFile = resolve(runtime, 'product-map.json')
 const model = JSON.parse(await readFile(resolve(source), 'utf8'))
-const byText = prefix => model.cards.find(card => card.text.startsWith(prefix)).id
-const slice = {
-  stores: byText('Blueprint stores card dependencies'),
-  lays: byText('Blueprint lays out the whole tree'),
-  view: byText('Blueprint shows the 全圖 view'),
-  lights: byText('Blueprint lights the 前置路徑'),
-  agent: byText('An agent switches the open Blueprint view'),
-}
-const bet = byText('Blueprint dependency arrows')
+// The cards are picked by their place in the tree, so no card wording is needed: the map must have a bet
+// with five childless slices, a childless card outside it and a second card of its level with slices.
+const parentOf = id => model.placements.find(p => p.card === id)?.board
+const kidsOf = id => model.placements.filter(p => p.board === id).sort((p, q) => p.rank - q.rank).map(p => p.card)
+const ids = model.cards.map(card => card.id)
+const bet = ids.find(id => parentOf(id) !== 'star' && kidsOf(id).length >= 5 && kidsOf(id).every(kid => !kidsOf(kid).length))
+const slice = Object.fromEntries(['stores', 'lays', 'view', 'lights', 'agent'].map((key, i) => [key, kidsOf(bet)[i]]))
+const picked = ids.find(id => !kidsOf(id).length && parentOf(id) !== bet && parentOf(id) !== 'star')
+const listed = ids.find(id => id !== bet && parentOf(id) !== 'star' && kidsOf(id).length)
+assert(bet && picked && listed, 'the map lacks the cards this check needs')
+model.dependencies = []
 for (const card of model.cards) {
+  if (Object.values(slice).includes(card.id)) card.state = null
   if (card.id === slice.stores) card.state = 'done'
   if (card.id === slice.lays) card.state = 'in-progress'
 }
@@ -154,8 +157,8 @@ try {
   const before = await boxes()
   const relations = tab.getByTestId('product-map.detail-relations')
   const related = key => relations.locator(`[data-rel="${key}"] [data-rel-card]`).evaluateAll(list => list.map(el => el.dataset.relCard).sort())
-  const ids = (...list) => list.map(key => slice[key]).sort().join()
-  check('相依 lists what blocks the card and what it blocks', (await related('blocked-by')).join() === ids('lays') && (await related('blocks')).join() === ids('lights', 'agent'))
+  const idsOf = (...list) => list.map(key => slice[key]).sort().join()
+  check('相依 lists what blocks the card and what it blocks', (await related('blocked-by')).join() === idsOf('lays') && (await related('blocks')).join() === idsOf('lights', 'agent'))
   check('相依 rows carry the card state', await relations.locator('[data-rel="blocked-by"] .map-tag[data-tone="wip"]').count() === 1)
   check('相依 is read only', await relations.locator('button:not([data-rel-card])').count() === 0)
   check('no subtree line outside 聚焦', await tab.getByTestId('product-map.detail-subtree').count() === 0)
@@ -242,12 +245,10 @@ try {
   await tab.locator('.ia-legend-toggle').click()
 
   await tab.keyboard.press('Meta+k')
-  const picked = byText('A proposed change is ruled')
   await entry(`card:${picked}`).click()
   await pause(300)
   check('⌘K picking a card selects it in 全圖', await node(picked).getAttribute('data-selected') === 'true' && await tab.getByTestId('product-map.shelf-focus').isEnabled())
   await tab.getByTestId('product-map.outline').click()
-  const listed = byText('The loop reads its own records')
   await tab.locator('.product-map-outline-row', { hasText: titleOf(listed) }).first().click()
   await pause(400)
   check('a 清單 row selects its card and 全圖 stays open', await tab.locator('.tt-stage').count() === 1 && await node(listed).getAttribute('data-selected') === 'true')
