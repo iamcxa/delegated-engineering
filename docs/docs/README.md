@@ -30,7 +30,7 @@ Keeps the [reference pages](../reference/README.md) true of the trunk. One updat
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `page` (the reference page's path), `change` (the merged commit or pull request the update follows).
+Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `page` (the reference page's path), `change` (the merged commit or pull request the update follows), `verdict` (set at `done`). A new card is made with `spacedock new <slug> --workflow-dir docs/docs` from a body whose frontmatter holds `title`, `status: claim`, `page` and `change`.
 
 ## Stages
 
@@ -62,7 +62,7 @@ A fresh worker that wrote neither the change nor the update checks it.
 
 ### `done`
 
-The update's pull request is merged as any other (`de merge` at the verified head) and the card is closed. A page that could not be made true because the code and another page disagree is closed with that disagreement recorded on the card and filed as a development task.
+After `verify` passes, the update's pull request takes the review workflow like any other (`delegated-engineering:review`) and is merged on its `PASSED` with `de merge` at the reviewed head. The card is then closed with `spacedock merge guard <slug> --workflow-dir docs/docs --verdict passed`. A page that could not be made true because the code and another page disagree is closed with `--verdict rejected`, the disagreement recorded on the card and filed as a development task.
 
 ## Commit Discipline
 
