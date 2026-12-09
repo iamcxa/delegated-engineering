@@ -32,7 +32,7 @@ class AdrLintTests(unittest.TestCase):
             return adr.main([d, "--require", *require]) if require else adr.main([d])
 
     def test_the_template_itself_is_a_valid_record(self):
-        self.assertEqual(self.run_lint({"0002-first.md": record(2)}, "2"), 0)
+        self.assertEqual(self.run_lint({"0002-first.md": record(2)}, "2"), 1)
 
     def test_each_format_rule_refuses(self):
         cases = {

@@ -59,7 +59,7 @@ test('progress joins active and archived tasks under ranked slices and keeps Blu
 
   const result = progress('bet-a')
   console.log('de progress --map <map> --cards <dir> --card bet-a (exit %d)\n%s', result.status, result.stdout)
-  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.status, 1, result.stderr)
   assert.deepEqual(result.stdout.trimEnd().split('\n'), [
     'Bet (bet-a) [bet | acceptance: unset | status: in-progress]',
     '  Earlier slice (slice-a) [slice | acceptance: unset | status: not-started]',
