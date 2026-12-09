@@ -178,6 +178,15 @@ def js_assertions(text):
             if not args or not expected:
                 continue
             subject, value = args[0], expected[0]
+        elif kind in ('assert', 'assert.ok'):
+            if not args:
+                continue
+            boolean = re.match(r'''(?s)^\s*(.*?)\s*(?:===|!==|==|!=)\s*(["'`/].*)$''', args[0])
+            inclusion = re.match(r'''(?s)^\s*(.*?)\.(?:includes|startsWith|endsWith)\s*\((.*)\)\s*$''', args[0])
+            expression = boolean or inclusion
+            if not expression:
+                continue
+            subject, value = expression.groups()
         else:
             if len(args) < 2:
                 continue

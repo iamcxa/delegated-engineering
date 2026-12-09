@@ -82,12 +82,14 @@ class CheckTests(unittest.TestCase):
             "assert.equal(run('a', [1, 2], /a,b/).stdout, 'checked all the things here', 'a failure message');",
             "assert.equal(run(`a,${{key: 'b,c'}}`, 'x').stdout, 'checked all the things here');",
             "assert.deepEqual(run('a', 'b').stdout, 'checked all the things here');",
+            "assert.ok(result.stdout, 'a failure message');",
+            "assert.ok(result.stdout.includes('checked all the things here'), 'a failure message');",
             "assert.equal(status, 0, 'a failure message');",
             "assert.deepEqual(out, [{ id: 'b', text: 'two words' }]);",
         ]
         self.write('fixture.test.mjs', '\n'.join(lines) + '\n')
         self.commit()
-        self.assertEqual(self.run_check(), (1, {('fixture.test.mjs', n) for n in range(1, 12)}))
+        self.assertEqual(self.run_check(), (1, {('fixture.test.mjs', n) for n in list(range(1, 12)) + [13]}))
 
     def test_page_sources_and_data(self):
         self.write('guide.md', 'Open the pull request and wait for review.\n')
