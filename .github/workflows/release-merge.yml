@@ -1,0 +1,68 @@
+name: release-merge
+
+# The scheduled release job that AGENTS.md names (PROTOCOL 11).
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Say what would be merged and merge nothing
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-merge
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+  statuses: read
+
+jobs:
+  release-merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      # No fallback to github.token: its merge starts no workflow, so nothing would be tagged.
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_PRIVATE_KEY }}
+
+      - name: Merge the release pull request when every check passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app-token.outputs.token }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          pulls="$RUNNER_TEMP/pulls.json"
+          checks="$RUNNER_TEMP/checks.json"
+          gh pr list --state open --base main --head release-please--branches--main \
+            --label 'autorelease: pending' --json number,headRefOid,isCrossRepository,isDraft > "$pulls"
+          number=$(jq -r 'map(select(.isCrossRepository | not)) | .[0].number // empty' "$pulls")
+          echo '{}' > "$checks"
+          if [ -n "$number" ]; then
+            gh pr view "$number" --json headRefOid,statusCheckRollup > "$checks"
+          fi
+          status=0
+          answer=$(python3 scripts/release_ready.py "$pulls" "$checks") || status=$?
+          if [ "$status" = 1 ]; then
+            echo "Nothing merged: $answer"
+            exit 0
+          fi
+          [ "$status" = 0 ] || exit "$status"
+          read -r number head <<< "$answer"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would merge pull request $number at $head"
+            exit 0
+          fi
+          GH_TOKEN="$MERGE_TOKEN" bin/de merge "$GITHUB_REPOSITORY" "$number" "$head"
