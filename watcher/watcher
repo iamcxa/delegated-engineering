@@ -2237,14 +2237,15 @@ NODE_HOMES = ("n/bin", ".volta/bin", ".local/bin", ".bun/bin")
 NODE_ROOTS = ("/opt/homebrew/bin", "/usr/local/bin")
 # The progress command files its run under the nearest .git of its working directory and, from these, a Paseo agent
 # or workspace: the watcher is none of them, and its items belong to the main checkout's run.
-PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")
+PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")  # the workspace id is set again, from the store
 
 
 def board_new(projects):
     """What one pass wants on the board. `want` maps an item key to its scope and spec; a scope in `seen` was read
     this pass and one in `unsure` was read only in part, so an item of it is never resolved on this pass's word."""
     return {"want": {}, "seen": set(), "unsure": set(), "journal": {}, "projects": projects, "kept": {},
-            "roots": [os.path.realpath(p["root"]) for p in projects]}
+            "roots": [os.path.realpath(p["root"]) for p in projects],
+            "workspaces": {os.path.realpath(p["root"]): p.get("progress_workspace") for p in projects}}
 
 
 def board_want(board, scope, key, kind, spec):
@@ -2377,8 +2378,26 @@ def node_dir(env):
     return None
 
 
+WORKSPACE_RE = re.compile(r"wks_[a-f0-9]{16}")
+PROGRESS_WARNED = os.path.join(STATE, "progress-warned.json")
+
+
+class NoRunVisible(StepFailed):
+    """The run the Captain's items belong to is not shown to the workspace this project names."""
+
+
+PROGRESS_WS = {}  # checkout -> the Paseo workspace its project names, set for each pass before any call
+
+
 def progress_call(cwd, args):
+    """Run the progress command in `cwd` as a caller of the workspace its project names: the command shows a run
+    only to a caller carrying the id the run was written under, so the id is always set, and only the agent's own
+    variables are dropped. With no workspace known for `cwd` nothing is run."""
+    workspace = PROGRESS_WS.get(cwd)
+    if not workspace:
+        return 127, "no workspace set for this checkout"
     env = {k: v for k, v in os.environ.items() if k not in PROGRESS_ENV_DROP}
+    env["PASEO_WORKSPACE_ID"] = workspace
     extra = node_dir(env)
     if extra:
         env["PATH"] = env.get("PATH", "") + os.pathsep + extra
@@ -2389,6 +2408,26 @@ def progress_call(cwd, args):
     except OSError as e:
         return 127, str(e)
     return p.returncode, p.stdout + p.stderr
+
+
+def log_daily(t, key, message):
+    """`PROGRESS-ERROR` once a day for a standing condition, not on every pass."""
+    today = t.astimezone(dt.timezone.utc).strftime("%Y-%m-%d")
+    try:
+        with open(PROGRESS_WARNED) as f:
+            warned = json.load(f)
+        if not isinstance(warned, dict):
+            warned = {}
+    except (OSError, ValueError):
+        warned = {}
+    if warned.get(key) == today:
+        return
+    log("PROGRESS-ERROR " + message)
+    warned[key] = today
+    try:
+        atomic_write(PROGRESS_WARNED, warned)
+    except OSError:
+        pass
 
 
 def progress_view(cwd, cache):
@@ -2471,15 +2510,11 @@ def progress_add(cwd, item, cache):
         args = ["question", "ask", "--recommend=" + spec["recommend"], "--background=" + spec["background"], "--",
                 spec["title"], spec["question"]]
         found = r"Asked (Q\d+)"
-    # a question asked where no run has started is not shown, so a run is started first
     if progress_view(cwd, cache)["norun"]:
-        rc, text = progress_call(cwd, ["start", "需要你處理"])
-        if rc != 0:
-            raise StepFailed("progress start exit %s: %s" % (rc, text.strip()[:160]))
+        # A run is never started here: where none is shown to this workspace, the Captain's own may exist under
+        # another, or have finished, and what the watcher writes would not be his.
+        raise NoRunVisible("no run is shown to workspace %s in %s; nothing written" % (PROGRESS_WS.get(cwd), os.path.basename(cwd)))
     rc, text = progress_call(cwd, args)
-    if rc != 0 and "is finished" in text:
-        rc, text = progress_call(cwd, ["start", "需要你處理"])
-        rc, text = progress_call(cwd, args) if rc == 0 else (rc, text)
     match = re.search(found, text) if rc == 0 else None
     if not match:
         raise StepFailed("progress %s exit %s: %s" % (" ".join(args[:2]), rc, text.strip()[:160]))
@@ -2528,12 +2563,12 @@ def board_step(t, projects, board):
                 board["unsure"].add("council:" + root)
                 log("PROGRESS-ERROR council %s" % type(e).__name__)
         schedules_step(t, board)
-        progress_sync(board)
+        progress_sync(t, board)
     except Exception as e:
         log("PROGRESS-ERROR %s" % type(e).__name__)
 
 
-def progress_sync(board):
+def progress_sync(t, board):
     kept, want, failed, views = board["kept"], board["want"], [], {}
     checkouts = {}
 
@@ -2545,9 +2580,28 @@ def progress_sync(board):
     def save():
         atomic_write(PROGRESS_ITEMS, kept)
 
+    first = board["roots"][0] if board["roots"] else None
+
+    def target(scope):
+        """The main checkout and workspace an item of this scope is written under, or None: a project that names
+        no workspace in projects.json gets nothing written, and one line a day in alerts.log saying so."""
+        root = scope.split(":", 1)[1] if ":" in scope else first
+        if root is None:
+            return None
+        workspace = board["workspaces"].get(root)
+        if not isinstance(workspace, str) or not WORKSPACE_RE.fullmatch(workspace):
+            log_daily(t, "no-workspace|" + root, "no progress_workspace in projects.json for %s; nothing is written to Progress"
+                      % os.path.basename(root))
+            return None
+        cwd = checkout(root)
+        PROGRESS_WS[cwd] = workspace
+        return cwd
+
     for key, rec in list(kept.items()):
         scope = rec.get("scope")
         if scope in board["unsure"] or scope not in board["seen"]:
+            continue
+        if target(scope) is None:
             continue
         try:
             if key in want:
@@ -2563,16 +2617,14 @@ def progress_sync(board):
                 failed.append("resolve %s" % rec.get("ref"))
         except (StepFailed, KeyError, OSError) as e:
             failed.append("resolve %s: %s" % (rec.get("ref"), e))
-    first = board["roots"][0] if board["roots"] else None
     for key, item in want.items():
         if key in kept:
             continue
         # Cards and council rulings go to their own project's main checkout; schedules, which belong to no
         # project, go to the first registered project's.
-        root = item["scope"].split(":", 1)[1] if ":" in item["scope"] else first
-        if root is None:
+        cwd = target(item["scope"])
+        if cwd is None:
             continue
-        cwd = checkout(root)
         try:
             # an open item of this very title is taken as ours, so an overlap or a crash between a write and
             # the save does not file it a second time
@@ -2584,6 +2636,8 @@ def progress_sync(board):
             kept[key] = {"ref": ref, "kind": item["kind"], "scope": item["scope"], "cwd": cwd,
                          "title": item["spec"]["title"]}
             save()
+        except NoRunVisible as e:
+            log_daily(t, "no-run|" + cwd, str(e))
         except (StepFailed, OSError) as e:
             failed.append(str(e))
     if failed:
