@@ -8,10 +8,10 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:build`
 
-Use each reserved number from the card's `## Number guards`. For an owed ADR, write it using `delegated-engineering:number-guards` and the `writing.md` of `delegated-engineering:read-adr`, then follow `delegated-engineering:decision-records` and report `ADR: <number>` and its path; otherwise report `ADR: none owed`.
+Use each reserved number from the card's `## Number guards`. For an owed ADR, write it using `delegated-engineering:number-guards` and the `writing.md` of `delegated-engineering:read-adr`, then follow `delegated-engineering:decision-records` and report `ADR: <number>` and its path; otherwise report `ADR: none owed`. The record carries the decider's own words, the options considered and the option recommended in its Decision; an older record the change touches without a `**Recommended:**` line takes `**Recommended:** not recorded`.
 
 1. Read the task's `## Scope` at the card path the dispatch gives you (with a state checkout, `docs/<w>/.spacedock-state/<slug>.md` in the main checkout, never a copy in your worktree; the card is not part of your pull request) and, when you were sent back, the verifier's findings. Fix what is material; say which findings you decline and why.
-2. Read what exists before adding anything; reuse it.
+2. Read what exists before adding anything; reuse it, including the ADRs in force that govern the files or behaviour, named in your report or `none`.
 3. Build the outcome and nothing else. Run the proof named in the scope and paste its real output into your report.
 4. Commit, push the branch and open a Draft pull request. Report: what changed, the proof's output, what you did not do. Write the title and body as the development page's `Pull request text` bullet says, and run `${CLAUDE_PLUGIN_ROOT}/bin/de check title "<title>"` until it prints `ok` before opening the pull request.
 5. Evidence: process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. The pull request body carries what changed and the tests run. Attach an image only when the change is seen on a screen, made with demo data, at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card). Keep your scratch files under `/tmp/de-<slug>/`.

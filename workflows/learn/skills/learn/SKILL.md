@@ -20,10 +20,11 @@ You did not build, verify or review this task. Work from records, not from anyon
 
 1. Run `python3 <package>/scripts/learn.py entry <workflow dir> <slug>` and append what it prints at the end of the project's `LEARNING.md`, under `# Entries`. Change none of its numbers; a number it could not read stays `unknown`.
 2. Read the records: the task card and its gate records, `git log` for the card (with a state checkout, `git -C docs/<w>/.spacedock-state log`, read from the main checkout's path even when you work in a task worktree) and for the pull request's branch, the review card's `## Findings`, and any notes the first officer committed beside its cards.
-3. Fill the two lines, each with the record it rests on (a file and line, a commit, a finding id):
+3. Run `python3 <package>/scripts/decision_ledger.py <state dir> --gaps <slug>` (the project's `docs/<w>/.spacedock-state`) and report each line it prints as a gap in your report, not in the entry: a Captain ruling with no ADR and no `Ruling:` mark, a Captain gate reason with neither `Override:` nor `Recommendation: followed` (so a missing `Override:` where his choice differed), and a `Precedent:` that does not quote its ADR's Words line. No lines is `no ADR gaps`; exit 2 is a failed check, reported as such.
+4. Fill the two lines, each with the record it rests on (a file and line, a commit, a finding id):
    - `Hurt:` what cost time, a return or a question to him that the method could have prevented. `nothing` when the records show nothing.
    - `Skipped:` a step the method required that changed nothing in this task. `nothing` when there was none.
-4. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
+5. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
 
 ## The nightly pass (a dispatched worker, by hand, one day)
 
