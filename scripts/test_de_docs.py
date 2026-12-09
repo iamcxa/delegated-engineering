@@ -1,0 +1,35 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+COMMAND = Path(__file__).resolve().parents[1] / 'bin/de'
+
+
+class CheckDocs(unittest.TestCase):
+    def test_ranges(self):
+        for paths, expected in [(['a/x'], {'docs/reference/one.md'}), (['z'], set()), (['a/x', 'b/x'], {'docs/reference/one.md', 'docs/reference/two.md'}), (['g/m/x.md'], {'docs/reference/two.md'})]:
+            with self.subTest(paths=paths), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                def git(*args):
+                    return subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+                git('init', '-q')
+                git('config', 'user.email', 'test@example.invalid')
+                git('config', 'user.name', 'Test')
+                for name, claims in [('one', ['a']), ('two', ['b', 'g/*/x.md'])]:
+                    page = root / 'docs/reference' / (name + '.md')
+                    page.parent.mkdir(parents=True, exist_ok=True)
+                    page.write_text('---\nclaims:\n' + ''.join('  - ' + c + '\n' for c in claims) + '---\n')
+                git('add', '.')
+                git('commit', '-qm', 'base')
+                for path in paths:
+                    file = root / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text('x')
+                git('add', '.')
+                git('commit', '-qm', 'head')
+                result = subprocess.run([str(COMMAND), 'check', 'docs', 'HEAD~1..HEAD'], cwd=root, text=True, capture_output=True)
+                actual = {line.split(' | ')[0][6:] for line in result.stdout.splitlines() if line.startswith('Docs: ') and line != 'Docs: none'}
+                self.assertEqual((result.returncode, actual), (0, expected))
+                bad = subprocess.run([str(COMMAND), 'check', 'docs', 'missing..HEAD'], cwd=root, capture_output=True)
+                self.assertEqual(bad.returncode, 2)

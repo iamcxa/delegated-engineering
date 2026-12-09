@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from de_rulings import check_rulings
 from de_bp import run_blueprint
 from de_check_map import check_map
 from de_progress import progress
+from de_docs import check_docs
 
 
 SUBCOMMANDS = {
@@ -22,6 +24,7 @@ SUBCOMMANDS = {
     ("check", "version"): check_version,
     ("check", "walk"): check_walk,
     ("check", "map"): check_map,
+    ("check", "docs"): check_docs,
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("dispatch", "model"): dispatch_model,
@@ -50,7 +53,7 @@ def main(args, plugin_root):
     command = SUBCOMMANDS[prefix]
     try:
         return command(plugin_root, args[len(prefix):])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         print(f"de: {error}", file=sys.stderr)
         return 2 if args[0] in ("check", "dispatch", "merge") else 1
 
