@@ -7,10 +7,11 @@ sys.dont_write_bytecode = True
 from de_version import check_version
 from de_dispatch import command as dispatch_model
 from de_walk import check_walk
+from de_title import check_title
 from de_bp import run_blueprint
 
 
-SUBCOMMANDS = {("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint, ("dispatch", "model"): dispatch_model}
+SUBCOMMANDS = {("check", "title"): check_title, ("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint, ("dispatch", "model"): dispatch_model}
 
 
 def print_help(stream):
