@@ -1,21 +1,24 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { activityPage, catalog, recent } from './shared/recent.ts';
 import { readSchedules } from './server/schedules.ts';
 import { ActivityIndex } from './server/activity-index.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
-import { readActivity, readJournal, readHealth } from './server/reader.ts';
+import { readActivity, readJournal, readHealth, readNotices, readOldWatches } from './server/reader.ts';
+import { BridgeReader, buildBridge, projectNotices, bridgeNumbers, prNumber, readQuietMinutes, orphanNotices, defaultQuietMinutes } from './server/bridge.ts';
 import { CardReader } from './server/council.ts';
 import { activityDayKey } from './shared/day-key.ts';
 import { councilCards } from './shared/council.ts';
+import { bridgeCards, watchesBefore } from './shared/bridge.ts';
 
 export default function contribute(server: PluginServerContext) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
   let index: { directory: string; reader: ActivityIndex } | undefined;
   let membership: Membership | undefined;
   const cards = new CardReader();
+  const bridge = new BridgeReader();
   server.handle(recent, async (request) => {
     const source = await resolveSource(fixtureDirectory);
     if (source.kind === 'not-found') {
@@ -104,6 +107,59 @@ export default function contribute(server: PluginServerContext) {
       unreadable: adopted.reduce((total, read) => total + read.unreadable, 0) + reads.filter(read => read.status === 'rejected').length,
       cards: adopted.flatMap(read => read.cards.map(card => ({ ...card, projectKey: read.project.key })))
         .sort((a, b) => time(b) - time(a) || a.slug.localeCompare(b.slug) || a.projectKey.localeCompare(b.projectKey)),
+    };
+  });
+  server.handle(bridgeCards, async ({ workspaceId, all }, context) => {
+    const empty = { cards: [], unclassified: [], unreadableCards: [], unrootedNotices: [], idleOfficers: [], orphanNotices: [], unreadable: 0, quietMinutes: defaultQuietMinutes, missing: {},
+      numbers: { stalled: 0, undelivered: 0, idleFirstOfficers: 0, deliveredToday: 0 },
+      oldWatches: { before: watchesBefore, count: 0, rows: [] } };
+    const projects = await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
+    if (!projects.length) return { ...empty, state: 'no-workspace' as const };
+    const source = await resolveSource(fixtureDirectory);
+    const [reads, agentRead, noticeRead, oldRead] = await Promise.all([
+      Promise.allSettled(projects.map(async project => ({ project, ...await cards.cards(project.root) }))),
+      bridge.listAgents().then(agents => ({ agents }), (error: unknown) => ({ failed: String(error instanceof Error ? error.message : error) })),
+      source.kind === 'not-found' ? { failed: 'the watcher state folder was not found' }
+        : readNotices(source.directory).then(notices => ({ notices }), (error: unknown) => ({ failed: String(error instanceof Error ? error.message : error) })),
+      source.kind === 'not-found' ? { count: 0, rows: [] } : readOldWatches(source.directory, watchesBefore).catch(() => ({ count: 0, rows: [] })),
+    ]);
+    const adopted = reads.flatMap(read => read.status === 'fulfilled' && read.value.adopted ? [read.value] : []);
+    if (!adopted.length && reads.some(read => read.status === 'rejected')) throw new Error('Card records unavailable');
+    const now = Date.now();
+    const agents = 'agents' in agentRead ? agentRead.agents : undefined;
+    const roots = new Map<string, string>();
+    for (const project of projects) {
+      roots.set(project.root, project.root);
+      roots.set(await realpath(project.root).catch(() => project.root), project.root);
+    }
+    const projected = 'notices' in noticeRead ? projectNotices(noticeRead.notices, roots) : undefined;
+    const notices = projected?.scoped;
+    const prs = new Map<number, Awaited<ReturnType<BridgeReader['pullRequest']>>>();
+    const open = adopted.map(read => ({ read, numbers: new Set(read.cards.flatMap(card => prNumber(card.pr) ?? [])) }));
+    await Promise.all(open.flatMap(({ read, numbers: wanted }) => [...wanted].map(async number => {
+      prs.set(number, await bridge.pullRequest(read.project.root, number));
+    })));
+    const quiet = new Map(await Promise.all(adopted.map(async read => [read.project.root, await readQuietMinutes(read.project.root)] as const)));
+    const built = adopted.map(read => buildBridge({
+      projectKey: read.project.key, root: read.project.root, cards: read.cards, workflows: read.workflows, agents,
+      notices, prs, now, quietMinutes: quiet.get(read.project.root),
+    }));
+    const listed = built.flatMap(item => item.cards).sort((a, b) =>
+      Date.parse(b.updated ?? '') - Date.parse(a.updated ?? '') || a.slug.localeCompare(b.slug));
+    const idleOfficers = new Map(built.flatMap(item => [...item.firstOfficers]));
+    return {
+      state: adopted.length ? 'found' as const : 'not-adopted' as const,
+      cards: listed,
+      unclassified: built.flatMap(item => item.unclassified),
+      unreadableCards: adopted.flatMap(read => read.unreadableCards),
+      unrootedNotices: (projected?.unrooted ?? []).map(({ id, kind, queuedAt }) => ({ id, kind, queuedAt, reason: 'noRoot' })),
+      idleOfficers: [...idleOfficers.values()].map(agent => ({ id: agent.id.slice(0, 8), name: agent.name, status: agent.status || undefined })),
+      unreadable: adopted.reduce((total, read) => total + read.unreadable, 0) + reads.filter(read => read.status === 'rejected').length,
+      numbers: bridgeNumbers(listed, idleOfficers.size, notices ?? [], now),
+      quietMinutes: [...quiet.values()][0] ?? defaultQuietMinutes,
+      orphanNotices: orphanNotices(notices ?? [], listed),
+      missing: { agents: 'failed' in agentRead ? agentRead.failed : undefined, journal: 'failed' in noticeRead ? noticeRead.failed : undefined },
+      oldWatches: { before: watchesBefore, ...oldRead },
     };
   });
   return () => {};

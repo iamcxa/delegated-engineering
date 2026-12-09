@@ -1,7 +1,7 @@
 export const timelineSource = String.raw`
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -19,6 +19,23 @@ def run(*args, cwd=None, env=None):
 
 def git(folder, *args):
     return run("git", "-C", str(folder), *args)
+
+
+def registered_tree(root, value):
+    if not isinstance(value, str) or not value or os.path.isabs(value) or ".." in Path(value).parts:
+        return None
+    base = Path(root).resolve()
+    tree = (base / value).resolve()
+    if tree != base and base not in tree.parents:
+        return None
+    try:
+        listing = run("git", "-c", "core.fsmonitor=false", "-C", str(base), "worktree", "list", "--porcelain").decode()
+    except subprocess.CalledProcessError:
+        return None
+    for line in listing.splitlines():
+        if line.startswith("worktree ") and Path(line[9:]).resolve() == tree:
+            return tree if tree.is_dir() else None
+    return None
 
 
 def scalar(value):
@@ -133,7 +150,8 @@ def definitions(raw_pages, ruby, cached):
             for key, page in zip(missing, json.loads(output)):
                 try:
                     states = page["stages"]["states"]
-                    parsed[key] = ([{k: state[k] for k in ("name", "feedback-to") if isinstance(state.get(k), str)}
+                    parsed[key] = ([{**{k: state[k] for k in ("name", "feedback-to") if isinstance(state.get(k), str)},
+                                     **{k: True for k in ("initial", "gate", "terminal") if state.get(k) is True}}
                                     for state in states if isinstance(state.get("name"), str)], page.get("state"))
                 except (KeyError, TypeError, AttributeError):
                     parsed[key] = None
@@ -184,7 +202,7 @@ def timestamp(value):
     return datetime.fromisoformat(value).timestamp()
 
 
-def history(folder, workflow, day=None, snapshots=None, path="."):
+def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
     relative_dir = "" if path == "." else path + "/"
     bounds = []
     if day:
@@ -209,12 +227,16 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
             if workflow == "learn" and re.fullmatch(r"daily/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md", relative):
                 slugs.add(relative.removesuffix(".md"))
                 continue
+            folder_card = re.fullmatch(r"(?:_archive/)?([^/\r\n]+)/index\.md", relative)
+            if folder_card:
+                slugs.add(folder_card[1])
+                continue
             if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", relative) or Path(relative).name == "README.md":
                 continue
             slugs.add(Path(relative).stem)
         for slug in sorted(slugs):
             locations = ("",) if slug.startswith("daily/") else ("", "_archive/")
-            paths = [f"./{relative_dir}{location}{slug}.md" for location in locations]
+            paths = [f"./{relative_dir}{location}{slug}{suffix}" for location in locations for suffix in (".md", "/index.md")]
             before = [f"{parent}:{path}" for path in paths] if parent else []
             after = [f"{ref}:{path}" for path in paths]
             names.extend(before + after)
@@ -229,6 +251,8 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
                 events.append({"id": f"{workflow}/{slug}/{ref}", "time": when, "workflow": workflow,
                                "card": slug, "event": "pass-ran", "ref": ref})
             continue
+        if touched is not None:
+            touched[slug] = when
         old = card(objects[oldname].decode("utf-8", errors="replace")) if oldname else None
         new = card(objects[newname].decode("utf-8", errors="replace")) if newname else None
         if (oldname and old is None) or (newname and new is None):
@@ -269,7 +293,10 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
             verdict = fields.get("verdict")
             if workflow == "council" and verdict and verdict != old_fields.get("verdict"):
                 emit("council-ruled", verdict=verdict, choice=fields.get("choice"))
-            archived = newname == after[1] and (not before or oldname != before[1])
+            def retired(name):
+                return name is not None and name.split(":./", 1)[1].startswith(f"{relative_dir}_archive/")
+
+            archived = retired(newname) and not retired(oldname)
             if workflow == "learn":
                 if old_fields.get("status") != "closed" and (fields.get("status") == "closed" or archived):
                     emit("closed", verdict=verdict)
@@ -280,42 +307,75 @@ def history(folder, workflow, day=None, snapshots=None, path="."):
     return sorted(events, key=lambda event: timestamp(event["time"])), len(unreadable)
 
 
-def council_record(slug, fields, options, steps):
-    return dict(slug=slug, steps=steps, options=options, **{
+def card_record(workflow, slug, fields, options, steps, updated):
+    return dict(slug=slug, workflow=workflow, steps=steps, options=options, **({"updated": updated} if updated else {}), **{
         output: fields[key] for key, output in [
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
-            ("status", "status"), ("verdict", "verdict"), ("choice", "choice")]
+            ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
+            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed")]
         if fields.get(key)
     })
 
 
-def council(folder):
-    snapshots = {}
-    events, _ = history(folder, "council", snapshots=snapshots)
-    paths = os.fsdecode(git(folder, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ".")).split("\0")
-    paths = [path for path in sorted(paths, key=lambda path: path.startswith("_archive/")) if
-             re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) and Path(path).name != "README.md"]
-    names = [f"HEAD:./{path}" for path in paths]
-    records, unreadable = [], 0
+def cards(folder, workflow, root=None, disk=False):
+    snapshots, touched = {}, {}
+    events, _ = history(folder, workflow, snapshots=snapshots, touched=touched)
+    paths = os.fsdecode(git(folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")).split("\0")
+    paths = [path for path in sorted(set(paths), key=lambda path: (path.startswith("_archive/"), path)) if
+             (re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) and Path(path).name != "README.md"
+              or re.fullmatch(r"(?:_archive/)?[^/\r\n]+/index\.md", path))
+             and (Path(folder) / path).is_file()]
+    committed = blobs(folder, [f"HEAD:./{path}" for path in paths])
+    records, unreadable, unreadable_cards = [], 0, []
     by_card = {}
     for event in events:
         by_card.setdefault(event["card"], []).append(event)
     claimed = set()
-    for path, raw in blobs(folder, names).items():
-        slug = Path(path.removeprefix("HEAD:")).stem
+    for path in paths:
+        raw = None if disk else committed.get(f"HEAD:./{path}")
+        if raw is None:
+            try:
+                raw = (Path(folder) / path).read_bytes()
+            except OSError:
+                unreadable += 1
+                unreadable_cards.append({"slug": Path(path).parent.name if path.endswith("/index.md") else Path(path).stem, "reason": "unreadFile"})
+                continue
+        slug = Path(path).parent.name if path.endswith("/index.md") else Path(path).stem
         if slug in claimed:
             continue
         claimed.add(slug)
         parsed = card(raw.decode("utf-8", errors="replace"))
         if not parsed:
             unreadable += 1
+            unreadable_cards.append({"slug": slug, "reason": "noFrontmatter"})
             continue
         fields, _, _, options = parsed
-        records.append(council_record(slug, fields, options, by_card.get(slug, [])))
+        record = card_record(workflow, slug, fields, options, by_card.get(slug, []), touched.get(slug))
+        if disk:
+            before = committed.get(f"HEAD:./{path}")
+            before = card(before.decode("utf-8", errors="replace")) if before is not None else None
+            if before:
+                record["committedStatus"] = before[0].get("status") or ""
+            try:
+                record["fileUpdated"] = datetime.fromtimestamp((Path(folder) / path).stat().st_mtime, timezone.utc).isoformat()
+            except OSError:
+                pass
+        if path.startswith("_archive/"):
+            record["archived"] = True
+        elif disk and root and record.get("worktree"):
+            tree = registered_tree(root, record["worktree"])
+            if tree:
+                try:
+                    stamp = run("git", "-c", "core.fsmonitor=false", "-C", str(tree), "log", "-1", "--format=%cI", "HEAD").decode().strip()
+                except subprocess.CalledProcessError:
+                    stamp = ""
+                if stamp:
+                    record["treeUpdated"] = stamp
+        records.append(record)
     for slug, (fields, options) in snapshots.items():
         if slug not in claimed and by_card.get(slug, []) and by_card[slug][-1]["event"] == "removed":
-            records.append(dict(**council_record(slug, fields, options, by_card[slug]), removed=True))
-    return {"adopted": True, "cards": records, "unreadable": unreadable}
+            records.append(dict(**card_record(workflow, slug, fields, options, by_card[slug], touched.get(slug)), removed=True))
+    return {"adopted": True, "cards": records, "unreadable": unreadable, "unreadableCards": unreadable_cards}
 
 
 def mark_returns(events, states):
@@ -328,6 +388,9 @@ def mark_returns(events, states):
                 event["returned"] = True
 
 
+CARD_WORKFLOWS = ("dev", "review", "plan", "council")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
@@ -335,27 +398,33 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--day", type=date.fromisoformat)
     mode.add_argument("--council", action="store_true")
+    mode.add_argument("--cards", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--definition-cache", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     cached = json.load(sys.stdin) if args.definition_cache else {}
     types_only = args.command == "types"
-    if types_only == bool(args.day or args.council):
+    if types_only == bool(args.day or args.council or args.cards):
         parser.error("choose one of types, --day or --council")
     root = args.root.resolve()
     docs = root / "docs"
     pages = sorted(page for page in docs.iterdir() if (page / "README.md").is_file()
-                   and (not args.council or page.name == "council")) if docs.is_dir() else []
+                   and (not args.council or page.name == "council")
+                   and (not args.cards or page.name in CARD_WORKFLOWS)) if docs.is_dir() else []
     ruby = which("ruby")
     if types_only and not ruby:
         parser.exit(1, "Timeline: ruby with Psych is required for types\n")
-    result = {"adopted": False, ("cards" if args.council else "events"): [], "unreadable": 0}
+    listing = args.council or args.cards
+    result = {"adopted": False, ("cards" if listing else "events"): [], "unreadable": 0}
+    if args.cards:
+        result["workflows"] = {}
+        result["unreadableCards"] = []
     types, parsed = [], {}
 
     def read_history(page, folder, path="."):
         try:
-            if args.council:
-                return council(folder)
+            if listing:
+                return cards(folder, page.name, root, args.cards)
             events, unreadable = history(folder, page.name, args.day, path=path)
             return {"events": events, "unreadable": unreadable}
         except (subprocess.CalledProcessError, OSError):
@@ -406,12 +475,17 @@ def main():
                     future = pool.submit(read_history, page, root, f"docs/{name}")
                 retired_reads.append((future, states))
 
-            def collect(read, states, unavailable=False):
+            def collect(read, states, workflow_name, unavailable=False):
                 result["adopted"] = True
-                if args.council:
+                if listing:
                     for card in read.get("cards", []):
                         mark_returns(card["steps"], states)
-                    result.update(read)
+                    result["cards"].extend(read.get("cards", []))
+                    result["unreadable"] += read.get("unreadable", 0)
+                    if args.cards:
+                        result["unreadableCards"].extend({"workflow": workflow_name, **entry} for entry in read.get("unreadableCards", []))
+                    if args.cards and read:
+                        result["workflows"][workflow_name] = states
                 else:
                     events = read.get("events", [])
                     mark_returns(events, states)
@@ -420,6 +494,10 @@ def main():
 
             for page, read in zip(pages, active):
                 if read is None:
+                    if args.cards:
+                        result["adopted"] = True
+                        result["unreadable"] += 1
+                        result["unreadableCards"].append({"workflow": page.name, "slug": "", "reason": "noStateCheckout"})
                     continue
                 definition = parsed.get(definition_id(raw_pages[page]))
                 if definition is None:
@@ -427,11 +505,12 @@ def main():
                 states = definition[0] if definition is not None else []
                 if types_only:
                     if definition is not None:
-                        types.append({"workflow": page.name, "states": states})
+                        types.append({"workflow": page.name, "states": [
+                            {k: v for k, v in state.items() if k in ("name", "feedback-to")} for state in states]})
                 else:
-                    collect(read, states, unavailable=definition is None)
+                    collect(read, states, page.name, unavailable=definition is None)
             for future, states in retired_reads:
-                collect(future.result(), states)
+                collect(future.result(), states, "")
     elif pages:
         print("Timeline: spacedock and git are required", file=sys.stderr)
     if types_only:
@@ -443,11 +522,11 @@ def main():
                     state["name"] + (f' (feedback-to: {state["feedback-to"]})' if "feedback-to" in state else "")
                     for state in entry["states"]))
         return
-    if not args.council:
+    if not listing:
         result["events"].sort(key=lambda event: timestamp(event["time"]))
     if args.definition_cache:
         print(json.dumps({"result": result, "definitions": parsed}, ensure_ascii=False))
-    elif args.json or args.council:
+    elif args.json or listing:
         print(json.dumps(result, ensure_ascii=False))
     else:
         for event in result["events"]:
