@@ -15,8 +15,13 @@ from urllib.parse import urlsplit
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\Z")
 
 
+HOUR_24 = re.compile(r"[T ]24:")
+
+
 def timestamp(value):
     if not isinstance(value, str):
+        return None
+    if HOUR_24.search(value):
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
