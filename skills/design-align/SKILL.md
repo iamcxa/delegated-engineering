@@ -35,7 +35,7 @@ The case comes from his words or a record of it happening (an issue, a log, a me
 
 ## 3. What exists
 
-Read what exists first. If a tool covers it, say so and let him decide.
+Read what exists first. If a tool covers it, say so; he decides whether to use it.
 
 ## 4. Decision and ladder
 
@@ -49,18 +49,18 @@ An ask from part 2 or 3 comes first, in words. The first design question after i
 - Ladder steps 2 and 3: a low-fidelity wireframe, then a clickable mock-up.
 - Ladder step 4: the build. Not started here: his yes to the last step needed settles the design; the build follows the task list and development workflow.
 
-Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; it may hold several versions. Where absent, each is one self-contained HTML file he opens. The final design goes on the canvas where present.
+Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; the canvas may hold several versions. Where absent, each is one self-contained HTML file he opens. The final design goes on the canvas where present.
 
 ## 5. Read before him
 
 After each wireframe or mock-up is drawn, before he sees it, dispatch `delegated-engineering:design-director` for pass 1a with the UI proposal, picture paths and context, and the product ADR folder (default `docs/adr`, or `none`). If dispatch is unavailable, hold. Save its unedited report beside the card as `design/ideation-<N>.yaml`; record `Design review:` and one `Design finding <n>:` disposition per finding on the card: `fixed:`, a criterion, `declined:` (MINOR only), or `Needs decision:`. Fix a MAJOR finding and review the redraw, at most twice. For a limitation, draw the missing state or size or record it in the design and a criterion; name the running screen if only it settles it.
 
-For any proposed MINOR decline, dispatch pass 1b with the last report, the reasons verbatim, cited pictures, host component declarations, and ADR folder; a host component reason names its declaring file. Save it unedited as `design/declines-<N>.yaml` beside the card; record `Decline check:` on it. `upheld` keeps the decline; `overruled` becomes fixed, a criterion, or a decision; `decision` becomes `Needs decision:`. For an unsettled host-look decision, name the ADR title, reusing an existing draft title for the same question. The director advises, neither operating the preview nor holding a gate.
+For any proposed MINOR decline, dispatch pass 1b with the last report, the reasons verbatim, cited pictures, host component declarations, and ADR folder; a host component reason names its declaring file. Save that report unedited as `design/declines-<N>.yaml` beside the card; record `Decline check:` there. `upheld` keeps the decline; `overruled` becomes fixed, a criterion, or a decision; `decision` becomes `Needs decision:`. For an unsettled host-look decision, name the ADR title, reusing a draft title for the same question. The director advises, neither operating the preview nor holding a gate.
 
 Then show it to any further reader the Captain has named, who looks at the picture, not the code; this skill names none.
 
 ## 6. He can open it
 
-The file is inside the worktree or on the canvas, and you opened that exact path or link yourself before telling him where. A design settled in words or a table is a file there too.
+The file is inside the worktree or on the canvas, and you opened that exact path or link before telling him where. A design settled in words or a table is a file there too.
 
-What comes out: his yes in his words, and one line on the calling card: `Design: <path>`, written only after his yes and never as a placeholder. For a development task the card is its scope; verify reads that line.
+What comes out: his yes in his words, and one line on the card: `Design: <path>`, written only after his yes and never as a placeholder. For a development task the card is its scope; verify reads that line.
