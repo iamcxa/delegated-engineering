@@ -379,6 +379,19 @@ test('the card reader splits frontmatter as the watcher does: every delimiter va
   assert.deepEqual(read.unreadableCards.map(card => card.slug).sort(), Object.keys(refused).sort());
 });
 
+test('a waiting value that is not a line of text is read from the decision file and named on the row', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-decisions-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cards = [{ root: '/work/project', workflow: 'dev', slug: 'w', state: 'malformed', problem: { cause: 'notString', value: '' } }];
+  await writeFile(join(dir, 'waiting-decisions.json'), JSON.stringify({ decided_at: '2026-12-09T11:59:00+00:00', projects: [], cards }));
+  const read = await readWaitingDecisions(dir, now) as { cards: typeof cards };
+  assert.deepEqual(read.cards, cards);
+  const [entry] = build([card('w')], [], { waitingDecisions: decide('malformed', { problem: cards[0].problem }) }).cards;
+  assert.equal(entry.waitingProblem?.cause, 'notString');
+  const resources = (messages as unknown as { resources: Record<string, Record<string, string>> }).resources;
+  for (const language of ['en', 'zh-Hant']) assert.equal(typeof resources[language]?.bridgeWaitingProblem_notString, 'string', language);
+});
+
 test('pull request state is read once per card change and not again on later refreshes', async () => {
   const seen: string[] = [];
   const reader = new BridgeReader(async args => {

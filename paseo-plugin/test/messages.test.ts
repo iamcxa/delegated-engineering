@@ -17,8 +17,8 @@ test('Paseo resolves watcher entry and panel labels in Traditional Chinese and f
         runtime.t(messages, 'title'),
       ];
       assert.deepEqual(labels, locale === 'zh-Hant' || locale === 'zh-TW'
-        ? ['在右側開啟看守活動', '值班']
-        : ['Open watcher activity on the right', 'Watcher']);
+        ? ['在右側開啟 Bridge 停住的卡片面板', '值班']
+        : ['Open the Bridge stopped-cards panel on the right', 'Watcher']);
       // A stale health label or missing locale must not leak into the panel.
       const keys = ['overview', 'schedules', 'councilTitle',
         'healthRecent', 'healthOverdue', 'healthDegraded', 'healthMissing', 'healthUnreadable', 'healthLoading'] as const;

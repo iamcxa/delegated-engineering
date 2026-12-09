@@ -73,7 +73,7 @@ function exists(id) { return evaluate(`!!document.querySelector(${JSON.stringify
 const panelShown = () => evaluate(`[...document.querySelectorAll('[data-testid="watcher-panel"]')].some(e => e.getBoundingClientRect().width > 0)`);
 // The sidebar can appear late, already open or closed by a resize, so take whichever step the page offers.
 async function showPanel() {
-  const steps = [/button "(?:Open watcher activity on the right|在右側開啟看守活動)"/, /button "(?:Open Explorer sidebar|打开[^\"]*资源管理器[^\"]*)"/, /button "(?:Watcher|值班|Watcher activity|看守活動)"/];
+  const steps = [/button "(?:Open the Bridge stopped-cards panel on the right|在右側開啟 Bridge 停住的卡片面板)"/, /button "(?:Open Explorer sidebar|打开[^\"]*资源管理器[^\"]*)"/, /button "(?:Watcher|值班|Watcher activity|看守活動)"/];
   for (let i = 0; i < 20 && !panelShown(); i++) {
     await wait(750);
     if (panelShown()) break;
