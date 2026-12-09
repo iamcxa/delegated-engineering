@@ -151,45 +151,16 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 ## Checks
 
-Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | sed 's/ in .*//'` so that it prints the number of tests that ran, then `OK`; zero tests would print `Ran 0 tests`.
+Run from the repository root. Each command runs a program or tests and passes on exit status 0. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
-1. `grep -c scope_check hooks/hooks.json` prints `0`.
-2. `grep -c '"command": ' hooks/hooks.json` prints `5`.
-3. `python3 -B -m unittest scripts.test_close_cleanup -k test_a_task_still_before_learn_keeps_everything -k test_a_branch_another_open_task_names_is_kept_and_named -k test_the_remote_is_never_written_in_either_mode -k test_the_trunk_is_never_removed -k test_agents_of_the_task_are_named_and_never_archived 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 5 tests`, `OK`.
-4. `python3 -B -m unittest scripts.test_council -k test_fewer_than_two_votes_is_refused -k test_any_his_wins_and_carries_a_recommendation -k test_hook_matcher_names_all_three_paths 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 3 tests`, `OK`.
-5. `python3 -B -m unittest scripts.test_scope_check.Check.test_each_neighbouring_pair_needs_its_contract scripts.test_scope_check.Guard.test_a_failing_dev_card_is_refused_with_what_is_missing scripts.test_steps_check.Check.test_ran_none_is_read_as_not_run 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 3 tests`, `OK`.
-6. `python3 -B -m unittest scripts.test_learn -k test_what_cannot_be_read_is_unknown -k test_an_edit_that_sets_the_last_stage_is_refused -k test_a_subject_or_report_is_not_close_proof 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 3 tests`, `OK`.
-7. `grep -c "^pattern=" scripts/private-markers.sh` prints `1`, and `grep -c "git grep -n -I -E" .github/workflows/private-markers.yml` prints `1`.
-8. `python3 -B scripts/workflow_check.py` prints `ok`.
-9. `python3 -B -m unittest scripts.test_decision_ledger 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 50 tests`, `OK`.
+1. `python3 -B -m unittest scripts.test_close_cleanup -k test_a_task_still_before_learn_keeps_everything -k test_a_branch_another_open_task_names_is_kept_and_named -k test_the_remote_is_never_written_in_either_mode -k test_the_trunk_is_never_removed -k test_agents_of_the_task_are_named_and_never_archived` prints `Ran 5 tests`, `OK`.
+2. `python3 -B -m unittest scripts.test_council -k test_fewer_than_two_votes_is_refused -k test_any_his_wins_and_carries_a_recommendation -k test_hook_matcher_names_all_three_paths` prints `Ran 3 tests`, `OK`.
+3. `python3 -B -m unittest scripts.test_scope_check.Check.test_each_neighbouring_pair_needs_its_contract scripts.test_scope_check.Guard.test_a_failing_dev_card_is_refused_with_what_is_missing scripts.test_steps_check.Check.test_ran_none_is_read_as_not_run` prints `Ran 3 tests`, `OK`.
+4. `python3 -B -m unittest scripts.test_learn -k test_what_cannot_be_read_is_unknown -k test_an_edit_that_sets_the_last_stage_is_refused -k test_a_subject_or_report_is_not_close_proof` prints `Ran 3 tests`, `OK`.
+5. `python3 -B -m unittest scripts.test_decision_ledger` prints `Ran 50 tests`, `OK`.
+6. `python3 -B -m unittest scripts.test_progress_sync` exits 0: the progress extension's program.
+7. `python3 -B scripts/workflow_check.py` prints `ok`, exit 0.
+8. `bash scripts/private-markers.sh` exits 0 on a clean tree and prints nothing.
+9. `python3 -B -m unittest discover -s scripts -p 'test_*.py'` exits 0: the whole suite, as `.github/workflows/ci.yml` runs it.
 
-### Call edges
-
-Each line below is one call or import the page states, searched for in the file that makes it. It shows that no stated call was invented; it cannot show a call that is missing. Run from the repository root; it prints `edges found: 21 of 21`.
-
-```
-n=0; t=0; while IFS='@' read -r where what; do t=$((t+1)); if grep -rqF -- "$what" "$where"; then n=$((n+1)); else echo "missing: $where @ $what"; fi; done <<'EOF'
-workflows@bin/de
-workflows@scripts/learn.py
-workflows@spacedock gate
-workflows@paseo-progress question ask
-workflows@gh pr view
-hooks/hooks.json@scripts/learn.py
-hooks/hooks.json@extensions/progress/sync.py
-scripts/scope_check.py@import learn
-scripts/state_root.py@SPACEDOCK_BIN
-scripts/pr_comments.py@"gh"
-bin/de_merge.py@'gh'
-bin/de_check_map.py@de_map.mjs
-scripts/de_map.mjs@blueprint.mjs
-scripts/map_check.mjs@de_map.mjs
-scripts/learn.py@bin/de
-bin/de_rulings.py@paseo-progress
-extensions/progress/sync.py@import state_root
-extensions/progress/sync.py@"paseo-progress"
-.github/workflows/ci.yml@unittest discover
-.github/workflows/pr-title.yml@bin/de check title
-.github/workflows/ci.yml@Install Spacedock
-EOF
-echo "edges found: $n of $t"
-```
+What no check covers: the count and content of the hook commands in `hooks/hooks.json` and that `scope_check.py guard` is not among them (only `test_hook_matcher_names_all_three_paths` reads the file, for the council matcher); the call and import edges listed under Who calls whom; that the two copies of the private-marker pattern agree.

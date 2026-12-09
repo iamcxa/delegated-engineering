@@ -1,6 +1,6 @@
 # Reference pages
 
-The detail behind the [architecture pictures](../architecture.md). Each page below lists the paths it governs under `claims:` and ends with `## Checks`: commands that print what the page says.
+The detail behind the [architecture pictures](../architecture.md). Each page below lists the paths it governs under `claims:` and ends with `## Checks`: commands that run the programs and tests the page names, each passing on its exit status, and a note of what no check covers.
 
 | Page | Governs |
 | --- | --- |

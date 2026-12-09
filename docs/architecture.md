@@ -91,4 +91,4 @@ flowchart TB
   PG -.->|also call directly| outside
 ```
 
-Among these boxes the arrows only point down; what starts the callers (the agent host, CI, the git pre-push hook) is not drawn. Detail: [workflows](reference/workflows.md) for the pages and skills, [the `de` command](reference/de-command.md), [scripts and hooks](reference/scripts-and-hooks.md), whose checks prove each arrow.
+Among these boxes the arrows only point down; what starts the callers (the agent host, CI, the git pre-push hook) is not drawn. Detail: [workflows](reference/workflows.md) for the pages and skills, [the `de` command](reference/de-command.md), [scripts and hooks](reference/scripts-and-hooks.md); the arrows are stated there, not proved by a check.

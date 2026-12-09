@@ -82,14 +82,13 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 
 ## Checks
 
-Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | sed 's/ in .*//'` so that it prints the number of tests that ran, then `OK`.
+Run from the repository root. Each command runs a program or tests and passes on the exit status named. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
-1. `bin/de --help | grep -F '  check walk'` prints `  check walk`; the same with `'  check rulings'`, `'  check map'` and `'  progress'` prints each of those.
-2. `bin/de --help | grep -F 'de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer'` prints that line.
-3. `bin/de check title a b 2>&1; echo $?` prints `expected one title`, then `2`.
-4. `printf '%s\n' 'feat(a b)!: x' | bin/de check title` prints `ok`.
-5. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 29 tests`, `OK`.
-6. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 4 tests`, `OK`.
-7. `python3 -B -m unittest scripts.test_de_rulings 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 26 tests`, `OK`.
-8. `grep -rE 'de"? bp( |$|`)' workflows extensions skills | wc -l` prints `0` (spaces before the number are not part of the answer).
-9. `node --test scripts/de_map.test.mjs 2>&1 | grep -E '^ℹ (tests|pass|fail)'` prints `ℹ tests 6`, `ℹ pass 6`, `ℹ fail 0` (needs `npm ci` in `product-map/`).
+1. `bin/de check title a b; echo $?` prints `expected one title` to stderr, then `2`.
+2. `printf '%s\n' 'feat(a b)!: x' | bin/de check title; echo $?` prints `ok`, then `0`.
+3. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch` prints `Ran 29 tests`, `OK`.
+4. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_help_lists_check_exit_convention -k test_help_lists_check_version -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install` prints `Ran 6 tests`, `OK`.
+5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
+6. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
+
+What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.

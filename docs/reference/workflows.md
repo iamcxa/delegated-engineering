@@ -85,20 +85,11 @@ Beside the five: `delegated-engineering:watcher` (`watcher/skills/watcher/SKILL.
 
 ## Checks
 
-Run from the repository root.
+Run from the repository root. Each command runs a program or tests and passes on exit status 0. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
-1. `ls workflows` prints `council`, `dev`, `learn`, `plan`, `review`, one per line.
-2. `python3 -B scripts/workflow_check.py` prints `ok`.
-3. `for w in plan dev review learn council; do awk '/^    - name: /{printf "%s ", $3} END{print ""}' workflows/$w/workflow/README.md; done` prints five lines: `intent cut try filed`, `scope build verify review learn done`, `intake review repair closed`, `proposed trial closed`, `frame check deliberate rule done`.
-4. `awk '/^    - name: /{n=$3} /gate: true/{print FILENAME": "n}' workflows/*/workflow/README.md` prints three lines, ending `scope` (dev), `proposed` (learn) and `try` (plan), in that order.
-5. `grep -c 'It is entered four ways' workflows/review/workflow/README.md` prints `1`, and `grep -c "any family may sit" workflows/review/workflow/README.md` prints `1`.
-6. `grep -Fc 'is first put to the council (`workflows/council`)' PROTOCOL.md` prints `1`.
-7. `grep -l '^Stage skills:' workflows/*/skills/*/SKILL.md` prints five paths: the engage skills `council`, `dev`, `learn`, `plan` and `review`, each at `workflows/<name>/skills/<name>/SKILL.md`.
-8. `grep -c 'learn/<slug>' workflows/council/workflow/README.md workflows/learn/workflow/README.md` prints `2` for the council page and `1` for the learn page.
-9. `grep -c 'a change of the method' workflows/review/workflow/README.md` prints `2`.
-10. `grep -c 'decision_ledger.py' workflows/dev/skills/dev/SKILL.md workflows/plan/skills/plan/SKILL.md workflows/learn/skills/learn/SKILL.md workflows/dev/skills/decision-records/SKILL.md` prints `1` for each of the four files.
-11. `grep -c 'feedback-to: build' workflows/dev/workflow/README.md` prints `1`, and `grep -c 'feedback-to: cut' workflows/plan/workflow/README.md` prints `1`.
-12. `grep -c "opens a review of the task's pull request" workflows/dev/workflow/README.md` prints `1`, and ``grep -c 'A new head returns to `intake`' workflows/review/workflow/README.md`` prints `1`.
-13. `grep -c 'spacedock new <task-slug> --workflow-dir' workflows/plan/workflow/README.md` prints `1`.
-14. ``grep -c 'the same `Hurt:` or `Skipped:` appears' workflows/learn/skills/learn/SKILL.md`` prints `1`, and ``grep -c '`ruled`: do what the choice says' workflows/council/skills/council/SKILL.md`` prints `1`.
-15. `grep -c 'files the change as a development task' workflows/learn/workflow/README.md` prints `1`.
+1. `python3 -B scripts/workflow_check.py` prints `ok`, exit 0. It checks the engage skill, the `First officer:` line, the `Stage skills:` line and the plugin manifest for every workflow under `workflows/`.
+2. `python3 -B -m unittest scripts.test_workflow_check` prints `Ran 16 tests`, `OK`: each missing piece is reported and this repository passes.
+3. `python3 -B -m unittest scripts.test_council -k test_two_agree -k test_any_his_wins_and_carries_a_recommendation -k test_a_seat_recorded_out_leaves_two_votes_that_rule -k test_review_round_one_requires_two_families_to_cast_votes` prints `Ran 4 tests`, `OK`: the council tally rules, hands over to the Captain, skips a seat recorded out and needs two families.
+4. `python3 -B -m unittest scripts.test_decision_ledger -k test_each_form_passes -k test_a_reason_with_neither_line_holds_and_names_both` prints `Ran 2 tests`, `OK`: a gate reason needs one declaration line.
+
+What no check covers: the stage order and gate flags of each page, which skill names which, the wording of the review, council, learn and plan pages, and which workflow page or skill calls `decision_ledger.py`. The pages are the only source for those.

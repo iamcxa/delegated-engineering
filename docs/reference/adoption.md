@@ -47,7 +47,7 @@ The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, 
 
 All eleven files are committed on the project's trunk before the first plan, because a dispatched worker's worktree holds only what is committed. The copies belong to the project and it may change them. A lesson that would change a skill or `PROTOCOL.md` goes back to this repository, never into the installed plugin copy. A copy may list `extensions:` in its frontmatter; the source pages list none.
 
-This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. The root `README.md` says they change only through the learning workflow; at the commit this page describes, the copies of `plan`, `dev`, `review` and `learn` differ from their sources and the `council` copy matches (check 1). `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
+This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. The root `README.md` says they change only through the learning workflow; each copy equals its source page except for its `extensions:` line (check 1). `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
 ## Code and records
 
@@ -77,12 +77,12 @@ CI runs three checks on a pull request: the unit tests under `scripts/` (`ci.yml
 
 ## Checks
 
-Run from the repository root.
+Run from the repository root. Each command runs a program or tests and passes on exit status 0.
 
-1. `for w in plan dev review learn council; do cmp -s workflows/$w/workflow/README.md docs/$w/README.md || printf '%s ' $w; done; echo` prints `plan dev review learn` while those copies differ from their sources, and an empty line once they match.
-2. `grep -L '^state: .spacedock-state' workflows/*/workflow/README.md` prints nothing (every source page splits its state root).
-3. `grep -h '^extensions:' docs/*/README.md` prints `extensions: [progress]` for dev, learn and review, and `extensions: [progress, product-map]` for plan; `grep -c '^extensions:' workflows/*/workflow/README.md` prints `0` for each source page.
-4. `python3 -B -c "import json;a=set(json.load(open('.claude-plugin/plugin.json'))['skills']);b=set(json.load(open('.codex-plugin/plugin.json'))['skills']);print(sorted(a-b),sorted(b-a))"` prints `['./skills/'] []`.
-5. `grep -h '"version"' .claude-plugin/plugin.json .codex-plugin/plugin.json | sort -u | wc -l` prints `1`, and `cat .release-please-manifest.json` shows that version under `"."`.
-6. `python3 -B -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['name'], json.load(open('.claude-plugin/marketplace.json'))['name'])"` prints `delegated-engineering de-next`.
-7. `grep -c 'git clone -b spacedock-state/<workflow>' README.md` prints `1`, and `ls workflows/learn/LEARNING.template.md LEARNING.md` prints both paths.
+1. `python3 -B -m unittest scripts.test_adopted_pages` prints `Ran 1 test`, `OK`: each `docs/<w>/README.md` equals `workflows/<w>/workflow/README.md` apart from its `extensions:` line.
+2. `python3 -B -m unittest scripts.test_de -k test_project_install_takes_precedence_over_user_install -k test_missing_registry_is_no_install_record -k test_malformed_registry_cannot_be_read -k test_codex_list_failures_exit_two` prints `Ran 4 tests`, `OK`: `bin/de check version` and its exit codes.
+3. `python3 -B -m unittest scripts.test_install` exits 0: the installer.
+4. `bin/de check title 'feat: x'; echo $?` prints `ok`, then `0`: the title rule that `.github/workflows/pr-title.yml` runs.
+5. `bash scripts/private-markers.sh` exits 0 on a clean tree: the scan that `.githooks/pre-push` runs.
+
+What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` a copy lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the names `delegated-engineering` and `de-next`; and the clone command in the root `README.md`.
