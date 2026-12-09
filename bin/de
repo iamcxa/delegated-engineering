@@ -20,6 +20,7 @@ def print_help(stream):
     for command in SUBCOMMANDS:
         print("  " + " ".join(command), file=stream)
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
+    print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
 
 

@@ -1,3 +1,6 @@
+import contextlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -5,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DE = ROOT / 'bin/de'
@@ -27,8 +31,9 @@ with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps(sys.argv[1:]) + '\\n')
 if '-X' in sys.argv:
     if os.environ.get('REFUSE'):
+        print(os.environ['REFUSE'])
         sys.exit(1)
-    print(json.dumps({'sha': os.environ['MERGED'], 'merged': True}))
+    print(os.environ.get('MERGE_ANSWER', json.dumps({'sha': os.environ['MERGED'], 'merged': True})))
 else:
     print(os.environ['ANSWER'])
 ''')
@@ -74,11 +79,63 @@ else:
         self.assertEqual(len(self.calls()), 1)
 
     def test_merge_refusal_exits_one(self):
-        self.env['REFUSE'] = 'yes'
+        self.env['REFUSE'] = json.dumps({'message': 'cannot merge\ntry later'})
+        done = self.call('owner/repo', '7', HEAD)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, 'cannot merge try later\n')
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_special_prefixes_are_one_literal_argument(self):
+        for value in ('@fix: example', '-fix: example'):
+            with self.subTest(value=value):
+                self.log.unlink(missing_ok=True)
+                self.env['ANSWER'] = json.dumps({'title': value, 'head': {'sha': HEAD}})
+                done = self.call('owner/repo', '7', HEAD)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn('commit_title=' + value + ' (#7)', self.calls()[1])
+
+    def test_leading_space_title_is_refused(self):
+        self.env['ANSWER'] = json.dumps({'title': ' fix: example', 'head': {'sha': HEAD}})
+        done = self.call('owner/repo', '7', HEAD)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_merge_answer_refused(self):
+        self.env['MERGE_ANSWER'] = json.dumps({'merged': False, 'message': 'not mergeable'})
         done = self.call('owner/repo', '7', HEAD)
         self.assertEqual(done.returncode, 1)
         self.assertEqual(len(done.stdout.splitlines()), 1)
-        self.assertEqual(len(self.calls()), 2)
+
+    def test_unreadable_successful_merge_warns_before_retry(self):
+        for answer in ('not json', '{}', json.dumps({'merged': True})):
+            with self.subTest(answer=answer):
+                self.env['MERGE_ANSWER'] = answer
+                done = self.call('owner/repo', '7', HEAD)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn('may have happened', done.stderr)
+                self.assertIn('before a second try', done.stderr)
+                self.assertEqual(len(done.stderr.splitlines()), 1)
+
+    def test_failure_without_json_exits_two(self):
+        self.env['REFUSE'] = 'unavailable'
+        done = self.call('owner/repo', '7', HEAD)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(len(done.stderr.splitlines()), 1)
+
+    def test_both_calls_time_out_without_waiting(self):
+        spec = importlib.util.spec_from_file_location('de_merge', ROOT / 'bin/de_merge.py')
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
+            spec.loader.exec_module(module)
+        initial = subprocess.CompletedProcess([], 0, json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}}), '')
+        for calls in ([subprocess.TimeoutExpired('gh', 60)], [initial, subprocess.TimeoutExpired('gh', 60)]):
+            with self.subTest(count=len(calls)), patch.object(module.subprocess, 'run', side_effect=calls) as run, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(module.merge(ROOT, ['owner/repo', '7', HEAD]), 2)
+                self.assertEqual(len(err.getvalue().splitlines()), 1)
+                self.assertTrue(all(call.kwargs['timeout'] == 60 for call in run.call_args_list))
+                if len(calls) == 2:
+                    self.assertIn('may have happened', err.getvalue())
 
     def test_missing_gh_exits_two(self):
         self.env['PATH'] = str(self.directory / 'empty')

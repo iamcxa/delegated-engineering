@@ -15,7 +15,7 @@ def merge(plugin_root, args):
     repo, number, head = args
     path = f'repos/{repo}/pulls/{number}'
     try:
-        result = subprocess.run(['gh', 'api', path], capture_output=True, text=True)
+        result = subprocess.run(['gh', 'api', path], capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise ValueError('cannot read pull request')
         data = json.loads(result.stdout)
@@ -23,18 +23,29 @@ def merge(plugin_root, args):
         current = data['head']['sha']
         if not isinstance(title, str) or not isinstance(current, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', current):
             raise ValueError('cannot read pull request')
-        if not valid_title(title):
-            print('not a title release-please can parse')
-            return 1
-        if current != head:
-            print('pull request head differs from reviewed head')
-            return 1
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        print('cannot run gh or read its answer', file=sys.stderr)
+        return 2
+    if title != title.strip() or not valid_title(title):
+        print('not a title release-please can parse')
+        return 1
+    if current != head:
+        print('pull request head differs from reviewed head')
+        return 1
+    try:
         result = subprocess.run(['gh', 'api', '-X', 'PUT', path + '/merge', '-f', 'merge_method=squash',
                                  '-f', 'sha=' + head, '-f', 'commit_title=' + title + f' (#{number})',
-                                 '-f', 'commit_message='], capture_output=True, text=True)
+                                 '-f', 'commit_message='], capture_output=True, text=True, timeout=60)
         if result.returncode:
-            print('merge refused')
-            return 1
+            for output in (result.stdout, result.stderr):
+                try:
+                    message = json.loads(output)['message']
+                    if isinstance(message, str) and message.split():
+                        print(' '.join(message.splitlines()))
+                        return 1
+                except (ValueError, KeyError, TypeError):
+                    pass
+            raise ValueError('cannot read merge refusal')
         data = json.loads(result.stdout)
         if data['merged'] is False:
             print('merge refused')
@@ -43,6 +54,6 @@ def merge(plugin_root, args):
             raise ValueError('cannot read merge result')
         print(data['sha'])
         return 0
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        print('cannot run gh or read its answer', file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        print('merge may have happened; read the pull request state before a second try', file=sys.stderr)
         return 2
