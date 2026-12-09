@@ -7,6 +7,7 @@ import json
 import re
 import os
 import pwd
+import site
 from pathlib import Path
 import runpy
 import shutil
@@ -118,6 +119,8 @@ def build_metrics_sources(root):
         fo_row("assistant", iso_at(10, 2), usage=usage(5, 5, 0, 0), blocks=[say("a")], **{}) | {"message": {"role": "assistant", "id": "m1", "content": [], "usage": usage(5, 5, 0, 0)}},
         fo_row("assistant", iso_at(10, 3)) | {"message": {"role": "assistant", "id": "m1", "content": [], "usage": usage(100, 40, 1000, 10)}},
         fo_row("assistant", iso_at(10, 4)) | {"message": {"role": "assistant", "id": "m2", "content": [], "usage": usage(50, 10, 0, 0)}}])
+    jsonl(root / "claude" / "p" / "claude-session-1" / "subagents" / "agent-s1.jsonl", [
+        fo_row("assistant", iso_at(10, 5)) | {"message": {"role": "assistant", "id": "s1", "content": [], "usage": usage(11, 7, 500, 0)}}])
     agent("a2", "codex", "Review alpha", iso_at(11), "codex-session-1")
     jsonl(root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-1.jsonl", [
         {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 20}}}},
@@ -170,6 +173,7 @@ def build_metrics_sources(root):
     return repo, state, env
 
 
+USER_SITE_BASE = site.getuserbase()  # a scratch HOME hides the user site, where PyYAML may live
 REAL_PROGRESS_STORE = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "state" / "paseo-progress"
 _real_stores_before = {}
 
@@ -282,7 +286,7 @@ else:
         # exist until a test installs a stand-in; the guard below checks both at the end of every test.
         (self.root / "scratch-home").mkdir()
         self.env.update(HOME=str(self.root / "scratch-home"), XDG_STATE_HOME=str(self.root / "scratch-home" / "state"),
-                        WATCHER_PROGRESS=str(self.root / "no-such-progress-command"))
+                        PYTHONUSERBASE=USER_SITE_BASE, WATCHER_PROGRESS=str(self.root / "no-such-progress-command"))
         self.addCleanup(lambda: self.assertTrue(
             all(Path(self.env[k]).resolve().is_relative_to(self.root.resolve()) for k in ("HOME", "WATCHER_PROGRESS")),
             "a test pointed HOME or the progress command outside its scratch folder"))
@@ -3069,6 +3073,8 @@ if command != 'start' and data.get('run') and data.get('ws') != workspace:
     if command == 'show':
         done('Worktree: ' + directory + '\\n\\nNo run yet. Start one with: paseo-progress start "<title>"')
     done('No run yet. Start one with: paseo-progress start "<title>"', 1)
+if data['finished'] and command == 'show':
+    done('\\n'.join([data['run'], '0 of 0 done', 'Finished 10:00 (now): done', 'This run is closed. Start new work with: paseo-progress start "<title>"', '', 'Tickets']))
 if data['finished']:
     done('The run "x" is finished. Start new work with: paseo-progress start "<title>"', 1)
 if command == 'ticket add':
@@ -3113,6 +3119,8 @@ if command == 'show':
     lines = ['Worktree: ' + directory, '', data.get('label', 'Ticket') + 's'] + ['  %s  %s  1m  %s' % (i, t['status'].replace('_', ' ').capitalize(), t['title']) for i, t in data['tickets'].items()]
     lines += ['', 'Questions waiting'] + ['  %s (%s): %s' % (i, q['title'], q['question']) for i, q in data['questions'].items() if not q['answer']]
     lines += ['', 'Answered'] + ['  %s (%s): %s' % (i, q['title'], q['answer']) for i, q in data['questions'].items() if q['answer']]
+    if data.get('deliverables'):
+        lines += ['', 'Latest deliverables'] + ['  %s  %s: %s' % (i, d['title'], d['path']) for i, d in reversed(list(data['deliverables'].items()))][:5]
     done('\\n'.join(lines))
 done('unknown command ' + command, 1)
 """
@@ -3630,7 +3638,10 @@ done('unknown command ' + command, 1)
                        capture_output=True)
         self.board_pass(0)
         self.assertEqual([c[0] for c in self.board(root)["calls"]].count("start"), 1)
-        self.assertIn("PROGRESS-ERROR", self.log_text())
+        self.assertIn("PROGRESS-ERROR no run is shown to workspace", self.log_text())
+        names = [c[0] for c in self.board(root)["calls"]]
+        self.assertEqual(names[names.index("finish") + 1:], ["show"],
+                         "a finished run as the real command shows it (exit 0, `This run is closed.`) takes no write")
 
     def test_no_run_shown_to_the_workspace_means_nothing_is_written_for_schedules_either(self):
         self.install()
@@ -3753,7 +3764,7 @@ done('unknown command ' + command, 1)
         self.assertEqual((alpha["q_before"], alpha["q_after"]), (1, 1), "a withdrawn question and another store's unmatched one are not counted")
         self.assertEqual((alpha["wait_min"], alpha["wait_chat_min"], alpha["active_min"]), (45.0, 40.0, 75.0),
                          "the Progress wait and the chat waits are merged where they overlap")
-        self.assertEqual(alpha["tokens_agents"], 210 + 650 + 26, "Claude message usage once per message id, Codex net of cache, Antigravity per step; an agent "
+        self.assertEqual(alpha["tokens_agents"], 210 + 18 + 650 + 26, "Claude message usage once per message id and the session's subagent transcripts, Codex net of cache, Antigravity per step; an agent "
                          "before the window or outside the repository adds nothing")
         self.assertEqual(alpha["tokens_fo"], 125 + 10 + 2)
         gamma = rows["gamma"]
@@ -3790,7 +3801,7 @@ done('unknown command ' + command, 1)
         day = next(d for d in result["days"] if d["day"] == "2026-12-08")
         self.assertEqual((day["tasks"], day["with_end"], day["tokens_covered"]), (3, 2, 2))
         self.assertEqual((day["q_after"], day["total_min"], day["wait_min"], day["active_min"], day["tokens_agents"]),
-                         (0.5, 75.0, 22.5, 52.5, 448.0))
+                         (0.5, 75.0, 22.5, 52.5, 457.0))
         self.assertEqual(result["main_fo_sessions"], 1)
 
     def test_metrics_end_is_the_pr_merge_time_only_when_it_agrees_with_the_merge_commit(self):
@@ -3822,7 +3833,7 @@ done('unknown command ' + command, 1)
         self.assertIn('lang="zh-Hant"', page)
         self.assertIn("每日中位數", page)
         alpha_row = re.search(r"<tr><td>alpha</td>.*?</tr>", page).group(0)
-        self.assertEqual(re.findall(r"<td class=\"n\">([^<]*)</td>", alpha_row), ["1", "120.0", "45.0", "75.0", "886", "137"])
+        self.assertEqual(re.findall(r"<td class=\"n\">([^<]*)</td>", alpha_row), ["1", "120.0", "45.0", "75.0", "904", "137"])
         for outward in ("http://", "https://", "<script", "<link", "src="):
             self.assertNotIn(outward, page)
 
@@ -3831,6 +3842,11 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         repo, _state, env = build_metrics_sources(self.root)
         self.env.update(env)
+        for workflow in ("council", "learn", "plan", "review"):
+            other = repo / "docs" / workflow / ".spacedock-state"
+            other.mkdir(parents=True)
+            git(other, "init", "-q")
+            git(other, "commit", "-q", "--allow-empty", "-m", "dispatch: %s-card entering build" % workflow, when=iso_at(15))
         self.write(self.instance / "projects.json", [{"root": str(repo), "notify": "chief", "progress_workspace": self.WS}])
         return repo
 
@@ -3841,16 +3857,44 @@ done('unknown command ' + command, 1)
         data = json.loads((out / "metrics-latest.json").read_text())
         self.assertEqual(sorted(r["slug"] for r in data["tasks"]), ["alpha", "beta", "gamma"])
         self.assertIn("任務指標", (out / "report.html").read_text())
+        published = repo.resolve() / "progress-files" / "task-metrics"
         (first,) = self.board(repo)["deliverables"].items()
-        self.assertEqual((first[1]["kind"], first[1]["path"]), ("report", str(out.resolve() / "report.html")))
+        self.assertEqual((first[1]["kind"], first[1]["path"]), ("report", str(published / "report.html")),
+                         "the page is registered from inside the worktree, the only place the panel opens one from")
+        self.assertEqual((published / "report.html").read_text(), (out / "report.html").read_text())
+        self.assertEqual(json.loads((published / "metrics-latest.json").read_text())["tasks"], data["tasks"])
         self.cli("metrics", "run")
         board = self.board(repo)
         (second,) = board["deliverables"].items()
         self.assertNotEqual(first[0], second[0], "yesterday's deliverable is removed and today's added")
+        adds = [c for c in board["calls"] if c[:2] == ["deliverable", "add"]]
+        self.assertEqual(len(adds), 2, "one add a day although the project keeps five state checkouts")
         self.assertEqual(board["leaks"], [])
         state = json.loads((self.instance / "state" / "metrics" / "state.json").read_text())
         self.assertEqual(state["done_day"], datetime.now(timezone.utc).astimezone().date().isoformat())
-        self.assertFalse((repo / "metrics-latest.json").exists() or list(repo.glob("**/report.html")), "nothing is written into the repository")
+        self.assertEqual(sorted(str(f.relative_to(repo)) for f in repo.glob("**/report.html")), ["progress-files/task-metrics/report.html"],
+                         "nothing but the published page is written into the repository")
+
+    def test_metrics_the_tasks_are_those_of_the_dev_workflow_only(self):
+        repo = self.metrics_run_setup()
+        self.cli("metrics", "run")
+        data = json.loads((self.instance / "state" / "metrics" / "metricsrepo" / "metrics-latest.json").read_text())
+        self.assertEqual(sorted(r["slug"] for r in data["tasks"]), ["alpha", "beta", "gamma"], "no council, learn, plan or review card")
+
+    def test_metrics_yesterdays_deliverable_is_removed_only_when_the_run_still_lists_it_as_ours(self):
+        repo = self.metrics_run_setup()
+        self.cli("metrics", "run")
+        (ours,) = self.board(repo)["deliverables"]
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        clean["PASEO_WORKSPACE_ID"] = self.WS
+        for args in (["start", "the next run"], ["deliverable", "add", "a screenshot", "/tmp/shot.png"]):
+            subprocess.run([str(self.bin / "paseo-progress"), *args], cwd=repo, env=clean, check=True, capture_output=True)
+        (theirs,) = self.board(repo)["deliverables"]
+        self.assertEqual(theirs, ours, "the new run's first deliverable has the id the record holds")
+        self.cli("metrics", "run")
+        board = self.board(repo)
+        self.assertEqual(sorted(d["title"] for d in board["deliverables"].values()), ["a screenshot", "任務指標：開工後問我、耗時、token"])
+        self.assertEqual([c for c in board["calls"] if c[:2] == ["deliverable", "remove"]], [], "another agent's deliverable is left alone")
 
     def alerts(self):
         return (self.instance / "state" / "alerts.log").read_text()
@@ -3868,6 +3912,60 @@ done('unknown command ' + command, 1)
         self.assertEqual(self.alerts().count("PROGRESS-ERROR no run is shown to workspace"), 1)
         out = self.instance / "state" / "metrics" / "metricsrepo"
         self.assertTrue((out / "metrics-latest.json").exists(), "the numbers are still written to the state folder")
+
+    def test_metrics_a_finished_run_as_the_real_command_shows_it_is_no_run_and_the_day_is_done(self):
+        repo = self.metrics_run_setup()
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        clean["PASEO_WORKSPACE_ID"] = self.WS
+        subprocess.run([str(self.bin / "paseo-progress"), "finish", "done"], cwd=repo, env=clean, check=True, capture_output=True)
+        shown = subprocess.run([str(self.bin / "paseo-progress"), "show"], cwd=repo, env=clean, capture_output=True, text=True)
+        self.assertEqual((shown.returncode, "This run is closed." in shown.stdout, "is finished" in shown.stdout), (0, True, False))
+        self.cli("metrics", "run")
+        state = json.loads((self.instance / "state" / "metrics" / "state.json").read_text())
+        self.assertEqual(state["done_day"], datetime.now(timezone.utc).astimezone().date().isoformat(), "handled, not retried every hour")
+        self.assertNotIn("METRICS-ERROR", self.alerts())
+
+    def test_metrics_a_bad_projects_file_is_a_logged_error_not_a_traceback(self):
+        self.metrics_run_setup()
+        (self.instance / "projects.json").write_text('{"not": "a list"}')
+        result = self.command(self.prefix / "watcher", "metrics", "run", code=1)
+        self.assertNotIn("Traceback", result.stdout + result.stderr)
+        self.assertIn("METRICS-ERROR projects", self.alerts())
+
+    def test_metrics_the_daily_step_is_part_of_every_tick(self):
+        repo = self.metrics_run_setup()
+        self.cli("tick")
+        state_file = self.instance / "state" / "metrics" / "state.json"
+        for _ in range(100):
+            if state_file.exists() and json.loads(state_file.read_text()).get("done_day"):
+                break
+            time.sleep(0.2)
+        self.assertTrue(json.loads(state_file.read_text()).get("done_day"), "the tick started the day's run and it finished")
+        self.assertEqual(len(self.board(repo)["deliverables"]), 1)
+
+    def test_metrics_a_negated_wait_line_does_not_hand_him_anything(self):
+        self.metrics_cfg()
+        for line in ("審查工人回報；今晚 01:00 的測試排程（無需你動作）", "驗證者交回（不需要你）", "無", "None from Kent",
+                     "審查者（無須 Kent）", "the verifier (no need for you)"):
+            self.assertFalse(self.metrics.names_him({"handover": set(), "final": "等待: " + line}), line)
+        for line in ("你，見卡片 Q4", "審查工人回報；你要決定 A 或 B", "Kent to rule on it"):
+            self.assertTrue(self.metrics.names_him({"handover": set(), "final": "等待: " + line}), line)
+
+    def test_metrics_gh_is_found_where_a_service_path_has_none(self):
+        self.metrics_cfg()
+        home = self.root / "gh-home"
+        (home / ".local" / "bin").mkdir(parents=True)
+        gh = home / ".local" / "bin" / "gh"
+        gh.write_text("#!/bin/sh\n")
+        gh.chmod(0o755)
+        self.assertEqual(self.metrics.find_gh({"PATH": "/usr/bin:/bin"}, str(home), ("/no/such/gh", "~/.local/bin/gh")), str(gh))
+        self.assertEqual(self.metrics.find_gh({"PATH": "/usr/bin:/bin", "WATCHER_GH": "/x/gh"}, str(home), ("~/.local/bin/gh",)), "/x/gh")
+
+    def test_metrics_merge_times_that_cannot_be_read_are_logged_once_a_day(self):
+        self.metrics_run_setup()
+        self.cli("metrics", "run")
+        self.cli("metrics", "run")
+        self.assertEqual(self.alerts().count("PROGRESS-ERROR PR merge times could not be read for 1 task(s) in metricsrepo"), 1)
 
     def test_metrics_a_run_of_another_workspace_gets_nothing(self):
         repo = self.metrics_run_setup()

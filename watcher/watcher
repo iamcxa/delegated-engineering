@@ -2449,7 +2449,11 @@ def progress_read(cwd):
     rc, text = progress_call(cwd, ["show"])
     if rc != 0 and "is finished" not in text:
         raise StepFailed("progress show exit %s: %s" % (rc, text.strip()[:120]))
-    view = {"norun": "No run yet" in text or "is finished" in text, "tickets": [], "waiting": [], "answered": []}
+    # A finished run shows as `Finished <when>: <outcome>` and `This run is closed.` with exit 0; a write to it is
+    # refused with `The run "<title>" is finished.`
+    closed = bool(re.search(r"^(?:Finished .+: |This run is closed\.)", text, re.M))
+    view = {"norun": "No run yet" in text or "is finished" in text or closed, "tickets": [], "waiting": [], "answered": [],
+            "deliverables": []}
     part = None
     for line in text.splitlines():
         if line in ("Questions waiting", "Answered"):
@@ -2461,7 +2465,9 @@ def progress_read(cwd):
         # when the run starts (`--item-label`), so the heading may read Steps or anything else.
         ticket = re.match(r"\s+T\d+\s", line)
         question = re.match(r"\s+Q\d+ \(", line)
-        if ticket:
+        if re.match(r"\s+D\d+\s", line):
+            view["deliverables"].append(line.strip())
+        elif ticket:
             view["tickets"].append(line.strip())
         elif question:
             view["answered" if part == "Answered" else "waiting"].append(line.strip())
@@ -2658,53 +2664,88 @@ def local_day(t):
     return t.astimezone().date().isoformat()
 
 
+def metrics_workflow_state(root):
+    """The state checkout of the project's dev workflow (`docs/dev/.spacedock-state`), else the only one, else
+    None: the other workflows (council, learn, plan, review) keep cards of their own, not the tasks measured."""
+    found = [d for d in sorted(glob.glob(os.path.join(glob.escape(root), "docs", "*", ".spacedock-state")))
+             if os.path.exists(os.path.join(d, ".git"))]
+    dev = [d for d in found if os.path.basename(os.path.dirname(d)) == "dev"]
+    return dev[0] if dev else (found[0] if len(found) == 1 else None)
+
+
 def metrics_projects():
-    """[(name, main checkout, state checkout, progress workspace or None)] for each registered project that keeps a
-    Spacedock state checkout."""
+    """[(name, main checkout, state checkout, progress workspace or None)], one for each registered project that
+    keeps a dev workflow state checkout."""
     found = []
     for project in load_projects():
         root = main_checkout(os.path.realpath(project["root"]))
-        for state in sorted(glob.glob(os.path.join(glob.escape(root), "docs", "*", ".spacedock-state"))):
-            if os.path.exists(os.path.join(state, ".git")):
-                found.append((os.path.basename(root), root, state, project.get("progress_workspace")))
+        state = metrics_workflow_state(root)
+        if state:
+            found.append((os.path.basename(root), root, state, project.get("progress_workspace")))
     return found
 
 
-def metrics_deliverable(t, cwd, workspace, html_path, record_path):
+METRICS_PUBLISH = os.path.join("progress-files", "task-metrics")
+
+
+def metrics_publish(root, out):
+    """Copy the page and the numbers into the project's `progress-files/task-metrics`, the only place the panel
+    opens a deliverable from; returns the page's path."""
+    folder = os.path.join(root, METRICS_PUBLISH)
+    os.makedirs(folder, exist_ok=True)
+    for name in ("report.html", "metrics-latest.json"):
+        tmp = os.path.join(folder, name + ".tmp")
+        shutil.copyfile(os.path.join(out, name), tmp)
+        os.replace(tmp, os.path.join(folder, name))
+    return os.path.join(folder, "report.html")
+
+
+def metrics_deliverable(t, cwd, workspace, out, record_path):
     """Replace yesterday's deliverable with today's in the run the project's `progress_workspace` is shown; never a
-    second one and never a new run. Returns the id, or None when nothing may be written (logged once a day)."""
+    second one and never a new run. Yesterday's is removed only when the run still lists that id with this title and
+    path (ids restart with each run). Returns the id, or None when nothing may be written (logged once a day)."""
     if not isinstance(workspace, str) or not WORKSPACE_RE.fullmatch(workspace):
         log_daily(t, "no-workspace|" + cwd, "no progress_workspace in projects.json for %s; the task metrics page is not "
                   "registered" % os.path.basename(cwd))
         return None
     PROGRESS_WS[cwd] = workspace
-    if progress_view(cwd, {})["norun"]:
+    view = progress_view(cwd, {})
+    if view["norun"]:
         log_daily(t, "no-run|" + cwd, "no run is shown to workspace %s in %s; the task metrics page is not registered"
                   % (workspace, os.path.basename(cwd)))
         return None
     kept = jread(record_path)
-    if kept.get("id"):
+    if kept.get("id") and "%s  %s: %s" % (kept["id"], METRICS_TITLE, kept.get("path")) in view["deliverables"]:
         rc, text = progress_call(cwd, ["deliverable", "remove", kept["id"]])
         if rc != 0 and "No deliverable" not in text:
             raise StepFailed("progress deliverable remove exit %s: %s" % (rc, text.strip()[:160]))
-        atomic_write(record_path, {})
-    rc, text = progress_call(cwd, ["deliverable", "add", METRICS_TITLE, html_path, "--kind", "report"])
+    atomic_write(record_path, {})
+    page = metrics_publish(cwd, out)
+    rc, text = progress_call(cwd, ["deliverable", "add", METRICS_TITLE, page, "--kind", "report"])
     match = re.search(r"Added (D\d+)", text) if rc == 0 else None
     if not match:
         raise StepFailed("progress deliverable add exit %s: %s" % (rc, text.strip()[:160]))
-    atomic_write(record_path, {"id": match.group(1), "cwd": cwd})
+    atomic_write(record_path, {"id": match.group(1), "title": METRICS_TITLE, "path": page, "cwd": cwd})
     return match.group(1)
 
 
 def metrics_run(t):
     """Compute every project's table into the state folder and replace its deliverable. Returns the failures."""
     failed = []
-    for name, root, state, workspace in metrics_projects():
+    try:
+        projects = metrics_projects()
+    except StepFailed as e:
+        log("METRICS-ERROR projects: %s" % str(e)[:200])
+        return ["projects: %s" % e]
+    for name, root, state, workspace in projects:
         out = os.path.join(METRICS_DIR, safe_name(name))
         try:
             cfg = metrics.build_cfg(root, state, out)
-            metrics.write_outputs(cfg, out)
-            metrics_deliverable(t, root, workspace, os.path.join(out, "report.html"), os.path.join(out, "deliverable.json"))
+            result = metrics.write_outputs(cfg, out)
+            if result.get("pr_unread"):
+                log_daily(t, "gh|" + root, "PR merge times could not be read for %d task(s) in %s (gh: %s); their end "
+                          "falls back to the merge commit or the learn commit" % (result["pr_unread"], name, cfg["gh"][0]))
+            metrics_deliverable(t, root, workspace, out, os.path.join(out, "deliverable.json"))
         except (StepFailed, OSError, ValueError) as e:
             failed.append("%s: %s" % (name, e))
             log("METRICS-ERROR %s %s" % (name, str(e)[:200]))

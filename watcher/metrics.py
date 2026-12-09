@@ -8,12 +8,15 @@ import html
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 
 TOKEN_KEYS = ("input", "output", "cache_read", "cache_creation")
 BUILD_RE = re.compile(r"(?:^|[\s:;])([a-z0-9][a-z0-9-]*) entering (build|learn|done)\b")
 TICKET_RE = re.compile(r"(?<![A-Za-z0-9])T(\d{1,5})(?![A-Za-z0-9])")
+NOT_NEEDED_RE = re.compile(r"(?:無需|无需|無須|不需要|不需|不用|不必|毋需|毋須)(?:要)?\s*(?:你|Kent|Captain)"
+                           r"|(?:no need for|not for|without|nothing for)\s+(?:you|Kent|the Captain|Captain)", re.I)
 STATUS_WAIT_RE = re.compile(r"(?m)^[\s`]*等待[:：]\s*(.+)$")
 HANDOVER_KINDS = ("decision", "action", "review")
 # Text a harness or another agent puts in a user row; the Captain's own typing never starts with these.
@@ -120,12 +123,30 @@ def commit_time(cfg, sha):
         return None
 
 
+GH_PLACES = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "~/.local/bin/gh", "/usr/bin/gh")
+
+
+def find_gh(env, home=None, places=GH_PLACES):
+    """The gh to run: WATCHER_GH, else the first on PATH, else a known place: a service's PATH often has none."""
+    if env.get("WATCHER_GH"):
+        return env["WATCHER_GH"]
+    found = shutil.which("gh", path=env.get("PATH"))
+    if found:
+        return found
+    for place in places:
+        place = place.replace("~", home or os.path.expanduser("~"), 1)
+        if os.access(place, os.X_OK):
+            return place
+    return "gh"
+
+
 def merged_at(cfg, pr, cache):
     key = str(pr)
     if key in cache:
         return parse_ts(cache[key]) if cache[key] else None
     rc, out = run(list(cfg["gh"]) + ["pr", "view", str(pr), "--repo", cfg["repo"], "--json", "mergedAt"])
     if rc != 0:
+        cfg.setdefault("pr_unread", set()).add(key)
         return None  # not cached: a failed call is tried again next day
     try:
         value = json.loads(out).get("mergedAt")
@@ -247,11 +268,14 @@ def claude_usage(cfg, sid):
     files = glob.glob(os.path.join(glob.escape(cfg["claude_projects"]), "*", sid + ".jsonl"))
     if len(files) != 1:
         return None
+    # The agent's own subagents (Task tool) write beside the session, in <session>/subagents: they are its spend.
+    sub = glob.glob(os.path.join(glob.escape(files[0][:-len(".jsonl")]), "subagents", "*.jsonl"))
     last = {}
-    for d in stream(files[0]):
-        m = d.get("message")
-        if d.get("type") == "assistant" and isinstance(m, dict) and isinstance(m.get("usage"), dict):
-            last[m.get("id") or d.get("uuid")] = m["usage"]
+    for path in [files[0]] + sorted(sub):
+        for d in stream(path):
+            m = d.get("message")
+            if d.get("type") == "assistant" and isinstance(m, dict) and isinstance(m.get("usage"), dict):
+                last[(path != files[0], m.get("id") or d.get("uuid"))] = m["usage"]
     if not last:
         return None
     total = dict.fromkeys(TOKEN_KEYS, 0)
@@ -476,7 +500,7 @@ def names_him(turn):
         return True
     for value in STATUS_WAIT_RE.findall(turn["final"]):
         v = value.strip().strip("`")
-        if not re.match(r"(無|None|none|N/A|-)", v) and re.search(r"你|Kent|Captain", v):
+        if not re.match(r"(無|None|none|N/A|-)", v) and re.search(r"你|Kent|Captain", NOT_NEEDED_RE.sub("", v)):
             return True
     return False
 
@@ -631,7 +655,7 @@ def compute(cfg):
     except OSError:
         pass
     return {"generated": dt.datetime.now(dt.timezone.utc).isoformat(), "since": since.isoformat(), "zone": str(zone),
-            "main_fo_sessions": fo["sessions"], "tasks": rows, "days": daily, "all": total}
+            "main_fo_sessions": fo["sessions"], "pr_unread": len(cfg.get("pr_unread", ())), "tasks": rows, "days": daily, "all": total}
 
 
 # ------------------------------------------------------------------ the page
@@ -691,7 +715,7 @@ def build_cfg(repo_root, state_dir, out_dir, env=None, home=None):
     epoch = env.get("WATCHER_METRICS_REPO_EPOCH", "2026-12-08T11:04:00+08:00")
     return {
         "repo_root": repo_root, "state_dir": state_dir, "repo_name": os.path.basename(repo_root.rstrip("/")),
-        "repo": m.group(1) if m else "", "gh": [env.get("WATCHER_GH", "gh")],
+        "repo": m.group(1) if m else "", "gh": [find_gh(env, home)],
         "repo_epoch": parse_ts(epoch) if epoch else None, "since": since,
         "zone": dt.datetime.now().astimezone().tzinfo, "pr_cache": os.path.join(out_dir, "pr-merge-cache.json"),
         "progress_logs": env.get("WATCHER_METRICS_PROGRESS_LOGS", os.path.join(home, ".local", "state", "paseo-progress", "*", "progress.jsonl")),
