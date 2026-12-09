@@ -17,14 +17,18 @@ def changed_pages(revision_range):
         print('expected a git range', file=sys.stderr)
         return None
     try:
-        done = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '-z', revision_range, '--'], capture_output=True, text=True)
-    except OSError as exc:
+        done = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '--no-relative', '-z', revision_range, '--'], capture_output=True, text=True)
+    except (OSError, UnicodeError) as exc:
         print(f'cannot run git: {exc}', file=sys.stderr)
         return None
     if done.returncode != 0:
         print('cannot read the git range: ' + ' '.join(done.stderr.split()), file=sys.stderr)
         return None
-    return [path for path in done.stdout.split('\0') if path and is_page(path)]
+    paths = [path for path in done.stdout.split('\0') if path]
+    if not paths:
+        print('the range changes no file', file=sys.stderr)
+        return None
+    return [path for path in paths if is_page(path)]
 
 
 def check_walk(plugin_root, rest_args):

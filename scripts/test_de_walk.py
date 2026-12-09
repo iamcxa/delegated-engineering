@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import subprocess
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('de_walk', Path(__file__).resolve().parents[1] / 'bin/de_walk.py')
 walk = importlib.util.module_from_spec(spec)
@@ -89,8 +90,14 @@ OWES_AGENT = 'Walk: agent | read it'
 
 
 class WalkRangeTests(unittest.TestCase):
+    def setUp(self):
+        patched = mock.patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_SYSTEM': os.devnull, 'GIT_CONFIG_COUNT': '1',
+                                               'GIT_CONFIG_KEY_0': 'core.hooksPath', 'GIT_CONFIG_VALUE_0': os.devnull})
+        patched.start()
+        self.addCleanup(patched.stop)
+
     def git(self, repo, *args):
-        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', *args],
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args],
                        cwd=repo, check=True, capture_output=True)
 
     def write(self, repo, name, text='x\n'):
@@ -115,13 +122,13 @@ class WalkRangeTests(unittest.TestCase):
     def touch(self, *names):
         return lambda repo: [self.write(repo, name, 'changed\n') for name in names]
 
-    def judge(self, repo, scope, report='', revision_range='HEAD~1..HEAD', extra=()):
+    def judge(self, repo, scope, report='', revision_range='HEAD~1..HEAD', extra=(), subdirectory=''):
         card = Path(repo).parent / 'card.md'
         card.write_text('## Scope\n' + scope + '\n## Stage Report: verify\n' + report, encoding='utf-8')
         args = [str(card)] + ([revision_range] if revision_range is not None else []) + list(extra)
         out, err = io.StringIO(), io.StringIO()
         here = os.getcwd()
-        os.chdir(repo)
+        os.chdir(Path(repo) / subdirectory)
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = walk.check_walk(Path('.'), args)
@@ -194,6 +201,20 @@ class WalkRangeTests(unittest.TestCase):
             plain = Path(tmp) / 'plain'
             plain.mkdir()
             self.assertEqual(self.judge(plain, 'Proof: command'), (2, 0, 1))
+
+    def test_a_range_that_changes_no_file_exits_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            self.assertEqual(self.judge(repo, 'Proof: command')[0], 1)
+            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='HEAD..HEAD'), (2, 0, 1))
+            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='HEAD'), (2, 0, 1))
+
+    def test_a_relative_diff_setting_does_not_hide_a_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md', 'sub/keep.txt'], self.touch('SKILL.md', 'sub/keep.txt'))
+            self.git(repo, 'config', 'diff.relative', 'true')
+            self.assertEqual(self.judge(repo, 'Proof: command', subdirectory='sub')[0], 1)
+            self.assertEqual(self.judge(repo, OWES_NONE, subdirectory='sub')[0], 0)
 
     def test_more_than_two_arguments_exit_two(self):
         with tempfile.TemporaryDirectory() as tmp:
