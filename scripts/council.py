@@ -8,7 +8,7 @@
                                -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
                                seat as `out — <why>`; votes must come from at least two model families), or an
                                answer names no option of the card or no PROTOCOL item that keeps it his. A key seat
-                               may hand a ruling back on dissent, but does not vote
+                               may hand a ruling back on dissent or by naming a PROTOCOL item, but does not vote
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
                                `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
                                contradicted, 2 when the card has no question or a premise block has no `$ ` command
@@ -92,7 +92,8 @@ BULLET = re.compile(r"^[ \t]*[-*+](?:[ \t]|$)")
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\)"
                     r"(?:[ \t]+for[ \t]+`?([\w.-]+)`?)?:[ \t]*`?(.*?)`?[ \t]*$")
 KEY_SEAT = re.compile(r"^[ \t]*[-*][ \t]+key[ \t]+([\w.-]+(?::[\w.-]+)*):[ \t]*"
-                      r"([A-Z]|out)[ \t]+—[ \t]+(\S.*?)[ \t]*$")
+                      rf"(?:(?:his[ \t]+{ITEM}[ \t]*:[ \t]*)?([A-Z])|out)"
+                      r"[ \t]*(?:—|-)[ \t]*(\S.*?)[ \t]*$")
 OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
@@ -156,10 +157,10 @@ def tally(text):
         if key:
             if key_seat is not None:
                 return None, "## Members may name only one key seat"
-            key_seat = key.groups()
-            agent_type, option, _ = key_seat
-            if option != "out" and option not in options:
+            agent_type, item, option, reason = key.groups()
+            if option is not None and option not in options:
                 return None, f"key seat {agent_type}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
+            key_seat = agent_type, item, option, reason
             continue
         member = MEMBER.fullmatch(line)
         if not member:
@@ -217,21 +218,26 @@ def tally(text):
         return None, "a council needs votes from at least two model families"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
-        result = f"his {best}: " + "; ".join(his)
+        verdict, detail = "his", "; ".join(his)
     elif choices.count(best) >= 2:
-        result = f"ruled {best}"
-    elif len(choices) == 2:
-        result = f"his {choices[0]}: the two members chose different options"
+        verdict, detail = "ruled", ""
     else:
-        result = f"his {choices[0]}: the three members chose three different options"
+        best = choices[0]
+        verdict = "his"
+        detail = ("the two members chose different options" if len(choices) == 2
+                  else "the three members chose three different options")
     if key_seat:
-        agent_type, option, reason = key_seat
-        if option == "out":
-            separator = ": " if result.startswith("ruled ") else "; "
-            result += f"{separator}key seat {agent_type} is out — {reason}"
-        elif result.startswith("ruled ") and option != best:
-            result = f"his {best}: key seat {agent_type} answers {option} — {reason}"
-    return result, ""
+        agent_type, item, option, reason = key_seat
+        note = ""
+        if option is None:
+            note = f"key seat {agent_type} is out — {reason}"
+        elif item:
+            verdict, note = "his", f"key seat {agent_type} names PROTOCOL {item} and answers {option} — {reason}"
+        elif option != best:
+            verdict, note = "his", f"key seat {agent_type} answers {option} — {reason}"
+        if note:
+            detail = f"{detail}; {note}" if detail else note
+    return f"{verdict} {best}" + (f": {detail}" if detail else ""), ""
 
 
 QUESTION_TOOL = "mcp__paseo__progress_question_ask"
