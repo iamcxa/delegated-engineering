@@ -8,7 +8,7 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:dev`
 
-Follow `delegated-engineering:decision-records` at every gate: apply an ADR in force as a `Precedent:` line, read the ADRs in a choice's area and the `Override:` lines before recommending it, write the `Override:` or `Recommendation: followed` line in each Captain gate reason, and run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/decision_ledger.py --reason <file> --task <card>` before `gate record --actor person:captain`; a nonzero exit holds the record. At build dispatch, use it for a binding ruling and `delegated-engineering:number-guards` to reserve each required ADR or migration number on the card before handing it to the worker.
+Follow `delegated-engineering:decision-records` at every gate: apply an ADR in force as a `Precedent:` line, read the ADRs in a choice's area and the `Override:` lines before recommending it, write the `Override:` or `Recommendation: followed` line in each Captain gate reason, and run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/decision_ledger.py --reason <file> --task <card>` before any `gate record` of his answer (his own or delegated, adding `--conn-quote "<his answer>"`); a nonzero exit holds the record. At build dispatch, use it for a binding ruling and `delegated-engineering:number-guards` to reserve each required ADR or migration number on the card before handing it to the worker.
 
 First, run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check version` and, if it exits nonzero, stop and tell the Captain to reload the session.
 

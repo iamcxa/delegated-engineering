@@ -132,83 +132,143 @@ class LedgerTest(unittest.TestCase):
 
 
 class GapsTest(LedgerTest):
-    def gaps(self, card=CARD, adr=None):
+    def gaps(self, card=CARD, adr=None, question=None):
         write(self.state / "_archive" / "sample.md", card)
         write(self.root / "docs" / "adr" / "0007-a-rule.md", adr or ADR)
+        if question is not None:
+            write(self.state / "_archive" / "sample" / "review" / "scope" / "briefing-1" / "index.json",
+                  json.dumps({"question": question}))
         return dl.gaps(self.state, "sample", self.root / "docs" / "adr")
 
-    def test_a_captain_reason_without_a_declaration_is_a_gap(self):
-        found = self.gaps()
-        self.assertEqual([g for g in found if "neither Override" in g], [])
+    def only(self, needle, *args, **kw):
+        return [g for g in self.gaps(*args, **kw)[0] if needle in g]
+
+    def test_a_captain_reason_without_a_usable_declaration_is_a_gap(self):
+        self.assertEqual(self.only("declaration"), [])
         card = CARD.replace("onto a second line. Recommendation: followed'", "onto a second line'")
-        found = self.gaps(card)
-        self.assertEqual(len([g for g in found if "neither Override" in g]), 1)
+        found = self.only("declaration", card)
+        self.assertEqual(len(found), 1)
         self.assertIn("scope gate-attempt:sample-scope-1", found[0])
 
-    def test_a_ruling_with_no_adr_and_no_mark_is_a_gap_and_either_clears_it(self):
-        self.assertEqual(len([g for g in self.gaps() if "no Ruling: mark" in g]), 3)
-        marked = CARD + "\nRuling: Q10 | ADR: none — it governs only this task\n"
-        self.assertEqual(len([g for g in self.gaps(marked) if "no Ruling: mark" in g]), 2)
-        marked += "Ruling: gate-attempt:sample-verify-2 | ADR: T5\n"
-        self.assertEqual(len([g for g in self.gaps(marked) if "no Ruling: mark" in g]), 1)
-        cited = CARD.replace("area: db", "area: db; settled in ADR 7")
-        self.assertEqual(len([g for g in self.gaps(cited) if "no Ruling: mark" in g]), 2)
+    def test_a_declaration_quoted_as_evidence_does_not_count_and_two_hold(self):
+        quoted = CARD.replace("onto a second line. Recommendation: followed'", "onto a second line 「Recommendation: followed」'")
+        self.assertEqual(len(self.only("declaration", quoted)), 1)
+        ticked = CARD.replace("onto a second line. Recommendation: followed'", "onto a second line `Recommendation: followed`'")
+        self.assertEqual(len(self.only("declaration", ticked)), 1)
+        two = CARD.replace("Recommendation: followed'", "Recommendation: followed. Recommendation: followed'")
+        self.assertIn("more than one", self.only("declaration", two)[0])
+        both = CARD.replace("Recommendation: followed'", OVERRIDE + ". Recommendation: followed'")
+        self.assertIn("both declarations", self.only("declaration", both)[0])
 
-    def test_a_mark_for_another_question_does_not_clear_it(self):
+    def test_an_override_with_an_empty_or_placeholder_field_is_a_gap(self):
+        for bad in ("Override: recommended <option>; Captain chose option B; area: db",
+                    "Override: recommended option A; Captain chose <option>; area: db",
+                    "Override: recommended option A; Captain chose option B; area: <area>"):
+            with self.subTest(bad=bad):
+                card = CARD.replace("Override: recommended option A; Captain chose option B; area: db", bad)
+                self.assertIn("placeholder", self.only("declaration", card)[0])
+
+    def test_a_ruling_with_no_adr_this_task_added_and_no_mark_is_a_gap(self):
+        self.assertEqual(len(self.only("no Ruling: mark")), 3)
+        marked = CARD + "\nRuling: Q10 | ADR: none — it governs only this task\n"
+        self.assertEqual(len(self.only("no Ruling: mark", marked)), 2)
+        marked += "Ruling: gate-attempt:sample-verify-2 | ADR: T5\n"
+        self.assertEqual(len(self.only("no Ruling: mark", marked)), 1)
         other = CARD + "\nRuling: Q100 | ADR: T5\n"
-        self.assertEqual(len([g for g in self.gaps(other) if "no Ruling: mark" in g]), 3)
+        self.assertEqual(len(self.only("no Ruling: mark", other)), 3)
+
+    def test_only_an_adr_this_task_added_counts_not_a_mention_of_an_old_one(self):
+        cited = CARD.replace("area: db'", "area: db; ADR 7'")
+        self.assertEqual(len(self.only("no Ruling: mark", cited)), 3)
+        guarded = cited + "\n## Number guards\n\nADR: 0007\n"
+        self.assertEqual(len(self.only("no Ruling: mark", guarded)), 2)
+        reported = cited + "\n## Stage Report: build\n\n- DONE: ADR: 0007\n"
+        self.assertEqual(len(self.only("no Ruling: mark", reported)), 2)
+        missing_file = cited + "\n## Number guards\n\nADR: 0008\n"
+        self.assertEqual(len(self.only("no Ruling: mark", missing_file)), 3)
 
     def test_precedent_must_quote_the_words_line(self):
         good = CARD + "\nPrecedent: ADR 7 — 「one record per ruling」\n"
-        self.assertEqual([g for g in self.gaps(good) if "Precedent" in g], [])
+        self.assertEqual(self.only("Precedent", good), [])
         spaced = CARD + "\nPrecedent: ADR 7 — 「one record  per ruling」\n"
-        self.assertEqual([g for g in self.gaps(spaced) if "Precedent" in g], [])
+        self.assertEqual(self.only("Precedent", spaced), [])
         wrong = CARD + "\nPrecedent: ADR 7 — 「something else」\n"
-        self.assertEqual([g for g in self.gaps(wrong) if "Precedent" in g], ["Precedent: ADR 7 quote is not its Words line"])
-        bare = CARD + "\nPrecedent: ADR 7\n"
-        self.assertIn("does not follow", [g for g in self.gaps(bare) if "Precedent" in g][0])
+        self.assertEqual(self.only("Precedent", wrong), ["Precedent: ADR 7 quote is not its Words line"])
+        self.assertIn("does not follow", self.only("Precedent", CARD + "\nPrecedent: ADR 7\n")[0])
+
+    def test_a_precedent_in_the_gate_summary_is_read_too(self):
+        write(self.state / "_archive" / "sample" / "review" / "scope" / "briefing-1" / "index.json", json.dumps({
+            "question": "Approve?", "artifacts": [{"summary": "Precedent: ADR 7 — 「something else」"}]}))
+        self.assertEqual(self.only("Precedent"), ["Precedent: ADR 7 quote is not its Words line"])
+        write(self.state / "_archive" / "sample" / "review" / "scope" / "briefing-1" / "index.json", json.dumps({
+            "question": "Approve?", "summary": "Precedent: ADR 9999 — 「x」"}))
+        self.assertIn("ADR 9999 is not in", self.only("Precedent")[0])
 
     def test_precedent_marked_no_words_line_needs_an_adr_with_none(self):
         card = CARD + "\nPrecedent: ADR 7 (no Words line) — 「the sentence」\n"
-        self.assertEqual(self.gaps(card).count("Precedent: ADR 7 has a Words line but is quoted as having none"), 1)
+        self.assertEqual(self.only("Precedent", card), ["Precedent: ADR 7 has a Words line but is quoted as having none"])
         old = ADR.replace("**Words:** 「one record per ruling」 — Captain, 2026-10-01\n", "")
-        self.assertEqual([g for g in self.gaps(card, old) if "Precedent" in g], [])
+        self.assertEqual(self.only("Precedent", card, old), [])
 
     def test_the_form_quoted_in_backticks_is_prose_not_a_precedent(self):
-        card = CARD + "\nApply it as `Precedent: ADR <n> — 「<Words line>」`.\n"
-        self.assertEqual([g for g in self.gaps(card) if "Precedent" in g], [])
-
-    def test_followed_with_a_choice_that_differs_from_the_recommendation_is_a_gap(self):
-        write(self.state / "_archive" / "sample" / "review" / "scope" / "briefing-1" / "index.json",
-              json.dumps({"question": "Which naming? Recommended option A (snake_case)."}))
-        card = CARD.replace("Q10 A, his answer, wrapped\n                    onto a second line. Recommendation: followed",
-                            "Q900: I choose option B (camelCase). Recommendation: followed")
-        self.assertEqual(len([g for g in self.gaps(card) if "differs" in g]), 1)
-        agree = card.replace("option B (camelCase)", "option A (snake_case)")
-        self.assertEqual([g for g in self.gaps(agree) if "differs" in g], [])
-        overridden = card.replace("Recommendation: followed", OVERRIDE)
-        self.assertEqual([g for g in self.gaps(overridden) if "differs" in g or "neither" in g], [])
-
-    def test_a_ruling_the_first_officer_recorded_on_his_quote_is_checked_too(self):
-        card = CARD.replace("reason: repair passed under the delivery grant. Recommendation: followed", "reason: applied his answer")
-        found = self.gaps(card)
-        self.assertTrue(any(g.startswith("review gate-attempt:sample-review-1: reason carries neither") for g in found), found)
+        self.assertEqual(self.only("Precedent", CARD + "\nApply it as `Precedent: ADR <n> — 「<Words line>」`.\n"), [])
 
     def test_a_precedent_naming_a_missing_adr_is_a_gap(self):
-        card = CARD + "\nPrecedent: ADR 9999 — 「any words」\n"
-        found = [g for g in self.gaps(card) if "Precedent" in g]
+        found = self.only("Precedent", CARD + "\nPrecedent: ADR 9999 — 「any words」\n")
         self.assertEqual(len(found), 1)
         self.assertIn("ADR 9999 is not in", found[0])
 
+    def test_followed_with_a_choice_that_differs_from_the_recommendation_is_a_gap(self):
+        card = CARD.replace("Q10 A, his answer, wrapped\n                    onto a second line. Recommendation: followed",
+                            "Q900 B. Recommendation: followed")
+        q = "Which naming? Recommended option A (snake_case)."
+        self.assertEqual(len(self.only("differs", card, question=q)), 1)
+        self.assertEqual(self.only("differs", card.replace("Q900 B.", "Q900 A."), question=q), [])
+        self.assertEqual(self.only("differs", card.replace("Recommendation: followed", OVERRIDE), question=q), [])
+
+    def test_a_chinese_recommendation_is_read_and_the_quoted_question_is_never_the_choice(self):
+        card = CARD.replace("Q10 A, his answer, wrapped\n                    onto a second line. Recommendation: followed",
+                            "Q900 B. Recommendation: followed")
+        self.assertEqual(len(self.only("differs", card, question="用哪個命名？建議選項 A（snake_case）。")), 1)
+        quoted = CARD.replace("Q10 A, his answer, wrapped\n                    onto a second line. Recommendation: followed",
+                              "Captain 「I choose option B」. Recommendation: followed")
+        gaps, notes = self.gaps(quoted, question="Which? Recommended option A.")
+        self.assertEqual([g for g in gaps if "differs" in g], [])
+        self.assertIn("scope gate-attempt:sample-scope-1: not compared", notes)
+
+    def test_the_delegated_quote_is_the_choice_only_when_it_is_a_letter(self):
+        card = CARD.replace("Q10 A, his answer, wrapped\n                    onto a second line. Recommendation: followed",
+                            "applied his answer. Recommendation: followed")
+        gaps, notes = self.gaps(card, question="Which? Recommended option A.")
+        self.assertEqual([g for g in gaps if "differs" in g], [])
+        delegated = CARD.replace("                    quote: 照這樣修", "                    quote: B")
+        found = self.only("differs", delegated.replace("by: agent:first-officer", "by: agent:first-officer"),
+                          question="x")
+        self.assertEqual(found, [])
+        review_q = self.state / "_archive" / "sample" / "review" / "review" / "briefing-1" / "index.json"
+        write(review_q, json.dumps({"question": "Merge? Recommended option A."}))
+        self.assertEqual(len(self.only("differs", delegated)), 1)
+
+    def test_a_ruling_the_first_officer_recorded_on_his_quote_is_checked_too(self):
+        card = CARD.replace("reason: repair passed under the delivery grant. Recommendation: followed", "reason: applied his answer")
+        self.assertTrue(any(g.startswith("review gate-attempt:sample-review-1: reason has no usable") for g in self.gaps(card)[0]))
+
     def test_a_ruling_outside_a_gate_is_not_seen_and_the_last_line_says_so(self):
-        card = CARD.replace("onto a second line. Recommendation: followed", "onto a second line. Recommendation: followed; ADR 3") .replace(
-            "reason: 'Override: recommended option A; Captain chose option B; area: db'", "reason: 'Override: recommended option A; Captain chose option B; area: db; ADR 4'").replace(
-            "reason: repair passed under the delivery grant. Recommendation: followed", "reason: repair passed. Recommendation: followed; ADR 5")
-        card += "\n## Feedback\n\nHe said 「from now on every export is signed」 in chat.\n"
+        card = CARD.replace("onto a second line. Recommendation: followed", "onto a second line. Recommendation: followed; ADR 7") \
+            .replace("area: db'", "area: db; ADR 7'") \
+            .replace("repair passed under the delivery grant. Recommendation: followed", "repair passed. Recommendation: followed; ADR 7")
+        card += "\n## Number guards\n\nADR: 0007\n\n## Feedback\n\nHe said 「from now on every export is signed」 in chat.\n"
         write(self.state / "_archive" / "sample.md", card)
+        write(self.root / "docs" / "adr" / "0007-a-rule.md", ADR)
         out = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.state), "--gaps", "sample"], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout)
-        self.assertEqual(out.stdout.splitlines(), [dl.COVERAGE])
+        self.assertEqual(out.stdout.splitlines()[-1], dl.COVERAGE)
+        self.assertTrue(all(l.endswith("not compared") for l in out.stdout.splitlines()[:-1]), out.stdout)
+
+    def test_the_adr_folder_comes_from_the_workflow_page(self):
+        self.assertEqual(dl.adr_folder(self.state), self.root.resolve() / "docs" / "adr")
+        write(self.state.parent / "README.md", "---\nadr-path: records/adr\n---\n")
+        self.assertEqual(dl.adr_folder(self.state), self.root.resolve() / "records" / "adr")
 
     def test_cli_exit_codes(self):
         write(self.state / "_archive" / "sample.md", CARD)
@@ -251,7 +311,8 @@ class ReasonTest(unittest.TestCase):
 
     def test_each_form_passes(self):
         self.assertEqual(self.check("Captain 「准」\n" + OVERRIDE)[:2], (0, "reason: override (area: model policy)\n"))
-        self.assertEqual(self.check("Captain 「准」 chose option A\nRecommendation: followed")[:2], (0, "reason: followed\n"))
+        self.assertEqual(self.check("Q3 A\nRecommendation: followed")[:2], (0, "reason: followed\n"))
+        self.assertEqual(self.check("Captain 「准」\nRecommendation: followed")[:2], (0, "reason: followed (not compared)\n"))
 
     def test_the_reason_must_quote_the_question_open_on_the_task(self):
         code, out, _ = self.check("Recommendation: followed", bound=False)
@@ -267,11 +328,28 @@ class ReasonTest(unittest.TestCase):
             self.assertEqual(dl.main(["--reason", str(self.path), "--task", str(self.task)]), 0)
 
     def test_followed_with_a_different_choice_than_the_recommendation_holds(self):
-        code, out, _ = self.check("I choose option B. Recommendation: followed")
+        code, out, _ = self.check("Q3 B. Recommendation: followed")
         self.assertEqual(code, 1)
         self.assertIn("differs from the recommendation", out)
-        self.assertEqual(self.check("I choose option B.\n" + OVERRIDE)[0], 0)
+        self.assertEqual(self.check("I choose option B. Recommendation: followed")[:2], (0, "reason: followed (not compared)\n"))
+        self.assertEqual(self.check("Q3 B\n" + OVERRIDE)[0], 0)
         self.assertEqual(self.check("Q3 A. Recommendation: followed")[0], 0)
+
+    def test_a_declaration_inside_quoted_evidence_does_not_count_and_two_hold(self):
+        for reason in ("He wrote 「Recommendation: followed」 here", "see `Recommendation: followed`", "> Recommendation: followed",
+                       "Recommendation: followed\nRecommendation: followed"):
+            with self.subTest(reason=reason):
+                code, out, _ = self.check(reason)
+                self.assertEqual(code, 1)
+                self.assertIn("declaration", out)
+
+    def test_the_delegated_quote_is_compared_only_when_it_is_a_letter(self):
+        self.path.write_text(f"Recommendation: followed; answering 「{self.QUESTION}」")
+        run = lambda quote: (dl.main(["--reason", str(self.path), "--task", str(self.task), "--conn-quote", quote]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run("B"), 1)
+            self.assertEqual(run("A"), 0)
+            self.assertEqual(run("照這樣修"), 0)
 
     def test_a_task_with_no_or_two_open_attempts_or_an_unreadable_room_is_exit_two(self):
         original = self.task.read_text()

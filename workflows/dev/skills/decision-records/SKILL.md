@@ -20,7 +20,7 @@ A ruling that later work must follow is one numbered record in the repository, w
 1. A record is owed for a ruling, not for a description of a change.
 2. Its number is reserved before the dispatch that writes it.
 3. A draft carries no number; the landed record carries the reserved one.
-4. Not every plan or task owes one. A ruling that goes against an ADR in force, or sets a direction later work must respect that no ADR covers, owes one; a ruling that governs only this task stays on the task.
+4. Not every plan or task owes one. A ruling that goes against an ADR in force, or a direction later work must respect that no ADR covers, owes one; a ruling that governs only this task stays on the task. Approval of something irreversible, money or an outward action is always asked and owes no ADR by itself.
 5. A decision an ADR in force already settles is applied, not asked again.
 
 ## How
@@ -45,8 +45,7 @@ that governs only this task's own work stays in the task. In dev the scope names
 by its ruling and the file's short title, with no number, on the task it belongs to; FO reserves the number when
 it dispatches build (Number guards) and the build worker follows
 `<package>/extensions/adr/skills/read-adr/writing.md` and writes
-`<adr-path>/<reserved number>-<short-title>.md`. FO presents the verify gate only on
-a passing or not-applicable ADR lint. In plan, no file can be written before a number is reserved at build dispatch: at each plan gate FO instead records each owed ADR on the plan card before the next gate is presented, with the ruling, its short title, his words and the task that will write it. That task's build writes the file, at the latest before its merge.
+`<adr-path>/<reserved number>-<short-title>.md`. Dev has no verify gate: the checkpoint before merge is the review stage, and FO opens the review only on a passing or not-applicable ADR lint. A ruling made during review that owes an ADR goes back through build and verify before the merge. In plan, no file can be written before a number is reserved at build dispatch: at each plan gate FO instead records each owed ADR on the plan card before the next gate is presented, with the ruling, its short title, his words and the task that will write it. That task's build writes the file, at the latest before its merge.
 
 A deferred user-facing capability belongs on
 the product's journey map, not here.
@@ -73,7 +72,7 @@ When he chooses differently from the recommendation, FO writes
 resolution reason, so later workers find past rulings with `git grep 'Override:'` in
 the state checkout. A revise asking for what FO did not recommend, and his approval of a
 recommendation FO revised after pushback, also owe one, on the task they concern.
-Otherwise the reason carries `Recommendation: followed`. Before `gate record --actor person:captain`,
+Otherwise the reason carries `Recommendation: followed`. Exactly one declaration, written outside any quoted text, with every Override field filled; the reason also quotes the gate question as `answering 「<question>」`, starts with `Q<n> <option>` when he answered by letter, and the question states `Recommended option <X>`, so the check can compare them. Whoever records his answer, his own or delegated, runs the check before `gate record`. Before `gate record --actor person:captain`,
 FO writes the reason to a file and runs
 `python3 <package>/scripts/decision_ledger.py --reason <file> --task <task>`; nonzero holds the record.
 
