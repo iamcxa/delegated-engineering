@@ -12,6 +12,8 @@ claims:
 
 # Scripts and hooks
 
+[Reference index](README.md) · [Architecture](../architecture.md)
+
 The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/hooks.json` call some of them. The `de` command is in [de-command.md](de-command.md). Each entry below says what the program is for, who calls it, and under **Holds** what a change must keep. A Holds line names its test where one exists; a line with no test name has none, and the code is the only proof.
 
 ## What they need from the machine
@@ -160,7 +162,7 @@ Run from the repository root. Each command runs a program or tests and passes on
 5. `python3 -B -m unittest scripts.test_decision_ledger` prints `Ran 50 tests`, `OK`.
 6. `python3 -B -m unittest scripts.test_progress_sync` exits 0: the progress extension's program.
 7. `python3 -B scripts/workflow_check.py` prints `ok`, exit 0.
-8. `bash scripts/private-markers.sh` exits 0 on a clean tree and prints nothing.
+8. `bash scripts/private-markers.sh` exits 0 on a clean tree and prints nothing. It proves only the clean case.
 9. `python3 -B -m unittest discover -s scripts -p 'test_*.py'` exits 0: the whole suite, as `.github/workflows/ci.yml` runs it.
 
-What no check covers: the count and content of the hook commands in `hooks/hooks.json` and that `scope_check.py guard` is not among them (only `test_hook_matcher_names_all_three_paths` reads the file, for the council matcher); the call and import edges listed under Who calls whom; that the two copies of the private-marker pattern agree.
+What no check covers: the count and content of the hook commands in `hooks/hooks.json` and that `scope_check.py guard` is not among them (only `test_hook_matcher_names_all_three_paths` reads the file, for the council matcher); the call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.

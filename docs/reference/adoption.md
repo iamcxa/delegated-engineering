@@ -18,6 +18,8 @@ claims:
 
 # Adoption
 
+[Reference index](README.md) · [Architecture](../architecture.md)
+
 A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks; the copied pages supply the project's own workflow state and rules. This page says what is where and what changes together.
 
 ## The plugin
@@ -51,7 +53,7 @@ This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/lea
 
 ## Code and records
 
-A page that says `state: .spacedock-state` keeps its cards outside the code repository: on the branch `spacedock-state/<workflow>` of a separate records repository, cloned at `docs/<workflow>/.spacedock-state`. A pull request to the code repository then carries code and method, not cards. A page that says `state: $inline` keeps cards beside the page. `scripts/state_root.py <workflow-dir>` prints which one a workflow uses. Task records (cards, stage reports, review content, walk evidence) stay in the records repository; a pull request body carries what changed and the tests run.
+A page that says `state: .spacedock-state` keeps its cards outside the code repository: on the branch `spacedock-state/<workflow>` of a separate records repository, cloned at `docs/<workflow>/.spacedock-state`. A pull request to the code repository then carries code and method, not cards. A page that says `state: $inline` keeps cards beside the page. `scripts/state_root.py <workflow-dir>` prints which one a workflow uses. Task records (cards, stage reports, review content, walk evidence) stay in the records repository; a pull request body and every commit message carry what changed and the tests run, and nothing taken from a private record.
 
 On every fresh clone, once per workflow, the state checkout is made with `git clone -b spacedock-state/<workflow> <records repository URL> docs/<workflow>/.spacedock-state` (root `README.md`, "Use in a project", also gives how to seed a project that has no records branch yet). Never `spacedock state init` for it: it fetches only from the code repository's `origin`. The scripts that read cards stop and name the clone command when the checkout is missing.
 
@@ -63,7 +65,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 
 | Extension | Joins | Needs |
 | --- | --- | --- |
-| `adr` | no join of its own: the reading, writing and lint joins are in the core `plan` and `dev` pages and need no `extensions:` listing; the folder holds the `read-adr` skill, the ADR template and `scripts/adr_lint.py` | none beyond the plugin |
+| `adr` | no join of its own: the reading, writing and lint joins are in the core `plan` and `dev` pages and need no `extensions:` listing; the folder holds the `read-adr` skill, the ADR template and `extensions/adr/scripts/adr_lint.py` | none beyond the plugin |
 | `roborev` | dev `build` and small changes: a per-commit review | `roborev` on PATH and its daemon |
 | `progress` | plan, dev, learn: mirrors cards to the Paseo Progress panel after each Bash call | `paseo-progress`, Claude Code hooks |
 | `product-map` | plan filing: draws plans and tasks on a Blueprint map | Node 22.13 or later, `npm ci` in `product-map/` |
@@ -83,6 +85,6 @@ Run from the repository root. Each command runs a program or tests and passes on
 2. `python3 -B -m unittest scripts.test_de -k test_project_install_takes_precedence_over_user_install -k test_missing_registry_is_no_install_record -k test_malformed_registry_cannot_be_read -k test_codex_list_failures_exit_two` prints `Ran 4 tests`, `OK`: `bin/de check version` and its exit codes.
 3. `python3 -B -m unittest scripts.test_install` exits 0: the installer.
 4. `bin/de check title 'feat: x'; echo $?` prints `ok`, then `0`: the title rule that `.github/workflows/pr-title.yml` runs.
-5. `bash scripts/private-markers.sh` exits 0 on a clean tree: the scan that `.githooks/pre-push` runs.
+5. `bash scripts/private-markers.sh` exits 0 on a clean tree: the scan that `.githooks/pre-push` runs. It proves only the clean case.
 
-What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` a copy lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the names `delegated-engineering` and `de-next`; and the clone command in the root `README.md`.
+What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` a copy lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the names `delegated-engineering` and `de-next`; and the clone command in the root `README.md`; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id.

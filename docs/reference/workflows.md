@@ -13,7 +13,9 @@ claims:
 
 # Workflows
 
-The method ships five workflows. Each is a Spacedock workflow: a page of stages, cards that move through them, and a first officer that runs the page. The page under `workflows/<name>/workflow/README.md` is the source; its frontmatter `stages:` list is the stage order. `PROTOCOL.md` is the agreement that binds all five. This page links to its items and does not restate them.
+[Reference index](README.md) · [Architecture](../architecture.md)
+
+The method ships five workflows. Each is a Spacedock workflow: a page of stages, cards that move through them, and a first officer that runs the page. The page under `workflows/<name>/workflow/README.md` is the source; its frontmatter `stages:` list is the stage order. `PROTOCOL.md` is the agreement that binds all five.
 
 ## The five
 
