@@ -1350,7 +1350,7 @@ def wake_notice(a, sender, event_id):
         return  # a running agent is not interrupted; the next pass of the timer decides again
     if event.get("kind") == STOPPED_KIND:
         try:
-            stale = card_current(event, now())
+            stale = card_current(event, now()) or recipient_gone(event)
         except StepFailed as error:
             if event_id not in RECHECK_LOGGED:
                 RECHECK_LOGGED.add(event_id)
@@ -1569,7 +1569,7 @@ def card_activity(root, definition, slug, worktree, limit, t):
 
 
 def listed_agents():
-    data = tool_json(["paseo", "ls", "-g", "--json"])
+    data = tool_json(["paseo", "ls", "-g", "--background", "--json"])
     rows = data if isinstance(data, list) else data.get("agents") if isinstance(data, dict) else None
     if not isinstance(rows, list):
         raise StepFailed("paseo ls printed no agent list")
@@ -1583,13 +1583,34 @@ def listed_agents():
                 and not low.get("archived") and not low.get("archivedat")):
             agents.append({"id": agent_id, "cwd": os.path.realpath(os.path.expanduser(cwd)) if isinstance(cwd, str) else None,
                            "status": str(low.get("status", "")).lower(),
-                           "parent": parent_label(low.get("labels"))})
+                           "labels": low["labels"] if isinstance(low.get("labels"), dict) else {}})
     return agents
 
 
-def parent_label(labels):
-    parent = labels.get("paseo.parent-agent-id") if isinstance(labels, dict) else None
-    return parent if isinstance(parent, str) and AGENT_RE.fullmatch(parent) else None
+def wake_targets(notify, worktree, slug, agents, host):
+    """The agents a stopped card's notice may reach: whoever works in its worktree, and the first officer named by
+    the parent label of a worker that is labelled with this card, else `notify`."""
+    targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
+    if host == "local":
+        by_id = {a["id"]: a for a in agents}
+        officers = {a["labels"].get("paseo.parent-agent-id") for a in targets.values() if a["labels"].get("task") == slug}
+        for officer in {o for o in officers if o in by_id} or {notify}:
+            targets.setdefault(officer, by_id.get(officer))
+    return targets
+
+
+def recipient_gone(event):
+    """Why a queued stopped-work notice no longer reaches the card's recipients, or None."""
+    root = event.get("root")
+    project = next((p for p in load_projects() if os.path.realpath(p["root"]) == root), None)
+    if project is None:
+        return None
+    rel = event.get("worktree")
+    worktree = os.path.realpath(os.path.join(root, rel)) if isinstance(rel, str) and rel else None
+    if event.get("recipient") not in wake_targets(project["notify"], worktree, event.get("slug"), listed_agents(),
+                                                   project.get("notify_host", "local")):
+        return "the card's first officer is now another agent"
+    return None
 
 
 def wake_gap(count):
@@ -1643,12 +1664,7 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
         if not activity or (t - activity[1]).total_seconds() / 60 < limit:
             continue
         minutes = int((t - activity[1]).total_seconds() // 60)
-        targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
-        if host == "local":
-            by_id = {a["id"]: a for a in agents}
-            officers = {a["parent"] for a in targets.values() if a["parent"] in by_id}
-            for officer in officers or {project["notify"]}:
-                targets.setdefault(officer, by_id.get(officer))
+        targets = wake_targets(project["notify"], worktree, slug, agents, host)
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue

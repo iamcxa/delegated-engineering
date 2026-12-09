@@ -84,7 +84,8 @@ if args[0] == 'inspect' and args[1] in ('chief-holder', 'duty-holder', 'packet-h
 elif args[0] == 'ls':
     if os.environ.get('FIXTURE_LS_FAIL'):
         sys.exit('daemon unreachable')
-    print(pathlib.Path(os.environ['FIXTURE_AGENTS']).read_text())
+    rows = json.loads(pathlib.Path(os.environ['FIXTURE_AGENTS']).read_text())
+    print(json.dumps([row for row in rows if '--background' in args or not row.get('background')]))
 elif args[0] == 'send':
     pathlib.Path(os.environ['FIXTURE_LEGACY_SEND']).touch()
     sys.exit('watcher attempted a user-attributed send')
@@ -530,7 +531,7 @@ else:
 
     def set_agents(self, *agents):
         self.write(self.root / "agents.json", [{"id": i, "status": status, "cwd": str(cwd), "archivedAt": None,
-                                               "labels": rest[0] if rest else {}}
+                                               "labels": rest[0] if rest else {}, "background": len(rest) > 1 and rest[1]}
                                               for i, status, cwd, *rest in agents])
 
     def stopped(self):
@@ -903,9 +904,10 @@ else:
         tree = root / ".worktrees" / "stuck"
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "fallback-fo"}])
         label = "paseo.parent-agent-id"
-        cases = (("a live parent", {label: "card-fo"}, ["card-fo", "worker"]),
+        cases = (("a live parent", {label: "card-fo", "task": "stuck"}, ["card-fo", "worker"]),
                  ("no label", {}, ["fallback-fo", "worker"]),
-                 ("a parent that is gone", {label: "gone-fo"}, ["fallback-fo", "worker"]))
+                 ("a parent that is gone", {label: "gone-fo", "task": "stuck"}, ["fallback-fo", "worker"]),
+                 ("a parent on an agent of another task", {label: "card-fo", "task": "other"}, ["fallback-fo", "worker"]))
         for name, labels, expected in cases:
             with self.subTest(name):
                 self.set_agents(("worker", "idle", tree, labels), ("card-fo", "idle", self.root),
@@ -914,6 +916,56 @@ else:
                 with self.installed_runtime() as runtime:
                     runtime["stopped_work_step"](datetime.now(timezone.utc) + timedelta(days=len(self.stopped())))
                 self.assertEqual(sorted(row["recipient"] for row in self.stopped()[before:]), expected)
+
+    def test_only_the_card_worker_and_background_workers_decide_the_first_officer(self):
+        self.install()
+        root = self.scratch_project("project", [("stuck", "build")], age=45)
+        tree = root / ".worktrees" / "stuck"
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "fallback-fo"}])
+        label = "paseo.parent-agent-id"
+        mine = {label: "card-fo", "task": "stuck"}
+        cases = (("a background worker", [("worker", "idle", tree, mine, True)], ["card-fo", "worker"]),
+                 ("a bystander in the worktree", [("worker", "idle", tree, mine),
+                                                  ("bystander", "running", tree, {label: "other-parent"})],
+                  ["card-fo", "worker"]))
+        for name, agents, expected in cases:
+            with self.subTest(name):
+                self.set_agents(*agents, ("card-fo", "idle", self.root), ("other-parent", "idle", self.root),
+                                ("fallback-fo", "idle", self.root))
+                before = len(self.stopped())
+                with self.installed_runtime() as runtime:
+                    runtime["stopped_work_step"](datetime.now(timezone.utc) + timedelta(days=before))
+                self.assertEqual(sorted(row["recipient"] for row in self.stopped()[before:]), expected)
+
+    def test_a_fallback_notice_is_dropped_once_the_card_has_a_known_first_officer(self):
+        self.install()
+        sender = "watcher-service-fixture"
+        root = self.scratch_project("project", [("stuck", "build")], age=45)
+        tree = root / ".worktrees" / "stuck"
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "fallback-fo"}])
+        calls = []
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return {}
+            calls.append(recipient)
+            return {}
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            self.set_agents(("fallback-fo", "idle", self.root), ("card-fo", "idle", self.root))
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            self.set_agents(("worker", "idle", tree, {"paseo.parent-agent-id": "card-fo", "task": "stuck"}),
+                            ("fallback-fo", "idle", self.root), ("card-fo", "idle", self.root))
+            runtime["stopped_work_step"](datetime.now(timezone.utc) + timedelta(minutes=1))
+            policy = self.instance / "service-sender.json"
+            self.write(policy, {"agent_id": sender})
+            policy.chmod(0o600)
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+        self.assertEqual(sorted(set(calls)), ["card-fo", "worker"])
+        self.assertIn("STOPPED-WORK-DROPPED", (self.instance / "state" / "alerts.log").read_text())
 
     def test_a_wake_send_that_fails_or_is_uncertain_is_read_back_and_never_repeated(self):
         self.install()
