@@ -139,6 +139,15 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 `scope_check.py guard` is not registered. A change to `hooks/`, `scripts/learn.py` or `workflows/learn/` needs the Captain's first-hand word (PROTOCOL 11). `.githooks/pre-push` is a git hook, enabled per clone with `git config core.hooksPath`; it runs `scripts/private-markers.sh` on every commit the push makes readable.
 
+## Who calls whom
+
+- Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check map`, `progress`, `dispatch model`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
+- Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py` (see Hooks).
+- Scripts import each other (`scope_check.py` imports `learn`; `council.py` imports `workflow_check`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py`, call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`) and run `bin/de check rulings` (`learn.py`).
+- `sync.py` also runs `paseo-progress`.
+- `bin/de` calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check map`, `progress`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.
+- CI runs the tests (`unittest discover`), installs Spacedock, and the title workflow runs `bin/de check title`.
+
 ## Checks
 
 Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | sed 's/ in .*//'` so that it prints the number of tests that ran, then `OK`; zero tests would print `Ran 0 tests`.
@@ -152,3 +161,34 @@ Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | 
 7. `grep -c "^pattern=" scripts/private-markers.sh` prints `1`, and `grep -c "git grep -n -I -E" .github/workflows/private-markers.yml` prints `1`.
 8. `python3 -B scripts/workflow_check.py` prints `ok`.
 9. `python3 -B -m unittest scripts.test_decision_ledger 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 50 tests`, `OK`.
+
+### Call edges
+
+Each line below is one call or import the page states, searched for in the file that makes it. It shows that no stated call was invented; it cannot show a call that is missing. Run from the repository root; it prints `edges found: 21 of 21`.
+
+```
+n=0; t=0; while IFS='@' read -r where what; do t=$((t+1)); if grep -rqF -- "$what" "$where"; then n=$((n+1)); else echo "missing: $where @ $what"; fi; done <<'EOF'
+workflows@bin/de
+workflows@scripts/learn.py
+workflows@spacedock gate
+workflows@paseo-progress question ask
+workflows@gh pr view
+hooks/hooks.json@scripts/learn.py
+hooks/hooks.json@extensions/progress/sync.py
+scripts/scope_check.py@import learn
+scripts/state_root.py@SPACEDOCK_BIN
+scripts/pr_comments.py@"gh"
+bin/de_merge.py@'gh'
+bin/de_check_map.py@de_map.mjs
+scripts/de_map.mjs@blueprint.mjs
+scripts/map_check.mjs@de_map.mjs
+scripts/learn.py@bin/de
+bin/de_rulings.py@paseo-progress
+extensions/progress/sync.py@import state_root
+extensions/progress/sync.py@"paseo-progress"
+.github/workflows/ci.yml@unittest discover
+.github/workflows/pr-title.yml@bin/de check title
+.github/workflows/ci.yml@Install Spacedock
+EOF
+echo "edges found: $n of $t"
+```

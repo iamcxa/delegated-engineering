@@ -61,6 +61,14 @@ flowchart LR
 - A worker dispatched to one stage does only that stage and reports back. Who writes the card differs: at plan `try` the worker never edits, commits or pushes the card and the first officer writes its `Tried:` and `Failed:` lines; at council `rule` the first officer writes the tally; the learn nightly pass is the exception, since its worker commits the digest and may open a change card (which waits at `proposed` for the council, or for him).
 - A verifier or reviewer is never the builder and sits in another model family (PROTOCOL 9). The one stated exception is a colleague's pull request, where any family may review. The plan `try` worker is also of another family than the one that cut. `MODELS.md` holds the one table of models by level, and the fallback when a family's quota is out: another family's cell on the same level, or, for Claude, the Sonnet cell and the first officer's seat through Paseo provider `antigravity` with the same model ids.
 
+## Loops inside a workflow
+
+- plan: a guess that fails at `try` returns the plan to `cut` (`feedback-to: cut`).
+- dev: a rejected `verify` returns the task to `build` (`feedback-to: build`); a review that finds something to fix sends it back to `build`.
+- review: findings to fix move the card from `review` to `repair`, and a new head returns it to `intake`.
+- council: a premise that `check` finds contradicted returns the card to `frame`.
+- learn: a trial that fails its number is reverted at `closed`; a declined change never enters `trial`.
+
 ## Skills
 
 ADR 0002 sets the shape of a workflow: one engage skill named after the workflow, and one stage skill for each dispatched stage (a stage with `fresh: true` or `worktree: true`). `scripts/workflow_check.py` checks it.
@@ -89,3 +97,7 @@ Run from the repository root.
 8. `grep -c 'learn/<slug>' workflows/council/workflow/README.md workflows/learn/workflow/README.md` prints `2` for the council page and `1` for the learn page.
 9. `grep -c 'a change of the method' workflows/review/workflow/README.md` prints `2`.
 10. `grep -c 'decision_ledger.py' workflows/dev/skills/dev/SKILL.md workflows/plan/skills/plan/SKILL.md workflows/learn/skills/learn/SKILL.md workflows/dev/skills/decision-records/SKILL.md` prints `1` for each of the four files.
+11. `grep -c 'feedback-to: build' workflows/dev/workflow/README.md` prints `1`, and `grep -c 'feedback-to: cut' workflows/plan/workflow/README.md` prints `1`.
+12. `grep -c "opens a review of the task's pull request" workflows/dev/workflow/README.md` prints `1`, and ``grep -c 'A new head returns to `intake`' workflows/review/workflow/README.md`` prints `1`.
+13. `grep -c 'spacedock new <task-slug> --workflow-dir' workflows/plan/workflow/README.md` prints `1`.
+14. ``grep -c 'the same `Hurt:` or `Skipped:` appears' workflows/learn/skills/learn/SKILL.md`` prints `1`, and ``grep -c '`ruled`: do what the choice says' workflows/council/skills/council/SKILL.md`` prints `1`.
