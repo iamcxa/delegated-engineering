@@ -287,6 +287,14 @@ test('the projected room document carries the map dependencies, and none as an e
   assert.deepEqual(doc(bare).meta.productMap.dependencies, [])
 })
 
+test('re-projecting the document record keeps the view an agent asked for', () => {
+  const model = fixture()
+  model.placements.forEach(p => { p.rank += 1 })
+  const blueprintView = { view: 'tree', focus: 'b2', targets: [], at: '2026-01-01T00:00:00.000Z' }
+  const held = new Map([['document:document', { meta: { blueprintView } }]])
+  assert.deepEqual(project(model, held).find(record => record.typeName === 'document').meta.blueprintView, blueprintView)
+})
+
 test('cardChips: a card waiting for an unfinished card is blocked; only a childless unstarted unblocked card is startable', () => {
   const chips = cardChips(fixture())
   assert.deepEqual(chips.s1, { status: 'in-progress', blocked: false, startable: false })
