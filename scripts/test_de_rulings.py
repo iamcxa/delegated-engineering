@@ -129,6 +129,7 @@ class RulingsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertEqual(done.stdout.count('Q73'), 1)
         self.assertEqual(done.stdout.count('- Q'), 1)
+        self.assertEqual(self.count(), 1)
         self.progress.write_text('#!/bin/sh\nexit 1\n')
         done = session()
         self.assertEqual(done.returncode, 0)
@@ -196,7 +197,8 @@ class RulingsTest(unittest.TestCase):
     def test_a_parenthesised_see_still_clears_what_is_marked(self):
         path = str(self.bin) + os.pathsep + os.environ['PATH']
         self.answered('  Q75 (a): A\n')
-        self.reasoned('t', "'His answer A (see Q75)'", 'Ruling: Q75 | ADR: none — x\nRuling: gate:t:scope | ADR: none — x\n')
+        self.reasoned('t', "'His answer A (see Q75)'", 'Ruling: gate:t:scope | ADR: none — x\n')
+        self.ledger.write_text(BASE + 'Ruling: Q75 | ADR: none — x\n')
         self.assertEqual(self.run_check(path)[0], 0)
 
     def test_real_reason_forms_are_listed_until_each_ref_is_marked(self):
@@ -206,9 +208,7 @@ class RulingsTest(unittest.TestCase):
         self.reasoned('two', "'His answer A to Progress question Q75, 2026-12-08: this scope.'")
         refs = lambda: sorted(l.split(' | ')[0] for l in self.run_check(path)[1].splitlines())
         self.assertEqual(refs(), ['Q75', 'Q95', 'gate:one:scope', 'gate:two:scope'])
-        for name, q in (('one', 95), ('two', 75)):
-            card = self.state / f'{name}.md'
-            card.write_text(card.read_text() + f'Ruling: Q{q} | ADR: none — x\n')
+        self.ledger.write_text(BASE + 'Ruling: Q95 | ADR: none — x\nRuling: Q75 | ADR: none — x\n')
         self.assertEqual(refs(), ['gate:one:scope', 'gate:two:scope'])
         for name in ('one', 'two'):
             card = self.state / f'{name}.md'
@@ -290,6 +290,40 @@ class RulingsTest(unittest.TestCase):
         self.assertIn('state checkout', session())
         (self.root / 'docs/plan/README.md').unlink()
         self.assertEqual(session(), '')
+
+    def test_r12_a_mention_does_not_decide_where_a_mark_counts(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('  Q75 (a): A\n')
+        self.reasoned('asker', 'Q75 A')
+        self.reasoned('mention', 'A, compared with Q75', 'Ruling: Q75 | ADR: none — x\n')
+        status, out, _ = self.run_check(path)
+        self.assertIn('Q75', out)
+        card = self.state / 'asker.md'
+        card.write_text(card.read_text() + 'Ruling: Q75 | ADR: none — x\n')
+        self.assertNotIn('Q75', self.run_check(path)[1])
+
+    def test_r12_a_mentioned_only_question_falls_back_to_the_ledger(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('  Q75 (a): A\n')
+        self.reasoned('mention', 'compared with Q75', 'Ruling: Q75 | ADR: none — x\n')
+        self.assertIn('Q75', self.run_check(path)[1])
+        self.ledger.write_text(BASE + 'Ruling: Q75 | ADR: none — x\n')
+        self.assertNotIn('Q75', self.run_check(path)[1])
+
+    def test_r13_plan_readme_state_value_is_read_and_guarded(self):
+        learn = self.learn_module()
+        def session():
+            with patch.dict(os.environ, {'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}), contextlib.redirect_stdout(io.StringIO()) as out:
+                learn.main(['learn.py', 'check', '--hook'])
+            return out.getvalue()
+        os.system(f'rm -rf {self.state}')
+        readme = self.root / 'docs/plan/README.md'
+        readme.write_text('state: $inline # no .spacedock-state\n')
+        self.assertEqual(session(), '')
+        readme.write_text('state: ".spacedock-state" # kept\n')
+        self.assertIn('state checkout', session())
+        readme.write_bytes(b'\xff\xfe\x00bad')
+        self.assertIn('cannot read docs/plan/README.md', session())
 
 
 if __name__ == '__main__':

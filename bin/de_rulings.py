@@ -74,8 +74,9 @@ def resolutions(record):
         ident = re.search(r'(?m)^\s*id:\s*["\']?(resolution:[^\s"\']+)', chunk)
         at = AT.search(chunk)
         text = chunk
+        lead = re.search(r'(?m)^\s*reason:\s*["\']?Q(\d+)\s', chunk)
         qs = {int(n) for n in re.findall(r'\bQ(\d+)\b', text)}
-        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at and CAPTAIN_BY.search(chunk) else None, qs))
+        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at and CAPTAIN_BY.search(chunk) else None, qs, int(lead.group(1)) if lead else None))
     return out
 
 
@@ -97,6 +98,7 @@ def check_rulings(plugin_root, args):
         missing = []
         asked = {}
         marks = {}
+        leading = {}
         for card in state_cards(root):
             body = card.read_text()
             front = front_matter(body)
@@ -111,10 +113,12 @@ def check_rulings(plugin_root, args):
             for record in re.split(r'(?m)^\s*- id:\s*(?=gate:)', front)[1:]:
                 gate = re.match(r'\S+', record).group(0)
                 found = resolutions(record)
-                single = sum(1 for _, at, _ in found if at) == 1
-                for ident, at, qs in found:
+                single = sum(1 for _, at, _, _ in found if at) == 1
+                for ident, at, qs, lead in found:
                     for q in qs:
                         asked.setdefault(q, []).append(card)
+                    if lead:
+                        leading.setdefault(lead, []).append(card)
                     if {ident, *(gate,) * single} & own:
                         continue
                     if at and at > cutoff:
@@ -122,12 +126,12 @@ def check_rulings(plugin_root, args):
         for q in sorted(answered):
             if q <= baseline:
                 continue
-            cards = asked.get(q)
-            if cards:
-                if not any(f'Q{q}' in marks[card] for card in cards):
-                    missing.append(f'Q{q} | {cards[0]}')
+            owners = leading.get(q)
+            if owners:
+                if not any(f'Q{q}' in marks[card] for card in owners):
+                    missing.append(f'Q{q} | {owners[0]}')
             elif f'Q{q}' not in ledger_marks:
-                missing.append(f'Q{q} | paseo-progress show')
+                missing.append(f'Q{q} | {asked[q][0] if q in asked else "paseo-progress show"}')
         if missing:
             print('\n'.join(missing))
             return 1
