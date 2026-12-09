@@ -1060,7 +1060,7 @@ else:
                 for row in ({"how": "magic"}, {"how": "commit", "slug": "another"}):
                     journal.write(json.dumps({"source": "watcher", "id": event_id, "time": after, "status": "acted", **row}) + "\n")
             with open(self.log, "a") as journal:
-                for row in ({"how": "commit"}, {"how": "commit", "slug": "one", "time": "2099-01-01T00:00:00"}):
+                for row in ({"how": "commit"}, {"how": "commit", "slug": "one", "time": "2099-01-01T00:00:00"}, {"how": "commit", "slug": "one", "time": "2099-02-30T10:02:00Z"}):
                     journal.write(json.dumps({"source": "watcher", "id": event_id, "time": after, "status": "acted", **row}) + "\n")
             event = json.loads(self.cli("journal", "--all").splitlines()[0])
             self.assertNotIn("acted_at", event)
@@ -1112,7 +1112,75 @@ else:
 
     FORMS = [("folded", "waiting: >-\n  the captain reply\n  until {u}"), ("folded keep", "waiting: >\n  the captain reply until {u}"),
              ("literal", "waiting: |\n  the captain reply\n  until {u}"), ("literal strip", "waiting: |-\n  the captain reply until {u}"),
-             ("plain continued", "waiting: the captain reply\n  until {u}"), ("double-quoted continued", 'waiting: "the captain reply\n  until {u}"')]
+             ("plain continued", "waiting: the captain reply\n  until {u}"), ("double-quoted continued", 'waiting: "the captain reply\n  until {u}"'),
+             ("quoted key, folded", '"waiting": >-\n  the captain reply\n  until {u}'), ("single-quoted key, literal", "'waiting': |\n  the captain reply until {u}")]
+    ONE_LINE = [("comment line under it", "waiting: the captain reply until {u}\n  # a note"), ("trailing comment", "waiting: the captain reply until {u} # note"),
+                ("quoted key", '"waiting": the captain reply until {u}'), ("quoted value", "waiting: 'the captain reply until {u}'")]
+
+    def test_a_one_line_waiting_holds_the_card_back_whatever_its_key_quotes_and_comments(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        names = ["one%d" % i for i in range(len(self.ONE_LINE))]
+        root = self.scratch_project("project", [(n, "build") for n in names], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        for name, (_, field) in zip(names, self.ONE_LINE):
+            Path(paths[name]).write_text("---\nstatus: build\n%s\nowner: seat-a\n---\n" % field.format(u=until))
+            self.card_fields(root, name, waiting="the captain reply until " + until)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(self.stopped(), [])
+
+    def test_a_commit_made_as_the_delivery_is_stamped_is_not_acted_on(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            original, native, armed = runtime["now"], runtime["native_notice_id"], []
+
+            def found(*args):
+                armed.append(native(*args))
+                return armed[-1]
+
+            def racing_now():
+                if armed and len(armed) == 1:
+                    armed.append(None)
+                    self.edit_card(root, "one", None, "note\n", datetime.now(timezone.utc))
+                return original()
+
+            with patch.dict(runtime, now=racing_now, native_notice_id=found):
+                deliver_all(runtime)
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+            self.assertEqual([row for row in self.notices() if row.get("status") == "acted"], [],
+                             "a commit made before the notified time is not after it")
+            self.edit_card(root, "one", None, "more\n", datetime.now(timezone.utc) + timedelta(minutes=5))
+            runtime["stopped_work_step"](t + timedelta(minutes=3))
+            self.assertEqual([row["how"] for row in self.notices() if row.get("status") == "acted"], ["commit"])
 
     def test_a_waiting_over_several_lines_is_malformed_and_holds_nothing_back(self):
         self.install()

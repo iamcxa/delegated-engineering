@@ -240,7 +240,14 @@ export type Notice = {
   notifiedAt?: string; acknowledgedAt?: string; actedAt?: string; actedHow?: string;
 };
 
-const zoned = (value: string) => /(?:Z|[+-]\d\d:?\d\d)$/iu.test(value) && !Number.isNaN(Date.parse(value));
+const zoned = (value: string) => {
+  const found = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/iu.exec(value);
+  if (!found) return false;
+  const [year, month, day, hour, minute, second] = found.slice(1, 7).map(part => Number(part ?? 0)) as [number, number, number, number, number, number];
+  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day
+    && check.getUTCHours() === hour && check.getUTCMinutes() === minute && check.getUTCSeconds() === second;
+};
 const actedHow = new Set(['status', 'waiting', 'commit']);
 
 export async function readNotices(stateDir: string): Promise<Notice[]> {

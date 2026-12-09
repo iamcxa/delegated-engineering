@@ -472,11 +472,20 @@ const multilineWaiting: [string, string][] = [
   ['literal strip', 'waiting: |-\n  the captain reply until 2099-12-10T08:00:00Z'],
   ['plain continued', 'waiting: the captain reply\n  until 2099-12-10T08:00:00Z'],
   ['double-quoted continued', 'waiting: "the captain reply\n  until 2099-12-10T08:00:00Z"'],
+  ['quoted key folded', '"waiting": >-\n  the captain reply\n  until 2099-12-10T08:00:00Z'],
+  ['single-quoted key literal', "'waiting': |\n  the captain reply until 2099-12-10T08:00:00Z"],
+];
+const oneLineWaiting: [string, string][] = [
+  ['comment line under it', 'waiting: the captain reply until 2099-12-10T08:00:00Z\n  # a note'],
+  ['trailing comment', 'waiting: the captain reply until 2099-12-10T08:00:00Z # note'],
+  ['quoted key', '"waiting": the captain reply until 2099-12-10T08:00:00Z'],
+  ['quoted value', "waiting: 'the captain reply until 2099-12-10T08:00:00Z'"],
 ];
 
 test('a waiting field over several lines is reported as malformed with its cause and never suppresses, as in the watcher', async t => {
   const { project, git } = await workflows(t);
   for (const [name, field] of multilineWaiting) await writeFile(join(project, 'docs/dev', name.replaceAll(' ', '-') + '.md'), `---\ntitle: A\nstatus: build\n${field}\nowner: seat-a\n---\n`);
+  for (const [name, field] of oneLineWaiting) await writeFile(join(project, 'docs/dev', 'one-' + name.replaceAll(' ', '-') + '.md'), `---\ntitle: A\nstatus: build\n${field}\n---\n`);
   await writeFile(join(project, 'docs/dev/single.md'), '---\ntitle: D\nstatus: build\nwaiting: "a reply until 2099-12-10T08:00:00Z"\n---\n');
   await writeFile(join(project, 'docs/dev/single-plain.md'), '---\ntitle: E\nstatus: build\nwaiting: a reply until 2099-12-10T08:00:00Z\nowner: seat-a\n---\n');
   git('add', '.');
@@ -490,6 +499,11 @@ test('a waiting field over several lines is reported as malformed with its cause
     assert.equal(entry.waitingProblem?.cause, 'multiline', name);
   }
   assert.equal(read.cards.find(entry => entry.slug === 'folded')?.owner, 'seat-a');
+  for (const [name] of oneLineWaiting) {
+    const entry = by('one-' + name.replaceAll(' ', '-'));
+    assert.equal(entry.waiting?.reason, 'the captain reply', name);
+    assert.equal(entry.waitingProblem, undefined, name);
+  }
   for (const slug of ['single', 'single-plain']) {
     assert.ok(by(slug).waiting, slug);
     assert.equal(by(slug).waitingProblem, undefined, slug);
@@ -511,8 +525,18 @@ test('an acted record is applied only when its reason, card and time fit the del
   assert.equal((await read(acted({ slug: undefined }))).actedAt, undefined);
   assert.equal((await read(acted({ time: '2026-12-09T12:00:00' }))).actedAt, undefined);
   assert.equal((await read(acted({ time: 'soon' }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: '2027-02-30T10:02:00Z' }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: '2026-13-01T00:00:00Z' }))).actedAt, undefined);
   assert.equal((await read(acted({ time: at(-20) }))).actedAt, undefined);
   await writeFile(join(dir, 'service-notices.jsonl'), [JSON.stringify(acted({ time: at(-20) })), rows(acted({}))].join('\n'));
   assert.equal((await readNotices(dir))[0]!.actedAt, at(-5));
   assert.equal((await read(acted({}))).actedHow, 'commit');
+});
+
+test('the watcher and the panel read waiting with the same function', async () => {
+  const take = (text: string) => text.slice(text.indexOf('def waiting_read'), text.indexOf('    return None\n', text.indexOf('def waiting_read')) + '    return None\n'.length);
+  const watcher = await readFile(new URL('../../watcher/watcher', import.meta.url), 'utf8');
+  const panel = await readFile(new URL('../server/timeline-source.ts', import.meta.url), 'utf8');
+  assert.ok(take(watcher).startsWith('def waiting_read'));
+  assert.equal(take(panel), take(watcher));
 });

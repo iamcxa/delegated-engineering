@@ -49,19 +49,21 @@ def scalar(value):
     return value if value not in ("", "~", "null") else None
 
 
-def waiting_multiline(frontmatter):
-    """True when the card's waiting field is written over several lines: a block scalar, a continued plain value or a
-    quoted value left open on its line. The watcher applies the same rule."""
-    lines = frontmatter.split("\n")
-    for index, line in enumerate(lines):
-        found = re.match(r"waiting:[ \t]*(.*?)[ \t]*$", line)
-        if not found:
-            continue
-        value = found[1]
-        following = next((entry for entry in lines[index + 1:] if entry.strip()), "")
-        return bool(re.fullmatch(r"[>|][+-]?\d*[+-]?", value) or following[:1] in (" ", "\t")
-                    or (value[:1] in ("'", '"') and not re.fullmatch(r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*')[ \t]*(?:#.*)?", value)))
-    return False
+def waiting_read(frontmatter):
+    """(text, one_line) of the top-level waiting key, read with a YAML parser, or None when the key is absent or the
+    text cannot be parsed. One line means a scalar whose source sits on a single line: a block scalar, or a plain or
+    quoted scalar continued on another line, is not. Quoted keys and comments are the parser's business."""
+    try:
+        import yaml
+        root = yaml.compose(frontmatter, Loader=yaml.BaseLoader)
+    except Exception:
+        return None
+    for key, value in root.value if isinstance(root, yaml.MappingNode) else []:
+        if isinstance(key, yaml.ScalarNode) and key.value == "waiting":
+            if not isinstance(value, yaml.ScalarNode):
+                return "", False
+            return value.value, value.style not in ("|", ">") and value.start_mark.line == value.end_mark.line
+    return None
 
 
 def card(text):
@@ -71,8 +73,11 @@ def card(text):
     fields = {}
     for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
         fields[name] = scalar(value)
-    if waiting_multiline(block[1]):
-        fields["waitingMultiline"] = True
+    read = waiting_read(block[1])
+    if read:
+        fields["waiting"] = read[0]
+        if not read[1]:
+            fields["waitingMultiline"] = True
     gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
     attempts, decisions = [], []
     if gates:

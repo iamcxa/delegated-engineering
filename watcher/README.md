@@ -96,7 +96,7 @@ from `spacedock status`; nothing registers a card.
 A card may carry three more frontmatter fields. `owner: <seat name>` sends its notice to each live agent labelled
 `seat=<seat name>` whose working directory is inside the project root, ahead of the worker-parent rule and the `notify`
 fallback; an owner that is not `[a-z0-9][a-z0-9-]{0,63}` is ignored and logged once. `waiting: <reason> until <ISO time>`
-(a full date-time such as `2026-12-10T08:00:00Z`; anything else is ignored, and the panel names it) holds
+(a full date-time such as `2026-12-10T08:00:00Z`, on one line; the key is read with a YAML parser, so quoted keys and comments are fine, while a block scalar or a value continued on another line is ignored; the panel names the cause) holds
 the card back from stopped-work notices until that time (and drops one already queued). A `worktree:` that is
 absolute, contains `..`, leaves the project root or is not in `git worktree list --porcelain` is refused and logged as
 `STOPPED-WORK-ERROR`. When a commit of a delivered notice's card file, later than the delivery, leaves it at another stage than at the delivery, with a new `waiting`, or otherwise changed (or when a later commit archived or removed the card), the pass appends an `acted` row (`id`, `slug`, `how` of `status`, `waiting` or `commit`, `time`) to the journal,
