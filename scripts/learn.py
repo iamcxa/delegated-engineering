@@ -686,7 +686,8 @@ def main(argv):
             if ran.returncode == 1:
                 print("Rulings with no ADR mark (de check rulings):\n" + "\n".join("- " + l for l in ran.stdout.splitlines()))
             elif ran.returncode:
-                print("Rulings check could not read Progress or its baseline (de check rulings exit 2).")
+                reason = ran.stderr.strip().splitlines()[-1] if ran.stderr.strip() else "no reason given"
+                print(f"Rulings check could not read Progress or its baseline: {reason}")
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))

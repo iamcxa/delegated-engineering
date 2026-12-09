@@ -114,6 +114,41 @@ class RulingsTest(unittest.TestCase):
         self.progress.write_text('#!/bin/sh\nprintf "Answered\\n"\n')
         self.assertEqual(session().stdout, '')
 
+    def test_mark_on_unrelated_card_does_not_clear(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        (self.state / 'other.md').write_text('Ruling: Q73 | ADR: docs/adr.md\n')
+        self.assertEqual(self.run_check(path)[0], 1)
+
+    def test_none_mark_needs_a_reason(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        for line in ('Ruling: Q73 | ADR: none —', 'Ruling: Q73 | ADR: none — ', 'Ruling: Q73 | ADR: none'):
+            self.ledger.write_text(BASE + line + '\n')
+            self.assertEqual(self.run_check(path)[0], 1, line)
+
+    def test_council_cards_in_every_layout(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.progress.write_text('#!/bin/sh\nprintf "Answered\\n"\n')
+        council = self.root / 'docs/council/.spacedock-state'
+        text = '---\nverdict: ruled\ndecided: 2026-12-08\n---\n'
+        for folder in ('', '_archive/', 'dir/', '_archive/adir/'):
+            (council / folder).mkdir(parents=True, exist_ok=True)
+        (self.root / 'docs/council/README.md').write_text('state: .spacedock-state\n')
+        (council / 'flat.md').write_text(text)
+        (council / '_archive/arch.md').write_text(text)
+        (council / 'dir/index.md').write_text(text)
+        (council / '_archive/adir/index.md').write_text(text)
+        status, out, _ = self.run_check(path)
+        self.assertEqual(status, 1)
+        self.assertEqual(sorted(l.split(' | ')[0] for l in out.splitlines()), ['council:adir', 'council:arch', 'council:dir', 'council:flat'])
+
+    def test_session_start_line_carries_the_reason(self):
+        env = {**os.environ, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}
+        self.progress.write_text('#!/bin/sh\necho progress is down >&2\nexit 1\n')
+        learn = Path(__file__).resolve().parent / 'learn.py'
+        done = subprocess.run([sys.executable, '-B', str(learn), 'check', '--hook'], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn('progress is down', done.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

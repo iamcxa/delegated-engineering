@@ -4,7 +4,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-MARK = re.compile(r'^\s*(?:[-*]\s*)?Ruling:\s*(\S+)\s*\|\s*ADR:\s*(?:\S[^|\n]*|none\s*—\s*\S.+)\s*$', re.M)
+MARK = re.compile(r'^\s*(?:[-*]\s*)?Ruling:\s*(\S+)\s*\|\s*ADR:\s*(?:(?!none\b)\S[^|\n]*|none\s*—\s*\S.*)\s*$', re.M)
 QUESTION = re.compile(r'\bQ(\d+)\b')
 CAPTAIN = re.compile(r'by:\s*["\']?person:captain["\']?\s*\n\s*at:\s*["\']?([0-9T:.\-]+Z?)')
 
@@ -59,18 +59,19 @@ def check_rulings(plugin_root, args):
             raise ValueError(f'{ledger}: Baseline: Q<number> and Baseline-at: <timestamp> lines needed')
         baseline, cutoff = int(baseline.group(1)), moment(cutoff.group(1))
         contents = {p: p.read_text() for p in state_cards(root)}
-        marked = set(MARK.findall(ledger_text))
-        for body in contents.values():
-            marked.update(MARK.findall(body))
+        ledger_marks = set(MARK.findall(ledger_text))
+        satisfied = set()
         missing = []
         asked = {}
         for card, body in contents.items():
             front = front_matter(body)
-            if card.parent.parent.name == 'council':
+            own = set(MARK.findall(body)) | ledger_marks
+            if card.relative_to(root / 'docs').parts[0] == 'council':
+                name = card.parent.name if card.name == 'index.md' else card.stem
                 decided = re.search(r'(?m)^decided:\s*(\S+)', front)
                 if re.search(r'(?m)^verdict:\s*ruled\s*$', front) and decided and moment(decided.group(1)) > cutoff \
-                        and card.stem not in marked and f'council:{card.stem}' not in marked:
-                    missing.append(f'council:{card.stem} | {card}')
+                        and not {name, f'council:{name}'} & own:
+                    missing.append(f'council:{name} | {card}')
                 continue
             for record in re.split(r'(?m)^\s*- id:\s*(?=gate:)', front)[1:]:
                 gate = re.match(r'\S+', record).group(0)
@@ -79,15 +80,15 @@ def check_rulings(plugin_root, args):
                 questions = {int(n) for n in QUESTION.findall(record)}
                 for q in questions:
                     asked.setdefault(q, card)
-                if not stamps or max(stamps) <= cutoff:
+                if {gate, *resolutions, *(f'Q{q}' for q in questions)} & own:
+                    satisfied.update(questions)
                     continue
-                if {gate, *resolutions, *(f'Q{q}' for q in questions)} & marked:
-                    marked.update(f'Q{q}' for q in questions)
+                if not stamps or max(stamps) <= cutoff:
                     continue
                 if not any(q in answered and q > baseline for q in questions):
                     missing.append(f'{gate} | {card}')
         for q in sorted(answered):
-            if q > baseline and f'Q{q}' not in marked:
+            if q > baseline and q not in satisfied and f'Q{q}' not in ledger_marks:
                 missing.append(f'Q{q} | {asked.get(q, "paseo-progress show")}')
         if missing:
             print('\n'.join(missing))
