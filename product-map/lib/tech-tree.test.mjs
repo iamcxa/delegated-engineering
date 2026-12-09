@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { focusLayout, prerequisites, treeLayout, LANE_LIMIT } from './tech-tree.mjs'
+import { validateProductMap } from './product-map.mjs'
+import { focusLayout, prerequisites, treeLayout, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
 
 const card = (id, text, state = null) => ({ id, text, state })
 const fixture = () => ({
@@ -145,4 +146,59 @@ test('treeLayout puts parents above and centred over their children', () => {
   assert.equal(positions.b1.x, (positions.s1.x + positions.s2.x) / 2)
   assert.ok(positions.o1.y < positions.b1.y && positions.b1.y < positions.s1.y)
   assert.equal(Object.keys(positions).length, 12)
+})
+
+const synthetic = (ids, edges, validate = true) => {
+  const model = {
+    title: 'synthetic',
+    cards: ids.map(id => card(id, id)),
+    placements: edges.map(([board, c, rank = 1]) => ({ board, card: c, rank })),
+  }
+  if (validate) validateProductMap(model)
+  return model
+}
+
+test('focus keeps a shared card under its first parent by board order, as the tree does', () => {
+  const model = synthetic(['outcome', 'focus', 'a', 'b', 'shared', 'solo-a', 'solo-b'], [
+    ['star', 'outcome'], ['outcome', 'focus'], ['focus', 'a', 2], ['focus', 'b', 1],
+    ['a', 'shared'], ['a', 'solo-a', 2], ['b', 'shared'], ['b', 'solo-b', 2],
+  ])
+  const tree = treeLayout(model)
+  assert.equal(tree.shared.shared, 1)
+  assert.equal(tree.positions.a.x, (tree.positions.shared.x + tree.positions['solo-a'].x) / 2)
+  const { positions: p } = focusLayout(model, 'focus')
+  assert.equal(p.a.x, (p.shared.x + p['solo-a'].x) / 2)
+  assert.equal(p.b.x, p['solo-b'].x)
+})
+
+test('the tree keeps a reachable card whose first parent by board order is unplaced', () => {
+  const model = synthetic(['unplaced', 'visible', 'shared'], [['star', 'visible'], ['unplaced', 'shared'], ['visible', 'shared']])
+  const { positions, shared } = treeLayout(model)
+  assert.ok(Object.hasOwn(positions, 'shared'))
+  assert.equal(shared.shared, 1)
+  assert.deepEqual(treeLayout({ ...model, cards: [model.cards[1], model.cards[0], model.cards[2]] }), treeLayout(model))
+})
+
+test('focus lays a shared subtree out once, with its child one row below', () => {
+  const model = synthetic(['focus', 'direct', 'shared', 'work'], [
+    ['star', 'focus'], ['focus', 'direct', 1], ['focus', 'shared', 2], ['direct', 'shared'], ['shared', 'work'],
+  ])
+  const { positions: p } = focusLayout(model, 'focus')
+  assert.equal(p.work.y - p.shared.y, STEP_Y)
+  assert.equal(p.work.x, p.shared.x)
+})
+
+test('ranking returns at once on 22 layers of two cards, each parent over both cards below', () => {
+  const ids = ['target']
+  const edges = []
+  const layer = i => [`a${i}`, `b${i}`]
+  for (let i = 0; i < 22; i++) ids.push(...layer(i))
+  edges.push(['star', 'target'], ['target', 'a0', 1], ['target', 'b0', 2])
+  for (let i = 0; i < 21; i++) for (const up of layer(i)) for (const down of layer(i + 1)) edges.push([up, down, down.startsWith('a') ? 1 : 2])
+  const model = synthetic(ids, edges, false)
+  const started = Date.now()
+  const { ranked } = prerequisites(model, ['target'])
+  assert.ok(Date.now() - started < 1000, 'ranking must not re-walk shared branches')
+  assert.deepEqual(ranked.map(e => e.card), ['a21', 'b21'])
+  assert.equal(treeLayout(model).positions.target.y, 48 + STEP_Y)
 })

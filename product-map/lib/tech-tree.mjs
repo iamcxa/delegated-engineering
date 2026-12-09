@@ -38,14 +38,22 @@ function index(model) {
     }
   }
   for (const list of parents.values()) list.sort((a, b) => (boardOrder.get(a) ?? Infinity) - (boardOrder.get(b) ?? Infinity) || cmp(a, b))
-  return { cards, children, parents, dependencies: model.dependencies ?? [] }
+  const reachable = new Set([star])
+  const queue = [star]
+  for (let i = 0; i < queue.length; i++) {
+    for (const kid of children.get(queue[i]) ?? []) if (!reachable.has(kid)) { reachable.add(kid); queue.push(kid) }
+  }
+  // One owner per card, decided here for both layouts: the first parent by board order that the star reaches.
+  const owner = new Map()
+  for (const [card, boards] of parents) owner.set(card, boards.find(board => reachable.has(board)) ?? boards[0])
+  return { cards, children, parents, owner, dependencies: model.dependencies ?? [] }
 }
 
-function tidy(root, ix, x0, y0, owns) {
+function tidy(root, ix, x0, y0) {
   const positions = new Map()
   let leaves = 0
   const walk = (id, depth) => {
-    const kids = (ix.children.get(id) ?? []).filter(child => owns(id, child) && !positions.has(child))
+    const kids = (ix.children.get(id) ?? []).filter(child => ix.owner.get(child) === id && !positions.has(child))
     if (!kids.length) {
       positions.set(id, { x: x0 + leaves++ * STEP_X, y: y0 + depth * STEP_Y })
       return
@@ -60,11 +68,9 @@ function tidy(root, ix, x0, y0, owns) {
   return positions
 }
 
-const firstParent = ix => (parent, child) => ix.parents.get(child)?.[0] === parent
-
 export function treeLayout(model) {
   const ix = index(model)
-  const positions = tidy(star, ix, PAD, PAD, firstParent(ix))
+  const positions = tidy(star, ix, PAD, PAD)
   const shared = []
   for (const [card, boards] of ix.parents) if (boards.length > 1 && positions.has(card)) shared.push([card, boards.length - 1])
   return { positions: record(positions), shared: record(shared) }
@@ -72,10 +78,10 @@ export function treeLayout(model) {
 
 function ownersOf(ix, card) {
   const owners = []
-  let at = ix.parents.get(card)?.[0]
+  let at = ix.owner.get(card)
   while (at && at !== star && !owners.includes(at)) {
     owners.unshift(at)
-    at = ix.parents.get(at)?.[0]
+    at = ix.owner.get(at)
   }
   return owners
 }
@@ -84,7 +90,7 @@ function ownersOf(ix, card) {
 export function focusLayout(model, card) {
   const ix = index(model)
   if (!ix.cards.has(card)) throw new Error(`unknown card: ${card}`)
-  const local = tidy(card, ix, 0, 0, () => true)
+  const local = tidy(card, ix, 0, 0)
   const inside = new Set(local.keys())
   const outsideOf = pick => dep => inside.has(pick(dep).inside) && !inside.has(pick(dep).outside)
   const left = ix.dependencies.filter(outsideOf(d => ({ inside: d.blocked, outside: d.blocker })))
@@ -115,11 +121,35 @@ export function focusLayout(model, card) {
   return { positions: record(positions), lanes, owners: ownersOf(ix, card), otherBlockers: record(otherBlockers) }
 }
 
+// Each card's status is computed once. A parent is rolled up by cardStatus over its direct children, each standing in
+// as a leaf carrying its already-computed status, so the rollup rule stays cardStatus's and shared branches are not re-walked.
+const stateOf = { done: 'done', waiting: 'waiting', 'in-progress': 'in-progress', 'not-started': null }
+function statuses(ix) {
+  const status = new Map()
+  const view = new Map()
+  const settle = (id, path) => {
+    if (status.has(id)) return status.get(id)
+    if (path.has(id)) return 'not-started'
+    const kids = ix.children.get(id) ?? []
+    let result
+    if (!kids.length) result = cardStatus(ix.cards, new Map(), id)
+    else {
+      const next = new Set(path).add(id)
+      for (const kid of kids) settle(kid, next)
+      result = cardStatus(view, new Map([[id, kids]]), id)
+    }
+    status.set(id, result)
+    view.set(id, { state: stateOf[result] })
+    return result
+  }
+  for (const id of ix.cards.keys()) settle(id, new Set())
+  return status
+}
+
 // Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
 export function prerequisites(model, targets) {
   const ix = index(model)
-  const children = new Map([...ix.children].map(([id, list]) => [id, new Set(list)]))
-  const status = new Map(model.cards.map(c => [c.id, cardStatus(ix.cards, children, c.id)]))
+  const status = statuses(ix)
   const blockersOf = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
   const isBlocked = id => status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
   const reach = new Map()
