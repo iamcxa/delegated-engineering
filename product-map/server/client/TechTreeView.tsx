@@ -161,11 +161,13 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  }
  useImperativeHandle(ref, () => ({ fit: measure, reveal }))
 
+ // The model is a new object on pointer moves; routing is too costly to repeat for the same picture.
+ const routeKey = JSON.stringify([boxes, model.dependencies])
  const routes = useMemo(() => {
   const inBoxes = new Set(Object.keys(boxes))
   const live = dependencyRoutes(boxes, model.dependencies.filter(d => inBoxes.has(d.blocker) && inBoxes.has(d.blocked)))
   return lane ? [...live, ...laneRoutes(boxes, model.dependencies)] : live
- }, [boxes, model.dependencies, lane])
+ }, [routeKey])
 
  const lit = hover ?? selected
  const shown = Object.keys(boxes).filter(id => id === star || cardMap.has(id))
