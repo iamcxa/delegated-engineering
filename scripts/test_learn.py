@@ -62,6 +62,10 @@ class Fixture(unittest.TestCase):
         call = call or {"tool_name": "Bash", "tool_input": {"command": command}}
         return self.learn("guard", stdin=json.dumps({**call, "cwd": str(self.root)}))[0]
 
+    def after(self, command="true", cwd=None):
+        return self.learn("guard", "--after", stdin=json.dumps(
+            {"cwd": str(cwd or self.root), "tool_name": "Bash", "tool_input": {"command": command}}))
+
     def built(self):
         self.step("dispatch: add-item entering build", "2026-12-06T10:00:00+08:00")
         self.step("dispatch: add-item-two entering build", "2026-12-06T10:05:00+08:00")
@@ -81,26 +85,81 @@ class Fixture(unittest.TestCase):
 
 
 class Closing(Fixture):
-    CLOSES = ("spacedock merge guard add-item --verdict passed",
-              "${SPACEDOCK_BIN:-spacedock} merge guard add-item --verdict passed",
-              "${SPACEDOCK_BIN:-spacedock} status --workflow-dir docs/dev --set add-item completed=x status=done",
-              "spacedock status --set add-item 'status=done'",
-              "spacedock status --workflow-dir docs/dev --set=add-item status=done",
-              "spacedock status --workflow-dir docs/dev --archive add-item",
-              "spacedock merge guard add-item --verdict passed --workflow-dir docs/dev",
-              "spacedock merge guard --workflow-dir=docs/dev add-item --verdict=passed")
-    PASSES = ("spacedock status --workflow-dir docs/dev --set add-item status=learn",
-              "spacedock status --workflow-dir docs/review --set pr-1 status=closed",
-              "spacedock status --workflow-dir docs/review --archive pr-1",
-              "git status", "ls docs/dev", "rm -rf /tmp/elsewhere")
+    def close(self, slug="add-item", commit=True):
+        path = f"docs/dev/{slug}.md"
+        (self.root / path).write_text(CARD.replace("status: review", "status: done"))
+        if commit:
+            self.commit("close", card=path)
 
-    def test_every_close_is_refused_until_the_task_learned(self):
-        for command in self.CLOSES:
-            self.assertEqual(self.guard(command), 2, command)
+    def test_close_is_reported_after_state_change_until_reopened_or_learned(self):
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.after("echo 'spacedock merge guard add-item'")[0], 0)
+        card = self.root / "docs/dev/add-item.md"
+        card.write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close", card="docs/dev/add-item.md")
+        for _ in range(2):
+            code, out = self.after()
+            self.assertEqual(code, 2, out)
+            self.assertIn("reopen it", out)
+        card.write_text(CARD)
+        self.commit("reopen", card="docs/dev/add-item.md")
+        self.assertEqual(self.after()[0], 0)
+        card.write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close again", card="docs/dev/add-item.md")
+        self.assertEqual(self.after()[0], 2)
+        self.book(ROW.format(slug="add-item", m=10))
+        self.assertEqual(self.after()[0], 0)
 
-    def test_work_that_closes_no_task_passes(self):
-        for command in self.PASSES:
-            self.assertEqual(self.guard(command), 0, command)
+    def test_shell_variable_and_heredoc_close_are_reported(self):
+        self.assertEqual(self.after()[0], 0)
+        for style in ("variable", "heredoc"):
+            slug = "sample-" + style
+            card = self.root / "docs/dev" / (slug + ".md")
+            card.write_text(CARD)
+            self.git("add", str(card))
+            self.git("commit", "-q", "-m", "open")
+            self.assertEqual(self.after()[0], 0)
+            change = "sed 's/status: review/status: done/' \"$card\" > \"$card.tmp\"; mv \"$card.tmp\" \"$card\"; git add \"$card\"; git -c user.name=t -c user.email=t@t commit -q -m close"
+            command = f"card=docs/dev/{slug}.md; " + (change if style == "variable" else "bash <<'END'\nexport card\n" + change + "\nEND")
+            if style == "heredoc":
+                command = "export " + command
+            done = subprocess.run(["bash", "-c", command], cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            code, out = self.after(command)
+            self.assertEqual(code, 2, out)
+            self.assertIn(slug, out)
+            self.book(ROW.format(slug=slug, m=10))
+            self.assertEqual(self.after()[0], 0)
+
+    def test_pre_guard_does_not_read_bash(self):
+        self.assertEqual(self.guard("spacedock merge guard add-item --verdict passed"), 0)
+
+    def test_fetched_remote_is_proof_and_failed_fetch_does_not_judge(self):
+        remote = Path(self.tmp).parent / (Path(self.tmp).name + "-remote.git")
+        self.addCleanup(shutil.rmtree, remote, True)
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.root), str(remote)], check=True)
+        self.git("remote", "add", "origin", str(remote))
+        self.git("switch", "-q", "-c", "publish-entry")
+        self.book(ROW.format(slug="add-item", m=10))
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.git("switch", "-q", "main")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("config", "--unset-all", "remote.origin.fetch")
+        self.assertEqual(self.after(), (0, ""))
+        self.close()
+        self.assertEqual(self.after(), (0, ""))
+        self.assertEqual(self.learn("check", "."), (0, ""))
+        self.git("remote", "set-url", "origin", str(remote) + "-absent")
+        self.close("another-item")
+        for code, out in (self.learn("check", "."), self.after()):
+            self.assertNotEqual(code, 0)
+            self.assertIn("fetch failed; trunk proof unavailable", out)
+            self.assertNotIn("no readable entry", out)
+        self.git("remote", "set-url", "origin", str(remote))
+        code, out = self.after()
+        self.assertEqual(code, 2)
+        self.assertIn("docs/dev/another-item: no readable entry", out)
+        self.assertNotIn("docs/dev/add-item:", out)
 
     def test_an_edit_that_sets_the_last_stage_is_refused(self):
         card = str(self.root / "docs/dev/add-item.md")
@@ -108,98 +167,76 @@ class Closing(Fixture):
         self.assertEqual(self.guard(tool_name="Edit", tool_input={"file_path": card, "new_string": "status: learn"}), 0)
         self.assertEqual(self.guard(tool_name="Write", tool_input={"file_path": str(self.root / "notes.md"), "content": "status: done"}), 0)
 
-    def test_the_states_between_nothing_and_a_filled_entry(self):
-        close = self.CLOSES[1]
-        self.built()
-        self.assertEqual(self.guard(close), 2, "no learn dispatch")
-        self.learned()
-        self.assertEqual(self.guard(close), 2, "no entry")
+    def test_bad_wrong_workflow_and_uncommitted_entries_do_not_count(self):
+        self.assertEqual(self.after(), (0, ""))
+        self.close()
         self.book("## docs/dev/add-item x\n")
-        self.assertEqual(self.guard(close), 2, "a header alone")
-        (self.root / "LEARNING.md").write_text((ROOT / "workflows/learn/LEARNING.template.md").read_text())
-        self.book(self.learn("entry", "docs/dev", "add-item")[1])
-        self.assertEqual(self.guard(close), 2, "prose lines empty")
-        text = (self.root / "LEARNING.md").read_text().replace("Hurt:\n", "Hurt: gate refused an uncommitted card\n").replace("Skipped:\n", "Skipped: nothing\n")
-        (self.root / "LEARNING.md").write_text(text)
+        self.assertEqual(self.after()[0], 2)
+        row = ROW.format(slug="add-item", m=10)
+        self.book(row.replace("Hurt: nothing", "Hurt:"))
+        self.assertEqual(self.after()[0], 2)
+        book = self.root / "LEARNING.md"
+        book.write_text(book.read_text().replace("## docs/dev/add-item ", "## docs/dev2/add-item "))
         self.save()
-        self.assertEqual(self.guard(close), 0, "learned")
-
-    def test_an_entry_of_another_workflow_does_not_count(self):
-        self.built()
-        self.learned()
-        self.book(ROW.format(slug="add-item", m=10).replace("docs/dev/", "docs/dev2/"))
-        self.assertEqual(self.guard(self.CLOSES[0]), 2)
-
-    def test_a_call_it_cannot_parse_does_not_stop_work(self):
-        self.assertEqual(self.learn("guard", stdin="not json")[0], 0)
-
-    def test_a_stray_byte_in_the_book_does_not_turn_the_guard_off(self):
-        with (self.root / "LEARNING.md").open("ab") as handle:
+        self.assertEqual(self.after()[0], 2)
+        with book.open("ab") as handle:
             handle.write(b"\xff\xfe stray\n")
         self.save()
-        self.assertEqual(self.guard(self.CLOSES[0]), 2)
-        self.assertEqual(self.learn("check", ".")[0], 0)
+        self.assertEqual(self.after()[0], 2)
+        self.book(row, save=False)
+        self.assertEqual(self.after()[0], 2)
+        self.save()
+        self.assertEqual(self.after()[0], 0)
 
     def test_a_bad_entry_of_a_longer_slug_does_not_refuse_a_shorter_one(self):
-        (self.root / "docs/dev/add.md").write_text(CARD.replace("add-item", "add"))
-        self.step("dispatch: add entering learn", "2026-12-06T11:00:00+08:00", "docs/dev/add.md")
+        self.assertEqual(self.after(), (0, ""))
         self.book(ROW.format(slug="add", m=5))
         self.book(ROW.format(slug="add-item", m=5).replace("Hurt: nothing", "Hurt:"))
-        self.assertEqual(self.guard("spacedock merge guard add --verdict passed"), 0)
+        self.close("add")
+        self.assertEqual(self.after()[0], 0)
 
-    def test_an_operator_glued_to_the_status_still_closes(self):
-        self.assertEqual(self.guard("spacedock status --workflow-dir docs/dev --set add-item status=done;echo ok"), 2)
-
-    def test_an_entry_not_committed_on_the_trunk_does_not_close(self):
-        self.built()
+    def test_a_subject_or_report_is_not_close_proof(self):
+        self.assertEqual(self.after(), (0, ""))
         self.learned()
-        self.book(ROW.format(slug="add-item", m=75), save=False)
-        self.assertEqual(self.guard(self.CLOSES[0]), 2)
-        self.save()
-        self.assertEqual(self.guard(self.CLOSES[0]), 0)
+        self.close()
+        self.assertEqual(self.after()[0], 2)
+        self.book(ROW.format(slug="add-item", m=5))
+        self.assertEqual(self.after()[0], 0)
+        for slug, subject in (("reused", "advance: reused entering learn"),
+                              ("body", "notes\n\ndispatch: body entering learn"),
+                              ("no-report", "unrelated commit")):
+            self.git("commit", "-q", "--allow-empty", "-m", subject)
+            self.book(ROW.format(slug=slug, m=5))
+            self.close(slug)
+            self.assertEqual(self.after()[0], 0)
 
-    def test_a_reused_worker_entering_learn_is_not_a_fresh_dispatch(self):
-        self.built()
-        self.step("advance: add-item entering learn", "2026-12-06T11:15:00+08:00")
-        self.book(ROW.format(slug="add-item", m=75))
-        self.assertEqual(self.guard(self.CLOSES[0]), 2)
+    def test_no_close_on_nonterminal_or_nontask_changes(self):
+        self.assertEqual(self.after(), (0, ""))
+        (self.root / "docs/dev/add-item.md").write_text(CARD.replace("status: review", "status: build"))
+        self.commit("send back to build", card="docs/dev/add-item.md")
+        self.commit("edit review", card="docs/review/pr-1.md")
+        (self.root / "notes").mkdir()
+        (self.root / "notes/add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.commit("move a note", card="notes/add-item.md")
+        self.assertEqual(self.after(), (0, ""))
 
-    def test_the_close_the_pages_give_names_the_workflow_and_is_read(self):
+    def test_malformed_call_and_first_use_do_not_stop_work(self):
+        self.assertEqual(self.learn("guard", stdin="not json")[0], 0)
+        self.assertEqual(self.learn("guard", "--after", stdin="not json")[0], 0)
+        self.close()
+        self.assertEqual(self.after(), (0, ""))
+        self.assertEqual(self.after(), (0, ""))
+        code, out = self.learn("check")
+        self.assertEqual(code, 1)
+        self.assertIn("no remote; using local main", out)
+        self.assertIn("docs/dev/add-item: no readable entry", out)
+
+    def test_the_close_the_pages_give_names_the_workflow(self):
         pages = [ROOT / "workflows/dev/workflow/README.md", ROOT / "workflows/dev/skills/dev/SKILL.md"]
         shapes = {m for page in pages for m in re.findall(r"`(spacedock merge guard <slug>[^`]*)`", page.read_text())}
         self.assertTrue(shapes)
         for shape in shapes:
             self.assertIn("--workflow-dir docs/dev", shape)
-            self.assertEqual(self.guard(shape.replace("<slug>", "add-item")), 2, shape)
-
-    def test_rework_sends_the_task_back_and_passes(self):
-        self.assertEqual(self.guard("spacedock merge guard add-item --rework --workflow-dir docs/dev"), 0)
-        self.assertEqual(self.guard("spacedock merge guard add-item --rework; spacedock merge guard add-item --verdict passed"), 2)
-
-    def test_a_workflow_dir_binds_only_its_own_command(self):
-        query = "spacedock status --workflow-dir docs/review --where status=closed"
-        close = "spacedock merge guard add-item --verdict passed --workflow-dir docs/dev"
-        self.assertEqual(self.guard(f"{query}; {close}"), 2)
-        self.assertEqual(self.guard(f"{query}\n{close}"), 2)
-        (self.root / "docs/dev2").mkdir()
-        shutil.copy(self.root / "docs/dev/README.md", self.root / "docs/dev2/README.md")
-        (self.root / "docs/dev2/add-item.md").write_text(CARD)
-        self.step("dispatch: add-item entering learn", "2026-12-06T11:15:00+08:00", "docs/dev2/add-item.md")
-        self.book(ROW.format(slug="add-item", m=75).replace("docs/dev/", "docs/dev2/"))
-        rework = "spacedock merge guard add-item --rework --workflow-dir docs/dev"
-        self.assertEqual(self.guard(f"{rework} && {close.replace('docs/dev', 'docs/dev2')}"), 0)
-
-    def test_moving_a_file_named_like_a_task_passes(self):
-        (self.root / "notes").mkdir()
-        (self.root / "notes/add-item.md").write_text("x\n")
-        self.assertEqual(self.guard("mv notes/add-item.md notes/old-add-item.md"), 0)
-        self.assertEqual(self.guard("rm notes/add-item.md"), 0)
-
-    def test_a_learn_line_in_a_commit_body_is_not_a_dispatch(self):
-        self.built()
-        self.git("commit", "-q", "--allow-empty", "-m", "notes\n\ndispatch: add-item entering learn")
-        self.book(ROW.format(slug="add-item", m=5))
-        self.assertEqual(self.guard(self.CLOSES[0]), 2)
 
 
 class Checkouts(Fixture):
@@ -214,11 +251,6 @@ class Checkouts(Fixture):
     def test_the_key_is_the_same_from_a_worker_checkout(self):
         out = self.learn("entry", "docs/dev", "add-item", cwd=self.worker())[1]
         self.assertTrue(out.startswith("## docs/dev/add-item "), out)
-
-    def test_the_close_from_a_worker_checkout_is_read(self):
-        call = {"tool_name": "Bash", "cwd": str(self.worker()),
-                "tool_input": {"command": "spacedock merge guard add-item --verdict passed --workflow-dir docs/dev"}}
-        self.assertEqual(self.learn("guard", stdin=json.dumps(call))[0], 2)
 
     def split(self, card=CARD):
         """docs/dev declares split root; its card sits only in the state checkout (a stale copy stays inline when the caller writes one)."""
@@ -235,6 +267,45 @@ class Checkouts(Fixture):
         self.git("rm", "-q", "docs/dev/add-item.md")
         self.commit("the card moves to the state branch", card=".gitignore")
         return state
+
+    def test_close_in_a_worker_and_state_checkout_survives_cache_loss_and_packed_refs(self):
+        state = self.split()
+        self.commit("open", card="add-item.md", where=state)
+        worker = self.worker()
+        self.assertEqual(self.after(cwd=worker), (0, ""))
+        self.git("pack-refs", "--all")
+        (state / "add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.assertEqual(self.after(cwd=worker), (0, ""))
+        self.commit("close", card="add-item.md", where=state)
+        (self.root / ".git/de-learn-workflows.json").write_text("{interrupted")
+        for cwd in (state, worker, self.root):
+            code, out = self.after(cwd=cwd)
+            self.assertEqual(code, 2, out)
+            self.assertIn("docs/dev/add-item: no readable entry", out)
+        (state / "add-item.md").write_text(CARD)
+        self.assertEqual(self.after(cwd=worker)[0], 2, "an uncommitted reopen is not durable")
+        self.commit("reopen", card="add-item.md", where=state)
+        self.assertEqual(self.after(cwd=worker), (0, ""))
+
+    def test_a_newly_adopted_nested_workflow_and_page_change_are_discovered(self):
+        self.assertEqual(self.after(), (0, ""))
+        area = self.root / "teams/mobile/ops"
+        area.mkdir(parents=True)
+        (area / "README.md").write_text((self.root / "docs/dev/README.md").read_text())
+        (area / "add-item.md").write_text(CARD)
+        self.commit("open", card="teams/mobile/ops/add-item.md")
+        self.assertEqual(self.after(), (0, ""))
+        (area / "add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close", card="teams/mobile/ops/add-item.md")
+        code, out = self.after()
+        self.assertEqual(code, 2, out)
+        self.assertIn("teams/mobile/ops/add-item: no readable entry", out)
+        self.assertNotIn("docs/dev/add-item:", out)
+        (area / "README.md").write_text((area / "README.md").read_text().replace("state: $inline", "state: .spacedock-state"))
+        code, out = self.after()
+        self.assertEqual(code, 2, out)
+        self.assertIn("clone its branch there", out)
+        self.assertNotIn("no readable entry", out)
 
     def test_a_worker_checkout_finds_a_card_on_the_state_branch(self):
         state = self.split()
