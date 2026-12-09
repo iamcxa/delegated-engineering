@@ -1926,6 +1926,12 @@ def in_project(agent, root, roots):
     return bool(root and inside and max(inside, key=len) == root)
 
 
+def seated_agents(agents, owner, root, roots):
+    """Ids of the live agents inside the project labelled `seat=<owner>`."""
+    return {a["id"] for a in agents if owner and a["labels"].get("seat") == owner
+            and a["status"] not in ("closed", "error") and in_project(a, root, roots)}
+
+
 def wake_targets(notify, worktree, slug, agents, host, owner=None, root=None, roots=None):
     """The agents a stopped card's notice may reach: whoever works in its worktree, and the card's first officer:
     the live agent inside the project root labelled `seat=<owner>` when the card names an owner, else the one named
@@ -1935,8 +1941,7 @@ def wake_targets(notify, worktree, slug, agents, host, owner=None, root=None, ro
     if host == "local":
         roots = [os.path.realpath(p["root"]) for p in load_projects()] if roots is None else roots
         by_id = {a["id"]: a for a in agents}
-        seated = {a["id"] for a in agents if owner and a["labels"].get("seat") == owner
-                  and a["status"] not in ("closed", "error") and in_project(a, root, roots)}
+        seated = seated_agents(agents, owner, root, roots)
         officers = {a["labels"].get("paseo.parent-agent-id") for a in targets.values() if a["labels"].get("task") == slug}
         for officer in seated or {o for o in officers if o in by_id} or {notify}:
             targets.setdefault(officer, by_id.get(officer))
@@ -1987,7 +1992,7 @@ def stopped_notice(root, workflow, slug, stage, activity, minutes):
             (NOTICE_HEAD, slug, os.path.relpath(workflow, root), root, stage, activity[:12], minutes))
 
 
-def stopped_work_project(project, agents, t, decisions, listings=None):
+def stopped_work_project(project, agents, t, decisions, listings=None, board=None):
     root = os.path.realpath(project["root"])
     failure = []
     limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
@@ -1996,15 +2001,20 @@ def stopped_work_project(project, agents, t, decisions, listings=None):
     host = project.get("notify_host", "local")
     for definition in workflow_dirs(root, project):
         try:
-            stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions)
+            stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions, board)
         except StepFailed as e:
             failure.append(str(e))
+            if board is not None:
+                board["unsure"].add("stopped:" + root)
             log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(definition.rstrip("/")), e))
+    if board is not None:
+        board["seen"].add("stopped:" + root)
     if listings is not None:
         listings.append({"root": root, "listed": not failure, **({"error": failure[0][:200]} if failure else {})})
 
 
-def stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions):
+def stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions, board=None):
+    scope = "stopped:" + root
     for slug, stage, rel, fields in working_cards(root, definition, t, decisions):
         if fields.get("wait", {}).get("state") == "waiting":
             continue
@@ -2013,6 +2023,8 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
             activity = card_activity(root, definition, slug, worktree, limit, t)
         except StepFailed as e:
             log("STOPPED-WORK-ERROR %s %s" % (slug, e))
+            if board is not None:
+                board["unsure"].add(scope)
             continue
         if not activity or (t - activity[1]).total_seconds() / 60 < limit:
             continue
@@ -2021,6 +2033,8 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
             recorded = card_path(root, definition, slug)
         except StepFailed as e:
             log("STOPPED-WORK-ERROR %s no card file to track: %s" % (slug, e))
+            if board is not None:
+                board["unsure"].add(scope)
             continue
         owner = fields.get("owner")
         if owner is not None and not OWNER_RE.fullmatch(owner):
@@ -2029,6 +2043,12 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
                 log("STOPPED-WORK-ERROR %s owner %r is not a seat name; ignored" % (slug, owner[:64]))
             owner = None
         targets = wake_targets(project["notify"], worktree, slug, agents, host, owner, root)
+        if board is not None:
+            lost = host == "local" and owner is not None and not seated_agents(agents, owner, root, board["roots"])
+            late = unacted_since(board["journal"], root, definition, slug, stage, t, project.get("unacted_minutes"))
+            if lost or late:
+                board_want(board, scope, "card|%s|%s|%s|%s" % (root, os.path.basename(definition.rstrip("/")), slug, stage),
+                           "ticket", stopped_ticket(slug, stage, activity[1], minutes, owner, lost, late))
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue
@@ -2172,22 +2192,268 @@ def stopped_work_step(t):
     projects = load_projects()
     if not projects:
         return
+    board = board_new(projects)
+    try:
+        stopped_work_pass(t, projects, board)
+    finally:
+        board_step(t, projects, board)
+
+
+def stopped_work_pass(t, projects, board):
     try:
         acted_step(t)
     except OSError as e:
         log("ACTED-ERROR %s" % type(e).__name__)
+    try:
+        with service_journal() as stream:
+            board["journal"] = journal_read(stream)
+    except FileNotFoundError:
+        pass
     agents = listed_agents()
     decisions, listings = [], []
     for project in projects:
         try:
-            stopped_work_project(project, agents, t, decisions, listings)
+            stopped_work_project(project, agents, t, decisions, listings, board)
         except StepFailed as e:
+            board["unsure"].add("stopped:" + os.path.realpath(project["root"]))
             listings.append({"root": os.path.realpath(project["root"]), "listed": False, "error": str(e)[:200]})
             log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(project["root"]), e))
     try:
         atomic_write(WAITING_DECISIONS, {"decided_at": now().isoformat(), "projects": listings, "cards": decisions})
     except OSError as e:
         log("WAITING-DECISIONS-ERROR %s" % type(e).__name__)
+
+
+# ------------------------------------------------ what needs the Captain, into Progress
+
+PROGRESS_ITEMS = os.path.join(STATE, "progress-items.json")
+PROGRESS_CMD = os.environ.get("WATCHER_PROGRESS", "paseo-progress")
+PASEO_HOME = os.environ.get("PASEO_HOME") or os.path.join(HOME, ".paseo")
+UNACTED_DEFAULT_MIN = 60
+COUNCIL_DAYS = 2
+SCHEDULE_GRACE_MIN = 15
+# The progress command files its run under the nearest .git of its working directory and, from these, a Paseo agent
+# or workspace: the watcher is none of them, and its items belong to the main checkout's run.
+PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")
+
+
+def board_new(projects):
+    """What one pass wants on the board. `want` maps an item key to its scope and spec; a scope in `seen` was read
+    this pass and one in `unsure` was read only in part, so an item of it is never resolved on this pass's word."""
+    return {"want": {}, "seen": set(), "unsure": set(), "journal": {}, "projects": projects,
+            "roots": [os.path.realpath(p["root"]) for p in projects]}
+
+
+def board_want(board, scope, key, kind, spec):
+    board["want"][key] = {"scope": scope, "kind": kind, "spec": spec}
+
+
+def unacted_since(journal, root, definition, slug, stage, t, minutes):
+    """True when the newest delivered stopped-work notice for this card at this stage has gone unacted for `minutes`."""
+    if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or minutes <= 0:
+        minutes = UNACTED_DEFAULT_MIN
+    delivered = [e["notified_at"] for e in journal.values()
+                 if e.get("kind") == STOPPED_KIND and e.get("root") == root and e.get("workflow") == definition
+                 and e.get("slug") == slug and e.get("stage") == stage and e.get("notified_at")
+                 and not e.get("acted_at") and not e.get("closed_at")]
+    return bool(delivered) and minutes_since(max(delivered, key=parse), t) >= minutes
+
+
+def stopped_ticket(slug, stage, quiet_since, minutes, owner, lost, late):
+    why = "its owner cannot be found" if lost else "its notice went unacted"
+    return {"title": "%s stopped at %s, quiet %d min since %s, owner %s: %s" % (
+        slug, stage, minutes, iso(quiet_since), owner or "not named", why), "status": "blocked"}
+
+
+def main_checkout(root):
+    """The repository's own checkout for a project root (a linked worktree's common git dir sits in it)."""
+    rc, out, _ = run_in(root, ["git", "-c", "core.fsmonitor=false", "-C", root, "rev-parse", "--path-format=absolute",
+                               "--git-common-dir"])
+    common = out.strip()
+    return os.path.dirname(common) if rc == 0 and os.path.basename(common) == ".git" else root
+
+
+def council_step(project, root, t, board):
+    """A council card that tallied `his`, was decided lately and has no question number written yet."""
+    scope = "council:" + root
+    council = os.path.join(root, "docs", "council")
+    if not os.path.isdir(council):
+        board["seen"].add(scope)
+        return
+    try:
+        cards = card_listing(root, council)
+    except StepFailed as e:
+        board["unsure"].add(scope)
+        log("PROGRESS-ERROR council %s" % e)
+        return
+    for card in cards:
+        slug, decided = card.get("slug"), card.get("decided")
+        if card.get("verdict") != "his" or card.get("applied_to") or card.get("archived") or not isinstance(slug, str):
+            continue
+        try:
+            age = minutes_since(decided if "T" in str(decided) else "%sT00:00:00Z" % decided, t)
+        except (ValueError, TypeError):
+            continue
+        if age > COUNCIL_DAYS * 24 * 60:
+            continue
+        choice = card.get("choice") if isinstance(card.get("choice"), str) and card.get("choice") else "see the card"
+        board_want(board, scope, "council|%s|%s" % (root, slug), "question", {
+            "title": "Council ruling for %s is his" % slug[:60],
+            "question": "%s The council handed this to you (tally: his). The option most members recommended is %s."
+                        % (str(card.get("title") or slug)[:200], choice),
+            "recommend": choice, "background": "Council card %s in %s." % (slug, root)})
+    board["seen"].add(scope)
+
+
+def schedules_step(t, board):
+    """Active schedules whose latest run failed, or whose next run is overdue by SCHEDULE_GRACE_MIN."""
+    directory = os.path.join(PASEO_HOME, "schedules")
+    try:
+        names = sorted(n for n in os.listdir(directory) if n.endswith(".json"))
+    except FileNotFoundError:
+        names = []
+    except OSError as e:
+        board["unsure"].add("schedules")
+        log("PROGRESS-ERROR schedules %s" % type(e).__name__)
+        return
+    for name in names:
+        try:
+            with open(os.path.join(directory, name)) as f:
+                record = json.load(f)
+            sid, status = record["id"], record["status"]
+            runs = [r for r in record.get("runs", []) if isinstance(r, dict)]
+            if not isinstance(sid, str) or not isinstance(status, str):
+                raise ValueError("no id or status")
+            if status != "active":
+                continue
+            label = str(record.get("name") or sid)[:60]
+            last = max(runs, key=lambda r: parse(r.get("scheduledFor") or r.get("startedAt")), default=None)
+            if last and last.get("status") == "failed":
+                board_want(board, "schedules", "schedule|%s|failed|%s" % (sid, last.get("id")), "ticket", {
+                    "title": "Schedule %s: its run of %s failed" % (label, last.get("scheduledFor") or last.get("startedAt")),
+                    "status": "blocked"})
+            due = record.get("nextRunAt")
+            if due and minutes_since(due, t) >= SCHEDULE_GRACE_MIN:
+                board_want(board, "schedules", "schedule|%s|missed|%s" % (sid, due), "ticket", {
+                    "title": "Schedule %s: the run due %s has not happened" % (label, due), "status": "blocked"})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            board["unsure"].add("schedules")
+            log("PROGRESS-ERROR schedules %s unreadable" % name[:40])
+    board["seen"].add("schedules")
+
+
+def progress_call(cwd, args):
+    env = {k: v for k, v in os.environ.items() if k not in PROGRESS_ENV_DROP}
+    try:
+        p = subprocess.run([PROGRESS_CMD, *args], capture_output=True, text=True, timeout=45, cwd=cwd, env=env)
+    except subprocess.TimeoutExpired:
+        return 124, "timeout after 45s"
+    except OSError as e:
+        return 127, str(e)
+    return p.returncode, p.stdout + p.stderr
+
+
+def progress_add(cwd, item):
+    """File the item in the run of the checkout at `cwd`; the new reference (T3, Q2) or raises StepFailed."""
+    spec = item["spec"]
+    if item["kind"] == "ticket":
+        args = ["ticket", "add", spec["title"], "--estimate", "1", "--status", spec["status"]]
+        found = r"Added (T\d+)"
+    else:
+        args = ["question", "ask", spec["title"], spec["question"], "--recommend", spec["recommend"],
+                "--background", spec["background"]]
+        found = r"Asked (Q\d+)"
+    rc, text = progress_call(cwd, args)
+    if rc != 0 and "is finished" in text:
+        rc, text = progress_call(cwd, ["start", "Needs the Captain"])
+        rc, text = progress_call(cwd, args) if rc == 0 else (rc, text)
+    match = re.search(found, text) if rc == 0 else None
+    if not match:
+        raise StepFailed("progress %s exit %s: %s" % (" ".join(args[:2]), rc, text.strip()[:160]))
+    return match.group(1)
+
+
+def progress_resolve(cwd, rec):
+    """Close an item whose cause cleared; True when it is closed or already gone from the run."""
+    ref = rec["ref"]
+    if rec["kind"] == "ticket":
+        rc, text = progress_call(cwd, ["ticket", "update", ref, "--status", "done"])
+        return rc == 0 or "No ticket" in text or "is finished" in text
+    rc, text = progress_call(cwd, ["show"])
+    if rc != 0:
+        raise StepFailed("progress show exit %s" % rc)
+    waiting = re.search(r"(?m)^Questions waiting\n((?:[ \t]+.*\n?)*)", text)
+    if not waiting or not re.search(r"(?m)^\s+%s \(" % ref, waiting.group(1)):
+        return True  # answered by the Captain, or no longer in this run: his record stays as it is
+    rc, text = progress_call(cwd, ["question", "remove", ref])
+    return rc == 0 or "No question" in text
+
+
+def board_step(t, projects, board):
+    """Reconcile the board with what this pass found. A failure here is logged and never stops the watcher."""
+    try:
+        for project in projects:
+            root = os.path.realpath(project["root"])
+            try:
+                council_step(project, root, t, board)
+            except Exception as e:
+                board["unsure"].add("council:" + root)
+                log("PROGRESS-ERROR council %s" % type(e).__name__)
+        schedules_step(t, board)
+        progress_sync(board)
+    except Exception as e:
+        log("PROGRESS-ERROR %s" % type(e).__name__)
+
+
+def progress_sync(board):
+    try:
+        with open(PROGRESS_ITEMS) as f:
+            kept = json.load(f)
+        if not isinstance(kept, dict):
+            raise ValueError("not a mapping")
+    except FileNotFoundError:
+        kept = {}
+    except (OSError, ValueError) as e:
+        log("PROGRESS-ERROR progress-items.json unreadable (%s); nothing written this pass" % type(e).__name__)
+        return
+    want, failed = board["want"], []
+    checkouts = {}
+
+    def checkout(root):
+        if root not in checkouts:
+            checkouts[root] = main_checkout(root)
+        return checkouts[root]
+
+    for key, rec in list(kept.items()):
+        scope = rec.get("scope")
+        if key in want or scope in board["unsure"] or scope not in board["seen"]:
+            continue
+        try:
+            if progress_resolve(rec["cwd"], rec):
+                del kept[key]
+                atomic_write(PROGRESS_ITEMS, kept)
+            else:
+                failed.append("resolve %s" % rec.get("ref"))
+        except (StepFailed, KeyError, OSError) as e:
+            failed.append("resolve %s: %s" % (rec.get("ref"), e))
+    first = board["roots"][0] if board["roots"] else None
+    for key, item in want.items():
+        if key in kept:
+            continue
+        # Cards and council rulings go to their own project's main checkout; schedules, which belong to no
+        # project, go to the first registered project's.
+        root = item["scope"].split(":", 1)[1] if ":" in item["scope"] else first
+        if root is None:
+            continue
+        cwd = checkout(root)
+        try:
+            ref = progress_add(cwd, item)
+            kept[key] = {"ref": ref, "kind": item["kind"], "scope": item["scope"], "cwd": cwd}
+            atomic_write(PROGRESS_ITEMS, kept)
+        except (StepFailed, OSError) as e:
+            failed.append(str(e))
+    if failed:
+        log("PROGRESS-ERROR %d item(s) not written: %s" % (len(failed), failed[0][:200]))
 
 
 def one_line(w):
