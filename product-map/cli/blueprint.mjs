@@ -83,6 +83,12 @@ const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeo
 const ASSET = 'asset:'
 const uploaded = (record) => record.typeName === 'asset' && typeof record.props?.src === 'string' && record.props.src.startsWith(ASSET)
 const derived = (id) => id.startsWith('page:product-') || id.startsWith('shape:product-')
+// An agent's view switch is passing state of the room, not part of the drawing a tldraw file carries.
+const unswitched = (record) => {
+  if (record.typeName !== 'document' || !record.meta?.blueprintView) return record
+  const { blueprintView, ...meta } = record.meta
+  return { ...record, meta }
+}
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 class Refusal extends Error {
@@ -251,7 +257,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const out = flags.get('out')
       if (!out) throw new Refusal('--out is required.', cmd('export', '--out map.tldr'))
       const snapshot = await getDoc(base)
-      const records = snapshot.documents.map(({ state }) => state).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const records = snapshot.documents.map(({ state }) => unswitched(state)).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       const target = resolve(out)
       let existing
       try { existing = realpathSync(target) } catch {}
@@ -283,7 +289,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const tlschema = (await import('@tldraw/tlschema')).createTLSchema()
     const migrated = tlschema.migrateStoreSnapshot({ store: Object.fromEntries(file.records.map((record) => [record.id, record])), schema: file.schema })
     if (migrated.type !== 'success') throw new Refusal(`${input} was written by a tldraw this canvas cannot read (${migrated.reason}). Nothing was replaced.`, cmd('levels'))
-    const records = Object.values(migrated.value)
+    const records = Object.values(migrated.value).map(unswitched)
     const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
     const missing = [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
     if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
@@ -314,7 +320,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       else if (!heldFresh.equals(bytes)) throw new Refusal(`The canvas holds other bytes under both ${name} and ${fresh}. Nothing was replaced.`, cmd('levels'))
     }
     const drawn = records.filter(({ id }) => !derived(id)).map((record) => uploaded(record) && renamed.has(record.props.src.slice(ASSET.length)) ? { ...record, props: { ...record.props, src: ASSET + renamed.get(record.props.src.slice(ASSET.length)) } } : record)
-    const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
+    const now = new Map((await getDoc(base)).documents.map(({ state }) => unswitched(state)).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
     const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
     const homeless = drawn.filter(({ parentId }) => typeof parentId === 'string' && parentId.startsWith('page:') && !pages.has(parentId)).map(({ id, parentId }) => ({ id, page: parentId }))
     if (homeless.length) throw new Refusal(`These drawn records sit on pages of cards the map file no longer has, so the canvas would hold them with no page: ${homeless.map(({ id, page }) => `${id} on ${page}`).join(', ')}. Nothing was replaced; put those cards back in the map, or export again from a canvas without them.`, cmd('levels'))

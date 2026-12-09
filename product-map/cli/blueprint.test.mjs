@@ -1398,6 +1398,10 @@ test('a view switch reaches the room document, survives load, and an unknown car
   assert.deepEqual((await held()).meta.productMap, before.meta.productMap)
   assert.equal((await fetch(`${svc.service}/product-map-api/load`, { method: 'POST', body: '{}' })).status, 200)
   assert.deepEqual((await held()).meta.blueprintView, switched)
+  const out = join(dir, 'switch.tldr')
+  assert.equal((await apply(svc.service, svc.mapFile, 'export', '--out', out)).code, 0)
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).records.find(({ typeName }) => typeName === 'document').meta.blueprintView, undefined)
+  assert.deepEqual((await apply(svc.service, svc.mapFile, 'import', '--in', out)).out.change.change, [])
 })
 
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {
