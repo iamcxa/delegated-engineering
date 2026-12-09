@@ -113,7 +113,9 @@ else:
                 self.env['MERGE_ANSWER'] = answer
                 done = self.call('owner/repo', '7', HEAD)
                 self.assertEqual(done.returncode, 2)
-                self.assertEqual(len(self.calls()), 2)
+                calls = self.calls()
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[1][:3], ['api', '-X', 'PUT'])
                 self.assertEqual(len(done.stderr.splitlines()), 1)
 
     def test_failure_without_json_exits_two(self):

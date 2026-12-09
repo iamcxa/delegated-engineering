@@ -5,7 +5,7 @@
 
 Prints, for every review card (open, closed and archived), each `## Deferred` line whose file is one of the
 paths or lies under a path that is a folder, as `<file> | <review slug>/<finding id> | <summary>`. Paths are
-repository-relative. Prints nothing and exits 0 when none match; exits 1 without arguments and 2 when the folder does not exist.
+repository-relative. Prints nothing and exits 0 when none match; exits 1 without arguments 2 when the folder does not exist and 3 when its state checkout is not checked out.
 It reads the `## Deferred` section of a review card and skips fenced blocks; other Markdown constructs
 (indented code, block quotes, comments) are not interpreted.
 """
