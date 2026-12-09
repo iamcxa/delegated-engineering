@@ -117,6 +117,12 @@ type BoardControls = {
   knownBatches: string[]
   onSave: (settings: BatchSettings) => Promise<boolean>
  }
+ view?: {
+  mode: 'board' | 'tree'
+  set: (mode: 'board' | 'tree') => void
+  zoom: { percent: number; floor: boolean; ceiling: boolean; zoomIn: () => void; zoomOut: () => void; fit: () => void; toSelection?: () => void }
+  focus: { disabled: boolean; tooltip: string; run: () => void }
+ }
  commandPalette?: {
   open: boolean
   setOpen: (open: boolean) => void
@@ -1059,6 +1065,22 @@ function ZoomMenuItems({
  )
 }
 
+function TreeZoomMenuItems({ zoom, onDone }: {
+ zoom: NonNullable<BoardControls['view']>['zoom']
+ onDone: () => void
+}) {
+ const mt = useMapT()
+ return (
+  <>
+   <MapMenuItem icon="zoom" onClick={() => { zoom.fit(); onDone() }}>{mt('chrome.fitAll')}</MapMenuItem>
+   <MapMenuDivider />
+   <MapMenuItem icon="zoom" disabled={zoom.ceiling} onClick={zoom.zoomIn}>{mt('chrome.zoomIn')}</MapMenuItem>
+   <MapMenuItem icon="zoom" disabled={zoom.floor} title={zoom.floor ? mt('tree.zoomFloor') : undefined} onClick={zoom.zoomOut}>{mt('chrome.zoomOut')}</MapMenuItem>
+   <MapMenuItem icon="zoom" disabled={!zoom.toSelection} onClick={() => { zoom.toSelection?.(); onDone() }}>{mt('chrome.zoomToSelection')}</MapMenuItem>
+  </>
+ )
+}
+
 function CanvasOptionsMenu({
  roomId,
  frozen,
@@ -1479,7 +1501,8 @@ function CanvasOptionsMenu({
 export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; frozen: boolean }) {
  const editor = useEditor()
  const mt = useMapT()
- const { back, breadcrumbs, outline, batch, commandPalette } = useValue(productMapControls(editor))
+ const { back, breadcrumbs, outline, batch, commandPalette, view } = useValue(productMapControls(editor))
+ const treeOpen = view?.mode === 'tree'
  const zoom = useValue('zoom', () => Math.round(editor.getZoomLevel() * 100), [editor])
  const portal = editor.getContainer().closest('.product-map-canvas')
  const utilityTrigger = useRef<HTMLButtonElement>(null)
@@ -1570,7 +1593,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
 
  const hasAnnotationToolActive = activeToolState.id !== 'select' && activeToolState.id !== 'hand'
  const canInsertMedia = Boolean(actions['insert-embed'] || actions['insert-media'])
- const hasBreadcrumbs = Boolean(breadcrumbs && breadcrumbs.length > 0)
+ const hasBreadcrumbs = !treeOpen && Boolean(breadcrumbs && breadcrumbs.length > 0)
  const isNested = Boolean(breadcrumbs && breadcrumbs.length > 1)
  const homeCrumb = hasBreadcrumbs ? breadcrumbs![0] : undefined
  const middleCrumbs = isNested ? breadcrumbs!.slice(1, -1) : []
@@ -1622,7 +1645,17 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      </MapButton>
     </div>
     <span className="map-header-divider" aria-hidden="true" />
-    {back && (
+    {view && (
+     <div className="tt-view-switch" role="group" aria-label={mt('view.switchAria')}>
+      <MapButton size="sm" icon="canvas" data-testid="product-map.view-board" aria-pressed={!treeOpen} title={mt('view.boardTitle')} onClick={() => view.set('board')}>
+       <span className="map-header-btn-label">{mt('view.board')}</span>
+      </MapButton>
+      <MapButton size="sm" icon="tree" data-testid="product-map.view-tree" aria-pressed={treeOpen} title={mt('view.treeTitle')} onClick={() => view.set('tree')}>
+       <span className="map-header-btn-label">{mt('view.tree')}</span>
+      </MapButton>
+     </div>
+    )}
+    {back && !treeOpen && (
      <MapButton
       size="sm"
       icon="back"
@@ -1764,7 +1797,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
         aria-label={mt('icon.zoom')}
         onClick={() => setPopup(popup === 'zoom' ? null : 'zoom')}
        >
-        {zoom}% ▾
+        {treeOpen ? Math.round(view!.zoom.percent) : zoom}% ▾
        </MapButton>
        {popup === 'zoom' && (
         <MapPopover
@@ -1774,7 +1807,9 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
           zoomTrigger.current?.focus()
          }}
         >
-         <ZoomMenuItems portal={portal} onDone={() => setPopup(null)} />
+         {treeOpen
+          ? <TreeZoomMenuItems zoom={view!.zoom} onDone={() => setPopup(null)} />
+          : <ZoomMenuItems portal={portal} onDone={() => setPopup(null)} />}
         </MapPopover>
        )}
       </div>
@@ -1819,7 +1854,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
     aria-label={mt('chrome.toolsAria')}
     onPointerDown={event => event.stopPropagation()}
    >
-    {add && (
+    {add && !treeOpen && (
      <MapButton
       variant="primary"
       icon="add"
@@ -1840,18 +1875,30 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      className="map-shelf-icon-btn"
      tooltip={mt('icon.select')}
      aria-label={mt('icon.select')}
-     aria-pressed={activeToolState.id === 'select'}
+     aria-pressed={treeOpen || activeToolState.id === 'select'}
      onClick={() => chooseTool('select')}
     />
-    <MapButton
+    {!treeOpen && <MapButton
      icon="move"
      className="map-shelf-icon-btn"
      tooltip={mt('icon.move')}
      aria-label={mt('icon.move')}
      aria-pressed={activeToolState.id === 'hand'}
      onClick={() => chooseTool('hand')}
-    />
-    {!readonly && (
+    />}
+    {treeOpen && view && (
+     <MapButton
+      icon="focus"
+      className="map-shelf-icon-btn extra-shelf-focus"
+      tooltip={view.focus.tooltip}
+      data-testid="product-map.shelf-focus"
+      aria-label={mt('focus.label')}
+      aria-keyshortcuts="F"
+      disabled={view.focus.disabled}
+      onClick={view.focus.run}
+     />
+    )}
+    {!readonly && !treeOpen && (
      <MapButton
       ref={toolsTrigger}
       icon="annotation"
@@ -2011,6 +2058,16 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
       }}
      >
       <ProductMapLegendBody />
+      {treeOpen && <>
+       <div className="ia-legend-row">
+        <span className="ia-legend-heading">{mt('legend.treeMarks')}</span>
+        <span>{mt('legend.treeMarksBody')}</span>
+       </div>
+       <div className="ia-legend-row">
+        <span className="ia-legend-heading">{mt('focus.label')}</span>
+        <span>{mt('legend.treeFocusHint')}</span>
+       </div>
+      </>}
      </MapPopover>
     )}
    </div>

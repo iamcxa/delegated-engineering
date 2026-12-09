@@ -84,7 +84,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
 export function ProductMapDetail({
  item, parents, parentIds, allOutcomes, ownerMilestones, progress, statusSummary,
  workloadInfo, knownBatches, batchSettings, readonly, initialField, fieldNonce,
- saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose,
+ saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, treeActions,
 }: {
  item: DetailItem
  parents: string[]
@@ -108,6 +108,8 @@ export function ProductMapDetail({
  onOpenBatchSettings?: () => void
  onClearError: () => void
  onClose: () => void
+ chips?: ReactNode
+ treeActions?: ReactNode
 }) {
  const mt = useMapT()
  const locale = useMapLocale()
@@ -458,6 +460,7 @@ export function ProductMapDetail({
     <div className="product-map-detail-meta">
      <MapTypeIcon type={cardType} label={cardTypeLabel(cardType, locale)} showLabel className="product-map-detail-type" />
      <SharedParentsBadge parents={parents} />
+     {chips}
     </div>
    }
    actions={
@@ -845,6 +848,8 @@ export function ProductMapDetail({
     <p role="alert" className="product-map-warning ia-appetite-warning">⚠ {workloadSummary.full}</p>
    )}
   </section>
+
+  {treeActions}
 
   {isBet && <section aria-label={mt('detail.milestonesSection')}>
    <div className="product-map-detail-section-title">
