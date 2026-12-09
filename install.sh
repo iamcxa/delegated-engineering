@@ -26,6 +26,14 @@ if ! command -v paseo >/dev/null 2>&1; then
   [ -z "${DE_NIGHTLY_PROJECT:-}" ] || echo "Paseo is not on PATH: the nightly pass was not scheduled; run it by hand (docs/learn/README.md, \"The nightly pass\")."
   exit 0
 fi
+scheduled() {
+  local id seen
+  for id in $(paseo schedule ls --all --json 2>/dev/null | awk -v n="\"name\": \"$1\"," '/"id": "/ { id = $2; gsub(/[",]/, "", id) } index($0, n) { print id }'); do
+    seen=$(paseo schedule inspect "$id" --json 2>/dev/null) || continue
+    if printf '%s\n' "$seen" | grep -Eq '^  "status": "active",?$' && printf '%s\n' "$seen" | grep -Fq "\"cwd\": \"$2\""; then return 0; fi
+  done
+  return 1
+}
 if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
   project=$(cd "$DE_NIGHTLY_PROJECT" 2>/dev/null && pwd) || project=
   zone=${DE_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')}
@@ -34,7 +42,7 @@ if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
     echo "DE_NIGHTLY_PROJECT is not a project with docs/learn/README.md: the nightly pass was not scheduled." >&2
   elif [ -z "$zone" ]; then
     echo "The host's time zone could not be read; set DE_TIMEZONE=<iana> to schedule the nightly pass." >&2
-  elif paseo schedule ls --all --json 2>/dev/null | grep -Fq "\"name\": \"$name\""; then
+  elif scheduled "$name" "$project"; then
     echo "The nightly pass is already scheduled ($name)."
   elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
       --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --archive-on-finish; then

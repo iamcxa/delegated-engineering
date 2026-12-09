@@ -33,6 +33,7 @@ import sys
 import tempfile
 from contextlib import redirect_stderr
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -271,12 +272,20 @@ def numbers(path, since=None):
     return "\n".join(lines + [f"PROBLEM {p}" for p in problems]), 1 if problems else 0
 
 
-def task_pages(root, kind="task"):
+@lru_cache(maxsize=None)
+def workflow_pages(root):
+    """{entity-type: [page]} of the project's workflow pages, listed with one `git ls-files` per process."""
     paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                 "--", ":(glob)**/README.md").split("\0")
-    return [page for name in sorted(set(paths) - {""})
-            if not re.fullmatch(r"workflows/[^/]+/workflow/README\.md", name)
-            and (page := root / name).is_file() and field(front(page), "entity-type") == kind]
+    found = {}
+    for name in sorted(set(paths) - {""}):
+        if not re.fullmatch(r"workflows/[^/]+/workflow/README\.md", name) and (page := root / name).is_file():
+            found.setdefault(field(front(page), "entity-type"), []).append(page)
+    return found
+
+
+def task_pages(root, kind="task"):
+    return workflow_pages(root).get(kind, [])
 
 
 def waiting_changes(root):
@@ -294,8 +303,22 @@ def waiting_changes(root):
         base = cards_folder(page.parent)
         for card in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"), *base.glob("_archive/*/index.md")]:
             if card.name != "README.md":
-                named.add(field(front(card), "asked_by"))
+                named.add(re.sub(r"\s+#.*$", "", field(front(card), "asked_by")))
     return [slug for slug in sorted(slugs) if f"learn/{slug}" not in named]
+
+
+def warm(root):
+    """Ask Spacedock for the task, learning and council card folders at once, so the lookups overlap; each answer is kept by `state_root.resolve`."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def look(page):
+        try:
+            cards_folder(page.parent)
+        except SystemExit:
+            pass
+    pages = [p for kind in ("task", "change", "council") for p in task_pages(root, kind)]
+    with ThreadPoolExecutor(max_workers=max(1, len(pages))) as pool:
+        list(pool.map(look, pages))
 
 
 def task_project(start):
@@ -725,6 +748,8 @@ def main(argv):
                     print("Rulings check skipped: the plan workflow's state checkout docs/plan/.spacedock-state is missing.")
             except (OSError, UnicodeDecodeError) as error:
                 print(f"Rulings check skipped: cannot read docs/plan/README.md: {error}")
+        if hook:
+            warm(project)
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))

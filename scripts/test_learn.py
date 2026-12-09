@@ -891,6 +891,11 @@ class WaitingChanges(Fixture):
         code, out = self.hook()
         self.assertEqual((code, out), (0, "First officer: put learn/a to the council.\n"))
 
+    def test_a_trailing_comment_on_asked_by_still_names_the_change(self):
+        self.change("a")
+        self.council("ask-a", "learn/a # raised by the first officer")
+        self.assertEqual(self.hook(), (0, ""))
+
     def test_an_archived_council_card_still_names_the_change(self):
         self.change("a")
         self.council("ask-a", "learn/a", where="docs/council/_archive")
@@ -919,11 +924,6 @@ class WaitingChanges(Fixture):
         self.assertEqual(out, "First officer: put learn/open to the council.\n")
         looked = self.calls.read_text().splitlines()
         self.assertCountEqual(looked, ["docs/dev", "docs/learn", "docs/council"], looked)
-
-    def test_with_no_proposed_change_the_council_folder_is_not_looked_up(self):
-        self.change("t", status="trial")
-        self.assertEqual(self.hook(), (0, ""))
-        self.assertNotIn("docs/council", self.calls.read_text().splitlines())
 
 
 class Check(Fixture):

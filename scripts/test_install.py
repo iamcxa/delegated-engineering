@@ -13,6 +13,7 @@ FAKE_PASEO = textwrap.dedent("""\
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
       "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '{"error": {}}'; exit 1 ;;
+      "schedule inspect") [ -f "$INSPECT_DIR/$3" ] && cat "$INSPECT_DIR/$3"; exit 0 ;;
       "schedule ls") [ -f "$SCHEDULES" ] && cat "$SCHEDULES" || echo '[]'; exit 0 ;;
       "schedule create") [ -n "${FAIL_SCHEDULE:-}" ] && exit 1 ;;
       "plugin install") case "$3" in git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
@@ -29,7 +30,7 @@ def listing(identity, path):
 
 
 class Install(unittest.TestCase):
-    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None):
+    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None, inspect=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
@@ -43,6 +44,10 @@ class Install(unittest.TestCase):
         if ls is not None:
             (work / "ls.json").write_text(ls + "\n")
         env.update(extra or {})
+        (work / "inspect").mkdir()
+        env["INSPECT_DIR"] = str(work / "inspect")
+        for key, text in (inspect or {}).items():
+            (work / "inspect" / key).write_text(text)
         if schedules is not None:
             (work / "schedules.json").write_text(schedules)
             env["SCHEDULES"] = str(work / "schedules.json")
@@ -140,13 +145,34 @@ class Install(unittest.TestCase):
         self.assertTrue(creates[0].endswith(f"--name de-nightly-pass-{folder.name} --cwd {folder} --archive-on-finish"), creates[0])
         self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
 
-    def test_a_schedule_already_made_is_not_made_twice(self):
+    @staticmethod
+    def inspected(cwd, status="active"):
+        return json.dumps({"id": "x", "status": status, "target": {"type": "new-agent", "config": {"cwd": str(cwd)}}}, indent=2)
+
+    def listed(self, folder):
+        return json.dumps([{"id": "x", "name": f"de-nightly-pass-{folder.name}", "status": "active"}], indent=2)
+
+    def test_a_schedule_already_made_for_this_project_is_not_made_twice(self):
         folder = self.project()
-        listed = json.dumps([{"id": "x", "name": f"de-nightly-pass-{folder.name}"}], indent=2)
-        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"}, schedules=listed)
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"},
+                                     schedules=self.listed(folder), inspect={"x": self.inspected(folder)})
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse([c for c in calls if "schedule create" in c], calls)
         self.assertIn("already scheduled", run.stdout)
+
+    def test_a_schedule_of_the_same_name_for_another_project_does_not_stand_in(self):
+        folder = self.project()
+        other = Path(tempfile.mkdtemp()).resolve() / folder.name
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"},
+                                     schedules=self.listed(folder), inspect={"x": self.inspected(other)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len([c for c in calls if "schedule create" in c]), 1, calls)
+
+    def test_a_paused_schedule_for_this_project_does_not_stand_in(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"},
+                                     schedules=self.listed(folder), inspect={"x": self.inspected(folder, "paused")})
+        self.assertEqual(len([c for c in calls if "schedule create" in c]), 1, calls)
 
     def test_a_failed_schedule_does_not_fail_the_install(self):
         folder = self.project()
