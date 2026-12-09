@@ -80,7 +80,7 @@ jobs:
               .github/workflows/ci.yml) adr=true; watcher=true; map=true; blueprint=true; plugin=true ;;
               extensions/adr/*) adr=true ;;
               watcher/*) watcher=true ;;
-              scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
+              bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
               product-map/*) map=true; blueprint=true ;;
               paseo-plugin/*) plugin=true ;;
             esac
