@@ -3831,7 +3831,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         repo, _state, env = build_metrics_sources(self.root)
         self.env.update(env)
-        self.write(self.instance / "projects.json", [{"root": str(repo), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(repo), "notify": "chief", "progress_workspace": self.WS}])
         return repo
 
     def test_metrics_run_writes_the_tables_and_replaces_the_deliverable_each_day(self):
@@ -3852,15 +3852,40 @@ done('unknown command ' + command, 1)
         self.assertEqual(state["done_day"], datetime.now(timezone.utc).astimezone().date().isoformat())
         self.assertFalse((repo / "metrics-latest.json").exists() or list(repo.glob("**/report.html")), "nothing is written into the repository")
 
-    def test_metrics_deliverable_of_a_finished_run_starts_a_new_run(self):
+    def alerts(self):
+        return (self.instance / "state" / "alerts.log").read_text()
+
+    def test_metrics_a_finished_run_gets_no_deliverable_and_no_new_run_and_one_log_line_a_day(self):
         repo = self.metrics_run_setup()
-        self.cli("metrics", "run")
         clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        clean["PASEO_WORKSPACE_ID"] = self.WS
         subprocess.run([str(self.bin / "paseo-progress"), "finish", "done"], cwd=repo, env=clean, check=True, capture_output=True)
         self.cli("metrics", "run")
+        self.cli("metrics", "run")
         board = self.board(repo)
-        self.assertEqual(len(board["deliverables"]), 1)
-        self.assertFalse(board["finished"])
+        self.assertEqual((len(board.get("deliverables", {})), board["finished"], [c[0] for c in board["calls"] if c[0] == "start"]),
+                         (0, True, ["start"]), "the only start is the Captain's own")
+        self.assertEqual(self.alerts().count("PROGRESS-ERROR no run is shown to workspace"), 1)
+        out = self.instance / "state" / "metrics" / "metricsrepo"
+        self.assertTrue((out / "metrics-latest.json").exists(), "the numbers are still written to the state folder")
+
+    def test_metrics_a_run_of_another_workspace_gets_nothing(self):
+        repo = self.metrics_run_setup()
+        self.seed_runs = False
+        self.write(self.instance / "projects.json", [{"root": str(repo), "notify": "chief", "progress_workspace": "wks_fedcba9876543210"}])
+        self.cli("metrics", "run")
+        board = self.board(repo)
+        self.assertEqual((len(board.get("deliverables", {})), [c[0] for c in board["calls"] if c[0] == "start"]), (0, ["start"]))
+        self.assertEqual(self.alerts().count("PROGRESS-ERROR no run is shown to workspace wks_fedcba9876543210"), 1)
+
+    def test_metrics_a_project_without_progress_workspace_gets_nothing_and_one_log_line_a_day(self):
+        repo = self.metrics_run_setup()
+        self.write(self.instance / "projects.json", [{"root": str(repo), "notify": "chief"}])
+        self.cli("metrics", "run")
+        self.cli("metrics", "run")
+        board = self.board(repo)
+        self.assertEqual((len(board.get("deliverables", {})), [c[0] for c in board["calls"]]), (0, ["start"]))
+        self.assertEqual(self.alerts().count("PROGRESS-ERROR no progress_workspace in projects.json for metricsrepo"), 1)
 
     def test_metrics_run_starts_once_per_local_day_on_the_first_pass(self):
         repo = self.metrics_run_setup()

@@ -145,8 +145,10 @@ a `docs/*/.spacedock-state` checkout it computes, for every task whose first `en
 after `WATCHER_METRICS_SINCE` (default 2026-12-07 00:00 +08:00), the questions to the Captain after build started, total
 minutes, his wait, active minutes (total minus wait) and tokens, and writes `metrics-latest.json`, a dated copy and
 `report.html` under `state/metrics/<project>/`. Nothing is written into the repository. The page is registered once
-with `paseo-progress deliverable add ... --kind report` in the project's main checkout; the next day's run removes the
-earlier deliverable (its id is kept in `deliverable.json`) and adds the new one.
+with `paseo-progress deliverable add ... --kind report` in the run the project's `progress_workspace` is shown; the next
+day's run removes the earlier deliverable (its id is kept in `deliverable.json`) and adds the new one. Like the items
+above it never starts a run: with no `progress_workspace`, or no run shown to it, the numbers are still written to the
+state folder and the page is not registered, with one `PROGRESS-ERROR` line a day.
 
 - **His wait** is the union of Progress `question.ask` to `question.answer` intervals and the chat waits: from a main
   first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose

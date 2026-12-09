@@ -2659,29 +2659,36 @@ def local_day(t):
 
 
 def metrics_projects():
-    """[(name, main checkout, state checkout)] for each registered project that keeps a Spacedock state checkout."""
+    """[(name, main checkout, state checkout, progress workspace or None)] for each registered project that keeps a
+    Spacedock state checkout."""
     found = []
     for project in load_projects():
         root = main_checkout(os.path.realpath(project["root"]))
         for state in sorted(glob.glob(os.path.join(glob.escape(root), "docs", "*", ".spacedock-state"))):
             if os.path.exists(os.path.join(state, ".git")):
-                found.append((os.path.basename(root), root, state))
+                found.append((os.path.basename(root), root, state, project.get("progress_workspace")))
     return found
 
 
-def metrics_deliverable(cwd, html_path, record_path):
-    """Replace yesterday's deliverable with today's in the run of the checkout at `cwd`; never a second one."""
+def metrics_deliverable(t, cwd, workspace, html_path, record_path):
+    """Replace yesterday's deliverable with today's in the run the project's `progress_workspace` is shown; never a
+    second one and never a new run. Returns the id, or None when nothing may be written (logged once a day)."""
+    if not isinstance(workspace, str) or not WORKSPACE_RE.fullmatch(workspace):
+        log_daily(t, "no-workspace|" + cwd, "no progress_workspace in projects.json for %s; the task metrics page is not "
+                  "registered" % os.path.basename(cwd))
+        return None
+    PROGRESS_WS[cwd] = workspace
+    if progress_view(cwd, {})["norun"]:
+        log_daily(t, "no-run|" + cwd, "no run is shown to workspace %s in %s; the task metrics page is not registered"
+                  % (workspace, os.path.basename(cwd)))
+        return None
     kept = jread(record_path)
     if kept.get("id"):
         rc, text = progress_call(cwd, ["deliverable", "remove", kept["id"]])
-        if rc != 0 and "No deliverable" not in text and "is finished" not in text:
+        if rc != 0 and "No deliverable" not in text:
             raise StepFailed("progress deliverable remove exit %s: %s" % (rc, text.strip()[:160]))
         atomic_write(record_path, {})
-    args = ["deliverable", "add", METRICS_TITLE, html_path, "--kind", "report"]
-    rc, text = progress_call(cwd, args)
-    if rc != 0 and "is finished" in text:
-        rc, text = progress_call(cwd, ["start", "任務指標"])
-        rc, text = progress_call(cwd, args) if rc == 0 else (rc, text)
+    rc, text = progress_call(cwd, ["deliverable", "add", METRICS_TITLE, html_path, "--kind", "report"])
     match = re.search(r"Added (D\d+)", text) if rc == 0 else None
     if not match:
         raise StepFailed("progress deliverable add exit %s: %s" % (rc, text.strip()[:160]))
@@ -2692,12 +2699,12 @@ def metrics_deliverable(cwd, html_path, record_path):
 def metrics_run(t):
     """Compute every project's table into the state folder and replace its deliverable. Returns the failures."""
     failed = []
-    for name, root, state in metrics_projects():
+    for name, root, state, workspace in metrics_projects():
         out = os.path.join(METRICS_DIR, safe_name(name))
         try:
             cfg = metrics.build_cfg(root, state, out)
             metrics.write_outputs(cfg, out)
-            metrics_deliverable(root, os.path.join(out, "report.html"), os.path.join(out, "deliverable.json"))
+            metrics_deliverable(t, root, workspace, os.path.join(out, "report.html"), os.path.join(out, "deliverable.json"))
         except (StepFailed, OSError, ValueError) as e:
             failed.append("%s: %s" % (name, e))
             log("METRICS-ERROR %s %s" % (name, str(e)[:200]))
