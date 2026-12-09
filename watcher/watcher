@@ -2048,7 +2048,7 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
             late = unacted_since(board["journal"], root, definition, slug, stage, t, project.get("unacted_minutes"))
             if lost or late:
                 board_want(board, scope, "card|%s|%s|%s|%s" % (root, os.path.basename(definition.rstrip("/")), slug, stage),
-                           "ticket", stopped_ticket(slug, stage, activity[1], minutes, owner, lost, recorded))
+                           "ticket", stopped_ticket(slug, stage, activity[1], minutes, owner, lost, os.path.relpath(recorded, root)))
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue
@@ -2277,8 +2277,8 @@ def span(minutes):
 def stopped_ticket(slug, stage, quiet_since, minutes, owner, lost, card_file):
     head = "%s 停在 %s %s" % (slug, stage, span(minutes))
     title = head + "，找不到負責人" if lost else head + "，通知沒人處理" + ("（%s）" % owner if owner else "")
-    return {"title": title, "status": "blocked", "note": "卡片 %s；安靜自 %s；負責人 %s" % (
-        card_file, clock(quiet_since), owner or "未指定")}
+    return {"title": title, "status": "blocked", "note": "%s · %s 起沒動靜%s" % (
+        card_file, clock(quiet_since), " · 負責人 %s" % owner if lost and owner else "")}
 
 
 def main_checkout(root):
@@ -2346,12 +2346,12 @@ def schedules_step(t, board):
             if last and last.get("status") == "failed":
                 board_want(board, "schedules", "schedule|%s|failed|%s" % (sid, last.get("id")), "ticket", {
                     "title": "排程 %s：%s 那次跑失敗" % (label, clock(last.get("scheduledFor") or last.get("startedAt"))),
-                    "status": "blocked", "note": "排程 %s；run %s" % (sid, last.get("id"))})
+                    "status": "blocked", "note": "run %s%s" % (last.get("id"), " · %s" % sid if sid != label else "")})
             due = record.get("nextRunAt")
             if due and minutes_since(due, t) >= SCHEDULE_GRACE_MIN:
                 board_want(board, "schedules", "schedule|%s|missed|%s" % (sid, due), "ticket", {
                     "title": "排程 %s：%s 那次沒跑" % (label, clock(due)), "status": "blocked",
-                    "note": "排程 %s" % sid})
+                    **({"note": sid} if sid != label else {})})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             board["unsure"].add("schedules")
             log("PROGRESS-ERROR schedules %s unreadable" % name[:40])
