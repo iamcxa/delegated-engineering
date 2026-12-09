@@ -81,35 +81,83 @@ async function mount(data: Data | undefined, options: { error?: boolean; all?: b
   return { render: () => { position = 0; return exports.BridgePanel(props); }, asked, fetch: () => fetch!() };
 }
 
+const say = (locale: 'en' | 'zh-Hant', key: string, args?: Record<string, unknown>) => {
+  const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
+  try { return runtime.t(messages.messages, key as never, args as never); } finally { runtime.dispose(); }
+};
 const rowIds = (tree: unknown) => findElements(tree, el => String(el.props.testID ?? '').startsWith('bridge-row-')).map(el => el.props.testID);
 
-test('the stopped-cards tab lists stopped cards by quiet time, each with workflow/slug, title, stage and age, badge, worker, FO and PR, and no other card', async () => {
-  // Blocks: a running card listed, a missing field on a row, or rows not ordered longest-quiet first.
+const flat = (node: unknown): string => Array.isArray(node) ? node.map(flat).join('') : typeof node === 'string' || typeof node === 'number' ? String(node)
+  : node && typeof node === 'object' && 'props' in node ? flat((node as Element).props.children) : '';
+const styleOf = (el: Element) => (el.props.style ?? {}) as Record<string, unknown>;
+const film = 'rgba(229,72,77,0.09)';
+
+test('a stopped row is a red film over the whole card with the quiet time on the left, and lists longest quiet first and no other card', async () => {
+  // Blocks: a running card listed, rows out of order, or a border, left bar or solid pill coming back.
   const panel = await mount(found({ cards: [stopped('a', 45), stopped('b', 120, { worker: undefined, firstOfficer: undefined, pr: undefined }), live('c')] }));
   const tree = panel.render();
   assert.deepEqual(rowIds(tree), ['bridge-row-dev-b', 'bridge-row-dev-a']);
-  const row = renderedText(byId(tree, 'bridge-row-dev-a'));
-  for (const part of ['dev/a', 'Title of a', 'build', '45m', 'Stopped 45 min', 'Worker One · running', 'FO f-1 · idle', 'PR #7 OPEN draft']) assert.ok(row.includes(part), part + ' in ' + row);
-  assert.match(renderedText(byId(tree, 'bridge-row-dev-b')), /Worker —.*FO —.*PR —/u);
-  assert.equal(renderedText(byId(tree, 'bridge-number-stalled')).startsWith('2'), true);
+  for (const id of rowIds(tree)) {
+    const style = styleOf(byId(tree, id as string));
+    assert.equal(style.backgroundColor, film);
+    for (const gone of ['borderWidth', 'borderLeftWidth', 'borderLeftColor', 'borderColor']) assert.equal(style[gone], undefined, gone);
+  }
+  assert.equal(findElements(tree, el => String(el.props.testID ?? '').startsWith('bridge-badge-')).length, 0);
   assert.equal(findElements(tree, el => el.props.testID === 'bridge-all-clear').length, 0);
+  assert.equal(findElements(tree, el => el.props.testID === 'bridge-row-dev-a' && typeof el.props.onPress === 'function').length, 0);
 });
 
-test('the Stopped past tile counts stopped cards against the watcher\'s quiet minutes, and nothing else is tiled or badged', async () => {
-  const panel = await mount(found({ quietMinutes: 45, cards: [stopped('a', 50), live('b')] }));
-  const tree = panel.render();
-  assert.equal(renderedText(byId(tree, 'bridge-number-stalled')), '1 Stopped past 45 min');
+test('the quiet time reads as hours and minutes, or minutes alone, or days, in both languages, with a quiet label under it', async () => {
+  const cards = [stopped('m', 45), stopped('h', 180), stopped('hm', 70), stopped('d', 1500)];
+  for (const [locale, expected] of [['en', { m: '45m', h: '3h', hm: '1h10m', d: '1d1h' }], ['zh-Hant', { m: '45分', h: '3小時', hm: '1小時10分', d: '1天1小時' }]] as const) {
+    const tree = (await mount(found({ cards }), { locale })).render();
+    for (const [slug, text] of Object.entries(expected)) {
+      const time = byId(tree, 'bridge-time-' + slug);
+      const [number, label] = (time.props.children as Element[]);
+      assert.equal(flat(number), text, locale + ' ' + slug);
+      assert.equal(flat(label), say(locale, 'bridgeQuiet'));
+      assert.equal(styleOf(number).color, '#f0787b');
+    }
+  }
+});
+
+test('line two is workflow/slug, stage and the PR or no PR, and the time in stage is gone', async () => {
+  const tree = (await mount(found({ cards: [stopped('a', 45), stopped('b', 120, { pr: undefined, stage: 'verify' })] }))).render();
+  const second = (slug: string) => flat(((byId(tree, 'bridge-row-dev-' + slug).props.children as Element[])[1].props.children as Element[])[1]).split(' · ');
+  assert.deepEqual(second('a'), ['dev/a', 'build', 'PR #7 OPEN draft']);
+  assert.deepEqual(second('b'), ['dev/b', 'verify', say('en', 'bridgeNoPr')]);
+});
+
+test('worker and FO each carry a filled dot when running, a hollow dot when idle, then name and state, and a dash when missing', async () => {
+  const tree = (await mount(found({ cards: [stopped('a', 45), stopped('b', 50, { worker: undefined, firstOfficer: undefined })] }))).render();
+  const dot = (id: string) => styleOf(byId(tree, 'bridge-dot-' + id));
+  assert.equal(dot('worker-a').backgroundColor, '#2a9d4b');
+  assert.equal(dot('officer-a').backgroundColor, 'transparent');
+  assert.equal(dot('officer-a').borderWidth, 1);
+  assert.equal(findElements(tree, el => String(el.props.testID ?? '').endsWith('-b') && String(el.props.testID).startsWith('bridge-dot-')).length, 0);
+  const people = (slug: string) => findElements(byId(tree, 'bridge-row-dev-' + slug), el => el.props.flexDirection === undefined && styleOf(el).flexDirection === 'row' && styleOf(el).alignItems === 'center').map(flat);
+  assert.deepEqual(people('a'), [say('en', 'bridgeWorker') + 'Worker One running', say('en', 'bridgeOfficer') + 'f-1 idle']);
+  assert.deepEqual(people('b'), [say('en', 'bridgeWorker') + say('en', 'bridgeDash'), say('en', 'bridgeOfficer') + say('en', 'bridgeDash')]);
+});
+
+test('the Stopped tile is a soft film with the count and the watcher\'s quiet minutes, no border, and nothing else is tiled', async () => {
+  const tree = (await mount(found({ quietMinutes: 45, cards: [stopped('a', 50), live('b')] }))).render();
+  const tile = byId(tree, 'bridge-number-stalled');
+  assert.equal(styleOf(tile).backgroundColor, film);
+  assert.equal(styleOf(tile).borderWidth, undefined);
+  const [count, label] = tile.props.children as Element[];
+  assert.equal(flat(count), '1');
+  assert.equal(flat(label), say('en', 'bridgeStalledTile', { minutes: 45 }));
   for (const gone of ['bridge-number-delivered', 'bridge-number-idle', 'bridge-filter', 'bridge-group-ontrack', 'bridge-group-unclassified', 'bridge-group-old']) {
     assert.equal(findElements(tree, el => el.props.testID === gone).length, 0, gone);
   }
   assert.equal(findElements(tree, el => String(el.props.testID ?? '').startsWith('bridge-row-') && String(el.props.testID).includes('-c')).length, 0);
-  assert.equal(findElements(tree, el => el.props.testID === 'bridge-row-dev-a' && typeof el.props.onPress === 'function').length, 0, 'a row opens no detail page');
 });
 
 test('when cards are open but none is stopped the tab says All clear, and with no open card it says there is none', async () => {
   const clear = (await mount(found({ cards: [live('a')] }))).render();
   assert.equal(renderedText(byId(clear, 'bridge-all-clear')), 'All clear, no card is stopped');
-  assert.equal(renderedText(byId(clear, 'bridge-number-stalled')).startsWith('0'), true);
+  assert.equal(flat((byId(clear, 'bridge-number-stalled').props.children as Element[])[0]), '0');
   const none = (await mount(found())).render();
   assert.equal(renderedText(byId(none, 'bridge-status')), 'No open cards');
   assert.equal(findElements(none, el => el.props.testID === 'bridge-all-clear').length, 0);
@@ -149,5 +197,5 @@ test('the read asks for this workspace, or all workspaces on the shared scope, a
   const tree = all.render();
   await all.fetch();
   assert.deepEqual([here.asked, all.asked], [[{ workspaceId: 'ws', all: false }], [{ workspaceId: 'ws', all: true }]]);
-  assert.match(renderedText(byId(tree, 'bridge-row-dev-a')), /停住 40 分/u);
+  assert.equal(flat((byId(tree, 'bridge-time-a').props.children as Element[])[0]), '40分');
 });

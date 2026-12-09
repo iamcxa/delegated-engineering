@@ -35,35 +35,42 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     if (date.toDateString() === new Date().toDateString()) return clock.format(date);
     return new Intl.DateTimeFormat(locale, { month: 'numeric', day: 'numeric' }).format(date) + ' ' + clock.format(date);
   };
-  const age = (value: string | undefined) => {
-    const minutes = value ? Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 60_000)) : undefined;
-    if (minutes === undefined || Number.isNaN(minutes)) return undefined;
-    if (minutes < 60) return t('compactMinutes', { count: minutes });
-    if (minutes < 1440) return t('compactHours', { count: Math.floor(minutes / 60) });
-    return t('compactDays', { count: Math.floor(minutes / 1440) });
+  const prText = (card: BridgeCard) => card.pr ? ['PR', `#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined,
+    card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? say('bridgePrUnavailable') : undefined].filter(Boolean).join(' ') : say('bridgeNoPr');
+  const quietParts = (minutes: number) => {
+    const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), rest = minutes % 60;
+    const parts: [number, string][] = days ? [[days, 'Day'], [hours, 'Hour']] : hours ? [[hours, 'Hour'], [rest, 'Minute']] : [[rest, 'Minute']];
+    return parts.filter(([count], index) => index === 0 || count > 0).map(([count, unit]) => ({ count, unit: say('bridgeUnit' + unit) }));
   };
-  const agent = (value: BridgeCard['worker']) => value ? [value.name ?? value.id, value.status].filter(Boolean).join(' · ') : undefined;
-  const pr = (card: BridgeCard) => card.pr ? [`#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined,
-    card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? say('bridgePrUnavailable') : undefined].filter(Boolean).join(' ') : undefined;
+  const film = 'rgba(229,72,77,0.09)';
+  const person = (label: string, value: BridgeCard['worker'], id: string) => <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+    <Text style={muted}>{label}</Text>
+    {value ? <>
+      <View testID={`bridge-dot-${id}`} style={{ width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: value.status === 'running' ? colors.statusSuccess : '#8a8a8a',
+        backgroundColor: value.status === 'running' ? colors.statusSuccess : 'transparent' }} />
+      <Text style={muted}><Text style={{ color: '#c9c9c9' }}>{value.name ?? value.id}</Text>{value.status ? ' ' + value.status : ''}</Text>
+    </> : <Text style={muted}>{say('bridgeDash')}</Text>}
+  </View>;
   const problemLine = (problem: NonNullable<BridgeCard['waitingProblem']>) =>
     say('bridgeWaitingProblem_' + problem.cause, { value: problem.value }) + ' ' + say('bridgeWaitingExpected');
   const status = (label: string) => <Text testID="bridge-status" style={{ ...muted, paddingVertical: 14 }}>{label}</Text>;
   const data = query.data;
   const row = (entry: BridgeCard) => <View key={entry.projectKey + '/' + entry.workflow + '/' + entry.slug}
     testID={`bridge-row-${entry.workflow}-${entry.slug}`}
-    style={{ ...box, borderLeftWidth: 4, borderLeftColor: red, padding: 10, marginBottom: 8 }}>
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-      <Text style={muted}>{entry.workflow + '/' + entry.slug}</Text>
-      <View testID={`bridge-badge-${entry.slug}`} style={{ backgroundColor: red, borderRadius: 4, paddingHorizontal: 6, alignSelf: 'flex-start' }}>
-        <Text style={{ ...muted, color: '#ffffff', fontWeight: '600' }}>{say('bridgeBadge', { count: entry.quietMinutes ?? 0 })}</Text>
-      </View>
+    style={{ backgroundColor: film, borderRadius: 8, padding: 10, marginBottom: 8, flexDirection: 'row', gap: 10 }}>
+    <View testID={`bridge-time-${entry.slug}`} style={{ width: 84 }}>
+      <Text style={{ color: '#f0787b', fontSize: 20, lineHeight: 24, fontWeight: '600' }}>
+        {quietParts(entry.quietMinutes ?? 0).map((part, index) => <Text key={index}>{part.count}<Text style={{ fontSize: 12, fontWeight: '400' }}>{part.unit}</Text></Text>)}
+      </Text>
+      <Text style={{ color: '#f0787b', fontSize: 12, lineHeight: 16 }}>{say('bridgeQuiet')}</Text>
     </View>
-    <Text style={heading}>{entry.title ?? entry.slug}</Text>
-    <Text style={muted}>{[entry.stage, age(entry.stageSince)].filter(Boolean).join(' · ')}</Text>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-      <Text style={muted}>{say('bridgeWorker') + ' ' + (agent(entry.worker) ?? say('bridgeDash'))}</Text>
-      <Text style={muted}>{say('bridgeOfficer') + ' ' + (agent(entry.firstOfficer) ?? say('bridgeDash'))}</Text>
-      <Text style={muted}>{say('bridgePr') + ' ' + (pr(entry) ?? say('bridgeDash'))}</Text>
+    <View style={{ flex: 1 }}>
+      <Text style={heading}>{entry.title ?? entry.slug}</Text>
+      <Text style={muted}>{[entry.workflow + '/' + entry.slug, entry.stage, prText(entry)].filter(Boolean).join(' · ')}</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 2 }}>
+        {person(say('bridgeWorker'), entry.worker, 'worker-' + entry.slug)}
+        {person(say('bridgeOfficer'), entry.firstOfficer, 'officer-' + entry.slug)}
+      </View>
     </View>
   </View>;
   let body: ReactNode = null;
@@ -73,7 +80,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     const problems = data.cards.filter(entry => entry.waitingProblem);
     const unreadable = data.unreadable + data.unrootedNotices.length + problems.length;
     body = <>
-      <View testID="bridge-number-stalled" style={{ ...box, borderColor: stalled.length > 0 ? red : box.borderColor, padding: 8, marginBottom: 8 }}>
+      <View testID="bridge-number-stalled" style={{ backgroundColor: stalled.length > 0 ? film : undefined, ...(stalled.length > 0 ? {} : box), borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 8, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
         <Text style={{ ...heading, fontSize: 20, lineHeight: 26, color: stalled.length > 0 ? red : colors.foreground }}>{stalled.length}</Text>
         <Text style={muted}>{say('bridgeStalledTile', { minutes: data.quietMinutes })}</Text>
       </View>
