@@ -61,3 +61,5 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 **14** When more than one decision waits on the Captain, the main first officer shows the Captain first the one that blocks the most work; the rest wait on the list, not in chat. A decision is kept apart from an action only the Captain can take (a key, a login, a click), and each is shown as what it is.
 
 **15** A main first officer that hands over writes, in one note the next one reads before acting: the Captain's open words, the questions still open, and what it holds (tasks, pull requests, agents). Nothing the Captain ruled is put to the Captain again as new, and nothing open is asked twice.
+
+**16** A new stage, rule or check states the pain it answers and the line it removes.
