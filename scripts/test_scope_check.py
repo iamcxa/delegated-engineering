@@ -485,7 +485,7 @@ class SplitRoot(Repo):
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         code, out = run("guard", stdin=json.dumps({"tool_name": "Bash", "cwd": str(self.root), "tool_input": {
             "command": "spacedock gate prepare t --question Q --workflow-dir docs/dev"}}))
-        self.assertEqual(code, 3, out)
+        self.assertEqual(code, 2, out)
         self.assertIn("git clone -b spacedock-state/dev", out)
 
 

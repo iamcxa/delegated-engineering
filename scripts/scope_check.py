@@ -8,7 +8,8 @@
                                   (`grep`, `rg`, `ripgrep`); exit 1 and one line per missing or refused item; exit 2 when
                                   the file or its `## Scope` is missing
   scope_check.py guard            a host hook: one tool call as JSON on stdin; exit 2 refuses `spacedock gate prepare
-                                  <slug>` on a task of the development workflow while the check refuses its card
+                                  <slug>` on a task of the development workflow while the check refuses its card; exit 2 as well,
+                                  naming the clone command, when the state checkout is missing
   scope_check.py audit [<root>]   one line per scope gate attempt in the repository's history: the card, the attempt, the commit of the
                                   card as the gate room recorded it at prepare, and `ok`, what it lacked, or `unknown`
                                   when the room does not hold the card; a split-root workflow is read in its
@@ -150,7 +151,11 @@ def guard(call):
         for page, there in pages:
             if there != folder or (learn.stages(page) or [""])[0] != "scope":
                 continue
-            card = find_card(cards_dir(root.resolve(), page)[0], slug)
+            try:
+                entity = cards_dir(root.resolve(), page)[0]
+            except SystemExit:
+                return 2, ""
+            card = find_card(entity, slug)
             code, text = check(card) if card else (0, "")
             if code:
                 why.append(f"{slug}: " + text.replace("\n", "; "))
