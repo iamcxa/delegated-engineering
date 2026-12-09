@@ -9,10 +9,11 @@ from de_dispatch import command as dispatch_model
 from de_walk import check_walk
 from de_title import check_title
 from de_merge import merge
+from de_rulings import check_rulings
 from de_bp import run_blueprint
 
 
-SUBCOMMANDS = {("merge",): merge, ("check", "title"): check_title, ("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint, ("dispatch", "model"): dispatch_model}
+SUBCOMMANDS = {("merge",): merge, ("check", "rulings"): check_rulings, ("check", "title"): check_title, ("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint, ("dispatch", "model"): dispatch_model}
 
 
 def print_help(stream):
