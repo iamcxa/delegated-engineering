@@ -268,7 +268,7 @@ test('compactLayout: a card placed under two bets is drawn once, under its first
   assert.equal(compactLayout(model).columns, 3)
 })
 
-test('compactLayout: a map with only a star and no cards is one star, no columns', () => {
+test('compactLayout: a map with only a star and no cards is one star in one column', () => {
   const { positions, columns } = compactLayout({ title: 't', cards: [], placements: [] })
   assert.deepEqual(Object.keys(positions), ['star'])
   assert.equal(columns, 1)
@@ -340,6 +340,85 @@ test('no dependency route passes through a card that is not one of its two ends'
       }
     }
   }
+})
+
+// Two outcomes, four bets and 14 slices; dependencies run between any two of them, parents included.
+function randomMaps(count, seed = 7) {
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31
+  const cards = []
+  const placements = []
+  const add = (id, board, rank) => { cards.push({ id, text: id, state: null }); placements.push({ board, card: id, rank }) }
+  add('o1', 'star', 1)
+  add('o2', 'star', 2)
+  for (let b = 0; b < 4; b++) {
+    add(`b${b}`, b < 2 ? 'o1' : 'o2', b + 1)
+    for (let s = 0; s < 3 + b % 2; s++) add(`s${b}_${s}`, `b${b}`, s + 1)
+  }
+  const ids = cards.map(c => c.id)
+  return Array.from({ length: count }, () => {
+    const dependencies = []
+    for (let k = 0; k < 3; k++) {
+      const blocker = ids[Math.floor(rnd() * ids.length)]
+      const blocked = ids[Math.floor(rnd() * ids.length)]
+      if (blocker !== blocked && !dependencies.some(d => d.blocker === blocker && d.blocked === blocked)) dependencies.push({ blocker, blocked })
+    }
+    return { title: 't', cards, placements, dependencies }
+  })
+}
+
+function cardCrossed(boxes, points) {
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [x0, y0] = points[i]
+    const [x1, y1] = points[i + 1]
+    for (const [id, box] of Object.entries(boxes)) {
+      if (Math.max(x0, x1) > box.x && Math.min(x0, x1) < box.x + box.w && Math.max(y0, y1) > box.y && Math.min(y0, y1) < box.y + box.h) return id
+    }
+  }
+  return null
+}
+
+const axisAligned = points => points.every((p, i) => !i || p[0] === points[i - 1][0] || p[1] === points[i - 1][1])
+
+test('no dependency arrow crosses a card, whichever cards it joins', async () => {
+  const { dependencyRoutes } = await import('./tech-tree-lines.mjs')
+  for (const model of randomMaps(200)) {
+    const { positions } = compactLayout(model)
+    const routes = dependencyRoutes(positions, model.dependencies)
+    assert.equal(routes.length, model.dependencies.length)
+    for (const { blocker, blocked, points } of routes) {
+      assert.ok(axisAligned(points))
+      assert.equal(cardCrossed(positions, points), null, `${blocker}->${blocked}`)
+      const box = positions[blocked]
+      assert.equal(points.at(-1)[0], box.x + box.w + 2)
+      assert.ok(points.at(-2)[0] > points.at(-1)[0], 'the arrow arrives from the right')
+    }
+  }
+})
+
+test('in 聚焦, no arrow to or from a lane card crosses a card', async () => {
+  const { laneRoutes } = await import('./tech-tree-lines.mjs')
+  let seen = 0
+  for (const model of randomMaps(60)) {
+    for (const root of ['o1', 'o2', 'b1']) {
+      const boxes = { ...compactLayout(model, { root }).positions }
+      for (const [id, p] of Object.entries(boxes)) boxes[id] = { ...p, x: p.x + 300 }
+      const inside = new Set(Object.keys(boxes))
+      const right = Math.max(...Object.values(boxes).map(p => p.x + p.w))
+      const rows = { L: 0, R: 0 }
+      for (const d of model.dependencies) {
+        const side = inside.has(d.blocker) ? 'R' : 'L'
+        if (inside.has(d.blocker) === inside.has(d.blocked)) continue
+        const id = `lane:${side}:${side === 'R' ? d.blocked : d.blocker}`
+        boxes[id] ??= { x: side === 'R' ? right + 90 : 12, y: 52 + 70 * rows[side]++, w: 180, h: 54, column: -1 }
+      }
+      for (const { blocker, blocked, points } of laneRoutes(boxes, model.dependencies)) {
+        seen++
+        assert.ok(axisAligned(points))
+        assert.equal(cardCrossed(boxes, points), null, `${root}: ${blocker}->${blocked}`)
+      }
+    }
+  }
+  assert.ok(seen > 100)
 })
 
 test('a route ends at the right edge of the card done later, so its arrow points at it', async () => {

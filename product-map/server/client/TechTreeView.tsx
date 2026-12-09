@@ -4,7 +4,7 @@ import {
  cardChips, compactLayout, focusLayout, COMPACT_GAP, COMPACT_MAX_W, COMPACT_MIN_W, PAD,
  type Chips, type CompactPoint, type Lane,
 } from '../../lib/tech-tree.mjs'
-import { containmentPath, dependencyRoutes, roundedPath, type Box } from '../../lib/tech-tree-lines.mjs'
+import { containmentPath, dependencyRoutes, laneRoutes, roundedPath, type Box } from '../../lib/tech-tree-lines.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
 import { star } from '../../lib/product-map.mjs'
 import { MapButton, MapIcon, MapTypeIcon } from './ProductMapUI'
@@ -164,28 +164,8 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  const routes = useMemo(() => {
   const inBoxes = new Set(Object.keys(boxes))
   const live = dependencyRoutes(boxes, model.dependencies.filter(d => inBoxes.has(d.blocker) && inBoxes.has(d.blocked)))
-  if (!lane) return live
-  const inside = new Set(Object.keys(boxes).filter(id => cardMap.has(id)))
-  const left = Math.min(...[...inside].map(id => boxes[id].x))
-  const rightEdge = Math.max(...[...inside].map(id => boxes[id].x + boxes[id].w))
-  let n = 0
-  const extra: { blocker: string; blocked: string; points: [number, number][] }[] = []
-  for (const d of model.dependencies) {
-   if (inside.has(d.blocker) && !inside.has(d.blocked) && boxes['lane:R:' + d.blocked]) {
-    const a = boxes[d.blocker]
-    const b = boxes['lane:R:' + d.blocked]
-    const x = rightEdge + 44 + n++ * 6
-    extra.push({ ...d, points: [[a.x + a.w, a.y + a.h * 0.72], [x, a.y + a.h * 0.72], [x, b.y + b.h / 2], [b.x - 3, b.y + b.h / 2]] })
-   }
-   if (!inside.has(d.blocker) && inside.has(d.blocked) && boxes['lane:L:' + d.blocker]) {
-    const a = boxes['lane:L:' + d.blocker]
-    const b = boxes[d.blocked]
-    const x = left - 22 - n++ * 6
-    extra.push({ ...d, points: [[a.x + a.w, a.y + a.h / 2], [x, a.y + a.h / 2], [x, b.y + b.h * 0.3], [b.x - 3, b.y + b.h * 0.3]] })
-   }
-  }
-  return [...live, ...extra]
- }, [boxes, model.dependencies, lane, cardMap])
+  return lane ? [...live, ...laneRoutes(boxes, model.dependencies)] : live
+ }, [boxes, model.dependencies, lane])
 
  const lit = hover ?? selected
  const shown = Object.keys(boxes).filter(id => id === star || cardMap.has(id))
