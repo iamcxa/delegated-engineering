@@ -8,7 +8,7 @@ COMMAND = Path(__file__).resolve().parents[1] / 'bin/de'
 
 class CheckDocs(unittest.TestCase):
     def test_ranges(self):
-        for paths, expected in [(['a/x'], {'docs/reference/one.md'}), (['z'], set()), (['a/x', 'b/x'], {'docs/reference/one.md', 'docs/reference/two.md'}), (['g/m/x.md'], {'docs/reference/two.md'})]:
+        for paths, expected, subdir, rule in [(['a/x'], {'docs/reference/one.md'}, False, False), (['z'], set(), False, False), (['a/x', 'b/x'], {'docs/reference/one.md', 'docs/reference/two.md'}, False, False), (['g/m/x.md'], {'docs/reference/two.md'}, False, False), (['a/x'], {'docs/reference/one.md'}, True, False), (['a/x'], {'docs/reference/one.md'}, False, True)]:
             with self.subTest(paths=paths), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 def git(*args):
@@ -20,6 +20,8 @@ class CheckDocs(unittest.TestCase):
                     page = root / 'docs/reference' / (name + '.md')
                     page.parent.mkdir(parents=True, exist_ok=True)
                     page.write_text('---\nclaims:\n' + ''.join('  - ' + c + '\n' for c in claims) + '---\n')
+                if rule:
+                    (root / 'rule.md').write_text('---\nordinary text\n')
                 git('add', '.')
                 git('commit', '-qm', 'base')
                 for path in paths:
@@ -28,7 +30,7 @@ class CheckDocs(unittest.TestCase):
                     file.write_text('x')
                 git('add', '.')
                 git('commit', '-qm', 'head')
-                result = subprocess.run([str(COMMAND), 'check', 'docs', 'HEAD~1..HEAD'], cwd=root, text=True, capture_output=True)
+                result = subprocess.run([str(COMMAND), 'check', 'docs', 'HEAD~1..HEAD'], cwd=root / 'docs' if subdir else root, text=True, capture_output=True)
                 actual = {line.split(' | ')[0][6:] for line in result.stdout.splitlines() if line.startswith('Docs: ') and line != 'Docs: none'}
                 self.assertEqual((result.returncode, actual), (0, expected))
                 bad = subprocess.run([str(COMMAND), 'check', 'docs', 'missing..HEAD'], cwd=root, capture_output=True)

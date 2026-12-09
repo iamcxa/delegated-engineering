@@ -14,7 +14,7 @@ claims:
 
 - No arguments, `--help` or `-h`: prints the usage and the three exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError` or `AttributeError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch` or `merge`, and 1 for any other subcommand (`bp` and `progress`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch` or `merge`, and 1 for any other subcommand (`bp` and `progress`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -25,7 +25,7 @@ Holds:
 
 ### `de check docs <base>..<head>`
 
-Lists tracked reference pages whose claims match paths changed by the range, sorted by page path, as `Docs: <page> | rerun`, or `Docs: none`. Exits 0 on success and 2 when the range or front matter cannot be read.
+Lists tracked Markdown pages whose claims match paths changed by the range, sorted by page path, as `Docs: <page> | rerun`, or `Docs: none`. Exits 0 on success and 2 when the range or a page’s claims cannot be read.
 
 ### `de check title [<title>]`
 
@@ -97,4 +97,4 @@ Run from the repository root. Each command runs a program or tests and passes on
 5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
 6. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
 
-What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
+What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
