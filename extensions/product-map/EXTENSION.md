@@ -17,7 +17,7 @@ At filing:
 5. The plan as a bet: `blueprint --map <cards>/blueprint/map.json add --parent <outcome id> --text "<plan title>" --key <plan-slug> --apply`. Its `card.id` is the bet id.
 6. Each filed task as a slice, in the order filed: `blueprint --map <cards>/blueprint/map.json add --parent <bet id> --text "<task title>" --key <task-slug> --apply`.
 7. `blueprint --map <cards>/blueprint/map.json export --out <cards>/blueprint/map.tldr`, then stop the canvas if step 2 started it.
-8. Write `Blueprint: <slice id>` into each task card's `## Scope` and `Blueprint: <bet id>` into the plan card; commit those cards and `<cards>/blueprint/`, each in the checkout that holds it, before `spacedock merge guard`.
+8. Write `map: [<slice id>, ...]` as a YAML flow list in each task card's frontmatter by hand, using the `card.id` from step 6, and write `Blueprint: <bet id>` into the plan card; commit those cards and `<cards>/blueprint/`, each in the checkout that holds it, before `spacedock merge guard`.
 
 A filing that stopped half way is run again from step 2: an add with the same key and text under the same parent makes no second card; the same key with other text is refused.
 

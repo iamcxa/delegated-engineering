@@ -32,7 +32,14 @@ function check() {
       for (const { value: id } of ids.items) {
         const found = spawnSync(process.execPath, [blueprint, `--map=${map}`, 'show', `--card=${id}`], { encoding: 'utf8' })
         if (found.status !== 0) {
+          let refusal
+          try { refusal = JSON.parse(found.stdout)?.error } catch {}
+          if (typeof refusal === 'string' && refusal.startsWith('Cannot read the map ')) {
+            console.error(refusal)
+            return Math.max(code, 1)
+          }
           console.error(`${card}: cannot read Blueprint card ${JSON.stringify(id)}`)
+          if (typeof refusal === 'string') console.error(refusal)
           readable = false
           code = Math.max(code, 1)
         }
