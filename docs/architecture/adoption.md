@@ -13,6 +13,7 @@ claims:
   - .github/workflows/*.yml
   - .github/CODEOWNERS
   - LEARNING.md
+  - OUTCOMES.md
 ---
 
 # Adoption
@@ -28,10 +29,11 @@ The plugin is this repository. Its name is `delegated-engineering`; its marketpl
 | `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` | plugin manifests: name, version, and the `skills` folders to load |
 | `.claude-plugin/marketplace.json` | the marketplace entry, with a version |
 | `workflows/<name>/` | per workflow: `workflow/README.md` (the page to copy) and `skills/` |
-| `PROTOCOL.md`, `MODELS.md`, `OUTCOMES.md` | the agreement, the model table, the outcomes the work serves; read from the plugin root |
+| `PROTOCOL.md`, `MODELS.md`, `OUTCOMES.md` | the agreement, the model table, the outcomes the work serves (read by `scripts/council.py brief`); read from the plugin root |
 | `bin/`, `scripts/`, `hooks/` | see [de-command-and-scripts.md](de-command-and-scripts.md) |
 | `extensions/<name>/` | optional joins to a workflow (below) |
-| `watcher/`, `paseo-plugin/` | the watcher skill and the Paseo panel plugin `watcher-activity` |
+| `watcher/` | the watcher skill, and a separate installer and runtime (`watcher/install.py`, `watcher/launch.py`, the `watcher/watcher` program); not described here |
+| `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
 | `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel |
 
@@ -45,13 +47,15 @@ The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, 
 
 All eleven files are committed on the project's trunk before the first plan, because a dispatched worker's worktree holds only what is committed. The copies belong to the project and it may change them. A lesson that would change a skill or `PROTOCOL.md` goes back to this repository, never into the installed plugin copy. A copy may list `extensions:` in its frontmatter; the source pages list none.
 
-This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
+This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. The root `README.md` says they change only through the learning workflow; at the commit this chapter describes, all five `docs/<w>/README.md` differ from their sources (check 1). `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
 ## Code and records
 
 A page that says `state: .spacedock-state` keeps its cards outside the code repository: on the branch `spacedock-state/<workflow>` of a separate records repository, cloned at `docs/<workflow>/.spacedock-state`. A pull request to the code repository then carries code and method, not cards. A page that says `state: $inline` keeps cards beside the page. `scripts/state_root.py <workflow-dir>` prints which one a workflow uses. Task records (cards, stage reports, review content, walk evidence) stay in the records repository; a pull request body carries what changed and the tests run.
 
-This repository is public. `scripts/private-markers.sh` rejects a home-folder path or a full agent id, in CI (`.github/workflows/private-markers.yml`) and in `.githooks/pre-push`.
+On every fresh clone, once per workflow, the state checkout is made with `git clone -b spacedock-state/<workflow> <records repository URL> docs/<workflow>/.spacedock-state` (root `README.md`, "Use in a project", also gives how to seed a project that has no records branch yet). Never `spacedock state init` for it: it fetches only from the code repository's `origin`. The scripts that read cards stop and name the clone command when the checkout is missing.
+
+This repository is public. A home-folder path or a full agent id is refused in two places that each hold their own copy of the pattern: `scripts/private-markers.sh` (run by `.githooks/pre-push`, enabled per clone with `git config core.hooksPath "$(pwd)/.githooks"`) and `.github/workflows/private-markers.yml`. A change to the pattern goes in both.
 
 ## Extensions
 
@@ -75,9 +79,10 @@ CI runs three checks on a pull request: the unit tests under `scripts/` (`ci.yml
 
 Run from the repository root.
 
-1. `for w in plan dev review learn council; do test -f docs/$w/README.md && test -f workflows/$w/workflow/README.md && echo $w; done | wc -l` prints `5`.
-2. `grep -h '"version"' .claude-plugin/plugin.json .codex-plugin/plugin.json | sort -u | wc -l` prints `1`, and `cat .release-please-manifest.json` prints a `"."` entry with the same version.
-3. `ls extensions/*/EXTENSION.md | wc -l` prints `5`.
-4. `grep -l '^state: .spacedock-state' workflows/*/workflow/README.md | wc -l` prints `5`.
-5. `python3 -B -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['name'], json.load(open('.claude-plugin/marketplace.json'))['name'])"` prints `delegated-engineering de-next`.
-6. `ls workflows/learn/LEARNING.template.md LEARNING.md` prints both paths.
+1. `for w in plan dev review learn council; do cmp -s workflows/$w/workflow/README.md docs/$w/README.md || printf '%s ' $w; done; echo` prints `plan dev review learn council` while the copies differ from their sources, and an empty line once they match.
+2. `grep -L '^state: .spacedock-state' workflows/*/workflow/README.md` prints nothing (every source page splits its state root).
+3. `grep -h '^extensions:' docs/*/README.md` prints `extensions: [progress]` for dev, learn and review, and `extensions: [progress, product-map]` for plan; `grep -c '^extensions:' workflows/*/workflow/README.md` prints `0` for each source page.
+4. `python3 -B -c "import json;a=set(json.load(open('.claude-plugin/plugin.json'))['skills']);b=set(json.load(open('.codex-plugin/plugin.json'))['skills']);print(sorted(a-b),sorted(b-a))"` prints `['./skills/'] []`.
+5. `grep -h '"version"' .claude-plugin/plugin.json .codex-plugin/plugin.json | sort -u | wc -l` prints `1`, and `cat .release-please-manifest.json` shows that version under `"."`.
+6. `python3 -B -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['name'], json.load(open('.claude-plugin/marketplace.json'))['name'])"` prints `delegated-engineering de-next`.
+7. `grep -c 'git clone -b spacedock-state/<workflow>' README.md` prints `1`, and `ls workflows/learn/LEARNING.template.md LEARNING.md` prints both paths.

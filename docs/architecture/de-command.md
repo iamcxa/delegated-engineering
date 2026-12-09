@@ -1,0 +1,72 @@
+---
+claims:
+  - bin/de
+  - bin/de_*.py
+---
+
+# The `de` command
+
+`bin/de` is a Python entry point that several workflow pages and skills call (`de merge`, `de check title`, `de check walk`, `de dispatch model`, `de bp`). Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+
+## Dispatch
+
+- No arguments, `--help` or `-h`: prints the usage and the three exit-code lines to stdout, exit 0.
+- An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError` or `AttributeError` prints `de: <error>` to stderr and exits 2 for `check`, `dispatch` and `merge`, and 1 for `bp`.
+
+Holds:
+- The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
+- Unknown subcommand lists the help and exits 1 (`test_unknown_subcommand_lists_help_and_exits_one`).
+- `--help` states the exit conventions (`test_help_lists_check_exit_convention`) and lists `check version` (`test_help_lists_check_version`).
+
+## Subcommands
+
+### `de check title [<title>]`
+
+Prints `ok` and exits 0 when the title matches `<type>[(<scope>)][!]: <text>`. The type is any run of characters other than whitespace, parentheses, `!` and `:`; it is not checked against a list of types. The scope is optional and may hold spaces and commas. Leading whitespace is accepted here. With no argument it reads standard input, which must be exactly one line. Otherwise it prints `not a title release-please can parse` and exits 1. Two or more arguments print `expected one title` to stderr and exit 2.
+
+Holds: the accepted and refused forms (`test_titles`); argument counts (`test_argument_counts`); standard input is read unchanged and must be one line (`test_stdin_title_is_read_unchanged`, `test_stdin_single_line_and_multiline`).
+
+### `de check version`
+
+Compares the `version` of this plugin's `.claude-plugin/plugin.json` with the installed version for the current project (`CLAUDE_PROJECT_DIR`, else the working folder). It reads `installed_plugins.json` for a Claude install, and runs `codex plugin list --json` when the plugin root sits in the Codex plugin cache. A project install wins over a user install. Prints `running X, installed Y`. Exit 0 when equal or when no install record exists; exit 1 when they differ; exit 2 when the registry or the Codex list cannot be read.
+
+Holds: `test_project_install_takes_precedence_over_user_install`, `test_missing_registry_is_no_install_record`, `test_malformed_registry_cannot_be_read`, `test_codex_list_failures_exit_two`.
+
+### `de check walk <card>`
+
+Reads the task card's `## Scope` for lines `Walk: user | <criterion>` or `Walk: agent | <criterion>` and the last `## Stage Report: verify` section for `Walk run:` lines. Prints `ok` and exits 0 when every criterion has a matching `Walk run: <user|agent> | <where> | <evidence> | <criterion>` line, or a `Walk run: none | <reason> | <criterion>` line. Otherwise prints each unanswered criterion, exit 1. Not exactly one argument, or an unreadable card: exit 2.
+
+Holds: a criterion that itself contains `|` is always held (`test_pipe_criterion_is_held`); a `none` reason may contain ` | ` (`test_none_reason_contains_separator`); only the newest verify report counts (`test_newest_suffixed_report_with_walk`, `test_newest_suffixed_report_without_walk`); errors exit 2 (`test_errors`).
+
+### `de merge <owner/repo> <number> <head>`
+
+Reads the pull request with `gh api`, then squash-merges it with `gh api -X PUT .../merge`, sending the head sha as the guard, the pull request title plus ` (#<number>)` as the commit title and an empty commit message. It prints the merge commit id.
+- Exit 0: merged.
+- Exit 1 with one line: the title fails the title check or has leading or trailing whitespace; the pull request head is not the given head; GitHub refuses with a message; or `merged` is false.
+- Exit 2: wrong argument count or shape (the repository, a positive number, a 40-hex head), `gh` missing or timing out, or an answer that cannot be read. After a failed merge call it says the merge may have happened and the state must be read before a second try.
+
+Holds: a title is passed to `gh` as one literal argument, never through a shell (`test_shell_metacharacters_are_single_literal_arguments`, `test_special_prefixes_are_one_literal_argument`); a refused title or a moved head sends no PUT (`test_invalid_title_is_refused_without_put`, `test_moved_head_is_refused_without_put`, `test_leading_space_title_is_refused`); bad arguments exit 2 without running `gh` (`test_wrong_arguments_exit_two_without_gh`); a refusal exits 1 (`test_merge_refusal_exits_one`); an unreadable answer after a PUT exits 2 with the warning (`test_unreadable_successful_merge_warns_before_retry`).
+
+### `de dispatch model --level <simple|medium|complex> --role <build|test|verify|review> --family <claude|codex|gemini>`
+
+Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "<mode>"}}`. The model id and reasoning come from the cell of `MODELS.md` for that level row and family column, read as `<model id> at <reasoning>` (the column is found by the first word of its heading). One exception is in the code: for level `medium`, family `codex` and role `build` or `test`, the cell is ignored and the answer is the single backticked `gpt-6.1-terra at <reasoning>` in the prose of `MODELS.md`; zero or two such mentions is an error. The provider is `claude`, `codex` or `antigravity` (for `gemini`); the mode is `auto`, except `auto-review` for `codex`. Exit 0 printed; 2 when `MODELS.md` is missing, repeats a level row, lacks the family, or the cell is not `<id> at <reasoning>`; 2 on bad flags.
+
+Holds: the answers for three seats (`test_seats`); a cell without a reasoning is refused (`test_missing_reasoning_refuses`). `test_seats` asserts the current cells of `MODELS.md`, so changing those cells means changing that test.
+
+### `de bp [<arguments>]`
+
+Runs the `blueprint` program found on `PATH` (installed by `product-map/install.sh`) with the given arguments, replacing the `de` process, so the exit code and output are `blueprint`'s. When `blueprint` is not on `PATH` it prints how to install it to stderr and exits 1.
+
+Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_arguments_and_exit_code`); a closed pipe ends it as `blueprint` would (`test_bp_dies_of_sigpipe_like_blueprint_does`); the missing-program message (`test_bp_without_blueprint_says_how_to_install_it`).
+
+## Checks
+
+Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | sed 's/ in .*//'` so that it prints the number of tests that ran, then `OK`.
+
+1. `bin/de --help | grep -F '  check walk'` prints `  check walk`.
+2. `bin/de --help | grep -F 'de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer'` prints that line.
+3. `bin/de check title a b 2>&1; echo $?` prints `expected one title`, then `2`.
+4. `printf '%s\n' 'feat(a b)!: x' | bin/de check title` prints `ok`.
+5. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 29 tests`, `OK`.
+6. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 4 tests`, `OK`.

@@ -9,14 +9,19 @@ This page is the baseline: what the trunk is, one chapter per area. Start here, 
 | Chapter | Governs |
 | --- | --- |
 | [Workflows](architecture/workflows.md) | the five workflows, their stages in order, how a task moves between them, who decides what, and the skills that enter them |
-| [The `de` command, scripts and hooks](architecture/de-command-and-scripts.md) | `bin/de` and its exit codes, the programs under `scripts/` the workflows call, `hooks/` |
+| [The `de` command](architecture/de-command.md) | `bin/de`, its subcommands and exit codes, and what a change to each must keep |
+| [Scripts and hooks](architecture/scripts-and-hooks.md) | the programs under `scripts/` the workflows call, what each must keep, and `hooks/` |
 | [Adoption](architecture/adoption.md) | the plugin layout, what a project copies, code repository versus records, extensions, versions and release |
-
-Not yet a chapter: `watcher/`, `paseo-plugin/` and `product-map/` (named in Adoption, not described).
 
 ## How this baseline is kept
 
+These are the owner's rules for the baseline. Nothing enforces them yet, and nothing yet matches a change to a chapter by machine.
+
 - A chapter is updated after the change it describes is merged, by a worker that did not build the change.
 - A change that departs from what a chapter rules is decided first, through a decision record in [`docs/adr/`](adr/), and then the chapter is updated.
-- Each chapter lists the paths it governs under `claims:` in its front matter, so a change can be matched to the chapters it touches.
-- Each chapter ends with `## Checks`: commands that print what the chapter says. A chapter whose checks fail is out of date.
+- Each chapter lists the paths it governs under `claims:` in its front matter.
+- Each chapter ends with `## Checks`: commands that print what the chapter says.
+
+## Not covered yet
+
+No chapter claims these top-level areas: `product-map/`, `paseo-plugin/`, `watcher/` beyond its skill, `extensions/*/skills/`, `docs/adr/`.
