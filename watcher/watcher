@@ -1670,7 +1670,7 @@ def card_worktree(root, rel, trees):
 
 
 WAITING_RE = re.compile(r"^(?P<reason>.*\S)\s+until\s+(?P<until>\S+)$")
-UNTIL_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?")
+UNTIL_RE = re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?")
 
 
 def waiting_read(frontmatter):
