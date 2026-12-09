@@ -105,7 +105,7 @@ def python_assertions(text):
                 pairs = [comparison]
             for expected, subject in pairs:
                 literals = literal(expected)
-                if not literals or any(isinstance(x, ast.Name) and x.id in parsed for x in ast.walk(subject)):
+                if not literals or any(isinstance(x, ast.Name) and x.id in parsed or isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(subject)):
                     continue
                 yield n.lineno, getattr(n, 'end_lineno', n.lineno), literals, ast.get_source_segment(text, subject) or '', kind
 
@@ -191,7 +191,7 @@ def js_assertions(text):
             if len(args) < 2:
                 continue
             subject, value = args[:2]
-        if 'JSON.parse(' in subject or re.match(r'\s*[\[{]', value):
+        if re.search(r'\bJSON\s*\.\s*parse\s*\(', subject) or re.match(r'\s*[\[{]', value):
             continue
         parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
         if any(re.search(r'\b' + re.escape(name) + r'\b', subject) for name in parsed_names):
