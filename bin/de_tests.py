@@ -134,7 +134,8 @@ def check_tests(plugin_root, args):
                 if not changed.get(path, set()).intersection(range(start, end + 1)):
                     continue
                 for literal in literals:
-                    sources = ' '.join(value for name, value in aliases.items() if re.search(r'\b' + re.escape(name) + r'\b', segment))
+                    code = re.sub(r'''(["'`])(?:\\.|(?!\1).)*?\1''', '', segment)
+                    sources = ' '.join(value for name, value in aliases.items() if re.search(r'\b' + re.escape(name) + r'\b', code))
                     context = (segment + ' ' + sources).lower()
                     from_page = any(literal in page for page in pages)
                     if not from_page and not re.search(r'\b(?:stdout|stderr|output|out|err|error|exception|page|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', context, re.I):
