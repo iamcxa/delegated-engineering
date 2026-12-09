@@ -85,6 +85,28 @@ def js_assertions(text):
             yield text.count('\n', 0, start) + 1, text.count('\n', 0, i) + 1, literals, segment, ''
 
 
+def source_aliases(text, python):
+    assignments = []
+    if python:
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        assignments.append((target.id, ast.get_source_segment(text, node.value) or ''))
+    else:
+        assignments = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*([^;\n]+)', text)
+    aliases = {}
+    for _ in range(len(assignments) + 1):
+        previous = dict(aliases)
+        for name, value in assignments:
+            expanded = value + ' ' + ' '.join(source for alias, source in aliases.items() if re.search(r'\b' + re.escape(alias) + r'\b', value))
+            if re.search(r'\b(?:stdout|stderr|output|read_text|readfile|read_file|exception|message)\b', expanded, re.I):
+                aliases[name] = expanded[:1000]
+        if aliases == previous:
+            break
+    return aliases
+
+
 def check_tests(plugin_root, args):
     if len(args) != 1 or args[0].startswith('-') or args[0].count('..') != 1 or any(not x for x in args[0].split('..')):
         raise ValueError('expected a range')
@@ -106,16 +128,18 @@ def check_tests(plugin_root, args):
         text = (root / path).read_text(encoding='utf-8')
         lines = text.splitlines()
         try:
+            aliases = source_aliases(text, path.endswith('.py'))
             assertions = python_assertions(text) if path.endswith('.py') else js_assertions(text)
             for start, end, literals, segment, kind in assertions:
                 if not changed.get(path, set()).intersection(range(start, end + 1)):
                     continue
                 for literal in literals:
-                    context = segment.lower()
+                    sources = ' '.join(value for name, value in aliases.items() if re.search(r'\b' + re.escape(name) + r'\b', segment))
+                    context = (segment + ' ' + sources).lower()
                     from_page = any(literal in page for page in pages)
-                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|out|err|error|exception|page|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', segment, re.I):
+                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|out|err|error|exception|page|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', context, re.I):
                         continue
-                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', segment, re.I) else 'page' if from_page or re.search(r'\.md|skill|readme|prompt', context) else 'text'
+                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', context, re.I) else 'page' if from_page or re.search(r'\.md|skill|readme|prompt', context) else 'text'
                     if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):
                         continue
                     refused.add((path, start, category))
