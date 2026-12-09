@@ -1522,6 +1522,61 @@ else:
         self.assertEqual({d["slug"]: (d["state"], d["problem"]["cause"]) for d in decisions},
                          {"listed": ("malformed", "notString"), "folded": ("malformed", "notString")})
 
+    def test_one_damaged_or_outside_card_file_affects_only_its_own_decision(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slugs = ["held", "bodybad", "headbad", "linked", "dirlinked", "plain"]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90, folder=("dirlinked",))
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        paths["held"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["bodybad"].write_bytes(b"---\nstatus: build\n---\nbody \xff\xfe\n")
+        paths["headbad"].write_bytes(b"---\nstatus: build\nnote: \xff\n---\n")
+        outside = self.root / "outside.md"
+        outside.write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["linked"].unlink()
+        paths["linked"].symlink_to(outside)
+        shutil.rmtree(paths["dirlinked"].parent)
+        (self.root / "outside-dir").mkdir()
+        (self.root / "outside-dir" / "index.md").write_text(outside.read_text())
+        paths["dirlinked"].parent.symlink_to(self.root / "outside-dir")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["held"]["state"], "waiting")
+        self.assertEqual(by_slug["headbad"]["state"], "unreadable")
+        for slug in ("linked", "dirlinked"):
+            self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
+            self.assertIn("outside the workflow state folder", by_slug[slug]["reason"], slug)
+        self.assertNotIn("plain", by_slug)
+        self.assertNotIn("bodybad", by_slug)
+        self.assertNotIn("held", [row["slug"] for row in self.stopped()])
+
+    def test_an_escaped_spelling_of_the_waiting_key_still_holds_the_card_back(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        root = self.scratch_project("project", [("held", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]["held"])
+        path.write_text('---\nstatus: build\n"wait\\x69ng": a reply until %s\n---\n' % until)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(self.stopped(), [])
+        self.assertEqual([card["state"] for card in self.decisions()["cards"]], ["waiting"])
+
+    def test_the_workflow_page_is_read_once_per_listing(self):
+        self.install()
+        slugs = ["c%d" % i for i in range(5)]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
+        reads = []
+        with self.installed_runtime() as runtime:
+            original = runtime["state_folder"]
+            with patch.dict(runtime, state_folder=lambda definition: reads.append(definition) or original(definition)):
+                runtime["working_cards"](str(root), str(root / "docs" / "dev"), datetime.now(timezone.utc), [])
+        self.assertEqual(len(reads), 1)
+
     def test_a_commit_dated_after_the_first_stamp_forces_a_new_stamp_and_is_not_acted_on(self):
         self.install()
         sender, chief = "service-fixture", "chief-fixture"

@@ -1657,14 +1657,14 @@ UNTIL_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 
 
 def waiting_read(frontmatter):
-    """(text, one_line) of the top-level waiting key, read with a YAML parser, or None when the key is absent or the
-    text cannot be parsed. One line means a scalar whose source sits on a single line: a block scalar, or a plain or
+    """(text, one_line) of the top-level waiting key, read with a YAML parser, or None when the key is absent;
+    ValueError when the text cannot be parsed. One line means a scalar whose source sits on a single line: a block scalar, or a plain or
     quoted scalar continued on another line, is not. Quoted keys and comments are the parser's business."""
+    import yaml
     try:
-        import yaml
         root = yaml.compose(frontmatter, Loader=yaml.BaseLoader)
-    except Exception:
-        return None
+    except yaml.YAMLError as error:
+        raise ValueError("the frontmatter cannot be parsed") from error
     for key, value in root.value if isinstance(root, yaml.MappingNode) else []:
         if isinstance(key, yaml.ScalarNode) and key.value == "waiting":
             if not isinstance(value, yaml.ScalarNode):
@@ -1721,45 +1721,56 @@ def waiting_decision(frontmatter, t):
     return {"state": "waiting" if t < until else "none", "reason": reason, "until": until.isoformat()}
 
 
-def local_card_file(definition, slug):
-    """The card file found without asking Spacedock: in the state folder the workflow page names (or the workflow
-    folder itself), as `<slug>.md` or `<slug>/index.md`. None when it is not there."""
-    base = definition
+def state_folder(definition):
+    """The folder holding the workflow's cards: the `state:` path the workflow page names, or the workflow folder
+    itself; None when the page cannot be read."""
     try:
         import yaml
         with open(os.path.join(definition, "README.md")) as handle:
             head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
         state = yaml.load(head.group(1), Loader=yaml.BaseLoader).get("state")
-        if isinstance(state, str) and state and state != "$inline":
-            base = os.path.normpath(os.path.join(definition, state))
     except Exception:
         return None
-    for candidate in (os.path.join(base, slug + ".md"), os.path.join(base, slug, "index.md")):
-        if os.path.isfile(candidate):
-            return candidate
+    if isinstance(state, str) and state and state != "$inline":
+        return os.path.normpath(os.path.join(definition, state))
+    return definition
+
+
+def card_frontmatter(path, base):
+    """The frontmatter text of a card file inside `base` (after symlinks), decoding only the frontmatter; None when the
+    file has none. Raises StepFailed when the file resolves outside `base`, OSError or UnicodeError when unreadable."""
+    real, folder = os.path.realpath(path), os.path.realpath(base)
+    if real != folder and not real.startswith(folder + os.sep) or not os.path.isfile(real):
+        raise StepFailed("the card file resolves outside the workflow state folder")
+    lines = []
+    with open(real, "rb") as handle:
+        if handle.readline().rstrip(b"\r\n") != b"---":
+            return None
+        for line in handle:
+            if line.rstrip(b"\r\n") == b"---":
+                return b"".join(lines).decode("utf-8").rstrip("\r\n")
+            lines.append(line)
     return None
 
 
-WAITING_KEY_RE = re.compile(r"^[\"']?waiting[\"']?[ \t]*:", re.M)
-
-
-def card_waiting_decision(root, definition, slug, t):
+def card_waiting_decision(root, definition, slug, t, base=None):
     """The waiting decision for one card, read from its file whatever the Spacedock listing says: None when the file
     has no `waiting` key, `none` when the field is empty, `unreadable` with its cause when the file or its frontmatter
-    cannot be read."""
+    cannot be read. The frontmatter is always parsed as YAML."""
+    base = base or definition
     try:
-        path = local_card_file(definition, slug) or card_path(root, definition, slug)
-        with open(path) as handle:
-            head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
-    except (StepFailed, OSError) as error:
+        path = next((c for c in (os.path.join(base, slug + ".md"), os.path.join(base, slug, "index.md")) if os.path.isfile(c)), None)
+        head = card_frontmatter(path or card_path(root, definition, slug), base)
+        if head is None:
+            return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
+        read = waiting_read(head)
+    except (StepFailed, OSError, UnicodeError) as error:
         return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % str(error)[:120]}
-    if not head:
-        return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
-    if not WAITING_KEY_RE.search(head[1]):
-        return None
-    if waiting_read(head[1]) is None:
+    except ValueError:
         return {"state": "unreadable", "reason": "the watcher could not parse the card frontmatter"}
-    return waiting_decision(head[1], t) or {"state": "none"}
+    if read is None:
+        return None
+    return waiting_decision(head, t) or {"state": "none"}
 
 
 def working_cards(root, definition, t=None, decisions=None):
@@ -1769,6 +1780,7 @@ def working_cards(root, definition, t=None, decisions=None):
     decision as `wait`. Every card with a waiting field gets a decision, appended to `decisions` when given."""
     t = t or now()
     flagged = stage_flags(definition)
+    base = state_folder(definition)
     entities = card_listing(root, definition)
     dispatch = tool_json([SPACEDOCK, "status", "--next", "--json", "--workflow-dir", definition], root)
     ready = {d.get("slug"): d for d in dispatch.get("dispatchable", []) if isinstance(d, dict)} \
@@ -1780,7 +1792,7 @@ def working_cards(root, definition, t=None, decisions=None):
         if (not (isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug) and isinstance(stage, str))
                 or card.get("archived")):
             continue
-        wait = card_waiting_decision(root, definition, slug, t)
+        wait = card_waiting_decision(root, definition, slug, t, base)
         if wait and decisions is not None:
             decisions.append({"root": root, "workflow": os.path.basename(definition.rstrip("/")), "slug": slug,
                               "decided_at": now().isoformat(), **wait})
