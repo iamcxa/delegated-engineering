@@ -121,7 +121,8 @@ environment, so the item lands in that checkout's run and no agent's:
   (a failure within two days is newly filed; a filed ticket is never withdrawn for its age), or an active one whose
   `nextRunAt` is 15 minutes past, becomes a blocked ticket in the first registered project's main checkout.
 
-`progress-items.json` in the state folder maps each item to its reference and title, so a later pass adds nothing twice.
+`progress-items.json` in the state folder maps each item to its reference and title, so a later pass adds nothing twice (an open item in the run with exactly
+the same title is adopted before anything is filed). Every title is one line, and a ticket he marked skipped is left alone.
 Each pass reads the run with `show` first: when the run changed (a reference and title that the run no longer holds),
 the item is filed again and the old reference is never used; when no run exists one is started (`需要你處理`). The
 command is started with a `PATH` extended by the usual `node` folders (`~/n/bin`, `~/.volta/bin`, `~/.local/bin`,

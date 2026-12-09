@@ -2248,7 +2248,9 @@ def board_new(projects):
 
 
 def board_want(board, scope, key, kind, spec):
-    board["want"][key] = {"scope": scope, "kind": kind, "spec": spec}
+    # one line each: the run prints a title's later lines unindented, which no reader can tell from a heading
+    flat = {k: " ".join(v.split()) if isinstance(v, str) else v for k, v in spec.items()}
+    board["want"][key] = {"scope": scope, "kind": kind, "spec": flat}
 
 
 def unacted_since(journal, root, definition, slug, stage, t, minutes):
@@ -2379,7 +2381,7 @@ def progress_call(cwd, args):
     env = {k: v for k, v in os.environ.items() if k not in PROGRESS_ENV_DROP}
     extra = node_dir(env)
     if extra:
-        env["PATH"] = extra + os.pathsep + env.get("PATH", "")
+        env["PATH"] = env.get("PATH", "") + os.pathsep + extra
     try:
         p = subprocess.run([PROGRESS_CMD, *args], capture_output=True, text=True, timeout=45, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
@@ -2391,49 +2393,76 @@ def progress_call(cwd, args):
 
 def progress_view(cwd, cache):
     """What the run of the checkout at `cwd` holds now, read once a pass from the command's own `show`: whether
-    there is a run, each ticket by reference with its title, and the questions waiting and answered."""
-    if cwd in cache:
-        return cache[cwd]
+    there is a run, each ticket by reference with its title, and the questions waiting and answered. A failed read
+    is kept for the pass, so it is not tried again for every item."""
+    if cwd not in cache:
+        try:
+            cache[cwd] = progress_read(cwd)
+        except StepFailed as e:
+            cache[cwd] = e
+    if isinstance(cache[cwd], StepFailed):
+        raise cache[cwd]
+    return cache[cwd]
+
+
+def progress_read(cwd):
     rc, text = progress_call(cwd, ["show"])
     if rc != 0 and "is finished" not in text:
         raise StepFailed("progress show exit %s: %s" % (rc, text.strip()[:120]))
     view = {"norun": "No run yet" in text or "is finished" in text, "tickets": [], "waiting": [], "answered": []}
     part = None
+    names = {"Tickets": "tickets", "Questions waiting": "waiting", "Answered": "answered"}
     for line in text.splitlines():
-        if line in ("Tickets", "Questions waiting", "Answered"):
-            part = {"Tickets": "tickets", "Questions waiting": "waiting", "Answered": "answered"}[line]
-        elif line and not line[0].isspace():
-            part = None
-        elif part and line.strip():
+        if line in names:
+            part = names[line]
+        elif part and line[:1].isspace() and line.strip():
+            # an unindented line inside a section is the later line of a title that has a line break
             view[part].append(line.strip())
-    cache[cwd] = view
     return view
 
 
+def find_open(view, kind, title, taken=()):
+    """The reference of an item in the run with exactly this title that is still open, else None."""
+    if kind == "ticket":
+        for l in view["tickets"]:
+            words = l.split(None, 2)
+            if len(words) == 3 and l.endswith(title) and words[1] not in ("Done", "Skipped") and words[0] not in taken:
+                return words[0]
+        return None
+    for l in view["waiting"]:
+        ref, _, rest = l.partition(" ")
+        if rest.startswith("(%s)" % title) and ref not in taken:
+            return ref
+    return None
+
+
 def item_state(view, rec):
-    """`open` when the run holds the item this record made (same reference and same title), `answered` for a
-    question the Captain has answered, else `gone`: the run changed or the item was removed. A reference alone
-    never identifies an item, because references restart with each run."""
+    """`open` when the run holds the item this record made (same reference and same title), `settled` once he has
+    answered the question or marked the ticket done or skipped, else `gone`: the run changed or the item was
+    removed. A reference alone never identifies an item, because references restart with each run."""
     ref, title = rec["ref"], rec.get("title")
     if not title:
         return "gone"
     if rec["kind"] == "ticket":
-        found = any(l.split(None, 1)[0] == ref and l.endswith(title) for l in view["tickets"] if l.split())
-        return "open" if found else "gone"
+        for l in view["tickets"]:
+            words = l.split(None, 1)
+            if words and words[0] == ref and l.endswith(title):
+                return "settled" if len(l.split()) > 1 and l.split()[1] in ("Done", "Skipped") else "open"
+        return "gone"
     if any(l.startswith("%s (%s)" % (ref, title)) for l in view["waiting"]):
         return "open"
-    return "answered" if any(l.startswith("%s (%s)" % (ref, title)) for l in view["answered"]) else "gone"
+    return "settled" if any(l.startswith("%s (%s)" % (ref, title)) for l in view["answered"]) else "gone"
 
 
 def progress_add(cwd, item, cache):
     """File the item in the run of the checkout at `cwd`; the new reference (T3, Q2) or raises StepFailed."""
     spec = item["spec"]
     if item["kind"] == "ticket":
-        args = ["ticket", "add", spec["title"], "--estimate", "1", "--status", spec["status"]]
+        args = ["ticket", "add", "--estimate=1", "--status=" + spec["status"], "--", spec["title"]]
         found = r"Added (T\d+)"
     else:
-        args = ["question", "ask", spec["title"], spec["question"], "--recommend", spec["recommend"],
-                "--background", spec["background"]]
+        args = ["question", "ask", "--recommend=" + spec["recommend"], "--background=" + spec["background"], "--",
+                spec["title"], spec["question"]]
         found = r"Asked (Q\d+)"
     # a question asked where no run has started is not shown, so a run is started first
     if progress_view(cwd, cache)["norun"]:
@@ -2448,7 +2477,7 @@ def progress_add(cwd, item, cache):
     if not match:
         raise StepFailed("progress %s exit %s: %s" % (" ".join(args[:2]), rc, text.strip()[:160]))
     if spec.get("note"):
-        rc, text = progress_call(cwd, ["ticket", "update", match.group(1), "--note", spec["note"]])
+        rc, text = progress_call(cwd, ["ticket", "update", match.group(1), "--note=" + spec["note"]])
         if rc != 0:
             log("PROGRESS-ERROR note for %s not written: %s" % (match.group(1), text.strip()[:120]))
     return match.group(1)
@@ -2460,7 +2489,7 @@ def progress_resolve(cwd, rec, cache):
     if item_state(progress_view(cwd, cache), rec) != "open":
         return True
     if rec["kind"] == "ticket":
-        rc, text = progress_call(cwd, ["ticket", "update", rec["ref"], "--status", "done"])
+        rc, text = progress_call(cwd, ["ticket", "update", rec["ref"], "--status=done"])
         return rc == 0 or "No ticket" in text or "is finished" in text
     rc, text = progress_call(cwd, ["question", "remove", rec["ref"]])
     return rc == 0 or "No question" in text
@@ -2479,6 +2508,11 @@ def board_step(t, projects, board):
         except (OSError, ValueError) as e:
             log("PROGRESS-ERROR progress-items.json unreadable (%s); nothing written this pass" % type(e).__name__)
             return
+        odd = [k for k, v in board["kept"].items() if not isinstance(v, dict) or "ref" not in v or "kind" not in v]
+        for k in odd:
+            del board["kept"][k]
+        if odd:
+            log("PROGRESS-ERROR %d entr%s of progress-items.json skipped (not an item record)" % (len(odd), "y" if len(odd) == 1 else "ies"))
         for project in projects:
             root = os.path.realpath(project["root"])
             try:
@@ -2533,8 +2567,13 @@ def progress_sync(board):
             continue
         cwd = checkout(root)
         try:
-            ref = progress_add(cwd, item, views)
-            views.pop(cwd, None)
+            # an open item of this very title is taken as ours, so an overlap or a crash between a write and
+            # the save does not file it a second time
+            taken = {r["ref"] for r in kept.values() if r.get("cwd") == cwd and r.get("kind") == item["kind"]}
+            ref = find_open(progress_view(cwd, views), item["kind"], item["spec"]["title"], taken)
+            if ref is None:
+                ref = progress_add(cwd, item, views)
+                views.pop(cwd, None)
             kept[key] = {"ref": ref, "kind": item["kind"], "scope": item["scope"], "cwd": cwd,
                          "title": item["spec"]["title"]}
             save()
