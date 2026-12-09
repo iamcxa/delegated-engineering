@@ -241,6 +241,60 @@ class TallyTest(unittest.TestCase):
             self.assertTrue(why, name)
 
 
+class ReplacementTest(unittest.TestCase):
+    def tally(self, lines, **fields):
+        with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+            f.write(card(members=lines, **fields))
+            f.flush()
+            result = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "tally", f.name],
+                                    capture_output=True, text=True)
+        return result.returncode, result.stdout.strip()
+
+    def test_gemini_replacement_breaks_a_split_in_both_classes(self):
+        for models, gemini_reasoning, alternate, fields in (
+            (TOP, "high", "gpt-6.2-sol", {}),
+            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.2-astra", {"options": "2"}),
+        ):
+            with self.subTest(models=models):
+                lines = members("A — first view", "B — second view", models=models)
+                lines += f"- {models[2]} ({gemini_reasoning}): out — quota\n"
+                self.assertEqual(self.tally(lines, **fields), (0, "his A: the two members chose different options"))
+                lines += f"- {alternate} (high) for {models[2]}: B — third view\n"
+                self.assertEqual(self.tally(lines, **fields), (0, "ruled B"))
+
+    def test_replacement_must_be_a_distinct_model_from_another_family_in_the_other_row(self):
+        for replacement, target, why in (
+            ("gemini-4-neon (medium)", 1, "already sitting"),
+            ("gpt-6.2-sol (high)", 1, "same family"),
+            ("unlisted-model (high)", 2, "not in the medium row of MODELS.md"),
+            ("gpt-6-luna (medium)", 2, "not in the medium row of MODELS.md"),
+            ("gpt-6.2-sol (medium)", 2, "seats it at high"),
+        ):
+            with self.subTest(replacement=replacement):
+                answers = ["A", "B", "B"]
+                answers[target] = "out — failed twice"
+                lines = members(*answers) + f"- {replacement} for {TOP[target]}: B — third view\n"
+                code, out = self.tally(lines)
+                self.assertEqual(code, 2)
+                self.assertIn(why, out)
+
+    def test_replacement_needs_an_out_seat_that_has_not_already_been_filled(self):
+        replacement = f"- gpt-6.2-sol (high) for {TOP[2]}: B — third view\n"
+        second = f"- claude-sonnet-5-5 (medium) for {TOP[2]}: B — fourth view\n"
+        for lines in (members("A", "B", "B") + replacement,
+                      members("A", "B", "out — failed twice") + replacement + second):
+            with self.subTest(lines=lines):
+                code, out = self.tally(lines)
+                self.assertEqual(code, 2)
+                self.assertIn("unfilled seat recorded out", out)
+
+    def test_claude_via_antigravity_counts_in_its_original_seat(self):
+        lines = ("- claude-sonnet-5-5 (medium): B — same model via Antigravity\n"
+                 "- gpt-6.2-sol (high): A — first view\n"
+                 "- gemini-4-neon (medium): B — second view\n")
+        self.assertEqual(self.tally(lines, options="2"), (0, "ruled B"))
+
+
 class BriefTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
