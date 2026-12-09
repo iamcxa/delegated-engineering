@@ -49,11 +49,11 @@ function index(model) {
   return { cards, children, parents, owner, dependencies: model.dependencies ?? [] }
 }
 
-function tidy(root, ix, x0, y0) {
+function tidy(root, ix, owner, x0, y0) {
   const positions = new Map()
   let leaves = 0
   const walk = (id, depth) => {
-    const kids = (ix.children.get(id) ?? []).filter(child => ix.owner.get(child) === id && !positions.has(child))
+    const kids = (ix.children.get(id) ?? []).filter(child => owner.get(child) === id && !positions.has(child))
     if (!kids.length) {
       positions.set(id, { x: x0 + leaves++ * STEP_X, y: y0 + depth * STEP_Y })
       return
@@ -70,7 +70,7 @@ function tidy(root, ix, x0, y0) {
 
 export function treeLayout(model) {
   const ix = index(model)
-  const positions = tidy(star, ix, PAD, PAD)
+  const positions = tidy(star, ix, ix.owner, PAD, PAD)
   const shared = []
   for (const [card, boards] of ix.parents) if (boards.length > 1 && positions.has(card)) shared.push([card, boards.length - 1])
   return { positions: record(positions), shared: record(shared) }
@@ -90,7 +90,16 @@ function ownersOf(ix, card) {
 export function focusLayout(model, card) {
   const ix = index(model)
   if (!ix.cards.has(card)) throw new Error(`unknown card: ${card}`)
-  const local = tidy(card, ix, 0, 0)
+  // Inside the focused subtree each card is owned by its first parent, by board order, that the focus root reaches, so the
+  // subtree stays complete even when the global owner sits outside it.
+  const reach = new Set([card])
+  const queue = [card]
+  for (let i = 0; i < queue.length; i++) {
+    for (const kid of ix.children.get(queue[i]) ?? []) if (!reach.has(kid)) { reach.add(kid); queue.push(kid) }
+  }
+  const owner = new Map()
+  for (const id of reach) if (id !== card) owner.set(id, ix.parents.get(id).find(parent => reach.has(parent)))
+  const local = tidy(card, ix, owner, 0, 0)
   const inside = new Set(local.keys())
   const outsideOf = pick => dep => inside.has(pick(dep).inside) && !inside.has(pick(dep).outside)
   const left = ix.dependencies.filter(outsideOf(d => ({ inside: d.blocked, outside: d.blocker })))

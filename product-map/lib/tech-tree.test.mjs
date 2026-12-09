@@ -202,3 +202,29 @@ test('ranking returns at once on 22 layers of two cards, each parent over both c
   assert.deepEqual(ranked.map(e => e.card), ['a21', 'b21'])
   assert.equal(treeLayout(model).positions.target.y, 48 + STEP_Y)
 })
+
+test('focus on the later parent of a shared card keeps the shared subtree and its outside blocker', () => {
+  const model = synthetic(['outcome', 'bet', 'a', 'b', 'shared', 'work', 'outside'], [
+    ['star', 'outcome'], ['outcome', 'bet'], ['bet', 'a'], ['bet', 'b', 2],
+    ['a', 'shared'], ['b', 'shared'], ['shared', 'work'], ['bet', 'outside', 3],
+  ])
+  model.dependencies = [{ blocker: 'outside', blocked: 'work' }]
+  assert.equal(treeLayout(model).shared.shared, 1)
+  const focus = focusLayout(model, 'b')
+  assert.deepEqual(Object.keys(focus.positions), ['b', 'shared', 'work'])
+  assert.deepEqual(focus.lanes.left.cards.map(c => c.card), ['outside'])
+  assert.equal(focus.positions.work.y - focus.positions.shared.y, STEP_Y)
+  assert.deepEqual(Object.keys(treeLayout(model).positions).includes('shared'), true)
+})
+
+test('focus on the first parent of a shared card lays the shared card under it, as before', () => {
+  const model = synthetic(['outcome', 'bet', 'a', 'b', 'shared', 'work'], [
+    ['star', 'outcome'], ['outcome', 'bet'], ['bet', 'a'], ['bet', 'b', 2], ['a', 'shared'], ['b', 'shared'], ['shared', 'work'],
+  ])
+  const { positions: p } = focusLayout(model, 'a')
+  assert.deepEqual(Object.keys(p), ['a', 'shared', 'work'])
+  assert.equal(p.a.x, p.shared.x)
+  const bet = focusLayout(model, 'bet').positions
+  assert.equal(bet.shared.x, bet.work.x)
+  assert.ok(bet.a.x === bet.shared.x && bet.b.x > bet.a.x)
+})
