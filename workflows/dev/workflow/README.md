@@ -31,6 +31,8 @@ stages:
 
 # Development workflow
 
+Architecture decision records (ADRs) are core to this workflow: read rulings in force, apply them, and record new binding rulings.
+
 A repository adopts this file as `docs/dev/README.md`. One task is one outcome he can accept. He decides once, on the task’s scope; after that the mechanism carries it to the merge (PROTOCOL 11), and a closed task without a readable learning entry is reported after the call. What binds: PROTOCOL.md at the plugin root.
 
 ## Schema
@@ -40,6 +42,8 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minute
 ## Stages
 
 ### `scope`
+
+Before scope, read ADRs in force with `delegated-engineering:read-adr` and apply relevant rulings as `Precedent: ADR <n> — 「<Words line>」`. Each scope carries `ADR: <short title>` or `ADR: none — <reason>`, copied verbatim from its plan task when present.
 
 The first officer states the task and he confirms it (PROTOCOL 4), unless he already approved the first task’s whole, unchanged `## Scope` in the plan’s signing package.
 
@@ -51,7 +55,7 @@ The first officer states the task and he confirms it (PROTOCOL 4), unless he alr
 
 When the task adds a migration or an architecture decision record (ADR), the first officer follows `delegated-engineering:number-guards` at build dispatch and records the printed `Migration: NNNN` or `ADR: NNNN` under the card's `## Number guards`. For a binding ruling, follow `delegated-engineering:decision-records`. Set `migrations-path:` to the project's migration directory when it has one.
 
-A worker builds the outcome in its own worktree and opens a Draft pull request.
+A worker writes an owed ADR with its reserved number following `delegated-engineering:read-adr` `writing.md`, and reports `ADR: <number>` and its path or `ADR: none owed`. The worker builds the outcome in its own worktree and opens a Draft pull request.
 
 - **Outputs:** the change; the proof from `## Scope` run and its output recorded; `pr` set.
 - **Evidence:** process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. A pull request body carries what changed and the tests run. An image is attached only when the change is seen on a screen, is made with demo data, and at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card).
@@ -62,6 +66,8 @@ A worker builds the outcome in its own worktree and opens a Draft pull request.
 ### `verify`
 
 For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
+
+Run `python3 <package>/extensions/adr/scripts/adr_lint.py <adr folder> --since <base>`; add `--require <number>` for an owed ADR. Missing owed records or a missing build report ADR line return to build. Exit 1 returns to build; exit 2 is not a pass. No ADR folder is not applicable only when none is owed.
 
 A fresh worker on a model of another family checks the exact head against `## Scope` (PROTOCOL 9).
 

@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "scope_check.py"
 HEAD = "---\ntitle: T\nstatus: scope\n---\n\n"
-PATH = "Shortest path: one change\nDoes not touch: the guard\nWhy not shorter: nothing is left to drop\n"
+PATH = "ADR: none — no ruling\nShortest path: one change\nDoes not touch: the guard\nWhy not shorter: nothing is left to drop\n"
 FULL = "## Scope\n\nAn outcome.\n\nInputs: a card path\nOutputs: ok or a refusal\nCrosses: {crosses}\n{extra}\nProofs: x\n" + PATH
 NONE = HEAD + FULL.format(crosses="none", extra="")
 TWO = HEAD + FULL.format(crosses="plugin, Review Web", extra="")
@@ -36,6 +36,15 @@ class Check(unittest.TestCase):
         path = self.tmp / "card.md"
         path.write_text(text)
         return str(path)
+
+    def test_adr_required_and_none_requires_reason(self):
+        for value, expected in (("", "ADR: is missing"), ("ADR: none", "ADR: none requires — and a reason")):
+            card = re.sub(r"^ADR:.*$", value, NONE, flags=re.M)
+            code, out = run(self.card(card))
+            self.assertEqual(code, 1)
+            self.assertIn(expected, out)
+        for value in ("ADR: Record the decision", "ADR: none — no ruling"):
+            self.assertEqual(run(self.card(re.sub(r"^ADR:.*$", value, NONE, flags=re.M))), (0, "ok\n"))
 
     def test_crosses_none_is_ok(self):
         self.assertEqual(run(self.card(NONE)), (0, "ok\n"))
@@ -118,7 +127,7 @@ class Check(unittest.TestCase):
     def test_path_lines_in_a_fence_do_not_count(self):
         fenced = NONE.replace(PATH, "```\n" + PATH + "```\n")
         code, out = run(self.card(fenced))
-        self.assertEqual((code, out.strip()), (1, "Shortest path: is missing\nDoes not touch: is missing\nWhy not shorter: is missing"))
+        self.assertEqual((code, out.strip()), (1, "Shortest path: is missing\nDoes not touch: is missing\nWhy not shorter: is missing\nADR: is missing"))
 
     def test_the_list_and_bold_forms_of_the_path_lines_count(self):
         bold = NONE.replace("Shortest path: one change", "- **Shortest path:** one change").replace("Why not shorter:", "* Why not shorter:")
@@ -254,7 +263,7 @@ class Audit(Repo):
         self.assertEqual(code, 0)
         self.assertEqual(len(lines), 2, out)
         self.assertRegex(lines[0], r"^docs/dev/old  attempt 1  [0-9a-f]{7}  Inputs: is missing; Outputs: is missing; Crosses: is missing; "
-                                  r"Shortest path: is missing; Does not touch: is missing; Why not shorter: is missing$")
+                                  r"Shortest path: is missing; Does not touch: is missing; Why not shorter: is missing; ADR: is missing$")
         self.assertRegex(lines[1], r"^docs/dev/new  attempt 1  [0-9a-f]{7}  ok$")
 
     def test_every_attempt_of_a_gate_gets_its_own_line_from_its_own_room(self):

@@ -25,6 +25,8 @@ stages:
 
 # Planning workflow
 
+Architecture decision records (ADRs) are core to this workflow: read rulings in force, apply them, and record new binding rulings.
+
 A repository adopts this file as `docs/plan/README.md`. One plan takes one goal from the Captain's words to a few small tasks that can each be built and accepted alone. `intent` and `cut` are the first officer's own work with him; `try` is dispatched to a fresh worker. What binds: PROTOCOL.md at the plugin root.
 
 ## Stages
@@ -33,7 +35,7 @@ A repository adopts this file as `docs/plan/README.md`. One plan takes one goal 
 
 The first officer restates what he wants. Questions about what to build are as many as alignment needs. There is no gate at `intent`, and no separate confirmation is asked there. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
 
-- **Inputs:** his words. Engage `delegated-engineering:shape` for Jobs-to-be-Done and The Mom Test.
+- **Inputs:** his words. Before intent read ADRs in force with `delegated-engineering:read-adr`; apply each relevant ruling as `Precedent: ADR <n> — 「<Words line>」`. Engage `delegated-engineering:shape` for Jobs-to-be-Done and The Mom Test.
 - **Outputs:** `## Intent` in the plan: the outcome in his words with where and when he said them; for whom and the example he gave; what he would do or see to say yes; the bound (time, cost, deadline) or "he set none"; what he does not want. Trace each statement to his words.
 - **Good:** questions about his situation and what happened.
 - **Bad:** a process question, a hypothetical "would you want", a solution, a data model or a date.
@@ -42,7 +44,7 @@ The first officer restates what he wants. Questions about what to build are as m
 
 The goal is cut into the fewest tasks that each ship something he can accept.
 
-- **Inputs:** the intent. Engage `shape` for the Shape Up pitch and opportunity solution tree.
+- **Inputs:** the intent. List ADRs the plan owes, assign each to exactly one task, and give every task `ADR: <short title>` or `ADR: none — <reason>`. Copy that line verbatim into its development card scope. Engage `shape` for the Shape Up pitch and opportunity solution tree.
 - **Outputs:** the pitch’s problem, appetite, solution, rabbit holes and no-gos. In `## Tasks`, each task has the result it delivers, how it is proved, and what it waits for; each also with `Inputs:`, `Outputs:`, `Crosses:` and one `Contract:` line per boundary in `Crosses:` as the development page's `scope` stage defines them (and `Order:` across more than one place); the first one small enough to finish in a day. For a screen designed for the first time, start with its information architecture (IA). Align from the cheapest step to the dearest as the plan skill (`delegated-engineering:plan`) says at `Cut`. Use the design canvas when present, keep his wireframe and mock-up approvals, and step back when a step shows a wrong turn. Where anything else has to be seen to be judged and is not a screen, a clickable mock-up before any build.
 - **Shortest path:** Before the tasks are tried or shown to him, the first officer writes three lines on the plan card above the task list, against the plan's end point: `Shortest path:` (the fewest tasks, in the order that reaches the end point), `Does not touch:` (what the cut leaves alone on purpose) and `Why not shorter:` (which task could be dropped or which order would be shorter, and why the end point would then not be reached); the lines are committed before the plan is set to `try`.
 - **First task:** write its whole `## Scope` as it will be filed, against the development page’s `scope` stage, including its own `Shortest path:`, `Does not touch:` and `Why not shorter:`, not the plan-wide lines.

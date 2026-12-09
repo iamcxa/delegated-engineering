@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import learn  # noqa: E402  (the guard finds trunk, workflow pages and cards the way learn.py does)
 import state_root  # noqa: E402
 
-LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order|Shortest path|Does not touch|Why not shorter):(?:\*\*)?[ \t]*(.*)$", re.M)
+LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order|Shortest path|Does not touch|Why not shorter|ADR):(?:\*\*)?[ \t]*(.*)$", re.M)
 CONTRACT = re.compile(r"(.+?)[ \t]*->[ \t]*(.+?):[ \t]*\S")
 
 
@@ -66,6 +66,13 @@ def lacks(text):
             out.append(f"{name}: is missing")
         elif stated[name] > 1:
             out.append(f"{name}: is stated more than once")
+    adr = (lines.get("ADR") or [""])[0]
+    if not adr:
+        out.append("ADR: is missing")
+    elif stated["ADR"] > 1:
+        out.append("ADR: is stated more than once")
+    elif re.match(r"^none(?:\s|$|[—–-])", adr, re.I) and not re.fullmatch(r"none\s*—\s*\S.*", adr, re.I):
+        out.append("ADR: none requires — and a reason")
     crosses = (lines.get("Crosses") or [""])[0]
     if crosses and stated["Crosses"] == 1 and crosses != "none":
         names = [p.replace("`", "").strip() for p in crosses.split(",")]
