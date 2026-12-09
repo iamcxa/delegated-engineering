@@ -3638,7 +3638,7 @@ done('unknown command ' + command, 1)
                        capture_output=True)
         self.board_pass(0)
         self.assertEqual([c[0] for c in self.board(root)["calls"]].count("start"), 1)
-        self.assertIn("PROGRESS-ERROR no run is shown to workspace", self.log_text())
+        self.assertEqual(self.log_text().count("PROGRESS-ERROR no run is shown to workspace"), 1)
         names = [c[0] for c in self.board(root)["calls"]]
         self.assertEqual(names[names.index("finish") + 1:], ["show"],
                          "a finished run as the real command shows it (exit 0, `This run is closed.`) takes no write")
@@ -3930,7 +3930,7 @@ done('unknown command ' + command, 1)
         (self.instance / "projects.json").write_text('{"not": "a list"}')
         result = self.command(self.prefix / "watcher", "metrics", "run", code=1)
         self.assertNotIn("Traceback", result.stdout + result.stderr)
-        self.assertIn("METRICS-ERROR projects", self.alerts())
+        self.assertEqual(self.alerts().count("METRICS-ERROR projects"), 1)
 
     def test_metrics_the_daily_step_is_part_of_every_tick(self):
         repo = self.metrics_run_setup()
