@@ -8,13 +8,13 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check map`, `de progress` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check map`, `de check docs`, `de progress` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
 - No arguments, `--help` or `-h`: prints the usage and the three exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError` or `AttributeError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch` or `merge`, and 1 for any other subcommand (`bp` and `progress`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch` or `merge`, and 1 for any other subcommand (`bp` and `progress`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -22,6 +22,12 @@ Holds:
 - `--help` states the exit conventions (`test_help_lists_check_exit_convention`) and lists `check version` (`test_help_lists_check_version`).
 
 ## Subcommands
+
+### `de check docs <base>..<head>`
+
+Lists tracked Markdown pages whose claims match paths changed by the range, sorted by page path, as `Docs: <page> | rerun`, or `Docs: none`. A claim names a path; a directory claim covers everything under it. A `*` matches within one path segment; `**` has no special meaning. A page's front matter lists claims as indented `- ` items. Claims are read from the checked-out tree, so check out the head before running it. Exits 0 on success and 2 when the range or a page's claims cannot be read.
+
+Holds: path, directory, glob and range behavior (`scripts.test_de_docs`).
 
 ### `de check title [<title>]`
 
@@ -91,6 +97,7 @@ Run from the repository root. Each command runs a program or tests and passes on
 3. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch` prints `Ran 29 tests`, `OK`.
 4. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_help_lists_check_exit_convention -k test_help_lists_check_version -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install` prints `Ran 6 tests`, `OK`.
 5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
-6. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
+6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
+7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
 
-What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
+What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
