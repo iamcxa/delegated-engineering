@@ -6,7 +6,7 @@ claims:
 
 # The `de` command
 
-`bin/de` is a Python entry point that several workflow pages and skills call (`de merge`, `de check title`, `de check walk`, `de dispatch model`, `de bp`). Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension and `scripts/map_check.mjs` run `product-map/cli/blueprint.mjs` directly. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
@@ -25,6 +25,8 @@ Holds:
 
 Prints `ok` and exits 0 when the title matches `<type>[(<scope>)][!]: <text>`. The type is any run of characters other than whitespace, parentheses, `!` and `:`; it is not checked against a list of types. The scope is optional and may hold spaces and commas. Leading whitespace is accepted here. With no argument it reads standard input, which must be exactly one line. Otherwise it prints `not a title release-please can parse` and exits 1. Two or more arguments print `expected one title` to stderr and exit 2.
 
+A change to the title rule (`valid_title` in `bin/de_title.py`) also changes `de merge`, which imports it.
+
 Holds: the accepted and refused forms (`test_titles`); argument counts (`test_argument_counts`); standard input is read unchanged and must be one line (`test_stdin_title_is_read_unchanged`, `test_stdin_single_line_and_multiline`).
 
 ### `de check version`
@@ -39,6 +41,12 @@ Reads the task card's `## Scope` for lines `Walk: user | <criterion>` or `Walk: 
 
 Holds: a criterion that itself contains `|` is always held (`test_pipe_criterion_is_held`); a `none` reason may contain ` | ` (`test_none_reason_contains_separator`); only the newest verify report counts (`test_newest_suffixed_report_with_walk`, `test_newest_suffixed_report_without_walk`); errors exit 2 (`test_errors`).
 
+### `de check rulings`
+
+Takes no argument (`expected no arguments` to stderr, exit 2). Lists the Captain's rulings that carry no ADR mark. It reads the main checkout's `docs/plan/.spacedock-state/rulings.md`, which must hold a `Baseline: Q<number>` line and a `Baseline-at: <timestamp>` line, runs `paseo-progress show` (10 seconds at most) for its `Answered` section, and walks every `docs/*/README.md` workflow's cards, active and archived. A mark is one physical line `Ruling: <ref> | ADR: <path or number>` or `Ruling: <ref> | ADR: none — <reason>`; a bare `none` is not a mark. It reports, one per line as `<ref> | <card>`: an answered Progress question numbered above the baseline with no `Ruling: Q<n>` mark (on the card whose gate reason begins with that `Q<n>`, else in the ledger file); a Captain gate resolution recorded after `Baseline-at` whose gate or resolution id no mark on its own card names; a council card with `verdict: ruled` decided after `Baseline-at` whose name (or `council:<name>`) no mark on the card or in the ledger names. Prints `ok`, exit 0, when none; exit 1 when it lists any; exit 2 when Progress, the ledger or a state checkout cannot be read. `scripts/learn.py check` runs it at session start when the ledger file exists and prints its result without failing the session.
+
+Holds: an unmarked answered question is listed and a marked one is not (`test_unmarked_and_marked`); a missing or failing Progress is exit 2 (`test_missing_and_failing_progress`); a mark counts only on the asking card (`test_gate_mark_on_asking_card`, `test_mark_on_unrelated_card_does_not_clear`); gate records join by time (`test_gate_records_join_by_time`); a council card counts only when ruled and decided later (`test_council_card_counts_only_when_ruled_and_later`); `none` needs a reason (`test_none_mark_needs_a_reason`); the Progress wait is bounded (`test_r6_progress_is_bounded`, `test_r6_hook_wait_is_bounded`); a missing ledger is told at session start (`test_r9_missing_ledger_is_told`).
+
 ### `de merge <owner/repo> <number> <head>`
 
 Reads the pull request with `gh api`, then squash-merges it with `gh api -X PUT .../merge`, sending the head sha as the guard, the pull request title plus ` (#<number>)` as the commit title and an empty commit message. It prints the merge commit id.
@@ -50,13 +58,13 @@ Holds: a title is passed to `gh` as one literal argument, never through a shell 
 
 ### `de dispatch model --level <simple|medium|complex> --role <build|test|verify|review> --family <claude|codex|gemini>`
 
-Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "<mode>"}}`. The model id and reasoning come from the cell of `MODELS.md` for that level row and family column, read as `<model id> at <reasoning>` (the column is found by the first word of its heading). One exception is in the code: for level `medium`, family `codex` and role `build` or `test`, the cell is ignored and the answer is the single backticked `gpt-6.1-terra at <reasoning>` in the prose of `MODELS.md`; zero or two such mentions is an error. The provider is `claude`, `codex` or `antigravity` (for `gemini`); the mode is `auto`, except `auto-review` for `codex`. Exit 0 printed; 2 when `MODELS.md` is missing, repeats a level row, lacks the family, or the cell is not `<id> at <reasoning>`; 2 on bad flags.
+Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "<mode>"}}`. The model id and reasoning come from the cell of `MODELS.md` for that level row and family column, read as `<model id> at <reasoning>` (the column is found by the first word of its heading). One exception is in the code: for level `medium`, family `codex` and role `build` or `test`, the cell is ignored and the answer is the single backticked `gpt-6.1-terra at <reasoning>` in the prose of `MODELS.md`; zero or two such mentions is an error. The provider is `claude`, `codex` or `antigravity` (for `gemini`); the mode is `auto`, except `auto-review` for `codex`. `MODELS.md` also says that when Claude's quota is out the `claude-sonnet-5-5` cell and the first officer's `claude-opus-5-5` seat are dispatched through provider `antigravity`; the command does not do that and prints provider `claude` for the claude family. Exit 0 printed; 2 when `MODELS.md` is missing, repeats a level row, lacks the family, or the cell is not `<id> at <reasoning>`; 2 on bad flags.
 
 Holds: the answers for three seats (`test_seats`); a cell without a reasoning is refused (`test_missing_reasoning_refuses`). `test_seats` asserts the current cells of `MODELS.md`, so changing those cells means changing that test.
 
 ### `de bp [<arguments>]`
 
-Runs the `blueprint` program found on `PATH` (installed by `product-map/install.sh`) with the given arguments, replacing the `de` process, so the exit code and output are `blueprint`'s. When `blueprint` is not on `PATH` it prints how to install it to stderr and exits 1.
+No workflow page, extension or skill calls it. Runs the `blueprint` program found on `PATH` (installed by `product-map/install.sh`) with the given arguments, replacing the `de` process, so the exit code and output are `blueprint`'s. When `blueprint` is not on `PATH` it prints how to install it to stderr and exits 1.
 
 Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_arguments_and_exit_code`); a closed pipe ends it as `blueprint` would (`test_bp_dies_of_sigpipe_like_blueprint_does`); the missing-program message (`test_bp_without_blueprint_says_how_to_install_it`).
 
@@ -64,9 +72,11 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 
 Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | sed 's/ in .*//'` so that it prints the number of tests that ran, then `OK`.
 
-1. `bin/de --help | grep -F '  check walk'` prints `  check walk`.
+1. `bin/de --help | grep -F '  check walk'` prints `  check walk`, and `bin/de --help | grep -F '  check rulings'` prints `  check rulings`.
 2. `bin/de --help | grep -F 'de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer'` prints that line.
 3. `bin/de check title a b 2>&1; echo $?` prints `expected one title`, then `2`.
 4. `printf '%s\n' 'feat(a b)!: x' | bin/de check title` prints `ok`.
 5. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 29 tests`, `OK`.
 6. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 4 tests`, `OK`.
+7. `python3 -B -m unittest scripts.test_de_rulings 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 26 tests`, `OK`.
+8. `grep -rE 'de"? bp( |$|`)' workflows extensions skills | wc -l` prints `0` (spaces before the number are not part of the answer).

@@ -30,7 +30,7 @@ The plugin is this repository. Its name is `delegated-engineering`; its marketpl
 | `.claude-plugin/marketplace.json` | the marketplace entry, with a version |
 | `workflows/<name>/` | per workflow: `workflow/README.md` (the page to copy) and `skills/` |
 | `PROTOCOL.md`, `MODELS.md`, `OUTCOMES.md` | the agreement, the model table, the outcomes the work serves (read by `scripts/council.py brief`); read from the plugin root |
-| `bin/`, `scripts/`, `hooks/` | see [de-command-and-scripts.md](de-command-and-scripts.md) |
+| `bin/`, `scripts/`, `hooks/` | see [de-command.md](de-command.md) and [scripts-and-hooks.md](scripts-and-hooks.md) |
 | `extensions/<name>/` | optional joins to a workflow (below) |
 | `watcher/` | the watcher skill, and a separate installer and runtime (`watcher/install.py`, `watcher/launch.py`, the `watcher/watcher` program); not described here |
 | `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
@@ -59,11 +59,11 @@ This repository is public. A home-folder path or a full agent id is refused in t
 
 ## Extensions
 
-An extension is a folder with an `EXTENSION.md` that says what it joins and how. A project turns one on by listing it under `extensions:` in the frontmatter of the workflow pages it wants. For `adr` and `roborev` the first officer must also read the page and add each join to the dispatch.
+An extension is a folder with an `EXTENSION.md` that says what it joins and how. A project turns one on by listing it under `extensions:` in the frontmatter of the workflow pages it wants. For `roborev` the first officer must also read the page and add its joins to the dispatch, or nothing runs. `adr` needs no listing: its joins are in the core `plan` and `dev` pages.
 
 | Extension | Joins | Needs |
 | --- | --- | --- |
-| `adr` | dev `scope`, `build`, `verify`: reads ADRs in force, writes one for a hard-to-undo ruling, lints it | none beyond the plugin |
+| `adr` | no join of its own: the reading, writing and lint joins are in the core `plan` and `dev` pages and need no `extensions:` listing; the folder holds the `read-adr` skill, the ADR template and `scripts/adr_lint.py` | none beyond the plugin |
 | `roborev` | dev `build` and small changes: a per-commit review | `roborev` on PATH and its daemon |
 | `progress` | plan, dev, learn: mirrors cards to the Paseo Progress panel after each Bash call | `paseo-progress`, Claude Code hooks |
 | `product-map` | plan filing: draws plans and tasks on a Blueprint map | Node 22.13 or later, `npm ci` in `product-map/` |
@@ -71,7 +71,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 
 ## Versions and release
 
-One version, `0.3.0` at this writing, is held in four places: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the plugin entry of `.claude-plugin/marketplace.json`, and `.release-please-manifest.json`. release-please updates all four from conventional commit titles on `main`; `CHANGELOG.md` is its output. A squash-merge title that release-please cannot parse drops the change from the changelog, which is why `bin/de check title` runs in `.github/workflows/pr-title.yml`.
+One version, `0.4.0` at this writing, is held in four places: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the plugin entry of `.claude-plugin/marketplace.json`, and `.release-please-manifest.json`. release-please updates all four from conventional commit titles on `main`; `CHANGELOG.md` is its output. A squash-merge title that release-please cannot parse drops the change from the changelog, which is why `bin/de check title` runs in `.github/workflows/pr-title.yml`.
 
 CI runs three checks on a pull request: the unit tests under `scripts/` (`ci.yml`), the title check, and the private-marker scan. `bin/de check version` compares the running plugin with the installed one. A release, and any change to `PROTOCOL.md`, `hooks/`, `scripts/learn.py` or `workflows/learn/`, needs the Captain's first-hand word before merge (PROTOCOL 11; `.github/CODEOWNERS`).
 
