@@ -16,7 +16,7 @@ When the dev card's scope names a design using `Design:`, capture a screenshot o
 
 3. Read the diff for anything outside the scope.
 4. When the scope holds a `Walk: agent | <criterion>` line, read the walk report the first officer gives you (`<task slug>/walk/<N>.md`) and judge each point where its worker stopped or guessed as a finding. For each such line your report carries `Walk run: agent | <the version, commit or address walked> | <evidence path> | <the criterion>`, or `Walk run: none | <reason> | <the criterion>` when you were given no walk report. When the scope holds a `Walk: user | <criterion>` line, walk it yourself as he would meet it, signed in where that is needed, on the preview and never on production, save what you met as `<task slug>/walk/<N>.md`, and carry `Walk run: user | <the version, commit or address walked> | <evidence path> | <the criterion>`.
-5. Look for tests and proofs that match words a person or an agent reads; under rule 1 of the review workflow page's "Rules of a round", each is a finding that blocks. Judge each finding by those rules; the open-ended attack in step 2 is for the first round only.
+5. Look for tests and proofs this change adds or changes and judge them under rule 1 of the review workflow page's "Rules of a round". Judge each finding by those rules; the open-ended attack in step 2 is for the first round only.
 6. Report `Verdict: PASSED` or `Verdict: REJECTED`, the head, and each finding with the quoted line or output and whether it is material.
 
 Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.
