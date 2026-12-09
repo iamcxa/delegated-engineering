@@ -76,12 +76,12 @@ ADR 0002 sets the shape of a workflow: one engage skill named after the workflow
 | Engage skill | Stage skills it names |
 | --- | --- |
 | `plan` | `try` (also `shape`, used at `intent` and `cut`) |
-| `dev` | `build`, `verify`, `learn` (also `triage`, `number-guards`, `decision-records`) |
+| `dev` | `build`, `verify`, `learn` (also `number-guards`, `decision-records`) |
 | `review` | `review-diff` |
 | `learn` | none |
 | `council` | `council-member` |
 
-Beside the five: `delegated-engineering:watcher` (`watcher/skills/watcher/SKILL.md`) registers and verifies a Paseo watch, and `design-director` (`skills/design-director/SKILL.md`, agent in `agents/design-director.md`) reviews the pictures of a task whose surfaces include a screen. Neither holds a gate. `workflows/dev/_mods/triage.md` is a Spacedock mod that asks for a triage when an open card is not in the last report.
+Beside the five: `delegated-engineering:watcher` (`watcher/skills/watcher/SKILL.md`) registers and verifies a Paseo watch, and `design-director` (`skills/design-director/SKILL.md`, agent in `agents/design-director.md`) reviews the pictures of a task whose surfaces include a screen. Neither holds a gate. `workflows/dev/_mods/triage.md` is a Spacedock mod that asks for a triage (`delegated-engineering:triage`, `workflows/dev/skills/triage/SKILL.md`) when an open card is not in the last report; only that mod names the skill.
 
 ## Checks
 

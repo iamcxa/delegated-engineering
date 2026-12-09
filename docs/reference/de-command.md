@@ -12,7 +12,7 @@ claims:
 
 - No arguments, `--help` or `-h`: prints the usage and the three exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError` or `AttributeError` prints `de: <error>` to stderr and exits 2 for `check`, `dispatch` and `merge`, and 1 for `bp`.
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError` or `AttributeError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch` or `merge`, and 1 for any other subcommand (`bp` and `progress`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
