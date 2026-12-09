@@ -2048,7 +2048,7 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t, dec
             late = unacted_since(board["journal"], root, definition, slug, stage, t, project.get("unacted_minutes"))
             if lost or late:
                 board_want(board, scope, "card|%s|%s|%s|%s" % (root, os.path.basename(definition.rstrip("/")), slug, stage),
-                           "ticket", stopped_ticket(slug, stage, activity[1], minutes, owner, lost, late))
+                           "ticket", stopped_ticket(slug, stage, activity[1], minutes, owner, lost, recorded))
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue
@@ -2259,10 +2259,26 @@ def unacted_since(journal, root, definition, slug, stage, t, minutes):
     return bool(delivered) and minutes_since(max(delivered, key=parse), t) >= minutes
 
 
-def stopped_ticket(slug, stage, quiet_since, minutes, owner, lost, late):
-    why = "its owner cannot be found" if lost else "its notice went unacted"
-    return {"title": "%s stopped at %s, quiet %d min since %s, owner %s: %s" % (
-        slug, stage, minutes, iso(quiet_since), owner or "not named", why), "status": "blocked"}
+def clock(value):
+    """A time as the local clock reads it, like 12/9 20:49. `value` is a datetime or an ISO string."""
+    at = parse(value) if isinstance(value, str) else value
+    at = at.astimezone()
+    return "%d/%d %02d:%02d" % (at.month, at.day, at.hour, at.minute)
+
+
+def span(minutes):
+    """A quiet time: 45 分鐘, 1小時40分, 2小時."""
+    if minutes < 60:
+        return "%d 分鐘" % minutes
+    hours, rest = divmod(int(minutes), 60)
+    return "%d小時%s" % (hours, "%d分" % rest if rest else "")
+
+
+def stopped_ticket(slug, stage, quiet_since, minutes, owner, lost, card_file):
+    head = "%s 停在 %s %s" % (slug, stage, span(minutes))
+    title = head + "，找不到負責人" if lost else head + "，通知沒人處理" + ("（%s）" % owner if owner else "")
+    return {"title": title, "status": "blocked", "note": "卡片 %s；安靜自 %s；負責人 %s" % (
+        card_file, clock(quiet_since), owner or "未指定")}
 
 
 def main_checkout(root):
@@ -2298,10 +2314,9 @@ def council_step(project, root, t, board):
             continue
         choice = card.get("choice") if isinstance(card.get("choice"), str) and card.get("choice") else "see the card"
         board_want(board, scope, "council|%s|%s" % (root, slug), "question", {
-            "title": "Council ruling for %s is his" % slug[:60],
-            "question": "%s The council handed this to you (tally: his). The option most members recommended is %s."
-                        % (str(card.get("title") or slug)[:200], choice),
-            "recommend": choice, "background": "Council card %s in %s." % (slug, root)})
+            "title": "議會交給你：%s" % slug[:60],
+            "question": "%s 議會多數建議 %s" % (str(card.get("title") or slug)[:200], choice),
+            "recommend": choice, "background": "議會卡片 %s（%s）；裁定日 %s" % (slug, root, card.get("decided"))})
     board["seen"].add(scope)
 
 
@@ -2330,12 +2345,13 @@ def schedules_step(t, board):
             last = max(runs, key=lambda r: parse(r.get("scheduledFor") or r.get("startedAt")), default=None)
             if last and last.get("status") == "failed":
                 board_want(board, "schedules", "schedule|%s|failed|%s" % (sid, last.get("id")), "ticket", {
-                    "title": "Schedule %s: its run of %s failed" % (label, last.get("scheduledFor") or last.get("startedAt")),
-                    "status": "blocked"})
+                    "title": "排程 %s：%s 那次跑失敗" % (label, clock(last.get("scheduledFor") or last.get("startedAt"))),
+                    "status": "blocked", "note": "排程 %s；run %s" % (sid, last.get("id"))})
             due = record.get("nextRunAt")
             if due and minutes_since(due, t) >= SCHEDULE_GRACE_MIN:
                 board_want(board, "schedules", "schedule|%s|missed|%s" % (sid, due), "ticket", {
-                    "title": "Schedule %s: the run due %s has not happened" % (label, due), "status": "blocked"})
+                    "title": "排程 %s：%s 那次沒跑" % (label, clock(due)), "status": "blocked",
+                    "note": "排程 %s" % sid})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             board["unsure"].add("schedules")
             log("PROGRESS-ERROR schedules %s unreadable" % name[:40])
@@ -2365,11 +2381,15 @@ def progress_add(cwd, item):
         found = r"Asked (Q\d+)"
     rc, text = progress_call(cwd, args)
     if rc != 0 and "is finished" in text:
-        rc, text = progress_call(cwd, ["start", "Needs the Captain"])
+        rc, text = progress_call(cwd, ["start", "需要你處理"])
         rc, text = progress_call(cwd, args) if rc == 0 else (rc, text)
     match = re.search(found, text) if rc == 0 else None
     if not match:
         raise StepFailed("progress %s exit %s: %s" % (" ".join(args[:2]), rc, text.strip()[:160]))
+    if spec.get("note"):
+        rc, text = progress_call(cwd, ["ticket", "update", match.group(1), "--note", spec["note"]])
+        if rc != 0:
+            log("PROGRESS-ERROR note for %s not written: %s" % (match.group(1), text.strip()[:120]))
     return match.group(1)
 
 

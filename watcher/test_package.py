@@ -2847,6 +2847,7 @@ if os.environ.get('FIXTURE_PROGRESS_FAIL'):
 command = ' '.join(args[:2]) if args[0] in ('ticket', 'question') else args[0]
 if command == 'start':
     data.update(finished=False, tickets={}, questions={})
+    data['run'] = args[1]
     done('Started run: ' + args[1])
 if command == 'finish':
     data['finished'] = True
@@ -2856,12 +2857,15 @@ if data['finished']:
 if command == 'ticket add':
     data['n'] += 1
     ident = 'T%02d' % data['n']
-    data['tickets'][ident] = {'title': args[2], 'status': option('--status') or 'not_started'}
+    data['tickets'][ident] = {'title': args[2], 'status': option('--status') or 'not_started', 'note': None}
     done('Added %s: %s (1m)' % (ident, args[2]))
 if command == 'ticket update':
     if args[2] not in data['tickets']:
         done('No ticket %s in this run.' % args[2], 1)
-    data['tickets'][args[2]]['status'] = option('--status')
+    if option('--status'):
+        data['tickets'][args[2]]['status'] = option('--status')
+    if option('--note'):
+        data['tickets'][args[2]]['note'] = option('--note')
     done('Updated ' + args[2])
 if command == 'question ask':
     data['n'] += 1
@@ -2926,15 +2930,15 @@ done('unknown command ' + command, 1)
         self.board_pass(65)
         (ticket,) = self.board(root)["tickets"].values()
         self.assertEqual(ticket["status"], "blocked")
-        self.assertTrue(all(word in ticket["title"] for word in ("stuck", "build", "min", "not named")))
-        self.assertEqual([c[:2] for c in self.board(root)["calls"] if c[0] == "ticket"], [["ticket", "add"]], "added once")
+        self.assertTrue(ticket["title"].startswith("stuck ") and "build" in ticket["title"])
+        self.assertIn(str(root / "docs" / "dev" / "stuck.md"), ticket["note"])
+        self.assertEqual([c[:2] for c in self.board(root)["calls"] if c[:2] == ["ticket", "add"]], [["ticket", "add"]], "added once")
         self.assertEqual(self.board(tree)["tickets"], {}, "nothing is written into a linked worktree's run")
         self.card_fields(root, "stuck", status="review", **{"gate-readiness": "validating"})
         self.board_pass(70)
         self.assertEqual([t["status"] for t in self.board(root)["tickets"].values()], ["done"])
         self.board_pass(75)
-        self.assertEqual([c[:2] for c in self.board(root)["calls"] if c[0] == "ticket"],
-                         [["ticket", "add"], ["ticket", "update"]], "closed once")
+        self.assertEqual(len([c for c in self.board(root)["calls"] if "--status" in c and c[:2] == ["ticket", "update"]]), 1, "closed once")
 
     def test_a_project_root_that_is_a_linked_worktree_files_into_the_main_checkout(self):
         root = self.scratch_project("project", [("stuck", "build")], age=1)
@@ -2947,7 +2951,8 @@ done('unknown command ' + command, 1)
         self.board_pass(1)
         (ticket,) = self.board(root)["tickets"].values()
         self.assertEqual(ticket["status"], "blocked")
-        self.assertTrue(all(word in ticket["title"] for word in ("stuck", "build", "seat-x")))
+        self.assertTrue(ticket["title"].startswith("stuck ") and "build" in ticket["title"])
+        self.assertIn("seat-x", ticket["note"])
         self.set_agents(("chief", "idle", root), ("seat-agent", "idle", root, {"seat": "seat-x"}))
         self.board_pass(2)
         self.assertEqual([t["status"] for t in self.board(root)["tickets"].values()], ["done"])
@@ -3045,7 +3050,8 @@ done('unknown command ' + command, 1)
         self.board_pass(0)
         self.board_pass(5)
         tickets = self.board(root)["tickets"]
-        self.assertEqual(sorted(t["title"].split(":")[0] for t in tickets.values()), ["Schedule fails", "Schedule late"])
+        first, second = sorted(t["note"] for t in tickets.values())
+        self.assertTrue("fails" in first and "late" in second and "r2" in first)
         self.assertEqual({t["status"] for t in tickets.values()}, {"blocked"})
         self.assertEqual(len([c for c in self.board(root)["calls"] if c[:2] == ["ticket", "add"]]), 2)
         self.schedule_file("fails", runs=[{"id": "r3", "scheduledFor": iso(-1), "status": "succeeded"}, failed], nextRunAt=iso(60))
@@ -3103,7 +3109,8 @@ done('unknown command ' + command, 1)
         data = self.board(root)
         self.assertEqual(len(data["tickets"]), 1, "the first ticket is gone with the finished run, one new one stands")
         self.assertEqual(data["leaks"], [])
-        self.assertEqual([c[0] for c in data["calls"][-3:]], ["ticket", "start", "ticket"])
+        self.assertEqual([c[0] for c in data["calls"][-4:]], ["ticket", "start", "ticket", "ticket"])
+        self.assertEqual(data["run"], "需要你處理")
 
     def test_the_real_progress_command_files_the_ticket_in_the_main_checkouts_run(self):
         plugin = next(iter(sorted((Path.home() / ".paseo" / "plugins" / "progress").glob("*/node_modules/@stevecastaneda/paseo-progress"))), None)
@@ -3136,7 +3143,15 @@ done('unknown command ' + command, 1)
         self.card_fields(root, "stuck", status="review", **{"gate-readiness": "validating"})
         self.board_pass(2)
         events = [json.loads(line) for line in files[0].read_text().splitlines()]
-        self.assertEqual([e["status"] for e in events if e["type"] == "ticket.update"], ["done"])
+        self.assertEqual([e["status"] for e in events if e["type"] == "ticket.update" and "status" in e], ["done"])
+
+    def test_item_times_are_local_clock_and_quiet_times_read_in_hours(self):
+        with self.installed_runtime() as runtime:
+            when = datetime(2026, 12, 9, 12, 49, tzinfo=timezone.utc)
+            local = when.astimezone()
+            self.assertEqual(runtime["clock"](when), "%d/%d %02d:%02d" % (local.month, local.day, local.hour, local.minute))
+            self.assertEqual(runtime["clock"]("2026-12-09T12:49:00.000Z"), runtime["clock"](when))
+            self.assertEqual([runtime["span"](m) for m in (45, 60, 100, 120)], ["45 分鐘", "1小時", "1小時40分", "2小時"])
 
     def test_the_watcher_executable_stays_mode_755(self):
         self.assertEqual((PACKAGE / "watcher").stat().st_mode & 0o777, 0o755)
