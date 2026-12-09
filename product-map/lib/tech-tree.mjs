@@ -230,6 +230,33 @@ export function cardChips(model) {
   return record(out)
 }
 
+// Every card `id` waits for through a chain of dependencies. A blocker with children is done only when they are, so they count.
+function waitsFor(ix, id, blockersOf) {
+  const seen = new Set()
+  const queue = blockersOf(id)
+  for (let i = 0; i < queue.length; i++) {
+    const at = queue[i]
+    if (seen.has(at)) continue
+    seen.add(at)
+    queue.push(...(ix.children.get(at) ?? []), ...blockersOf(at))
+  }
+  return seen
+}
+
+// Takes the cards in their given order, but never one that still waits for a card not yet taken.
+function blockersFirst(ix, pool, blockersOf) {
+  const left = new Map(pool.map(entry => [entry.card, waitsFor(ix, entry.card, blockersOf)]))
+  const rest = [...pool]
+  const out = []
+  while (rest.length) {
+    const free = rest.findIndex(entry => ![...left.get(entry.card)].some(card => card !== entry.card && left.has(card)))
+    const [next] = rest.splice(Math.max(free, 0), 1)
+    left.delete(next.card)
+    out.push(next)
+  }
+  return out
+}
+
 // Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
 export function prerequisites(model, targets) {
   const ix = index(model)
@@ -266,9 +293,10 @@ export function prerequisites(model, targets) {
     startable: (status.get(id) === 'not-started' || status.get(id) === 'in-progress') && !isBlocked(id),
   })
   const name = id => ix.cards.get(id).text
-  const ranked = reached.filter(id => status.get(id) !== 'done').map(entry).sort((a, b) =>
+  const pool = reached.filter(id => status.get(id) !== 'done').map(entry).sort((a, b) =>
     b.targetsReached - a.targetsReached || Number(b.startable) - Number(a.startable) ||
     a.distance - b.distance || cmp(name(a.card), name(b.card)) || cmp(a.card, b.card))
+  const ranked = blockersFirst(ix, pool, blockersOf)
   const done = reached.filter(id => status.get(id) === 'done').map(entry).sort((a, b) =>
     a.distance - b.distance || cmp(name(a.card), name(b.card)) || cmp(a.card, b.card))
   return { ranked, done }
