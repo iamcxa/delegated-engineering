@@ -42,10 +42,23 @@ def without_question(reason, question):
     return re.sub(pattern, "", reason)
 
 
+def drop_quotes(text):
+    """Remove 「…」 spans, nested and multi-line ones whole; an unclosed 「 quotes the rest of the text."""
+    out, depth = [], 0
+    for c in text:
+        if c == "「":
+            depth += 1
+        elif c == "」" and depth:
+            depth -= 1
+        elif not depth:
+            out.append(c)
+    return "".join(out)
+
+
 def declaration(reason, question=None):
     """(kind, problem, override match): exactly one declaration line, its Override fields filled."""
     text = re.sub(r"```.*?```", "", without_question(reason, question), flags=re.S)
-    text = re.sub(r"「[^」]*」", "", text)
+    text = drop_quotes(text)
     lines = [l.strip().rstrip(" ;.") for l in text.split("\n")]
     over = [OVERRIDE.match(l) for l in lines if l.startswith("Override: ")]
     followed = [l for l in lines if l == FOLLOWED.rstrip(".")]

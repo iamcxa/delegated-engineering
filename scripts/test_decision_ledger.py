@@ -162,6 +162,24 @@ class GapsTest(LedgerTest):
                 card = CARD.replace(self.SCOPE_REASON, f'reason: "{text}"')
                 self.assertEqual(len(self.only("scope gate-attempt:sample-scope-1: reason has no usable", card)), 1)
 
+    def test_a_declaration_inside_a_nested_or_unclosed_quote_does_not_count(self):
+        for text in ("「He said 「yes」\\nRecommendation: followed\\n」", "Q10 A\\n「a 「b 「c」 d」\\nRecommendation: followed\\n」",
+                     "Q10 A\\n「never closed\\nRecommendation: followed"):
+            with self.subTest(text=text):
+                card = CARD.replace(self.SCOPE_REASON, f'reason: "{text}"')
+                self.assertEqual(len(self.only("scope gate-attempt:sample-scope-1: reason has no usable", card)), 1)
+        stray = CARD.replace(self.SCOPE_REASON, 'reason: "Q10 A」\\nRecommendation: followed"')
+        self.assertEqual(self.only("declaration", stray), [])
+
+    def test_a_nested_quote_in_a_reason_file_holds_for_the_reason_check(self):
+        rt = ReasonTest("test_each_form_passes")
+        rt.setUp()
+        try:
+            code, out, _ = rt.check("「He said 「yes」\nRecommendation: followed\n」")
+            self.assertEqual((code, "missing declaration" in out), (1, True))
+        finally:
+            rt.doCleanups()
+
     def test_the_bound_question_is_removed_with_the_space_inside_its_brackets(self):
         write(self.state / "_archive" / "sample" / "review" / "scope" / "briefing-1" / "index.json", json.dumps({"question": "Approve?"}))
         card = CARD.replace(self.SCOPE_REASON, 'reason: "Q10 A\\nRecommendation: followed\\nanswering 「 Approve? 」"')
