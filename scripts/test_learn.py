@@ -896,6 +896,13 @@ class WaitingChanges(Fixture):
         self.council("ask-a", "learn/a # raised by the first officer")
         self.assertEqual(self.hook(), (0, ""))
 
+    def test_a_quoted_asked_by_with_a_trailing_comment_still_names_the_change(self):
+        for text in ('"learn/a" # note', "'learn/a' # note"):
+            with self.subTest(text=text):
+                self.change("a")
+                self.council("ask-a", text)
+                self.assertEqual(self.hook(), (0, ""))
+
     def test_an_archived_council_card_still_names_the_change(self):
         self.change("a")
         self.council("ask-a", "learn/a", where="docs/council/_archive")

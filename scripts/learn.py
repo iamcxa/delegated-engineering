@@ -303,7 +303,7 @@ def waiting_changes(root):
         base = cards_folder(page.parent)
         for card in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"), *base.glob("_archive/*/index.md")]:
             if card.name != "README.md":
-                named.add(re.sub(r"\s+#.*$", "", field(front(card), "asked_by")))
+                named.add(re.sub(r"\s+#.*$", "", field(front(card), "asked_by")).strip().strip("'\""))
     return [slug for slug in sorted(slugs) if f"learn/{slug}" not in named]
 
 
