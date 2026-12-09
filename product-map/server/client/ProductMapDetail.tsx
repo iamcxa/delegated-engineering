@@ -75,6 +75,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
  const mt = useMapT()
  return <MapMenu away x={x} y={y} aria-label={mt('outline.cardActions')} className="product-map-menu" onClose={close}>
   {actions.map((action, index) => <MapMenuItem autoFocus={index === 0} key={action.id}
+   data-action={action.id}
    icon={action.icon}
    disabled={action.disabled || !action.run}
    onClick={() => { close(false); action.run?.() }}>{action.label}</MapMenuItem>)}

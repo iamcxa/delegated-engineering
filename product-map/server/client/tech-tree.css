@@ -26,8 +26,7 @@
   position: absolute; z-index: 2; cursor: pointer; user-select: none;
   transition: left .3s ease, top .3s ease, opacity .3s ease;
 }
-.tt-node[hidden] { display: block; opacity: 0; pointer-events: none; }
-.tt-node :is(.ia-canvas-card, .ia-mindmap-root, .tt-cc) { transition: box-shadow .15s, background .15s, opacity .3s; }
+.tt-node .tt-cc { transition: box-shadow .15s, background .15s, opacity .3s; }
 /* selected: a blue outline standing off the card; the focused card is ringed black */
 .tt-node[data-selected="true"]::after {
   content: ""; position: absolute; inset: -6px; border: 2px solid var(--tt-select); border-radius: 3px; pointer-events: none;
@@ -98,6 +97,6 @@
 .tt-target .tt-target-x { flex: 0 0 auto; width: 28px; height: 26px; border-radius: 13px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .tt-node, .tt-node :is(.ia-canvas-card, .ia-mindmap-root, .tt-cc) { transition: none; }
+  .tt-node, .tt-node .tt-cc { transition: none; }
   .tt-lane, .tt-lane-card, .tt-crumbs { animation: none; }
 }

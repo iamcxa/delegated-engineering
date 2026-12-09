@@ -1433,7 +1433,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   </MapLocaleProvider>, roomRoot)}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
-   locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} canFocus={canFocus}
+   locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom}
    onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu} />}
 
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">

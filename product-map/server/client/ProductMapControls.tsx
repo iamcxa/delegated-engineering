@@ -960,6 +960,7 @@ export function ProductMapCommandPalette({
         return (
          <button
           key={`card:${card.board}:${card.id}`}
+          data-entry={`card:${card.id}`}
           type="button"
           role="option"
           aria-selected={active}
@@ -986,6 +987,7 @@ export function ProductMapCommandPalette({
         return (
          <button
           key={`cmd:${command.id}`}
+          data-entry={`cmd:${command.id}`}
           type="button"
           role="option"
           aria-selected={active}
@@ -1072,10 +1074,10 @@ function TreeZoomMenuItems({ zoom, onDone }: {
  const mt = useMapT()
  return (
   <>
-   <MapMenuItem icon="zoom" onClick={() => { zoom.fit(); onDone() }}>{mt('chrome.fitAll')}</MapMenuItem>
+   <MapMenuItem icon="zoom" data-testid="tech-tree.zoom-fit" onClick={() => { zoom.fit(); onDone() }}>{mt('chrome.fitAll')}</MapMenuItem>
    <MapMenuDivider />
-   <MapMenuItem icon="zoom" disabled={zoom.ceiling} onClick={zoom.zoomIn}>{mt('chrome.zoomIn')}</MapMenuItem>
-   <MapMenuItem icon="zoom" disabled={zoom.floor} title={zoom.floor ? mt('tree.zoomFloor') : undefined} onClick={zoom.zoomOut}>{mt('chrome.zoomOut')}</MapMenuItem>
+   <MapMenuItem icon="zoom" data-testid="tech-tree.zoom-in" disabled={zoom.ceiling} onClick={zoom.zoomIn}>{mt('chrome.zoomIn')}</MapMenuItem>
+   <MapMenuItem icon="zoom" data-testid="tech-tree.zoom-out" disabled={zoom.floor} title={zoom.floor ? mt('tree.zoomFloor') : undefined} onClick={zoom.zoomOut}>{mt('chrome.zoomOut')}</MapMenuItem>
    <MapMenuItem icon="zoom" disabled={!zoom.toSelection} onClick={() => { zoom.toSelection?.(); onDone() }}>{mt('chrome.zoomToSelection')}</MapMenuItem>
   </>
  )
@@ -1874,6 +1876,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      icon="select"
      className="map-shelf-icon-btn"
      tooltip={mt('icon.select')}
+     data-testid="product-map.select"
      aria-label={mt('icon.select')}
      aria-pressed={treeOpen || activeToolState.id === 'select'}
      onClick={() => chooseTool('select')}
@@ -1925,6 +1928,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      ref={legendTrigger}
      icon="legend"
      className="map-shelf-icon-btn ia-legend-toggle"
+     data-testid="product-map.legend"
      tooltip={mt('icon.legend')}
      aria-label={mt('legend.canvasAria')}
      aria-expanded={popup === 'legend'}
@@ -2059,11 +2063,11 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      >
       <ProductMapLegendBody />
       {treeOpen && <>
-       <div className="ia-legend-row">
+       <div className="ia-legend-row" data-testid="tech-tree.legend-marks">
         <span className="ia-legend-heading">{mt('legend.treeMarks')}</span>
         <span>{mt('legend.treeMarksBody')}</span>
        </div>
-       <div className="ia-legend-row">
+       <div className="ia-legend-row" data-testid="tech-tree.legend-focus">
         <span className="ia-legend-heading">{mt('focus.label')}</span>
         <span>{mt('legend.treeFocusHint')}</span>
        </div>

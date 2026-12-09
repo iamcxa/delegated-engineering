@@ -33,7 +33,6 @@ type Props = {
  selected: string | null
  focus: string | null
  zoom: number
- canFocus: boolean
  onSelect: (card: string | null) => void
  onFocus: (card: string) => void
  onBack: () => void
@@ -224,7 +223,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
     onKeyDown={event => { if (event.key === 'Enter') onFocus(c.card) }}>
     <div className="tt-lane-head"><MapTypeIcon type={types[c.card] as never} /><strong title={nameOf(c.card)}>{nameOf(c.card)}</strong><span className="tt-go" aria-hidden="true">↗</span></div>
     <div className="tt-lane-foot">{chips[c.card] && (chips[c.card].status !== 'not-started' || chips[c.card].blocked || chips[c.card].startable)
-     ? <CardChips chips={chips[c.card]} locale={locale} /> : <span className="tt-loc">{mt('focus.notStarted')}</span>}</div>
+     ? <CardChips chips={chips[c.card]} locale={locale} /> : <span className="tt-loc">{mt('status.notStarted')}</span>}</div>
     {c.others > 0 && <div className="tt-loc">{mt('focus.otherBlockers', { n: c.others })}</div>}
    </div>)}
    {data.more > 0 && <div className="tt-lane-card more" style={{ left: data.x, top: data.moreY, height: 60 }}>{mt('focus.more', { n: data.more })}</div>}
@@ -236,7 +235,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
    <span className="tt-mode-label">{mt('focus.label')}</span>
    <MapButton size="sm" title={mt('focus.backTitle')} data-testid="tech-tree.back" onClick={onBack}>{mt('focus.back')}</MapButton>
    <span className="map-pill tt-target" title={nameOf(focus!)}><span>{nameOf(focus!)}</span></span>
-   {canStep && <MapButton size="sm" title={mt('focus.stepTitle')} onClick={onStep}>{mt('focus.step')}</MapButton>}
+   {canStep && <MapButton size="sm" data-testid="tech-tree.step" title={mt('focus.stepTitle')} onClick={onStep}>{mt('focus.step')}</MapButton>}
   </div>}
   <div ref={stageRef} className="tt-stage" style={stageStyle} role="region" aria-label={mt('view.treeAria')} data-testid="tech-tree.stage"
    data-view={focusOk ? 'focus' : 'tree'} onClick={() => onSelect(null)}>
