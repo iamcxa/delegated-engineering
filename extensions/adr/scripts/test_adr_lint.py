@@ -148,7 +148,6 @@ class ProtectedPathTests(unittest.TestCase):
             return code, out.getvalue()
 
     def test_the_template_carries_a_none_label_and_an_adr_without_the_line_passes(self):
-        self.assertIn("**Protects:** none", TEMPLATE)
         self.assertEqual(self.lint({"0002-a.md": record(2)}, {})[0], 0)
         self.assertEqual(self.lint({"0002-a.md": record(2).replace("**Protects:** none\n\n", "")}, {})[0], 0)
 

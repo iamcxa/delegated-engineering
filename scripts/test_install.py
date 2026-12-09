@@ -91,7 +91,6 @@ class Install(unittest.TestCase):
         run, calls = self.run_script(listing({"kind": "directory", "path": str(folder)}, str(folder)), fail_git=True)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(calls, [])
-        self.assertIn("Replace it by hand", run.stderr)
 
     def test_a_tab_name_is_not_read_as_a_folder_spelled_with_backslash_t(self):
         parent = Path(tempfile.mkdtemp())

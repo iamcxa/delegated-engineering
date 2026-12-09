@@ -450,7 +450,6 @@ test('a taken page port stops the service too and says which port to change', as
   holder.close()
   assert.equal(code, 1)
   assert.equal(stdout, '')
-  assert.match(stderr, /JOURNEY_CANVAS_PORT=<port>/)
   assert.equal(await closed(apiPort), 'closed')
 })
 

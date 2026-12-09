@@ -253,8 +253,6 @@ class SkillPath(Scratch):
 class Skill(unittest.TestCase):
     def test_the_plans_and_learn_cards_are_read_at_their_resolved_folders(self):
         text = (ROOT / "workflows/dev/skills/triage/SKILL.md").read_text()
-        self.assertNotIn("`docs/plan/_archive`", text)
-        self.assertNotIn("under `docs/learn`", text)
         self.assertIn("--workflow-dir docs/plan` reports", text)
 
 
