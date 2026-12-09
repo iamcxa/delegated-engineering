@@ -170,6 +170,25 @@ class SquashCleanup(Fixture):
         path = self.worktree("beta", pushed=False)
         self.check_result(path, self.run_cmd("beta", "--remove", "--pr", "7"), False)
 
+    def test_squash_clone_folder_requires_pr(self):
+        self.squash()
+        folder = self.scratch / "de-beta"
+        self.g(self.tmp, "clone", "-q", "-b", "beta", str(self.repo), str(folder))
+        self.g(folder, "remote", "set-url", "origin", str(self.origin))
+        without = self.run_cmd("beta", "--remove")
+        self.assertEqual(without.returncode, 0, without.stdout + without.stderr)
+        self.assertTrue(folder.is_dir(), without.stdout)
+        self.assertIn("has commits not pushed", without.stdout)
+        with_pr = self.run_cmd("beta", "--remove", "--pr", "7")
+        self.assertEqual(with_pr.returncode, 0, with_pr.stdout + with_pr.stderr)
+        self.assertFalse(folder.exists(), with_pr.stdout)
+        self.assertIn("removed  folder", with_pr.stdout)
+
+    def test_commit_after_pull_request_head_is_kept(self):
+        path = self.squash()
+        self.commit(path, "later", name="later.txt")
+        self.check_result(path, self.run_cmd("beta", "--remove", "--pr", "7"), False)
+
     def test_merge_commit_still_removes_worktree_and_branch(self):
         path = self.worktree("beta")
         self.g(self.repo, "merge", "-q", "--no-ff", "-m", "merge", "beta")

@@ -290,7 +290,7 @@ def repos_inside(folder):
     return found
 
 
-def folder_problem(entry, cwd):
+def folder_problem(entry, cwd, prs):
     if entry.is_symlink():
         return "it is a symbolic link"
     if entry.stat().st_uid != os.getuid():
@@ -307,14 +307,14 @@ def folder_problem(entry, cwd):
             return f"clone {repo.name} has a branch that cannot be read"
         sha = {head(repo)} | set(listed.stdout.split())
         fetched = {}
-        if "" in sha or not all(pushed(repo, s, fetched) for s in sha):
+        if "" in sha or not all(pushed(repo, s, fetched, prs) for s in sha):
             return f"clone {repo.name} has commits not pushed, or no remote"
         if git(repo, "stash", "list").stdout.strip():
             return f"clone {repo.name} has a stash"
     return None
 
 
-def do_folders(root, slug, cards, open_why, rep, tmp, cwd):
+def do_folders(root, slug, cards, open_why, rep, tmp, cwd, prs):
     args_tmp = str(tmp)
     tmp = tmp.resolve()
     prefix = f"de-{slug}"
@@ -326,7 +326,7 @@ def do_folders(root, slug, cards, open_why, rep, tmp, cwd):
         label = show(entry, root)
         owner = next((s for s in longer if name == f"de-{s}" or name.startswith(f"de-{s}") and name[len(s) + 3] in "-._"), None)
         claim = claimed_by(cards, slug, name, str(entry), str(entry.resolve()), str(Path(args_tmp) / name))
-        why = open_why or (f"it belongs to task {owner}" if owner else None) or (f"open task {claim} names it" if claim else None) or folder_problem(entry, cwd)
+        why = open_why or (f"it belongs to task {owner}" if owner else None) or (f"open task {claim} names it" if claim else None) or folder_problem(entry, cwd, prs)
         if why:
             rep.kept_("folder", label, why)
         else:
@@ -399,7 +399,7 @@ def main(argv):
     print(f"close_cleanup {args.slug} ({'remove' if args.remove else 'list only'})")
     do_worktrees_and_branch(root, args.slug, cards, open_why, rep, fetched, cwd, args.pr)
     do_remote(root, args.slug, rep, fetched, args.pr)
-    do_folders(root, args.slug, cards, open_why, rep, tmp, cwd)
+    do_folders(root, args.slug, cards, open_why, rep, tmp, cwd, args.pr)
     do_agents(args.slug, set(args.pr), args.agents, rep)
     if rep.removed + rep.kept + rep.failed == 0:
         print("nothing left on the machine by this task")
