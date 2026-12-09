@@ -1,4 +1,5 @@
 import { constants } from 'node:fs';
+import { cardReadCauses, type WaitingUnknown } from '../shared/bridge.ts';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -42,6 +43,46 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
     } else if (row.status === 'notified' && !notified.has(id)) notified.set(id, row.time);
   }
   return [...notices.values()].map(notice => ({ ...notice, notifiedAt: notified.get(notice.id) }));
+}
+
+const decisionFile = z.object({
+  decided_at: z.string(),
+  projects: z.array(z.object({ root: z.string(), listed: z.boolean(), error: z.string().optional() })),
+  cards: z.array(z.object({
+    root: z.string(), workflow: z.string(), slug: z.string(), state: z.enum(['waiting', 'malformed', 'none', 'unreadable']),
+    reason: z.string().optional(), until: z.string().optional(), cause: z.enum(cardReadCauses).optional(),
+    problem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString']), value: z.string() }).optional(),
+  })),
+});
+export type WaitingRecord = z.infer<typeof decisionFile>['cards'][number];
+
+// The health check calls the watcher overdue after 8 minutes, which is two of its intervals.
+export const waitingDecisionMaxAgeMs = 8 * 60_000;
+
+export async function readWaitingDecisions(stateDir: string, now: number): Promise<{ cards: WaitingRecord[]; projects: { root: string; listed: boolean; error?: string }[] } | { failed: WaitingUnknown['cause'] }> {
+  let contents: string;
+  try {
+    contents = await readInput(join(stateDir, 'waiting-decisions.json'));
+  } catch (error) {
+    return { failed: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'notWritten' : 'unreadableFile' };
+  }
+  let parsed: z.infer<typeof decisionFile>;
+  try {
+    parsed = decisionFile.parse(JSON.parse(contents));
+  } catch {
+    return { failed: 'unreadableFile' };
+  }
+  const at = Date.parse(parsed.decided_at);
+  if (Number.isNaN(at) || now - at > waitingDecisionMaxAgeMs) return { failed: 'stale' };
+  return { cards: parsed.cards, projects: parsed.projects };
+}
+
+export function waitingUnknownFor(read: Awaited<ReturnType<typeof readWaitingDecisions>>, roots: Map<string, string>, root: string): WaitingUnknown | undefined {
+  if ('failed' in read) return { cause: read.failed };
+  const entry = read.projects.find(project => roots.get(project.root) === root);
+  if (entry?.listed) return undefined;
+  if (!entry) return { cause: 'absent' };
+  return entry.error ? { cause: 'notListed', detail: entry.error } : { cause: 'notListed' };
 }
 
 export async function readHealth(stateDir: string, now = Date.now()): Promise<z.infer<typeof health>> {

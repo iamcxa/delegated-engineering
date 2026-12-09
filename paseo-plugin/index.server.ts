@@ -1,12 +1,12 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { catalog, recent } from './shared/recent.ts';
 import { readSchedules } from './server/schedules.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
-import { readHealth, readNotices } from './server/reader.ts';
-import { BridgeReader, buildBridge, prNumber, isOpenCard, prFingerprint, readQuietMinutes, unrootedNotices, defaultQuietMinutes } from './server/bridge.ts';
+import { readHealth, readNotices, readWaitingDecisions, waitingUnknownFor } from './server/reader.ts';
+import { BridgeReader, buildBridge, prNumber, isOpenCard, prFingerprint, readQuietMinutes, unrootedNotices, defaultQuietMinutes, type WaitingDecision } from './server/bridge.ts';
 import { CardReader } from './server/council.ts';
 import { councilCards } from './shared/council.ts';
 import { bridgeCards } from './shared/bridge.ts';
@@ -57,11 +57,12 @@ export default function contribute(server: PluginServerContext) {
     const projects = await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
     if (!projects.length) return { ...empty, state: 'no-workspace' as const };
     const source = await resolveSource(fixtureDirectory);
-    const [reads, agentRead, noticeRead] = await Promise.all([
+    const [reads, agentRead, noticeRead, waitingRead] = await Promise.all([
       Promise.allSettled(projects.map(async project => ({ project, ...await cards.cards(project.root) }))),
       bridge.listAgents().then(agents => ({ agents }), (error: unknown) => ({ failed: String(error instanceof Error ? error.message : error) })),
       source.kind === 'not-found' ? { failed: 'the watcher state folder was not found' }
         : readNotices(source.directory).then(notices => ({ notices }), (error: unknown) => ({ failed: String(error instanceof Error ? error.message : error) })),
+      source.kind === 'not-found' ? { failed: 'noFolder' as const } : readWaitingDecisions(source.directory, Date.now()),
     ]);
     const adopted = reads.flatMap(read => read.status === 'fulfilled' && read.value.adopted ? [read.value] : []);
     if (!adopted.length && reads.some(read => read.status === 'rejected')) throw new Error('Card records unavailable');
@@ -79,9 +80,25 @@ export default function contribute(server: PluginServerContext) {
       });
     }));
     const quiet = new Map(await Promise.all(adopted.map(async read => [read.project.root, await readQuietMinutes(read.project.root)] as const)));
+    const roots = new Map<string, string>();
+    for (const project of projects) {
+      roots.set(project.root, project.root);
+      roots.set(await realpath(project.root).catch(() => project.root), project.root);
+    }
+    const decided = new Map<string, Map<string, WaitingDecision>>();
+    if ('cards' in waitingRead) {
+      for (const record of waitingRead.cards) {
+        const root = roots.get(record.root);
+        if (root === undefined) continue;
+        const forRoot = decided.get(root) ?? new Map<string, WaitingDecision>();
+        forRoot.set(`${record.workflow}/${record.slug}`, record);
+        decided.set(root, forRoot);
+      }
+    }
+    const unknownFor = (root: string) => waitingUnknownFor(waitingRead, roots, root);
     const listed = adopted.flatMap(read => buildBridge({
       projectKey: read.project.key, root: read.project.root, cards: read.cards, workflows: read.workflows, agents,
-      prs, now, quietMinutes: quiet.get(read.project.root),
+      prs, now, quietMinutes: quiet.get(read.project.root), waitingDecisions: decided.get(read.project.root) ?? new Map(), waitingUnknown: unknownFor(read.project.root),
     }));
     return {
       state: adopted.length ? 'found' as const : 'not-adopted' as const,
@@ -91,7 +108,7 @@ export default function contribute(server: PluginServerContext) {
         .map(({ id, kind, queuedAt }) => ({ id, kind, queuedAt, reason: 'noRoot' })),
       unreadable: adopted.reduce((total, read) => total + read.unreadable, 0) + reads.filter(read => read.status === 'rejected').length,
       quietMinutes: [...quiet.values()][0] ?? defaultQuietMinutes,
-      missing: { agents: 'failed' in agentRead ? agentRead.failed : undefined, journal: 'failed' in noticeRead ? noticeRead.failed : undefined },
+      missing: { agents: 'failed' in agentRead ? agentRead.failed : undefined, journal: 'failed' in noticeRead ? noticeRead.failed : undefined, waiting: 'failed' in waitingRead ? { cause: waitingRead.failed } : undefined },
     };
   });
   return () => {};

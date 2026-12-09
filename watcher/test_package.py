@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 
 PACKAGE = Path(__file__).resolve().parent
+REAL_SPACEDOCK = shutil.which("spacedock")
 ORIGIN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 NOTE = ("## Goal\nContinue the approved task.\n## Position\nImplementation.\n"
         "## Completed\nCandidate prepared.\n## Next action or wait\nReview the candidate.\n"
@@ -877,6 +878,135 @@ else:
         self.assertEqual((self.instance / "state" / "alerts.log").read_text().count("TICK-ERROR stopped_work_step"), 1)
         self.assertIn("finished", json.loads((self.instance / "state" / "heartbeat.json").read_text()))
 
+    def test_the_decision_file_says_per_project_whether_the_watcher_listed_it(self):
+        self.install()
+        good = self.scratch_project("good", [("stuck", "build")], age=60)
+        bad = self.scratch_project("bad", [("stuck", "build")], age=60)
+        config = json.loads((self.root / "spacedock.json").read_text())
+        config[str(bad)]["fail"] = True
+        self.write(self.root / "spacedock.json", config)
+        self.set_agents(("chief-agent", "idle", good))
+        self.write(self.instance / "projects.json", [{"root": str(bad), "notify": "chief-agent"},
+                                                    {"root": str(good), "notify": "chief-agent"}])
+        self.cli("tick")
+        listed = {Path(entry["root"]).name: entry for entry in self.decisions()["projects"]}
+        self.assertEqual({name: entry["listed"] for name, entry in listed.items()}, {"good": True, "bad": False})
+        self.assertTrue(listed["bad"]["error"])
+        self.assertNotIn("error", listed["good"])
+
+    def test_a_notice_is_not_confirmed_while_the_card_keeps_changing_between_the_two_reads(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            counter = iter(range(1000))
+            with patch.dict(runtime, card_revision=lambda event: "rev%d" % next(counter)):
+                deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "notified"], [])
+            self.assertIn("NOTIFIED-BOUNDARY", (self.instance / "state" / "alerts.log").read_text())
+            deliver_all(runtime)
+            confirmed = [row for row in self.notices() if row.get("status") == "notified"]
+            self.assertEqual([row["card_rev"] for row in confirmed], [self.revision(root, "one")])
+
+    def delivery_rig(self, root, chief, sender="service-fixture"):
+        """(calls, timeline, deliver_all) for a fake Paseo that records sends and answers readback from `timeline`."""
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        return calls, timeline, cli, deliver_all
+
+    def test_folder_and_flat_cards_that_are_archived_or_removed_end_their_notice_before_or_after_confirmation(self):
+        self.install()
+        chief = "chief-fixture"
+        kinds = [("flat-arch", True), ("flat-rm", False), ("dir-arch", True), ("dir-rm", False)]
+        slugs = [name + "-" + when for when in ("after", "before") for name, _ in kinds]
+        root = self.scratch_project("repo", [(slug, "build") for slug in slugs], age=90, folder=tuple(s for s in slugs if s.startswith("dir-")))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            self.assertEqual(len(calls), 8)
+            timeline.update(agentId=chief, items=[
+                {"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m%d" % i,
+                 "agentMessage": {"sender": {"id": "service-fixture"}, "text": text}}
+                for i, (_, text) in enumerate(calls) if "-after" in text])
+            deliver_all(runtime)
+            confirmed = {row["slug"] for row in self.stopped() if any(r.get("id") == row["id"] and r.get("status") == "notified" for r in self.notices())}
+            self.assertEqual(confirmed, {s for s in slugs if s.endswith("-after")})
+            for name, archive in kinds:
+                for when in ("after", "before"):
+                    self.leave(root, name + "-" + when, datetime.now(timezone.utc) + timedelta(minutes=1), archive=archive)
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+            deliver_all(runtime)
+            deliver_all(runtime)
+        acted = {row["slug"]: row["how"] for row in self.notices() if row.get("status") == "acted"}
+        self.assertEqual(acted, {s: "status" for s in slugs if s.endswith("-after")})
+        by_id = {row["id"]: row["slug"] for row in self.stopped()}
+        closed = {by_id[row["id"]]: row["why"] for row in self.notices() if row.get("status") == "closed"}
+        self.assertEqual(closed, {s: "card-gone" for s in slugs if s.endswith("-before")})
+        self.assertEqual(len(calls), 8, "a closed notice is never sent again")
+
+    def test_a_notice_whose_readback_window_passes_is_closed_and_never_sent_again(self):
+        self.install()
+        chief = "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            deliver_all(runtime)
+            deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "closed"], [])
+            original = runtime["now"]
+            with patch.dict(runtime, now=lambda: original() + timedelta(hours=25)):
+                deliver_all(runtime)
+                deliver_all(runtime)
+            self.assertEqual([row["why"] for row in self.notices() if row.get("status") == "closed"], ["readback-expired"])
+            deliver_all(runtime)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(self.stopped()[0]["id"], self.cli("journal"))
+
     def test_a_gap_alert_whose_seat_holder_is_gone_is_retired_once_and_not_retried(self):
         self.install()
         gap_file = self.instance / "state" / "gap.json"
@@ -944,6 +1074,14 @@ else:
         card, = [c for c in configs[str(root)]["entities"] if c["slug"] == slug]
         card.update(fields)
         self.write(status, configs)
+
+    def wait_on(self, root, slug, value):
+        """Give a card a one-line waiting field in its file and in the fake Spacedock's answer."""
+        path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"][slug])
+        body = [line for line in path.read_text().split("\n") if not line.startswith("waiting:")]
+        body.insert(1, "waiting: %s" % value)
+        path.write_text("\n".join(body))
+        self.card_fields(root, slug, waiting=value)
 
     def revision(self, root, slug):
         path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"][slug])
@@ -1060,7 +1198,7 @@ else:
                 for row in ({"how": "magic"}, {"how": "commit", "slug": "another"}):
                     journal.write(json.dumps({"source": "watcher", "id": event_id, "time": after, "status": "acted", **row}) + "\n")
             with open(self.log, "a") as journal:
-                for row in ({"how": "commit"}, {"how": "commit", "slug": "one", "time": "2099-01-01T00:00:00"}):
+                for row in ({"how": "commit"}, {"how": "commit", "slug": "one", "time": "2099-01-01T00:00:00"}, {"how": "commit", "slug": "one", "time": "2099-02-30T10:02:00Z"}):
                     journal.write(json.dumps({"source": "watcher", "id": event_id, "time": after, "status": "acted", **row}) + "\n")
             event = json.loads(self.cli("journal", "--all").splitlines()[0])
             self.assertNotIn("acted_at", event)
@@ -1112,7 +1250,75 @@ else:
 
     FORMS = [("folded", "waiting: >-\n  the captain reply\n  until {u}"), ("folded keep", "waiting: >\n  the captain reply until {u}"),
              ("literal", "waiting: |\n  the captain reply\n  until {u}"), ("literal strip", "waiting: |-\n  the captain reply until {u}"),
-             ("plain continued", "waiting: the captain reply\n  until {u}"), ("double-quoted continued", 'waiting: "the captain reply\n  until {u}"')]
+             ("plain continued", "waiting: the captain reply\n  until {u}"), ("double-quoted continued", 'waiting: "the captain reply\n  until {u}"'),
+             ("quoted key, folded", '"waiting": >-\n  the captain reply\n  until {u}'), ("single-quoted key, literal", "'waiting': |\n  the captain reply until {u}")]
+    ONE_LINE = [("comment line under it", "waiting: the captain reply until {u}\n  # a note"), ("trailing comment", "waiting: the captain reply until {u} # note"),
+                ("quoted key", '"waiting": the captain reply until {u}'), ("quoted value", "waiting: 'the captain reply until {u}'")]
+
+    def test_a_one_line_waiting_holds_the_card_back_whatever_its_key_quotes_and_comments(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        names = ["one%d" % i for i in range(len(self.ONE_LINE))]
+        root = self.scratch_project("project", [(n, "build") for n in names], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        for name, (_, field) in zip(names, self.ONE_LINE):
+            Path(paths[name]).write_text("---\nstatus: build\n%s\nowner: seat-a\n---\n" % field.format(u=until))
+            self.card_fields(root, name, waiting="the captain reply until " + until)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(self.stopped(), [])
+
+    def test_a_commit_made_as_the_delivery_is_stamped_is_not_acted_on(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            original, native, armed = runtime["now"], runtime["native_notice_id"], []
+
+            def found(*args):
+                armed.append(native(*args))
+                return armed[-1]
+
+            def racing_now():
+                if armed and len(armed) == 1:
+                    armed.append(None)
+                    self.edit_card(root, "one", None, "note\n", datetime.now(timezone.utc))
+                return original()
+
+            with patch.dict(runtime, now=racing_now, native_notice_id=found):
+                deliver_all(runtime)
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+            self.assertEqual([row for row in self.notices() if row.get("status") == "acted"], [],
+                             "a commit made before the notified time is not after it")
+            self.edit_card(root, "one", None, "more\n", datetime.now(timezone.utc) + timedelta(minutes=5))
+            runtime["stopped_work_step"](t + timedelta(minutes=3))
+            self.assertEqual([row["how"] for row in self.notices() if row.get("status") == "acted"], ["commit"])
 
     def test_a_waiting_over_several_lines_is_malformed_and_holds_nothing_back(self):
         self.install()
@@ -1131,7 +1337,458 @@ else:
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
         self.assertEqual(sorted(row["slug"] for row in self.stopped()), sorted(names))
-        self.assertIn("waiting must be one line", (self.instance / "state" / "alerts.log").read_text())
+        decided = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual({decided[n]["problem"]["cause"] for n in names}, {"multiline"})
+        self.assertEqual(decided["single"]["state"], "waiting")
+
+    def decisions(self):
+        return json.loads((self.instance / "state" / "waiting-decisions.json").read_text())
+
+    def test_a_quoted_one_line_waiting_with_an_escaped_newline_is_malformed_and_holds_nothing_back(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        root = self.scratch_project("project", [("escaped", "build"), ("plain", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        Path(paths["escaped"]).write_text('---\nstatus: build\nwaiting: "the captain reply\\nuntil %s"\n---\n' % until)
+        self.card_fields(root, "escaped", waiting="the captain reply\nuntil " + until)
+        Path(paths["plain"]).write_text("---\nstatus: build\nwaiting: the captain reply until %s\n---\n" % until)
+        self.card_fields(root, "plain", waiting="the captain reply until " + until)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual([row["slug"] for row in self.stopped()], ["escaped"])
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["escaped"]["state"], "malformed")
+        self.assertEqual(by_slug["escaped"]["problem"]["cause"], "multiline")
+        self.assertEqual(by_slug["plain"]["state"], "waiting")
+
+    def test_every_pass_writes_the_waiting_decision_of_each_card_with_a_waiting_field(self):
+        self.install()
+        root = self.scratch_project("project", [("held", "build"), ("late", "build"), ("odd", "build"), ("free", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        t = datetime.now(timezone.utc)
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        reason, deadline = "a reply", (t + timedelta(hours=2)).isoformat()
+        for name, value in (("held", reason + " until " + deadline),
+                            ("late", "a reply until " + (t - timedelta(hours=2)).isoformat()),
+                            ("odd", "a reply until 2027-02-30T10:00:00Z")):
+            Path(paths[name]).write_text("---\nstatus: build\nwaiting: %s\n---\n" % value)
+            self.card_fields(root, name, waiting=value)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](t)
+        written = self.decisions()
+        self.assertEqual(datetime.fromisoformat(written["decided_at"]).tzinfo is not None, True)
+        by_slug = {card["slug"]: card for card in written["cards"]}
+        self.assertEqual(sorted(by_slug), ["held", "late", "odd"])
+        self.assertEqual({k: v["state"] for k, v in by_slug.items()}, {"held": "waiting", "late": "none", "odd": "malformed"})
+        self.assertEqual((by_slug["held"]["reason"], by_slug["held"]["until"]), (reason, deadline))
+        self.assertEqual(by_slug["odd"]["problem"]["cause"], "impossibleDate")
+        self.assertEqual({card["workflow"] for card in written["cards"]}, {"dev"})
+        self.assertEqual(sorted(row["slug"] for row in self.stopped()), ["free", "late", "odd"])
+        self.assertEqual([p.name for p in (self.instance / "state").iterdir() if p.name.startswith("waiting-decisions")], ["waiting-decisions.json"])
+
+    def test_a_card_whose_file_cannot_be_read_is_written_as_an_unreadable_decision(self):
+        self.install()
+        root = self.scratch_project("project", [("gone", "build"), ("toolfail", "build"), ("here", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        for slug in ("here", "gone", "toolfail"):
+            self.wait_on(root, slug, "a reply until 2099-12-10T08:00:00Z")
+        Path(paths["gone"]).unlink()
+        Path(paths["toolfail"]).unlink()
+        with self.installed_runtime() as runtime:
+            real = runtime["tool_json"]
+
+            def tool(cmd, cwd=None):
+                if "--resolve" in cmd and "toolfail" in cmd:
+                    raise runtime["StepFailed"]("spacedock exit 1")
+                return real(cmd, cwd)
+
+            with patch.dict(runtime, tool_json=tool):
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["toolfail"]["cause"], "read", "a failing Spacedock tool is not a missing card")
+        self.assertEqual(by_slug["gone"]["state"], "unreadable")
+        self.assertEqual(by_slug["gone"]["cause"], "missing")
+        self.assertEqual(by_slug["here"]["state"], "waiting")
+
+    def test_a_waiting_value_with_any_line_break_or_a_non_string_value_is_malformed_with_its_cause(self):
+        self.install()
+        until = "2099-12-10T08:00:00Z"
+        breaks = [("cr", "\\r"), ("line separator", "\\L"), ("paragraph separator", "\\P"), ("next line", "\\N"),
+                  ("vertical tab", "\\v"), ("form feed", "\\f"), ("file separator", "\\x1c"), ("group separator", "\\x1d"),
+                  ("record separator", "\\x1e")]
+        others = [("sequence", "waiting: [a, b]", "notString"), ("mapping", "waiting: {a: b}", "notString"),
+                  ("empty block", "waiting: >-\n", "notString"), ("empty", "waiting:", None), ("empty quoted", 'waiting: ""', None)]
+        cards = [("b%d" % i, 'waiting: "the reply %s until %s"' % (code, until), "multiline") for i, (_, code) in enumerate(breaks)]
+        cards += [("o%d" % i, field, cause) for i, (_, field, cause) in enumerate(others)]
+        root = self.scratch_project("project", [(slug, "build") for slug, _, _ in cards], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+        for slug, field, _ in cards:
+            Path(paths[slug]).write_text("---\nstatus: build\n%s\nowner: seat-a\n---\n" % field)
+            self.card_fields(root, slug, waiting="x")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        for slug, field, cause in cards:
+            with self.subTest(field=field):
+                if cause:
+                    self.assertEqual(by_slug[slug]["state"], "malformed")
+                    self.assertEqual(by_slug[slug]["problem"]["cause"], cause)
+                else:
+                    self.assertEqual(by_slug[slug]["state"], "none")
+        self.assertEqual(sorted(row["slug"] for row in self.stopped()), sorted(slug for slug, _, _ in cards))
+
+    def test_a_notice_is_not_confirmed_when_the_git_history_cannot_be_read_or_has_no_revision(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            real = runtime["run_in"]
+
+            def broken(cwd, cmd, timeout=45):
+                return (128, "", "fatal: broken") if cmd[:2] == ["git", "log"] else real(cwd, cmd, timeout)
+
+            with patch.dict(runtime, run_in=broken):
+                deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "notified"], [])
+            with patch.dict(runtime, card_revision=lambda event: None):
+                deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "notified"], [])
+            deliver_all(runtime)
+        confirmed = [row for row in self.notices() if row.get("status") == "notified"]
+        self.assertEqual([row.get("card_rev") for row in confirmed], [self.revision(root, "one")])
+
+    def test_a_card_with_no_committed_history_is_notified_with_an_empty_baseline_and_its_first_commit_is_acted_on(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            real = runtime["card_commits"]
+            empty = {"on": True}
+
+            def history(folder, names, strict=False):
+                return [] if empty["on"] else real(folder, names, strict)
+
+            with patch.dict(runtime, card_commits=history):
+                deliver_all(runtime)
+                notified = [row for row in self.notices() if row.get("status") == "notified"]
+                self.assertEqual([row.get("card_rev") for row in notified], [""])
+                runtime["stopped_work_step"](t + timedelta(minutes=2))
+                self.assertEqual([row for row in self.notices() if row.get("status") == "acted"], [])
+                empty["on"] = False
+                self.edit_card(root, "one", None, "first\n", datetime.now(timezone.utc) + timedelta(minutes=5))
+                runtime["stopped_work_step"](t + timedelta(minutes=3))
+            self.assertEqual([row["how"] for row in self.notices() if row.get("status") == "acted"], ["commit"])
+
+    @unittest.skipUnless(REAL_SPACEDOCK, "needs the real spacedock binary")
+    def test_a_list_valued_waiting_is_malformed_in_a_real_spacedock_workflow_that_lists_no_such_field(self):
+        self.install()
+        repo = (self.root / "real").resolve()
+        flow = repo / "docs" / "dev"
+        flow.mkdir(parents=True)
+        flow.joinpath("README.md").write_text(
+            "---\nentity-type: task\nid-style: slug\nstate: .spacedock-state\nstages:\n  defaults:\n    concurrency: 2\n  states:\n"
+            "    - name: scope\n      initial: true\n    - name: build\n    - name: done\n      terminal: true\n---\n\n# Real\n")
+        git = lambda *args, cwd=repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "init")
+        git("worktree", "add", "-q", "-b", "spacedock-state/dev", str(flow / ".spacedock-state"))
+        state = flow / ".spacedock-state"
+        state.joinpath("listed.md").write_text("---\ntitle: A\nstatus: build\nwaiting:\n  - a\n  - b\n---\n")
+        state.joinpath("folded.md").write_text("---\ntitle: B\nstatus: build\nwaiting: >-\n---\n")
+        git("add", "-A", cwd=state)
+        git("commit", "-qm", "cards", cwd=state)
+        ran = subprocess.run([REAL_SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", str(flow)],
+                             cwd=repo, capture_output=True, text=True)
+        listing = json.loads(ran.stdout or "{}")
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertTrue(listing["entities"], listing)
+        self.assertTrue(all("waiting" not in card for card in listing["entities"]), "the real listing carries no waiting field")
+        decisions = []
+        real_env = dict(os.environ)
+        with self.installed_runtime() as runtime, patch.dict(runtime, SPACEDOCK=REAL_SPACEDOCK), patch.dict(os.environ, real_env):
+            runtime["working_cards"](str(repo), str(flow), datetime.now(timezone.utc), decisions)
+        self.assertEqual({d["slug"]: (d["state"], d["problem"]["cause"]) for d in decisions},
+                         {"listed": ("malformed", "notString"), "folded": ("malformed", "notString")})
+
+    def test_one_damaged_or_outside_card_file_affects_only_its_own_decision(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slugs = ["held", "bodybad", "headbad", "linked", "dirlinked", "plain"]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90, folder=("dirlinked",))
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        paths["held"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["bodybad"].write_bytes(b"---\nstatus: build\n---\nbody \xff\xfe\n")
+        paths["headbad"].write_bytes(b"---\nstatus: build\nnote: \xff\n---\n")
+        outside = self.root / "outside.md"
+        outside.write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["linked"].unlink()
+        paths["linked"].symlink_to(outside)
+        shutil.rmtree(paths["dirlinked"].parent)
+        (self.root / "outside-dir").mkdir()
+        (self.root / "outside-dir" / "index.md").write_text(outside.read_text())
+        paths["dirlinked"].parent.symlink_to(self.root / "outside-dir")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["held"]["state"], "waiting")
+        self.assertEqual(by_slug["headbad"]["state"], "unreadable")
+        for slug in ("linked", "dirlinked"):
+            self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
+            self.assertEqual(by_slug[slug]["cause"], "containment", slug)
+        self.assertEqual(by_slug["headbad"]["cause"], "read")
+        self.assertNotIn("plain", by_slug)
+        self.assertNotIn("bodybad", by_slug)
+        self.assertNotIn("held", [row["slug"] for row in self.stopped()])
+
+    def test_a_card_that_overflows_the_parser_or_memory_or_the_size_cap_affects_only_itself(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slugs = ["held", "deep", "memory", "huge"]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        paths["held"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["deep"].write_text("---\nstatus: build\nnest: %s\n---\n" % ("[" * 4000))
+        paths["memory"].write_text("---\nstatus: build\nnote: MEMORY-MARK\n---\n")
+        paths["huge"].write_text("---\nstatus: build\n%s---\n" % ("pad: x\n" * 12000))
+        with self.installed_runtime() as runtime:
+            real = runtime["waiting_read"]
+
+            def read(frontmatter):
+                if "MEMORY-MARK" in frontmatter:
+                    raise MemoryError("injected")
+                return real(frontmatter)
+
+            with patch.dict(runtime, waiting_read=read):
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["held"]["state"], "waiting")
+        for slug in ("deep", "memory", "huge"):
+            self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
+        self.assertEqual({slug: by_slug[slug]["cause"] for slug in ("deep", "memory", "huge")}, {"deep": "parse", "memory": "parse", "huge": "size"})
+
+    def test_an_error_on_the_second_parse_or_in_a_derived_value_affects_only_that_card_and_the_file_is_fresh(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slugs = ["healthy", "second", "derived"]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        paths["healthy"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["second"].write_text("---\nstatus: build\nwaiting: SECOND until %s\n---\n" % until)
+        paths["derived"].write_text("---\nstatus: build\nwaiting: DERIVED until %s\n---\n" % until)
+        stale = self.instance / "state" / "waiting-decisions.json"
+        self.write(stale, {"decided_at": "2000-01-01T00:00:00+00:00", "projects": [], "cards": []})
+        with self.installed_runtime() as runtime:
+            real_read, real_waiting = runtime["waiting_read"], runtime["card_waiting"]
+            reads = {}
+
+            def read(frontmatter):
+                reads[frontmatter] = reads.get(frontmatter, 0) + 1
+                if "SECOND" in frontmatter and reads[frontmatter] > 1:
+                    raise RecursionError("injected on the second parse")
+                return real_read(frontmatter)
+
+            def waiting(value):
+                if "DERIVED" in value:
+                    raise MemoryError("injected")
+                return real_waiting(value)
+
+            with patch.dict(runtime, waiting_read=read, card_waiting=waiting):
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
+        written = self.decisions()
+        self.assertGreater(datetime.fromisoformat(written["decided_at"]), datetime.now(timezone.utc) - timedelta(minutes=5))
+        by_slug = {card["slug"]: card for card in written["cards"]}
+        self.assertEqual(by_slug["healthy"]["state"], "waiting")
+        self.assertEqual((by_slug["derived"]["state"], by_slug["derived"]["cause"]), ("unreadable", "parse"))
+        self.assertEqual(by_slug["second"]["state"], "waiting", "a card is parsed once, so a second parse never happens")
+
+    def test_the_frontmatter_cap_counts_bytes_before_decoding(self):
+        self.install()
+        root = self.scratch_project("project", [("wide", "build"), ("healthy", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        header = "note: " + "\u00e9" * 40000
+        self.assertLess(len(header), 64 * 1024)
+        self.assertGreater(len(header.encode("utf-8")), 64 * 1024)
+        paths["wide"].write_bytes(("---\nstatus: build\n%s\nwaiting: a reply until 2099-01-01T00:00:00Z\n---\n" % header).encode("utf-8"))
+        paths["healthy"].write_text("---\nstatus: build\nwaiting: a reply until 2099-01-01T00:00:00Z\n---\n")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual((by_slug["wide"]["state"], by_slug["wide"]["cause"]), ("unreadable", "size"))
+        self.assertEqual(by_slug["healthy"]["state"], "waiting")
+
+    def test_the_frontmatter_byte_cap_holds_for_every_reader_of_frontmatter(self):
+        self.install()
+        wide = "note: " + "\u00e9" * 40000
+        oversized = "---\nstatus: build\n%s\n---\n" % wide
+        small = "---\nstatus: build\n---\n"
+        flow = self.root / "flow"
+        flow.mkdir()
+        flow.joinpath("README.md").write_text("---\nstate: .cards\n---\n")
+        with self.installed_runtime() as runtime:
+            self.assertEqual(runtime["frontmatter_fields"](small), {"status": "build"})
+            self.assertEqual(runtime["frontmatter_fields"](oversized), {})
+            self.assertEqual(runtime["state_folder"](str(flow)), str(flow / ".cards"))
+            flow.joinpath("README.md").write_text("---\nstate: .cards\n%s\n---\n" % wide)
+            self.assertIsNone(runtime["state_folder"](str(flow)))
+            with self.assertRaises(runtime["StepFailed"]):
+                runtime["split_frontmatter"](oversized.splitlines(keepends=True))
+
+    def test_a_missing_yaml_library_fails_the_pass_not_each_card(self):
+        self.install()
+        root = self.scratch_project("project", [("one", "build")], age=90)
+        with self.installed_runtime() as runtime, patch.dict(runtime, yaml=None):
+            with self.assertRaises(runtime["StepFailed"]):
+                runtime["working_cards"](str(root), str(root / "docs" / "dev"), datetime.now(timezone.utc), [])
+
+    @unittest.skipUnless(REAL_SPACEDOCK, "needs the real spacedock binary")
+    def test_every_frontmatter_delimiter_variant_real_spacedock_reads_holds_a_valid_wait(self):
+        self.install()
+        until = "2099-01-01T00:00:00Z"
+        repo = (self.root / "variants").resolve()
+        flow = repo / "docs" / "dev"
+        flow.mkdir(parents=True)
+        flow.joinpath("README.md").write_text(
+            "---\nentity-type: task\nid-style: slug\nstate: .spacedock-state\nstages:\n  defaults:\n    concurrency: 2\n  states:\n"
+            "    - name: scope\n      initial: true\n    - name: build\n    - name: done\n      terminal: true\n---\n\n# V\n")
+        git = lambda *args, cwd=repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "init")
+        git("worktree", "add", "-q", "-b", "spacedock-state/dev", str(flow / ".spacedock-state"))
+        state = flow / ".spacedock-state"
+        variants = {"plain": ("---\n", "---\n"), "close-spaces": ("---\n", "---  \n"), "close-tab": ("---\n", "---\t\n"),
+                    "close-comment": ("---\n", "--- # end of fields\n"), "close-text-after-space": ("---\n", "--- x\n"),
+                    "close-dots": ("---\n", "...\n"), "close-dots-comment": ("---\n", "... # end\n"), "close-eof": ("---\n", "---"),
+                    "blank-lines-first": ("\n\n---\n", "---\n"), "bom": ("\ufeff---\n", "---\n"), "crlf": ("---\r\n", "---  \r\n")}
+        for name, (opening, closing) in variants.items():
+            body = "title: T\nstatus: build\nwaiting: a reply until %s\n" % until
+            if name == "crlf":
+                body = body.replace("\n", "\r\n")
+            (state / (name + ".md")).write_bytes((opening + body + closing + "\nbody\n").encode())
+        git("add", "-A", cwd=state)
+        git("commit", "-qm", "cards", cwd=state)
+        ran = subprocess.run([REAL_SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", str(flow)], cwd=repo, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        read = {card["slug"] for card in json.loads(ran.stdout)["entities"] if card.get("status") == "build" and card.get("waiting")}
+        self.assertEqual(read, set(variants), "real Spacedock reads every variant")
+        decisions = []
+        real_env = dict(os.environ)
+        with self.installed_runtime() as runtime, patch.dict(runtime, SPACEDOCK=REAL_SPACEDOCK), patch.dict(os.environ, real_env):
+            runtime["working_cards"](str(repo), str(flow), datetime.now(timezone.utc), decisions)
+            fields = {name: runtime["frontmatter_fields"]((state / (name + ".md")).read_bytes().decode("utf-8")) for name in variants}
+        self.assertEqual({d["slug"]: d["state"] for d in decisions}, {name: "waiting" for name in variants})
+        self.assertEqual({name: f.get("status") for name, f in fields.items()}, {name: "build" for name in variants})
+
+    def test_an_escaped_spelling_of_the_waiting_key_still_holds_the_card_back(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        root = self.scratch_project("project", [("held", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]["held"])
+        path.write_text('---\nstatus: build\n"wait\\x69ng": a reply until %s\n---\n' % until)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(self.stopped(), [])
+        self.assertEqual([card["state"] for card in self.decisions()["cards"]], ["waiting"])
+
+    def test_the_workflow_page_is_read_once_per_listing(self):
+        self.install()
+        slugs = ["c%d" % i for i in range(5)]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
+        reads = []
+        with self.installed_runtime() as runtime:
+            original = runtime["state_folder"]
+            with patch.dict(runtime, state_folder=lambda definition: reads.append(definition) or original(definition)):
+                runtime["working_cards"](str(root), str(root / "docs" / "dev"), datetime.now(timezone.utc), [])
+        self.assertEqual(len(reads), 1)
+
+    def test_a_commit_dated_after_the_first_stamp_forces_a_new_stamp_and_is_not_acted_on(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            original, native, state = runtime["now"], runtime["native_notice_id"], {"armed": False, "first": None, "commit": None}
+
+            def found(*args):
+                state["armed"] = True
+                return native(*args)
+
+            def racing_now():
+                if not state["armed"]:
+                    return original()
+                if state["first"] is None:
+                    state["first"] = original() - timedelta(seconds=20)
+                    state["commit"] = state["first"] + timedelta(seconds=5)
+                    self.edit_card(root, "one", None, "note\n", state["commit"])
+                    return state["first"]
+                return original()
+
+            with patch.dict(runtime, now=racing_now, native_notice_id=found):
+                deliver_all(runtime)
+            notified = [row for row in self.notices() if row.get("status") == "notified"][-1]
+            self.assertGreaterEqual(datetime.fromisoformat(notified["time"]), state["commit"])
+            self.assertEqual(notified["card_rev"], self.revision(root, "one"))
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+            self.assertEqual([row for row in self.notices() if row.get("status") == "acted"], [])
+            self.edit_card(root, "one", None, "more\n", datetime.now(timezone.utc) + timedelta(minutes=5))
+            runtime["stopped_work_step"](t + timedelta(minutes=3))
+            self.assertEqual([row["how"] for row in self.notices() if row.get("status") == "acted"], ["commit"])
 
     def test_the_acted_reason_for_an_archived_field_needs_a_transition_into_archived(self):
         self.install()
@@ -1237,15 +1894,15 @@ else:
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         t = datetime.now(timezone.utc)
         until = t + timedelta(hours=2)
-        self.card_fields(root, "held", waiting="a decision from the captain until " + until.isoformat())
+        self.wait_on(root, "held", "a decision from the captain until " + until.isoformat())
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
             runtime["stopped_work_step"](t + timedelta(minutes=90))
             self.assertEqual(self.stopped(), [])
-            self.card_fields(root, "held", waiting="no time given")
+            self.wait_on(root, "held", "no time given")
             runtime["stopped_work_step"](t + timedelta(minutes=91))
             self.assertEqual(len(self.stopped()), 1, "a waiting field that cannot be read holds nothing back")
-            self.card_fields(root, "held", waiting="a decision from the captain until " + until.isoformat())
+            self.wait_on(root, "held", "a decision from the captain until " + until.isoformat())
             runtime["stopped_work_step"](t + timedelta(days=1))
             self.assertEqual(len(self.stopped()), 2, "an expired waiting no longer holds the card back")
 
@@ -1270,7 +1927,7 @@ else:
 
         with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
             runtime["stopped_work_step"](datetime.now(timezone.utc))
-            self.card_fields(root, "card", waiting="a review until " + (datetime.now(timezone.utc) + timedelta(days=1)).isoformat())
+            self.wait_on(root, "card", "a review until " + (datetime.now(timezone.utc) + timedelta(days=1)).isoformat())
             for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
                 runtime["wake_notice"](SimpleNamespace(), sender, event_id)
         self.assertEqual(sent, [])
@@ -1289,11 +1946,14 @@ else:
         data["entities"] = [c for c in data["entities"] if c["slug"] != slug]
         self.write(status, configs)
         path = Path(data["paths"][slug])
+        card = path.parent if path.name == "index.md" else path
         if archive:
-            (path.parent / "_archive").mkdir(exist_ok=True)
-            path.rename(path.parent / "_archive" / path.name)
+            (card.parent / "_archive").mkdir(exist_ok=True)
+            card.rename(card.parent / "_archive" / card.name)
+        elif card.is_dir():
+            shutil.rmtree(card)
         else:
-            path.unlink()
+            card.unlink()
         self.git(root, "add", "-A")
         self.git(root, "commit", "-qm", "leave " + slug, when=when)
 

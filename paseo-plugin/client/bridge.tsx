@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { bridgeCards, type BridgeCard } from '../shared/bridge';
+import { rowUnknownNote, sourceUnknownNote, type UnknownNote } from './bridge-rows';
 import { messages } from './messages';
 
 type Props = Pick<PluginWorkspacePanelProps, 'theme' | 'workspaceId'> & { all: boolean };
@@ -53,6 +54,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   </View>;
   const problemLine = (problem: NonNullable<BridgeCard['waitingProblem']>) =>
     say('bridgeWaitingProblem_' + problem.cause, { value: problem.value }) + ' ' + say('bridgeWaitingExpected');
+  const unknownLine = (note: UnknownNote | undefined) => note && <Text testID={note.testID} style={{ ...muted, color: colors.statusWarning }}>
+    {say('bridgeWaitingMissing', { why: [say(note.whyKey), note.detail].filter(Boolean).join(' · ') })}</Text>;
   const status = (label: string) => <Text testID="bridge-status" style={{ ...muted, paddingVertical: 14 }}>{label}</Text>;
   const data = query.data;
   const row = (entry: BridgeCard) => <View key={entry.projectKey + '/' + entry.workflow + '/' + entry.slug}
@@ -78,7 +81,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   else if (data) {
     const stalled = data.cards.filter(entry => entry.stalled).sort((a, b) => (b.quietMinutes ?? 0) - (a.quietMinutes ?? 0));
     const problems = data.cards.filter(entry => entry.waitingProblem);
-    const unreadable = data.unreadable + data.unrootedNotices.length + problems.length;
+    const unknowns = data.cards.filter(entry => entry.waitingUnknown);
+    const unreadable = data.unreadable + data.unrootedNotices.length + problems.length + unknowns.length;
     body = <>
       <View testID="bridge-number-stalled" style={{ backgroundColor: stalled.length > 0 ? film : undefined, ...(stalled.length > 0 ? {} : box), borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 8, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
         <Text style={{ ...heading, fontSize: 20, lineHeight: 26, color: stalled.length > 0 ? red : colors.foreground }}>{stalled.length}</Text>
@@ -86,6 +90,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       </View>
       {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
         {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
+      {unknownLine(sourceUnknownNote(data.missing))}
       {unreadable > 0 && <View>
         <Pressable testID="bridge-group-unreadable" accessibilityRole="button" accessibilityState={{ expanded: unreadableOpen }}
           onPress={() => setUnreadableOpen(!unreadableOpen)} style={{ ...box, padding: 10, marginBottom: 8 }}>
@@ -93,6 +98,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         </Pressable>
         {unreadableOpen && <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
           {problems.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} testID={`bridge-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${problemLine(entry.waitingProblem!)}`}</Text>)}
+          {unknowns.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} style={muted}>{`${entry.workflow}/${entry.slug} · `}{unknownLine(rowUnknownNote(entry))}</Text>)}
           {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.slug ? entry.workflow + '/' + entry.slug : entry.workflow} · ${reason(entry.reason)}`}</Text>)}
           {data.unrootedNotices.map(entry => <Text key={entry.id} style={muted}>{`${entry.kind} · ${stamp(entry.queuedAt) ?? ''} · ${reason(entry.reason)}`}</Text>)}
         </View>}

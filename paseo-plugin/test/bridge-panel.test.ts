@@ -66,6 +66,7 @@ async function mount(data: Data | undefined, options: { error?: boolean; all?: b
       useTranslation: () => ({ locale: options.locale ?? 'en', t: (key: string, args?: Record<string, unknown>) => runtime.t(messages.messages, key as never, args as never) }),
     },
     '../shared/bridge': await import('../shared/bridge.ts'),
+    './bridge-rows': await import('../client/bridge-rows.ts'),
     './messages': messages,
   };
   const filename = fileURLToPath(new URL('../client/bridge.tsx', import.meta.url));
@@ -187,6 +188,20 @@ test('Unreadable (N) counts unreadable cards, unrooted notices and bad waiting f
   assert.match(renderedText(open), /dev\/bad.*without a front|dev\/bad/u);
   assert.equal(renderedText(group()).startsWith('▾'), true);
   assert.equal(findElements((await mount(found())).render(), el => el.props.testID === 'bridge-group-unreadable').length, 0);
+});
+
+test('a card whose waiting state is unknown is counted and listed under Unreadable with its cause, and the source line names a missing decision file', async () => {
+  const unknown = { ...live('u'), waitingUnknown: { cause: 'notListed', detail: 'status failed' } };
+  const panel = await mount(found({ cards: [stopped('a', 45), unknown], missing: { waiting: { cause: 'notWritten' } } } as Partial<Data>));
+  const group = () => byId(panel.render(), 'bridge-group-unreadable');
+  assert.equal(flat(group()).startsWith('▸'), true);
+  assert.ok(flat(group()).endsWith('(1)'));
+  activate(group());
+  const tree = panel.render();
+  const why = (cause: string, extra?: string) => say('en', 'bridgeWaitingMissing', { why: [say('en', 'bridgeWaitingWhy_' + cause), extra].filter(Boolean).join(' · ') });
+  assert.equal(flat(byId(tree, 'bridge-waiting-unknown-u')), why('notListed', 'status failed'));
+  assert.equal(flat(byId(tree, 'bridge-source-waiting-unknown')), why('notWritten'));
+  assert.deepEqual(rowIds(tree), ['bridge-row-dev-a']);
 });
 
 test('the read asks for this workspace, or all workspaces on the shared scope, and renders in Traditional Chinese', async () => {
