@@ -1,6 +1,8 @@
+import os
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -28,8 +30,8 @@ class CheckTests(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-qm', 'snapshot')
 
-    def run_check(self, range_='HEAD~1..HEAD', cwd=None):
-        p = subprocess.run([str(COMMAND), 'check', 'tests', range_], cwd=cwd or self.root, capture_output=True, text=True)
+    def run_check(self, range_='HEAD~1..HEAD', cwd=None, timeout=None):
+        p = subprocess.run([str(COMMAND), 'check', 'tests', range_], cwd=cwd or self.root, capture_output=True, text=True, timeout=timeout)
         places = {(m.group(1), int(m.group(2))) for m in re.finditer(r'^([^\n:]+):(\d+):', p.stdout, re.M)}
         return p.returncode, places
 
@@ -105,12 +107,21 @@ class CheckTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_check(), (1, {('errors.test.mjs', n) for n in (1, 2, 3)}))
 
+    def test_long_regular_expression_finishes(self):
+        self.write('base', 'x')
+        self.commit()
+        pattern = '/^["\']?go' + r'\w' * 26 + '/'
+        self.write('long.test.mjs', 'assert.match(result.stdout, ' + pattern + ');\n' + 'assert.equal(run(' + pattern + ').stdout, \"long output sentence\");\n')
+        self.commit()
+        self.assertEqual(self.run_check(timeout=3), (1, {('long.test.mjs', 1), ('long.test.mjs', 2)}))
+
     def test_source_file_text(self):
         self.write('panel.tsx', 'const marker = "visible output marker";\n')
         self.commit()
-        self.write('source.test.mjs', "assert.ok(readFileSync('panel.tsx', 'utf8').includes('visible output marker'));\n")
+        self.write('source.test.mjs', "assert.ok(readFileSync('panel.tsx', 'utf8').includes('visible output marker'));\nconst src = readFileSync('panel.tsx', 'utf8');\nassert.equal(src, 'visible output marker');\n")
+        self.write('test_source.py', "src = open('panel.tsx').read()\nassert src == 'visible output marker'\n")
         self.commit()
-        self.assertEqual(self.run_check(), (1, {('source.test.mjs', 1)}))
+        self.assertEqual(self.run_check(), (1, {('source.test.mjs', 1), ('source.test.mjs', 3), ('test_source.py', 2)}))
 
     def test_page_sources_and_data(self):
         self.write('guide.md', 'Open the pull request and wait for review.\n')
@@ -149,12 +160,51 @@ class CheckTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_check(), (1, {('test_error.py', 5)}))
 
+    def test_ci_range_uses_branch_point(self):
+        self.write('test_first.py', 'assert result.stdout == "old untouched text"\n')
+        self.commit()
+        self.git('branch', 'base')
+        self.git('switch', '-qc', 'work')
+        self.write('ordinary', 'x')
+        self.commit()
+        self.git('switch', '-q', 'base')
+        self.write('test_first.py', 'assert result.stdout == "new base text"\n')
+        self.write('test_base.py', 'assert result.stdout == "base only text"\n')
+        self.commit()
+        base = self.git('rev-parse', 'HEAD').stdout.decode().strip()
+        self.git('switch', '-q', 'work')
+        workflow = (COMMAND.parents[1] / '.github/workflows/ci.yml').read_text()
+        script = re.search(r'      - name: Detect changed test files\n.*?        run: \|\n(.*?)(?=\n      - name:)', workflow, re.S).group(1)
+        output = self.root / 'output'
+
+        def detect():
+            head = self.git('rev-parse', 'HEAD').stdout.decode().strip()
+            env = {**os.environ, 'BASE_SHA': base, 'HEAD_SHA': head, 'RUNNER_TEMP': str(self.root), 'GITHUB_OUTPUT': str(output)}
+            output.write_text('')
+            result = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)], cwd=self.root, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0)
+            return dict(line.split('=', 1) for line in output.read_text().splitlines())
+
+        self.assertEqual(detect()['changed'], 'false')
+        self.write('test_first.py', 'assert result.stdout == "old untouched text"\n# note\n')
+        self.commit()
+        detected = detect()
+        self.assertEqual(detected['changed'], 'true')
+        self.assertEqual(self.run_check(detected['range_base'] + '..HEAD'), (0, set()))
+
     def test_path_with_spaces(self):
         self.write('a', 'x')
         self.commit()
         self.write('dir with space/test_example.py', 'assert result.stdout == "printed text here"\n')
         self.commit()
         self.assertEqual(self.run_check(), (1, {('dir with space/test_example.py', 1)}))
+
+    def test_invalid_python_is_unreadable(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('test_invalid.py', 'def broken(:\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (2, set()))
 
     def test_range_errors(self):
         self.write('a', 'x')

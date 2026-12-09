@@ -202,7 +202,7 @@ def js_assertions(text):
         parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
         if any(re.search(r'\b' + re.escape(name) + r'\b', subject) for name in parsed_names):
             continue
-        literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1).)*?)\1', value) if len(m.group(2).split()) > 1]
+        literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1)[^\\])*?)\1', value) if len(m.group(2).split()) > 1]
         regex = re.match(r'\s*/((?:\\.|[^/\\])+)/[a-z]*', value)
         if regex:
             literals.append(regex.group(1))
@@ -232,16 +232,25 @@ def source_aliases(text, python):
         assignments = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*([^;\n]+)', text)
         assignments.extend(re.findall(r'\bfunction\s+([\w$]+)\s*\([^)]*\)\s*\{\s*return\s+([^;\n}]+)', text))
         assignments.extend((name, 'exception') for name in re.findall(r'\bcatch\s*\(\s*([\w$]+)\s*\)', text))
-    aliases = {}
-    for _ in range(len(assignments) + 1):
-        previous = dict(aliases)
-        for name, value in assignments:
-            expanded = value + ' ' + ' '.join(source for alias, source in aliases.items() if re.search(r'\b' + re.escape(alias) + r'\b', value))
-            if re.search(r'\b(?:stdout|stderr|output|read_text|readfile|read_file|exception|message|\.md)\b', expanded, re.I):
-                aliases[name] = expanded[:1000]
-        if aliases == previous:
-            break
-    return aliases
+    definitions = {}
+    for name, value in assignments:
+        definitions.setdefault(name, []).append(value[:1000])
+    return definitions
+
+
+def resolve_sources(code, definitions):
+    pending = re.findall(r'[A-Za-z_$][\w$]*', code)
+    seen, sources = set(), []
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for value in definitions.get(name, ()):
+            sources.append(value)
+            code_value = re.sub(r'''(["'`])(?:\\.|(?!\1)[^\\])*?\1''', '', value)
+            pending.extend(word for word in re.findall(r'[A-Za-z_$][\w$]*', code_value) if word in definitions and word not in seen)
+    return ' '.join(sources)
 
 
 def check_tests(plugin_root, args):
@@ -269,12 +278,12 @@ def check_tests(plugin_root, args):
                 if not changed.get(path, set()).intersection(range(start, end + 1)):
                     continue
                 for literal in literals:
-                    code = re.sub(r'''(["'`])(?:\\.|(?!\1).)*?\1''', '', segment)
-                    sources = ' '.join(value for name, value in aliases.items() if re.search(r'\b' + re.escape(name) + r'\b', code))
+                    code = re.sub(r'''(["'`])(?:\\.|(?!\1)[^\\])*?\1''', '', segment)
+                    sources = resolve_sources(code, aliases)
                     context = (segment + ' ' + sources + ' ' + kind).lower()
                     code_context = (code + ' ' + sources + ' ' + kind).lower()
                     from_page = bool(re.search(r'\.md\b', context) and re.search(r'read_text|\.read\s*\(|readfilesync|readfile|read_file', context))
-                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|exception|read_text|readfilesync|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
+                    if not from_page and not re.search(r'\.read\s*\(|\b(?:stdout|stderr|output|exception|read_text|readfilesync|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
                         continue
                     category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', code_context, re.I) else 'page' if from_page else 'text'
                     if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):

@@ -37,7 +37,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git diff --name-only --no-renames -z "$BASE_SHA..$HEAD_SHA" > "$RUNNER_TEMP/changed-tests"
+          range_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          echo "range_base=$range_base" >> "$GITHUB_OUTPUT"
+          git diff --name-only --no-renames -z "$range_base..$HEAD_SHA" > "$RUNNER_TEMP/changed-tests"
           changed=false
           while IFS= read -r -d '' path; do
             case "$path" in
@@ -48,6 +50,6 @@ jobs:
       - name: Check changed test assertions
         if: steps.changed_tests.outputs.changed == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RANGE_BASE: ${{ steps.changed_tests.outputs.range_base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bin/de check tests "$BASE_SHA..$HEAD_SHA"
+        run: bin/de check tests "$RANGE_BASE..$HEAD_SHA"
