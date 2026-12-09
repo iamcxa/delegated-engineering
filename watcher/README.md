@@ -109,8 +109,9 @@ the pass runs. `alerts.log` is opened without following a link.
 
 The same pass files what needs the Captain with the `paseo-progress` command (`WATCHER_PROGRESS` names another), run
 inside the main checkout of the project (the checkout holding the repository's own `.git`, found with
-`git rev-parse --git-common-dir`), with `PASEO_AGENT_ID`, `PASEO_AGENT_CWD` and `PASEO_WORKSPACE_ID` removed from its
-environment, so the item lands in that checkout's run and no agent's:
+`git rev-parse --git-common-dir`), with `PASEO_AGENT_ID` and `PASEO_AGENT_CWD` removed from its environment and `PASEO_WORKSPACE_ID` set to
+the workspace the run in that checkout was written under (the `ws` of the latest `run.start` in the checkout's
+`progress.jsonl`; the command shows a run only to a caller carrying it), so the item lands in that checkout's run and no agent's:
 
 - a stopped card whose owner cannot be found (the card names an `owner` and no live agent is labelled `seat=<owner>`
   inside the project), or whose delivered notice has no valid `acted` record after `unacted_minutes` (project setting,
@@ -124,7 +125,8 @@ environment, so the item lands in that checkout's run and no agent's:
 `progress-items.json` in the state folder maps each item to its reference and title, so a later pass adds nothing twice (an open item in the run with exactly
 the same title is adopted before anything is filed). Every title is one line, and a ticket he marked skipped is left alone.
 Each pass reads the run with `show` first: when the run changed (a reference and title that the run no longer holds),
-the item is filed again and the old reference is never used; when no run exists one is started (`需要你處理`). The
+the item is filed again and the old reference is never used; a run (`需要你處理`) is started only in a store with no event at all, never beside one that holds any run, finished or
+unseen; there the pass writes nothing and logs `PROGRESS-ERROR`. Schedule items are written only to a checkout whose store already exists. The
 command is started with a `PATH` extended by the usual `node` folders (`~/n/bin`, `~/.volta/bin`, `~/.local/bin`,
 `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) when the service's own `PATH` has none. When the
 cause clears the ticket is marked done and the question removed, unless the Captain has already answered it. An item

@@ -2237,7 +2237,7 @@ NODE_HOMES = ("n/bin", ".volta/bin", ".local/bin", ".bun/bin")
 NODE_ROOTS = ("/opt/homebrew/bin", "/usr/local/bin")
 # The progress command files its run under the nearest .git of its working directory and, from these, a Paseo agent
 # or workspace: the watcher is none of them, and its items belong to the main checkout's run.
-PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")
+PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")  # the workspace id is set again, from the store
 
 
 def board_new(projects):
@@ -2377,8 +2377,46 @@ def node_dir(env):
     return None
 
 
+def progress_store(cwd):
+    """The folder the progress command keeps the run of the checkout at `cwd` in (the command's own layout: the
+    checkout's real path, hashed, under the state folder of the home)."""
+    real = os.path.realpath(cwd)
+    digest = hashlib.sha1(real.encode()).hexdigest()[:8]
+    return os.path.join(HOME, ".local", "state", "paseo-progress", "%s-%s" % (os.path.basename(real), digest))
+
+
+def progress_events(cwd):
+    """The events in that folder's `progress.jsonl`, as parsed objects; an absent file holds none. Read only."""
+    events = []
+    try:
+        with open(os.path.join(progress_store(cwd), "progress.jsonl")) as f:
+            for line in f:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    events.append(event)
+    except FileNotFoundError:
+        pass
+    return events
+
+
+def progress_workspace(cwd):
+    """The Paseo workspace id the Captain's run in this checkout was written under: the `ws` of the latest
+    `run.start`, or None when that run has none (or there is no run). The command shows a run only to a caller
+    carrying that same id, so a call without it sees none of the run. The store is the source because it holds
+    the id the run actually carries, which a list of workspaces would only guess."""
+    starts = [e for e in progress_events(cwd) if e.get("type") == "run.start"]
+    ws = starts[-1].get("ws") if starts else None
+    return ws if isinstance(ws, str) and re.fullmatch(r"wks_[a-f0-9]{16}", ws) else None
+
+
 def progress_call(cwd, args):
     env = {k: v for k, v in os.environ.items() if k not in PROGRESS_ENV_DROP}
+    ws = progress_workspace(cwd)
+    if ws:
+        env["PASEO_WORKSPACE_ID"] = ws
     extra = node_dir(env)
     if extra:
         env["PATH"] = env.get("PATH", "") + os.pathsep + extra
@@ -2471,15 +2509,19 @@ def progress_add(cwd, item, cache):
         args = ["question", "ask", "--recommend=" + spec["recommend"], "--background=" + spec["background"], "--",
                 spec["title"], spec["question"]]
         found = r"Asked (Q\d+)"
-    # a question asked where no run has started is not shown, so a run is started first
+    events = progress_events(cwd)
+    if item["scope"] == "schedules" and not events:
+        raise StepFailed("no run store at %s for schedules; nothing written" % os.path.basename(progress_store(cwd)))
     if progress_view(cwd, cache)["norun"]:
+        # A run is started only in a store with no event at all. Where the store holds any run, one this call
+        # cannot see (another workspace's, or a finished one) is the Captain's: nothing is written beside it.
+        if any(e.get("type") == "run.start" for e in events):
+            raise StepFailed("no run visible to workspace %s in a store that holds runs; nothing written"
+                             % (progress_workspace(cwd) or "none"))
         rc, text = progress_call(cwd, ["start", "需要你處理"])
         if rc != 0:
             raise StepFailed("progress start exit %s: %s" % (rc, text.strip()[:160]))
     rc, text = progress_call(cwd, args)
-    if rc != 0 and "is finished" in text:
-        rc, text = progress_call(cwd, ["start", "需要你處理"])
-        rc, text = progress_call(cwd, args) if rc == 0 else (rc, text)
     match = re.search(found, text) if rc == 0 else None
     if not match:
         raise StepFailed("progress %s exit %s: %s" % (" ".join(args[:2]), rc, text.strip()[:160]))

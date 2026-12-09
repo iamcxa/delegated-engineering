@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import os
+import pwd
 from pathlib import Path
 import runpy
 import shutil
@@ -38,6 +39,30 @@ def actor(name, parent=None):
 def role(member, grant, successor=None):
     return {"holder": member, "generation": 1, "grant": grant, "successor": successor,
             "checkpoint": "checkpoint-v1", "conversation_url": member["conversation_url"]}
+
+
+REAL_PROGRESS_STORE = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "state" / "paseo-progress"
+_real_stores_before = set()
+
+
+def setUpModule():
+    _real_stores_before.update(p.name for p in REAL_PROGRESS_STORE.iterdir()) if REAL_PROGRESS_STORE.exists() else None
+
+
+def tearDownModule():
+    """The suite must leave the real progress store alone. A store another program added meanwhile carries a
+    `by` or `ws` on its events; one a test leaked, which holds fixture cards and no author, does not."""
+    if not REAL_PROGRESS_STORE.exists():
+        return
+    leaked = []
+    for p in REAL_PROGRESS_STORE.iterdir():
+        if p.name in _real_stores_before:
+            continue
+        rows = (p / "progress.jsonl").read_text().splitlines() if (p / "progress.jsonl").exists() else []
+        if not any('"by"' in r or '"ws"' in r for r in rows):
+            leaked.append(p.name)
+    if leaked:
+        raise AssertionError("the suite wrote into the real progress store: %s" % ", ".join(sorted(leaked)))
 
 
 class PackageTest(unittest.TestCase):
@@ -113,7 +138,15 @@ else:
 """)
         spacedock.chmod(0o700)
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith("WATCHER_") and key not in ("PASEO_AGENT_ID",)}
+                    if not key.startswith("WATCHER_") and key not in ("PASEO_AGENT_ID", "PASEO_WORKSPACE_ID")}
+        # No test may reach the real home: the home is a scratch one and the progress command is one that does not
+        # exist until a test installs a stand-in; the guard below checks both at the end of every test.
+        (self.root / "scratch-home").mkdir()
+        self.env.update(HOME=str(self.root / "scratch-home"), XDG_STATE_HOME=str(self.root / "scratch-home" / "state"),
+                        WATCHER_PROGRESS=str(self.root / "no-such-progress-command"))
+        self.addCleanup(lambda: self.assertTrue(
+            all(Path(self.env[k]).resolve().is_relative_to(self.root.resolve()) for k in ("HOME", "WATCHER_PROGRESS")),
+            "a test pointed HOME or the progress command outside its scratch folder"))
         self.env.update(
             PATH=str(self.bin) + os.pathsep + self.env["PATH"],
             FIXTURE_LEGACY_SEND=str(self.legacy_send), FIXTURE_AGENTS=str(self.root / "agents.json"),
@@ -2854,7 +2887,17 @@ store = pathlib.Path(os.environ['FIXTURE_PROGRESS']) / re.sub(r'\\W', '_', direc
 store.parent.mkdir(parents=True, exist_ok=True)
 data = json.loads(store.read_text()) if store.exists() else {'tickets': {}, 'questions': {}, 'n': 0, 'finished': False, 'calls': [], 'leaks': []}
 data['calls'].append(args)
-data['leaks'] += [k for k in ('PASEO_AGENT_ID', 'PASEO_AGENT_CWD', 'PASEO_WORKSPACE_ID') if os.environ.get(k)]
+data['leaks'] += [k for k in ('PASEO_AGENT_ID', 'PASEO_AGENT_CWD') if os.environ.get(k)]
+workspace = os.environ.get('PASEO_WORKSPACE_ID')
+data.setdefault('workspaces', []).append(workspace)
+import hashlib
+folder = pathlib.Path(os.environ['HOME']) / '.local' / 'state' / 'paseo-progress' / ('%s-%s' % (os.path.basename(directory), hashlib.sha1(directory.encode()).hexdigest()[:8]))
+def record(event):
+    folder.mkdir(parents=True, exist_ok=True)
+    if workspace:
+        event['ws'] = workspace
+    with open(folder / 'progress.jsonl', 'a') as f:
+        f.write(json.dumps(event) + '\\n')
 def done(text, code=0):
     store.write_text(json.dumps(data))
     print(text)
@@ -2869,11 +2912,18 @@ if os.environ.get('FIXTURE_PROGRESS_FAIL_ON') and os.environ['FIXTURE_PROGRESS_F
 if command == 'start':
     data.update(finished=False, tickets={}, questions={}, n=0)
     data['run'] = args[1]
+    data['ws'] = workspace
+    record({'type': 'run.start', 'title': args[1]})
     data['label'] = option('--item-label') or 'Ticket'
     done('Started run: ' + args[1])
 if command == 'finish':
     data['finished'] = True
+    record({'type': 'run.finish', 'outcome': 'x'})
     done('Finished run')
+if command != 'start' and data.get('run') and data.get('ws') != workspace:
+    if command == 'show':
+        done('Worktree: ' + directory + '\\n\\nNo run yet. Start one with: paseo-progress start "<title>"')
+    done('No run yet. Start one with: paseo-progress start "<title>"', 1)
 if data['finished']:
     done('The run "x" is finished. Start new work with: paseo-progress start "<title>"', 1)
 if command == 'ticket add':
@@ -2917,6 +2967,7 @@ done('unknown command ' + command, 1)
         stub.write_text(f"#!{sys.executable}\n" + self.PROGRESS_STUB)
         stub.chmod(0o700)
         self.env["FIXTURE_PROGRESS"] = str(self.root / "progress")
+        self.env["WATCHER_PROGRESS"] = str(stub)
 
     def board(self, root):
         """What the stand-in progress command holds for the run of the checkout at `root`."""
@@ -3065,6 +3116,7 @@ done('unknown command ' + command, 1)
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.set_agents(("chief", "idle", root))
+        self.seed_store(root)
         now_utc = datetime.now(timezone.utc)
         iso = lambda minutes: (now_utc + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         failed = {"id": "r2", "scheduledFor": iso(-30), "status": "failed"}
@@ -3120,6 +3172,7 @@ done('unknown command ' + command, 1)
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.set_agents(("chief", "idle", root))
+        self.seed_store(root)
         now_utc = datetime.now(timezone.utc)
         iso = lambda minutes: (now_utc + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.schedule_file("one-shot", status="completed", runs=[{"id": "r1", "scheduledFor": iso(-60), "status": "failed"}])
@@ -3162,6 +3215,7 @@ done('unknown command ' + command, 1)
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.set_agents(("chief", "idle", root))
+        self.seed_store(root)
         now_utc = datetime.now(timezone.utc)
         when = (now_utc - timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         for name in ("alpha", "beta", "gamma"):
@@ -3226,6 +3280,7 @@ done('unknown command ' + command, 1)
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.set_agents(("chief", "idle", root))
+        self.seed_store(root)
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.schedule_file("nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
         self.board_pass(0)
@@ -3242,6 +3297,7 @@ done('unknown command ' + command, 1)
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.set_agents(("chief", "idle", root))
+        self.seed_store(root)
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.schedule_file("--flag", status="completed", runs=[{"id": "-r1", "scheduledFor": when, "status": "failed"}])
         self.write(self.instance / "state" / "progress-items.json", {"junk": "text"})
@@ -3249,8 +3305,8 @@ done('unknown command ' + command, 1)
         self.assertEqual(len(self.board(root)["tickets"]), 1)
         self.assertIn("skipped", self.log_text())
         with self.installed_runtime() as runtime:
-            runtime["progress_add"](str(root), {"kind": "ticket", "spec": {"title": "--bad title", "status": "blocked"}}, {})
-            runtime["progress_add"](str(root), {"kind": "question", "spec": {
+            runtime["progress_add"](str(root), {"kind": "ticket", "scope": "stopped:x", "spec": {"title": "--bad title", "status": "blocked"}}, {})
+            runtime["progress_add"](str(root), {"kind": "question", "scope": "council:x", "spec": {
                 "title": "-t", "question": "--dry-run keep?", "recommend": "-1", "background": "-b"}}, {})
         self.assertEqual(len(self.board(root)["tickets"]), 2)
         self.assertEqual([q["recommend"] for q in self.board(root)["questions"].values()], ["-1"])
@@ -3272,12 +3328,13 @@ done('unknown command ' + command, 1)
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.set_agents(("chief", "idle", root))
+        self.seed_store(root)
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         for name in ("a", "b", "c"):
             self.schedule_file(name, status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
         self.env["FIXTURE_PROGRESS_FAIL"] = "1"
         self.board_pass(0)
-        self.assertEqual(len(self.board(root)["calls"]), 1)
+        self.assertEqual([c[0] for c in self.board(root)["calls"]], ["start", "show"], "one show, not one per item")
 
     def items_found_under_a_run_labelled(self, label):
         self.install()
@@ -3331,21 +3388,120 @@ done('unknown command ' + command, 1)
         self.assertEqual(len(self.stopped()), 1)
         self.assertIn("PROGRESS-ERROR", self.log_text())
 
-    def test_the_progress_command_gets_no_agent_or_workspace_and_a_finished_run_is_restarted(self):
+    def test_the_progress_command_gets_no_agent_and_the_runs_workspace_not_the_watchers_own(self):
         root, _ = self.stuck_and_delivered(owner="seat-x")
-        stub = str(self.bin / "paseo-progress")
-        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
-        for command in (["start", "earlier"], ["finish", "done"]):
-            subprocess.run([stub, *command], cwd=root, env=clean, check=True, capture_output=True)
+        self.board_pass(1)
         self.env["PASEO_WORKSPACE_ID"] = "wks_0123456789abcdef"
         self.env["PASEO_AGENT_CWD"] = str(root / ".worktrees" / "stuck")
         self.card_fields(root, "stuck", status="verify")
-        self.board_pass(1)
+        self.board_pass(2)
         data = self.board(root)
-        self.assertEqual(len(data["tickets"]), 1, "the first ticket is gone with the finished run, one new one stands")
         self.assertEqual(data["leaks"], [])
-        self.assertEqual([c[0] for c in data["calls"][-4:]], ["show", "start", "ticket", "ticket"])
-        self.assertTrue(data.get("run"), "a new run was started")
+        self.assertEqual(set(data["workspaces"]), {None}, "the run has no workspace, so none is carried")
+
+    def seed_store(self, root):
+        """A run already in the main checkout's store, as the Captain's is: schedules are written only to one."""
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        subprocess.run([str(self.bin / "paseo-progress"), "start", "the captain's run"], cwd=root, env=clean, check=True,
+                       capture_output=True)
+
+    WS = "wks_0123456789abcdef"
+
+    def captains_run(self, workspace=None, scope="project"):
+        """A project whose main checkout already holds a run, started under `workspace`, as the Captain's is."""
+        self.install()
+        self.progress_stub()
+        root = self.scratch_project(scope, [("stuck", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.set_agents(("chief", "idle", root))
+        env = {k: v for k, v in self.env.items() if not k.startswith("PASEO_AGENT")}
+        env.update({"PASEO_WORKSPACE_ID": workspace} if workspace else {})
+        for command in (["start", "the captain's run"], ["ticket", "add", "his own ticket", "--estimate", "5"]):
+            subprocess.run([str(self.bin / "paseo-progress"), *command], cwd=root, env=env, check=True, capture_output=True)
+        return root
+
+    def test_the_run_of_a_workspace_is_written_under_that_workspaces_id_and_no_run_is_started(self):
+        root = self.captains_run(self.WS)
+        self.board_pass(0)
+        data = self.board(root)
+        self.assertEqual(data["workspaces"][-1], self.WS, "the watcher's calls carry the run's own workspace id")
+        self.assertEqual(data["leaks"], [])
+        self.assertEqual([c[0] for c in data["calls"]].count("start"), 1, "only the Captain's own start")
+        self.assertEqual(sorted(t["title"].split()[0] for t in data["tickets"].values()), ["his", "stuck"])
+
+    def test_a_store_holding_a_run_the_watcher_cannot_see_is_never_started_over(self):
+        # the run carries a workspace id the watcher does not read as one, so its call sees "No run yet": the
+        # exact shape of the live incident, where the call carried no id and the Captain's run was replaced
+        root = self.captains_run("wks_NOT_A_WORKSPACE_ID")
+        before = self.board(root)
+        self.board_pass(0)
+        after = self.board(root)
+        self.assertEqual(after["run"], before["run"])
+        self.assertEqual(after["tickets"], before["tickets"], "his run is left exactly as it was")
+        self.assertEqual([c[0] for c in after["calls"][len(before["calls"]):]], ["show"])
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+
+    def test_a_store_that_has_runs_and_a_finished_one_is_not_restarted(self):
+        root = self.captains_run()
+        subprocess.run([str(self.bin / "paseo-progress"), "finish", "done"], cwd=root, env=self.env, check=True, capture_output=True)
+        self.board_pass(0)
+        self.assertEqual([c[0] for c in self.board(root)["calls"]].count("start"), 1)
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+
+    def test_schedules_are_not_filed_into_a_store_that_does_not_exist_yet(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("fine", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.board_pass(0)
+        self.assertEqual([c[0] for c in self.board(root)["calls"]], ["show"])
+        self.assertFalse((Path(self.env["HOME"]) / ".local").exists())
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+
+    def test_no_test_runs_with_the_real_home(self):
+        real = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        self.assertNotEqual(Path(self.env["HOME"]).resolve(), real.resolve())
+        self.assertFalse(Path(self.env["WATCHER_PROGRESS"]).exists() and self.env["WATCHER_PROGRESS"].startswith(str(real)))
+
+    def test_the_real_progress_command_files_into_the_captains_workspace_run_and_starts_no_run(self):
+        plugin = next(iter(sorted((Path.home() / ".paseo" / "plugins" / "progress").glob("*/node_modules/*/paseo-progress"))), None)
+        node = shutil.which("node")
+        entry = plugin and next((p for p in (plugin / "dist" / "server" / "cli.js", plugin / "server" / "cli.ts") if p.exists()), None)
+        if not (entry and node):
+            self.skipTest("the progress plugin is not installed here")
+        if subprocess.run([node, "-e", "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a==22&&b>=18)?0:1)"]).returncode:
+            self.skipTest("Node 22.18 or later is needed")
+        self.install()
+        wrapper = self.bin / "paseo-progress"
+        wrapper.write_text("#!/bin/sh\nexec %s %s \"$@\"\n" % (node, entry))
+        wrapper.chmod(0o700)
+        home = self.root / "captain-home"
+        home.mkdir()
+        self.env.update(HOME=str(home), PASEO_PROGRESS_PLUGIN_DIR=str(plugin), WATCHER_PROGRESS=str(wrapper))
+        root = self.scratch_project("project", [("stuck", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.set_agents(("chief", "idle", root))
+        captain = {k: v for k, v in self.env.items() if not k.startswith("PASEO_AGENT")}
+        captain["PASEO_WORKSPACE_ID"] = self.WS
+        for command in (["start", "the captain's run"], ["ticket", "add", "his own ticket", "--estimate", "5"]):
+            subprocess.run([str(wrapper), *command], cwd=root, env=captain, check=True, capture_output=True)
+        self.board_pass(0)
+        self.board_pass(1)
+        (file,) = (home / ".local" / "state" / "paseo-progress").glob("*/progress.jsonl")
+        events = [json.loads(line) for line in file.read_text().splitlines()]
+        self.assertEqual([e["type"] for e in events].count("run.start"), 1, "the watcher started no run")
+        added = [e for e in events if e["type"] == "ticket.add"]
+        self.assertEqual(len(added), 2)
+        self.assertEqual({e.get("ws") for e in events}, {self.WS}, "every event is under the Captain's workspace")
+        shown = subprocess.run([str(wrapper), "show"], cwd=root, env=captain, capture_output=True, text=True).stdout
+        self.assertIn("his own ticket", shown)
+        self.assertIn("stuck", shown)
 
     def test_the_real_progress_command_files_the_ticket_in_the_main_checkouts_run(self):
         plugin = next(iter(sorted((Path.home() / ".paseo" / "plugins" / "progress").glob("*/node_modules/*/paseo-progress"))), None)
@@ -3361,7 +3517,8 @@ done('unknown command ' + command, 1)
         wrapper.chmod(0o700)
         home = self.root / "home"
         home.mkdir()
-        self.env.update(HOME=str(home), PASEO_PROGRESS_PLUGIN_DIR=str(plugin), PASEO_WORKSPACE_ID="wks_0123456789abcdef")
+        self.env.update(HOME=str(home), PASEO_PROGRESS_PLUGIN_DIR=str(plugin), PASEO_WORKSPACE_ID="wks_0123456789abcdef",
+                        WATCHER_PROGRESS=str(wrapper))
         root = self.scratch_project("project", [("stuck", "build")], age=90)
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         self.card_fields(root, "stuck", owner="seat-x")
