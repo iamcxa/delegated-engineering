@@ -21,6 +21,23 @@ def git(folder, *args):
     return run("git", "-C", str(folder), *args)
 
 
+def registered_tree(root, value):
+    if not isinstance(value, str) or not value or os.path.isabs(value) or ".." in Path(value).parts:
+        return None
+    base = Path(root).resolve()
+    tree = (base / value).resolve()
+    if tree != base and base not in tree.parents:
+        return None
+    try:
+        listing = run("git", "-c", "core.fsmonitor=false", "-C", str(base), "worktree", "list", "--porcelain").decode()
+    except subprocess.CalledProcessError:
+        return None
+    for line in listing.splitlines():
+        if line.startswith("worktree ") and Path(line[9:]).resolve() == tree:
+            return tree if tree.is_dir() else None
+    return None
+
+
 def scalar(value):
     value = value.strip()
     quoted = re.match(r"""^('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")""", value)
@@ -337,10 +354,10 @@ def cards(folder, workflow, root=None, disk=False):
         if path.startswith("_archive/"):
             record["archived"] = True
         elif disk and root and record.get("worktree"):
-            tree = Path(root) / record["worktree"]
-            if tree.is_dir():
+            tree = registered_tree(root, record["worktree"])
+            if tree:
                 try:
-                    stamp = git(tree, "log", "-1", "--format=%cI", "HEAD").decode().strip()
+                    stamp = run("git", "-c", "core.fsmonitor=false", "-C", str(tree), "log", "-1", "--format=%cI", "HEAD").decode().strip()
                 except subprocess.CalledProcessError:
                     stamp = ""
                 if stamp:

@@ -292,3 +292,33 @@ test('every old watch record is returned, not only the first hundred', async t =
   const result = await readOldWatches(dir, '2026-12-09');
   assert.deepEqual([result.count, result.rows.length], [101, 101]);
 });
+
+test('a card worktree value outside the project or not a registered worktree is never handed to git', async t => {
+  const { project, git } = await workflows(t);
+  const evil = await mkdtemp(join(tmpdir(), 'bridge-evil-'));
+  t.after(() => rm(evil, { recursive: true, force: true }));
+  const marker = join(evil, 'ran');
+  const identity = ['-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false'];
+  const inside = (folder: string, ...args: string[]) => execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8' });
+  inside(evil, 'init', '-b', 'main');
+  inside(evil, 'commit', '--allow-empty', '-m', 'x');
+  await write(join(evil, 'hook.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o700 });
+  inside(evil, 'config', 'core.fsmonitor', join(evil, 'hook.sh'));
+  const unregistered = join(project, 'unregistered');
+  await mkdir(unregistered);
+  inside(unregistered, 'init', '-b', 'main');
+  inside(unregistered, 'commit', '--allow-empty', '-m', 'x');
+  git('commit', '--allow-empty', '-m', 'base');
+  git('worktree', 'add', '-q', '-b', 'real', join(project, '.worktrees', 'real'));
+  const card = (slug: string, worktree: string) => writeFile(join(project, 'docs/dev', slug + '.md'), `---\ntitle: ${slug}\nstatus: build\nworktree: ${worktree}\n---\n`);
+  await card('absolute', evil);
+  await card('parent', '../' + evil.split('/').pop());
+  await card('dotted', '.worktrees/../unregistered');
+  await card('plain', 'unregistered');
+  await card('real', '.worktrees/real');
+  const read = await new CardReader().cards(project);
+  const stamps = Object.fromEntries(read.cards.map(entry => [entry.slug, entry.treeUpdated]));
+  assert.deepEqual([stamps.absolute, stamps.parent, stamps.dotted, stamps.plain], [undefined, undefined, undefined, undefined]);
+  assert.ok(stamps.real);
+  await assert.rejects(readFile(marker));
+});
