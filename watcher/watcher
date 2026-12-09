@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """dev2 watcher: model-free tick over registered watches. See README.md."""
-import argparse, datetime as dt, fcntl, glob, hashlib, json, math, os, re, signal, stat, subprocess, sys, uuid
+import argparse, datetime as dt, fcntl, glob, hashlib, io, json, math, os, re, signal, stat, subprocess, sys, uuid
 from contextlib import contextmanager
 from pathlib import Path
 import threading
 
 from seat_directory import Directory, json_object, retired as retired_role
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 HANDOVER_PCT = 90  # the one context line: a watch alerts once, here, whatever the provider
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1660,7 +1665,6 @@ def waiting_read(frontmatter):
     """(text, one_line) of the top-level waiting key, read with a YAML parser, or None when the key is absent;
     ValueError when the text cannot be parsed. One line means a scalar whose source sits on a single line: a block scalar, or a plain or
     quoted scalar continued on another line, is not. Quoted keys and comments are the parser's business."""
-    import yaml
     try:
         root = yaml.compose(frontmatter, Loader=yaml.BaseLoader)
     except yaml.YAMLError as error:
@@ -1727,13 +1731,43 @@ def state_folder(definition):
     try:
         import yaml
         with open(os.path.join(definition, "README.md")) as handle:
-            head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
-        state = yaml.load(head.group(1), Loader=yaml.BaseLoader).get("state")
+            head = split_frontmatter(handle)
+        state = yaml.load(head, Loader=yaml.BaseLoader).get("state")
     except Exception:
         return None
     if isinstance(state, str) and state and state != "$inline":
         return os.path.normpath(os.path.join(definition, state))
     return definition
+
+
+FRONTMATTER_MAX_BYTES = 64 * 1024
+FRONT_CLOSE_RE = re.compile(r"(?:---|\.\.\.)(?:[ \t]|$)")
+
+
+def split_frontmatter(lines):
+    """The frontmatter text of a card, found the way Spacedock finds it: after an optional byte-order mark and any
+    empty lines, a line of exactly `---` opens it; the first later line that starts with `---` or `...` followed by
+    a space, a tab or the line end (so a trailing comment is fine) closes it. None when there is no complete block.
+    `lines` yields the file's lines one at a time, so a caller can stop reading at the close."""
+    block, opened, size = [], False, 0
+    for number, line in enumerate(lines):
+        bare = line.rstrip("\r\n")
+        if number == 0:
+            bare = bare.removeprefix("\ufeff")
+        if not opened:
+            if bare == "":
+                continue
+            if bare != "---":
+                return None
+            opened = True
+        elif FRONT_CLOSE_RE.match(bare):
+            return "".join(block).rstrip("\r\n")
+        else:
+            block.append(line)
+            size += len(line)
+            if size > FRONTMATTER_MAX_BYTES:
+                raise StepFailed("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
+    return None
 
 
 def card_frontmatter(path, base):
@@ -1742,15 +1776,8 @@ def card_frontmatter(path, base):
     real, folder = os.path.realpath(path), os.path.realpath(base)
     if real != folder and not real.startswith(folder + os.sep) or not os.path.isfile(real):
         raise StepFailed("the card file resolves outside the workflow state folder")
-    lines = []
     with open(real, "rb") as handle:
-        if handle.readline().rstrip(b"\r\n") != b"---":
-            return None
-        for line in handle:
-            if line.rstrip(b"\r\n") == b"---":
-                return b"".join(lines).decode("utf-8").rstrip("\r\n")
-            lines.append(line)
-    return None
+        return split_frontmatter(line.decode("utf-8") for line in handle)
 
 
 def card_waiting_decision(root, definition, slug, t, base=None):
@@ -1764,10 +1791,13 @@ def card_waiting_decision(root, definition, slug, t, base=None):
         if head is None:
             return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
         read = waiting_read(head)
-    except (StepFailed, OSError, UnicodeError) as error:
+    except ValueError as error:
+        if not isinstance(error, UnicodeError):
+            return {"state": "unreadable", "reason": "the watcher could not parse the card frontmatter"}
         return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % str(error)[:120]}
-    except ValueError:
-        return {"state": "unreadable", "reason": "the watcher could not parse the card frontmatter"}
+    except Exception as error:
+        detail = str(error)[:120] if isinstance(error, (StepFailed, OSError)) else "%s: %s" % (type(error).__name__, str(error)[:100])
+        return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % detail}
     if read is None:
         return None
     return waiting_decision(head, t) or {"state": "none"}
@@ -1779,6 +1809,8 @@ def working_cards(root, definition, t=None, decisions=None):
     or holds a worktree. Each is (slug, stage, worktree, fields); fields carries the card's `owner` and its waiting
     decision as `wait`. Every card with a waiting field gets a decision, appended to `decisions` when given."""
     t = t or now()
+    if yaml is None:
+        raise StepFailed("PyYAML is not installed")
     flagged = stage_flags(definition)
     base = state_folder(definition)
     entities = card_listing(root, definition)
@@ -1990,21 +2022,24 @@ def card_commits(folder, names, strict=False):
 
 def frontmatter_fields(text):
     """The `status` and `archived` values of a card's frontmatter as YAML text, and `waiting_until` when its waiting field is valid."""
-    head = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
-    if not head:
+    try:
+        block = split_frontmatter(io.StringIO(text))
+    except StepFailed:
+        block = None
+    if block is None:
         return {}
     try:
         import yaml
-        data = yaml.load(head[1], Loader=yaml.BaseLoader)
+        data = yaml.load(block, Loader=yaml.BaseLoader)
         if isinstance(data, dict):
             fields = {k: data[k] for k in ("status", "archived") if isinstance(data.get(k), str)}
-            decision = waiting_decision(head[1], dt.datetime.min.replace(tzinfo=dt.timezone.utc))
+            decision = waiting_decision(block, dt.datetime.min.replace(tzinfo=dt.timezone.utc))
             if decision and decision["state"] == "waiting":
                 fields["waiting_until"] = decision["until"]
             return fields
     except Exception:
         pass
-    return {k: v.strip("'\"") for k, v in re.findall(r"(?m)^(status|archived):[ \t]*(.*?)[ \t]*$", head[1])}
+    return {k: v.strip("'\"") for k, v in re.findall(r"(?m)^(status|archived):[ \t]*(.*?)[ \t]*$", block)}
 
 
 def is_archived(value):

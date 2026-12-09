@@ -1553,6 +1553,82 @@ else:
         self.assertNotIn("bodybad", by_slug)
         self.assertNotIn("held", [row["slug"] for row in self.stopped()])
 
+    def test_a_card_that_overflows_the_parser_or_memory_or_the_size_cap_affects_only_itself(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slugs = ["held", "deep", "memory", "huge"]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        paths["held"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["deep"].write_text("---\nstatus: build\nnest: %s\n---\n" % ("[" * 4000))
+        paths["memory"].write_text("---\nstatus: build\nnote: MEMORY-MARK\n---\n")
+        paths["huge"].write_text("---\nstatus: build\n%s---\n" % ("pad: x\n" * 12000))
+        with self.installed_runtime() as runtime:
+            real = runtime["waiting_read"]
+
+            def read(frontmatter):
+                if "MEMORY-MARK" in frontmatter:
+                    raise MemoryError("injected")
+                return real(frontmatter)
+
+            with patch.dict(runtime, waiting_read=read):
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["held"]["state"], "waiting")
+        for slug in ("deep", "memory", "huge"):
+            self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
+        self.assertIn("RecursionError", by_slug["deep"]["reason"])
+        self.assertIn("MemoryError", by_slug["memory"]["reason"])
+        self.assertIn("too large", by_slug["huge"]["reason"])
+
+    def test_a_missing_yaml_library_fails_the_pass_not_each_card(self):
+        self.install()
+        root = self.scratch_project("project", [("one", "build")], age=90)
+        with self.installed_runtime() as runtime, patch.dict(runtime, yaml=None):
+            with self.assertRaises(runtime["StepFailed"]):
+                runtime["working_cards"](str(root), str(root / "docs" / "dev"), datetime.now(timezone.utc), [])
+
+    @unittest.skipUnless(REAL_SPACEDOCK, "needs the real spacedock binary")
+    def test_every_frontmatter_delimiter_variant_real_spacedock_reads_holds_a_valid_wait(self):
+        self.install()
+        until = "2099-01-01T00:00:00Z"
+        repo = (self.root / "variants").resolve()
+        flow = repo / "docs" / "dev"
+        flow.mkdir(parents=True)
+        flow.joinpath("README.md").write_text(
+            "---\nentity-type: task\nid-style: slug\nstate: .spacedock-state\nstages:\n  defaults:\n    concurrency: 2\n  states:\n"
+            "    - name: scope\n      initial: true\n    - name: build\n    - name: done\n      terminal: true\n---\n\n# V\n")
+        git = lambda *args, cwd=repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "init")
+        git("worktree", "add", "-q", "-b", "spacedock-state/dev", str(flow / ".spacedock-state"))
+        state = flow / ".spacedock-state"
+        variants = {"plain": ("---\n", "---\n"), "close-spaces": ("---\n", "---  \n"), "close-tab": ("---\n", "---\t\n"),
+                    "close-comment": ("---\n", "--- # end of fields\n"), "close-text-after-space": ("---\n", "--- x\n"),
+                    "close-dots": ("---\n", "...\n"), "close-dots-comment": ("---\n", "... # end\n"), "close-eof": ("---\n", "---"),
+                    "blank-lines-first": ("\n\n---\n", "---\n"), "bom": ("\ufeff---\n", "---\n"), "crlf": ("---\r\n", "---  \r\n")}
+        for name, (opening, closing) in variants.items():
+            body = "title: T\nstatus: build\nwaiting: a reply until %s\n" % until
+            if name == "crlf":
+                body = body.replace("\n", "\r\n")
+            (state / (name + ".md")).write_bytes((opening + body + closing + "\nbody\n").encode())
+        git("add", "-A", cwd=state)
+        git("commit", "-qm", "cards", cwd=state)
+        ran = subprocess.run([REAL_SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", str(flow)], cwd=repo, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        read = {card["slug"] for card in json.loads(ran.stdout)["entities"] if card.get("status") == "build" and card.get("waiting")}
+        self.assertEqual(read, set(variants), "real Spacedock reads every variant")
+        decisions = []
+        real_env = dict(os.environ)
+        with self.installed_runtime() as runtime, patch.dict(runtime, SPACEDOCK=REAL_SPACEDOCK), patch.dict(os.environ, real_env):
+            runtime["working_cards"](str(repo), str(flow), datetime.now(timezone.utc), decisions)
+            fields = {name: runtime["frontmatter_fields"]((state / (name + ".md")).read_bytes().decode("utf-8")) for name in variants}
+        self.assertEqual({d["slug"]: d["state"] for d in decisions}, {name: "waiting" for name in variants})
+        self.assertEqual({name: f.get("status") for name, f in fields.items()}, {name: "build" for name in variants})
+
     def test_an_escaped_spelling_of_the_waiting_key_still_holds_the_card_back(self):
         self.install()
         until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
