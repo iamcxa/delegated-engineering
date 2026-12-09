@@ -318,3 +318,17 @@ test('a write refuses a malformed dependency pair and leaves the file unchanged,
   writeProductMap(file, model)
   assert.deepEqual(readProductMap(file).dependencies, [])
 })
+
+test('a write of a map with no cards list or a null card is refused as invalid-map and leaves the file unchanged', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }]), { create: true })
+  const before = readFileSync(file)
+  const dependencies = [{ blocker: 'a', blocked: 'b' }]
+  const noCards = { title: 'Star', placements: [], dependencies }
+  const nullCard = { ...withCards(dependencies), cards: [...withCards().cards, null] }
+  for (const bad of [noCards, nullCard]) {
+    assert.throws(() => writeProductMap(file, bad), (error) => error.code === 'invalid-map')
+    assert.deepEqual(readFileSync(file), before)
+  }
+})
