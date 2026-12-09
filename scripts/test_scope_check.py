@@ -398,7 +398,7 @@ class SplitRoot(Repo):
         self.split()
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         code, out = run("audit", str(self.root))
-        self.assertEqual(code, 2, out)
+        self.assertEqual(code, 3, out)
         self.assertIn("git clone -b spacedock-state/dev", out)
 
     def test_under_split_root_a_stale_inline_card_of_the_same_name_hides_no_gate_row(self):
@@ -441,7 +441,7 @@ class SplitRoot(Repo):
         page.write_text(page.read_text().replace("state: .spacedock-state", "state: '.spacedock-state'"))
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         code, out = run("audit", str(self.root))
-        self.assertEqual(code, 2, out)
+        self.assertEqual(code, 3, out)
         self.assertIn("git clone -b spacedock-state/dev", out)
 
     def test_a_stale_inline_room_cannot_authenticate_an_old_blob_for_the_state_gate(self):

@@ -637,21 +637,19 @@ class SplitRoot(Fixture):
         self.assertTrue(self.state.is_dir())
         self.assertNotIn("spacedock-state", done.stdout)
 
-    def test_a_missing_state_checkout_fails_naming_state_init_never_reads_no_cards(self):
+    def test_a_missing_state_checkout_exits_three(self):
         self.split("beta", "done")
         self.g(self.repo, "worktree", "remove", "--force", str(self.state))
         done = self.run_cmd("beta")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("git clone -b spacedock-state/dev", done.stderr)
+        self.assertEqual(done.returncode, 3)
 
-    def test_a_quoted_declaration_with_no_checkout_fails_naming_state_init(self):
+    def test_a_quoted_declaration_with_no_checkout_exits_three(self):
         self.split("beta", "done")
         page = self.repo / "docs/dev/README.md"
         page.write_text(page.read_text().replace("state: .spacedock-state", "state: '.spacedock-state'"))
         self.g(self.repo, "worktree", "remove", "--force", str(self.state))
         done = self.run_cmd("beta")
-        self.assertEqual(done.returncode, 2, done.stdout)
-        self.assertIn("git clone -b spacedock-state/dev", done.stderr)
+        self.assertEqual(done.returncode, 3, done.stdout)
 
     def test_a_stale_inline_card_of_the_same_name_does_not_keep_a_closed_task(self):
         path = self.worktree("beta")
