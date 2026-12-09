@@ -1049,17 +1049,34 @@ else:
         path.write_text(path.read_text().replace(old, new) if old else path.read_text() + new)
         self.git(root, "commit", "-qam", "edit " + slug, when=when)
 
+    def leave(self, root, slug, when, archive=False):
+        """Archive the card (move it under _archive) or remove it, in a commit made at `when`; Spacedock stops listing it."""
+        status = self.root / "spacedock.json"
+        configs = json.loads(status.read_text())
+        data = configs[str(root)]
+        data["entities"] = [c for c in data["entities"] if c["slug"] != slug]
+        self.write(status, configs)
+        path = Path(data["paths"][slug])
+        if archive:
+            (path.parent / "_archive").mkdir(exist_ok=True)
+            path.rename(path.parent / "_archive" / path.name)
+        else:
+            path.unlink()
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "leave " + slug, when=when)
+
     def test_a_delivered_notice_is_journaled_acted_once_its_card_changes_after_the_delivery(self):
         self.install()
         root = self.scratch_project("project", [("one", "build"), ("two", "build"), ("three", "build"), ("four", "build"),
-                                                ("five", "build"), ("six", "build")], age=90)
+                                                ("five", "build"), ("six", "build"), ("seven", "build"), ("eight", "build"),
+                                                ("nine", "build"), ("ten", "build")], age=90)
         self.set_agents(("chief", "idle", root))
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
             by_slug = {row["slug"]: row["id"] for row in self.stopped()}
-            self.assertEqual(len(by_slug), 6)
+            self.assertEqual(len(by_slug), 10)
             acted = lambda: {row["id"]: row for row in self.notices() if row.get("status") == "acted"}
             until = (t + timedelta(days=2)).isoformat()
             # Changes made after the notice was queued and before it was delivered do not count.
@@ -1067,6 +1084,8 @@ else:
             self.card_fields(root, "five", status="verify")
             self.edit_card(root, "six", None, "waiting: early until %s\n" % until, t)
             self.card_fields(root, "six", waiting="early until " + until)
+            self.leave(root, "seven", t, archive=True)
+            self.leave(root, "eight", t)
             for event_id in by_slug.values():
                 self.notified(event_id)
             runtime["stopped_work_step"](t + timedelta(minutes=2))
@@ -1078,17 +1097,21 @@ else:
             self.edit_card(root, "three", None, "waiting: the captain until %s\n" % until, later)
             self.card_fields(root, "three", waiting="the captain until " + until)
             self.edit_card(root, "five", None, "note\n", later)
+            self.leave(root, "nine", later, archive=True)
+            self.leave(root, "ten", later)
             runtime["stopped_work_step"](t + timedelta(minutes=3))
             rows = acted()
             self.assertEqual({row["slug"]: row["how"] for row in rows.values()},
-                             {"one": "commit", "two": "status", "three": "waiting", "five": "commit"})
+                             {"one": "commit", "two": "status", "three": "waiting", "five": "commit",
+                              "nine": "status", "ten": "status"})
             self.assertEqual(rows[by_slug["one"]]["id"], by_slug["one"])
             runtime["stopped_work_step"](t + timedelta(minutes=4))
-            self.assertEqual(len(acted()), 4, "an acted row is written once")
+            self.assertEqual(len(acted()), 6, "an acted row is written once")
             events = {row["id"]: row for row in map(json.loads, self.cli("journal", "--all").splitlines())}
             self.assertEqual(events[by_slug["one"]]["acted_how"], "commit")
             self.assertNotIn("acted_at", events[by_slug["four"]])
-            self.assertNotIn("acted_at", events[by_slug["six"]])
+            for slug in ("six", "seven", "eight"):
+                self.assertNotIn("acted_at", events[by_slug[slug]], slug)
 
     def test_a_card_worktree_must_be_a_relative_registered_path_inside_the_project(self):
         self.install()

@@ -81,23 +81,27 @@ const dispatchedStages = ['build', 'verify', 'learn'];
 
 const untilShape = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/u;
 
-function parseUntil(text: string) {
+export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate'; value: string };
+
+function parseUntil(text: string): number | WaitingProblem['cause'] {
   const found = untilShape.exec(text);
-  if (!found) return undefined;
+  if (!found) return 'unparseable';
   const [year, month, day, hour, minute, second] = found.slice(1, 7).map(part => Number(part ?? 0)) as [number, number, number, number, number, number];
   const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day
-    || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second) return undefined;
+    || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second) return 'impossibleDate';
   const until = Date.parse(found[7] ? text : text + 'Z');
-  return Number.isNaN(until) ? undefined : until;
+  return Number.isNaN(until) ? 'unparseable' : until;
 }
 
-export function parseWaiting(value: string | undefined): { reason: string; until: number } | { problem: string } | undefined {
+export function parseWaiting(value: string | undefined): { reason: string; until: number } | { problem: WaitingProblem } | undefined {
   const text = value?.trim();
   if (!text) return undefined;
+  const shown = text.slice(0, 120);
   const found = /^(.*\S)\s+until\s+(\S+)$/su.exec(text);
-  const until = found ? parseUntil(found[2]!) : undefined;
-  return found && until !== undefined ? { reason: found[1]!, until } : { problem: text.slice(0, 120) };
+  if (!found) return { problem: { cause: /(?:^|\s)until(?:\s|$)/u.test(text) ? 'noTime' : 'noUntil', value: shown } };
+  const until = parseUntil(found[2]!);
+  return typeof until === 'number' ? { reason: found[1]!, until } : { problem: { cause: until, value: found[2]!.slice(0, 120) } };
 }
 
 export function isOpenCard(card: WorkflowCard, states: Flags[]) {

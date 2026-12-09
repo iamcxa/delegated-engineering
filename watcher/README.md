@@ -99,7 +99,7 @@ fallback; an owner that is not `[a-z0-9][a-z0-9-]{0,63}` is ignored and logged o
 (a full date-time such as `2026-12-10T08:00:00Z`; anything else is ignored, and the panel names it) holds
 the card back from stopped-work notices until that time (and drops one already queued). A `worktree:` that is
 absolute, contains `..`, leaves the project root or is not in `git worktree list --porcelain` is refused and logged as
-`STOPPED-WORK-ERROR`. When a commit of a delivered notice's card file, later than the delivery, leaves it at another stage than at the delivery, with a new `waiting`, or otherwise changed, the pass appends an `acted` row (`id`, `slug`, `how` of `status`, `waiting` or `commit`, `time`) to the journal,
+`STOPPED-WORK-ERROR`. When a commit of a delivered notice's card file, later than the delivery, leaves it at another stage than at the delivery, with a new `waiting`, or otherwise changed (or when a later commit archived or removed the card), the pass appends an `acted` row (`id`, `slug`, `how` of `status`, `waiting` or `commit`, `time`) to the journal,
 once per notice. The watcher makes no GitHub call.
 
 A failing `spacedock` or `paseo ls` is logged in `alerts.log` and the rest of

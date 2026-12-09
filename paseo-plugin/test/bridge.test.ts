@@ -370,16 +370,33 @@ test('a waiting card shows its reason and is not stalled until the time passes',
   assert.deepEqual(parseWaiting('x until 2026-12-10T08:00:00+02:00'), { reason: 'x', until: Date.parse('2026-12-10T06:00:00Z') });
 });
 
-test('a waiting field with a malformed or impossible time is ignored and named on the row, as the watcher ignores it', () => {
-  for (const until of ['2027-02-30T10:00:00Z', '9999', 'never', '2026-12-10', '2026-12-10T24:00:00Z', '2026-13-01T00:00:00Z']) {
-    const value = `a review until ${until}`;
-    assert.ok('problem' in parseWaiting(value)!, until);
-    const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z', waiting: value })], []).cards;
+test('a waiting field with a malformed or impossible time is ignored and names its cause, as the watcher ignores it', () => {
+  const cases: [string, string, string][] = [
+    ['2027-02-30T10:00:00Z', 'impossibleDate', '2027-02-30T10:00:00Z'], ['2026-13-01T00:00:00Z', 'impossibleDate', '2026-13-01T00:00:00Z'],
+    ['2026-12-10T24:00:00Z', 'impossibleDate', '2026-12-10T24:00:00Z'], ['9999', 'unparseable', '9999'], ['never', 'unparseable', 'never'],
+    ['2026-12-10', 'unparseable', '2026-12-10'],
+  ];
+  for (const [until, cause, value] of cases) {
+    const field = `a review until ${until}`;
+    assert.ok('problem' in parseWaiting(field)!, until);
+    const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z', waiting: field })], []).cards;
     assert.equal(entry.waiting, undefined, until);
-    assert.equal(entry.waitingProblem, value, until);
+    assert.deepEqual(entry.waitingProblem, { cause, value }, until);
     assert.equal(entry.stalled, true, until);
   }
+  assert.deepEqual(build([card('w', { waiting: 'waiting for the captain' })], []).cards[0].waitingProblem, { cause: 'noUntil', value: 'waiting for the captain' });
+  assert.deepEqual(build([card('w', { waiting: 'a review until' })], []).cards[0].waitingProblem, { cause: 'noTime', value: 'a review until' });
   assert.equal(build([card('w', { waiting: 'a review until 2026-12-10T08:00:00Z' })], []).cards[0].waitingProblem, undefined);
+});
+
+test('a worker-less dispatched card shows no alarm while a valid waiting is in force, and shows it again when the waiting is malformed or expired', async () => {
+  const source = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
+  assert.match(source, /entry\.dispatched && !entry\.waiting \?/u);
+  const dispatched = (waiting?: string) => build([card('d', { waiting })], []).cards[0];
+  assert.equal(dispatched().dispatched, true);
+  assert.ok(dispatched('x until 2026-12-10T08:00:00Z').waiting);
+  assert.equal(dispatched('x until 2026-12-01T08:00:00Z').waiting, undefined);
+  assert.equal(dispatched('x until 2027-02-30T08:00:00Z').waiting, undefined);
 });
 
 test('a notice the watcher journaled as acted on is read with how, and no longer counts as delivered and not acted on', async t => {
@@ -451,4 +468,6 @@ test('a waiting card line shows the reason and an acted-on notice shows how', as
   assert.match(source, /testID=\{`bridge-waiting-\$\{entry\.slug\}`\}/u);
   assert.match(source, /notice\.actedHow/u);
   assert.match(source, /bridge-waiting-problem-/u);
+  assert.match(source, /bridge-chip-waiting-/u);
+  assert.doesNotMatch(source, /bridgeNoOwner|noowner/u);
 });
