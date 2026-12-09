@@ -875,6 +875,27 @@ else:
         self.assertEqual((self.instance / "state" / "alerts.log").read_text().count("TICK-ERROR stopped_work_step"), 1)
         self.assertIn("finished", json.loads((self.instance / "state" / "heartbeat.json").read_text()))
 
+    def test_a_gap_alert_whose_seat_holder_is_gone_is_retired_once_and_not_retried(self):
+        self.install()
+        gap_file = self.instance / "state" / "gap.json"
+        for reason, retired in (("archived", True), ("unknown", True), ("inspect-failed", False)):
+            with self.subTest(reason=reason):
+                self.write(gap_file, {"from": "2026-12-07T12:13:09Z", "to": "2026-12-07T13:23:15Z", "minutes": 70})
+                heartbeat = self.instance / "state" / "heartbeat.json"
+                self.write(heartbeat, {"finished": "2026-12-07T13:23:15Z"})
+                refusal = (False, "seat holder refused: " + reason, "seat", "local")
+                with self.installed_runtime() as runtime, patch.dict(runtime, seat_alert=lambda _text: refusal):
+                    now = datetime(2026, 12, 7, 13, 25, tzinfo=timezone.utc)
+                    runtime["gap_step"](now)
+                    runtime["gap_step"](now)
+                    gap = json.loads(gap_file.read_text())
+                    log = (self.instance / "state" / "alerts.log").read_text()
+                    self.assertEqual("retired_at" in gap, retired)
+                    self.assertEqual(gap.get("send_failures"), 1 if retired else 2)
+                    self.assertEqual(log.count("GAP-RETIRED"), 1 if retired else 0)
+                    self.assertNotIn("gap sent", log)
+                (self.instance / "state" / "alerts.log").unlink(missing_ok=True)
+
     def test_a_wake_send_that_fails_or_is_uncertain_is_read_back_and_never_repeated(self):
         self.install()
         sender, chief = "watcher-service-fixture", "chief-agent"

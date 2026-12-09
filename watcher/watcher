@@ -246,7 +246,7 @@ def read_skips():
 
 
 def read_gap():
-    return _typed(jread(GAP), {"from": str, "to": str, "minutes": int, "sent_at": str, "send_failures": int},
+    return _typed(jread(GAP), {"from": str, "to": str, "minutes": int, "sent_at": str, "retired_at": str, "send_failures": int},
                   ("from", "to", "minutes"))
 
 
@@ -1939,7 +1939,7 @@ def gap_step(t):
         prev = None
     if prev and (t - prev).total_seconds() > STALE_MIN * 60 and gap.get("from") != iso(prev):
         gap = {"from": iso(prev), "to": iso(t), "minutes": int((t - prev).total_seconds() // 60)}
-    if not gap.get("from") or gap.get("sent_at"):
+    if not gap.get("from") or gap.get("sent_at") or gap.get("retired_at"):
         return
     text = ("[watcher] automated: the watcher completed no pass for %d minutes, from %s to %s; "
             "nothing was observed in between" % (gap["minutes"], gap["from"], gap["to"]))
@@ -1949,7 +1949,11 @@ def gap_step(t):
         log("ALERT gap -> %s@%s: no pass for %d minutes [queued %s]" % (to[:8], to_host, gap["minutes"], err))
     else:
         gap["send_failures"] = gap.get("send_failures", 0) + 1
-        log("SEND-FAILED gap: %s" % err)
+        if err in ("seat holder refused: archived", "seat holder refused: unknown"):
+            gap["retired_at"] = iso(t)
+            log("GAP-RETIRED no pass for %d minutes: %s; the gap alert is not retried" % (gap["minutes"], err))
+        else:
+            log("SEND-FAILED gap: %s" % err)
     atomic_write(GAP, gap)
 
 
@@ -3327,7 +3331,7 @@ def cmd_list(a):
     print(hb_line() + (" (ceilings file unreadable)" if load_ceilings()[1] else ""))
     print(channel_line())
     gap = read_gap()
-    if gap.get("from") and not gap.get("sent_at"):
+    if gap.get("from") and not gap.get("sent_at") and not gap.get("retired_at"):
         print("GAP-ALERT-UNSENT (no pass for %s min, from %s; retried next tick)" % (gap.get("minutes"), gap["from"]))
     ws, bad, list_err = load_watches()
     if list_err:
