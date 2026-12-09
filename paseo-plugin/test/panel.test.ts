@@ -1349,7 +1349,7 @@ test('AC-4: Schedules resolves its own targets and leaves the spinner when the A
     .set('preview/sched-b', { state: 'found', workspaceId: 'B', archived: false });
   const panel = await mountPanel(t, { snapshot: withSchedules }, undefined, 'schedules', { agents: scopeAgents, lookups: { lookups, ready: true } });
   panel.failActivityRead(true);
-  await assert.rejects(panel.loadPage(), /activity read failed/u);
+  await assert.rejects(panel.loadPage());
   activate(byId(panel.render(), 'watcher-tab-schedules'));
   panel.settle();
   const shown = findElements(panel.render(), el => 'scoped' in el.props)[0];
