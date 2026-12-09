@@ -55,6 +55,8 @@ Three fresh members initially sit, one from each model family, and each decides 
 - **Good:** each member decided from the brief `council.py brief` prints: his outcomes, protocol, ADRs and answered questions verbatim, and the facts the check found, not the first officer's account of them.
 - **Bad:** a member who saw another member's answer before giving its own.
 
+He may name one key seat by agent type in his own memory, not in the repository. Use it only with a separate private state checkout (split-root state), since an inline card would commit the agent type to the project repository. If named, the first officer seats it beside the three members with the same brief, without showing it their answers. Under `## Members`, record `- key <agent type>: <option> — <reason>`, `- key <agent type>: his <PROTOCOL item>: <option> — <reason>`, or `- key <agent type>: out — <why>` if it cannot answer. This seat does not vote. Its `his` answer or dissent hands a ruling back with its reason. If the three already hand back, keep their result and add the key seat's reason when it names a PROTOCOL item or differs from their recommendation. An out record leaves the three members' result intact and the tally notes the absence under `## Ruling`.
+
 ### `rule`
 
 The first officer runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py tally <card>` and writes what it prints.
