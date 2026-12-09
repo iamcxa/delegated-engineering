@@ -31,7 +31,8 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: spacedock --version
       - run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
-      - name: Check changed test assertions
+      - name: Detect changed test files
+        id: changed_tests
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -43,6 +44,10 @@ jobs:
               test_*.py|*/test_*.py|*.test.mjs|*.test.ts) changed=true ;;
             esac
           done < "$RUNNER_TEMP/changed-tests"
-          if "$changed"; then
-            bin/de check tests "$BASE_SHA..$HEAD_SHA"
-          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - name: Check changed test assertions
+        if: steps.changed_tests.outputs.changed == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bin/de check tests "$BASE_SHA..$HEAD_SHA"
