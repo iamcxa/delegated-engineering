@@ -29,6 +29,10 @@ Lists tracked Markdown pages whose claims match paths changed by the range, sort
 
 Holds: path, directory, glob and range behavior (`scripts.test_de_docs`).
 
+### `de check tests <base>..<head>`
+
+Checks added or changed assertions in test files and reports refused file and line locations. It exits 0 when none are refused, 1 when any are refused, and 2 when the range or a file cannot be read. A `# reader: path` or `// reader: path` comment on the assertion line or preceding line names a non-test program that compares the text. The implementation is `bin/de_tests.py` and its tests are `scripts/test_de_tests.py`.
+
 ### `de check title [<title>]`
 
 Prints `ok` and exits 0 when the title matches `<type>[(<scope>)][!]: <text>`. The type is any run of characters other than whitespace, parentheses, `!` and `:`; it is not checked against a list of types. The scope is optional and may hold spaces and commas. Leading whitespace is accepted here. With no argument it reads standard input, which must be exactly one line. Otherwise it prints `not a title release-please can parse` and exits 1. Two or more arguments print `expected one title` to stderr and exit 2.

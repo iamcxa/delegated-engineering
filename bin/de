@@ -15,6 +15,7 @@ from de_bp import run_blueprint
 from de_check_map import check_map
 from de_progress import progress
 from de_docs import check_docs
+from de_tests import check_tests
 
 
 SUBCOMMANDS = {
@@ -25,6 +26,7 @@ SUBCOMMANDS = {
     ("check", "walk"): check_walk,
     ("check", "map"): check_map,
     ("check", "docs"): check_docs,
+    ("check", "tests"): check_tests,
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("dispatch", "model"): dispatch_model,

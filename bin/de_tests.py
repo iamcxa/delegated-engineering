@@ -1,0 +1,122 @@
+import ast
+import re
+import subprocess
+from pathlib import Path
+
+
+def is_test(path):
+    name = Path(path).name
+    return (name.startswith('test_') and name.endswith('.py')) or name.endswith(('.test.mjs', '.test.ts'))
+
+
+def reader_ok(root, lines, line, literal, python):
+    comment = r'#' if python else r'//'
+    marker = re.search(comment + r'\s*reader:\s*([^\s]+)', '\n'.join(lines[max(0, line - 2):line]))
+    if not marker:
+        return False
+    target = (root / marker.group(1)).resolve()
+    if not target.is_relative_to(root) or not target.is_file() or is_test(target):
+        return False
+    text = target.read_text(encoding='utf-8')
+    if target.suffix == '.py':
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Compare) and any(isinstance(x, ast.Constant) and x.value == literal for x in [node.left, *node.comparators]):
+                return True
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('startswith', 'endswith') and any(isinstance(x, ast.Constant) and x.value == literal for x in node.args):
+                return True
+        return False
+    text = '\n'.join(line for line in text.splitlines() if not re.search(r'\b(?:console\.(?:log|error|warn)|print|printf)\s*\(', line))
+    quoted = r'''["']''' + re.escape(literal) + r'''["']'''
+    op = r'(?:===|!==|==|!=|\bin\b|\bnot\s+in\b)'
+    return bool(re.search(quoted + r'\s*' + op, text) or re.search(op + r'\s*' + quoted, text) or re.search(r'\.(?:includes|startsWith|endsWith|startswith|endswith)\(\s*' + quoted, text))
+
+
+def python_assertions(text):
+    tree = ast.parse(text)
+    parsed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(node.value)):
+            parsed.update(x.id for target in node.targets for x in ast.walk(target) if isinstance(x, ast.Name))
+    for n in ast.walk(tree):
+        args = []
+        kind = ''
+        if isinstance(n, ast.Assert):
+            args = [n.test]
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith('assert'):
+            kind = n.func.attr
+            args = n.args[:2] if kind not in ('assertTrue', 'assertFalse') else n.args[:1]
+        if not args or any(isinstance(x, ast.Name) and x.id in parsed for a in args for x in ast.walk(a)):
+            continue
+        literals = [x.value for a in args for x in ast.walk(a) if isinstance(x, ast.Constant) and isinstance(x.value, str) and len(x.value.split()) > 1]
+        if literals:
+            yield n.lineno, getattr(n, 'end_lineno', n.lineno), literals, ast.get_source_segment(text, n) or '', kind
+
+
+def js_assertions(text):
+    pattern = r'\b(?:assert(?:\.\w+)?|expect)\s*\('
+    for match in re.finditer(pattern, text):
+        start = match.start()
+        i = match.end()
+        depth, quote, escaped = 1, None, False
+        while i < len(text) and depth:
+            c = text[i]
+            if quote:
+                if escaped: escaped = False
+                elif c == '\\': escaped = True
+                elif c == quote: quote = None
+            elif c in "'\"`": quote = c
+            elif c == '(': depth += 1
+            elif c == ')': depth -= 1
+            i += 1
+        segment = text[start:i]
+        # Discard a third argument, which is an assertion failure message.
+        pieces = re.split(r',\s*(?=[\'"`])', segment, maxsplit=2)
+        if len(pieces) == 3: segment = ','.join(pieces[:2])
+        literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1).)*?)\1', segment) if len(m.group(2).split()) > 1]
+        parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
+        if 'JSON.parse(' in segment or any(re.search(r'\b' + re.escape(name) + r'\b', segment) for name in parsed_names):
+            continue
+        if literals:
+            yield text.count('\n', 0, start) + 1, text.count('\n', 0, i) + 1, literals, segment, ''
+
+
+def check_tests(plugin_root, args):
+    if len(args) != 1 or args[0].startswith('-') or args[0].count('..') != 1 or any(not x for x in args[0].split('..')):
+        raise ValueError('expected a range')
+    root = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()).resolve()
+    diff = subprocess.run(['git', 'diff', '--no-ext-diff', '--no-renames', '--unified=0', args[0], '--'], cwd=root, capture_output=True, text=True, check=True).stdout
+    paths = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=ACM', '--no-renames', '-z', args[0], '--'], cwd=root, capture_output=True, check=True).stdout.decode().split('\0')
+    changed = {}
+    path = None
+    for line in diff.splitlines():
+        if line.startswith('+++ b/'):
+            path = line[6:]
+        elif line.startswith('@@') and path:
+            m = re.search(r'\+(\d+)(?:,(\d+))?', line)
+            if m:
+                start, count = int(m[1]), int(m[2] or 1)
+                changed.setdefault(path, set()).update(range(start, start + count))
+    refused = set()
+    for path in filter(is_test, paths):
+        text = (root / path).read_text(encoding='utf-8')
+        lines = text.splitlines()
+        try:
+            assertions = python_assertions(text) if path.endswith('.py') else js_assertions(text)
+            for start, end, literals, segment, kind in assertions:
+                if not changed.get(path, set()).intersection(range(start, end + 1)):
+                    continue
+                for literal in literals:
+                    context = segment.lower()
+                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', segment, re.I) else 'page' if re.search(r'\.md|skill|readme|prompt', context) else 'text'
+                    if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):
+                        continue
+                    refused.add((path, start, category))
+        except SyntaxError as error:
+            raise ValueError(f'{path}: {error}') from error
+    for path, line, category in sorted(refused):
+        print(f'{path}:{line}: {category}')
+    return int(bool(refused))
