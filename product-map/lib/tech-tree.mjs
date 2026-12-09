@@ -7,6 +7,15 @@ export const STEP_Y = 112
 export const PAD = 48
 export const LANE_GAP = 96
 export const LANE_LIMIT = 5
+export const COMPACT_H = 62
+export const COMPACT_STAR_W = 200
+export const COMPACT_STAR_H = 36
+export const COMPACT_GAP = 40
+export const COMPACT_STACK_GAP = 10
+export const COMPACT_INDENT = 14
+export const COMPACT_LEVEL_GAP = 30
+export const COMPACT_MIN_W = 156
+export const COMPACT_MAX_W = 248
 
 // Card ids are free text, so a plain object keyed by id would lose `constructor` or `__proto__`; keep Maps inside and
 // build the returned records with own properties only.
@@ -76,6 +85,65 @@ export function treeLayout(model) {
   return { positions: record(positions), shared: record(shared) }
 }
 
+// Inside a focused subtree each card is owned by its first parent, by board order, that the focus root reaches, so the
+// subtree stays complete even when the global owner sits outside it.
+function subtreeOwners(ix, card) {
+  const reach = new Set([card])
+  const queue = [card]
+  for (let i = 0; i < queue.length; i++) {
+    for (const kid of ix.children.get(queue[i]) ?? []) if (!reach.has(kid)) { reach.add(kid); queue.push(kid) }
+  }
+  const owner = new Map()
+  for (const id of reach) if (id !== card) owner.set(id, ix.parents.get(id).find(parent => reach.has(parent)))
+  return owner
+}
+
+// The 精簡 arrangement: a card whose children are all childless stacks them under itself, so the width is one column per bet.
+// columnWidth only scales a column; the order and the grid never change.
+export function compactLayout(model, { columnWidth = COMPACT_MAX_W, root = star } = {}) {
+  const width = Math.max(COMPACT_MIN_W, Math.min(COMPACT_MAX_W, Math.floor(columnWidth)))
+  const ix = index(model)
+  if (root !== star && !ix.cards.has(root)) throw new Error(`unknown card: ${root}`)
+  const owner = root === star ? ix.owner : subtreeOwners(ix, root)
+  const step = width + COMPACT_GAP
+  const positions = new Map()
+  const kidsOf = id => (ix.children.get(id) ?? []).filter(child => owner.get(child) === id && !positions.has(child))
+  let column = 0
+  const walk = (id, y) => {
+    const isStar = id === star
+    const w = isStar ? COMPACT_STAR_W : width
+    const h = isStar ? COMPACT_STAR_H : COMPACT_H
+    positions.set(id, { x: 0, y, w, h, column: 0 })
+    const kids = kidsOf(id)
+    const place = (p, x, col) => { p.x = x; p.column = col }
+    if (!kids.length) { place(positions.get(id), column * step, column); column++; return }
+    if (kids.every(kid => !(ix.children.get(kid) ?? []).some(g => owner.get(g) === kid && !positions.has(g)))) {
+      place(positions.get(id), column * step, column)
+      let y2 = y + h + 14
+      for (const kid of kids) {
+        positions.set(kid, { x: column * step + COMPACT_INDENT, y: y2, w: width - COMPACT_INDENT, h: COMPACT_H, column, stacked: id })
+        y2 += COMPACT_H + COMPACT_STACK_GAP
+      }
+      column++
+      return
+    }
+    for (const kid of kids) walk(kid, y + h + COMPACT_LEVEL_GAP)
+    const first = positions.get(kids[0])
+    const last = positions.get(kids[kids.length - 1])
+    place(positions.get(id), (first.x + last.x + last.w) / 2 - w / 2, first.column)
+  }
+  walk(root, 0)
+  for (const [id, p] of positions) if (owner.has(id)) p.parent = owner.get(id)
+  const all = [...positions.values()]
+  return {
+    positions: record(positions),
+    columns: column,
+    columnWidth: width,
+    width: Math.max(...all.map(p => p.x + p.w)),
+    height: Math.max(...all.map(p => p.y + p.h)),
+  }
+}
+
 function ownersOf(ix, card) {
   const owners = []
   let at = ix.owner.get(card)
@@ -90,15 +158,7 @@ function ownersOf(ix, card) {
 export function focusLayout(model, card) {
   const ix = index(model)
   if (!ix.cards.has(card)) throw new Error(`unknown card: ${card}`)
-  // Inside the focused subtree each card is owned by its first parent, by board order, that the focus root reaches, so the
-  // subtree stays complete even when the global owner sits outside it.
-  const reach = new Set([card])
-  const queue = [card]
-  for (let i = 0; i < queue.length; i++) {
-    for (const kid of ix.children.get(queue[i]) ?? []) if (!reach.has(kid)) { reach.add(kid); queue.push(kid) }
-  }
-  const owner = new Map()
-  for (const id of reach) if (id !== card) owner.set(id, ix.parents.get(id).find(parent => reach.has(parent)))
+  const owner = subtreeOwners(ix, card)
   const local = tidy(card, ix, owner, 0, 0)
   const inside = new Set(local.keys())
   const outsideOf = pick => dep => inside.has(pick(dep).inside) && !inside.has(pick(dep).outside)
@@ -153,6 +213,21 @@ function statuses(ix) {
   }
   for (const id of ix.cards.keys()) settle(id, new Set())
   return status
+}
+
+// What a card's chips say: its rolled-up status, whether a card it waits for is unfinished, and 可直接做, which only a childless
+// card can carry (a bet with no blocker of its own would otherwise read startable while every slice under it is blocked).
+export function cardChips(model) {
+  const ix = index(model)
+  const status = statuses(ix)
+  const out = []
+  for (const id of ix.cards.keys()) {
+    const blocked = status.get(id) !== 'done' &&
+      ix.dependencies.some(d => d.blocked === id && status.get(d.blocker) !== 'done')
+    const childless = !(ix.children.get(id)?.length)
+    out.push([id, { status: status.get(id), blocked, startable: childless && status.get(id) === 'not-started' && !blocked }])
+  }
+  return record(out)
 }
 
 // Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.

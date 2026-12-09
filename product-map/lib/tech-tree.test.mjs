@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateProductMap } from './product-map.mjs'
-import { focusLayout, prerequisites, treeLayout, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
+import { project, validateProductMap } from './product-map.mjs'
+import { cardChips, compactLayout, focusLayout, prerequisites, treeLayout, COMPACT_MIN_W, COMPACT_MAX_W, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
 
 const card = (id, text, state = null) => ({ id, text, state })
 const fixture = () => ({
@@ -227,4 +227,126 @@ test('focus on the first parent of a shared card lays the shared card under it, 
   const bet = focusLayout(model, 'bet').positions
   assert.equal(bet.shared.x, bet.work.x)
   assert.ok(bet.a.x === bet.shared.x && bet.b.x > bet.a.x)
+})
+
+test('compactLayout: same input gives the same coordinates, one column per bet, order kept', () => {
+  const model = fixture()
+  const first = compactLayout(model)
+  assert.deepEqual(first, compactLayout(fixture()))
+  assert.equal(first.columns, 3)
+  const { positions } = first
+  assert.deepEqual(['b1', 'b2', 'b3'].map(id => positions[id].column), [0, 1, 2])
+  assert.ok(positions.b1.x < positions.b2.x && positions.b2.x < positions.b3.x)
+  assert.ok(positions.s1.y < positions.s2.y && positions.s3.y < positions.s4.y && positions.s5.y < positions.s6.y)
+  for (const [slice, bet] of [['s1', 'b1'], ['s2', 'b1'], ['s3', 'b2'], ['s5', 'b3']]) {
+    assert.equal(positions[slice].stacked, bet)
+    assert.equal(positions[slice].column, positions[bet].column)
+    assert.ok(positions[slice].y > positions[bet].y + positions[bet].h)
+  }
+  assert.ok(positions.o1.x < positions.o2.x)
+  assert.deepEqual([positions.o1.parent, positions.b2.parent, positions.s4.parent, positions.star.parent], ['star', 'o1', 'b2', undefined])
+})
+
+test('compactLayout: columnWidth scales the columns and is clamped; the grid keeps its order', () => {
+  const model = fixture()
+  const narrow = compactLayout(model, { columnWidth: 10 })
+  const wide = compactLayout(model, { columnWidth: 9999 })
+  assert.equal(narrow.columnWidth, COMPACT_MIN_W)
+  assert.equal(wide.columnWidth, COMPACT_MAX_W)
+  assert.deepEqual(Object.keys(narrow.positions), Object.keys(wide.positions))
+  for (const id of Object.keys(narrow.positions)) {
+    assert.equal(narrow.positions[id].column, wide.positions[id].column)
+    assert.equal(narrow.positions[id].y, wide.positions[id].y)
+  }
+})
+
+test('compactLayout: a card placed under two bets is drawn once, under its first parent', () => {
+  const model = fixture()
+  model.placements.push({ board: 'b3', card: 's1', rank: 9 })
+  const { positions } = compactLayout(model)
+  assert.equal(positions.s1.stacked, 'b1')
+  assert.equal(compactLayout(model).columns, 3)
+})
+
+test('compactLayout: a map with only a star and no cards is one star, no columns', () => {
+  const { positions, columns } = compactLayout({ title: 't', cards: [], placements: [] })
+  assert.deepEqual(Object.keys(positions), ['star'])
+  assert.equal(columns, 1)
+})
+
+test('the projected room document carries the map dependencies, and none as an empty list', () => {
+  const ranked = () => {
+    const model = fixture()
+    model.placements.forEach(p => { p.rank += 1 })
+    return model
+  }
+  const doc = model => project(model, new Map()).find(record => record.typeName === 'document')
+  assert.deepEqual(doc(ranked()).meta.productMap.dependencies, fixture().dependencies)
+  const bare = ranked()
+  delete bare.dependencies
+  assert.deepEqual(doc(bare).meta.productMap.dependencies, [])
+})
+
+test('cardChips: a card waiting for an unfinished card is blocked; only a childless unstarted unblocked card is startable', () => {
+  const chips = cardChips(fixture())
+  assert.deepEqual(chips.s1, { status: 'in-progress', blocked: false, startable: false })
+  assert.deepEqual(chips.s2, { status: 'not-started', blocked: true, startable: false })
+  assert.deepEqual(chips.s3, { status: 'done', blocked: false, startable: false })
+  assert.deepEqual(chips.s6, { status: 'not-started', blocked: false, startable: true })
+  assert.equal(chips.b3.startable, false)
+  assert.equal(chips.b3.status, 'not-started')
+  assert.equal(chips.b1.status, 'in-progress')
+})
+
+test('cardChips: finishing the blocker clears the chip, and an id like constructor is still a card', () => {
+  const model = fixture()
+  model.cards.find(c => c.id === 's1').state = 'done'
+  assert.equal(cardChips(model).s2.blocked, true)
+  model.cards.find(c => c.id === 's4').state = 'done'
+  assert.equal(cardChips(model).s2.blocked, false)
+  assert.equal(cardChips(model).s2.startable, true)
+  const odd = { title: 't', cards: [card('constructor', 'C')], placements: [{ board: 'star', card: 'constructor', rank: 1 }] }
+  assert.equal(Object.hasOwn(cardChips(odd), 'constructor'), true)
+})
+
+test('compactLayout with a root lays out that card and its subtree only, from column 0', () => {
+  const { positions, columns } = compactLayout(fixture(), { root: 'o1' })
+  assert.deepEqual(Object.keys(positions).sort(), ['b1', 'b2', 'o1', 's1', 's2', 's3', 's4'])
+  assert.equal(columns, 2)
+  assert.equal(positions.b1.column, 0)
+  assert.equal(positions.o1.y, 0)
+  assert.throws(() => compactLayout(fixture(), { root: 'nope' }))
+})
+
+test('no dependency route passes through a card that is not one of its two ends', async () => {
+  const { dependencyRoutes } = await import('./tech-tree-lines.mjs')
+  const model = fixture()
+  model.dependencies.push({ blocker: 's3', blocked: 's5' }, { blocker: 's2', blocked: 's6' })
+  const { positions } = compactLayout(model)
+  const routes = dependencyRoutes(positions, model.dependencies)
+  assert.equal(routes.length, model.dependencies.length)
+  for (const { blocker, blocked, points } of routes) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      const [x0, y0] = points[i]
+      const [x1, y1] = points[i + 1]
+      const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 3))
+      for (let k = 0; k <= steps; k++) {
+        const x = x0 + (x1 - x0) * k / steps
+        const y = y0 + (y1 - y0) * k / steps
+        for (const [id, box] of Object.entries(positions)) {
+          if (id === blocker || id === blocked) continue
+          assert.ok(!(x > box.x && x < box.x + box.w && y > box.y && y < box.y + box.h), `${blocker}->${blocked} crosses ${id}`)
+        }
+      }
+    }
+  }
+})
+
+test('a route ends at the right edge of the card done later, so its arrow points at it', async () => {
+  const { dependencyRoutes } = await import('./tech-tree-lines.mjs')
+  const { positions } = compactLayout(fixture())
+  const [route] = dependencyRoutes(positions, [{ blocker: 's1', blocked: 's2' }])
+  const end = route.points.at(-1)
+  assert.equal(end[0], positions.s2.x + positions.s2.w + 2)
+  assert.ok(end[1] > positions.s2.y && end[1] < positions.s2.y + positions.s2.h)
 })
