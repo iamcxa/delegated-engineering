@@ -6,7 +6,7 @@ claims:
 
 # The `de` command
 
-`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension and `scripts/map_check.mjs` run `product-map/cli/blueprint.mjs` directly. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check map`, `de progress` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension and `scripts/map_check.mjs` run `product-map/cli/blueprint.mjs` directly. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
@@ -47,6 +47,18 @@ Takes no argument (`expected no arguments` to stderr, exit 2). Lists the Captain
 
 Holds: an unmarked answered question is listed and a marked one is not (`test_unmarked_and_marked`); a missing or failing Progress is exit 2 (`test_missing_and_failing_progress`); a mark counts only on the asking card (`test_gate_mark_on_asking_card`, `test_mark_on_unrelated_card_does_not_clear`); gate records join by time (`test_gate_records_join_by_time`); a council card counts only when ruled and decided later (`test_council_card_counts_only_when_ruled_and_later`); `none` needs a reason (`test_none_mark_needs_a_reason`); the Progress wait is bounded (`test_r6_progress_is_bounded`, `test_r6_hook_wait_is_bounded`); a missing ledger is told at session start (`test_r9_missing_ledger_is_told`).
 
+### `de check map --map <map-file> <task-card> [<task-card> ...]`
+
+Runs `scripts/de_map.mjs check` with Node. Reads each task card's frontmatter `map:`, which must be a non-empty flow list of card ids (`map: [id, ...]`), and asks Blueprint (`product-map/cli/blueprint.mjs`) to `show` each id. Prints `<card>: ok` for each card whose ids all read. Exit 0 when every card is ok; 1 when an id cannot be read, or at once when the map itself cannot be read; 2 for bad usage, a card with no frontmatter or a malformed `map:`. Needs Node and the `yaml` package (`npm ci` in `product-map/`). `scripts/map_check.mjs` is the older entry point and runs the same check.
+
+Holds: the new and the older entry point give the same results (`de check map and its legacy entry point preserve map-check results`); the check runs with the Node that started it, even with no executables on `PATH` (`standalone map check uses the running Node even without executables on PATH`). Both are Node tests in `scripts/de_map.test.mjs`, which CI does not run.
+
+### `de progress --map <map-file> --cards <task-card-dir> --card <card-id>`
+
+Runs `scripts/de_map.mjs progress` with Node. Prints the Blueprint card tree under the requested card, each with its level, acceptance state and status, with the active and archived task cards whose `map:` names a card joined under it; then a `not on the map` list and a `cards whose map: cannot be read` list when they are not empty. `--help` prints the usage. Exit 0; 1 on an error, including an unknown requested card.
+
+Holds (Node tests in `scripts/de_map.test.mjs`, not run by CI): `progress joins active and archived tasks under ranked slices and keeps Blueprint rollups`; `progress exits 1 and names an unknown requested card`; `progress lists missing links, not valid links outside the requested subtree`; `progress reports unreadable card links and still prints valid tasks`.
+
 ### `de merge <owner/repo> <number> <head>`
 
 Reads the pull request with `gh api`, then squash-merges it with `gh api -X PUT .../merge`, sending the head sha as the guard, the pull request title plus ` (#<number>)` as the commit title and an empty commit message. It prints the merge commit id.
@@ -72,7 +84,7 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 
 Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | sed 's/ in .*//'` so that it prints the number of tests that ran, then `OK`.
 
-1. `bin/de --help | grep -F '  check walk'` prints `  check walk`, and `bin/de --help | grep -F '  check rulings'` prints `  check rulings`.
+1. `bin/de --help | grep -F '  check walk'` prints `  check walk`; the same with `'  check rulings'`, `'  check map'` and `'  progress'` prints each of those.
 2. `bin/de --help | grep -F 'de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer'` prints that line.
 3. `bin/de check title a b 2>&1; echo $?` prints `expected one title`, then `2`.
 4. `printf '%s\n' 'feat(a b)!: x' | bin/de check title` prints `ok`.
@@ -80,3 +92,4 @@ Run from the repository root. A test check pipes through `grep -E '^(Ran|OK)' | 
 6. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 4 tests`, `OK`.
 7. `python3 -B -m unittest scripts.test_de_rulings 2>&1 | grep -E '^(Ran|OK)' | sed 's/ in .*//'` prints `Ran 26 tests`, `OK`.
 8. `grep -rE 'de"? bp( |$|`)' workflows extensions skills | wc -l` prints `0` (spaces before the number are not part of the answer).
+9. `node --test scripts/de_map.test.mjs 2>&1 | grep -E '^ℹ (tests|pass|fail)'` prints `ℹ tests 6`, `ℹ pass 6`, `ℹ fail 0` (needs `npm ci` in `product-map/`).

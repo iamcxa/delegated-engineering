@@ -18,7 +18,7 @@ claims:
 
 # Adoption
 
-A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks; the copied pages supply the project's own workflow state and rules. This chapter says what is where and what changes together.
+A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks; the copied pages supply the project's own workflow state and rules. This page says what is where and what changes together.
 
 ## The plugin
 
@@ -47,7 +47,7 @@ The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, 
 
 All eleven files are committed on the project's trunk before the first plan, because a dispatched worker's worktree holds only what is committed. The copies belong to the project and it may change them. A lesson that would change a skill or `PROTOCOL.md` goes back to this repository, never into the installed plugin copy. A copy may list `extensions:` in its frontmatter; the source pages list none.
 
-This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. The root `README.md` says they change only through the learning workflow; at the commit this chapter describes, all five `docs/<w>/README.md` differ from their sources (check 1). `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
+This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. The root `README.md` says they change only through the learning workflow; at the commit this page describes, the copies of `plan`, `dev`, `review` and `learn` differ from their sources and the `council` copy matches (check 1). `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
 ## Code and records
 
@@ -79,7 +79,7 @@ CI runs three checks on a pull request: the unit tests under `scripts/` (`ci.yml
 
 Run from the repository root.
 
-1. `for w in plan dev review learn council; do cmp -s workflows/$w/workflow/README.md docs/$w/README.md || printf '%s ' $w; done; echo` prints `plan dev review learn council` while the copies differ from their sources, and an empty line once they match.
+1. `for w in plan dev review learn council; do cmp -s workflows/$w/workflow/README.md docs/$w/README.md || printf '%s ' $w; done; echo` prints `plan dev review learn` while those copies differ from their sources, and an empty line once they match.
 2. `grep -L '^state: .spacedock-state' workflows/*/workflow/README.md` prints nothing (every source page splits its state root).
 3. `grep -h '^extensions:' docs/*/README.md` prints `extensions: [progress]` for dev, learn and review, and `extensions: [progress, product-map]` for plan; `grep -c '^extensions:' workflows/*/workflow/README.md` prints `0` for each source page.
 4. `python3 -B -c "import json;a=set(json.load(open('.claude-plugin/plugin.json'))['skills']);b=set(json.load(open('.codex-plugin/plugin.json'))['skills']);print(sorted(a-b),sorted(b-a))"` prints `['./skills/'] []`.
