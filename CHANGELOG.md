@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/iamcxa/delegated-engineering/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* **de:** de check rulings lists rulings with no ADR mark ([#91](https://github.com/iamcxa/delegated-engineering/issues/91)) ([9b9bc9f](https://github.com/iamcxa/delegated-engineering/commit/9b9bc9fd42983843768deb2ca5df2e09802e100c))
+* **de:** de check title refuses a title release-please cannot parse ([58e73c7](https://github.com/iamcxa/delegated-engineering/commit/58e73c7ef07a3f6a12d26d147c426c25ffcbbfd6))
+* **de:** de check title refuses a title release-please cannot parse ([7210ee0](https://github.com/iamcxa/delegated-engineering/commit/7210ee0c5e09b9a55fa39f7de51f596403d07548))
+* **learn:** the council rules a proposed change ([#94](https://github.com/iamcxa/delegated-engineering/issues/94)) ([569a3e3](https://github.com/iamcxa/delegated-engineering/commit/569a3e37a15ba44d646a71bc553426f522ee9cbc))
+* **plan:** check blueprint links on filed tasks ([#96](https://github.com/iamcxa/delegated-engineering/issues/96)) ([84e8410](https://github.com/iamcxa/delegated-engineering/commit/84e8410da3445da553c8257cb81fa61abc8569c8))
+* **review:** merge by squash with the pull request title ([#90](https://github.com/iamcxa/delegated-engineering/issues/90)) ([60e7518](https://github.com/iamcxa/delegated-engineering/commit/60e75183fd86bbc395029ce1a0187fc389f55874))
+* **workflows:** port dev2's ADR mechanism into plan and dev ([#89](https://github.com/iamcxa/delegated-engineering/issues/89)) ([a7ad195](https://github.com/iamcxa/delegated-engineering/commit/a7ad1955c6f693b2a3d5310ed24aaba839cc6453))
+
 ## [0.3.0](https://github.com/iamcxa/delegated-engineering/compare/v0.2.0...v0.3.0) (2026-12-08)
 
 
