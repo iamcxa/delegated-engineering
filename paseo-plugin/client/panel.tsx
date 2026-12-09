@@ -1,3 +1,4 @@
+import { BridgePanel } from './bridge';
 import { CouncilPanel } from './council';
 import { cardEventLabel } from './council-rows';
 import type { CardEvent } from '../shared/timeline';
@@ -194,6 +195,7 @@ function useWaitPulse(enabled: boolean) {
 }
 
 export const panelViews = [
+  { key: 'cards', hasContent: true },
   { key: 'overview', hasContent: false },
   { key: 'activity', hasContent: true },
   { key: 'schedules', hasContent: true },
@@ -233,7 +235,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
   const { locale, t } = useTranslation(messages);
   const lang = language(locale);
   const [councilDetail, setCouncilDetail] = useState<{ slug: string; projectKey: string; event?: CardEvent } | null>(null);
-  const [view, setView] = useState<PanelView>('activity');
+  const [view, setView] = useState<PanelView>('cards');
   const [healthPinned, setHealthPinned] = useState(false);
   const [healthHover, setHealthHover] = useState(false);
   const [healthDismissed, setHealthDismissed] = useState(false);
@@ -450,7 +452,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
 
   const subjectLabel = (key: string) => agents.get(key)?.title[lang]
     ?? (source === 'fixed' ? ordered.find((event) => identityKey(event.subject) === key)?.subject?.id : undefined) ?? t('unknownSubject');
-  const registrarLabel = (key: string) => agents.get(key)?.title[lang]
+  const registrarLabel = (key: string) => key === 'seat' ? t('seatRegistrar') : agents.get(key)?.title[lang]
     ?? directory.identities.get(key)?.id ?? t('unknownRegistrar');
   const refetch = () => void query.refetch({ cancelRefetch: false });
   const refresh = () => void showing.refetch({ cancelRefetch: false });
@@ -733,7 +735,7 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
             {query.isError && page && <Text style={muted}>{t('healthRefreshFailed')}</Text>}
           </View>}
           </View>
-          {view !== 'councilTitle' && !councilDetail && <Pressable testID="watcher-refresh" accessibilityRole="button" accessibilityLabel={t('refresh')}
+          {view !== 'councilTitle' && view !== 'cards' && !councilDetail && <Pressable testID="watcher-refresh" accessibilityRole="button" accessibilityLabel={t('refresh')}
             accessibilityState={{ busy: showing.isFetching }} onPress={refresh}
             onHoverIn={() => setRefreshFace(face => ({ ...face, hover: true }))} onHoverOut={() => setRefreshFace(face => ({ ...face, hover: false }))}
             onFocus={() => setRefreshFace(face => ({ ...face, focus: true }))} onBlur={() => setRefreshFace(face => ({ ...face, focus: false }))}
@@ -795,22 +797,23 @@ function WorkspaceActivity({ theme, layout, workspaceId, host, navigation }: Plu
         {view === 'schedules' && source !== 'not-found' && scopeControl}
       </View>
       {source === 'fixed' && <LiveAgentNames hostId={host.id} events={events} targets={scheduleTargets} onCatalog={setLiveCatalog} />}
-      {source === 'not-found' && view !== 'councilTitle' && <View testID="watcher-not-found" style={{ padding, gap: 4 }}>
+      {source === 'not-found' && view !== 'councilTitle' && view !== 'cards' && <View testID="watcher-not-found" style={{ padding, gap: 4 }}>
         <Text accessibilityRole="header" style={heading}>{t('sourceNotFound')}</Text>
         <Text style={muted}>{t('expectedPath', { path: page?.expectedPath ?? '' })}</Text>
         <Text style={muted}>{t('installWatcherHint')}</Text>
       </View>}
       {source !== 'not-found' && view === 'schedules' && <Schedules data={scheduleData} scoped={effectiveChoice !== 'all'} lookupFailed={effectiveChoice !== 'all' ? scheduleFailed : 0} retry={lookups.retry} catalog={catalog} loading={scheduleQuery.isPending || scheduleDerived.looking || schedulesLooking} error={scheduleQuery.isError} theme={theme} layout={layout} host={host} navigation={navigation} />}
-      {view === 'councilTitle' && !councilDetail && <View style={{ zIndex: 3, flexDirection: 'row', marginTop: 6, marginBottom: 10, paddingHorizontal: 16 }}>
+      {(view === 'councilTitle' || view === 'cards') && !councilDetail && <View style={{ zIndex: 3, flexDirection: 'row', marginTop: 6, marginBottom: 10, paddingHorizontal: 16 }}>
         <Dropdown id="council-scope" value={effectiveChoice === 'all' ? 'all' : 'project'}
           label={t('scopeButton', { scope: t(effectiveChoice === 'all' ? 'councilScopeAll' : 'councilScopeHere') })}
           options={[[ 'project', t('councilScopeHere') ], [ 'all', t('councilScopeAll') ]]}
           expanded={filter === 'scope'} toggle={() => setFilter(filter === 'scope' ? null : 'scope')}
           choose={value => { setChoice(value === 'all' ? 'all' : 'workspace'); setFilter(null); }} colors={colors} />
       </View>}
+      {view === 'cards' && <BridgePanel theme={theme} workspaceId={workspaceId} all={effectiveChoice === 'all'} />}
       {(view === 'councilTitle' || councilDetail) && <CouncilPanel theme={theme} workspaceId={workspaceId}
         all={effectiveChoice === 'all'} selection={councilDetail} select={setCouncilDetail} />}
-      {view !== 'activity' && view !== 'schedules' && view !== 'councilTitle' && <Text testID="watcher-purpose" style={{ ...muted, padding: padding }}>{t(({ overview: 'overviewPurpose', schedules: 'schedulesPurpose', metrics: 'metricsPurpose' } as const)[view])}</Text>}
+      {view !== 'activity' && view !== 'schedules' && view !== 'councilTitle' && view !== 'cards' && <Text testID="watcher-purpose" style={{ ...muted, padding: padding }}>{t(({ overview: 'overviewPurpose', schedules: 'schedulesPurpose', metrics: 'metricsPurpose' } as const)[view])}</Text>}
       {source !== 'not-found' && <View ref={mainHint.surface} testID="watcher-tooltip-surface" collapsable={false} accessibilityElementsHidden={!!detail || !!councilDetail || view !== 'activity'}
         importantForAccessibility={detail || councilDetail || view !== 'activity' ? 'no-hide-descendants' : 'auto'}
         pointerEvents={detail || councilDetail || view !== 'activity' ? 'none' : 'auto'} style={{ flex: 1, minHeight: 0, display: view === 'activity' && !councilDetail ? 'flex' : 'none' }}>

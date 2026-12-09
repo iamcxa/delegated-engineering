@@ -36,7 +36,7 @@ stages:
 
 # Review workflow
 
-A repository adopts this file as `docs/review/README.md`. One review is one pull request, read until nothing material is left on its head. It is entered three ways: the Captain asks for a pull request to be reviewed, his own or a colleague's; a development task opens one after `verify` passes; or he asks for the comments already on a pull request to be dealt with. All three end in the same thing: one list of findings, each disposed of. What binds: PROTOCOL.md at the plugin root.
+A repository adopts this file as `docs/review/README.md`. One review is one pull request, read until nothing material is left on its head. It is entered four ways: the Captain asks for a pull request to be reviewed, his own or a colleague's; a development task opens one after `verify` passes; a small change that opened no task comes straight here (the dev skill, `delegated-engineering:dev`, says what is small); or he asks for the comments already on a pull request to be dealt with. All four end in the same thing: one list of findings, each disposed of. What binds: PROTOCOL.md at the plugin root.
 
 Reviewers outside this workflow (a review bot, a colleague) are never asked and never waited for. What they have already written on the pull request is read at `intake` and again before `closed`, and enters the same list.
 
@@ -66,27 +66,37 @@ The first officer pins what is reviewed.
 
 ### `review`
 
-A fresh worker on a model of another family than the builder reads the change at `head`. For a colleague's pull request any model does.
+A fresh worker on a model of another family than the builder reads the change at `head`. Choose the model and reasoning from the scope's `Models:` level in `MODELS.md` at the plugin root, or `medium` when there is no level. For a colleague's pull request any family may sit.
 
-- **Outputs:** its findings added to the list; then every finding given a class and a disposition by the first officer.
+- **Outputs:** its findings added to the list; then every finding given a class and a disposition by the first officer. For a small change that opened no task, also `## Proof`: the smallest check that can fail, run by the reviewer on `head`, with the command and what it printed; and the reviewer's word on whether the change is small. A check that failed, or a change that is not small, is a finding. When the change is not small, the card is not closed: it waits at `repair`, a development task is opened that starts from what was done, and the card starts again at `intake` when that task reaches its `review` stage, on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9).
 - **Good:** each finding quotes the line; the reviewer read the change, not the author's account of it.
 - **Bad:** a finding that restates a preference; a disposition of `fix` for something outside the pull request's purpose.
 
-No finding disposed `fix` or `his`: the review goes to `closed`. Otherwise to `repair`.
+No finding disposed `fix` or `his`: the review goes to `closed`. For a change that opened no task, a failed check or a not-small ruling is never declined. Otherwise to `repair`.
 
 ### `repair`
 
-The findings disposed `fix` go back to whoever builds: the development task's `build` stage, or for a colleague's pull request a written reply he approves before it is posted (H2).
+The findings disposed `fix` go back to whoever builds: the development task's `build` stage, whoever made a small change that opened no task, or for a colleague's pull request a written reply he approves before it is posted (H2).
 
 - **Outputs:** a new head, or for a colleague the draft reply; `round` plus one.
 
-A new head returns to `intake`. The same finding surviving two rounds is the second time the same problem is met (PROTOCOL 10).
+A new head returns to `intake`. Where the reviewer ruled a no-task change not small, a new head does not return the card; it waits at `repair` until the opened task reaches its `review` stage, when the card starts again at `intake` on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9). The same finding surviving two rounds is the second time the same problem is met (PROTOCOL 10).
 
 ### `closed`
 
-Terminal. `verdict: PASSED` when no finding is left to fix on `head`, with the comments read once more just before; `verdict: REJECTED` when the review is given up, with why. `findings` and `round` are final. For a development task this verdict is the pull request review that PROTOCOL H1 and 11 ask for. A pull request that carries a change of the method (a change card of the learning workflow) is not merged by the mechanism: leave it ready, with the first officer's recommendation on the review card, for his merge. Once the card is set `closed`, the first officer runs `python3 scripts/close_cleanup.py pr-<n> --remove --pr <n> --agents <the Paseo agent listing>` for the review's clones and agents and pastes its output into this card, never into a pull request. Every worker of a review keeps its scratch files, clones included, under `/tmp/de-pr-<n>/` (`/tmp/de-<slug>/` with the card's slug).
+Terminal. `verdict: PASSED` when no finding is left to fix on `head`, with the comments read once more just before; `verdict: REJECTED` when the review is given up, with why. `findings` and `round` are final. For a development task this verdict is the pull request review that PROTOCOL H1 and 11 ask for; for a small change that opened no task it is that review too, and its card is the change's only record. Once the card is set `closed`, the first officer runs `python3 scripts/close_cleanup.py pr-<n> --remove --pr <n> --agents <the Paseo agent listing>` for the review's clones and agents and pastes its output into this card, never into a pull request. Every worker of a review keeps its scratch files, clones included, under `/tmp/de-pr-<n>/` (`/tmp/de-<slug>/` with the card's slug).
 
-Before merging, read the project's root `AGENTS.md` and `CLAUDE.md` and its adopted workflow page for a rule requiring his word or his hand. Write `Project merge rule: <quoted line>` or `Project merge rule: none found` on the review card. If a rule applies, ask him and leave the pull request unmerged (PROTOCOL 11). The first officer merges with `${CLAUDE_PLUGIN_ROOT}/bin/de merge <owner>/<repo> <n> <reviewed head>`, which reads the title from the pull request, refuses one that `de check title` refuses, and merges by squash with the title and number as the one commit on the trunk and an empty body; the head is the full commit id. It exits 0 with the merge commit's id, 1 with one line when it refuses, 2 when it cannot run or cannot read GitHub's answer; after 1 or 2 the pull request is not merged another way, and after a 2 its state is read before a second try. Never paste a pull request's title into a shell command: the shell runs what is inside `$( )` or backticks. A merge commit or a rebase puts every branch commit into the release notes.
+Before merging, read the project's root `AGENTS.md` and `CLAUDE.md` and its adopted workflow page for a rule requiring his word or his hand. Write `Project merge rule: <quoted line>` or `Project merge rule: none found` on the review card. If a rule applies, ask him and leave the pull request unmerged (PROTOCOL 11). A pull request that carries a change of the method (a change card of the learning workflow) is likewise not merged: leave it ready, with the first officer's recommendation on the review card, for his merge. Any other pull request the first officer merges with `${CLAUDE_PLUGIN_ROOT}/bin/de merge <owner>/<repo> <n> <reviewed head>`, which reads the title from the pull request, refuses one that `de check title` refuses, and merges by squash with the title and number as the one commit on the trunk and an empty body; the head is the full commit id. It exits 0 with the merge commit's id, 1 with one line when it refuses, 2 when it cannot run or cannot read GitHub's answer; after 1 or 2 the pull request is not merged another way, and after a 2 its state is read before a second try. Never paste a pull request's title into a shell command: the shell runs what is inside `$( )` or backticks. A merge commit or a rebase puts every branch commit into the release notes.
+
+## Rules of a round
+
+These three rules bind every verifier and every reviewer, and the first officer who runs their rounds. They are written here once; the development workflow's `verify` stage, `delegated-engineering:verify`, `delegated-engineering:review` and `delegated-engineering:review-diff` point here, and no dispatch pastes them.
+
+1. A finding blocks only if it breaks a criterion or a failure written in the task's `## Scope` before the build, and it comes with a failing test or a concrete reproduction. Every other finding is a note, proposed as a known limit or a new task; it does not send the work back.
+2. Two fix rounds at most. After round 2, the work merges if nothing blocks, except a pull request carrying a change of the method, which is left ready for his merge (see `closed`). If what blocks is findings that each name their own fix, the first officer runs one last round on exactly those findings and sends what is still left back to the same reviewer, each with a known-limit disposition; when the reviewer rules the verdict passed with those limits, the work merges and he is told in the impact statement, except a pull request carrying a change of the method, which is left ready for his merge with a recommendation. He is asked only when a finding that blocks needs a design change or a narrower scope, or the reviewer still rejects.
+3. The open-ended attack is round 1 only. A later round checks the criteria and the findings still open, and a new attack-style finding there is a note.
+
+Verify rounds and review rounds are counted separately, and rules 1 to 3 hold in each. For verify, "the reviewer" is the verifier: what is left after round 2 goes back to the same verifier for a ruling, then on to `review`. A review round is a `round` of the review card; a verify round is one verify stage report on the task's card (its cycle), round 1 being the first.
 
 ## Review template
 

@@ -25,25 +25,30 @@ stages:
       feedback-to: build
     - name: review
     - name: learn
+      fresh: true
     - name: done
       terminal: true
 ---
 
 # Development workflow
 
-A repository adopts this file as `docs/dev/README.md`. One task is one outcome he can accept. He decides once, on the task’s scope; after that the mechanism carries it to the merge (PROTOCOL 11) and every task passes through `learn` before it closes. What binds: PROTOCOL.md at the plugin root.
+Architecture decision records (ADRs) are core to this workflow. Not every task owes an ADR. One is owed when a ruling goes against an ADR in force, or sets a direction later work must respect that no ADR covers. A decision an ADR in force already settles is applied as `Precedent: ADR <n> — 「<Words line>」` and not asked again; a ruling that governs only this task stays on its card; authority, a gate approval, a merge, an outward action, an irreversible change and money are always asked. At every gate the first officer follows `delegated-engineering:decision-records`.
+
+A repository adopts this file as `docs/dev/README.md`. One task is one outcome he can accept. He decides once, on the task’s scope; after that the mechanism carries it to the merge (PROTOCOL 11), and a closed task without a readable learning entry is reported after the call. What binds: PROTOCOL.md at the plugin root.
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minutes, set at `scope`), `asked` (questions put to him, counted as they are asked), `returns` (times `verify` sent it back), `findings` (how many the review listed).
+Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minutes, set at `scope`). Nothing on the card counts anything: the task's numbers are derived at `learn` from commits, gate records, the pull request and the review card (`scripts/learn.py evidence`).
 
 ## Stages
 
 ### `scope`
 
+Before scope, read ADRs in force with `delegated-engineering:read-adr` and apply relevant rulings as `Precedent: ADR <n> — 「<Words line>」`. A scope that owes an ADR carries `ADR: <short title>`, copied verbatim from its plan task when present; one that owes none carries no `ADR:` line. A scope `ADR:` line means the ADR is owed: at build dispatch the first officer reserves its number with `delegated-engineering:number-guards`, and verify runs the lint with `--require` for it (see `delegated-engineering:decision-records`).
+
 The first officer states the task and he confirms it (PROTOCOL 4), unless he already approved the first task’s whole, unchanged `## Scope` in the plan’s signing package.
 
-- **Outputs:** `## Scope`: the outcome, how it is proved (a command and what it prints, or what he will see), what is not included, and `estimate`; then three lines that set its effort: `Aligned first:` (which of the `Cut` steps, or none), `Proofs:` (which it owes), `Models:` (the level for build, verify and review). It also states its contract, one line each: `Inputs:` (what the proof's cases start from), `Outputs:` (what each must produce), `Crosses:` (exactly `none`, or the places the change touches as a comma-separated list of at least two: two modules, two repositories, a document and the code it describes, a producer and its consumer; each field once), one `Contract: <place> -> <place>: <signature, file format, command flags or API shape>` for each neighbouring pair in `Crosses:`, and, across more than one place, `Order:` (the order of its slices); and three lines that name its shortest path, each stated once with text after the colon: `Shortest path:` (the shortest way to meet the need), `Does not touch:` (the existing rules, formats, files or behaviours it leaves alone), `Why not shorter:` (what a still shorter way would cost), which the first task filed from a plan copies from the package and other tasks write at `scope`. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py <card>` must print `ok` before `gate prepare`. A criterion that an agent will read, or that he will see, gets its own line: `Walk: agent | <the criterion>` or `Walk: user | <the criterion>`.
+- **Outputs:** `## Scope`: the outcome, how it is proved (a command and what it prints, or what he will see), what is not included, and `estimate`; then three lines that set its effort: `Aligned first:` (which of the `Cut` steps, or none), `Proofs:` (which it owes), `Models:` (the level for build, verify and review). It also states `ADR: <short title>` when an ADR is owed, and its contract, one line each: `Inputs:` (what the proof's cases start from), `Outputs:` (what each must produce), `Crosses:` (exactly `none`, or the places the change touches as a comma-separated list of at least two: two modules, two repositories, a document and the code it describes, a producer and its consumer; each field once), one `Contract: <place> -> <place>: <signature, file format, command flags or API shape>` for each neighbouring pair in `Crosses:`, and, across more than one place, `Order:` (the order of its slices); and three lines that name its shortest path, each stated once with text after the colon: `Shortest path:` (the shortest way to meet the need), `Does not touch:` (the existing rules, formats, files or behaviours it leaves alone), `Why not shorter:` (what a still shorter way would cost), which the first task filed from a plan copies from the package and other tasks write at `scope`. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py <card>` must print `ok` before `gate prepare`. A criterion that an agent will read, or that he will see, gets its own line: `Walk: agent | <the criterion>` or `Walk: user | <the criterion>`.
 - **Gate content:** the `## Scope` section. When the first task filed from a plan has the same whole `## Scope` as the signed package, commit the card and run `spacedock gate prepare` with that card as the artifact, without asking him again. Then run `spacedock gate record` with `--decision approve --actor agent:first-officer --consume`, using the plan’s recorded `try` answer for `--conn-quote` and its source for `--conn-source`. Any other task keeps its own scope question, and a scope changed after his answer is asked again. His approval starts the build and is his only decision on this task unless a hard stop, a narrowing of the scope (PROTOCOL 5) or one of the three cases of PROTOCOL 11 comes up. Before a message to him holds a fenced command or a link, the first officer runs each such step as far as it goes (PROTOCOL 9), records it in `<task>/steps/<N>.md` and runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/steps_check.py <record> --text-file <message>`; a nonzero exit holds the message.
 - **Generated contracts:** code a tool generates from a schema, an API description or a database (types, a client) is used as produced. When the change uses such code, the scope's proof carries the line "no code that uses it widens or restates it", proved by a command that searches every file using it and prints what it finds, not by listing cases one by one: no cast, no `any`, no union of the generated types of different operations, no parameter typed wider than the field it carries, no hand-written copy. `unknown` is allowed only as the input of a parser that returns the generated type. Any other use that must stay wider (a form kept for compatibility) is named in the scope and carries a comment in the code saying why.
 - **Bad:** a proof nobody can run; a change across two places with no `Contract:` line for the boundary.
@@ -52,7 +57,7 @@ The first officer states the task and he confirms it (PROTOCOL 4), unless he alr
 
 When the task adds a migration or an architecture decision record (ADR), the first officer follows `delegated-engineering:number-guards` at build dispatch and records the printed `Migration: NNNN` or `ADR: NNNN` under the card's `## Number guards`. For a binding ruling, follow `delegated-engineering:decision-records`. Set `migrations-path:` to the project's migration directory when it has one.
 
-A worker builds the outcome in its own worktree and opens a Draft pull request.
+A worker writes an owed ADR with its reserved number following `delegated-engineering:read-adr` `writing.md`, and reports `ADR: <number>` and its path or `ADR: none owed`. The worker builds the outcome in its own worktree and opens a Draft pull request.
 
 - **Outputs:** the change; the proof from `## Scope` run and its output recorded; `pr` set.
 - **Evidence:** process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. A pull request body carries what changed and the tests run. An image is attached only when the change is seen on a screen, is made with demo data, and at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card).
@@ -65,32 +70,51 @@ A worker builds the outcome in its own worktree and opens a Draft pull request.
 
 For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
 
+Run `python3 <package>/extensions/adr/scripts/adr_lint.py <adr folder> --since <base>`; add `--require <number>` for an owed ADR. Missing owed records or a missing build report ADR line return to build. Exit 1 returns to build; exit 2 is not a pass. No ADR folder is not applicable only when none is owed.
+
 A fresh worker on a model of another family checks the exact head against `## Scope` (PROTOCOL 9).
 
-- **Outputs:** `Verdict: PASSED` or `Verdict: REJECTED` with the head it checked and each finding quoted from the code or the output.
+- **Outputs:** `Verdict: PASSED` or `Verdict: REJECTED` with the head it checked and each finding quoted from the code or the output. It tests each `Inputs:` case against `Outputs:` and each `Contract:` line of the scope, one by one; on a build that came back, it runs the whole list again, not only the lines the fix touched.
 - **Walk:** for each `Walk: agent | <criterion>` line of the scope, the first officer dispatches, before the verifier, a new worker on the `medium` level (MODELS.md), not higher, given only what a real agent would get: the thing to be walked as installed, at a named commit or at its published address, and the request as its user would put it. It saves that worker's whole report as `<task slug>/walk/<N>.md` beside the task card and gives the verifier the path. The verify report then carries `Walk run: agent | <the version, commit or address walked> | <evidence path> | <the criterion>`, or `Walk run: none | <reason> | <the criterion>` when no walk was made. For each `Walk: user | <criterion>` line the verifier walks it itself as he would meet it, signed in where that is needed, on the preview and never on production (for this method the preview is the plugin as installed, named by its version), saves what it met beside the task card as `<task slug>/walk/<N>.md`, and its report carries `Walk run: user | <the version, commit or address walked> | <evidence path> | <the criterion>`. Before the task leaves `verify` the first officer runs `${CLAUDE_PLUGIN_ROOT}/bin/de check walk <card>`; anything but `ok` holds it.
 - **Good:** it ran the proof itself and tried to break the outcome.
 - **Bad:** a verdict from reading the builder's report.
 
-A rejection returns to `build` once without asking him and adds one to `returns`; a second rejection is the second time the same problem is met (PROTOCOL 10).
+A rejection returns to `build` without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
 
 ### `review`
 
 The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`.
 
-- **Outputs:** the review's slug and its `verdict: PASSED`; `findings` copied from it.
+- **Outputs:** the review's slug and its `verdict: PASSED`. The first officer then sees the pull request merged under PROTOCOL 11 before `learn` starts.
 - **Bad:** a review by the worker that built it, or on the builder's model family.
 
 ### `learn`
 
 After the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh worker with `delegated-engineering:learn`, recording its dispatch stamp before any state commit. Once its entry is merged on the trunk, close the task. Run one command per call. The Bash post-call hook reports a closed task without a readable trunk entry and asks for it to be reopened. Before an Edit or Write sets the last-stage status, the pre-call hook refuses it if the fetched trunk has no readable entry. Session start checks the same proof. The dispatch subject dates the learn stage but is not proof of learning. These checks do not prove who wrote the entry. On a host without hooks, run `scripts/learn.py check` by hand.
 
-- **Outputs:** one entry appended to the project's `LEARNING.md`, with the task's numbers; where the entry count calls for it, one change opened in the learning workflow (`docs/learn`); where a trial is due, it is read and closed.
-- **Bad:** an entry with no evidence; a rule added with no line removed or pain named.
+- **Outputs:** one entry appended under `# Entries` of the project's `LEARNING.md`, its numbers printed by `scripts/learn.py entry`, its `Hurt:` and `Skipped:` lines each resting on a quoted record. The worker also runs `python3 <package>/scripts/decision_ledger.py <state dir> --gaps <slug>` (`<state dir>` from `scripts/state_root.py docs/<w>`; the ADR folder is the page's `adr-path:`) and reports each gap it prints: a ruling with no `Ruling:` mark naming it, a Captain gate reason with no usable declaration line, a `Precedent:` that does not quote its ADR's Words line; it also reads each Captain resolution against its gate question and reports an `Override:` missing where his choice differs from the stated recommendation. It also reads the card's sections that carry his words outside gates and reports a binding ruling there with neither an ADR nor a `Ruling:` mark.
+- **Bad:** a number typed by hand; `Hurt:` written from the first officer's account instead of the records; an entry for a task whose pull request is not merged.
 
 ### `done`
 
-Terminal. The pull request merged under PROTOCOL 11; `completed` set; the task archived. Before the close, the first officer runs `python3 scripts/close_cleanup.py <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` for the task's pull request) and pastes its output into the task's card, never into a pull request. It removes what is pushed and clean and names what it keeps and why; the first officer archives the Paseo agents it prints.
+Terminal, reached with `spacedock merge guard <slug> --verdict passed --workflow-dir docs/dev`, which sets `completed` and archives the card. Before the close, the first officer runs `python3 scripts/close_cleanup.py <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` for the task's pull request) and pastes its output into the task's card, never into a pull request. It removes what is pushed and clean and names what it keeps and why; the first officer archives the Paseo agents it prints.
+
+## Small changes
+
+A small change opens no task here. It goes straight to the review workflow: a branch, a pull request, one review, and that review's card is its record.
+
+What is small is defined in the dev skill (`delegated-engineering:dev`), so every project has the same rule whatever its copy of this page says. The reviewer may say a change is not small; it then becomes a task, and what was done is where that task starts.
+
+This project's own risk surfaces, beside the ones the dev skill names and the ADRs in force: none listed.
+
+## Models
+
+Take the model and reasoning from the level in the scope's `Models:` line using `MODELS.md` at the plugin root. If no level is named, use `medium`.
+
+- Dispatch the build on Codex first.
+- Verify and review run in another family than the build (PROTOCOL 9).
+
+Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the `complex` level in `MODELS.md` of another family.
 
 ## Task template
 
@@ -102,10 +126,19 @@ started:
 completed:
 pr:
 estimate:
-asked: 0
-returns: 0
-findings: 0
 ---
 
 ## Scope
+
+Aligned first:
+Proofs:
+Inputs:
+Outputs:
+Crosses:
+Contract:
+Order:
+Shortest path:
+Does not touch:
+Why not shorter:
+Models:
 ```

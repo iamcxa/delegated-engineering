@@ -51,6 +51,11 @@ const event = z.object({
   currentWatch: currentWatch.optional(),
   waitId: z.string().optional(),
   inProgress: z.boolean().optional(),
+  notice: z.object({
+    slug: z.string(), stage: z.string().optional(), workflow: z.string().optional(),
+    worktree: z.string().optional(), wakeAt: z.string().optional(),
+  }).optional(),
+  registrarSeat: z.literal(true).optional(),
 });
 
 export type WatcherEvent = z.infer<typeof event>;

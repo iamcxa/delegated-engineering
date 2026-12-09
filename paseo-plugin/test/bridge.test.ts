@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { BridgeReader, bridgeNumbers, buildBridge, orphanNotices, parseAgents, prNumber, projectNotices, readQuietMinutes, type Agent } from '../server/bridge.ts';
+import { CardReader, type WorkflowCard } from '../server/council.ts';
+import { readFile, writeFile as write } from 'node:fs/promises';
+import { hydrateActivity, readNotices, readOldWatches, parseNotice } from '../server/reader.ts';
+
+const now = Date.parse('2026-12-09T12:00:00Z');
+const root = '/work/project';
+const flags = { dev: [{ name: 'scope', initial: true as const, gate: true as const }, { name: 'build' }, { name: 'verify' }, { name: 'done', terminal: true as const }] };
+const card = (slug: string, extra: Partial<WorkflowCard> = {}): WorkflowCard => ({
+  slug, workflow: 'dev', status: 'build', title: 'Title ' + slug, options: [], steps: [], ...extra,
+});
+const step = (slug: string, event: 'opened' | 'stage', time: string, to?: string) =>
+  ({ id: slug + time, time, workflow: 'dev', card: slug, event, to });
+const agent = (id: string, extra: Partial<Agent> = {}): Agent => ({ id, status: 'idle', ...extra });
+const build = (cards: WorkflowCard[], agents: Agent[] | undefined, extra = {}) => buildBridge({
+  projectKey: 'k', root, cards, workflows: flags, agents, notices: [], prs: new Map(), now, ...extra,
+});
+
+test('a card line carries its stage time, worker, first officer and pull request, and terminal or archived cards are not open', () => {
+  const { cards } = build([
+    card('a', { worktree: '.worktrees/a', pr: '#7', steps: [step('a', 'opened', '2026-12-09T10:00:00Z'), step('a', 'stage', '2026-12-09T11:00:00Z', 'build')] }),
+    card('done-one', { status: 'done' }), card('old', { archived: true }), card('gone', { removed: true }),
+  ], [agent('worker-1', { cwd: join(root, '.worktrees/a'), parent: 'officer-1', status: 'running' }), agent('officer-1', { status: 'idle' })],
+  { prs: new Map([[7, { number: 7, state: 'open', draft: true }]]) });
+  assert.deepEqual(cards.map(entry => entry.slug), ['a']);
+  const [entry] = cards;
+  assert.equal(entry.stageSince, '2026-12-09T11:00:00Z');
+  assert.deepEqual([entry.worker?.id, entry.worker?.status, entry.firstOfficer?.id, entry.firstOfficer?.status], ['worker-1', 'running', 'officer-', 'idle']);
+  assert.deepEqual(entry.pr, { number: 7, state: 'open', draft: true });
+  assert.deepEqual(entry.missing, {});
+});
+
+test('a value the records do not hold names the record that is missing', () => {
+  const { cards } = build([card('b'), card('c', { status: undefined })], [agent('x', { task: 'other' })]);
+  const [b, c] = cards;
+  assert.deepEqual([b.missing.worker, b.missing.firstOfficer, b.missing.pr, b.missing.stageSince],
+    ['noWorktreeNoTask', 'noWorker', 'noPrField', 'noCommit']);
+  assert.equal(build([card('b')], undefined).cards[0].missing.worker, 'agentsUnreadable');
+  assert.equal(c, undefined);
+});
+
+test('a worker is found by task label when the card has no worktree, and a worker without a parent label says so', () => {
+  const { cards } = build([card('d')], [agent('w', { task: 'd', cwd: join(root, 'elsewhere') })]);
+  assert.equal(cards[0].worker?.id, 'w');
+  assert.equal(cards[0].missing.firstOfficer, 'noParentLabel');
+});
+
+test('the four numbers count stalled cards, undelivered notices, idle first officers with a finished worker, and notices delivered today', () => {
+  const quiet = '2026-12-09T11:00:00Z';
+  const fresh = '2026-12-09T11:50:00Z';
+  const built = build([
+    card('s', { worktree: 'w1', updated: quiet }), card('f', { worktree: 'w2', updated: fresh }),
+    card('gate', { status: 'scope', updated: quiet }),
+  ], [
+    agent('w-s', { cwd: join(root, 'w1'), parent: 'fo', status: 'idle' }), agent('w-f', { cwd: join(root, 'w2'), parent: 'fo', status: 'closed' }),
+    agent('fo', { status: 'idle' }),
+  ]);
+  const notices = [
+    { id: '1', kind: 'stopped-work', queuedAt: quiet, notifiedAt: '2026-12-09T11:05:00Z' },
+    { id: '2', kind: 'stopped-work', queuedAt: quiet, notifiedAt: '2026-12-09T11:06:00Z', acknowledgedAt: '2026-12-09T11:07:00Z' },
+    { id: '3', kind: 'idle', queuedAt: quiet },
+    { id: '4', kind: 'idle', queuedAt: quiet, notifiedAt: '2026-12-08T10:00:00Z' },
+  ];
+  const result = bridgeNumbers(built.cards, new Set(built.firstOfficers.keys()).size, notices, now);
+  const startOfDay = new Date(now).setHours(0, 0, 0, 0);
+  const todayCount = notices.filter(notice => notice.notifiedAt && Date.parse(notice.notifiedAt) >= startOfDay).length;
+  assert.deepEqual(result, { stalled: 1, undelivered: 2, idleFirstOfficers: 1, deliveredToday: todayCount });
+});
+
+test('a stopped-work notice joins its notified and acknowledged rows by event id and keeps slug, stage, workflow and worktree', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-notice-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = '0123456789abcdef'.repeat(2);
+  const at = (minutes: number) => new Date(Date.UTC(2031, 0, 1, 3, 0, 0) + minutes * 60_000).toISOString().replace('Z', '+00:00');
+  const logged = {
+    source: 'watcher', id, time: at(0), kind: 'stopped-work', recipient: 'r', recipient_host: 'local',
+    message: 'm', status: 'logged', queued_at: at(0), notified_at: null, acknowledged_at: null,
+    slug: 's', stage: 'review', workflow: join(root, 'docs/dev'), worktree: '.worktrees/s', wake_at: at(-1), root,
+  };
+  await writeFile(join(dir, 'service-notices.jsonl'), [
+    logged,
+    { source: 'watcher', id, time: at(9), status: 'notified', message_id: 'x' },
+    { source: 'watcher', id, time: at(18), status: 'acknowledged' },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  const [notice] = await readNotices(dir);
+  assert.deepEqual([notice.slug, notice.stage, notice.notifiedAt, notice.acknowledgedAt],
+    ['s', 'review', at(9), at(18)]);
+  const event = parseNotice(JSON.stringify(logged));
+  assert.ok(event && event !== 'invalid');
+  assert.deepEqual(event.notice, { slug: 's', stage: 'review', workflow: join(root, 'docs/dev'), worktree: '.worktrees/s', wakeAt: at(-1) });
+  const joined = build([card('s')], [], { notices: [notice] }).cards[0].notices;
+  assert.deepEqual(joined.map(entry => entry.id), [id]);
+});
+
+test('parseAgents expands a home-relative cwd, drops archived agents and reads the parent label', () => {
+  const rows = [
+    { id: 'a', status: 'idle', cwd: '~/p', labels: { task: 't', 'paseo.parent-agent-id': 'fo' } },
+    { id: 'b', status: 'closed', archivedAt: '2026-12-01T00:00:00Z' },
+  ];
+  assert.deepEqual(parseAgents(JSON.stringify(rows), '/home/x'), [
+    { id: 'a', name: undefined, status: 'idle', updatedAt: undefined, cwd: '/home/x/p', task: 't', stage: undefined, parent: 'fo' },
+  ]);
+  assert.equal(prNumber('#95'), 95);
+  assert.equal(prNumber('https://github.com/o/r/pull/115'), 115);
+  assert.equal(prNumber(''), undefined);
+});
+
+async function workflows(t: TestContext) {
+  const project = await mkdtemp(join(tmpdir(), 'bridge-cards-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', ['-C', project, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  git('init', '-b', 'main');
+  for (const name of ['dev', 'review']) {
+    await mkdir(join(project, 'docs', name), { recursive: true });
+    await writeFile(join(project, 'docs', name, 'README.md'), ['---', 'entity-type: demo', 'id-style: slug', 'trunk: main', 'stages:', '  states:',
+      '    - name: intake', '      initial: true', '    - name: build', '    - name: done', '      terminal: true', '---', ''].join('\n'));
+  }
+  return { project, git };
+}
+
+test('the card reader lists dev and review cards by folder, including a card that is not committed yet', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/one.md'), '---\ntitle: One\nstatus: build\npr: "#3"\nworktree: .worktrees/one\ncompleted: 2026-12-01\n---\n');
+  await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Review nine\nstatus: intake\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  await writeFile(join(project, 'docs/dev/two.md'), '---\ntitle: Two\nstatus: build\n---\n');
+  await writeFile(join(project, 'docs/dev/bad.md'), 'no frontmatter here\n');
+  const read = await new CardReader().cards(project);
+  assert.deepEqual(read.unreadableCards, [{ workflow: 'dev', slug: 'bad', reason: 'noFrontmatter' }]);
+  const rows = read.cards.map(entry => [entry.workflow, entry.slug, entry.status, entry.pr, entry.worktree]);
+  assert.deepEqual(rows.sort(), [['dev', 'one', 'build', '#3', '.worktrees/one'], ['dev', 'two', 'build', undefined, undefined], ['review', 'pr-9', 'intake', undefined, undefined]]);
+  assert.deepEqual(Object.keys(read.workflows).sort(), ['dev', 'review']);
+  assert.ok(read.workflows.dev.some(state => state.name === 'done' && state.terminal));
+  const one = read.cards.find(entry => entry.slug === 'one')!;
+  assert.ok(one.updated);
+  assert.equal(one.completed, '2026-12-01');
+  assert.equal(one.steps[0]?.event, 'opened');
+});
+
+test('a watch addressed to the seat is marked as the seat instead of an unknown registrar', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-seat-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'watches'));
+  await writeFile(join(dir, 'watches', 'w-abcdef.json'), JSON.stringify({
+    id: 'w-abcdef', target: 'agent-1', host: 'local', status: 'stopped', created_at: '2026-12-04T01:00:00Z', alert_to: 'seat', alert_to_host: 'local',
+  }));
+  const event = await hydrateActivity(dir, 0, '2026-12-04T02:00:00Z WAIT watch=w-abcdef id=x for=y');
+  assert.equal(event.registrar, null);
+  assert.equal(event.registrarSeat, true);
+  assert.equal(event.subject?.id, 'agent-1');
+});
+
+test('the panel opens on the card list', async () => {
+  const source = await readFile(new URL('../client/panel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /useState<PanelView>\('cards'\)/u);
+  assert.match(source, /panelViews = \[\s*\{ key: 'cards', hasContent: true \}/u);
+});
+
+test('a completed review with a verdict is closed whatever its status, and a card with no status and no open stage is unclassified', () => {
+  const result = build([
+    card('closed-one', { status: 'build', verdict: 'PASSED', completed: '2026-12-08' }),
+    card('blank-closed', { status: undefined, steps: [step('blank-closed', 'stage', '2026-12-09T10:00:00Z', 'done')] }),
+    card('blank-none', { status: undefined }),
+    card('blank-open', { status: undefined, steps: [step('blank-open', 'stage', '2026-12-09T10:00:00Z', 'build')] }),
+    card('n', { steps: [step('n', 'opened', '2026-12-09T10:00:00Z')] }),
+  ], []);
+  assert.deepEqual(result.cards.map(entry => [entry.slug, entry.stage]), [['blank-open', 'build'], ['n', 'build']]);
+  assert.deepEqual(result.unclassified.map(entry => entry.slug), ['blank-closed', 'blank-none']);
+});
+
+test('a status that is not a stage of the workflow never counts as open', () => {
+  const result = build([card('legacy-done', { status: 'done-ish' }), card('real', { status: 'build' })], []);
+  assert.deepEqual(result.cards.map(entry => entry.slug), ['real']);
+  assert.deepEqual(result.unclassified.map(entry => [entry.slug, entry.reason]), [['legacy-done', 'stageUndefined']]);
+});
+
+test('a worker whose stage label differs from the card stage is not its current worker', () => {
+  const result = build([card('m', { status: 'verify', worktree: 'w' })], [
+    agent('w-old', { cwd: join(root, 'w'), stage: 'build', parent: 'fo', status: 'closed' }), agent('fo', { status: 'idle' }),
+  ]);
+  assert.equal(result.cards[0].worker, undefined);
+  assert.equal(result.cards[0].missing.worker, 'stageMismatch');
+  assert.equal(result.firstOfficers.size, 0);
+});
+
+test('notices of another project root are left out before the counters', () => {
+  const notice = (id: string, noticeRoot: string | undefined) => ({ id, kind: 'stopped-work', queuedAt: '2026-12-09T07:00:00Z', notifiedAt: '2026-12-09T07:01:00Z', root: noticeRoot });
+  const { scoped, unrooted } = projectNotices([notice('a', root), notice('b', '/other/project'), notice('c', undefined), notice('d', '/real/project')],
+    new Map([[root, root], ['/real/project', root]]));
+  assert.deepEqual(scoped.map(entry => [entry.id, entry.root]), [['a', root], ['d', root]]);
+  assert.deepEqual(unrooted.map(entry => entry.id), ['c']);
+  assert.deepEqual(projectNotices([{ id: 'e', kind: 'idle', queuedAt: '2026-12-09T07:00:00Z' }], new Map()).unrooted, []);
+});
+
+test('an open card committed as folder/index.md is listed with its timeline', async t => {
+  const { project, git } = await workflows(t);
+  await mkdir(join(project, 'docs/dev/folder'));
+  await writeFile(join(project, 'docs/dev/folder/index.md'), '---\ntitle: Folder card\nstatus: build\n---\n');
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: build\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const read = await new CardReader().cards(project);
+  assert.deepEqual(read.cards.map(entry => entry.slug).sort(), ['flat', 'folder']);
+  assert.equal(read.cards.find(entry => entry.slug === 'folder')?.steps[0]?.event, 'opened');
+});
+
+test('the current stage comes from the card file on disk, ahead of the last commit', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: build\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record card');
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: verify\n---\n');
+  const read = await new CardReader().cards(project);
+  assert.equal(read.cards[0].status, 'verify');
+});
+
+test('a workflow whose state checkout is missing is listed as unreadable with its reason', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: build\n---\n');
+  await writeFile(join(project, 'docs/review/README.md'), ['---', 'entity-type: review', 'id-style: slug', 'state: .spacedock-state', 'trunk: main', 'stages:', '  states:', '    - name: review', '---', ''].join('\n'));
+  git('add', '.');
+  git('commit', '-m', 'Record card');
+  const read = await new CardReader().cards(project);
+  assert.deepEqual(read.cards.map(entry => entry.slug), ['flat']);
+  assert.deepEqual(read.unreadableCards, [{ workflow: 'review', slug: '', reason: 'noStateCheckout' }]);
+  assert.equal(read.unreadable, 1);
+});
+
+test('activity is the newer of the card commit and the worktree commit, and the quiet time comes from the watcher settings', async t => {
+  const old = '2026-12-09T11:10:00Z';
+  const fresh = (workflow: string) => ({ ...card('fixture', { updated: old, worktree: 'trees/fixture' }), workflow });
+  assert.equal(build([card('a', { updated: old })], []).cards[0].stalled, true);
+  assert.equal(build([{ ...card('a', { updated: old }), treeUpdated: '2026-12-09T11:55:00Z' }], []).cards[0].stalled, false);
+  assert.equal(build([fresh('dev')], [], { quietMinutes: 60 }).cards[0].stalled, false);
+  assert.equal(build([fresh('dev')], [], { quietMinutes: 45 }).cards[0].stalled, true);
+  const config = await mkdtemp(join(tmpdir(), 'bridge-config-'));
+  t.after(() => rm(config, { recursive: true, force: true }));
+  await write(join(config, 'projects.json'), JSON.stringify([{ root, stopped_minutes: 60 }, { root: '/other/project', stopped_minutes: 5 }]));
+  assert.equal(await readQuietMinutes(root, config), 60);
+  assert.equal(await readQuietMinutes('/unlisted/project', config), 30);
+  assert.equal(await readQuietMinutes(root, join(config, 'absent')), 30);
+});
+
+test('the exact local worktree worker wins over a newer worker of the same slug in another project', () => {
+  const local = agent('local-worker', { status: 'running', task: 'fixture', stage: 'build', updatedAt: '2026-12-09T11:55:00Z', cwd: join(root, 'trees/fixture'), parent: 'local-fo' });
+  const foreign = agent('foreign-worker', { status: 'running', task: 'fixture', stage: 'build', updatedAt: '2026-12-09T11:59:00Z', cwd: '/another/project/trees/fixture', parent: 'foreign-fo' });
+  const row = build([card('fixture', { worktree: 'trees/fixture' })], [foreign, local, agent('local-fo'), agent('foreign-fo')]).cards[0];
+  assert.deepEqual([row.worker?.id, row.firstOfficer?.id], ['local-wo', 'local-fo']);
+  const only = build([card('fixture', { worktree: 'trees/fixture' })], [foreign]).cards[0];
+  assert.equal(only.worker, undefined);
+});
+
+test('the agent listing includes background workers', async t => {
+  const bin = await mkdtemp(join(tmpdir(), 'bridge-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await write(join(bin, 'paseo'), '#!/bin/sh\ncase " $* " in *" --background "*) printf %s \'[{"id":"worker","status":"idle","labels":{"task":"fixture"}}]\';; *) printf %s \'[]\';; esac\n', { mode: 0o700 });
+  const path = process.env.PATH;
+  process.env.PATH = bin + ':' + path;
+  t.after(() => { process.env.PATH = path; });
+  const agents = await new BridgeReader().listAgents();
+  assert.deepEqual(agents.map(entry => entry.id), ['worker']);
+});
+
+test('a pull request number the card records stays visible when the lookup fails', () => {
+  const row = build([card('p', { pr: '#7' })], [], { prs: new Map([[7, 'prReadFailed']]) }).cards[0];
+  assert.deepEqual([row.pr?.number, row.pr?.state, row.missing.pr], [7, undefined, 'prReadFailed']);
+});
+
+test('a delivered notice of a card that is no longer open is carried as an orphan row, so the tile and its filter count the same set', () => {
+  const notice = { id: 'n1', kind: 'stopped-work', queuedAt: '2026-12-09T10:00:00Z', notifiedAt: '2026-12-09T10:01:00Z', root, workflow: join(root, 'docs/dev'), slug: 'closed' };
+  const rows = build([card('open')], [], { notices: [notice] }).cards;
+  const orphans = orphanNotices([notice], rows);
+  assert.equal(bridgeNumbers(rows, 0, [notice], now).undelivered, rows.filter(row => row.undelivered > 0).length + orphans.length);
+  assert.deepEqual(orphans.map(entry => [entry.id, entry.workflow, entry.slug]), [['n1', 'dev', 'closed']]);
+});
+
+test('every old watch record is returned, not only the first hundred', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-old-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'watches'));
+  for (let n = 0; n < 101; n++) {
+    const id = 'w-' + n.toString(16).padStart(6, '0');
+    await write(join(dir, 'watches', id + '.json'), JSON.stringify({ id, created_at: '2026-12-08T00:00:00Z' }));
+  }
+  const result = await readOldWatches(dir, '2026-12-09');
+  assert.deepEqual([result.count, result.rows.length], [101, 101]);
+});
+
+test('a card worktree value outside the project or not a registered worktree is never handed to git', async t => {
+  const { project, git } = await workflows(t);
+  const evil = await mkdtemp(join(tmpdir(), 'bridge-evil-'));
+  t.after(() => rm(evil, { recursive: true, force: true }));
+  const marker = join(evil, 'ran');
+  const identity = ['-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false'];
+  const inside = (folder: string, ...args: string[]) => execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8' });
+  inside(evil, 'init', '-b', 'main');
+  inside(evil, 'commit', '--allow-empty', '-m', 'x');
+  await write(join(evil, 'hook.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o700 });
+  inside(evil, 'config', 'core.fsmonitor', join(evil, 'hook.sh'));
+  const unregistered = join(project, 'unregistered');
+  await mkdir(unregistered);
+  inside(unregistered, 'init', '-b', 'main');
+  inside(unregistered, 'commit', '--allow-empty', '-m', 'x');
+  git('commit', '--allow-empty', '-m', 'base');
+  git('worktree', 'add', '-q', '-b', 'real', join(project, '.worktrees', 'real'));
+  const card = (slug: string, worktree: string) => writeFile(join(project, 'docs/dev', slug + '.md'), `---\ntitle: ${slug}\nstatus: build\nworktree: ${worktree}\n---\n`);
+  await card('absolute', evil);
+  await card('parent', '../' + evil.split('/').pop());
+  await card('dotted', '.worktrees/../unregistered');
+  await card('plain', 'unregistered');
+  await card('real', '.worktrees/real');
+  const read = await new CardReader().cards(project);
+  const stamps = Object.fromEntries(read.cards.map(entry => [entry.slug, entry.treeUpdated]));
+  assert.deepEqual([stamps.absolute, stamps.parent, stamps.dotted, stamps.plain], [undefined, undefined, undefined, undefined]);
+  assert.ok(stamps.real);
+  await assert.rejects(readFile(marker));
+});
+
+test('a card moved to a new stage on disk but not committed starts at the file time and the current marker is on that stage', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: intake\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record card');
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: build\n---\n');
+  const read = await new CardReader().cards(project);
+  const [entry] = build(read.cards, []).cards;
+  assert.equal(entry.stage, 'build');
+  const last = entry.steps.at(-1)!;
+  assert.deepEqual([last.event, last.to, last.detail], ['stage', 'build', 'uncommitted']);
+  assert.equal(entry.stageSince, last.time);
+  assert.notEqual(entry.stageSince, read.cards[0].steps.at(-1)?.time);
+});
+
+test('a quiet time below one minute is accepted as the watcher accepts it', async t => {
+  const config = await mkdtemp(join(tmpdir(), 'bridge-config-'));
+  t.after(() => rm(config, { recursive: true, force: true }));
+  await write(join(config, 'projects.json'), JSON.stringify([{ root, stopped_minutes: 0.5 }]));
+  assert.equal(await readQuietMinutes(root, config), 0.5);
+  const old = '2026-12-09T11:58:00Z';
+  assert.equal(build([card('a', { updated: old })], [], { quietMinutes: 0.5 }).cards[0].stalled, true);
+});

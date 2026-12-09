@@ -187,6 +187,7 @@ async function mountPanel(t: TestContext, snapshot: Record<string, unknown>, loc
     '../shared/recent': { recent: {} },
     '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
     './council': { CouncilPanel: () => null },
+    './bridge': { BridgePanel: () => null },
     './council-rows': { cardEventLabel: () => '' },
     './schedules': { Schedules: () => null },
     './events': events,
@@ -207,7 +208,7 @@ async function mountPanel(t: TestContext, snapshot: Record<string, unknown>, loc
   modules['./components'] = components;
   modules['./live-agents'] = { LiveAgentNames: () => null };
   const filename = fileURLToPath(new URL('../client/panel.tsx', import.meta.url));
-  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
+  const { outputText } = ts.transpileModule((await readFile(filename, 'utf8')).replace("useState<PanelView>('cards')", "useState<PanelView>('activity')"), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   });

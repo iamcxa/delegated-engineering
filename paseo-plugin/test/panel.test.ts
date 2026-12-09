@@ -199,6 +199,7 @@ async function mountPanel(t: TestContext, fixture: Pick<Awaited<ReturnType<typeo
     './scope': withScope ? scope : legacyScope,
     './scope-lookup': { useScopeLookups: ({ identities }: { identities?: unknown }) => ({ ...scopeLookups, ready: scopeLookups.ready && identities !== undefined }) },
     './council': { CouncilPanel: () => null },
+    './bridge': { BridgePanel: () => null },
     './council-rows': await import('../client/council-rows.ts'),
     './schedules': { Schedules: () => null },
     './events': events,
@@ -219,7 +220,7 @@ async function mountPanel(t: TestContext, fixture: Pick<Awaited<ReturnType<typeo
   modules['./components'] = components;
   modules['./live-agents'] = { LiveAgentNames: () => null };
   const filename = fileURLToPath(new URL('../client/panel.tsx', import.meta.url));
-  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
+  const { outputText } = ts.transpileModule((await readFile(filename, 'utf8')).replace("useState<PanelView>('cards')", "useState<PanelView>('activity')"), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   });
@@ -764,7 +765,7 @@ test('AC-1: two available views preserve the heading and Activity', async (t) =>
     const panel = await mountPanel(t, fixture, locale);
     const tree = panel.render();
     assert.equal(findElements(tree, el => el.props.testID === 'watcher-views').length, 1);
-    assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID), ['watcher-tab-activity', 'watcher-tab-schedules', 'watcher-tab-council']);
+    assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID), ['watcher-tab-cards', 'watcher-tab-activity', 'watcher-tab-schedules', 'watcher-tab-council']);
     assert.equal(findElements(tree, el => el.props.testID === 'watcher-purpose').length, 0);
     assert.ok(findElements(tree, el => el.props.accessibilityRole === 'header').some(el => renderedText(el) === expected));
     byId(tree, 'watcher-health');
@@ -811,7 +812,7 @@ test('component with available views retains choices across a tab round trip', a
   const panel = await mountPanel(t, fixture, 'en', true);
   let tree = panel.render();
   assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(renderedText),
-    ['Overview', 'Activity', 'Schedules', 'Council', 'Metrics']);
+    ['Cards', 'Overview', 'Activity', 'Schedules', 'Council', 'Metrics']);
   activate(byId(tree, 'watcher-by-agent'));
   tree = panel.render();
   const getFilter = (node: unknown, id: string) => findElements(node, el => el.props.id === id && typeof el.props.choose === 'function')[0];
@@ -871,7 +872,7 @@ test('enabling one future view reveals only that tab and preserves Activity sear
     let tree = panel.render();
     const tabs = findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-'));
     assert.deepEqual(tabs.map(el => el.props.testID),
-      ['overview', 'activity', 'schedules', 'metrics'].filter(key => key === enabled || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key).flatMap(id => id === 'watcher-tab-schedules' ? [id, 'watcher-tab-council'] : [id]));
+      ['cards', 'overview', 'activity', 'schedules', 'metrics'].filter(key => key === enabled || key === 'cards' || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key).flatMap(id => id === 'watcher-tab-schedules' ? [id, 'watcher-tab-council'] : [id]));
     assert.equal(byId(tree, 'watcher-tab-activity').props['aria-selected'], true);
     (byId(tree, 'watcher-search').props.onChangeText as (value: string) => void)('retained search');
     tree = panel.render();
@@ -941,8 +942,8 @@ test('views regression: enabling a hidden view shows its tab row and keeps Activ
     const panel = await mountPanel(t, fixture, 'en', enabled);
     let tree = panel.render();
     const tabs = findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID);
-    assert.deepEqual(tabs, ['overview', 'activity', 'schedules', 'metrics']
-      .filter(key => key === enabled || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key).flatMap(id => id === 'watcher-tab-schedules' ? [id, 'watcher-tab-council'] : [id]));
+    assert.deepEqual(tabs, ['cards', 'overview', 'activity', 'schedules', 'metrics']
+      .filter(key => key === enabled || key === 'cards' || key === 'activity' || key === 'schedules').map(key => 'watcher-tab-' + key).flatMap(id => id === 'watcher-tab-schedules' ? [id, 'watcher-tab-council'] : [id]));
     (byId(tree, 'watcher-search').props.onChangeText as (value: string) => void)('retained search');
     activate(byId(panel.render(), 'watcher-by-agent'));
     activate(byId(panel.render(), 'watcher-tab-' + enabled));

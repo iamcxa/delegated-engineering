@@ -105,7 +105,7 @@ export function indexCatalog(catalog: Agent[]): Map<string, Agent | null> {
 }
 
 export function registrarKey(event: Event) {
-  return identityKey(event.registrar);
+  return event.registrar ? identityKey(event.registrar) : event.registrarSeat ? 'seat' : identityKey(null);
 }
 
 function groupIdentity(event: Event): Identity | null {
