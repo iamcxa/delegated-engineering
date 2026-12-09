@@ -347,13 +347,33 @@ class ReplacementTest(unittest.TestCase):
                                     options="2"), (0, "his A: gpt-6.2-astra names PROTOCOL H2"))
 
     def test_review_round_one_requires_two_families_to_cast_votes(self):
-        lines = members("out — quota", "A", "out — quota")
+        lines = members("out — failed twice", "A", "out — failed twice")
         vote = "- gpt-6.2-sol (high) for gemini-4-neon: A — agrees\n"
         for attempt in ("", "- claude-sonnet-5-5 (medium) for gemini-4-neon: out — quota too\n"):
             with self.subTest(attempt=attempt):
                 code, output = self.tally(lines + attempt + vote)
                 self.assertEqual(code, 2)
                 self.assertIn("at least two model families", output)
+
+    def test_one_family_may_sit_when_every_other_family_is_out_of_quota(self):
+        lines = members("out — quota", "A", "out — quota")
+        vote = "- gpt-6.2-sol (high) for gemini-4-neon: A — agrees\n"
+        self.assertEqual(self.tally(lines + vote), (0, "ruled A"))
+        half = members("out — quota", "A", "out — failed twice")
+        code, output = self.tally(half + vote)
+        self.assertEqual(code, 2)
+        self.assertIn("at least two model families", output)
+
+    def test_same_family_replacement_needs_every_other_family_out_of_quota(self):
+        replacements = ("- claude-sonnet-5-5 (medium) for claude-fable-5-2: A — agrees\n"
+                        "- gpt-6.2-sol (high) for gpt-6.2-astra: A — agrees\n")
+        self.assertEqual(self.tally(members("out — quota", "out — quota", "out — quota") + replacements),
+                         (0, "ruled A"))
+        for gemini in ("out — failed twice", "A — still here"):
+            with self.subTest(gemini=gemini):
+                code, output = self.tally(members("out — quota", "out — quota", gemini) + replacements)
+                self.assertEqual(code, 2)
+                self.assertIn("same family", output)
 
     def test_review_round_one_an_out_replacement_leaves_the_seat_open(self):
         lines = members("A", "B", "out — quota")

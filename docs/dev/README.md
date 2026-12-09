@@ -86,7 +86,7 @@ A rejection returns to `build` without asking him and adds one to `returns`. The
 The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`.
 
 - **Outputs:** the review's slug and its `verdict: PASSED`. The first officer then sees the pull request merged under PROTOCOL 11 before `learn` starts.
-- **Bad:** a review by the worker that built it, or on the builder's model family.
+- **Bad:** a review by the worker that built it, or on the builder's model family while another family is available.
 
 ### `learn`
 

@@ -6,7 +6,7 @@
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
                                -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
-                               seat as `out — <why>`; votes must come from at least two model families), or an
+                               seat as `out — <why>`; votes must come from at least two model families unless every other family is `out — quota`), or an
                                answer names no option of the card or no PROTOCOL item that keeps it his. A key seat
                                may hand a ruling back on dissent or by naming a PROTOCOL item, but does not vote
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
@@ -95,6 +95,7 @@ KEY_SEAT = re.compile(r"^[ \t]*[-*][ \t]+key[ \t]+([\w.-]+(?::[\w.-]+)*):[ \t]*"
                       rf"(?:(?:his[ \t]+{ITEM}[ \t]*:[ \t]*)?([A-Z])|out)"
                       r"[ \t]*(?:—|-)[ \t]*(\S.*?)[ \t]*$")
 OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
+QUOTA_OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*quota\b")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
 
@@ -138,7 +139,8 @@ def unfenced(text):
 def tally(text):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
     option it would recommend to him. An `out — <why>` seat does not vote; its replacement may vote instead.
-    Votes must come from at least two model families. Any `his` hands the question to him with the
+    Votes must come from at least two model families, and a replacement must be of another family than the seat
+    it replaces; both yield when every other family has a seat recorded `out — quota…`. Any `his` hands the question to him with the
     most recommended option; two on one option rule it; all different options hand it to him."""
     kind = classify(text)
     if kind is None:
@@ -177,6 +179,14 @@ def tally(text):
             alternates = {model: (family, reasoning) for family, model, reasoning in seated(other)}
         except ValueError as error:
             return None, str(error)
+    quota_out = set()
+    for model, _, replaced, answer in answers:
+        if QUOTA_OUT.match(answer):
+            if not replaced:
+                quota_out.add(want[model][0])
+            elif model in alternates:
+                quota_out.add(alternates[model][0])
+    all_families = {provider for _, provider in PROVIDERS}
     choices, his = [], []
     voting_families = set()
     for model, reasoning, replaced, answer in answers:
@@ -188,7 +198,7 @@ def tally(text):
             if model not in alternates:
                 return None, f"{model} is not in the {level} row of {TABLE.name}"
             family, expected = alternates[model]
-            if family == want[replaced][0]:
+            if family == want[replaced][0] and not (all_families - {family}) <= quota_out:
                 return None, f"{model} is of the same family as {replaced}"
             if reasoning != expected:
                 return None, f"{model} sat at {reasoning}; the {level} row seats it at {expected}"
@@ -214,7 +224,7 @@ def tally(text):
             his.append(f"{model} names PROTOCOL {item}")
     if len(choices) < 2:
         return None, "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"
-    if len(voting_families) < 2:
+    if len(voting_families) < 2 and not (all_families - voting_families) <= quota_out:
         return None, "a council needs votes from at least two model families"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
