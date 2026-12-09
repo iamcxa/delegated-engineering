@@ -1,6 +1,6 @@
 # Delegated engineering, minimal
 
-The Captain works with one first officer. Four workflows form one loop, and PROTOCOL.md is the whole agreement, one page.
+The Captain works with one first officer. Four workflows form one loop, a fifth, the council, decides in his place the questions that are not his, and PROTOCOL.md is the whole agreement, one page.
 
 ```mermaid
 flowchart LR
@@ -8,6 +8,11 @@ flowchart LR
   D <-->|findings and verdict| R[review: intake, review, repair, closed]
   D -->|one entry per task in LEARNING.md| L[learn: proposed, trial, closed]
   L -->|an accepted change is planned and built like any work| P
+  C[council: frame, check, deliberate, rule]
+  P -.->|a question not his| C
+  D -.-> C
+  R -.-> C
+  L -.-> C
 ```
 
 | Workflow | Page | Entry |
@@ -16,6 +21,7 @@ flowchart LR
 | Dev | workflows/dev/workflow/README.md | `delegated-engineering:dev` |
 | Review | workflows/review/workflow/README.md | `delegated-engineering:review` |
 | Learn | workflows/learn/workflow/README.md | `delegated-engineering:learn` |
+| Council | workflows/council/workflow/README.md | `delegated-engineering:council` |
 
 The watcher (`delegated-engineering:watcher`) stands beside them. What is not built is in LATER.md.
 
@@ -34,9 +40,9 @@ The marketplace is named `de-next` so that it can stand beside an earlier instal
 
 ## Use in a project
 
-Copy the four workflow pages to `docs/plan/README.md`, `docs/dev/README.md`, `docs/review/README.md` and `docs/learn/README.md`, and `workflows/learn/LEARNING.template.md` to `LEARNING.md` at the project root. Beside each of the four pages add the line `.spacedock-state/` to a `.gitignore`, creating the file if it is not there. Commit all nine files on the project's trunk before the first plan: a dispatched worker's worktree holds only what is committed.
+Copy the five workflow pages to `docs/plan/README.md`, `docs/dev/README.md`, `docs/review/README.md`, `docs/learn/README.md` and `docs/council/README.md`, and `workflows/learn/LEARNING.template.md` to `LEARNING.md` at the project root. Beside each of the five pages add the line `.spacedock-state/` to a `.gitignore`, creating the file if it is not there. Commit all eleven files on the project's trunk before the first plan: a dispatched worker's worktree holds only what is committed.
 
-The source pages declare `state: .spacedock-state` (split root): a workflow's cards live on the branch `spacedock-state/<workflow>` of the private repository `iamcxa/delegated-engineering-private`, cloned at `docs/<workflow>/.spacedock-state` (each `docs/<workflow>/.gitignore` ignores that path), so a pull request in this repository carries code and method, not cards. A page that says `state: $inline` keeps its cards beside the page. On every fresh clone, once per workflow (`dev`, `review`, `plan`, `learn`): `git clone -b spacedock-state/<workflow> https://github.com/iamcxa/delegated-engineering-private.git docs/<workflow>/.spacedock-state`. Never `spacedock state init` for this repository: it fetches only from `origin`, the code repository, and fails with `couldn't find remote ref`; a git worktree at that path makes `spacedock state commit` push to the code repository. The scripts here (`scope_check.py audit`, `close_cleanup.py`, `learn.py`, the triage check) stop and name the clone command when the checkout is missing, never reporting an empty result. To adopt split root for another workflow whose cards are already on the trunk, seed its branch with `git subtree split --prefix=docs/<workflow> -b spacedock-state/<workflow>` (not a squashed copy: `scripts/learn.py check` reads the card history) and, when the branch already exists on the records repository, join it with `git merge -s ours --allow-unrelated-histories <remote>/spacedock-state/<workflow>` so the push is a fast-forward; then remove the cards from the trunk. A project starting from nothing has no such branch to clone: in an empty scratch repository, `git commit --allow-empty -m "seed workflow state"`, then `git push <records repository> HEAD:refs/heads/spacedock-state/plan HEAD:refs/heads/spacedock-state/dev HEAD:refs/heads/spacedock-state/review HEAD:refs/heads/spacedock-state/learn`, then, back in the project's own checkout, run the clone command above once per workflow with that records repository in place of the URL.
+The source pages declare `state: .spacedock-state` (split root): a workflow's cards live on the branch `spacedock-state/<workflow>` of the private repository `iamcxa/delegated-engineering-private`, cloned at `docs/<workflow>/.spacedock-state` (each `docs/<workflow>/.gitignore` ignores that path), so a pull request in this repository carries code and method, not cards. A page that says `state: $inline` keeps its cards beside the page. On every fresh clone, once per workflow (`dev`, `review`, `plan`, `learn`, `council`): `git clone -b spacedock-state/<workflow> https://github.com/iamcxa/delegated-engineering-private.git docs/<workflow>/.spacedock-state`. Never `spacedock state init` for this repository: it fetches only from `origin`, the code repository, and fails with `couldn't find remote ref`; a git worktree at that path makes `spacedock state commit` push to the code repository. The scripts here (`scope_check.py audit`, `close_cleanup.py`, `learn.py`, the triage check) stop and name the clone command when the checkout is missing, never reporting an empty result. To adopt split root for another workflow whose cards are already on the trunk, seed its branch with `git subtree split --prefix=docs/<workflow> -b spacedock-state/<workflow>` (not a squashed copy: `scripts/learn.py check` reads the card history) and, when the branch already exists on the records repository, join it with `git merge -s ours --allow-unrelated-histories <remote>/spacedock-state/<workflow>` so the push is a fast-forward; then remove the cards from the trunk. A project starting from nothing has no such branch to clone: in an empty scratch repository, `git commit --allow-empty -m "seed workflow state"`, then `git push <records repository> HEAD:refs/heads/spacedock-state/plan HEAD:refs/heads/spacedock-state/dev HEAD:refs/heads/spacedock-state/review HEAD:refs/heads/spacedock-state/learn HEAD:refs/heads/spacedock-state/council`, then, back in the project's own checkout, run the clone command above once per workflow with that records repository in place of the URL.
 
 The pages a project copied are its own; it may change them. A lesson that would change a skill or `PROTOCOL.md` comes back to this repository, not as an edit to the installed plugin copy. A project's `LEARNING.md` entries, one per closed task, stay in that project's `LEARNING.md`, under `# Entries`.
 
@@ -44,4 +50,4 @@ This repository is public. On every fresh clone, also run `git config core.hooks
 
 ## This repository uses itself
 
-Its own work runs through the same four workflows: the adopted pages are under `docs/plan`, `docs/dev`, `docs/review` and `docs/learn`, and its entries are in `LEARNING.md`. The pages under `workflows/` are the source that other projects copy; the copies under `docs/` change only through the learning workflow.
+Its own work runs through the same five workflows: the adopted pages are under `docs/plan`, `docs/dev`, `docs/review`, `docs/learn` and `docs/council`, and its entries are in `LEARNING.md`. The pages under `workflows/` are the source that other projects copy; the copies under `docs/` change only through the learning workflow.
