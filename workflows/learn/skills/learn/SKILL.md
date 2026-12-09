@@ -20,10 +20,11 @@ You did not build, verify or review this task. Work from records, not from anyon
 
 1. Run `python3 <package>/scripts/learn.py entry <workflow dir> <slug>` and append what it prints at the end of the project's `LEARNING.md`, under `# Entries`. Change none of its numbers; a number it could not read stays `unknown`.
 2. Read the records: the task card and its gate records, `git log` for the card (with a state checkout, `git -C docs/<w>/.spacedock-state log`, read from the main checkout's path even when you work in a task worktree) and for the pull request's branch, the review card's `## Findings`, and any notes the first officer committed beside its cards.
-3. Fill the two lines, each with the record it rests on (a file and line, a commit, a finding id):
+3. Run `python3 <package>/scripts/decision_ledger.py <state dir> --gaps <slug>`, where `<state dir>` is what `python3 <package>/scripts/state_root.py docs/<w>` prints for the task's workflow (the script reads that workflow page's `adr-path:`; pass `--adr <dir>` to override) and report each line it prints as a gap in your report, not in the entry: a Captain ruling with no `Ruling: <ref> | ADR: ...` mark naming it, a Captain gate reason with no usable declaration line, and a `Precedent:` that does not quote its ADR's Words line. Then read each Captain resolution of the closed card against its gate question (the question is in the briefing's `index.json`) and report one where an `Override:` line is missing where his choice differs from the stated recommendation; the script does not compare them. The script covers gate records only (its last line says so). Also read the closed card's sections that carry his words outside gates (feedback, first officer notes, `His rulings`, review dispositions that quote him): for each binding ruling there, look for an ADR file or a `Ruling: <ref> | ADR: <path, number or none — reason>` mark, and report each that has neither; an exchange the card does not record is outside what the records show. No lines before the coverage line and nothing found there is `no ADR gaps`; exit 2 is a failed check, reported as such.
+4. Fill the two lines, each with the record it rests on (a file and line, a commit, a finding id):
    - `Hurt:` what cost time, a return or a question to him that the method could have prevented. `nothing` when the records show nothing.
    - `Skipped:` a step the method required that changed nothing in this task. `nothing` when there was none.
-4. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
+5. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
 
 ## The nightly pass (a dispatched worker, by hand, one day)
 
