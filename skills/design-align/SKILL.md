@@ -14,7 +14,7 @@ The calling card is the plan card or the development card; for a direct request 
 
 ## The six answers
 
-Before anything is shown to him, the calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6. Write each as you reach it, also when you stop at that part to wait for him or to leave.
+Before anything is shown to him, the calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; a `Design:` line is not one of them. Write each as you reach it, also when you stop at that part to wait for him or to leave.
 
 1. Does the work change something he sees, and is there a design he said yes to?
 2. Does an existing tool already do this, and has he been asked in words what he wants?
@@ -27,7 +27,7 @@ A part that has nothing to read or open says so in its answer.
 
 ## 1. When to enter
 
-Ask two things: does the work change something he sees, and is there a design he said yes to for it? Changed and no such design: go on. Otherwise leave and say why in one line. Something he calls a proof of concept leaves, and skips every step below.
+Ask two things: does the work change something he sees, and is there a design he said yes to for it? Text a script or command prints for him to read is something he sees; a change he cannot see or read (a refactor, an internal rename) is not. Changed and no such design: go on. Otherwise leave and say why in one line. Something he calls a proof of concept leaves, and skips every step below.
 
 ## 2. Before any picture
 
@@ -63,4 +63,4 @@ The file is inside the worktree or on the canvas, and you opened that exact path
 
 ## 7. What comes out
 
-His yes in his words, and one line on the calling card: `Design: <path>`. For a development task the card is its scope, and `Design:` there is the line the verify stage reads.
+His yes in his words, and one line on the calling card: `Design: <path>`. Write it only after his yes, never as a placeholder; until then the card has no `Design:` line. For a development task the card is its scope, and `Design:` there is the line the verify stage reads.
