@@ -4,7 +4,8 @@
   scope_check.py [check] <card>   exit 0 and `ok` when `## Scope` holds `Inputs:`, `Outputs:`, `Crosses:`, `Shortest path:`,
                                   `Does not touch:` and `Why not shorter:`, and a
                                   `Contract: <place> -> <place>: <text>` line for each pair of neighbouring places in
-                                  `Crosses:` (anything but `none`); exit 1 and one line per missing item; exit 2 when
+                                  `Crosses:` (anything but `none`), and no `Proved by:`, `Proofs:` or `Proof:` line names a search command
+                                  (`grep`, `rg`, `ripgrep`); exit 1 and one line per missing or refused item; exit 2 when
                                   the file or its `## Scope` is missing
   scope_check.py guard            a host hook: one tool call as JSON on stdin; exit 2 refuses `spacedock gate prepare
                                   <slug>` on a task of the development workflow while the check refuses its card
@@ -27,6 +28,8 @@ import learn  # noqa: E402  (the guard finds trunk, workflow pages and cards the
 import state_root  # noqa: E402
 
 LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order|Shortest path|Does not touch|Why not shorter):(?:\*\*)?[ \t]*(.*)$", re.M)
+PROOF = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Proved by|Proofs|Proof):(?:\*\*)?[ \t]*(.*)$", re.M)
+SEARCH = re.compile(r"(?<![A-Za-z0-9_-])(?:grep|rg|ripgrep)(?![A-Za-z0-9_-])")
 CONTRACT = re.compile(r"(.+?)[ \t]*->[ \t]*(.+?):[ \t]*\S")
 
 
@@ -76,6 +79,9 @@ def lacks(text):
             for x, y in zip(names, names[1:]):
                 if {place(x), place(y)} not in stated:
                     out.append(f"Contract: {x} -> {y}: is missing (a boundary named in Crosses:)")
+    for name, value in PROOF.findall(found.group(1)):
+        if SEARCH.search(value):
+            out.append(f"{name}: names a search command; a proof is a program run or a walk")
     return out
 
 
