@@ -50,7 +50,7 @@ class CheckTests(unittest.TestCase):
               '# reader: printer.py', 'assert result.stdout == "printed output text in a line"',
               '# reader: reader.py', 'assert page.read_text() == "page wording here"',
               'assert result.returncode == 1', 'assert count == 2', 'assert value == "ready"',
-              'assert ok, "a failure message"', 'data = json.loads(result.stdout)', 'assert data["value"] == "structured text value"', 'assert normalize_name("  blue   sky  ") == "Blue Sky"', 'captured = result.stdout', 'assert captured == "captured output here"', '"# reader: reader.py"', 'assert result.stdout == "printed output text"']
+              'assert ok, "a failure message"', 'data = json.loads(result.stdout)', 'assert data["value"] == "structured text value"', 'assert normalize_name("  blue   sky  ") == "Blue Sky"', 'assert normalize_name("output result") == "Output Result"', 'captured = result.stdout', 'assert captured == "captured output here"', '"# reader: reader.py"', 'assert result.stdout == "printed output text"']
         js = ['assert.equal(result.stdout, "old printed text");',
               'assert.equal(page.readFile("guide.md"), "page wording here");',
               'assert.equal(result.stderr, "error sentence here");',
@@ -62,9 +62,16 @@ class CheckTests(unittest.TestCase):
         self.write('test_sample.py', '\n'.join(py) + '\n')
         self.write('sample.test.mjs', '\n'.join(js) + '\n')
         self.commit()
-        expected = {('test_sample.py', n) for n in (2, 3, 4, 8, 10, 12, 23, 25)} | {('sample.test.mjs', n) for n in (2, 3, 4, 8, 13, 15, 18, 20)}
+        expected = {('test_sample.py', n) for n in (2, 3, 4, 8, 10, 12, 24, 26)} | {('sample.test.mjs', n) for n in (2, 3, 4, 8, 13, 15, 18, 20)}
         self.assertEqual(self.run_check(), (1, expected))
         self.assertEqual(self.run_check(cwd=self.root / 'subdir'), (1, expected))
+
+    def test_caught_exception_message(self):
+        self.write('other', 'x')
+        self.commit()
+        self.write('test_error.py', 'def test_error():\n    try:\n        raise ValueError()\n    except ValueError as e:\n        assert str(e) == "unable to complete operation"\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('test_error.py', 5)}))
 
     def test_path_with_spaces(self):
         self.write('a', 'x')

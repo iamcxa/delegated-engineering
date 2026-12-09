@@ -108,12 +108,19 @@ def source_aliases(text, python):
     assignments = []
     if python:
         for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.ExceptHandler) and node.name:
+                assignments.append((node.name, 'exception'))
+            if isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if isinstance(item.optional_vars, ast.Name) and isinstance(item.context_expr, ast.Call) and isinstance(item.context_expr.func, ast.Attribute) and item.context_expr.func.attr.startswith('assertRaises'):
+                        assignments.append((item.optional_vars.id, 'exception'))
             if isinstance(node, ast.Assign):
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         assignments.append((target.id, ast.get_source_segment(text, node.value) or ''))
     else:
         assignments = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*([^;\n]+)', text)
+        assignments.extend((name, 'exception') for name in re.findall(r'\bcatch\s*\(\s*([\w$]+)\s*\)', text))
     aliases = {}
     for _ in range(len(assignments) + 1):
         previous = dict(aliases)
@@ -155,7 +162,7 @@ def check_tests(plugin_root, args):
                 for literal in literals:
                     code = re.sub(r'''(["'`])(?:\\.|(?!\1).)*?\1''', '', segment)
                     sources = ' '.join(value for name, value in aliases.items() if re.search(r'\b' + re.escape(name) + r'\b', code))
-                    context = (segment + ' ' + sources).lower()
+                    context = (code + ' ' + sources).lower()
                     from_page = any(literal in page for page in pages)
                     if not from_page and not re.search(r'\b(?:stdout|stderr|output|out|err|error|exception|page|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', context, re.I):
                         continue
