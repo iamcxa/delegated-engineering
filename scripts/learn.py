@@ -50,6 +50,9 @@ def git(where, *args):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+RULINGS_TIMEOUT = 20
+
+
 def main_root(start):
     """The first worktree of the repository holding `start`: a worker's worktree must read the trunk's records."""
     listing = git(start, "worktree", "list", "--porcelain")
@@ -680,14 +683,21 @@ def main(argv):
         hook = "--hook" in argv
         rest = [a for a in argv[2:] if a != "--hook"]
         project = main_root(rest[0] if rest else ".")
-        if (project / "docs/plan/.spacedock-state/rulings.md").is_file():
-            ran = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"],
-                                 cwd=project, capture_output=True, text=True)
-            if ran.returncode == 1:
-                print("Rulings with no ADR mark (de check rulings):\n" + "\n".join("- " + l for l in ran.stdout.splitlines()))
-            elif ran.returncode:
-                reason = ran.stderr.strip().splitlines()[-1] if ran.stderr.strip() else "no reason given"
-                print(f"Rulings check could not read Progress or its baseline: {reason}")
+        plan_state = project / "docs/plan/.spacedock-state"
+        if (plan_state / "rulings.md").is_file():
+            try:
+                ran = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"],
+                                     cwd=project, capture_output=True, text=True, timeout=RULINGS_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                print(f"Rulings check did not finish within {RULINGS_TIMEOUT}s and was skipped.")
+            else:
+                if ran.returncode == 1:
+                    print("Rulings with no ADR mark (de check rulings):\n" + "\n".join("- " + l for l in ran.stdout.splitlines()))
+                elif ran.returncode:
+                    reason = ran.stderr.strip().splitlines()[-1] if ran.stderr.strip() else "no reason given"
+                    print(f"Rulings check could not read Progress or its baseline: {reason}")
+        elif plan_state.is_dir():
+            print("Rulings check skipped: the baseline ledger docs/plan/.spacedock-state/rulings.md is missing.")
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))

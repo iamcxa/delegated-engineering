@@ -4,9 +4,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-MARK = re.compile(r'^\s*(?:[-*]\s*)?Ruling:\s*(\S+)\s*\|\s*ADR:\s*(?:(?!none\b)\S[^|\n]*|none\s*—\s*\S.*)\s*$', re.M)
-QUESTION = re.compile(r'\bQ(\d+)\b')
-CAPTAIN = re.compile(r'by:\s*["\']?person:captain["\']?\s*\n\s*at:\s*["\']?([0-9T:.\-]+Z?)')
+PROGRESS_TIMEOUT = 10
+MARK = re.compile(r'^[ \t]*(?:[-*][ \t]*)?Ruling:[ \t]*(\S+)[ \t]*\|[ \t]*ADR:[ \t]*(?:(?!none\b)[^\s|][^|\n]*|none[ \t]*—[ \t]*\S[^\n]*)[ \t]*$', re.M)
+LEADING_Q = re.compile(r'(?m)^\s*reason:\s*["\']?Q(\d+)\s+\S')
+CAPTAIN_BY = re.compile(r'(?m)^\s*by:\s*["\']?person:captain["\']?\s*$')
+AT = re.compile(r'(?m)^\s*at:\s*["\']?([0-9T:.\-]+Z?)')
+STATE = re.compile(r'(?m)^["\']?state["\']?[ \t]*:[ \t]*(.*?)[ \t]*$')
 
 
 def moment(text):
@@ -15,16 +18,20 @@ def moment(text):
 
 
 def front_matter(body):
-    parts = body.split('---', 2)
-    return parts[1] if body.startswith('---') and len(parts) == 3 else ''
+    found = re.match(r'---[ \t]*\n(.*?\n)---[ \t]*(?:\n|$)', body, re.S)
+    return found.group(1) if found else ''
+
+
+def state_folder(page):
+    found = STATE.search(page.read_text())
+    value = re.sub(r'\s+#.*$', '', found.group(1)).strip().strip('"\'') if found else '$inline'
+    return page.parent if value in ('$inline', '') else page.parent / value
 
 
 def state_cards(root):
     cards = []
     for page in sorted((root / 'docs').glob('*/README.md')):
-        if not re.search(r'(?m)^state:\s*\.spacedock-state\s*$', page.read_text()):
-            continue
-        state = page.parent / '.spacedock-state'
+        state = state_folder(page)
         if not state.is_dir():
             raise ValueError(f'{state}: state checkout missing')
         cards.extend(p for p in state.glob('*.md') if p.name not in ('README.md', 'rulings.md'))
@@ -35,13 +42,43 @@ def state_cards(root):
 
 
 def progress_answers(root):
-    result = subprocess.run(['paseo-progress', 'show'], cwd=root, capture_output=True, text=True)
+    try:
+        result = subprocess.run(['paseo-progress', 'show'], cwd=root, capture_output=True, text=True, timeout=PROGRESS_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'paseo-progress show did not finish within {PROGRESS_TIMEOUT}s')
     if result.returncode:
         raise ValueError('paseo-progress show failed: ' + (result.stderr.strip() or result.stdout.strip() or str(result.returncode)))
-    section = re.search(r'(?m)^Answered\s*$\n((?:[ \t]+.*\n|\n)*)', result.stdout)
+    section = re.search(r'(?m)^Answered[ \t]*$\n((?:[ \t]+.*(?:\n|$)|\n)*)', result.stdout)
     if not section:
         raise ValueError('paseo-progress show: Answered section missing')
-    return {int(n) for n in re.findall(r'(?m)^\s*Q(\d+)\s+\(.*\):\s*\S', section.group(1))}
+    records = []
+    for line in section.group(1).splitlines():
+        if re.match(r'\s+Q\d+\b', line):
+            records.append(line.strip())
+        elif line.strip() and records:
+            records[-1] += ' ' + line.strip()
+        elif line.strip():
+            raise ValueError(f'paseo-progress show: cannot parse answered line: {line.strip()}')
+    answered = set()
+    for record in records:
+        found = re.match(r'Q(\d+)\s+\(.*\):\s*\S', record, re.S)
+        if not found:
+            raise ValueError(f'paseo-progress show: cannot parse answered record: {record}')
+        answered.add(int(found.group(1)))
+    return answered
+
+
+def resolutions(record):
+    out = []
+    for chunk in re.split(r'(?m)^\s*(?:-\s*)?resolution:\s*$', record)[1:]:
+        chunk = re.split(r'(?m)^\s*application:\s*$', chunk)[0]
+        if not CAPTAIN_BY.search(chunk):
+            continue
+        ident = re.search(r'(?m)^\s*id:\s*["\']?(resolution:[^\s"\']+)', chunk)
+        at = AT.search(chunk)
+        q = LEADING_Q.search(chunk)
+        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at else None, int(q.group(1)) if q else None))
+    return out
 
 
 def check_rulings(plugin_root, args):
@@ -49,7 +86,7 @@ def check_rulings(plugin_root, args):
         print('expected no arguments', file=sys.stderr)
         return 2
     try:
-        root = Path(subprocess.run(['git', 'worktree', 'list', '--porcelain'], capture_output=True, text=True, check=True).stdout.splitlines()[0][9:])
+        root = Path(subprocess.run(['git', 'worktree', 'list', '--porcelain'], capture_output=True, text=True, check=True, timeout=PROGRESS_TIMEOUT).stdout.splitlines()[0][9:])
         answered = progress_answers(root)
         ledger = root / 'docs/plan/.spacedock-state/rulings.md'
         ledger_text = ledger.read_text()
@@ -58,43 +95,48 @@ def check_rulings(plugin_root, args):
         if not baseline or not cutoff:
             raise ValueError(f'{ledger}: Baseline: Q<number> and Baseline-at: <timestamp> lines needed')
         baseline, cutoff = int(baseline.group(1)), moment(cutoff.group(1))
-        contents = {p: p.read_text() for p in state_cards(root)}
         ledger_marks = set(MARK.findall(ledger_text))
-        satisfied = set()
         missing = []
         asked = {}
-        for card, body in contents.items():
+        satisfied = set()
+        for card in state_cards(root):
+            body = card.read_text()
             front = front_matter(body)
-            own = set(MARK.findall(body)) | ledger_marks
+            own = set(MARK.findall(body))
             if card.relative_to(root / 'docs').parts[0] == 'council':
                 name = card.parent.name if card.name == 'index.md' else card.stem
                 decided = re.search(r'(?m)^decided:\s*(\S+)', front)
                 if re.search(r'(?m)^verdict:\s*ruled\s*$', front) and decided and moment(decided.group(1)) > cutoff \
-                        and not {name, f'council:{name}'} & own:
+                        and not {name, f'council:{name}'} & (own | ledger_marks):
                     missing.append(f'council:{name} | {card}')
                 continue
             for record in re.split(r'(?m)^\s*- id:\s*(?=gate:)', front)[1:]:
                 gate = re.match(r'\S+', record).group(0)
-                resolutions = re.findall(r'(?m)^\s*id:\s*["\']?(resolution:[^\s"\']+)', record)
-                stamps = [moment(at) for at in CAPTAIN.findall(record)]
-                questions = {int(n) for n in QUESTION.findall(record)}
-                for q in questions:
-                    asked.setdefault(q, card)
-                if {gate, *resolutions, *(f'Q{q}' for q in questions)} & own:
-                    satisfied.update(questions)
-                    continue
-                if not stamps or max(stamps) <= cutoff:
-                    continue
-                if not any(q in answered and q > baseline for q in questions):
-                    missing.append(f'{gate} | {card}')
+                found = resolutions(record)
+                for ident, at, q in found:
+                    refs = {ident} | ({f'Q{q}'} if q else set()) | ({gate} if len(found) == 1 else set())
+                    if q:
+                        asked.setdefault(q, []).append(card)
+                    if refs & own:
+                        if q:
+                            satisfied.add((q, card))
+                        continue
+                    if at and at > cutoff and not (q and q in answered and q > baseline):
+                        missing.append(f'{gate if len(found) == 1 else ident} | {card}')
         for q in sorted(answered):
-            if q > baseline and q not in satisfied and f'Q{q}' not in ledger_marks:
-                missing.append(f'Q{q} | {asked.get(q, "paseo-progress show")}')
+            if q <= baseline:
+                continue
+            cards = asked.get(q)
+            if cards:
+                if not any((q, card) in satisfied for card in cards):
+                    missing.append(f'Q{q} | {cards[0]}')
+            elif f'Q{q}' not in ledger_marks:
+                missing.append(f'Q{q} | paseo-progress show')
         if missing:
             print('\n'.join(missing))
             return 1
         print('ok')
         return 0
-    except (OSError, ValueError, subprocess.SubprocessError, IndexError) as error:
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError) as error:
         print(f'de check rulings: {error}', file=sys.stderr)
         return 2

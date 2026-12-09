@@ -31,11 +31,26 @@ class RulingsTest(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         self.progress = self.bin / 'paseo-progress'
-        self.progress.write_text('#!/bin/sh\nprintf "Open\\n  Q74: unanswered\\nAnswered\\n  Q73 (Example): A\\n"\n')
+        self.counter = self.root / 'calls'
+        self.progress.write_text(f'#!/bin/sh\necho x >> {self.counter}\nprintf "Open\\n  Q74: unanswered\\nAnswered\\n  Q73 (Example): A\\n"\n')
         self.progress.chmod(0o755)
         self.old = os.getcwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, self.old)
+
+    def count(self):
+        return len(self.counter.read_text().split()) if self.counter.exists() else 0
+
+    def bare_path(self):
+        only = self.root / 'only-git'
+        only.mkdir(exist_ok=True)
+        if not (only / 'git').exists():
+            (only / 'git').symlink_to(__import__('shutil').which('git'))
+        return str(only)
+
+    def stub(self, body, count=True):
+        head = f'echo x >> {self.counter}\n' if count else ''
+        self.progress.write_text('#!/bin/sh\n' + head + body)
 
     def run_check(self, path):
         with patch.dict(os.environ, {'PATH': path}), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -48,16 +63,19 @@ class RulingsTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('Q73', out)
         self.assertNotIn('Q74', out)
+        self.assertEqual(self.count(), 1)
         self.ledger.write_text(BASE + 'Ruling: Q73 | ADR: none — no decision record needed\n')
         self.assertEqual(self.run_check(path)[0], 0)
+        self.assertEqual(self.count(), 2)
 
     def test_missing_and_failing_progress(self):
-        path = os.environ['PATH']
+        path = self.bare_path()
         self.assertEqual(self.run_check(path)[0], 2)
-        self.progress.write_text('#!/bin/sh\necho unavailable >&2\nexit 1\n')
+        self.stub('echo unavailable >&2\nexit 1\n')
         status, _, error = self.run_check(str(self.bin) + os.pathsep + path)
         self.assertEqual(status, 2)
         self.assertIn('unavailable', error)
+        self.assertEqual(self.count(), 1)
 
     def test_gate_mark_on_asking_card(self):
         card = self.state / 'task.md'
@@ -148,6 +166,102 @@ class RulingsTest(unittest.TestCase):
         done = subprocess.run([sys.executable, '-B', str(learn), 'check', '--hook'], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0)
         self.assertIn('progress is down', done.stdout)
+
+    def answered(self, body):
+        self.stub("cat <<'EOF'\nAnswered\n" + body + "EOF\n")
+
+    def test_r1_wrapped_title_and_last_row_without_newline(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.stub('printf "Answered\\n  Q73 (a long\\n    title): A\\n  Q75 (last): B"\n')
+        status, out, _ = self.run_check(path)
+        self.assertEqual((status, sorted(l.split(' | ')[0] for l in out.splitlines())), (1, ['Q73', 'Q75']))
+        self.answered('  Q73 garbage\n')
+        self.assertEqual(self.run_check(path)[0], 2)
+
+    def reasoned(self, name, reason, extra=''):
+        (self.state / f'{name}.md').write_text(
+            f'---\ntitle: {name}\ngates:\n    records:\n        - id: gate:{name}:scope\n          attempts:\n            - resolution:\n                id: resolution:{name}:1\n                by: person:captain\n                at: "2026-12-09T01:00:00Z"\n                reason: {reason}\n---\n{extra}')
+
+    def test_r2_only_the_leading_q_is_linked(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('  Q73 (a): A\n  Q75 (b): A\n')
+        self.reasoned('t', 'Q73 A, compared with Q75', 'Ruling: Q73 | ADR: none — x\n')
+        status, out, _ = self.run_check(path)
+        self.assertEqual((status, [l.split(' | ')[0] for l in out.splitlines()]), (1, ['Q75']))
+
+    def test_r3_each_resolution_is_judged_alone(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('')
+        (self.state / 't.md').write_text('---\ngates:\n    records:\n        - id: gate:t:scope\n          attempts:\n            - resolution:\n                id: resolution:t:1\n                by: person:captain\n                at: "2026-12-01T00:00:00Z"\n            - resolution:\n                id: resolution:t:2\n                by: person:captain\n                at: "2026-12-09T00:00:00Z"\n---\nRuling: gate:t:scope | ADR: none — x\nRuling: resolution:t:1 | ADR: none — x\n')
+        status, out, _ = self.run_check(path)
+        self.assertEqual((status, out.strip().split(' | ')[0]), (1, 'resolution:t:2'))
+
+    def test_r4_ledger_does_not_override_the_asking_card(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.reasoned('t', 'Q73 A')
+        self.ledger.write_text(BASE + 'Ruling: Q73 | ADR: none — x\n')
+        self.assertEqual(self.run_check(path)[0], 1)
+
+    def test_r5_a_mark_is_one_physical_line(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        for text in ('Ruling: Q73 | ADR: none —\nbecause\n', 'Ruling: Q73 | ADR: |\n', 'Ruling: Q73 | ADR:\nx\n'):
+            self.ledger.write_text(BASE + text)
+            self.assertEqual(self.run_check(path)[0], 1, text)
+
+    def test_r6_progress_is_bounded(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.stub('exec sleep 30\n')
+        with patch.object(mod, 'PROGRESS_TIMEOUT', 1):
+            status, _, error = self.run_check(path)
+        self.assertEqual(status, 2)
+        self.assertIn('did not finish', error)
+
+    def test_r6_hook_wait_is_bounded(self):
+        self.stub('exec sleep 30\n')
+        learn = self.learn_module()
+        with patch.object(learn, 'RULINGS_TIMEOUT', 1), patch.dict(os.environ, {'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            learn.main(['learn.py', 'check', '--hook'])
+        self.assertIn('did not finish', out.getvalue())
+
+    def learn_module(self):
+        found = importlib.util.spec_from_file_location('learn_mod', Path(__file__).resolve().parent / 'learn.py')
+        module = importlib.util.module_from_spec(found)
+        found.loader.exec_module(module)
+        return module
+
+    def test_r7_dashes_in_a_title_do_not_hide_gates(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('')
+        self.reasoned('t', 'Q99 A')
+        card = self.state / 't.md'
+        card.write_text(card.read_text().replace('title: t', 'title: a --- b'))
+        status, out, _ = self.run_check(path)
+        self.assertEqual((status, out.split(' | ')[0]), (1, 'gate:t:scope'))
+
+    def test_r8_quoted_state_spellings(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('')
+        for n, line in enumerate(('state: ".spacedock-state"', '"state": .spacedock-state  # kept', "state: '.spacedock-state'")):
+            folder = self.root / f'docs/w{n}'
+            (folder / '.spacedock-state').mkdir(parents=True)
+            (folder / 'README.md').write_text(line + '\n')
+            (folder / '.spacedock-state/c.md').write_text(
+                f'---\ngates:\n    records:\n        - id: gate:w{n}:scope\n          attempts:\n            - resolution:\n                id: resolution:w{n}:1\n                by: person:captain\n                at: "2026-12-09T00:00:00Z"\n---\n')
+        status, out, _ = self.run_check(path)
+        self.assertEqual((status, sorted(l.split(' | ')[0] for l in out.splitlines())), (1, ['gate:w0:scope', 'gate:w1:scope', 'gate:w2:scope']))
+
+    def test_r9_missing_ledger_is_told(self):
+        learn = self.learn_module()
+        def session():
+            with patch.dict(os.environ, {'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}), contextlib.redirect_stdout(io.StringIO()) as out:
+                learn.main(['learn.py', 'check', '--hook'])
+            return out.getvalue()
+        self.ledger.unlink()
+        self.assertIn('baseline ledger', session())
+        self.assertEqual(self.count(), 0)
+        os.system(f'rm -rf {self.state}')
+        self.assertNotIn('ledger', session())
 
 
 if __name__ == '__main__':
