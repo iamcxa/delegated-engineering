@@ -366,9 +366,20 @@ test('a waiting card shows its reason and is not stalled until the time passes',
   assert.equal(expired.stalled, true);
   assert.equal(expired.waiting, undefined);
   assert.equal(build([card('w', { updated: quiet, waiting: 'no time given' })], []).cards[0].stalled, true);
-  assert.deepEqual(parseWaiting('x until 2026-12-10'), { reason: 'x', until: Date.parse('2026-12-10T00:00:00Z') });
-  assert.equal(parseWaiting('x until 2026-12-10T08:00')?.until, Date.parse('2026-12-10T08:00:00Z'));
-  assert.equal(parseWaiting('x until never'), undefined);
+  assert.deepEqual(parseWaiting('x until 2026-12-10T08:00'), { reason: 'x', until: Date.parse('2026-12-10T08:00:00Z') });
+  assert.deepEqual(parseWaiting('x until 2026-12-10T08:00:00+02:00'), { reason: 'x', until: Date.parse('2026-12-10T06:00:00Z') });
+});
+
+test('a waiting field with a malformed or impossible time is ignored and named on the row, as the watcher ignores it', () => {
+  for (const until of ['2027-02-30T10:00:00Z', '9999', 'never', '2026-12-10', '2026-12-10T24:00:00Z', '2026-13-01T00:00:00Z']) {
+    const value = `a review until ${until}`;
+    assert.ok('problem' in parseWaiting(value)!, until);
+    const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z', waiting: value })], []).cards;
+    assert.equal(entry.waiting, undefined, until);
+    assert.equal(entry.waitingProblem, value, until);
+    assert.equal(entry.stalled, true, until);
+  }
+  assert.equal(build([card('w', { waiting: 'a review until 2026-12-10T08:00:00Z' })], []).cards[0].waitingProblem, undefined);
 });
 
 test('a notice the watcher journaled as acted on is read with how, and no longer counts as delivered and not acted on', async t => {
@@ -439,4 +450,5 @@ test('a waiting card line shows the reason and an acted-on notice shows how', as
   const source = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
   assert.match(source, /testID=\{`bridge-waiting-\$\{entry\.slug\}`\}/u);
   assert.match(source, /notice\.actedHow/u);
+  assert.match(source, /bridge-waiting-problem-/u);
 });

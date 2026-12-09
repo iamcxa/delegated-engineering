@@ -98,6 +98,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         <Text style={muted}>{say('bridgePr') + ' ' + (pr(entry) ?? say('bridgeDash'))}</Text>
       </View>
       {entry.waiting && <Text testID={`bridge-waiting-${entry.slug}`} style={muted}>{waitingLine(entry.waiting)}</Text>}
+      {entry.waitingProblem && <Text testID={`bridge-waiting-problem-${entry.slug}`} style={muted}>{say('bridgeWaitingProblem', { value: entry.waitingProblem })}</Text>}
       {entry.notices.slice(0, 1).map(notice => <Text key={notice.id} style={muted}>{noticeLine(notice)}</Text>)}
     </Pressable>;
   };
@@ -160,6 +161,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
             <Text style={muted}>{say('bridgeNow') + '　' + card.stage + (age(card.stageSince) ? '　' + age(card.stageSince) : '')}</Text>
             {card.stalled && badge(say('bridgeBadge', { count: card.quietMinutes ?? 0 }), 'bridge-detail-badge')}
             {card.waiting && <Text testID="bridge-detail-waiting" style={muted}>{waitingLine(card.waiting)}</Text>}
+            {card.waitingProblem && <Text testID="bridge-detail-waiting-problem" style={muted}>{say('bridgeWaitingProblem', { value: card.waitingProblem })}</Text>}
             <Text style={muted}>{say('bridgeWorker')}{'　'}{agent(card.worker) ?? say('bridgeDash')}</Text>
             <Text style={muted}>{say('bridgeOfficer')}{'　'}{agent(card.firstOfficer) ?? say('bridgeDash')}</Text>
             <Text style={muted}>{say('bridgePr')}{'　'}{pr(card) ?? say('bridgeDash')}</Text>

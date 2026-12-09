@@ -959,9 +959,12 @@ else:
         self.card_fields(root, "stuck", owner="seat-x")
         worker = ("worker", "idle", tree, {"paseo.parent-agent-id": "card-fo", "task": "stuck"})
         base = [("fallback-fo", "idle", self.root), ("card-fo", "idle", self.root)]
-        cases = [("owner seat live", [("owner-agent", "idle", self.root, {"seat": "seat-x"}), ("other", "idle", self.root, {"seat": "seat-y"}), worker, *base],
+        elsewhere = self.root / "another-workspace"
+        cases = [("owner seat live", [("owner-agent", "idle", root, {"seat": "seat-x"}), ("other", "idle", root, {"seat": "seat-y"}), worker, *base],
                   ["owner-agent", "worker"]),
-                 ("owner seat closed", [("owner-agent", "closed", self.root, {"seat": "seat-x"}), worker, *base], ["card-fo", "worker"]),
+                 ("owner seat closed", [("owner-agent", "closed", root, {"seat": "seat-x"}), worker, *base], ["card-fo", "worker"]),
+                 ("seat in another workspace", [("stranger", "idle", elsewhere, {"seat": "seat-x"}), worker, *base], ["card-fo", "worker"]),
+                 ("seat in another workspace and no worker", [("stranger", "idle", elsewhere, {"seat": "seat-x"}), *base], ["fallback-fo"]),
                  ("no agent for the seat", base, ["fallback-fo"])]
         for name, agents, expected in cases:
             with self.subTest(name):
@@ -972,6 +975,28 @@ else:
                 rows = self.stopped()[before:]
                 self.assertEqual(sorted(row["recipient"] for row in rows), expected)
                 self.assertEqual({row["owner"] for row in rows}, {"seat-x"})
+
+    def test_an_owner_that_is_not_a_seat_name_is_ignored_and_logged_once(self):
+        self.install()
+        root = self.scratch_project("project", [("stuck", "build")], age=45)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "fallback-fo"}])
+        self.set_agents(("fallback-fo", "idle", root), ("odd", "idle", root, {"seat": "Seat X!"}))
+        self.card_fields(root, "stuck", owner="Seat X!")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            runtime["stopped_work_step"](datetime.now(timezone.utc) + timedelta(days=1))
+        self.assertEqual(len(self.stopped()), 2)
+        self.assertEqual({row["recipient"] for row in self.stopped()}, {"fallback-fo"})
+        self.assertEqual((self.instance / "state" / "alerts.log").read_text().count("is not a seat name"), 1)
+
+    def test_a_waiting_time_that_is_not_a_full_real_timestamp_holds_nothing_back(self):
+        self.install()
+        with self.installed_runtime() as runtime:
+            waiting = runtime["card_waiting"]
+            self.assertIsNotNone(waiting("a review until 2026-12-10T08:00:00Z"))
+            self.assertIsNotNone(waiting("a review until 2026-12-10T08:00"))
+            for bad in ("2027-02-30T10:00:00Z", "9999", "never", "2026-12-10", "2026-12-10T24:00:00Z", "2026-13-01T00:00:00Z"):
+                self.assertIsNone(waiting("a review until " + bad), bad)
 
     def test_a_waiting_card_raises_no_notice_until_its_time(self):
         self.install()
@@ -1019,39 +1044,51 @@ else:
         self.assertEqual(sent, [])
         self.assertIn("is waiting until", (self.instance / "state" / "alerts.log").read_text())
 
-    def test_a_delivered_notice_is_journaled_acted_once_its_card_changes(self):
+    def edit_card(self, root, slug, old, new, when):
+        path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"][slug])
+        path.write_text(path.read_text().replace(old, new) if old else path.read_text() + new)
+        self.git(root, "commit", "-qam", "edit " + slug, when=when)
+
+    def test_a_delivered_notice_is_journaled_acted_once_its_card_changes_after_the_delivery(self):
         self.install()
-        root = self.scratch_project("project", [("one", "build"), ("two", "build"), ("three", "build"), ("four", "build")], age=90)
+        root = self.scratch_project("project", [("one", "build"), ("two", "build"), ("three", "build"), ("four", "build"),
+                                                ("five", "build"), ("six", "build")], age=90)
         self.set_agents(("chief", "idle", root))
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
             by_slug = {row["slug"]: row["id"] for row in self.stopped()}
-            self.assertEqual(sorted(by_slug), ["four", "one", "three", "two"])
-            runtime["stopped_work_step"](t + timedelta(minutes=1))
+            self.assertEqual(len(by_slug), 6)
             acted = lambda: {row["id"]: row for row in self.notices() if row.get("status") == "acted"}
-            self.assertEqual(acted(), {}, "nothing is acted on before a notice is delivered")
+            until = (t + timedelta(days=2)).isoformat()
+            # Changes made after the notice was queued and before it was delivered do not count.
+            self.edit_card(root, "five", "status: build", "status: verify", t)
+            self.card_fields(root, "five", status="verify")
+            self.edit_card(root, "six", None, "waiting: early until %s\n" % until, t)
+            self.card_fields(root, "six", waiting="early until " + until)
             for event_id in by_slug.values():
                 self.notified(event_id)
             runtime["stopped_work_step"](t + timedelta(minutes=2))
-            self.assertEqual(acted(), {}, "a delivered notice with an unchanged card is not acted on")
+            self.assertEqual(acted(), {}, "a change before the delivery, or none, is not acted on")
             later = datetime.now(timezone.utc) + timedelta(minutes=5)
-            path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]["one"])
-            path.write_text(path.read_text() + "note\n")
-            self.git(root, "commit", "-qam", "touch the card", when=later)
+            self.edit_card(root, "one", None, "note\n", later)
+            self.edit_card(root, "two", "status: build", "status: verify", later)
             self.card_fields(root, "two", status="verify")
-            self.card_fields(root, "three", waiting="the captain until " + (later + timedelta(days=1)).isoformat())
+            self.edit_card(root, "three", None, "waiting: the captain until %s\n" % until, later)
+            self.card_fields(root, "three", waiting="the captain until " + until)
+            self.edit_card(root, "five", None, "note\n", later)
             runtime["stopped_work_step"](t + timedelta(minutes=3))
             rows = acted()
             self.assertEqual({row["slug"]: row["how"] for row in rows.values()},
-                             {"one": "commit", "two": "status", "three": "waiting"})
+                             {"one": "commit", "two": "status", "three": "waiting", "five": "commit"})
             self.assertEqual(rows[by_slug["one"]]["id"], by_slug["one"])
             runtime["stopped_work_step"](t + timedelta(minutes=4))
-            self.assertEqual(len(acted()), 3, "an acted row is written once")
+            self.assertEqual(len(acted()), 4, "an acted row is written once")
             events = {row["id"]: row for row in map(json.loads, self.cli("journal", "--all").splitlines())}
             self.assertEqual(events[by_slug["one"]]["acted_how"], "commit")
             self.assertNotIn("acted_at", events[by_slug["four"]])
+            self.assertNotIn("acted_at", events[by_slug["six"]])
 
     def test_a_card_worktree_must_be_a_relative_registered_path_inside_the_project(self):
         self.install()

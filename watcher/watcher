@@ -1568,12 +1568,13 @@ def card_worktree(root, rel, trees):
 
 
 WAITING_RE = re.compile(r"^(?P<reason>.*\S)\s+until\s+(?P<until>\S+)$")
+UNTIL_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?")
 
 
 def card_waiting(value):
     """(reason, until) from a card's `waiting: <reason> until <ISO time>`, or None when it is absent or unreadable."""
     found = WAITING_RE.match(value.strip()) if isinstance(value, str) else None
-    if not found:
+    if not found or not UNTIL_RE.fullmatch(found["until"]):
         return None
     try:
         until = parse(found["until"])
@@ -1643,15 +1644,24 @@ def listed_agents():
     return agents
 
 
-def wake_targets(notify, worktree, slug, agents, host, owner=None):
+OWNER_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+INVALID_OWNER_LOGGED = set()
+
+
+def in_project(agent, root):
+    cwd = agent["cwd"]
+    return bool(root and cwd and (cwd == root or cwd.startswith(root + os.sep)))
+
+
+def wake_targets(notify, worktree, slug, agents, host, owner=None, root=None):
     """The agents a stopped card's notice may reach: whoever works in its worktree, and the card's first officer:
-    the live agent labelled `seat=<owner>` when the card names an owner, else the one named by the parent label of
-    a worker labelled with this card, else `notify`."""
+    the live agent inside the project root labelled `seat=<owner>` when the card names an owner, else the one named
+    by the parent label of a worker labelled with this card, else `notify`."""
     targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
     if host == "local":
         by_id = {a["id"]: a for a in agents}
         seated = {a["id"] for a in agents if owner and a["labels"].get("seat") == owner
-                  and a["status"] not in ("closed", "error")}
+                  and a["status"] not in ("closed", "error") and in_project(a, root)}
         officers = {a["labels"].get("paseo.parent-agent-id") for a in targets.values() if a["labels"].get("task") == slug}
         for officer in seated or {o for o in officers if o in by_id} or {notify}:
             targets.setdefault(officer, by_id.get(officer))
@@ -1667,7 +1677,7 @@ def recipient_gone(event):
     rel = event.get("worktree")
     worktree = os.path.realpath(os.path.join(root, rel)) if isinstance(rel, str) and rel else None
     if event.get("recipient") not in wake_targets(project["notify"], worktree, event.get("slug"), listed_agents(),
-                                                   project.get("notify_host", "local"), event.get("owner")):
+                                                   project.get("notify_host", "local"), event.get("owner"), root):
         return "the card's first officer is now another agent"
     return None
 
@@ -1727,7 +1737,12 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
             continue
         minutes = int((t - activity[1]).total_seconds() // 60)
         owner = fields.get("owner")
-        targets = wake_targets(project["notify"], worktree, slug, agents, host, owner)
+        if owner is not None and not OWNER_RE.fullmatch(owner):
+            if (root, slug, owner) not in INVALID_OWNER_LOGGED:
+                INVALID_OWNER_LOGGED.add((root, slug, owner))
+                log("STOPPED-WORK-ERROR %s owner %r is not a seat name; ignored" % (slug, owner[:64]))
+            owner = None
+        targets = wake_targets(project["notify"], worktree, slug, agents, host, owner, root)
         for target, agent in targets.items():
             if agent is None or agent["status"] in BUSY:
                 continue
@@ -1744,16 +1759,39 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
                                                      event_id if rc == 0 else ""))
 
 
+def card_fields_at(folder, sha, name):
+    """The `status` and `waiting` values the card file held at one commit."""
+    rc, out, _ = run_in(folder, ["git", "show", "%s:./%s" % (sha, name)])
+    head = re.match(r"---\r?\n(.*?)\r?\n---", out, re.S) if rc == 0 else None
+    fields = {}
+    for key, value in re.findall(r"(?m)^(status|waiting):[ \t]*(.*?)[ \t]*$", head[1] if head else ""):
+        fields[key] = value.strip("'\"")
+    return fields
+
+
 def card_change(event, entity, ident):
-    """How a delivered notice's card changed after the delivery (`status`, `waiting` or `commit`), or None."""
-    if entity is None or entity.get("archived") or entity.get("status") != event.get("stage"):
+    """How a delivered notice's card changed after the delivery (`status`, `waiting` or `commit`), or None. Only a
+    commit of the card file later than the delivery counts, and it is compared with the card as of the delivery."""
+    if entity is None or entity.get("archived"):
+        return "status"
+    path = card_path(*ident)
+    folder, name = os.path.dirname(path), os.path.basename(path)
+    rc, out, _ = run_in(folder, ["git", "log", "--format=%H%x09%cI", "--", name])
+    commits = []
+    for line in out.splitlines() if rc == 0 else []:
+        sha, _, when = line.partition("\t")
+        commits.append((sha, parse(when)))
+    notified = parse(event["notified_at"])
+    if not commits or commits[0][1] <= notified:
+        return None
+    delivered = next((sha for sha, when in commits if when <= notified), None)
+    then = card_fields_at(folder, delivered, name) if delivered else {}
+    if entity.get("status") != then.get("status", event.get("stage")):
         return "status"
     waiting = card_waiting(entity.get("waiting"))
-    if waiting and waiting[1] > parse(event["queued_at"]):
+    if waiting and waiting[1] > parse(event["queued_at"]) and entity.get("waiting") != then.get("waiting"):
         return "waiting"
-    path = card_path(*ident)
-    own = last_commit(os.path.dirname(path), "--", os.path.basename(path))
-    return "commit" if own and own[1] > parse(event["notified_at"]) else None
+    return "commit"
 
 
 def acted_step(t):

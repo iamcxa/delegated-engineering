@@ -19,6 +19,7 @@ export const bridgeCard = z.object({
   dispatched: z.boolean(),
   idleOfficer: z.boolean(),
   waiting: z.object({ reason: z.string(), until: z.iso.datetime({ offset: true }) }).optional(),
+  waitingProblem: z.string().optional(),
   undelivered: z.number().int().nonnegative(),
   steps: z.array(cardEvent),
   worker: agentRef.optional(),
