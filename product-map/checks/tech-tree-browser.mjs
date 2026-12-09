@@ -21,6 +21,7 @@ const canonicalFile = resolve(runtime, 'product-map.json')
 const model = JSON.parse(await readFile(resolve(source), 'utf8'))
 // The cards are picked by their place in the tree, so no card wording is needed: the map must have a bet
 // with five childless slices, a childless card outside it and a second card of its level with slices.
+// checks/tech-tree-map.mjs writes one.
 const parentOf = id => model.placements.find(p => p.card === id)?.board
 const kidsOf = id => model.placements.filter(p => p.board === id).sort((p, q) => p.rank - q.rank).map(p => p.card)
 const ids = model.cards.map(card => card.id)
@@ -401,6 +402,7 @@ try {
   await shot('drag-refused-same')
   await refusal(slice.lays, slice.view, ['本來就在等'], 'a drag over an existing link is refused')
 
+  await note.waitFor({ state: 'detached' })
   await node(other).click()
   await pause(500)
   const addButton = tab.getByTestId('product-map.detail-depend')
