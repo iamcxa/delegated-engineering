@@ -21,7 +21,7 @@ Where each part of delegated engineering lives and how the parts connect; the [R
 | how a project adopts the plugin; versions and release | [reference/adoption.md](reference/adoption.md) |
 | the workflow pages a project copied | `docs/<w>/README.md` in that project |
 | **Records** | |
-| the cards of plans, tasks, reviews, changes and questions | `docs/<w>/.spacedock-state`, a separate records repository |
+| the cards of plans, tasks, reviews, changes and questions | `docs/<w>/.spacedock-state`, usually a separate records repository |
 | **This baseline** | |
 | how the reference pages are kept, and what no page covers yet | [reference/README.md](reference/README.md) |
 
