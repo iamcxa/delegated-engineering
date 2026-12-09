@@ -142,8 +142,17 @@ class Install(unittest.TestCase):
         creates = [c for c in calls if c.startswith("paseo schedule create")]
         self.assertEqual(len(creates), 1, calls)
         self.assertIn('--cron 0 1 * * * --timezone Asia/Taipei', creates[0])
-        self.assertTrue(creates[0].endswith(f"--name de-nightly-pass-{folder.name} --cwd {folder} --archive-on-finish"), creates[0])
+        self.assertIn(f"--name de-nightly-pass-{folder.name} --cwd {folder} --provider", creates[0])
         self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
+        self.assertIn("--provider claude/claude-sonnet-5-5 --thinking medium --archive-on-finish", creates[0])
+
+    def test_the_provider_can_be_overridden(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC",
+                                            "DE_NIGHTLY_PROVIDER": "codex/gpt-6.2-astra"})
+        creates = [c for c in calls if c.startswith("paseo schedule create")]
+        self.assertEqual(len(creates), 1, calls)
+        self.assertIn("--provider codex/gpt-6.2-astra --thinking medium", creates[0])
 
     @staticmethod
     def inspected(cwd, status="active"):

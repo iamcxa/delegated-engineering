@@ -2,7 +2,7 @@
 # One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
-# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone).
+# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> the run's model, default claude/claude-sonnet-5-5).
 set -euo pipefail
 
 repo=iamcxa/delegated-engineering
@@ -45,7 +45,7 @@ if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
   elif scheduled "$name" "$project"; then
     echo "The nightly pass is already scheduled ($name)."
   elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
-      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --archive-on-finish; then
+      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "${DE_NIGHTLY_PROVIDER:-claude/claude-sonnet-5-5}" --thinking medium --archive-on-finish; then
     echo "The nightly pass was not scheduled; the rest continues." >&2
   fi
 fi
