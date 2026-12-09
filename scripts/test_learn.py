@@ -630,7 +630,7 @@ class ResolverAgrees(Fixture):
             if want == "state-checkout-missing":
                 with self.assertRaises(SystemExit) as raised:
                     state_root.resolve(self.root, "docs/dev", "test")
-                self.assertEqual(raised.exception.code, 2, line)
+                self.assertEqual(raised.exception.code, 3, line)
             else:
                 entity, backend = state_root.resolve(self.root, "docs/dev", "test")
                 self.assertEqual((str(entity), backend), (data["entity_dir"], want), line)

@@ -592,7 +592,7 @@ export function project(model, existing, onlyCard) {
   const docRecord = DocumentRecordType.create({
     id: TLDOCUMENT_ID,
     name: model.title,
-    meta: { productMap: { ...(batchSettings ? { batch_settings: batchSettings } : {}) } },
+    meta: { productMap: { ...(batchSettings ? { batch_settings: batchSettings } : {}), dependencies: model.dependencies ?? [] } },
   })
   const put = onlyCard ? [] : [docRecord]
 

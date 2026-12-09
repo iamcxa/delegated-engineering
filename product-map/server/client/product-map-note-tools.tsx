@@ -1,4 +1,4 @@
-import { atom, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
+import { atom, computed, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
 import {
  cardStatus, cardWorkloadInfo, hierarchy, MINDMAP_CARD_HEIGHT, MINDMAP_CARD_WIDTH,
  normalizeCardType, pageId, projectedNoteMeta, star, type BatchSettings, type CardPlan, type WorkloadInfo,
@@ -6,6 +6,9 @@ import {
 import { cardTypeLabel, normalizeLocale, t, type LabelKey } from '../../lib/product-map-labels.mjs'
 import { MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
+import { CardChips } from './TechTreeChips'
+import type { TreeModel } from './TechTreeView'
+import { cardChips, type Chips } from '../../lib/tech-tree.mjs'
 
 const searchQueryByEditor = new WeakMap<Editor, ReturnType<typeof atom<string>>>()
 
@@ -58,6 +61,52 @@ export function readBatchSettings(editor: Editor): BatchSettings | undefined {
 }
 
 export const readCycleSettings = readBatchSettings
+
+function readDependencies(editor: Editor): { blocker: string; blocked: string }[] {
+ const meta = editor.getDocumentSettings().meta as { productMap?: { dependencies?: { blocker: string; blocked: string }[] } } | undefined
+ return meta?.productMap?.dependencies ?? []
+}
+
+export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips> }
+
+// One reactive read of the projected store for the 全圖 view and the card chips; it recomputes only when a record changes.
+export function readTreeData(editor: Editor): TreeData {
+ const graph = readProjectedStoreGraph(editor)
+ const placements: TreeModel['placements'] = []
+ const ranks: Record<string, number> = {}
+ const types: Record<string, string | undefined> = {}
+ const seen = new Set<string>()
+ for (const record of editor.store.allRecords()) {
+  if (record.typeName !== 'shape' || record.type !== 'note') continue
+  const info = projectedNoteMeta(record)
+  if (!info) continue
+  if (info.cardType) types[info.card] = info.cardType
+  if (!info.placement) continue
+  const key = `${info.board}::${info.card}`
+  if (seen.has(key)) continue
+  seen.add(key)
+  placements.push({ board: info.board, card: info.card, rank: info.rank })
+  if (ranks[info.card] === undefined || (info.rank ?? Infinity) < ranks[info.card]) if (info.rank !== undefined) ranks[info.card] = info.rank
+ }
+ const model: TreeModel = {
+  title: editor.getDocumentSettings().name || t('type.star'),
+  cards: [...graph.cards.values()].map(card => ({ id: card.id, text: card.text, state: card.state ?? null })),
+  placements,
+  dependencies: readDependencies(editor),
+ }
+ return { model, types, ranks, chips: cardChips(model) as Record<string, Chips> }
+}
+
+const treeDataByEditor = new WeakMap<Editor, { get: () => TreeData }>()
+export function treeDataSignal(editor: Editor) {
+ let signal = treeDataByEditor.get(editor)
+ if (!signal) {
+  const created = computed('product map tree data', () => readTreeData(editor)) as unknown as { get: () => TreeData }
+  treeDataByEditor.set(editor, created)
+  signal = created
+ }
+ return signal
+}
 
 export function formatWorkloadDisplay(info: WorkloadInfo, cardType?: string, locale?: string | null) {
  if (info.kind === 'rollup') {
@@ -247,7 +296,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
     data-over-appetite={workload.over ? 'true' : undefined}
     role={workload.over ? 'status' : undefined}
     title={workload.full} aria-label={workload.full}>{workload.text}</span>
-
+   <div className="ia-canvas-card-foot"><CardChips chips={treeDataSignal(this.editor).get().chips[card.card]} locale={locale} /></div>
   </div>
  }
 }

@@ -128,6 +128,32 @@ class Check(unittest.TestCase):
         code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + "\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
         self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
 
+    def test_a_proof_line_that_names_a_search_command_is_refused(self):
+        for label in ("Proved by", "Proofs", "Proof"):
+            for form in ("{}: {}", "- **{}:** {}", "* {}: {}"):
+                plain, searched = (form.format(label, text) for text in ("run the tests", "`grep -c foo page` prints 1"))
+                self.assertEqual(run(self.card(NONE.replace("Proofs: x", plain)))[0], 0, plain)
+                self.assertEqual(run(self.card(NONE.replace("Proofs: x", searched)))[0], 1, searched)
+
+    def test_a_search_command_elsewhere_is_not_refused(self):
+        tried = "Tried: grep -c foo page"
+        fenced = "```\ngrep -c foo page\n```"
+        fenced_proof = "```\nProofs: grep foo\n```"
+        for elsewhere, proof in ((tried, "Proofs: grep -c foo page"), (fenced, "Proofs: grep -c foo page"), (fenced_proof, "Proofs: grep foo")):
+            self.assertEqual(run(self.card(NONE.replace("Proofs: x", "Proofs: x\n" + elsewhere)))[0], 0, elsewhere)
+            self.assertEqual(run(self.card(NONE.replace("Proofs: x", proof)))[0], 1, proof)
+
+    def test_only_a_search_command_standing_alone_counts(self):
+        for text in ("regrep", "grep-like", "org", "rgb", "my_rg", "a-rg", "grep2"):
+            self.assertEqual(run(self.card(NONE.replace("Proofs: x", f"Proofs: {text}")))[0], 0, text)
+        for text in ("git grep -n foo", "rg foo", "ripgrep foo", "(grep)", "run `rg`"):
+            self.assertEqual(run(self.card(NONE.replace("Proofs: x", f"Proofs: {text}")))[0], 1, text)
+
+    def test_each_refused_proof_line_is_one_line_of_output(self):
+        card = NONE.replace("Proofs: x", "Proofs: grep a\nProof: rg b\nProved by: a run")
+        code, out = run(self.card(card))
+        self.assertEqual((code, len(out.splitlines())), (1, 2))
+
 
 @unittest.skipUnless(shutil.which("spacedock"), "needs the spacedock command on PATH")
 class Repo(unittest.TestCase):
@@ -372,7 +398,7 @@ class SplitRoot(Repo):
         self.split()
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         code, out = run("audit", str(self.root))
-        self.assertEqual(code, 2, out)
+        self.assertEqual(code, 3, out)
         self.assertIn("git clone -b spacedock-state/dev", out)
 
     def test_under_split_root_a_stale_inline_card_of_the_same_name_hides_no_gate_row(self):
@@ -415,7 +441,7 @@ class SplitRoot(Repo):
         page.write_text(page.read_text().replace("state: .spacedock-state", "state: '.spacedock-state'"))
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         code, out = run("audit", str(self.root))
-        self.assertEqual(code, 2, out)
+        self.assertEqual(code, 3, out)
         self.assertIn("git clone -b spacedock-state/dev", out)
 
     def test_a_stale_inline_room_cannot_authenticate_an_old_blob_for_the_state_gate(self):

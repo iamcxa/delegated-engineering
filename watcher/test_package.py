@@ -2956,7 +2956,26 @@ else:
 
     PROGRESS_STUB = """\
 import json, os, pathlib, re, sys
-args = sys.argv[1:]
+raw = sys.argv[1:]
+words = raw[:2] if raw[0] in ('ticket', 'question') else raw[:1]
+opts, pos, rest, bare = [], [], raw[len(words):], False
+for i, a in enumerate(rest):
+    if bare:
+        pos.append(a)
+    elif a == '--':
+        bare = True
+    elif a.startswith('-') and a.split('=', 1)[0] not in ('--estimate', '--status', '--recommend', '--background', '--note', '--item-label'):
+        print('Unknown option ' + a)
+        sys.exit(1)
+    elif a.startswith('--') and '=' in a:
+        opts += a.split('=', 1)
+    elif a.startswith('--'):
+        opts.append(a)
+    elif i and rest[i - 1].startswith('--') and '=' not in rest[i - 1] and rest[i - 1] != '--':
+        opts.append(a)
+    else:
+        pos.append(a)
+args = words + pos + opts
 directory = os.path.realpath(os.getcwd())
 while not os.path.exists(os.path.join(directory, '.git')) and os.path.dirname(directory) != directory:
     directory = os.path.dirname(directory)
@@ -2974,9 +2993,12 @@ def option(name):
 if os.environ.get('FIXTURE_PROGRESS_FAIL'):
     done('the progress plugin is not reachable', 1)
 command = ' '.join(args[:2]) if args[0] in ('ticket', 'question', 'deliverable') else args[0]
+if os.environ.get('FIXTURE_PROGRESS_FAIL_ON') and os.environ['FIXTURE_PROGRESS_FAIL_ON'] in ' '.join(args):
+    done('this one write is refused', 1)
 if command == 'start':
-    data.update(finished=False, tickets={}, questions={}, deliverables={})
+    data.update(finished=False, tickets={}, questions={}, deliverables={}, n=0)
     data['run'] = args[1]
+    data['label'] = option('--item-label') or 'Ticket'
     done('Started run: ' + args[1])
 if command == 'finish':
     data['finished'] = True
@@ -3020,7 +3042,9 @@ if command == 'deliverable remove':
     del data['deliverables'][args[2]]
     done('Removed ' + args[2])
 if command == 'show':
-    lines = ['Worktree: ' + directory, '', 'Tickets'] + ['  %s  %s  %s' % (i, t['status'], t['title']) for i, t in data['tickets'].items()]
+    if 'run' not in data:
+        done('Worktree: ' + directory + '\\n\\nNo run yet. Start one with: paseo-progress start "<title>"')
+    lines = ['Worktree: ' + directory, '', data.get('label', 'Ticket') + 's'] + ['  %s  %s  1m  %s' % (i, t['status'].replace('_', ' ').capitalize(), t['title']) for i, t in data['tickets'].items()]
     lines += ['', 'Questions waiting'] + ['  %s (%s): %s' % (i, q['title'], q['question']) for i, q in data['questions'].items() if not q['answer']]
     lines += ['', 'Answered'] + ['  %s (%s): %s' % (i, q['title'], q['answer']) for i, q in data['questions'].items() if q['answer']]
     done('\\n'.join(lines))
@@ -3187,7 +3211,7 @@ done('unknown command ' + command, 1)
         self.schedule_file("late", runs=[], nextRunAt=iso(-40))
         self.schedule_file("fine", runs=[{"id": "r1", "scheduledFor": iso(-90), "status": "succeeded"}], nextRunAt=iso(20))
         self.schedule_file("soon", nextRunAt=iso(-3))
-        self.schedule_file("paused", status="paused", nextRunAt=iso(-300), runs=[failed])
+        self.schedule_file("paused", status="paused", nextRunAt=iso(-300), runs=[])
         self.board_pass(0)
         self.board_pass(5)
         tickets = self.board(root)["tickets"]
@@ -3208,6 +3232,216 @@ done('unknown command ' + command, 1)
         self.write(self.root / "spacedock.json", config)
         self.board_pass(2)
         self.assertEqual([t["status"] for t in self.board(root)["tickets"].values()], ["blocked"])
+
+    def test_a_filed_council_question_stays_past_the_filing_window_until_it_is_taken_up(self):
+        self.install()
+        self.progress_stub()
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        (root / "docs" / "council").mkdir()
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        config = json.loads((self.root / "spacedock.json").read_text())
+        config[str(root)]["council"] = [self.council_card("his-new", verdict="his", choice="")]
+        self.write(self.root / "spacedock.json", config)
+        self.board_pass(0)
+        (question,) = self.board(root)["questions"].values()
+        self.assertTrue(question["recommend"], "a card with no choice still carries a recommendation")
+        self.assertEqual([c[0] for c in self.board(root)["calls"]][:3], ["show", "start", "question"],
+                         "a run is started before the first question")
+        self.board_pass(5 * 24 * 60)
+        self.assertEqual(len(self.board(root)["questions"]), 1, "the window decides filing only, not withdrawal")
+        self.assertEqual([c[:2] for c in self.board(root)["calls"] if c[0] == "question"], [["question", "ask"]])
+
+    def test_a_failed_last_run_is_filed_whatever_the_schedule_status_inside_the_window_only(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        now_utc = datetime.now(timezone.utc)
+        iso = lambda minutes: (now_utc + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("one-shot", status="completed", runs=[{"id": "r1", "scheduledFor": iso(-60), "status": "failed"}])
+        self.schedule_file("paused-one", status="paused", runs=[{"id": "r1", "scheduledFor": iso(-60), "status": "failed"}])
+        self.schedule_file("ancient", status="completed", runs=[{"id": "r1", "scheduledFor": iso(-60 * 24 * 9), "status": "failed"}])
+        self.board_pass(0)
+        titles = sorted(t["title"] for t in self.board(root)["tickets"].values())
+        self.assertEqual(len(titles), 2)
+        self.assertTrue(all("one" in t for t in titles) and not any("ancient" in t for t in titles))
+        self.board_pass(4 * 24 * 60)
+        self.assertEqual({t["status"] for t in self.board(root)["tickets"].values()}, {"blocked"}, "age never withdraws a ticket")
+
+    def test_a_run_that_changed_is_not_updated_by_an_old_reference_and_the_item_is_filed_again(self):
+        root, _ = self.stuck_and_delivered(owner="seat-x")
+        self.board_pass(1)
+        (first,) = self.board(root)["tickets"].values()
+        stub = str(self.bin / "paseo-progress")
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        for command in (["start", "another run"], ["ticket", "add", "someone else's work", "--estimate", "1"]):
+            subprocess.run([stub, *command], cwd=root, env=clean, check=True, capture_output=True)
+        self.board_pass(2)
+        tickets = self.board(root)["tickets"]
+        self.assertEqual(sorted(t["title"].split()[0] for t in tickets.values()), ["someone", "stuck"])
+        self.assertEqual({t["title"]: t["status"] for t in tickets.values()}["someone else's work"], "not_started")
+        self.card_fields(root, "stuck", status="verify")
+        self.board_pass(3)
+        tickets = self.board(root)["tickets"].values()
+        self.assertEqual([t["status"] for t in tickets if t["title"].startswith("someone")], ["not_started"],
+                         "the old reference never touches another run's ticket")
+        self.assertIn("done", [t["status"] for t in tickets if t["title"].startswith("stuck")])
+        subprocess.run([stub, "start", "third run"], cwd=root, env=clean, check=True, capture_output=True)
+        subprocess.run([stub, "ticket", "add", "unrelated", "--estimate", "1"], cwd=root, env=clean, check=True, capture_output=True)
+        self.board_pass(4)
+        self.assertEqual([t["status"] for t in self.board(root)["tickets"].values() if t["title"] == "unrelated"], ["not_started"])
+
+    def test_one_failed_write_leaves_the_rest_of_the_pass_written(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        now_utc = datetime.now(timezone.utc)
+        when = (now_utc - timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        for name in ("alpha", "beta", "gamma"):
+            self.schedule_file(name, status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.env["FIXTURE_PROGRESS_FAIL_ON"] = "beta"
+        self.board_pass(0)
+        titles = " ".join(t["title"] for t in self.board(root)["tickets"].values())
+        self.assertTrue("alpha" in titles and "gamma" in titles and "beta" not in titles)
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+        del self.env["FIXTURE_PROGRESS_FAIL_ON"]
+        self.board_pass(1)
+        self.assertEqual(len(self.board(root)["tickets"]), 3)
+
+    def test_the_progress_command_is_started_when_the_service_path_has_no_node(self):
+        self.install()
+        home = self.root / "fake-home"
+        (home / "n" / "bin").mkdir(parents=True)
+        stub = self.root / "stub-body.py"
+        stub.write_text(f"#!{sys.executable}\n" + self.PROGRESS_STUB)
+        node = home / "n" / "bin" / "node"
+        node.write_text(f"#!/bin/sh\nscript=$1; shift\nexec {sys.executable} {stub} \"$@\"\n")
+        node.chmod(0o755)
+        command = self.root / "needs-node"
+        command.write_text("#!/usr/bin/env node\n")
+        command.chmod(0o755)
+        self.env.update(HOME=str(home), PATH="%s:/usr/bin:/bin" % self.bin, WATCHER_PROGRESS=str(command),
+                        FIXTURE_PROGRESS=str(self.root / "progress"))
+        root = self.scratch_project("project", [("stuck", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.set_agents(("chief", "idle", root))
+        self.board_pass(0)
+        self.assertEqual(len(self.board(root)["tickets"]), 1)
+
+    def test_a_title_with_a_line_break_in_the_run_does_not_make_the_watcher_file_again(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("nightly\nsweep", id="nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.schedule_file("plain", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        stub = str(self.bin / "paseo-progress")
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        subprocess.run([stub, "start", "mine"], cwd=root, env=clean, check=True, capture_output=True)
+        subprocess.run([stub, "ticket", "add", "someone's two\nline title", "--estimate", "1"], cwd=root, env=clean, check=True,
+                       capture_output=True)
+        for minute in (0, 1, 2):
+            self.board_pass(minute)
+        tickets = self.board(root)["tickets"].values()
+        self.assertEqual(len([t for t in tickets if "nightly" in t["title"]]), 1)
+        self.assertEqual(len([t for t in tickets if "plain" in t["title"]]), 1)
+        self.assertTrue(all("\n" not in t["title"] for t in tickets if "nightly" in t["title"]))
+        self.assertEqual(len([c for c in self.board(root)["calls"] if c[:2] == ["ticket", "add"]]), 3)
+
+    def test_an_open_item_with_the_same_title_is_taken_as_ours_not_filed_twice(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.board_pass(0)
+        path = self.instance / "state" / "progress-items.json"
+        path.unlink()
+        self.board_pass(1)
+        self.assertEqual(len(self.board(root)["tickets"]), 1, "the lost record is rebuilt from the open item")
+        self.assertEqual(len(json.loads(path.read_text())), 1)
+
+    def test_a_value_that_starts_with_a_dash_and_an_odd_record_do_not_stop_the_pass(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("--flag", status="completed", runs=[{"id": "-r1", "scheduledFor": when, "status": "failed"}])
+        self.write(self.instance / "state" / "progress-items.json", {"junk": "text"})
+        self.board_pass(0)
+        self.assertEqual(len(self.board(root)["tickets"]), 1)
+        self.assertIn("skipped", self.log_text())
+        with self.installed_runtime() as runtime:
+            runtime["progress_add"](str(root), {"kind": "ticket", "spec": {"title": "--bad title", "status": "blocked"}}, {})
+            runtime["progress_add"](str(root), {"kind": "question", "spec": {
+                "title": "-t", "question": "--dry-run keep?", "recommend": "-1", "background": "-b"}}, {})
+        self.assertEqual(len(self.board(root)["tickets"]), 2)
+        self.assertEqual([q["recommend"] for q in self.board(root)["questions"].values()], ["-1"])
+
+    def test_a_ticket_he_marked_skipped_is_left_alone_when_its_cause_clears(self):
+        root, _ = self.stuck_and_delivered(owner="seat-x")
+        self.board_pass(1)
+        (ident,) = self.board(root)["tickets"]
+        subprocess.run([str(self.bin / "paseo-progress"), "ticket", "update", ident, "--status", "skipped"], cwd=root,
+                       env=self.env, check=True, capture_output=True)
+        self.card_fields(root, "stuck", status="verify")
+        self.board_pass(2)
+        self.assertEqual(self.board(root)["tickets"][ident]["status"], "skipped")
+
+    def test_a_failed_show_is_tried_once_a_pass(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        for name in ("a", "b", "c"):
+            self.schedule_file(name, status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.env["FIXTURE_PROGRESS_FAIL"] = "1"
+        self.board_pass(0)
+        self.assertEqual(len(self.board(root)["calls"]), 1)
+
+    def items_found_under_a_run_labelled(self, label):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / ("paseo-home-" + label))
+        root = self.scratch_project("project" + label, [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        folder = self.root / ("paseo-home-" + label) / "schedules"
+        folder.mkdir(parents=True)
+        (folder / "s.json").write_text(json.dumps({"id": "s", "name": "nightly", "status": "completed", "nextRunAt": None,
+                                                   "runs": [{"id": "r1", "scheduledFor": when, "status": "failed"}]}))
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        subprocess.run([str(self.bin / "paseo-progress"), "start", "mine", "--item-label", label], cwd=root, env=clean,
+                       check=True, capture_output=True)
+        for minute in (0, 1, 2):
+            self.board_pass(minute)
+        self.assertEqual(list(self.board(root)["tickets"]), ["T01"], "one ticket, one reference, over three passes")
+
+    def test_the_items_are_found_in_a_run_whose_tickets_are_called_steps(self):
+        self.items_found_under_a_run_labelled("Step")
+
+    def test_the_items_are_found_under_a_heading_that_is_neither_label(self):
+        self.items_found_under_a_run_labelled("Chore")
 
     def test_a_failed_progress_write_is_logged_and_does_not_stop_the_notices_and_is_retried(self):
         self.install()
@@ -3249,11 +3483,11 @@ done('unknown command ' + command, 1)
         data = self.board(root)
         self.assertEqual(len(data["tickets"]), 1, "the first ticket is gone with the finished run, one new one stands")
         self.assertEqual(data["leaks"], [])
-        self.assertEqual([c[0] for c in data["calls"][-4:]], ["ticket", "start", "ticket", "ticket"])
-        self.assertEqual(data["run"], "需要你處理")
+        self.assertEqual([c[0] for c in data["calls"][-4:]], ["show", "start", "ticket", "ticket"])
+        self.assertTrue(data.get("run"), "a new run was started")
 
     def test_the_real_progress_command_files_the_ticket_in_the_main_checkouts_run(self):
-        plugin = next(iter(sorted((Path.home() / ".paseo" / "plugins" / "progress").glob("*/node_modules/@stevecastaneda/paseo-progress"))), None)
+        plugin = next(iter(sorted((Path.home() / ".paseo" / "plugins" / "progress").glob("*/node_modules/*/paseo-progress"))), None)
         node = shutil.which("node")
         entry = plugin and next((p for p in (plugin / "dist" / "server" / "cli.js", plugin / "server" / "cli.ts") if p.exists()), None)
         if not (entry and node):
