@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The scope check: a task card states its contract before it is built.
 
-  scope_check.py [check] <card>   exit 0 and `ok` when `## Scope` holds `Inputs:`, `Outputs:`, `Crosses:`, `Shortest path:`,
+  scope_check.py [check] <card>   exit 0 and `ok` when `## Scope` holds `ADR:`, `Inputs:`, `Outputs:`, `Crosses:`, `Shortest path:`,
                                   `Does not touch:` and `Why not shorter:`, and a
                                   `Contract: <place> -> <place>: <text>` line for each pair of neighbouring places in
                                   `Crosses:` (anything but `none`); exit 1 and one line per missing item; exit 2 when

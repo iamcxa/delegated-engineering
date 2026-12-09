@@ -43,7 +43,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minute
 
 ### `scope`
 
-Before scope, read ADRs in force with `delegated-engineering:read-adr` and apply relevant rulings as `Precedent: ADR <n> — 「<Words line>」`. Each scope carries `ADR: <short title>` or `ADR: none — <reason>`, copied verbatim from its plan task when present.
+Before scope, read ADRs in force with `delegated-engineering:read-adr` and apply relevant rulings as `Precedent: ADR <n> — 「<Words line>」`. Each scope carries `ADR: <short title>` or `ADR: none — <reason>`, copied verbatim from its plan task when present. A scope `ADR:` line with a title means the ADR is owed: at build dispatch the first officer reserves its number with `delegated-engineering:number-guards`, and verify runs the lint with `--require` for it (see `delegated-engineering:decision-records`).
 
 The first officer states the task and he confirms it (PROTOCOL 4), unless he already approved the first task’s whole, unchanged `## Scope` in the plan’s signing package.
 

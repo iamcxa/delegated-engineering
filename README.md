@@ -1,6 +1,6 @@
 # Delegated engineering, minimal
 
-Architecture decision records (ADRs) are core to the method: planning and development read and apply rulings in force, and record new binding rulings.
+Architecture decision records (ADRs) are core to the method: planning and development read and apply rulings in force; planning names the ADRs owed and development writes them.
 
 The Captain works with one first officer. Four workflows form one loop, a fifth, the council, decides in his place the questions that are not his, and PROTOCOL.md is the whole agreement, one page.
 
