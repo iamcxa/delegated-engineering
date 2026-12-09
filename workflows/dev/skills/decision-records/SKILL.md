@@ -41,12 +41,14 @@ Run these at every gate of the plan and dev workflows.
 A ruling settled at a gate, in a worker report, or mid-stage feedback — a rule about
 the product, a constraint, or a direction later work must respect — is landed as an
 ADR before the next gate is presented, at latest before merge. A ruling
-that governs only this task's own work stays in the task. The plan or scope names an ADR
+that governs only this task's own work stays in the task. In dev the scope names an ADR
 by its ruling and the file's short title, with no number, on the task it belongs to; FO reserves the number when
 it dispatches build (Number guards) and the build worker follows
 `<package>/extensions/adr/skills/read-adr/writing.md` and writes
 `<adr-path>/<reserved number>-<short-title>.md`. FO presents the verify gate only on
-a passing or not-applicable ADR lint. A deferred user-facing capability belongs on
+a passing or not-applicable ADR lint. In plan, no file can be written before a number is reserved at build dispatch: at each plan gate FO instead records each owed ADR on the plan card before the next gate is presented, with the ruling, its short title, his words and the task that will write it. That task's build writes the file, at the latest before its merge.
+
+A deferred user-facing capability belongs on
 the product's journey map, not here.
 
 A decision an accepted ADR already settles is not asked again: FO applies it and states it

@@ -6,7 +6,8 @@
                                            (`--adr DIR` is the ADR folder, default docs/adr of the repository above STATE)
   decision_ledger.py --reason FILE --task TASK
                                            check a Captain resolution reason before `gate record`: exit 0 when it carries
-                                           an `Override:` line or `Recommendation: followed`, 1 when not, 2 on unreadable input
+                                           an `Override:` line or `Recommendation: followed` and quotes the question open on
+                                           TASK (`answering 「<question>」`), 1 when not, 2 on unreadable input
 
 A card is `<slug>.md` or `<slug>/index.md`; its briefing rooms are under `<slug>/`.
 """
@@ -23,8 +24,67 @@ FOLLOWED = "Recommendation: followed"
 PRECEDENT = re.compile(r"Precedent:[ \t]*(?P<text>[^\n]*)")
 PRECEDENT_FORM = re.compile(r"^ADR[ \t]+(?P<n>\d+)[ \t]*(?P<nowords>\(no Words line\))?[ \t]*—[ \t]*「(?P<quote>.+)」")
 WORDS = re.compile(r"^\*\*Words:\*\*[ \t]*「(?P<quote>.+?)」", re.M)
+RECOMMENDED = re.compile(r"Recommend(?:ed|ation)?\b:?[ \t]*(?:is[ \t]+)?(?:option[ \t]+)?(?P<opt>\w+)", re.I)
+CHOSE = re.compile(r"(?:chose|choose|chosen|picked|selected|answered|answer(?: is)?)[ \t:]+(?:option[ \t]+)?(?P<opt>\w+)", re.I)
+BARE_CHOICE = re.compile(r"\bQ\d+[ \t]+(?P<opt>[A-Za-z0-9])\b|\boption[ \t]+(?P<opt2>\w+)", re.I)
 ADR_CITE = re.compile(r"\bADR[ \t]+\d+")
 RULING = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Ruling:[ \t]*(?P<ref>[^|\n]+)\|[ \t]*ADR:[ \t]*(?P<adr>[^|\n]*\S)", re.M)
+
+
+def quotes_bound_question(question, reason):
+    return bool(question and norm("answering 「" + question + "」") in norm(reason))
+
+
+def chosen(reason):
+    text = OVERRIDE.sub("", reason)
+    found = CHOSE.search(text) or BARE_CHOICE.search(text)
+    return (found.group("opt") or found.group("opt2")).lower() if found else None
+
+
+def differs(question, reason):
+    """True when the question recommends one option and the reason records another."""
+    rec = RECOMMENDED.search(question or "")
+    choice = chosen(reason)
+    return bool(rec and choice and rec.group("opt").lower() != choice)
+
+
+def open_question(task):
+    """The question of the one open gate attempt on the task card, and the path it was read from."""
+    if task.is_dir():
+        choices = (task / "index.md", task.parent / f"{task.name}.md")
+        task = next((p for p in choices if p.is_file()), choices[0])
+    fm, _ = split_task(task.read_text(encoding="utf-8"))
+    task_dir = task.parent if task.name == "index.md" else task.parent / task.stem
+    rooms, attempt, attempt_indent, in_gates = [], None, -1, False
+    for line in fm or []:
+        m = KEY.match(line)
+        if not m:
+            continue
+        indent = len(m["indent"]) + (2 if line.lstrip().startswith("- ") else 0)
+        key, value = m["key"], m["value"]
+        if attempt is not None and (indent < attempt_indent or (key == "id" and indent == attempt_indent)):
+            if attempt["room"] and not attempt["closed"]:
+                rooms.append(attempt["room"])
+            attempt = None
+        if indent == 0:
+            in_gates = key == "gates"
+        elif in_gates:
+            if key == "id" and (value or "").startswith("gate-attempt:"):
+                attempt, attempt_indent = {"room": None, "closed": False}, indent
+            elif attempt is not None:
+                if key == "room-ref":
+                    attempt["room"] = unquote(value or "")
+                elif key in ("resolution", "withdrawal"):
+                    attempt["closed"] = True
+    if attempt is not None and attempt["room"] and not attempt["closed"]:
+        rooms.append(attempt["room"])
+    if len(rooms) != 1:
+        raise ValueError(f"{task}: expected one open gate attempt with a room-ref, found {len(rooms)}")
+    index = task_dir / rooms[0].lstrip("@") / "index.json"
+    bound = question(task_dir, rooms[0])
+    if not isinstance(bound, str) or not bound.strip():
+        raise ValueError(f"{task}: cannot read a question from {index}")
+    return bound, index
 
 
 def check_reason(path, task):
@@ -36,9 +96,6 @@ def check_reason(path, task):
     if not reason.strip():
         print("reason: empty file", file=sys.stderr)
         return 2
-    if task is None or not (task.is_file() or (task / "index.md").is_file()):
-        print(f"reason: no task card at {task}", file=sys.stderr)
-        return 2
     over = OVERRIDE.search(reason)
     followed = FOLLOWED in reason
     if over and followed:
@@ -46,6 +103,20 @@ def check_reason(path, task):
     elif over and over.group("rec").lstrip().startswith(("<", ".", "…")):
         problem = "placeholder recommendation"
     elif over or followed:
+        try:
+            bound, index = open_question(task)
+        except (OSError, UnicodeError, ValueError) as exc:
+            print(f"reason: {exc}", file=sys.stderr)
+            return 2
+        if not quotes_bound_question(bound, reason):
+            print("reason: does not quote the bound question")
+            print(f"next: write answering 「{bound}」 with the bound question copied from {index}; "
+                  "if he answered a different question, gate withdraw and prepare again with the question he answered, then ask him.")
+            return 1
+        if followed and differs(bound, reason):
+            print("reason: Recommendation: followed, but the choice recorded differs from the recommendation")
+            print("next: write Override: recommended <option>; Captain chose <option>; area: <area>.")
+            return 1
         print(f"reason: override (area: {over.group('area').strip()})" if over else "reason: followed")
         return 0
     else:
@@ -202,12 +273,15 @@ def gaps(state, slug, adr_dir):
     out = []
     marks = RULING.findall(text)
     for r in task_rows(slug, card[0], card[1]):
-        if r["kind"] != "resolution" or r["by"] != "person:captain":
+        if r["kind"] != "resolution" or not (r["by"] == "person:captain" or r["conn_quote"]):
             continue
         where = f"{r['stage']} {r['attempt']}"
         reason = r["reason"]
+        words = f"{reason} {r['conn_quote'] or ''}"
         if not (OVERRIDE.search(reason) or r["followed"]):
             out.append(f"{where}: reason carries neither Override: nor {FOLLOWED}")
+        elif not OVERRIDE.search(reason) and differs(r["question"], words):
+            out.append(f"{where}: {FOLLOWED}, but the choice recorded differs from the question's recommendation")
         refs = {r["gate"], r["attempt"], *re.findall(r"\bQ\d+\b", reason)} - {None}
         marked = any(re.search(re.escape(ref) + r"(?!\w)", m_ref) for ref in refs for m_ref, _ in marks)
         if not (marked or ADR_CITE.search(reason)):
@@ -219,6 +293,7 @@ def gaps(state, slug, adr_dir):
             continue
         recorded = words_line(adr_dir, form.group("n")) if adr_dir and adr_dir.is_dir() else None
         if recorded is None:
+            out.append(f"Precedent: ADR {form.group('n')} is not in {adr_dir}")
             continue
         quote = form.group("quote")
         if form.group("nowords") and recorded:
