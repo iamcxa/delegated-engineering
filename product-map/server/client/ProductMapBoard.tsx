@@ -14,6 +14,7 @@ import {
 import { TechTreeView, type TreeViewHandle } from './TechTreeView'
 import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
+import { refusalLine, type Link } from './dependency-lines'
 import {
  formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
 } from './product-map-note-tools'
@@ -1128,6 +1129,16 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }, 150)
  }
 
+ // The server patches the room document on success, which redraws both views; '' means the map changed.
+ const editDependency = async (action: 'depend' | 'undepend', link: Link, me?: string) => {
+  try {
+   await mapRequest(action, link)
+   return ''
+  } catch (error) {
+   return refusalLine(error, link, treeData.model.cards, userLocale, me)
+  }
+ }
+
  // On a 白板 the open panel follows the canvas selection, so going to the card is enough.
  const selectRelated = (card: string) => {
   const item = paletteCards.find(entry => entry.id === card)
@@ -1420,8 +1431,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
      }
     }}
     chips={<CardChips chips={treeData.chips[detailMeta.card]} locale={userLocale} />}
-    relations={<CardRelations model={treeData.model} chips={treeData.chips} card={detailMeta.card} locale={userLocale}
-     subtreeOf={view === 'tree' && detailMeta.card === focusCard ? focusCard : null} onSelect={selectRelated} />}
+    relations={<CardRelations model={treeData.model} chips={treeData.chips} types={treeData.types} card={detailMeta.card} locale={userLocale}
+     readonly={locked} subtreeOf={view === 'tree' && detailMeta.card === focusCard ? focusCard : null} onSelect={selectRelated}
+     onDepend={(link, me) => editDependency('depend', link, me)} onUndepend={(link, me) => editDependency('undepend', link, me)} />}
     treeActions={view === 'tree' ? <section aria-label={mt('view.onTreeAria')}>
      <h3>{mt('view.onTree')}</h3>
      <div className="product-map-detail-buttons">

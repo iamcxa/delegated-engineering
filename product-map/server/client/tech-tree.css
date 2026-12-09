@@ -104,6 +104,18 @@
 .tt-link:hover { text-decoration: underline; }
 .tt-empty { color: var(--ia-muted); }
 
+/* 相依 editing: the ✕ on a row and the 新增相依 popover */
+.tt-rel-row .tt-rel-x { flex: 0 0 auto; min-width: 32px; min-height: 32px; color: var(--ia-muted); }
+.tt-pop-list { display: grid; gap: 2px; margin-top: 6px; max-height: 260px; overflow: auto; }
+.tt-pop-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tt-pop-picked { display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 8px; font: 600 13px/18px system-ui, sans-serif; }
+.tt-pop-picked > span:nth-child(2) { flex: 1; min-width: 0; }
+.tt-pop-picked .tt-link { flex: 0 0 auto; font-weight: 400; }
+.map-detail-popover .tt-dir .map-control { justify-content: flex-start; gap: 5px; min-width: 0; }
+.map-detail-popover .tt-dir .map-control > span { flex: 0 0 auto; white-space: nowrap; }
+.map-detail-popover .tt-dir .map-control > .tt-dir-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.tt-none { color: var(--ia-muted); padding: 8px 10px; font: 400 13px/18px system-ui, sans-serif; }
+
 .tt-legend-line { display: inline-block; width: 26px; height: 0; border-top: 2px solid var(--ia-line); vertical-align: middle; }
 .tt-legend-line.dep { border-top: 1.5px dashed var(--ia-muted); }
 .tt-kbd { font: 600 11px/1 system-ui, sans-serif; padding: 1px 5px; border: 1px solid var(--ia-line); border-radius: 4px; background: var(--ia-surface); }
