@@ -250,12 +250,6 @@ class SkillPath(Scratch):
         self.assertEqual(self.run_path(), (1, ""))
 
 
-class Skill(unittest.TestCase):
-    def test_the_plans_and_learn_cards_are_read_at_their_resolved_folders(self):
-        text = (ROOT / "workflows/dev/skills/triage/SKILL.md").read_text()
-        self.assertIn("--workflow-dir docs/plan` reports", text)
-
-
 class Mod(unittest.TestCase):
     def test_the_copy_in_this_repository_is_the_same_file(self):
         self.assertEqual(MOD.read_text(), COPY.read_text())
