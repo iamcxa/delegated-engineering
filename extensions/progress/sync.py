@@ -139,7 +139,7 @@ def mirror(root, enabled, store):
             try:
                 directory, _ = state_root.resolve(root, workflow, "progress/sync.py")
             except SystemExit as failure:
-                error = failure.code
+                error = 2
                 continue
             directory = (root / directory).resolve()
             if not directory.is_dir():
