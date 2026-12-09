@@ -27,6 +27,7 @@ WORDS = re.compile(r"^\*\*Words:\*\*[ \t]*「(?P<quote>.+?)」", re.M)
 RECOMMENDED = re.compile(r"Recommend(?:ed|ation)?\b:?[ \t]*(?:is[ \t]+)?(?:option[ \t]+)?(?P<opt>\w+)", re.I)
 CHOSE = re.compile(r"(?:chose|choose|chosen|picked|selected|answered|answer(?: is)?)[ \t:]+(?:option[ \t]+)?(?P<opt>\w+)", re.I)
 BARE_CHOICE = re.compile(r"\bQ\d+[ \t]+(?P<opt>[A-Za-z0-9])\b|\boption[ \t]+(?P<opt2>\w+)", re.I)
+COVERAGE = "covers gate records only; a ruling made outside a gate (feedback, notes, chat) is the reader's check"
 ADR_CITE = re.compile(r"\bADR[ \t]+\d+")
 RULING = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Ruling:[ \t]*(?P<ref>[^|\n]+)\|[ \t]*ADR:[ \t]*(?P<adr>[^|\n]*\S)", re.M)
 
@@ -330,6 +331,7 @@ def main(argv=None):
             return 2
         for line in found:
             print(f"{args.gaps}  {line}")
+        print(COVERAGE)
         return 1 if found else 0
     for r in ledger(args.state):
         print(json.dumps(r, ensure_ascii=False))

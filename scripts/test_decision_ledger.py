@@ -200,6 +200,16 @@ class GapsTest(LedgerTest):
         self.assertEqual(len(found), 1)
         self.assertIn("ADR 9999 is not in", found[0])
 
+    def test_a_ruling_outside_a_gate_is_not_seen_and_the_last_line_says_so(self):
+        card = CARD.replace("onto a second line. Recommendation: followed", "onto a second line. Recommendation: followed; ADR 3") .replace(
+            "reason: 'Override: recommended option A; Captain chose option B; area: db'", "reason: 'Override: recommended option A; Captain chose option B; area: db; ADR 4'").replace(
+            "reason: repair passed under the delivery grant. Recommendation: followed", "reason: repair passed. Recommendation: followed; ADR 5")
+        card += "\n## Feedback\n\nHe said 「from now on every export is signed」 in chat.\n"
+        write(self.state / "_archive" / "sample.md", card)
+        out = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.state), "--gaps", "sample"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(out.stdout.splitlines(), [dl.COVERAGE])
+
     def test_cli_exit_codes(self):
         write(self.state / "_archive" / "sample.md", CARD)
         run = lambda *a: subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.state), *a], capture_output=True, text=True)
