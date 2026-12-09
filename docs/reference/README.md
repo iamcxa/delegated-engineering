@@ -11,7 +11,7 @@ The detail behind the [architecture pictures](../architecture.md). Each page bel
 
 ## How this baseline is kept
 
-These are the owner's rules; nothing enforces them yet, and nothing yet matches a change to a reference page by machine.
+These are the owner's rules. The [documentation workflow](../docs/README.md) carries them out, one card per page and merged change; nothing yet matches a change to a reference page by machine.
 
 - A reference page is updated after the change it describes is merged, by a worker that did not build the change.
 - A change that departs from what a page rules is decided first through a decision record in [`docs/adr/`](../adr/), then the page is updated.
