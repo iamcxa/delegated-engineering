@@ -8,13 +8,13 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:design-align`
 
-The officer about to put a design in front of him follows this skill, whether the call comes from the plan skill's `Cut` step, from a development task at `scope`, or from his direct request. It decides whether design is needed, aligns from the cheapest step to the dearest, answers six questions in writing before anything reaches him, and ends with one line naming the design he said yes to.
+The officer about to put a design in front of him follows this skill, whether the call comes from the plan skill's `Cut` step, from a development task at `scope`, or from his direct request. It decides whether design is needed, aligns from the cheapest step to the dearest, answers six questions in writing before a picture reaches him, and ends with one line naming the design he said yes to.
 
 The calling card is the plan card or the development card; for a direct request it is `design-align/<slug>.md` inside the worktree, which you create. Each step starts only on his yes to the one before, never on a reply that merely raises no objection. Step back when a step shows a wrong turn.
 
 ## The six answers
 
-Before anything is shown to him, the calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; a `Design:` line is not one of them. Write each as you reach it, also when you stop at that part to wait for him or to leave.
+The calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; a `Design:` line is not one of them. Write each when you reach its part, also when you stop there to wait for him or to leave; all that exist are on the card before a picture is shown to him.
 
 1. Does the work change something he sees, and is there a design he said yes to?
 2. Does an existing tool already do this, and has he been asked in words what he wants?
@@ -45,7 +45,7 @@ Name the one decision he makes from this, and use the cheapest thing that lets h
 - Ladder step 1: the things on the screen (part 3).
 - Ladder step 2: a low-fidelity wireframe.
 - Ladder step 3: a clickable mock-up.
-- Ladder step 4: the build. It is not started here: his yes to the mock-up settles the design, and the build goes through the task list and the development workflow like any other work.
+- Ladder step 4: the build. It is not started here: his yes to the last step the decision needed settles the design, and the build goes through the task list and the development workflow like any other work.
 
 Steps 2 and 3 are drawn on the Paseo Design canvas where it is present, and his comments are taken from it. It may hold several versions; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says. Where it is absent, each is one self-contained HTML file he opens. The final design goes on the canvas where it is present.
 
