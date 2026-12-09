@@ -92,6 +92,37 @@ class CheckTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_check(), (1, {('test_message.py', 6), ('message.test.mjs', 4), ('message.test.mjs', 6), ('message.test.mjs', 8), ('message.test.mjs', 9), ('message.test.mjs', 11), ('message.test.mjs', 12), ('message.test.mjs', 14)}))
 
+    def test_caught_error_forms_stay_refused(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('caught.test.ts', "try { run(); } catch (err) {\n  assert.equal((err as Error).message, 'bad input given');\n  assert.equal(err?.message, 'bad input given');\n}\nassert.throws(() => run(), (problem) => {\n  assert.match(problem.message, /bad input given/);\n  return true;\n});\nfunction check(issue) { assert.match(issue.message, /bad input given/); return true; }\nassert.throws(run, check);\nconst fine = { message: 'plain data message' };\nassert.equal(fine.message, 'plain data message');\n")
+        self.write('test_caught.py', "with self.assertRaises(ValueError) as cm:\n    run()\nself.assertEqual(cm.exception.message, 'bad input given')\ndata = {'message': 'plain data message'}\nself.assertEqual(data['message'], 'plain data message')\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('caught.test.ts', 2), ('caught.test.ts', 3), ('caught.test.ts', 6), ('caught.test.ts', 9), ('test_caught.py', 3)}))
+
+    def test_message_field_follows_the_ordinary_decision(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('test_notice.py', "sent = run().stdout\nself.assertIn('a sentence for the agent', sent[0]['message'])\nself.assertIn('a sentence for the agent', sent[0]['body'])\nself.assertEqual(sent[0]['message'], 'token')\n")
+        self.write('notice.test.mjs', "const sent = run().stdout;\nassert.equal(sent[0].message, 'a sentence for the agent');\nassert.equal(sent[0].body, 'a sentence for the agent');\nassert.equal(sent[0].message, 'token');\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('test_notice.py', 2), ('test_notice.py', 3), ('notice.test.mjs', 2), ('notice.test.mjs', 3)}))
+
+    def test_a_reused_name_is_judged_by_its_nearest_assignment(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('reuse.test.mjs', "test('a', () => { const result = JSON.parse(x); assert.equal(result.k, 'data value here'); });\ntest('b', () => { const result = run(); assert.equal(result.stderr, 'missing file error'); });\ntest('c', () => {\n  let value = JSON.parse(x);\n  value = run();\n  assert.equal(value.stderr, 'missing file error');\n});\n")
+        self.write('test_reuse.py', "def first():\n    out = json.loads(x)\n    assert out['k'] == 'data value here'\ndef second():\n    out = run().stderr\n    assert out == 'missing file error'\ndef third():\n    out = run().stderr\n    out = json.loads(x)\n    assert out['k'] == 'data value here'\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('reuse.test.mjs', 2), ('reuse.test.mjs', 6), ('test_reuse.py', 6)}))
+
+    def test_long_line_with_many_declarations_finishes(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('many.test.mjs', 'const a = b ' * 20000 + '\nassert.equal(run().stdout, "long output sentence");\n')
+        self.commit()
+        self.assertEqual(self.run_check(timeout=3), (1, {('many.test.mjs', 2)}))
+
     def test_simple_word_regex_and_error_regex(self):
         self.write('base', 'x')
         self.commit()
