@@ -153,11 +153,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
  const [focusHist, setFocusHist] = useState<string[]>([])
- const [targets, setTargets] = useState<string[]>([])
+ const [pickedTargets, setTargets] = useState<string[]>([])
  const [treeZoom, setTreeZoom] = useState(1)
  const treeRef = useRef<TreeViewHandle>(null)
  const returnSelRef = useRef<string | null>(null)
  const treeData = useValue('product map tree data', () => treeDataSignal(editor).get(), [editor])
+ // A target removed from the map by someone else drops out of the mode.
+ const targets = pickedTargets.filter(id => treeData.model.cards.some(card => card.id === id))
 
  const setOutlineOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
   setLeftPanel(prev => {
@@ -953,7 +955,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   setFocusCard(null)
   setFocusHist([])
   setTargets(cards)
-  selectTreeCard(null)
+  setTreeSel(null)
+  closeDetail()
  }
  const toggleTarget = (card: string) => {
   const next = targets.includes(card) ? targets.filter(id => id !== card) : [...targets, card]
@@ -979,7 +982,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   if (view !== 'tree' || !targets.length) return
   const timer = window.setTimeout(() => treeRef.current?.reveal(targets[targets.length - 1]), 60)
   return () => window.clearTimeout(timer)
- }, [view, targets])
+ }, [view, targets.join('\n')])
  useEffect(() => {
   if (view !== 'tree' || !detail) return
   setTreeSel(detail.card)
@@ -1514,7 +1517,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom}
    onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu}
-   targets={targets} onToggleTarget={toggleTarget} />}
+   targets={targets} onToggleTarget={toggleTarget} readonly={locked}
+   onLink={link => editDependency('depend', link)} onUnlink={link => editDependency('undepend', link)} />}
 
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
    {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}

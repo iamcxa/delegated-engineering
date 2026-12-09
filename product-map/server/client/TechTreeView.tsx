@@ -9,6 +9,8 @@ import { t } from '../../lib/product-map-labels.mjs'
 import { star } from '../../lib/product-map.mjs'
 import { MapButton, MapIcon, MapTypeIcon } from './ProductMapUI'
 import { CardChips } from './TechTreeChips'
+import { TechTreeLink, type LinkDrag } from './TechTreeLink'
+import type { Link } from './dependency-lines'
 
 export type TreeModel = {
  title: string
@@ -40,6 +42,9 @@ type Props = {
  canStep: boolean
  targets: string[]
  onToggleTarget: (card: string) => void
+ readonly: boolean
+ onLink: (link: Link) => Promise<string>
+ onUnlink: (link: Link) => Promise<string>
  onMenu: (card: string, trigger: HTMLElement) => void
 }
 
@@ -50,7 +55,7 @@ const leftCover = (room: Element | null) =>
 const coverOf = (room: Element | null) => leftCover(room) + panelWidth(room, '.product-map-detail')
 
 export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeView(props, ref) {
- const { target, model, types, ranks, locale, selected, focus, zoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget } = props
+ const { target, model, types, ranks, locale, selected, focus, zoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink } = props
  const mt = (key: string, values?: Record<string, string | number | undefined>) => t(key, values, locale)
  const stageRef = useRef<HTMLDivElement>(null)
  const [hover, setHover] = useState<string | null>(null)
@@ -58,6 +63,9 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  const savedScroll = useRef<{ left: number; top: number } | null>(null)
  const lastMode = useRef<'tree' | 'focus' | 'path'>('tree')
  const [picking, setPicking] = useState(false)
+ const [grab, setGrab] = useState<string | null>(null)
+ const [drag, setDrag] = useState<LinkDrag | null>(null)
+ const [flash, setFlash] = useState<Link | null>(null)
  const [cover, setCover] = useState(0)
  // A panel opens in the same commit that selects its card, so the world's spare width is read after the DOM has it.
  useLayoutEffect(() => {
@@ -148,6 +156,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  }, [mode])
 
  useEffect(() => { if (!pathOn) setPicking(false) }, [pathOn])
+ const canLink = !focusOk && !readonly
  useEffect(() => {
   if (!picking) return
   const cancel = (event: KeyboardEvent) => {
@@ -211,7 +220,14 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   return <div key={id} {...common} role="button" tabIndex={0} aria-label={text} aria-pressed={isSelected}
    onClick={event => { event.stopPropagation(); pick(event.shiftKey) }}
    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(event.shiftKey) } }}
-   onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(current => current === id ? null : current)}
+   data-drop={drag?.from === id ? 'from' : drag?.over === id ? (drag.refused ? 'no' : 'ok') : undefined}
+   onMouseEnter={() => { setHover(id); setGrab(id) }}
+   onMouseLeave={event => {
+    // The dot sits half outside the card; moving onto it keeps the card hovered.
+    if ((event.relatedTarget as Element | null)?.closest?.('.tt-link-handle')) return
+    setHover(current => current === id ? null : current)
+    setGrab(current => current === id ? null : current)
+   }}
    onContextMenu={event => { event.preventDefault(); onMenu(id, event.currentTarget) }}>
    <div className="tt-cc" data-type={type} data-map-card={id} data-search-match={highlight?.looks[id] === 'faded' ? 'false' : undefined}>
     <div className="tt-cc-title"><MapTypeIcon type={type as never} /><span title={text}>{text}</span></div>
@@ -277,13 +293,16 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
      })}
      {routes.map(route => {
       const touches = lit !== null && (route.blocker === lit || route.blocked === lit)
-      const cls = lit === null ? 'tt-dep' : touches ? 'tt-dep hl' : 'tt-dep dim'
+      const fresh = flash?.blocker === route.blocker && flash.blocked === route.blocked
+      const cls = fresh || touches ? 'tt-dep hl' : lit === null ? 'tt-dep' : 'tt-dep dim'
       return <path key={`d-${route.blocker}-${route.blocked}`} className={cls} data-f={route.blocker} data-t={route.blocked}
        data-lit={highlight ? String(reached.has(route.blocker) && reached.has(route.blocked)) : undefined}
        d={roundedPath(route.points, 5)} markerEnd="url(#tt-arr)" />
      })}
     </svg>
     {shown.map(card)}
+    {canLink && <TechTreeLink model={model} boxes={boxes} zoom={zoom} locale={locale} grab={grab} drag={drag} onDrag={setDrag}
+     onLeave={() => { setGrab(null); setHover(null) }} onFlash={setFlash} onLink={onLink} onUnlink={onUnlink} />}
     {focusOk && focusBox && <div className="tt-crumbs" data-testid="tech-tree.owners" style={{ left: focusBox.x, top: 0 }} onClick={event => event.stopPropagation()}>
      {mt('focus.owners')}
      {ownerChips.map((o, i) => <span key={`${o ?? 'gap'}-${i}`} className="tt-crumb">

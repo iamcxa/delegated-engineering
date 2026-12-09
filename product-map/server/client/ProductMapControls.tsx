@@ -2081,6 +2081,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
        <span><span className="map-tag" data-tone="blocked">{mt('chip.blocked')}</span> {mt('legend.blockedMeans')}</span>
        <span><span className="map-tag" data-tone="accent">{mt('chip.startable')}</span> {mt('legend.startableMeans')}</span>
        <span data-testid="tech-tree.legend-focus"><kbd className="tt-kbd">F</kbd> {mt('legend.treeFocusHint')}</span>
+       <span><i className="tt-legend-handle" /> {mt('legend.dragHandle')}</span>
       </div>}
       {treeOpen && view?.path && <div className="ia-legend-row" data-testid="tech-tree.legend-path">
        <span className="ia-legend-heading">{mt('legend.pathMode')}</span>
