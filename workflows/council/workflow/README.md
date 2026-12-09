@@ -27,7 +27,7 @@ A repository adopts this file as `docs/council/README.md`. One council takes one
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, review or plan it came from), `risk` (`yes` when the answer touches a risk surface the dev skill lists or what an ADR in force governs), `places` (how many places the answer changes), `undo` (`easy` or `hard`), `options` (how many), `class`, `verdict` (`ruled`, `his`, or `unavailable` when the three members could not be convened), `choice` (the option ruled, or the option recommended to him), `decided` (when the tally ran), `applied_to` (where the decision went: the pull request, card or file it was written into when `ruled`, or the Progress question number when it was put to him).
+Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, review or plan it came from, or a change of the learning workflow as `learn/<slug>`), `risk` (`yes` when the answer touches a risk surface the dev skill lists or what an ADR in force governs), `places` (how many places the answer changes), `undo` (`easy` or `hard`), `options` (how many), `class`, `verdict` (`ruled`, `his`, or `unavailable` when the three members could not be convened), `choice` (the option ruled, or the option recommended to him), `decided` (when the tally ran), `applied_to` (where the decision went: the pull request, card or file it was written into when `ruled`, or the Progress question number when it was put to him).
 
 ## Stages
 
@@ -36,7 +36,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, re
 The first officer writes the question as he would have asked it.
 
 - **Outputs:** `## Question` (title, question, options, recommendation, background); `## Premises tried`: every premise of the question a command can settle, each a line saying what it shows and a fenced block with the info string `premise` whose first line is `$ <command>` and whose other lines are exactly what it printed; the four classifier fields; `class` from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py classify <card>`.
-- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here, except a change at the learning workflow's `proposed` gate, which comes here as `learn/<slug>`.
+- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here, except a change at the learning workflow's `proposed` gate, which comes here as `learn/<slug>` unless it touches what PROTOCOL keeps his (see the learning workflow's `proposed`).
 
 ### `check`
 

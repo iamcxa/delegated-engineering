@@ -42,9 +42,9 @@ The first officer puts the change to the council (PROTOCOL 12), which rules it i
 
 ### `trial`
 
-The change is in force and tasks run under it. One trial at a time per project.
+The change is approved and, once built, in force; tasks run under it. One trial at a time per project. The approval already sets `status: trial`, but the trial has not begun while `task` and `baseline` are empty: the change is approved and not yet built. When its development task is done, `task` and `baseline` are written and the trial begins; `after` counts from there.
 
-- **Outputs:** `baseline` recorded when it begins; after `after` closed tasks, the numbers again, beside the baseline.
+- **Outputs:** `task` and `baseline` recorded when the development task is done; after `after` closed tasks, the numbers again, beside the baseline.
 
 ### `closed`
 

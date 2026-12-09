@@ -84,7 +84,7 @@ A new head returns to `intake`. The same finding surviving two rounds is the sec
 
 ### `closed`
 
-Terminal. `verdict: PASSED` when no finding is left to fix on `head`, with the comments read once more just before; `verdict: REJECTED` when the review is given up, with why. `findings` and `round` are final. For a development task this verdict is the pull request review that PROTOCOL H1 and 11 ask for. Once the card is set `closed`, the first officer runs `python3 scripts/close_cleanup.py pr-<n> --remove --pr <n> --agents <the Paseo agent listing>` for the review's clones and agents and pastes its output into this card, never into a pull request. Every worker of a review keeps its scratch files, clones included, under `/tmp/de-pr-<n>/` (`/tmp/de-<slug>/` with the card's slug).
+Terminal. `verdict: PASSED` when no finding is left to fix on `head`, with the comments read once more just before; `verdict: REJECTED` when the review is given up, with why. `findings` and `round` are final. For a development task this verdict is the pull request review that PROTOCOL H1 and 11 ask for. A pull request that carries a change of the method (a change card of the learning workflow) is not merged by the mechanism: leave it ready, with the first officer's recommendation on the review card, for his merge. Once the card is set `closed`, the first officer runs `python3 scripts/close_cleanup.py pr-<n> --remove --pr <n> --agents <the Paseo agent listing>` for the review's clones and agents and pastes its output into this card, never into a pull request. Every worker of a review keeps its scratch files, clones included, under `/tmp/de-pr-<n>/` (`/tmp/de-<slug>/` with the card's slug).
 
 ## Review template
 

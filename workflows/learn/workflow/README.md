@@ -41,9 +41,9 @@ The first officer puts the change to the council (PROTOCOL 12), which rules it i
 
 ### `trial`
 
-The change is in force and tasks run under it. One trial at a time per project.
+The change is approved and, once built, in force; tasks run under it. One trial at a time per project. The approval already sets `status: trial`, but the trial has not begun while `task` and `baseline` are empty: the change is approved and not yet built. When its development task is done, `task` and `baseline` are written and the trial begins; `after` counts from there.
 
-- **Outputs:** `baseline` recorded when it begins; after `after` closed tasks, `learn.py numbers --since <baseline>` beside what the change expected.
+- **Outputs:** `task` and `baseline` recorded when the development task is done; after `after` closed tasks, `learn.py numbers --since <baseline>` beside what the change expected.
 
 ### `closed`
 
@@ -61,7 +61,7 @@ A candidate is **finished** when it is under `_archive/`, or its `status:` is a 
 
 The digest is `daily/<yyyy-mm-dd>.md` in the learning workflow's card folder, under 80 lines: what finished, returned and removed (`<workflow>/<slug>`), the questions and memories read, then one `Hurt:` line for each pain (the pain, the record it quotes, the pieces it shows on) and the `Skipped:` lines. A day with nothing finished gets one line and no change. It is not a card, and `spacedock state commit` refuses a path, so it is committed with plain git in that folder's repository and pushed to that checkout's remote. Where the checkout has no remote, the pass says so in its report and the commit stays local.
 
-When the same pain shows on two or more pieces, the pass opens at most one change at `proposed` with `spacedock new <slug> --workflow-dir <learn dir>`: `rests_on` names those cards as `<workflow>/<slug>`, `expects` and `after` stay empty, and `## Change` is written; the card is committed with `spacedock state commit <slug> --workflow-dir <learn dir>`. It opens none when an open change already answers that pain. A trial already running does not stop it: the change waits at `proposed` for him.
+When the same pain shows on two or more pieces, the pass opens at most one change at `proposed` with `spacedock new <slug> --workflow-dir <learn dir>`: `rests_on` names those cards as `<workflow>/<slug>`, `expects` and `after` stay empty, and `## Change` is written; the card is committed with `spacedock state commit <slug> --workflow-dir <learn dir>`. It opens none when an open change already answers that pain. A trial already running does not stop it: the change waits at `proposed` for the council, or for him when it touches what PROTOCOL keeps his (see `proposed`).
 
 If `daily/<yyyy-mm-dd>.md` already exists, the pass stops: no second change, and the digest is not rewritten.
 
