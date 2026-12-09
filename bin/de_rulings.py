@@ -76,7 +76,7 @@ def resolutions(record):
         text = chunk
         lead = re.search(r'(?m)^\s*reason:\s*["\']?Q(\d+)\s', chunk)
         qs = {int(n) for n in re.findall(r'\bQ(\d+)\b', text)}
-        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at and CAPTAIN_BY.search(chunk) else None, qs, int(lead.group(1)) if lead else None))
+        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at and CAPTAIN_BY.search(chunk) else None, qs, int(lead.group(1)) if lead and CAPTAIN_BY.search(chunk) else None))
     return out
 
 

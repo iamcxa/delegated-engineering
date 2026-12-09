@@ -310,6 +310,17 @@ class RulingsTest(unittest.TestCase):
         self.ledger.write_text(BASE + 'Ruling: Q75 | ADR: none — x\n')
         self.assertNotIn('Q75', self.run_check(path)[1])
 
+    def test_r12_a_relay_card_does_not_own_the_mark(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('  Q75 (a): A\n')
+        self.reasoned('asker', 'Q75 A')
+        (self.state / 'relay.md').write_text(
+            '---\ngates:\n    records:\n        - id: gate:relay:scope\n          attempts:\n            - resolution:\n                id: resolution:relay:1\n                by: agent:first-officer\n                at: "2026-12-09T01:00:00Z"\n                reason: Q75 A relayed\n---\nRuling: Q75 | ADR: none — x\n')
+        self.assertIn('Q75', self.run_check(path)[1])
+        card = self.state / 'asker.md'
+        card.write_text(card.read_text() + 'Ruling: Q75 | ADR: none — x\n')
+        self.assertNotIn('Q75 |', self.run_check(path)[1])
+
     def test_r13_plan_readme_state_value_is_read_and_guarded(self):
         learn = self.learn_module()
         def session():
