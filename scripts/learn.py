@@ -285,29 +285,51 @@ def task_project(start):
     return root, []
 
 
+def fetch_trunk(root, source):
+    import signal
+    import uuid
+
+    ref = f"refs/worktree/de-learn/{uuid.uuid4().hex}"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "",
+           "SSH_ASKPASS_REQUIRE": "never"}
+    args = ["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+            "--refmap=", "--no-auto-maintenance", "--no-prune", "--no-recurse-submodules", "origin",
+            f"{source}:{ref}"]
+    try:
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              text=True, errors="replace", env=env, start_new_session=True) as fetch:
+            try:
+                _, error = fetch.communicate(timeout=FETCH_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(fetch.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                fetch.wait()
+                return None, f"timed out after {FETCH_TIMEOUT}s"
+            if fetch.returncode:
+                return None, error.strip()
+        return git(root, "rev-parse", "--verify", f"{ref}^{{commit}}"), ""
+    finally:
+        git(root, "update-ref", "-d", ref)
+
+
 def trunk_proof(root, folder):
     trunk = trunk_of(folder)
     remotes = git(root, "remote").splitlines()
     if "origin" in remotes:
         ref = f"origin/{trunk}"
         source = "HEAD" if trunk == "HEAD" else f"refs/heads/{trunk}"
-        try:
-            fetched = subprocess.run(["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "origin",
-                                      f"+{source}:refs/remotes/{ref}"], capture_output=True, text=True,
-                                     errors="replace", timeout=FETCH_TIMEOUT,
-                                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        except subprocess.TimeoutExpired:
-            return None, f"fetch failed; trunk proof unavailable (timed out after {FETCH_TIMEOUT}s)"
-        if fetched.returncode:
-            return None, f"fetch failed; trunk proof unavailable ({fetched.stderr.strip()})"
-        tree = f"refs/remotes/{ref}"
+        sha, error = fetch_trunk(root, source)
+        if sha is None:
+            return None, f"fetch failed; trunk proof unavailable ({error})"
     elif not remotes:
         ref = trunk
         tree = "HEAD" if trunk == "HEAD" else f"refs/heads/{trunk}"
         print(f"no remote; using local {trunk}", file=sys.stderr)
+        sha = git(root, "rev-parse", "--verify", f"{tree}^{{commit}}")
     else:
         return None, "no origin remote; trunk proof unavailable"
-    sha = git(root, "rev-parse", "--verify", f"{tree}^{{commit}}")
     if not sha:
         return None, f"{ref}: trunk proof unavailable"
     shown = subprocess.run(["git", "-C", str(root), "show", f"{sha}:LEARNING.md"],
@@ -476,14 +498,15 @@ def saved_state(marker):
     return saved
 
 
-def scan_state(base, marker, last):
+def scan_state(base, marker, last, known_pending=()):
     head = git(base, "rev-parse", "--verify", "HEAD")
     if not head:
         raise ValueError("cannot read state HEAD")
     try:
         saved = saved_state(marker)
     except FileNotFoundError:
-        saved = {"head": head, "pending": [], "last": last}
+        saved = {"head": head, "pending": [slug for slug in known_pending if terminal_at(base, head, slug, last)],
+                 "last": last}
         write_json(marker, saved)
         return saved
     except ValueError:
@@ -512,6 +535,31 @@ def scan_state(base, marker, last):
     return saved
 
 
+def cached_pending(row):
+    pending = row.get("pending", []) if isinstance(row, dict) else []
+    return [slug for slug in pending if isinstance(slug, str) and slug] if isinstance(pending, list) else []
+
+
+def unreadable(key, token, previous, reason):
+    row = previous if isinstance(previous, dict) else {"location": previous}
+    marker, pending = row.get("marker"), cached_pending(row)
+    location = row.get("location")
+    if not marker and isinstance(location, list) and len(location) == 4:
+        checkout = git(location[1], "rev-parse", "--absolute-git-dir")
+        if checkout:
+            marker = str(Path(checkout) / f"de-learn-after-{token}.json")
+    if isinstance(marker, str):
+        try:
+            pending = saved_state(Path(marker))["pending"]
+        except (OSError, ValueError):
+            pass
+    row = {"unavailable": reason, "marker": marker, "pending": pending}
+    if pending:
+        cards = ", ".join(f"{key}/{slug}" for slug in pending)
+        return row, f"Pending closes for {cards}: its cards cannot be read ({reason})"
+    return row, reason if row != previous else ""
+
+
 def after(root):
     root, pages = task_project(root)
     if not pages:
@@ -524,33 +572,36 @@ def after(root):
         cached = read_json(cache)
     except (OSError, ValueError):
         cached = {}
-    updated, proofs, problems, unavailable = {}, {}, [], []
+    updated, proofs, problems, unavailable, scans = {}, {}, [], [], []
     for page in pages:
         folder = page.parent
         key = folder.relative_to(root).as_posix()
+        token = hashlib.sha256(key.encode()).hexdigest()[:16]
+        previous = cached.get(key)
+        stderr = io.StringIO()
         try:
-            stderr = io.StringIO()
-            try:
-                with redirect_stderr(stderr):
-                    base, row = state_checkout(root, page, cached.get(key))
-            except SystemExit:
-                reason = stderr.getvalue().strip() or f"{key}: its cards cannot be read"
-                updated[key] = {"unavailable": reason}
-                if cached.get(key) != updated[key]:
-                    unavailable.append(reason)
-                continue
+            with redirect_stderr(stderr):
+                location = previous.get("location") if isinstance(previous, dict) else previous
+                base, row = state_checkout(root, page, location)
             checkout = git(base, "rev-parse", "--absolute-git-dir")
             if not checkout or (row[2] is not None and Path(checkout) == Path(common)):
                 raise ValueError("cannot locate its state Git checkout")
-            updated[key] = row
-            token = hashlib.sha256(key.encode()).hexdigest()[:16]
             marker = Path(checkout) / f"de-learn-after-{token}.json"
             lock = marker.with_suffix(".lock")
             last = row[3]
             with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX)
-                if not scan_state(base, marker, last)["pending"]:
-                    continue
+                pending = scan_state(base, marker, last, cached_pending(previous))["pending"]
+            updated[key] = {"location": row, "marker": str(marker), "pending": pending}
+            if pending:
+                scans.append((folder, key, base, marker, lock, last, set(pending)))
+        except (SystemExit, OSError, ValueError) as error:
+            reason = stderr.getvalue().strip() or f"{key}: its cards cannot be read ({error})"
+            updated[key], message = unreadable(key, token, previous, reason)
+            if message:
+                unavailable.append(message)
+    for folder, key, base, marker, lock, last, first_pending in scans:
+        try:
             trunk = trunk_of(folder)
             if trunk not in proofs:
                 proofs[trunk] = trunk_proof(root, folder)
@@ -560,15 +611,24 @@ def after(root):
                 continue
             with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX)
-                saved = scan_state(base, marker, last)
-                problems_for_cards = {slug: why for slug in saved["pending"]
-                                      if (why := missing(root, folder, slug, proof))}
-                pending = sorted(problems_for_cards)
-                if pending != saved["pending"]:
+                saved = scan_state(base, marker, last, updated[key]["pending"])
+                resolved = set()
+                for slug in saved["pending"]:
+                    if slug in first_pending:
+                        if why := missing(root, folder, slug, proof):
+                            problems.append(why + "; reopen it")
+                        else:
+                            resolved.add(slug)
+                pending = [slug for slug in saved["pending"] if slug not in resolved]
+                if resolved:
                     write_json(marker, {**saved, "pending": pending})
-                problems.extend(problems_for_cards[slug] + "; reopen it" for slug in pending)
+                updated[key]["pending"] = pending
         except (OSError, ValueError) as error:
-            unavailable.append(f"{key}: cannot check for closes ({error})")
+            reason = f"{key}: cannot check for closes ({error})"
+            token = hashlib.sha256(key.encode()).hexdigest()[:16]
+            updated[key], message = unreadable(key, token, updated[key], reason)
+            if message:
+                unavailable.append(message)
     if updated != cached:
         try:
             write_json(cache, updated)

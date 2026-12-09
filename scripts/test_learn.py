@@ -162,6 +162,92 @@ class Closing(Fixture):
         self.assertIn("docs/dev/another-item: no readable entry", out)
         self.assertNotIn("docs/dev/add-item:", out)
 
+    def test_a_card_closed_during_fetch_waits_for_fresh_proof(self):
+        remote = self.root / "remote.git"
+        self.git("clone", "-q", "--bare", str(self.root), str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("switch", "-q", "-c", "publish-entry")
+        self.book(ROW.format(slug="another-item", m=10))
+        self.git("switch", "-q", "main")
+        self.assertEqual(self.after(), (0, ""))
+        self.close()
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        fake_git = fake_bin / "git"
+        another = self.root / "docs/dev/another-item.md"
+        fake_git.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import subprocess
+import sys
+git = {shutil.which("git")!r}
+if "fetch" not in sys.argv:
+    os.execv(git, sys.argv)
+subprocess.run([git, *sys.argv[1:]], check=True)
+subprocess.run([git, "push", "-q", {str(remote)!r}, "publish-entry:main"], check=True)
+Path({str(another)!r}).write_text({CARD.replace("status: review", "status: done")!r})
+subprocess.run([git, "add", {str(another)!r}], check=True)
+subprocess.run([git, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                "commit", "-qm", "close another"], check=True)
+""")
+        fake_git.chmod(0o755)
+        code, out = self.after(env={"PATH": f"{fake_bin}:{os.environ['PATH']}"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("docs/dev/add-item: no readable entry", out)
+        self.assertNotIn("docs/dev/another-item:", out)
+        marker, = (self.root / ".git").glob("de-learn-after-*.json")
+        self.assertEqual(json.loads(marker.read_text())["pending"], ["add-item", "another-item"])
+        code, out = self.after()
+        self.assertEqual(code, 2, out)
+        self.assertIn("docs/dev/add-item: no readable entry", out)
+        self.assertNotIn("docs/dev/another-item:", out)
+        self.assertEqual(json.loads(marker.read_text())["pending"], ["add-item"])
+
+    def test_fetch_reads_proof_without_updating_a_locked_tracking_ref(self):
+        remote = self.root / "remote.git"
+        self.git("clone", "-q", "--bare", str(self.root), str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.assertEqual(self.after(), (0, ""))
+        self.close()
+        self.git("switch", "-q", "-c", "publish-entry")
+        self.book(ROW.format(slug="add-item", m=10))
+        self.git("push", "-q", str(remote), "HEAD:main")
+        self.git("switch", "-q", "main")
+        old = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", old)
+        lock = self.root / ".git/refs/remotes/origin/main.lock"
+        lock.touch()
+        self.assertEqual(self.after(), (0, ""))
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").stdout.strip(), old)
+        self.assertTrue(lock.exists())
+
+    def test_ssh_fetch_disables_askpass_and_terminates_transport_on_timeout(self):
+        self.assertEqual(self.after(), (0, ""))
+        self.close()
+        self.git("remote", "add", "origin", "ssh://fixture.invalid/repo")
+        transport = self.root / "transport"
+        receipt = self.root / "prompt-settings"
+        survived = self.root / "transport-survived"
+        transport.write_text(f"""#!{sys.executable}
+import json
+import os
+from pathlib import Path
+import time
+names = ["GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_TERMINAL_PROMPT"]
+Path({str(receipt)!r}).write_text(json.dumps([os.getenv(name) for name in names]))
+time.sleep(4.5)
+Path({str(survived)!r}).touch()
+""")
+        transport.chmod(0o755)
+        code, out = self.after(env={"GIT_SSH_COMMAND": str(transport), "GIT_SSH_VARIANT": "ssh",
+                                    "GIT_ASKPASS": "inherited-git-askpass", "SSH_ASKPASS": "inherited-ssh-askpass",
+                                    "SSH_ASKPASS_REQUIRE": "force", "GIT_TERMINAL_PROMPT": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("timed out after 3s", out)
+        time.sleep(2)
+        self.assertFalse(survived.exists(), "the transport outlived the timed-out Git process")
+        self.assertEqual(json.loads(receipt.read_text()), ["", "", "never", "0"])
+
     def test_wrong_shape_marker_recovers_and_reports_committed_close(self):
         self.assertEqual(self.after(), (0, ""))
         marker, = (self.root / ".git").glob("de-learn-after-*.json")
@@ -428,6 +514,45 @@ class Checkouts(Fixture):
         code, out = self.after()
         self.assertEqual(code, 2, out)
         self.assertIn("docs/dev/add-item: no readable entry", out)
+
+    def test_missing_checkout_keeps_reporting_previously_pending_cards(self):
+        state = self.split()
+        self.commit("open", card="add-item.md", where=state)
+        self.assertEqual(self.after(), (0, ""))
+        (state / "add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close", card="add-item.md", where=state)
+        self.assertIn("docs/dev/add-item: no readable entry", self.after()[1])
+        page = self.root / "docs/dev/README.md"
+        page.write_text(page.read_text() + "\n")
+        for _ in range(2):
+            code, out = self.after(env={"SPACEDOCK_BIN": str(self.root / "missing-spacedock")})
+            self.assertEqual(code, 2, out)
+            self.assertIn("docs/dev/add-item", out)
+            self.assertIn("cannot be read", out)
+            self.assertIn("not found", out)
+        self.git("worktree", "remove", "--force", str(state))
+        for _ in range(2):
+            code, out = self.after()
+            self.assertEqual(code, 2, out)
+            self.assertIn("docs/dev/add-item", out)
+            self.assertIn("clone its branch there", out)
+
+    def test_restored_checkout_recovers_pending_cards_when_its_marker_was_removed(self):
+        state = self.split()
+        self.commit("open", card="add-item.md", where=state)
+        self.assertEqual(self.after(), (0, ""))
+        (state / "add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close", card="add-item.md", where=state)
+        self.assertIn("docs/dev/add-item: no readable entry", self.after()[1])
+        self.git("worktree", "remove", "--force", str(state))
+        self.assertIn("docs/dev/add-item", self.after()[1])
+        self.git("worktree", "add", "-q", str(state), "spacedock-state/dev")
+        code, out = self.after()
+        self.assertEqual(code, 2, out)
+        self.assertIn("docs/dev/add-item: no readable entry", out)
+        (state / "add-item.md").write_text(CARD)
+        self.commit("reopen", card="add-item.md", where=state)
+        self.assertEqual(self.after(), (0, ""))
 
     def test_a_missing_state_checkout_is_never_a_clean_result(self):
         self.split()
