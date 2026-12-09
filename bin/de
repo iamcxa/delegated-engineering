@@ -10,9 +10,20 @@ from de_walk import check_walk
 from de_title import check_title
 from de_merge import merge
 from de_bp import run_blueprint
+from de_check_map import check_map
+from de_progress import progress
 
 
-SUBCOMMANDS = {("merge",): merge, ("check", "title"): check_title, ("check", "version"): check_version, ("check", "walk"): check_walk, ("bp",): run_blueprint, ("dispatch", "model"): dispatch_model}
+SUBCOMMANDS = {
+    ("merge",): merge,
+    ("check", "title"): check_title,
+    ("check", "version"): check_version,
+    ("check", "walk"): check_walk,
+    ("check", "map"): check_map,
+    ("bp",): run_blueprint,
+    ("progress",): progress,
+    ("dispatch", "model"): dispatch_model,
+}
 
 
 def print_help(stream):
