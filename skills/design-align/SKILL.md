@@ -8,18 +8,18 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:design-align`
 
-Follow this skill before putting a design in front of him, whether called from the plan skill's `Cut` step, a development task at `scope`, or his direct request. It aligns cheapest step first, answers six questions in writing before a picture reaches him, and ends with one line naming the design he said yes to.
+Follow this skill before putting a design in front of him, called from the plan skill's `Cut` step, a development task at `scope`, or his direct request. It answers six questions in writing before a picture reaches him and ends with one line naming the design he said yes to.
 
 The calling card is the plan or development card; for a direct request, `design-align/<slug>.md` inside the worktree, which you create. Parts 1 to 3 need no reply from him except where they ask; each ladder step starts only on his yes to the one before, never on a reply that merely raises no objection. Step back on a wrong turn.
 
 ## The six answers
 
-The calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; `Design:` is not one. Write each on reaching its part, also when you stop there; all that exist are on the card before any picture.
+The calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; `Design:` is not one. Write each on reaching its part, also when you stop there; all written are on the card before any picture.
 
 1. Does the work change something he sees, and is there a design he said yes to?
 2. In one sentence, what can its user do after this that they cannot do now? And the real case that shows it: who, what they did, what happened, and what they do today without it.
 3. What already exists that does part of this, what is different, and what is left out this time?
-4. What is the one decision he makes, the cheapest thing that lets him make it, and the part most likely to be wrong? And the start: the settled list of what a first-time screen holds, or an existing screen's capture path and what is kept or named as removed.
+4. What is the one decision he makes, the cheapest thing that lets him make it, and the part most likely to be wrong? And the start: a first-time screen's settled list, or an existing screen's capture path with what is kept or named as removed.
 5. Who read the picture before him, and what did they find?
 6. Which exact path or link did you open, and what is the one plain sentence, naming the decision of answer 4, that opens the message to him?
 
@@ -27,7 +27,7 @@ A part with nothing to read or open says so.
 
 ## 1. When to enter
 
-Text a script or command prints for him to read is something he sees; a refactor or internal rename is not. If the work changes what he sees and no design he said yes to exists, go on. Otherwise leave, with one line why. A proof of concept, as he calls it, leaves too. A way out owes none of answers 2 to 6.
+Text a script or command prints for him to read is something he sees; a change he cannot see or read (a refactor, an internal rename) is not. Go on only if the work changes what he sees and no design he said yes to exists; otherwise leave, with one line why. A proof of concept, as he calls it, leaves too. A way out owes none of answers 2 to 6.
 
 ## 2. A real case
 
@@ -35,28 +35,27 @@ The case comes from his words or a record of it happening (an issue, a log, a me
 
 ## 3. What exists
 
-Read what exists first. If a tool covers it, say so and let him decide on using it.
+Read what exists first. If a tool covers it, say so and let him decide.
 
 ## 4. Decision and ladder
 
-Name the decision, the cheapest thing that lets him make it, and the part likeliest wrong; settle or draw that part first within the current ladder step. Cheapest first: words, a table, a wireframe, a mock-up; anything not a screen that must be seen gets a clickable mock-up before any build.
+Name the decision, its cheapest means, and the part likeliest wrong; settle or draw that part first within the current ladder step. Cheapest first (words, table, wireframe, mock-up); anything not a screen that must be seen gets a clickable mock-up before any build.
 
-The first thing put to him is always in words, no picture: the answer 2 sentence, the case and its source, and the one decision. Draw nothing until step 1 is settled and he has answered.
+An ask from part 2 or 3 comes first, in words. The first design question after it is in words, no picture, with the answer 2 sentence, the case and its source, and the one decision (a first-time screen's list may join). Draw nothing until step 1 is settled and he has said yes.
 
-- Ladder step 1: the start, written under answer 4.
+- Ladder step 1: the start (answer 4).
   - A screen designed for the first time starts with its information architecture (IA): settle the things on it in conversation, no picture, file or worker. Tell him each thing it holds and where it is made, edited, moved and shown; ask whether that is all. Settled only when he says that is all and adds nothing; a reply that adds, refuses, or does not say so is not.
   - A change to an existing screen starts from a capture of it running, with everything it does today kept or named as removed. The capture is the start, not a picture for the director's pass; drawing on it is step 2 or 3. When none can be captured, say so and start from the things on the screen, as for a first-time screen.
-- Ladder step 2: a low-fidelity wireframe.
-- Ladder step 3: a clickable mock-up.
+- Ladder steps 2 and 3: a low-fidelity wireframe, then a clickable mock-up.
 - Ladder step 4: the build. Not started here: his yes to the last step needed settles the design; the build follows the task list and development workflow.
 
-Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says. Where absent, each is one self-contained HTML file he opens. The final design goes on the canvas where present.
+Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; it may hold several versions. Where absent, each is one self-contained HTML file he opens. The final design goes on the canvas where present.
 
 ## 5. Read before him
 
 After each wireframe or mock-up is drawn, before he sees it, dispatch `delegated-engineering:design-director` for pass 1a with the UI proposal, picture paths and context, and the product ADR folder (default `docs/adr`, or `none`). If dispatch is unavailable, hold. Save its unedited report beside the card as `design/ideation-<N>.yaml`; record `Design review:` and one `Design finding <n>:` disposition per finding on the card: `fixed:`, a criterion, `declined:` (MINOR only), or `Needs decision:`. Fix a MAJOR finding and review the redraw, at most twice. For a limitation, draw the missing state or size or record it in the design and a criterion; name the running screen if only it settles it.
 
-For any proposed MINOR decline, dispatch pass 1b with the last report, the reasons verbatim, cited pictures, host component declarations, and ADR folder; a host component reason names its declaring file. Save the unedited report as `design/declines-<N>.yaml` beside the card and record `Decline check:` on it. `upheld` keeps the decline; `overruled` becomes fixed, a criterion, or a decision; `decision` becomes `Needs decision:`. For an unsettled host-look decision, name the ADR title, reusing an existing draft title for the same question. The director advises, neither operating the preview nor holding a gate.
+For any proposed MINOR decline, dispatch pass 1b with the last report, the reasons verbatim, cited pictures, host component declarations, and ADR folder; a host component reason names its declaring file. Save it unedited as `design/declines-<N>.yaml` beside the card; record `Decline check:` on it. `upheld` keeps the decline; `overruled` becomes fixed, a criterion, or a decision; `decision` becomes `Needs decision:`. For an unsettled host-look decision, name the ADR title, reusing an existing draft title for the same question. The director advises, neither operating the preview nor holding a gate.
 
 Then show it to any further reader the Captain has named, who looks at the picture, not the code; this skill names none.
 
@@ -64,4 +63,4 @@ Then show it to any further reader the Captain has named, who looks at the pictu
 
 The file is inside the worktree or on the canvas, and you opened that exact path or link yourself before telling him where. A design settled in words or a table is a file there too.
 
-What comes out: his yes in his words, and one line on the calling card: `Design: <path>`, written only after his yes, never as a placeholder; until then the card has none. For a development task the card is its scope; verify reads that line.
+What comes out: his yes in his words, and one line on the calling card: `Design: <path>`, written only after his yes and never as a placeholder. For a development task the card is its scope; verify reads that line.
