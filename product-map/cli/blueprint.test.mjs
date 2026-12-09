@@ -62,7 +62,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'find', 'add', 'edit', 'export', 'import'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'export', 'import'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -1381,6 +1381,27 @@ test('a refused depend exits 1, names the reason and leaves the file byte for by
     assert.match(result.out.error, /Nothing was written|exactly two/)
     assert.deepEqual(readFileSync(mapFile), before, args.join(' '))
   }
+})
+
+test('a view switch reaches the room document, survives load, and an unknown card changes nothing', async () => {
+  const svc = await startService('switch')
+  const held = async () => (await (await fetch(`${svc.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state).find(({ typeName }) => typeName === 'document')
+  const before = await held()
+  const unknown = await apply(svc.service, svc.mapFile, 'path', 's1', 'nope')
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.out.error, /No card with the id or text nope/)
+  assert.deepEqual(await held(), before)
+  assert.equal((await apply(svc.service, svc.mapFile, 'focus', 's1')).code, 0)
+  const switched = (await held()).meta.blueprintView
+  assert.equal(switched.view, 'tree')
+  assert.equal(switched.focus, 's1')
+  assert.deepEqual((await held()).meta.productMap, before.meta.productMap)
+  assert.equal((await fetch(`${svc.service}/product-map-api/load`, { method: 'POST', body: '{}' })).status, 200)
+  assert.deepEqual((await held()).meta.blueprintView, switched)
+  const out = join(dir, 'switch.tldr')
+  assert.equal((await apply(svc.service, svc.mapFile, 'export', '--out', out)).code, 0)
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).records.find(({ typeName }) => typeName === 'document').meta.blueprintView, undefined)
+  assert.deepEqual((await apply(svc.service, svc.mapFile, 'import', '--in', out)).out.change.change, [])
 })
 
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {

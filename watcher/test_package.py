@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import os
+import pwd
 from pathlib import Path
 import runpy
 import shutil
@@ -169,6 +170,40 @@ def build_metrics_sources(root):
     return repo, state, env
 
 
+REAL_PROGRESS_STORE = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "state" / "paseo-progress"
+_real_stores_before = {}
+
+
+def authorless_lines(store):
+    """How many events in each store folder carry neither a `by` nor a `ws`: what a fixture writes, and no real caller."""
+    counts = {}
+    for folder in store.iterdir() if store.exists() else []:
+        count = 0
+        file = folder / "progress.jsonl"
+        for line in file.read_text().splitlines() if file.exists() else []:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            count += isinstance(event, dict) and "by" not in event and "ws" not in event
+        counts[folder.name] = count
+    return counts
+
+
+def setUpModule():
+    _real_stores_before.clear()
+    _real_stores_before.update(authorless_lines(REAL_PROGRESS_STORE))
+
+
+def tearDownModule():
+    """The suite must leave the real progress store alone: no new line without an author, in a new folder or an
+    old one. What another program writes meanwhile carries a `by` or a `ws`."""
+    now = authorless_lines(REAL_PROGRESS_STORE)
+    leaked = sorted(name for name, count in now.items() if count > _real_stores_before.get(name, 0))
+    if leaked:
+        raise AssertionError("the suite wrote into the real progress store: %s" % ", ".join(leaked))
+
+
 class PackageTest(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory(prefix="watcher-install-")
@@ -242,7 +277,15 @@ else:
 """)
         spacedock.chmod(0o700)
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith("WATCHER_") and key not in ("PASEO_AGENT_ID",)}
+                    if not key.startswith("WATCHER_") and key not in ("PASEO_AGENT_ID", "PASEO_WORKSPACE_ID")}
+        # No test may reach the real home: the home is a scratch one and the progress command is one that does not
+        # exist until a test installs a stand-in; the guard below checks both at the end of every test.
+        (self.root / "scratch-home").mkdir()
+        self.env.update(HOME=str(self.root / "scratch-home"), XDG_STATE_HOME=str(self.root / "scratch-home" / "state"),
+                        WATCHER_PROGRESS=str(self.root / "no-such-progress-command"))
+        self.addCleanup(lambda: self.assertTrue(
+            all(Path(self.env[k]).resolve().is_relative_to(self.root.resolve()) for k in ("HOME", "WATCHER_PROGRESS")),
+            "a test pointed HOME or the progress command outside its scratch folder"))
         self.env.update(
             PATH=str(self.bin) + os.pathsep + self.env["PATH"],
             FIXTURE_LEGACY_SEND=str(self.legacy_send), FIXTURE_AGENTS=str(self.root / "agents.json"),
@@ -257,6 +300,12 @@ else:
     def write(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2))
+        if path.name == "projects.json" and self.env.get("FIXTURE_PROGRESS") and self.seed_runs:
+            for project in data:
+                if project.get("progress_workspace"):
+                    self.seed_store(project["root"], project["progress_workspace"])
+
+    seed_runs = True
 
     def command(self, *args, code=0):
         result = subprocess.run([str(arg) for arg in args], cwd=self.root, env=self.env,
@@ -1278,7 +1327,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("one", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
@@ -1293,7 +1342,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("one", "build"), ("two", "build"), ("three", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
@@ -1315,7 +1364,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("one", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
             event_id = self.stopped()[0]["id"]
@@ -1341,7 +1390,7 @@ else:
         self.install()
         sender = "service-fixture"
         root = self.scratch_project("repo", [("card", "build")], age=90)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.card_fields(root, "card", owner="seat-a")
         self.set_agents(("chief", "idle", root), ("a-agent", "idle", root, {"seat": "seat-a"}), ("b-agent", "idle", root, {"seat": "seat-b"}))
         policy = self.instance / "service-sender.json"
@@ -1391,7 +1440,7 @@ else:
         names = ["one%d" % i for i in range(len(self.ONE_LINE))]
         root = self.scratch_project("project", [(n, "build") for n in names], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
         for name, (_, field) in zip(names, self.ONE_LINE):
             Path(paths[name]).write_text("---\nstatus: build\n%s\nowner: seat-a\n---\n" % field.format(u=until))
@@ -1456,7 +1505,7 @@ else:
         names = ["form%d" % i for i in range(len(self.FORMS))]
         root = self.scratch_project("project", [(n, "build") for n in names] + [("single", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
         folded = "the captain reply until " + until
         for name, (_, field) in zip(names, self.FORMS):
@@ -1479,7 +1528,7 @@ else:
         until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         root = self.scratch_project("project", [("escaped", "build"), ("plain", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
         Path(paths["escaped"]).write_text('---\nstatus: build\nwaiting: "the captain reply\\nuntil %s"\n---\n' % until)
         self.card_fields(root, "escaped", waiting="the captain reply\nuntil " + until)
@@ -1497,7 +1546,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("held", "build"), ("late", "build"), ("odd", "build"), ("free", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
         reason, deadline = "a reply", (t + timedelta(hours=2)).isoformat()
@@ -1523,7 +1572,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("gone", "build"), ("toolfail", "build"), ("here", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
         for slug in ("here", "gone", "toolfail"):
             self.wait_on(root, slug, "a reply until 2099-12-10T08:00:00Z")
@@ -1557,7 +1606,7 @@ else:
         cards += [("o%d" % i, field, cause) for i, (_, field, cause) in enumerate(others)]
         root = self.scratch_project("project", [(slug, "build") for slug, _, _ in cards], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
         for slug, field, _ in cards:
             Path(paths[slug]).write_text("---\nstatus: build\n%s\nowner: seat-a\n---\n" % field)
@@ -1669,7 +1718,7 @@ else:
         slugs = ["held", "bodybad", "headbad", "linked", "dirlinked", "plain"]
         root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90, folder=("dirlinked",))
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
         paths["held"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
         paths["bodybad"].write_bytes(b"---\nstatus: build\n---\nbody \xff\xfe\n")
@@ -1701,7 +1750,7 @@ else:
         slugs = ["held", "deep", "memory", "huge"]
         root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
         paths["held"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
         paths["deep"].write_text("---\nstatus: build\nnest: %s\n---\n" % ("[" * 4000))
@@ -1729,7 +1778,7 @@ else:
         slugs = ["healthy", "second", "derived"]
         root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
         paths["healthy"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
         paths["second"].write_text("---\nstatus: build\nwaiting: SECOND until %s\n---\n" % until)
@@ -1764,7 +1813,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("wide", "build"), ("healthy", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
         header = "note: " + "\u00e9" * 40000
         self.assertLess(len(header), 64 * 1024)
@@ -1845,7 +1894,7 @@ else:
         until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         root = self.scratch_project("project", [("held", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]["held"])
         path.write_text('---\nstatus: build\n"wait\\x69ng": a reply until %s\n---\n' % until)
         with self.installed_runtime() as runtime:
@@ -1924,7 +1973,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("plain", "build"), ("false-field", "build"), ("moved-in", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         self.edit_card(root, "false-field", "status: build", "status: build\narchived: false", t - timedelta(minutes=80))
         with self.installed_runtime() as runtime:
@@ -1986,7 +2035,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("one", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
@@ -2000,7 +2049,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("one", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
@@ -2021,7 +2070,7 @@ else:
         self.install()
         root = self.scratch_project("project", [("held", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         until = t + timedelta(hours=2)
         self.wait_on(root, "held", "a decision from the captain until " + until.isoformat())
@@ -2093,7 +2142,7 @@ else:
                                                 ("five", "build"), ("six", "build"), ("seven", "build"), ("eight", "build"),
                                                 ("nine", "build"), ("ten", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         t = datetime.now(timezone.utc)
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](t)
@@ -2148,7 +2197,7 @@ else:
         self.card_fields(root, "unlisted", worktree=".worktrees/unlisted-dir")
         self.card_fields(root, "linked", worktree=".worktrees/link")
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
         self.assertEqual([row["slug"] for row in self.stopped()], ["good"])
@@ -2162,7 +2211,7 @@ else:
         gh.chmod(0o700)
         root = self.scratch_project("project", [("stuck", "build")], age=90)
         self.set_agents(("chief", "idle", root))
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         with self.installed_runtime() as runtime:
             for minutes in (0, 1, 2):
                 runtime["stopped_work_step"](datetime.now(timezone.utc) + timedelta(minutes=minutes))
@@ -2979,11 +3028,21 @@ args = words + pos + opts
 directory = os.path.realpath(os.getcwd())
 while not os.path.exists(os.path.join(directory, '.git')) and os.path.dirname(directory) != directory:
     directory = os.path.dirname(directory)
-store = pathlib.Path(os.environ['FIXTURE_PROGRESS']) / re.sub(r'\\W', '_', directory)
+store = pathlib.Path(os.environ['FIXTURE_PROGRESS']) / (re.sub(r'\\W', '_', directory) + ('' if os.environ.get('PASEO_WORKSPACE_ID') in (None, os.environ.get('FIXTURE_MAIN_WS')) else '@' + os.environ['PASEO_WORKSPACE_ID']))
 store.parent.mkdir(parents=True, exist_ok=True)
 data = json.loads(store.read_text()) if store.exists() else {'tickets': {}, 'questions': {}, 'n': 0, 'finished': False, 'calls': [], 'leaks': []}
 data['calls'].append(args)
-data['leaks'] += [k for k in ('PASEO_AGENT_ID', 'PASEO_AGENT_CWD', 'PASEO_WORKSPACE_ID') if os.environ.get(k)]
+data['leaks'] += [k for k in ('PASEO_AGENT_ID', 'PASEO_AGENT_CWD') if os.environ.get(k)]
+workspace = os.environ.get('PASEO_WORKSPACE_ID')
+data.setdefault('workspaces', []).append(workspace)
+import hashlib
+folder = pathlib.Path(os.environ['HOME']) / '.local' / 'state' / 'paseo-progress' / ('%s-%s' % (os.path.basename(directory), hashlib.sha1(directory.encode()).hexdigest()[:8]))
+def record(event):
+    folder.mkdir(parents=True, exist_ok=True)
+    if workspace:
+        event['ws'] = workspace
+    with open(folder / 'progress.jsonl', 'a') as f:
+        f.write(json.dumps(event) + '\\n')
 def done(text, code=0):
     store.write_text(json.dumps(data))
     print(text)
@@ -2998,11 +3057,18 @@ if os.environ.get('FIXTURE_PROGRESS_FAIL_ON') and os.environ['FIXTURE_PROGRESS_F
 if command == 'start':
     data.update(finished=False, tickets={}, questions={}, deliverables={}, n=0)
     data['run'] = args[1]
+    data['ws'] = workspace
+    record({'type': 'run.start', 'title': args[1]})
     data['label'] = option('--item-label') or 'Ticket'
     done('Started run: ' + args[1])
 if command == 'finish':
     data['finished'] = True
+    record({'type': 'run.finish', 'outcome': 'x'})
     done('Finished run')
+if command != 'start' and data.get('run') and data.get('ws') != workspace:
+    if command == 'show':
+        done('Worktree: ' + directory + '\\n\\nNo run yet. Start one with: paseo-progress start "<title>"')
+    done('No run yet. Start one with: paseo-progress start "<title>"', 1)
 if data['finished']:
     done('The run "x" is finished. Start new work with: paseo-progress start "<title>"', 1)
 if command == 'ticket add':
@@ -3056,10 +3122,13 @@ done('unknown command ' + command, 1)
         stub.write_text(f"#!{sys.executable}\n" + self.PROGRESS_STUB)
         stub.chmod(0o700)
         self.env["FIXTURE_PROGRESS"] = str(self.root / "progress")
+        self.env["FIXTURE_MAIN_WS"] = self.WS
+        self.env["WATCHER_PROGRESS"] = str(stub)
 
-    def board(self, root):
-        """What the stand-in progress command holds for the run of the checkout at `root`."""
-        path = self.root / "progress" / re.sub(r"\W", "_", str(Path(root).resolve()))
+    def board(self, root, workspace=None):
+        """What the stand-in progress command holds for the run of the checkout at `root` (of another workspace's
+        runs, when one is named: each workspace keeps its own)."""
+        path = self.root / "progress" / (re.sub(r"\W", "_", str(Path(root).resolve())) + ("@" + workspace if workspace else ""))
         return json.loads(path.read_text()) if path.exists() else {"tickets": {}, "questions": {}, "calls": [], "leaks": []}
 
     def board_pass(self, minutes, runtime=None):
@@ -3071,7 +3140,7 @@ done('unknown command ' + command, 1)
         self.install()
         self.progress_stub()
         root = self.scratch_project(name, [("stuck", "build")], age=age)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         if owner:
             self.card_fields(root, "stuck", owner=owner)
         self.set_agents(("chief", "idle", root), *[(i, st, root if cwd == "ROOT" else cwd, *rest) for i, st, cwd, *rest in agents])
@@ -3150,7 +3219,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         (root / "docs" / "council").mkdir()
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         config = json.loads((self.root / "spacedock.json").read_text())
         config[str(root)]["council"] = [
@@ -3175,14 +3244,14 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         (root / "docs" / "council").mkdir()
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         config = json.loads((self.root / "spacedock.json").read_text())
         config[str(root)]["council"] = [self.council_card("his-new", verdict="his")]
         self.write(self.root / "spacedock.json", config)
         self.board_pass(0)
         (ident,) = self.board(root)["questions"]
-        subprocess.run([str(self.bin / "paseo-progress"), "question", "answer", ident, "B"], cwd=root, env=self.env, check=True,
+        subprocess.run([str(self.bin / "paseo-progress"), "question", "answer", ident, "B"], cwd=root, env=self.captain(), check=True,
                        capture_output=True)
         self.assertEqual(self.board(root)["questions"][ident]["answer"], "B")
         config[str(root)]["council"][0]["applied_to"] = ident
@@ -3202,7 +3271,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         now_utc = datetime.now(timezone.utc)
         iso = lambda minutes: (now_utc + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -3238,7 +3307,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         root = self.scratch_project("project", [("stuck", "build")], age=1)
         (root / "docs" / "council").mkdir()
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         config = json.loads((self.root / "spacedock.json").read_text())
         config[str(root)]["council"] = [self.council_card("his-new", verdict="his", choice="")]
@@ -3246,8 +3315,7 @@ done('unknown command ' + command, 1)
         self.board_pass(0)
         (question,) = self.board(root)["questions"].values()
         self.assertTrue(question["recommend"], "a card with no choice still carries a recommendation")
-        self.assertEqual([c[0] for c in self.board(root)["calls"]][:3], ["show", "start", "question"],
-                         "a run is started before the first question")
+        self.assertEqual([c[0] for c in self.board(root)["calls"]].count("start"), 1, "only the Captain's own start")
         self.board_pass(5 * 24 * 60)
         self.assertEqual(len(self.board(root)["questions"]), 1, "the window decides filing only, not withdrawal")
         self.assertEqual([c[:2] for c in self.board(root)["calls"] if c[0] == "question"], [["question", "ask"]])
@@ -3257,7 +3325,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         now_utc = datetime.now(timezone.utc)
         iso = lambda minutes: (now_utc + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -3278,7 +3346,7 @@ done('unknown command ' + command, 1)
         stub = str(self.bin / "paseo-progress")
         clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
         for command in (["start", "another run"], ["ticket", "add", "someone else's work", "--estimate", "1"]):
-            subprocess.run([stub, *command], cwd=root, env=clean, check=True, capture_output=True)
+            subprocess.run([stub, *command], cwd=root, env=self.captain(), check=True, capture_output=True)
         self.board_pass(2)
         tickets = self.board(root)["tickets"]
         self.assertEqual(sorted(t["title"].split()[0] for t in tickets.values()), ["someone", "stuck"])
@@ -3289,8 +3357,8 @@ done('unknown command ' + command, 1)
         self.assertEqual([t["status"] for t in tickets if t["title"].startswith("someone")], ["not_started"],
                          "the old reference never touches another run's ticket")
         self.assertIn("done", [t["status"] for t in tickets if t["title"].startswith("stuck")])
-        subprocess.run([stub, "start", "third run"], cwd=root, env=clean, check=True, capture_output=True)
-        subprocess.run([stub, "ticket", "add", "unrelated", "--estimate", "1"], cwd=root, env=clean, check=True, capture_output=True)
+        subprocess.run([stub, "start", "third run"], cwd=root, env=self.captain(), check=True, capture_output=True)
+        subprocess.run([stub, "ticket", "add", "unrelated", "--estimate", "1"], cwd=root, env=self.captain(), check=True, capture_output=True)
         self.board_pass(4)
         self.assertEqual([t["status"] for t in self.board(root)["tickets"].values() if t["title"] == "unrelated"], ["not_started"])
 
@@ -3299,7 +3367,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         now_utc = datetime.now(timezone.utc)
         when = (now_utc - timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -3327,9 +3395,12 @@ done('unknown command ' + command, 1)
         command.write_text("#!/usr/bin/env node\n")
         command.chmod(0o755)
         self.env.update(HOME=str(home), PATH="%s:/usr/bin:/bin" % self.bin, WATCHER_PROGRESS=str(command),
-                        FIXTURE_PROGRESS=str(self.root / "progress"))
+                        FIXTURE_PROGRESS=str(self.root / "progress"), FIXTURE_MAIN_WS=self.WS)
         root = self.scratch_project("project", [("stuck", "build")], age=90)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.seed_runs = False
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
+        subprocess.run([sys.executable, str(stub), "start", "the captain's run"], cwd=root, env=self.captain(), check=True,
+                       capture_output=True)
         self.card_fields(root, "stuck", owner="seat-x")
         self.set_agents(("chief", "idle", root))
         self.board_pass(0)
@@ -3340,15 +3411,15 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.schedule_file("nightly\nsweep", id="nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
         self.schedule_file("plain", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
         stub = str(self.bin / "paseo-progress")
         clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
-        subprocess.run([stub, "start", "mine"], cwd=root, env=clean, check=True, capture_output=True)
-        subprocess.run([stub, "ticket", "add", "someone's two\nline title", "--estimate", "1"], cwd=root, env=clean, check=True,
+        subprocess.run([stub, "start", "mine"], cwd=root, env=self.captain(), check=True, capture_output=True)
+        subprocess.run([stub, "ticket", "add", "someone's two\nline title", "--estimate", "1"], cwd=root, env=self.captain(), check=True,
                        capture_output=True)
         for minute in (0, 1, 2):
             self.board_pass(minute)
@@ -3363,7 +3434,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.schedule_file("nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
@@ -3379,7 +3450,7 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.schedule_file("--flag", status="completed", runs=[{"id": "-r1", "scheduledFor": when, "status": "failed"}])
@@ -3388,8 +3459,9 @@ done('unknown command ' + command, 1)
         self.assertEqual(len(self.board(root)["tickets"]), 1)
         self.assertIn("skipped", self.log_text())
         with self.installed_runtime() as runtime:
-            runtime["progress_add"](str(root), {"kind": "ticket", "spec": {"title": "--bad title", "status": "blocked"}}, {})
-            runtime["progress_add"](str(root), {"kind": "question", "spec": {
+            runtime["PROGRESS_WS"][str(root)] = self.WS
+            runtime["progress_add"](str(root), {"kind": "ticket", "scope": "stopped:x", "spec": {"title": "--bad title", "status": "blocked"}}, {})
+            runtime["progress_add"](str(root), {"kind": "question", "scope": "council:x", "spec": {
                 "title": "-t", "question": "--dry-run keep?", "recommend": "-1", "background": "-b"}}, {})
         self.assertEqual(len(self.board(root)["tickets"]), 2)
         self.assertEqual([q["recommend"] for q in self.board(root)["questions"].values()], ["-1"])
@@ -3399,7 +3471,7 @@ done('unknown command ' + command, 1)
         self.board_pass(1)
         (ident,) = self.board(root)["tickets"]
         subprocess.run([str(self.bin / "paseo-progress"), "ticket", "update", ident, "--status", "skipped"], cwd=root,
-                       env=self.env, check=True, capture_output=True)
+                       env=self.captain(), check=True, capture_output=True)
         self.card_fields(root, "stuck", status="verify")
         self.board_pass(2)
         self.assertEqual(self.board(root)["tickets"][ident]["status"], "skipped")
@@ -3409,21 +3481,21 @@ done('unknown command ' + command, 1)
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / "paseo-home")
         root = self.scratch_project("project", [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         for name in ("a", "b", "c"):
             self.schedule_file(name, status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
         self.env["FIXTURE_PROGRESS_FAIL"] = "1"
         self.board_pass(0)
-        self.assertEqual(len(self.board(root)["calls"]), 1)
+        self.assertEqual([c[0] for c in self.board(root)["calls"]], ["start", "show"], "one show, not one per item")
 
     def items_found_under_a_run_labelled(self, label):
         self.install()
         self.progress_stub()
         self.env["PASEO_HOME"] = str(self.root / ("paseo-home-" + label))
         root = self.scratch_project("project" + label, [("stuck", "build")], age=1)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.set_agents(("chief", "idle", root))
         when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         folder = self.root / ("paseo-home-" + label) / "schedules"
@@ -3431,7 +3503,7 @@ done('unknown command ' + command, 1)
         (folder / "s.json").write_text(json.dumps({"id": "s", "name": "nightly", "status": "completed", "nextRunAt": None,
                                                    "runs": [{"id": "r1", "scheduledFor": when, "status": "failed"}]}))
         clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
-        subprocess.run([str(self.bin / "paseo-progress"), "start", "mine", "--item-label", label], cwd=root, env=clean,
+        subprocess.run([str(self.bin / "paseo-progress"), "start", "mine", "--item-label", label], cwd=root, env=self.captain(),
                        check=True, capture_output=True)
         for minute in (0, 1, 2):
             self.board_pass(minute)
@@ -3447,7 +3519,7 @@ done('unknown command ' + command, 1)
         self.install()
         self.progress_stub()
         root = self.scratch_project("project", [("stuck", "build")], age=90)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.card_fields(root, "stuck", owner="seat-x")
         self.set_agents(("chief", "idle", root))
         self.env["FIXTURE_PROGRESS_FAIL"] = "1"
@@ -3462,7 +3534,7 @@ done('unknown command ' + command, 1)
     def test_a_missing_progress_command_is_logged_and_does_not_stop_the_notices(self):
         self.install()
         root = self.scratch_project("project", [("stuck", "build")], age=90)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.card_fields(root, "stuck", owner="seat-x")
         self.set_agents(("chief", "idle", root))
         self.env["WATCHER_PROGRESS"] = str(self.root / "no-such-command")
@@ -3470,21 +3542,122 @@ done('unknown command ' + command, 1)
         self.assertEqual(len(self.stopped()), 1)
         self.assertIn("PROGRESS-ERROR", self.log_text())
 
-    def test_the_progress_command_gets_no_agent_or_workspace_and_a_finished_run_is_restarted(self):
+    def test_the_progress_command_gets_no_agent_and_the_runs_workspace_not_the_watchers_own(self):
         root, _ = self.stuck_and_delivered(owner="seat-x")
-        stub = str(self.bin / "paseo-progress")
-        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
-        for command in (["start", "earlier"], ["finish", "done"]):
-            subprocess.run([stub, *command], cwd=root, env=clean, check=True, capture_output=True)
-        self.env["PASEO_WORKSPACE_ID"] = "wks_0123456789abcdef"
+        self.board_pass(1)
+        self.env["PASEO_WORKSPACE_ID"] = "wks_aaaaaaaaaaaaaaaa"
         self.env["PASEO_AGENT_CWD"] = str(root / ".worktrees" / "stuck")
         self.card_fields(root, "stuck", status="verify")
-        self.board_pass(1)
+        self.board_pass(2)
         data = self.board(root)
-        self.assertEqual(len(data["tickets"]), 1, "the first ticket is gone with the finished run, one new one stands")
         self.assertEqual(data["leaks"], [])
-        self.assertEqual([c[0] for c in data["calls"][-4:]], ["show", "start", "ticket", "ticket"])
-        self.assertTrue(data.get("run"), "a new run was started")
+        self.assertEqual(set(data["workspaces"][-2:]), {self.WS}, "the project's workspace, not the watcher's own")
+
+    def seed_store(self, root, workspace=None):
+        """The Captain's run, already in the main checkout's store under his workspace: the watcher starts none."""
+        env = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        env["PASEO_WORKSPACE_ID"] = workspace or self.WS
+        subprocess.run([str(self.bin / "paseo-progress"), "start", "the captain's run"], cwd=root, env=env, check=True,
+                       capture_output=True)
+
+    WS = "wks_0123456789abcdef"
+
+    def captain(self):
+        """The environment of a Captain-side caller of the run: his workspace, no agent."""
+        env = {k: v for k, v in self.env.items() if not k.startswith("PASEO_AGENT")}
+        env["PASEO_WORKSPACE_ID"] = self.WS
+        return env
+
+    def captains_run(self, workspace=None, scope="project"):
+        """A project whose main checkout already holds a run, started under `workspace` (his, by default)."""
+        self.install()
+        self.progress_stub()
+        self.seed_runs = False
+        root = self.scratch_project(scope, [("stuck", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.set_agents(("chief", "idle", root))
+        env = {**self.captain(), "PASEO_WORKSPACE_ID": workspace or self.WS}
+        for command in (["start", "the captain's run"], ["ticket", "add", "his own ticket", "--estimate", "5"]):
+            subprocess.run([str(self.bin / "paseo-progress"), *command], cwd=root, env=env, check=True, capture_output=True)
+        return root
+
+    def test_the_items_are_written_under_the_workspace_the_project_names_and_no_run_is_started(self):
+        root = self.captains_run()
+        self.board_pass(0)
+        data = self.board(root)
+        self.assertEqual(set(data["workspaces"]), {self.WS}, "every call carries the project's workspace")
+        self.assertEqual(data["leaks"], [])
+        self.assertEqual([c[0] for c in data["calls"]].count("start"), 1, "only the Captain's own start")
+        self.assertEqual(sorted(t["title"].split()[0] for t in data["tickets"].values()), ["his", "stuck"])
+
+    def test_a_run_shown_only_to_another_workspace_is_never_written_to_or_started_over(self):
+        other = "wks_ffffffffffffffff"
+        root = self.captains_run(other)
+        before = self.board(root, other)
+        self.board_pass(0)
+        self.board_pass(1)
+        self.assertEqual(self.board(root, other), before, "that run is left exactly as it was")
+        self.assertEqual([c[0] for c in self.board(root)["calls"] if c[0] in ("start", "ticket", "question")], [])
+        self.assertEqual(self.log_text().count("PROGRESS-ERROR no run is shown"), 1, "logged once a day, not every pass")
+
+    def test_another_workspaces_newer_run_does_not_redirect_the_items(self):
+        root = self.captains_run()
+        other = "wks_ffffffffffffffff"
+        subprocess.run([str(self.bin / "paseo-progress"), "start", "an agent's own run"], cwd=root,
+                       env={**self.captain(), "PASEO_WORKSPACE_ID": other}, check=True, capture_output=True)
+        self.board_pass(0)
+        self.assertEqual(sorted(t["title"].split()[0] for t in self.board(root)["tickets"].values()), ["his", "stuck"])
+        self.assertEqual(self.board(root, other)["tickets"], {}, "nothing went into the agent's run")
+
+    def test_a_project_that_names_no_workspace_gets_nothing_written_and_one_line_a_day(self):
+        self.install()
+        self.progress_stub()
+        root = self.scratch_project("project", [("stuck", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.set_agents(("chief", "idle", root))
+        for minute in (0, 1, 2):
+            self.board_pass(minute)
+        self.assertEqual(self.board(root)["calls"], [])
+        self.assertEqual(self.log_text().count("no progress_workspace"), 1)
+        self.board_pass(26 * 60)
+        self.assertEqual(self.log_text().count("no progress_workspace"), 2, "the next day it is said again")
+
+    def test_a_finished_run_is_not_restarted(self):
+        root = self.captains_run()
+        subprocess.run([str(self.bin / "paseo-progress"), "finish", "done"], cwd=root, env=self.captain(), check=True,
+                       capture_output=True)
+        self.board_pass(0)
+        self.assertEqual([c[0] for c in self.board(root)["calls"]].count("start"), 1)
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+
+    def test_no_run_shown_to_the_workspace_means_nothing_is_written_for_schedules_either(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        self.seed_runs = False
+        root = self.scratch_project("project", [("fine", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
+        self.set_agents(("chief", "idle", root))
+        when = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("nightly", status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.board_pass(0)
+        self.assertEqual([c[0] for c in self.board(root)["calls"]], ["show"])
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+
+    def test_install_fills_the_workspace_of_a_project_that_has_none_from_the_paseo_environment(self):
+        self.write(self.instance / "projects.json", [{"root": "/a", "notify": "chief"},
+                                                     {"root": "/b", "notify": "chief", "progress_workspace": "wks_aaaaaaaaaaaaaaaa"}])
+        (self.instance).chmod(0o700)
+        self.env["PASEO_WORKSPACE_ID"] = self.WS
+        self.install()
+        rows = json.loads((self.instance / "projects.json").read_text())
+        self.assertEqual([r.get("progress_workspace") for r in rows], [self.WS, "wks_aaaaaaaaaaaaaaaa"])
+        del self.env["PASEO_WORKSPACE_ID"]
+        self.write(self.instance / "projects.json", [{"root": "/a", "notify": "chief"}])
+        self.install()
+        self.assertNotIn("progress_workspace", json.loads((self.instance / "projects.json").read_text())[0])
 
     def test_the_real_progress_command_files_the_ticket_in_the_main_checkouts_run(self):
         plugin = next(iter(sorted((Path.home() / ".paseo" / "plugins" / "progress").glob("*/node_modules/*/paseo-progress"))), None)
@@ -3500,24 +3673,52 @@ done('unknown command ' + command, 1)
         wrapper.chmod(0o700)
         home = self.root / "home"
         home.mkdir()
-        self.env.update(HOME=str(home), PASEO_PROGRESS_PLUGIN_DIR=str(plugin), PASEO_WORKSPACE_ID="wks_0123456789abcdef")
+        self.env.update(HOME=str(home), PASEO_PROGRESS_PLUGIN_DIR=str(plugin), PASEO_WORKSPACE_ID="wks_aaaaaaaaaaaaaaaa",
+                        WATCHER_PROGRESS=str(wrapper))
         root = self.scratch_project("project", [("stuck", "build")], age=90)
-        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.seed_runs = False
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief", "progress_workspace": self.WS}])
         self.card_fields(root, "stuck", owner="seat-x")
         self.set_agents(("chief", "idle", root))
+        for command in (["start", "the captain's run"], ["ticket", "add", "his own ticket", "--estimate", "5"]):
+            subprocess.run([str(wrapper), *command], cwd=root, env=self.captain(), check=True, capture_output=True)
         self.board_pass(0)
         self.board_pass(1)
         files = list((home / ".local" / "state" / "paseo-progress").glob("*/progress.jsonl"))
         self.assertEqual(len(files), 1, "one run, in one folder")
         self.assertTrue(files[0].parent.name.startswith("project-"), "the folder is the main checkout's")
         events = [json.loads(line) for line in files[0].read_text().splitlines()]
+        self.assertEqual([e["type"] for e in events].count("run.start"), 1, "the watcher started no run")
         added = [e for e in events if e["type"] == "ticket.add"]
-        self.assertEqual([(e["status"], "stuck" in e["title"]) for e in added], [("blocked", True)])
-        self.assertTrue(all("ws" not in e for e in events), "no workspace of the watcher's own is carried over")
+        self.assertEqual([(e["status"], "stuck" in e["title"]) for e in added if "stuck" in e["title"]], [("blocked", True)])
+        self.assertEqual(len(added), 2, "his own ticket and the watcher's")
+        self.assertEqual({e.get("ws") for e in events}, {self.WS}, "every event is under the project's workspace")
         self.card_fields(root, "stuck", status="review", **{"gate-readiness": "validating"})
         self.board_pass(2)
         events = [json.loads(line) for line in files[0].read_text().splitlines()]
         self.assertEqual([e["status"] for e in events if e["type"] == "ticket.update" and "status" in e], ["done"])
+
+    def test_the_leak_guard_sees_a_new_folder_and_a_line_added_to_an_old_one(self):
+        module = sys.modules[__name__]
+        store = self.root / "pretend-real-store"
+        old = store / "old-00000000"
+        old.mkdir(parents=True)
+        (old / "progress.jsonl").write_text(json.dumps({"type": "run.start", "ws": self.WS}) + "\n")
+        with patch.object(module, "REAL_PROGRESS_STORE", store), patch.dict(module._real_stores_before):
+            module.setUpModule()
+            module.tearDownModule()
+            with open(old / "progress.jsonl", "a") as f:
+                f.write(json.dumps({"type": "ticket.add", "by": "an-agent"}) + "\n")
+            module.tearDownModule()
+            with open(old / "progress.jsonl", "a") as f:
+                f.write(json.dumps({"type": "ticket.add", "title": "stuck"}) + "\n")
+            with self.assertRaises(AssertionError):
+                module.tearDownModule()
+            (old / "progress.jsonl").write_text(json.dumps({"type": "run.start", "ws": self.WS}) + "\n")
+            (store / "new-11111111").mkdir()
+            (store / "new-11111111" / "progress.jsonl").write_text(json.dumps({"type": "ticket.add", "title": "stuck"}) + "\n")
+            with self.assertRaises(AssertionError):
+                module.tearDownModule()
 
     def test_item_times_are_local_clock_and_quiet_times_read_in_hours(self):
         with self.installed_runtime() as runtime:

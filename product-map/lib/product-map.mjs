@@ -589,10 +589,12 @@ export function project(model, existing, onlyCard) {
   const types = hierarchy(model, children)
   const boards = [{ id: star, text: model.title }, ...model.cards]
   const batchSettings = model.batch_settings ?? model.cycle_settings
+  // The view an agent asked for lives only in the room, so every re-projection of the document record carries it.
+  const blueprintView = existing.get(TLDOCUMENT_ID)?.meta?.blueprintView
   const docRecord = DocumentRecordType.create({
     id: TLDOCUMENT_ID,
     name: model.title,
-    meta: { productMap: { ...(batchSettings ? { batch_settings: batchSettings } : {}), dependencies: model.dependencies ?? [] } },
+    meta: { productMap: { ...(batchSettings ? { batch_settings: batchSettings } : {}), dependencies: model.dependencies ?? [] }, ...(blueprintView ? { blueprintView } : {}) },
   })
   const put = onlyCard ? [] : [docRecord]
 

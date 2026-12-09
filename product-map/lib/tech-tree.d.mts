@@ -22,6 +22,8 @@ export function focusLayout(model: Model, card: string): {
   otherBlockers: Record<string, number>
 }
 export function prerequisites(model: Model, targets: string[]): { ranked: Prerequisite[]; done: Prerequisite[] }
+export type PathLook = 'target' | 'work' | 'donec' | 'path' | 'ctx' | 'faded'
+export function pathHighlight(model: Model, targets: string[]): { looks: Record<string, PathLook>; reached: string[] }
 export type CompactPoint = { x: number; y: number; w: number; h: number; column: number; stacked?: string; parent?: string }
 export const COMPACT_H: number
 export const COMPACT_STAR_W: number

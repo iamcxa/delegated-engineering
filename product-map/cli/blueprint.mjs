@@ -42,6 +42,18 @@ const COMMANDS = {
     usage: 'undepend BLOCKER_ID BLOCKED_ID',
     returns: 'Removes that blocking link; refuses one that does not exist and writes nothing.',
   },
+  view: {
+    usage: 'view tree|list|canvas',
+    returns: 'Switches the open page to 全圖 (tree), opens its 清單 panel (list) or switches to 白板 (canvas). The page says so and offers the previous view. Needs the running service.',
+  },
+  focus: {
+    usage: 'focus CARD',
+    returns: 'Switches the open page to 聚焦 on one card, named by id or exact text. An unknown card changes nothing. Needs the running service.',
+  },
+  path: {
+    usage: 'path CARD...',
+    returns: 'Switches the open page to 前置路徑 for the cards, each named by id or exact text. An unknown card changes nothing. Needs the running service.',
+  },
   find: {
     usage: 'find --text TEXT',
     returns: 'The cards whose text or id contains TEXT, ignoring case, each with its level.',
@@ -71,6 +83,12 @@ const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeo
 const ASSET = 'asset:'
 const uploaded = (record) => record.typeName === 'asset' && typeof record.props?.src === 'string' && record.props.src.startsWith(ASSET)
 const derived = (id) => id.startsWith('page:product-') || id.startsWith('shape:product-')
+// An agent's view switch is passing state of the room, not part of the drawing a tldraw file carries.
+const unswitched = (record) => {
+  if (record.typeName !== 'document' || !record.meta?.blueprintView) return record
+  const { blueprintView, ...meta } = record.meta
+  return { ...record, meta }
+}
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 class Refusal extends Error {
@@ -239,7 +257,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const out = flags.get('out')
       if (!out) throw new Refusal('--out is required.', cmd('export', '--out map.tldr'))
       const snapshot = await getDoc(base)
-      const records = snapshot.documents.map(({ state }) => state).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const records = snapshot.documents.map(({ state }) => unswitched(state)).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       const target = resolve(out)
       let existing
       try { existing = realpathSync(target) } catch {}
@@ -271,7 +289,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const tlschema = (await import('@tldraw/tlschema')).createTLSchema()
     const migrated = tlschema.migrateStoreSnapshot({ store: Object.fromEntries(file.records.map((record) => [record.id, record])), schema: file.schema })
     if (migrated.type !== 'success') throw new Refusal(`${input} was written by a tldraw this canvas cannot read (${migrated.reason}). Nothing was replaced.`, cmd('levels'))
-    const records = Object.values(migrated.value)
+    const records = Object.values(migrated.value).map(unswitched)
     const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
     const missing = [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
     if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
@@ -302,7 +320,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       else if (!heldFresh.equals(bytes)) throw new Refusal(`The canvas holds other bytes under both ${name} and ${fresh}. Nothing was replaced.`, cmd('levels'))
     }
     const drawn = records.filter(({ id }) => !derived(id)).map((record) => uploaded(record) && renamed.has(record.props.src.slice(ASSET.length)) ? { ...record, props: { ...record.props, src: ASSET + renamed.get(record.props.src.slice(ASSET.length)) } } : record)
-    const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
+    const now = new Map((await getDoc(base)).documents.map(({ state }) => unswitched(state)).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
     const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
     const homeless = drawn.filter(({ parentId }) => typeof parentId === 'string' && parentId.startsWith('page:') && !pages.has(parentId)).map(({ id, parentId }) => ({ id, page: parentId }))
     if (homeless.length) throw new Refusal(`These drawn records sit on pages of cards the map file no longer has, so the canvas would hold them with no page: ${homeless.map(({ id, page }) => `${id} on ${page}`).join(', ')}. Nothing was replaced; put those cards back in the map, or export again from a canvas without them.`, cmd('levels'))
@@ -458,6 +476,48 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       throw new Refusal(`The Blueprint service at ${base} answered ${result.status}, so the change may or may not be written. Check with the command in next before running this command again.`, cmd('show', flag('card', blocker)))
     }
     return done(result.body.dependencies)
+  }
+
+  async function switchView(command, args) {
+    const usage = cmd(command, COMMANDS[command].usage.slice(command.length + 1))
+    const cardNamed = (name) => {
+      const matches = map.cards.has(name) ? [name] : map.model.cards.filter((card) => card.text === name).map((card) => card.id)
+      if (!matches.length) throw new Refusal(`No card with the id or text ${name}. Nothing was changed.`, cmd('find', flag('text', name)))
+      if (matches.length > 1) throw new Refusal(`${matches.length} cards have the text ${name}: ${matches.join(', ')}. Name one by id. Nothing was changed.`, cmd('find', flag('text', name)))
+      if (!map.parents.get(matches[0]).length) throw new Refusal(`No board holds the card ${matches[0]}, so the page cannot show it. Nothing was changed.`, cmd('show', flag('card', matches[0])))
+      return matches[0]
+    }
+    let blueprintView
+    if (command === 'view') {
+      if (args.length !== 1 || !['tree', 'list', 'canvas'].includes(args[0])) throw new Refusal('view needs one of tree, list or canvas. Nothing was changed.', cmd('view', 'tree'))
+      blueprintView = { view: args[0], focus: null, targets: [] }
+    } else {
+      if (!args.length || (command === 'focus' && args.length !== 1)) throw new Refusal(`${command} needs ${command === 'focus' ? 'exactly one card' : 'at least one card'}. Nothing was changed.`, usage)
+      const ids = [...new Set(args.map(cardNamed))]
+      blueprintView = command === 'focus' ? { view: 'tree', focus: ids[0], targets: [] } : { view: 'tree', focus: null, targets: ids }
+    }
+    const base = await connect(command)
+    try {
+      // The map lock keeps a service write of the same document record from landing between the read and the write.
+      await withMapLock(mapFile, async () => {
+        const record = (await getDoc(base)).documents.map(({ state }) => state).find(({ typeName }) => typeName === 'document')
+        let written
+        try {
+          const response = await fetch(`${base}/doc?room=${room}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ put: [{ ...record, meta: { ...record.meta, blueprintView: { ...blueprintView, at: new Date().toISOString() } } }] }),
+            signal: AbortSignal.timeout(15000),
+          })
+          written = response.ok ? await response.json() : undefined
+        } catch {}
+        if (written?.put !== 1) throw new Refusal(`The canvas at ${base} did not confirm the switch, so the page may or may not have changed.`, usage)
+      })
+    } catch (error) {
+      if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was changed; run this command again.`, usage)
+      throw error
+    }
+    return { code: 0, out: { applied: true, switched: blueprintView, next: cmd('levels') } }
   }
 
   async function write(command) {
@@ -654,6 +714,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { running: true, service: base, page: address, next: cmd('levels') } }
     }
     if (command === 'depend' || command === 'undepend') return await link(command, extra)
+    if (command === 'view' || command === 'focus' || command === 'path') return await switchView(command, extra)
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 
