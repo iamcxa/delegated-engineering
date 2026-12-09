@@ -84,6 +84,9 @@ class RulingsTest(unittest.TestCase):
         path = str(self.bin) + os.pathsep + os.environ['PATH']
         self.assertEqual(self.run_check(path)[0], 1)
         card.write_text(card.read_text() + '\nRuling: Q73 | ADR: docs/adr.md\n')
+        status, out, _ = self.run_check(path)
+        self.assertEqual((status, [l.split(' | ')[0] for l in out.splitlines()]), (1, ['gate:task:scope']))
+        card.write_text(card.read_text() + 'Ruling: gate:task:scope | ADR: docs/adr.md\n')
         self.assertEqual(self.run_check(path)[0], 0)
 
     def gate_card(self, name, at, by='person:captain', folder='', reason=''):
@@ -124,7 +127,8 @@ class RulingsTest(unittest.TestCase):
             return subprocess.run([sys.executable, '-B', str(learn), 'check', '--hook'], cwd=self.root, env=env, capture_output=True, text=True)
         done = session()
         self.assertEqual(done.returncode, 0)
-        self.assertIn('Q73', done.stdout)
+        self.assertEqual(done.stdout.count('Q73'), 1)
+        self.assertEqual(done.stdout.count('- Q'), 1)
         self.progress.write_text('#!/bin/sh\nexit 1\n')
         done = session()
         self.assertEqual(done.returncode, 0)
@@ -182,26 +186,34 @@ class RulingsTest(unittest.TestCase):
         (self.state / f'{name}.md').write_text(
             f'---\ntitle: {name}\ngates:\n    records:\n        - id: gate:{name}:scope\n          attempts:\n            - resolution:\n                id: resolution:{name}:1\n                by: person:captain\n                at: "2026-12-09T01:00:00Z"\n                reason: {reason}\n---\n{extra}')
 
-    def test_r2_only_the_leading_q_is_linked(self):
+    def test_a_mark_clears_only_the_ref_it_names(self):
         path = str(self.bin) + os.pathsep + os.environ['PATH']
-        self.answered('  Q73 (a): A\n  Q75 (b): A\n')
-        self.reasoned('t', 'Q73 A, compared with Q75', 'Ruling: Q73 | ADR: none — x\n')
+        self.answered('  Q75 (a): A\n  Q218 (b): A\n')
+        self.reasoned('t', 'Q75 A, see also Q218', 'Ruling: Q75 | ADR: none — x\n')
         status, out, _ = self.run_check(path)
-        self.assertEqual((status, [l.split(' | ')[0] for l in out.splitlines()]), (1, ['Q75']))
+        self.assertEqual((status, sorted(l.split(' | ')[0] for l in out.splitlines())), (1, ['Q218', 'gate:t:scope']))
 
-    def test_real_reason_forms_link_to_their_question(self):
+    def test_a_parenthesised_see_still_clears_what_is_marked(self):
         path = str(self.bin) + os.pathsep + os.environ['PATH']
-        self.answered('  Q95 (a): A\n  Q75 (b): A\n  Q218 (c): A\n')
+        self.answered('  Q75 (a): A\n')
+        self.reasoned('t', "'His answer A (see Q75)'", 'Ruling: Q75 | ADR: none — x\nRuling: gate:t:scope | ADR: none — x\n')
+        self.assertEqual(self.run_check(path)[0], 0)
+
+    def test_real_reason_forms_are_listed_until_each_ref_is_marked(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('  Q95 (a): A\n  Q75 (b): A\n')
         self.reasoned('one', "'His reply to Progress question Q95, 2026-12-08: this scope.'")
-        self.reasoned('two', "'His answer A to Progress question Q75, 2026-12-08: this scope, compared with Q218'")
-        status, out, _ = self.run_check(path)
-        lines = out.splitlines()
-        self.assertEqual(status, 1)
-        self.assertEqual(sorted(l.split(' | ')[0] for l in lines), ['Q218', 'Q75', 'Q95'])
-        self.assertTrue(all('one.md' in l or 'two.md' in l for l in lines if l.startswith(('Q95', 'Q75'))))
-        (self.state / 'one.md').write_text((self.state / 'one.md').read_text() + 'Ruling: Q95 | ADR: none — x\n')
-        (self.state / 'two.md').write_text((self.state / 'two.md').read_text() + 'Ruling: Q75 | ADR: none — x\n')
-        self.assertEqual([l.split(' | ')[0] for l in self.run_check(path)[1].splitlines()], ['Q218'])
+        self.reasoned('two', "'His answer A to Progress question Q75, 2026-12-08: this scope.'")
+        refs = lambda: sorted(l.split(' | ')[0] for l in self.run_check(path)[1].splitlines())
+        self.assertEqual(refs(), ['Q75', 'Q95', 'gate:one:scope', 'gate:two:scope'])
+        for name, q in (('one', 95), ('two', 75)):
+            card = self.state / f'{name}.md'
+            card.write_text(card.read_text() + f'Ruling: Q{q} | ADR: none — x\n')
+        self.assertEqual(refs(), ['gate:one:scope', 'gate:two:scope'])
+        for name in ('one', 'two'):
+            card = self.state / f'{name}.md'
+            card.write_text(card.read_text() + f'Ruling: gate:{name}:scope | ADR: none — x\n')
+        self.assertEqual(refs(), ['ok'])
 
     def test_r3_each_resolution_is_judged_alone(self):
         path = str(self.bin) + os.pathsep + os.environ['PATH']
@@ -275,7 +287,9 @@ class RulingsTest(unittest.TestCase):
         self.assertIn('baseline ledger', session())
         self.assertEqual(self.count(), 0)
         os.system(f'rm -rf {self.state}')
-        self.assertNotIn('ledger', session())
+        self.assertIn('state checkout', session())
+        (self.root / 'docs/plan/README.md').unlink()
+        self.assertEqual(session(), '')
 
 
 if __name__ == '__main__':

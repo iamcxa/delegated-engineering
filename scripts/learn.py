@@ -698,6 +698,8 @@ def main(argv):
                     print(f"Rulings check could not read Progress or its baseline: {reason}")
         elif plan_state.is_dir():
             print("Rulings check skipped: the baseline ledger docs/plan/.spacedock-state/rulings.md is missing.")
+        elif (project / "docs/plan/README.md").is_file() and re.search(r"(?m)^[\"']?state[\"']?\s*:.*\.spacedock-state", (project / "docs/plan/README.md").read_text()):
+            print("Rulings check skipped: the plan workflow's state checkout docs/plan/.spacedock-state is missing.")
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))

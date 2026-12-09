@@ -6,7 +6,6 @@ from pathlib import Path
 
 PROGRESS_TIMEOUT = 10
 MARK = re.compile(r'^[ \t]*(?:[-*][ \t]*)?Ruling:[ \t]*(\S+)[ \t]*\|[ \t]*ADR:[ \t]*(?:(?!none\b)[^\s|][^|\n]*|none[ \t]*—[ \t]*\S[^\n]*)[ \t]*$', re.M)
-PASSING = re.compile(r'(?:compared? with|versus|vs\.?|unlike|instead of|besides|not|see|and not)\s+$', re.I)
 CAPTAIN_BY = re.compile(r'(?m)^\s*by:\s*["\']?person:captain["\']?\s*$')
 AT = re.compile(r'(?m)^\s*at:\s*["\']?([0-9T:.\-]+Z?)')
 STATE = re.compile(r'(?m)^["\']?state["\']?[ \t]*:[ \t]*(.*?)[ \t]*$')
@@ -75,7 +74,7 @@ def resolutions(record):
         ident = re.search(r'(?m)^\s*id:\s*["\']?(resolution:[^\s"\']+)', chunk)
         at = AT.search(chunk)
         text = chunk
-        qs = {int(m.group(1)) for m in re.finditer(r'\bQ(\d+)\b', text) if not PASSING.search(text[:m.start()])}
+        qs = {int(n) for n in re.findall(r'\bQ(\d+)\b', text)}
         out.append((ident.group(1) if ident else None, moment(at.group(1)) if at and CAPTAIN_BY.search(chunk) else None, qs))
     return out
 
@@ -97,11 +96,11 @@ def check_rulings(plugin_root, args):
         ledger_marks = set(MARK.findall(ledger_text))
         missing = []
         asked = {}
-        satisfied = set()
+        marks = {}
         for card in state_cards(root):
             body = card.read_text()
             front = front_matter(body)
-            own = set(MARK.findall(body))
+            own = marks[card] = set(MARK.findall(body))
             if card.relative_to(root / 'docs').parts[0] == 'council':
                 name = card.parent.name if card.name == 'index.md' else card.stem
                 decided = re.search(r'(?m)^decided:\s*(\S+)', front)
@@ -116,21 +115,16 @@ def check_rulings(plugin_root, args):
                 for ident, at, qs in found:
                     for q in qs:
                         asked.setdefault(q, []).append(card)
-                        if f'Q{q}' in own:
-                            satisfied.add((q, card))
                     if {ident, *(gate,) * single} & own:
-                        satisfied.update((q, card) for q in qs)
                         continue
-                    if qs and all(f'Q{q}' in own for q in qs):
-                        continue
-                    if at and at > cutoff and not any(q in answered and q > baseline for q in qs):
+                    if at and at > cutoff:
                         missing.append(f'{gate if single else ident} | {card}')
         for q in sorted(answered):
             if q <= baseline:
                 continue
             cards = asked.get(q)
             if cards:
-                if not any((q, card) in satisfied for card in cards):
+                if not any(f'Q{q}' in marks[card] for card in cards):
                     missing.append(f'Q{q} | {cards[0]}')
             elif f'Q{q}' not in ledger_marks:
                 missing.append(f'Q{q} | paseo-progress show')
