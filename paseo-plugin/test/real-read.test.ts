@@ -18,13 +18,12 @@ type Snapshot = RpcOutput<typeof recent>;
 const WATCH = 'w-abcdef';
 const stamp = '2026-01-01T00:00:00Z';
 const inputs: Record<string, string> = {
-  'alerts.log': `2026-01-01T00:00:01Z ACK watch=${WATCH} fixed-only\n`,
-  [`watches/${WATCH}.json`]: JSON.stringify({ id: WATCH, status: 'active', created_at: stamp, target: 'preview-agent', host: 'local' }),
-  'service-notices.jsonl': JSON.stringify({ source: 'watcher', id: '1'.repeat(32), status: 'logged', kind: 'waiting', message: 'synthetic notice', recipient: 'preview-agent', recipient_host: 'local', time: stamp }),
   'heartbeat.json': JSON.stringify({ finished: stamp, result: 'ok' }),
   'gap.json': JSON.stringify({ from: stamp, to: '2026-01-01T00:01:00Z', minutes: 1 }),
 };
 const forbidden: Record<string, string> = {
+  'alerts.log': `2026-01-01T00:00:01Z ACK watch=${WATCH} must-not-be-read\n`,
+  [`watches/${WATCH}.json`]: JSON.stringify({ id: WATCH, status: 'active', created_at: stamp, target: 'preview-agent', host: 'local' }),
   [`watches/${WATCH}.lock`]: 'unused',
   'channel.json': JSON.stringify({ id: WATCH, target: 'must-not-render', host: 'local', created_at: stamp, status: 'active' }),
   'tick.log': 'unused',
@@ -107,7 +106,7 @@ test('resolver: HOME-relative fixed root, XDG ignored, absent state reported wit
   assert.deepEqual(await resolveSource(undefined), { kind: 'not-found', expectedPath: '~/.local/state/delegated-engineering/watcher' });
   await populate(root, inputs);
   const other = join(home, 'unrelated-xdg-state', 'delegated-engineering', 'watcher');
-  await populate(other, { 'alerts.log': '2026-01-01T00:00:01Z other\n' });
+  await populate(other, { 'heartbeat.json': JSON.stringify({ finished: stamp, result: 'unrelated' }) });
   const source = await resolveSource(undefined);
   assert.equal(source.kind, 'fixed');
   assert.equal(source.kind === 'fixed' && source.directory, await (await import('node:fs/promises')).realpath(root));
@@ -123,7 +122,7 @@ test('resolver: a symlinked fixed root is followed, a non-directory is a read fa
   assert.equal(source.kind, 'fixed');
   const result = await rpc()();
   assert.equal(result.source, 'fixed');
-  assert.equal(result.events[0]?.message, 'fixed-only');
+  assert.equal(result.health?.result, 'ok');
 
   await rm(root);
   await writeFile(root, 'not a directory');
@@ -136,12 +135,12 @@ test('precedence: a marked fixture beats the fixed root and an invalid marker ne
   const fixture = join(home, 'fixture');
   await mkdir(fixture);
   await writeFile(join(fixture, '.watcher-preview'), 'synthetic\n');
-  await writeFile(join(fixture, 'alerts.log'), '2026-01-01T00:00:01Z fixture-only\n');
+  await writeFile(join(fixture, 'heartbeat.json'), JSON.stringify({ finished: stamp, result: 'fixture-only' }));
   process.env.WATCHER_PREVIEW_FIXTURES = fixture;
   const read = rpc();
   const winner = await read();
   assert.equal(winner.source, 'fixture');
-  assert.deepEqual(winner.events.map(event => event.message), ['fixture-only']);
+  assert.equal(winner.health?.result, 'fixture-only');
   await rm(join(fixture, '.watcher-preview'));
   await assert.rejects(read(), { code: 'ENOENT' });
   await writeFile(join(fixture, '.watcher-preview'), 'wrong\n');
@@ -153,11 +152,11 @@ test('precedence: a marked fixture beats the fixed root and an invalid marker ne
 test('not found: the RPC answers with the expected path and creates nothing', async t => {
   const { home } = await synthetic(t);
   const result = await rpc()();
-  assert.deepEqual(result, { source: 'not-found', expectedPath: '~/.local/state/delegated-engineering/watcher', events: [], catalog: [], incomplete: false });
+  assert.deepEqual(result, { source: 'not-found', expectedPath: '~/.local/state/delegated-engineering/watcher', catalog: [] });
   assert.deepEqual(await readdir(home), []);
 });
 
-test('read-only: five inputs project from a chmod read-only tree; names, modes, mtimes and bytes are unchanged; forbidden paths are never opened', async t => {
+test('read-only: the two health inputs project from a chmod read-only tree; names, modes, mtimes and bytes are unchanged; forbidden paths are never opened', async t => {
   const { root } = await synthetic(t);
   await populate(root, { ...inputs, ...forbidden });
   await lockDown(root);
@@ -165,9 +164,6 @@ test('read-only: five inputs project from a chmod read-only tree; names, modes, 
   const read = rpc();
   const { value, touched, mutated, started } = await observed(read);
   assert.equal(value.source, 'fixed');
-  assert.equal(value.events[0]?.subject?.id, 'preview-agent');
-  assert.equal(value.events[0]?.message, 'fixed-only');
-  assert.equal(value.events[1]?.message, 'synthetic notice');
   assert.equal(value.health?.state, 'complete');
   assert.equal(value.health?.gap?.minutes, 1);
   assert.deepEqual(await fingerprint(root), before);
@@ -175,37 +171,21 @@ test('read-only: five inputs project from a chmod read-only tree; names, modes, 
   const real = (await import('node:fs/promises')).realpath;
   const resolved = await real(root);
   const underRoot = (paths: string[]) => paths.filter(path => path === resolved || path.startsWith(resolved + sep));
-  const allowed = new Set([resolved, ...Object.keys(inputs).map(name => join(resolved, name)), join(resolved, 'watches')]);
+  const allowed = new Set([resolved, ...Object.keys(inputs).map(name => join(resolved, name))]);
   const opened = underRoot(touched);
-  assert.ok(opened.some(path => path.endsWith('alerts.log')), 'the instrumentation saw the reader');
+  assert.ok(opened.some(path => path.endsWith('heartbeat.json')), 'the instrumentation saw the reader');
   assert.deepEqual(opened.filter(path => !allowed.has(path)), []);
   for (const path of opened) assert.ok(!/(channel\.json|tick\.log|\.lock|continuity)/u.test(path), path);
   assert.deepEqual(underRoot(mutated), []);
   assert.deepEqual(started, []);
 });
 
-test('links: a linked input and a linked watches directory are rejected, never followed', async t => {
-  const { home, root } = await synthetic(t);
+test('links: a linked heartbeat is rejected, never followed', async t => {
+  const { root } = await synthetic(t);
   await populate(root, { ...inputs, ...forbidden });
-  const watchFile = join(root, 'watches', `${WATCH}.json`);
-  await rm(watchFile);
-  await symlink(join(root, 'channel.json'), watchFile);
   const read = rpc();
-  assert.equal((await read()).events[0]?.subject, null);
-
-  await rm(watchFile);
-  await writeFile(watchFile, inputs[`watches/${WATCH}.json`]);
-  assert.equal((await read()).events[0]?.subject?.id, 'preview-agent');
-  const decoy = join(home, 'decoy-watches');
-  await mkdir(decoy);
-  await writeFile(join(decoy, `${WATCH}.json`), inputs[`watches/${WATCH}.json`]);
-  await rm(join(root, 'watches'), { recursive: true });
-  await symlink(decoy, join(root, 'watches'));
-  assert.equal((await read()).events[0]?.subject, null);
-
-  await rm(join(root, 'alerts.log'));
-  await symlink(join(root, 'channel.json'), join(root, 'alerts.log'));
-  const journalOnly = await read();
-  assert.deepEqual(journalOnly.events.map(event => event.message), ['synthetic notice']);
-  assert.equal(journalOnly.incomplete, true);
+  assert.equal((await read()).health?.state, 'complete');
+  await rm(join(root, 'heartbeat.json'));
+  await symlink(join(root, 'channel.json'), join(root, 'heartbeat.json'));
+  assert.equal((await read()).health?.state, 'unreadable');
 });

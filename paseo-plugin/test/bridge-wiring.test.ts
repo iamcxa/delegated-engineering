@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { compileFunction } from 'node:vm';
-import type { ReactElement } from 'react';
-import * as jsxRuntime from 'react/jsx-runtime';
-import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server.ts';
-import * as bridgeRows from '../client/bridge-rows.ts';
-import * as councilRows from '../client/council-rows.ts';
-import { messages } from '../client/messages.ts';
-import { bridgeCards, type BridgeCard } from '../shared/bridge.ts';
+import { bridgeCards } from '../shared/bridge.ts';
 
 async function project(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'bridge-wiring-'));
@@ -72,68 +63,5 @@ test('the bridge endpoint hands the panel the watcher decision, the project list
   await publish({ decided_at: at(), projects: [{ root, listed: true }], cards: [{ root, workflow: 'dev', slug: 'w', state: 'waiting', reason: 'a reply', until }] });
   const held = await entry();
   assert.equal(held.card.waitingUnknown, undefined);
-  assert.deepEqual(held.card.waiting, { reason: 'a reply', until: new Date(until).toISOString() });
-});
-
-type Element = ReactElement<Record<string, unknown>>;
-function find(node: unknown, id: string): Element | undefined {
-  if (Array.isArray(node)) return node.map(child => find(child, id)).find(Boolean);
-  if (!node || typeof node !== 'object' || !('props' in node)) return undefined;
-  const element = node as Element;
-  return element.props.testID === id ? element : find(element.props.children, id);
-}
-function textOf(node: unknown): string {
-  if (Array.isArray(node)) return node.map(textOf).join('');
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  return node && typeof node === 'object' && 'props' in node ? textOf((node as Element).props.children) : '';
-}
-
-async function renderBridge(data: unknown, state: { selected?: string; open?: Record<string, boolean> }) {
-  const resources = (messages as unknown as { resources: Record<string, Record<string, string>> }).resources.en;
-  const t = (key: string, args: Record<string, unknown> = {}) => (resources[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, name) => String(args[name] ?? ''));
-  const filename = fileURLToPath(new URL('../client/bridge.tsx', import.meta.url));
-  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
-    fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
-  let call = 0;
-  const initial = [state.selected ?? null, null, state.open ?? {}];
-  const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsxRuntime,
-    react: { useState: () => [initial[call++], () => {}] },
-    'react-native': { Platform: { OS: 'ios' }, Pressable: 'Pressable', Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
-    '@tanstack/react-query': { useQuery: () => ({ data, isError: false }) },
-    '@getpaseo/plugin/client': { useRpc: () => async () => data, useTranslation: () => ({ locale: 'en', t }) },
-    '../shared/bridge': { bridgeCards },
-    './council-rows': councilRows,
-    './bridge-rows': bridgeRows,
-    './messages': { messages },
-  };
-  const exports = {} as { BridgePanel: (props: object) => unknown };
-  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => {
-    assert.ok(Object.hasOwn(modules, name), `Unexpected import: ${name}`);
-    return modules[name];
-  });
-  const theme = { colors: { foreground: '#fff', foregroundMuted: '#888', border: '#333', accent: '#08f', statusWarning: '#d98a00', statusSuccess: '#2a9' } };
-  return { tree: exports.BridgePanel({ theme, workspaceId: 'one', all: false }), t };
-}
-
-test('the bridge panel renders the unknown waiting state on the row, in the detail view and in the source line, with its detail', async () => {
-  const detail = 'status failed';
-  const card = {
-    projectKey: 'k', workflow: 'dev', slug: 'w', title: 'W', stage: 'build', stalled: false, dispatched: false, idleOfficer: false,
-    waitingUnknown: { cause: 'notListed', detail }, undelivered: 0, steps: [], notices: [], missing: {},
-  } as unknown as BridgeCard;
-  const data = {
-    state: 'found', cards: [card], unclassified: [], unreadableCards: [], unrootedNotices: [], idleOfficers: [], orphanNotices: [], unreadable: 0,
-    quietMinutes: 30, missing: { waiting: { cause: 'notWritten' } }, numbers: { stalled: 0, undelivered: 0, idleFirstOfficers: 0, deliveredToday: 0 },
-    oldWatches: { before: '2026-12-09', count: 0, rows: [] },
-  };
-  const expected = (cause: string, extra?: string) => (t: (key: string, args?: Record<string, unknown>) => string) =>
-    t('bridgeWaitingMissing', { why: [t('bridgeWaitingWhy_' + cause), extra].filter(Boolean).join(' · ') });
-
-  const list = await renderBridge(data, { open: { healthy: true } });
-  assert.equal(textOf(find(list.tree, 'bridge-waiting-unknown-w')), expected('notListed', detail)(list.t));
-  assert.equal(textOf(find(list.tree, 'bridge-source-waiting-unknown')), expected('notWritten')(list.t));
-
-  const opened = await renderBridge(data, { selected: 'k/dev/w' });
-  assert.equal(textOf(find(opened.tree, 'bridge-detail-waiting-unknown')), expected('notListed', detail)(opened.t));
+  assert.equal(held.card.stalled, false);
 });

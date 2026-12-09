@@ -7,5 +7,4 @@ export function unknownNote(unknown: WaitingUnknown | undefined, testID: string)
 }
 
 export const rowUnknownNote = (card: { slug: string; waitingUnknown?: WaitingUnknown }) => unknownNote(card.waitingUnknown, `bridge-waiting-unknown-${card.slug}`);
-export const detailUnknownNote = (card: { waitingUnknown?: WaitingUnknown }) => unknownNote(card.waitingUnknown, 'bridge-detail-waiting-unknown');
 export const sourceUnknownNote = (missing: { waiting?: WaitingUnknown }) => unknownNote(missing.waiting, 'bridge-source-waiting-unknown');
