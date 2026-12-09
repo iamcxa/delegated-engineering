@@ -417,3 +417,9 @@ Numbers against the records: `findings=unknown` because the review card's front 
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
 Hurt: The build skill supplied no attribution footer, so the first officer added it to the pull request body (`design-director-from-dev2`, Stage Report: build and first officer note).
 Skipped: Review and verification passed head 48815f4 without a repair; two non-blocking notes were deferred under the port-whole rule (`public-pr-81`, Findings and Deferred). The close re-read found no new comments or reviews.
+
+## docs/dev/watcher-finds-de-next 2026-12-09T08:31+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=83 merge=02b32cf14148daca0ca182452d0dc4dcb08e8d29
+
+Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The builder saw 17 watcher test failures in the sandbox and could not complete the PR handoff; the first officer reran the suite outside the sandbox and recorded 55 passing tests (task card, Stage Report: build).
+Skipped: The review close re-read found no new comments or reviews (review card public-pr-83, Findings).
