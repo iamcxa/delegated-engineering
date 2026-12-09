@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { bridgeCards, type BridgeCard } from '../shared/bridge';
 import { cardEventLabel } from './council-rows';
+import { detailUnknownNote, rowUnknownNote, sourceUnknownNote, type UnknownNote } from './bridge-rows';
 import { messages } from './messages';
 
 type Props = Pick<PluginWorkspacePanelProps, 'theme' | 'workspaceId'> & { all: boolean };
@@ -64,6 +65,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   const problemLine = (problem: NonNullable<BridgeCard['waitingProblem']>) =>
     say('bridgeWaitingProblem_' + problem.cause, { value: problem.value }) + ' ' + say('bridgeWaitingExpected');
   const waitingLine = (waiting: NonNullable<BridgeCard['waiting']>) => say('bridgeWaiting', { reason: waiting.reason, until: stamp(waiting.until) ?? '' });
+  const unknownLine = (note: UnknownNote | undefined) => note && <Text testID={note.testID} style={{ ...muted, color: colors.statusWarning }}>
+    {say('bridgeWaitingMissing', { why: [say(note.whyKey), note.detail].filter(Boolean).join(' · ') })}</Text>;
   const status = (label: string, id = 'bridge-status') => <Text testID={id} style={{ ...muted, paddingVertical: 14 }}>{label}</Text>;
   const data = query.data;
   const key = (card: BridgeCard) => card.projectKey + '/' + card.workflow + '/' + card.slug;
@@ -106,6 +109,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         <Text style={muted}>{say('bridgePr') + ' ' + (pr(entry) ?? say('bridgeDash'))}</Text>
       </View>
       {entry.waiting && <Text testID={`bridge-waiting-${entry.slug}`} style={muted}>{waitingLine(entry.waiting)}</Text>}
+      {unknownLine(rowUnknownNote(entry))}
       {entry.waitingProblem && <Text testID={`bridge-waiting-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{problemLine(entry.waitingProblem)}</Text>}
       {entry.notices.slice(0, 1).map(noticeLine)}
     </Pressable>;
@@ -126,6 +130,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       <Text testID="bridge-delivered-today" style={{ ...muted, marginBottom: 8 }}>{say('bridgeDeliveredFoot', { count: data.numbers.deliveredToday })}</Text>
       {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
         {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
+      {unknownLine(sourceUnknownNote(data.missing))}
       {data.unreadable + data.unrootedNotices.length + problems.length > 0 && group('unreadable', say('bridgeUnreadable', { count: data.unreadable + data.unrootedNotices.length + problems.length }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
         {problems.map(entry => <Text key={key(entry)} testID={`bridge-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${problemLine(entry.waitingProblem!)}`}</Text>)}
         {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.slug ? entry.workflow + '/' + entry.slug : entry.workflow} · ${reason(entry.reason)}`}</Text>)}
@@ -177,6 +182,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
               <Text key={field} testID={`bridge-line-${field}`} style={muted}>{say(label)}{'　'}{value ?? say('bridgeDash')}{card.missing[field] ? ' · ' + reason(card.missing[field]!) : ''}</Text>)}
             {fields.filter(field => !['worker', 'firstOfficer', 'pr'].includes(field) && card.missing[field]).map(field => <Text key={field} testID={`bridge-missing-${field}`} style={muted}>
               {say('bridgeField_' + field)}{'　'}{reason(card.missing[field]!)}</Text>)}
+            {unknownLine(detailUnknownNote(card))}
             {card.waitingProblem && <Text testID="bridge-detail-waiting-problem" style={{ ...muted, color: colors.statusWarning }}>{problemLine(card.waitingProblem)}</Text>}
             {card.notices.length ? card.notices.map(noticeLine)
               : <Text testID="bridge-no-notice" style={muted}>{card.waiting ? say('bridgeNoNoticeWaiting', { until: stamp(card.waiting.until) ?? '' }) : say('bridgeNoNotice')}</Text>}

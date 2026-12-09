@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import type { BridgeCard, BridgeNumbers } from '../shared/bridge.ts';
+import type { BridgeCard, BridgeNumbers, WaitingUnknown } from '../shared/bridge.ts';
 import type { WorkflowCard } from './council.ts';
 import type { Notice } from './reader.ts';
 
@@ -79,30 +79,8 @@ function workersOf(card: WorkflowCard, stage: string | undefined, root: string, 
 const finished = (status: string | undefined) => status === 'idle' || status === 'closed';
 const dispatchedStages = ['build', 'verify', 'learn'];
 
-const untilShape = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/u;
-
-export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline'; value: string };
-
-function parseUntil(text: string): number | WaitingProblem['cause'] {
-  const found = untilShape.exec(text);
-  if (!found) return 'unparseable';
-  const [year, month, day, hour, minute, second] = found.slice(1, 7).map(part => Number(part ?? 0)) as [number, number, number, number, number, number];
-  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day
-    || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second) return 'impossibleDate';
-  const until = Date.parse(found[7] ? text : text + 'Z');
-  return Number.isNaN(until) ? 'unparseable' : until;
-}
-
-export function parseWaiting(value: string | undefined): { reason: string; until: number } | { problem: WaitingProblem } | undefined {
-  const text = value?.trim();
-  if (!text) return undefined;
-  const shown = text.slice(0, 120);
-  const found = /^(.*\S)\s+until\s+(\S+)$/su.exec(text);
-  if (!found) return { problem: { cause: /(?:^|\s)until(?:\s|$)/u.test(text) ? 'noTime' : 'noUntil', value: shown } };
-  const until = parseUntil(found[2]!);
-  return typeof until === 'number' ? { reason: found[1]!, until } : { problem: { cause: until, value: found[2]!.slice(0, 120) } };
-}
+export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline' | 'notString'; value: string };
+export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string; until?: string; problem?: WaitingProblem; cause?: Exclude<WaitingUnknown['cause'], 'notWritten' | 'stale' | 'unreadableFile' | 'noFolder' | 'notListed' | 'absent' | 'noDecision'> };
 
 export function isOpenCard(card: WorkflowCard, states: Flags[]) {
   if (card.archived || card.removed) return false;
@@ -126,6 +104,8 @@ export function buildBridge(input: {
   prs: Map<number, PullRequest | string>;
   now: number;
   quietMinutes?: number;
+  waitingDecisions?: Map<string, WaitingDecision>;
+  waitingUnknown?: WaitingUnknown;
 }): { cards: BridgeCard[]; unclassified: Unclassified[]; firstOfficers: Map<string, Agent> } {
   const byId = new Map((input.agents ?? []).map(agent => [agent.id, agent]));
   const idle = new Map<string, Agent>();
@@ -161,10 +141,14 @@ export function buildBridge(input: {
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
-    const held = card.waitingMultiline ? { problem: { cause: 'multiline' as const, value: (card.waiting ?? '').slice(0, 120) } } : parseWaiting(card.waiting);
-    const waiting = held && 'until' in held && input.now < held.until ? { reason: held.reason, until: new Date(held.until).toISOString() } : undefined;
-    const waitingProblem = held && 'problem' in held ? held.problem : undefined;
-    const stalled = !waiting && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
+    const decision = input.waitingDecisions?.get(card.workflow + '/' + card.slug);
+    const until = decision?.until ? Date.parse(decision.until) : NaN;
+    const waiting = decision?.state === 'waiting' && decision.reason !== undefined && input.now < until
+      ? { reason: decision.reason, until: new Date(until).toISOString() } : undefined;
+    const waitingProblem = decision?.state === 'malformed' ? decision.problem : undefined;
+    const waitingUnknown: WaitingUnknown | undefined = card.hasWaiting && (decision === undefined || decision.state === 'unreadable')
+      ? decision ? { cause: decision.cause ?? 'read', ...(decision.reason ? { detail: decision.reason } : {}) } : input.waitingUnknown ?? { cause: 'noDecision' } : undefined;
+    const stalled = !waiting && waitingUnknown === undefined && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
     if (!input.agents) missing.worker = 'agentsUnreadable';
@@ -204,7 +188,7 @@ export function buildBridge(input: {
     cards.push({
       projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage,
       stageSince, updated: lastActive, quietMinutes: quiet, stalled, dispatched: card.workflow === 'dev' && dispatchedStages.includes(stage),
-      idleOfficer, waiting, waitingProblem, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt).length,
+      idleOfficer, waiting, waitingProblem, waitingUnknown, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt).length,
       steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
     });
   }

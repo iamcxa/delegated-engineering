@@ -4,10 +4,13 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { BridgeReader, bridgeNumbers, buildBridge, isOpenCard, orphanNotices, parseAgents, parseWaiting, prFingerprint, prNumber, projectNotices, readQuietMinutes, type Agent } from '../server/bridge.ts';
+import { BridgeReader, bridgeNumbers, buildBridge, isOpenCard, orphanNotices, parseAgents, prFingerprint, prNumber, projectNotices, readQuietMinutes, type Agent } from '../server/bridge.ts';
 import { CardReader, type WorkflowCard } from '../server/council.ts';
+import { detailUnknownNote, rowUnknownNote, sourceUnknownNote } from '../client/bridge-rows.ts';
+import { messages } from '../client/messages.ts';
+import { waitingUnknownCauses } from '../shared/bridge.ts';
 import { readFile, writeFile as write } from 'node:fs/promises';
-import { hydrateActivity, readNotices, readOldWatches, parseNotice } from '../server/reader.ts';
+import { hydrateActivity, readNotices, readOldWatches, parseNotice, readWaitingDecisions, waitingUnknownFor } from '../server/reader.ts';
 
 const now = Date.parse('2026-12-09T12:00:00Z');
 const root = '/work/project';
@@ -347,56 +350,76 @@ test('a quiet time below one minute is accepted as the watcher accepts it', asyn
   assert.equal(build([card('a', { updated: old })], [], { quietMinutes: 0.5 }).cards[0].stalled, true);
 });
 
-test('the card reader carries a card owner and its waiting field', async t => {
+test('the card reader carries a card owner', async t => {
   const { project, git } = await workflows(t);
-  await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Review nine\nstatus: build\nowner: seat-a\nwaiting: the captain until 2026-12-10T08:00:00Z\n---\n');
+  await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Review nine\nstatus: build\nowner: seat-a\n---\n');
   git('add', '.');
   git('commit', '-m', 'Record cards');
   const [entry] = (await new CardReader().cards(project)).cards;
-  assert.deepEqual([entry.owner, entry.waiting], ['seat-a', 'the captain until 2026-12-10T08:00:00Z']);
+  assert.equal(entry.owner, 'seat-a');
 });
 
-test('a waiting card shows its reason and is not stalled until the time passes', () => {
+const decide = (state: 'waiting' | 'malformed' | 'none' | 'unreadable', extra = {}) => new Map([['dev/w', { state, ...extra }]]);
+
+test('a card shows the waiting the watcher decided, and is not stalled until its time passes', () => {
   const quiet = '2026-12-09T08:00:00Z';
-  const wait = (until: string) => build([card('w', { updated: quiet, waiting: `a decision from the captain until ${until}` })], []).cards[0];
-  const held = wait('2026-12-09T15:00:00Z');
+  const row = (decision?: ReturnType<typeof decide>) =>
+    build([card('w', { updated: quiet })], [], { waitingDecisions: decision }).cards[0];
+  const held = row(decide('waiting', { reason: 'a decision from the captain', until: '2026-12-09T15:00:00.000Z' }));
   assert.equal(held.stalled, false);
   assert.deepEqual(held.waiting, { reason: 'a decision from the captain', until: '2026-12-09T15:00:00.000Z' });
-  const expired = wait('2026-12-09T11:00:00Z');
-  assert.equal(expired.stalled, true);
+  const expired = row(decide('waiting', { reason: 'x', until: '2026-12-09T11:00:00.000Z' }));
   assert.equal(expired.waiting, undefined);
-  assert.equal(build([card('w', { updated: quiet, waiting: 'no time given' })], []).cards[0].stalled, true);
-  assert.deepEqual(parseWaiting('x until 2026-12-10T08:00'), { reason: 'x', until: Date.parse('2026-12-10T08:00:00Z') });
-  assert.deepEqual(parseWaiting('x until 2026-12-10T08:00:00+02:00'), { reason: 'x', until: Date.parse('2026-12-10T06:00:00Z') });
+  assert.equal(expired.stalled, true);
+  assert.equal(row(decide('none')).stalled, true);
+  assert.equal(row().stalled, true);
 });
 
-test('a waiting field with a malformed or impossible time is ignored and names its cause, as the watcher ignores it', () => {
-  const cases: [string, string, string][] = [
-    ['2027-02-30T10:00:00Z', 'impossibleDate', '2027-02-30T10:00:00Z'], ['2026-13-01T00:00:00Z', 'impossibleDate', '2026-13-01T00:00:00Z'],
-    ['2026-12-10T24:00:00Z', 'impossibleDate', '2026-12-10T24:00:00Z'], ['9999', 'unparseable', '9999'], ['never', 'unparseable', 'never'],
-    ['2026-12-10', 'unparseable', '2026-12-10'],
-  ];
-  for (const [until, cause, value] of cases) {
-    const field = `a review until ${until}`;
-    assert.ok('problem' in parseWaiting(field)!, until);
-    const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z', waiting: field })], []).cards;
-    assert.equal(entry.waiting, undefined, until);
-    assert.deepEqual(entry.waitingProblem, { cause, value }, until);
-    assert.equal(entry.stalled, true, until);
-  }
-  assert.deepEqual(build([card('w', { waiting: 'waiting for the captain' })], []).cards[0].waitingProblem, { cause: 'noUntil', value: 'waiting for the captain' });
-  assert.deepEqual(build([card('w', { waiting: 'a review until' })], []).cards[0].waitingProblem, { cause: 'noTime', value: 'a review until' });
-  assert.equal(build([card('w', { waiting: 'a review until 2026-12-10T08:00:00Z' })], []).cards[0].waitingProblem, undefined);
+test('a malformed decision from the watcher names its cause on the row and does not hold the card back', () => {
+  const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z' })], [], {
+    waitingDecisions: decide('malformed', { problem: { cause: 'multiline', value: 'a\nuntil T' } }),
+  }).cards;
+  assert.equal(entry.waiting, undefined);
+  assert.deepEqual(entry.waitingProblem, { cause: 'multiline', value: 'a\nuntil T' });
+  assert.equal(entry.stalled, true);
 });
 
-test('a worker-less dispatched card shows no alarm while a valid waiting is in force, and shows it again when the waiting is malformed or expired', async () => {
+test('a worker-less dispatched card shows no alarm while the watcher decided waiting, and shows it again otherwise', async () => {
   const source = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
   assert.match(source, /entry\.dispatched && !entry\.waiting \?/u);
-  const dispatched = (waiting?: string) => build([card('d', { waiting })], []).cards[0];
+  const dispatched = (decision?: ReturnType<typeof decide>) => build([card('w')], [], { waitingDecisions: decision }).cards[0];
   assert.equal(dispatched().dispatched, true);
-  assert.ok(dispatched('x until 2026-12-10T08:00:00Z').waiting);
-  assert.equal(dispatched('x until 2026-12-01T08:00:00Z').waiting, undefined);
-  assert.equal(dispatched('x until 2027-02-30T08:00:00Z').waiting, undefined);
+  assert.ok(dispatched(decide('waiting', { reason: 'x', until: '2026-12-10T08:00:00.000Z' })).waiting);
+  assert.equal(dispatched(decide('waiting', { reason: 'x', until: '2026-12-01T08:00:00.000Z' })).waiting, undefined);
+  assert.equal(dispatched(decide('malformed', { problem: { cause: 'impossibleDate', value: 'v' } })).waiting, undefined);
+});
+
+test('the panel reads the watcher decision file, and says the waiting state is unknown when it is missing, stale or unreadable', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-decisions-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const at = Date.parse('2026-12-09T12:00:00Z');
+  const file = join(dir, 'waiting-decisions.json');
+  assert.deepEqual(await readWaitingDecisions(dir, at), { failed: 'notWritten' });
+  const projects = [{ root: '/work/project', listed: true }];
+  const cards = [{ root: '/work/project', workflow: 'dev', slug: 'w', state: 'waiting', reason: 'r', until: '2026-12-10T08:00:00+00:00' }];
+  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:58:00+00:00', projects, cards }));
+  assert.deepEqual(await readWaitingDecisions(dir, at), { cards, projects });
+  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:50:00+00:00', projects, cards }));
+  assert.deepEqual(await readWaitingDecisions(dir, at), { failed: 'stale' });
+  await writeFile(file, '{not json');
+  assert.deepEqual(await readWaitingDecisions(dir, at), { failed: 'unreadableFile' });
+  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:59:00+00:00', projects, cards: [{ slug: 'w', state: 'maybe' }] }));
+  assert.deepEqual(await readWaitingDecisions(dir, at), { failed: 'unreadableFile' });
+});
+
+test('the card reader hands the panel only whether a card has a waiting key, never its value', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/held.md'), '---\ntitle: H\nstatus: build\nwaiting: a reply until 2099-01-01T00:00:00Z\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const [entry] = (await new CardReader().cards(project)).cards;
+  assert.equal(entry.hasWaiting, true);
+  assert.equal('waiting' in entry, false);
 });
 
 test('a notice the watcher journaled as acted on is read with how, and no longer counts as delivered and not acted on', async t => {
@@ -465,37 +488,6 @@ test('a waiting card line shows the reason and an acted-on notice shows how', as
   assert.doesNotMatch(source, /bridgeNoOwner|noowner/u);
 });
 
-const multilineWaiting: [string, string][] = [
-  ['folded', 'waiting: >-\n  the captain reply\n  until 2099-12-10T08:00:00Z'],
-  ['folded keep', 'waiting: >\n  the captain reply until 2099-12-10T08:00:00Z'],
-  ['literal', 'waiting: |\n  the captain reply\n  until 2099-12-10T08:00:00Z'],
-  ['literal strip', 'waiting: |-\n  the captain reply until 2099-12-10T08:00:00Z'],
-  ['plain continued', 'waiting: the captain reply\n  until 2099-12-10T08:00:00Z'],
-  ['double-quoted continued', 'waiting: "the captain reply\n  until 2099-12-10T08:00:00Z"'],
-];
-
-test('a waiting field over several lines is reported as malformed with its cause and never suppresses, as in the watcher', async t => {
-  const { project, git } = await workflows(t);
-  for (const [name, field] of multilineWaiting) await writeFile(join(project, 'docs/dev', name.replaceAll(' ', '-') + '.md'), `---\ntitle: A\nstatus: build\n${field}\nowner: seat-a\n---\n`);
-  await writeFile(join(project, 'docs/dev/single.md'), '---\ntitle: D\nstatus: build\nwaiting: "a reply until 2099-12-10T08:00:00Z"\n---\n');
-  await writeFile(join(project, 'docs/dev/single-plain.md'), '---\ntitle: E\nstatus: build\nwaiting: a reply until 2099-12-10T08:00:00Z\nowner: seat-a\n---\n');
-  git('add', '.');
-  git('commit', '-m', 'Record cards');
-  const read = await new CardReader().cards(project);
-  const bridge = buildBridge({ projectKey: 'k', root, cards: read.cards, workflows: read.workflows, agents: [], notices: [], prs: new Map(), now: Date.parse('2026-12-09T12:00:00Z') });
-  const by = (slug: string) => bridge.cards.find(entry => entry.slug === slug)!;
-  for (const [name] of multilineWaiting) {
-    const entry = by(name.replaceAll(' ', '-'));
-    assert.equal(entry.waiting, undefined, name);
-    assert.equal(entry.waitingProblem?.cause, 'multiline', name);
-  }
-  assert.equal(read.cards.find(entry => entry.slug === 'folded')?.owner, 'seat-a');
-  for (const slug of ['single', 'single-plain']) {
-    assert.ok(by(slug).waiting, slug);
-    assert.equal(by(slug).waitingProblem, undefined, slug);
-  }
-});
-
 test('an acted record is applied only when its reason, card and time fit the delivered notice', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'bridge-acted-bad-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -511,8 +503,108 @@ test('an acted record is applied only when its reason, card and time fit the del
   assert.equal((await read(acted({ slug: undefined }))).actedAt, undefined);
   assert.equal((await read(acted({ time: '2026-12-09T12:00:00' }))).actedAt, undefined);
   assert.equal((await read(acted({ time: 'soon' }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: '2027-02-30T10:02:00Z' }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: '2026-13-01T00:00:00Z' }))).actedAt, undefined);
   assert.equal((await read(acted({ time: at(-20) }))).actedAt, undefined);
   await writeFile(join(dir, 'service-notices.jsonl'), [JSON.stringify(acted({ time: at(-20) })), rows(acted({}))].join('\n'));
   assert.equal((await readNotices(dir))[0]!.actedAt, at(-5));
   assert.equal((await read(acted({}))).actedHow, 'commit');
+});
+
+test('a card with a waiting key is unknown, not stopped, when the watcher decision is missing, stale or lacks its project', () => {
+  const quiet = '2026-12-09T08:00:00Z';
+  const rows = (unknown: { cause: 'notWritten' | 'stale' | 'noFolder' } | undefined) =>
+    build([card('w', { updated: quiet, hasWaiting: true }), card('x', { updated: quiet })], [], { waitingUnknown: unknown }).cards;
+  for (const cause of ['notWritten', 'stale', 'noFolder'] as const) {
+    const [keyed, plain] = rows({ cause });
+    assert.deepEqual(keyed.waitingUnknown, { cause }, cause);
+    assert.equal(keyed.stalled, false, cause);
+    assert.equal(plain.waitingUnknown, undefined, cause);
+    assert.equal(plain.stalled, true, cause);
+  }
+  assert.deepEqual(rows(undefined)[0].waitingUnknown, { cause: 'noDecision' });
+  assert.equal(bridgeNumbers(rows({ cause: 'stale' }), 0, [], now).stalled, 1);
+});
+
+test('the project listing failure reaches the card row with its error, and an absent project is told apart from an unlisted one', () => {
+  const roots = new Map([['/work/project', '/work/project'], ['/work/other', '/work/other'], ['/work/absent', '/work/absent']]);
+  const read = { cards: [], projects: [{ root: '/work/project', listed: true }, { root: '/work/other', listed: false, error: 'status failed' }] };
+  assert.equal(waitingUnknownFor(read, roots, '/work/project'), undefined);
+  assert.deepEqual(waitingUnknownFor(read, roots, '/work/other'), { cause: 'notListed', detail: 'status failed' });
+  assert.deepEqual(waitingUnknownFor(read, roots, '/work/absent'), { cause: 'absent' });
+  assert.deepEqual(waitingUnknownFor({ failed: 'stale' }, roots, '/work/project'), { cause: 'stale' });
+  const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z', hasWaiting: true })], [], { waitingUnknown: waitingUnknownFor(read, roots, '/work/other') }).cards;
+  assert.deepEqual(rowUnknownNote(entry), { testID: 'bridge-waiting-unknown-w', whyKey: 'bridgeWaitingWhy_notListed', detail: 'status failed' });
+});
+
+test('the card reader marks a card that has a waiting key, whatever its value or key quoting', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Nine\nstatus: build\n"waiting": nonsense\n---\n');
+  await writeFile(join(project, 'docs/review/pr-8.md'), '---\ntitle: Eight\nstatus: build\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const entries = (await new CardReader().cards(project)).cards;
+  assert.deepEqual(entries.map(entry => [entry.slug, entry.hasWaiting]).sort(), [['pr-8', undefined], ['pr-9', true]]);
+});
+
+test('a card with a waiting key and no decision entry of its own is unknown whatever the reason, and an unreadable entry keeps its category and its reason as detail', () => {
+  const quiet = '2026-12-09T08:00:00Z';
+  const row = (decisions: ReturnType<typeof decide>) => build([card('w', { updated: quiet, hasWaiting: true })], [], { waitingDecisions: decisions }).cards[0];
+  const omitted = row(new Map());
+  assert.deepEqual(omitted.waitingUnknown, { cause: 'noDecision' });
+  assert.equal(omitted.stalled, false);
+  for (const cause of ['read', 'containment', 'size', 'parse', 'missing'] as const) {
+    const unreadable = row(decide('unreadable', { cause, reason: 'the watcher reason, carried as detail' }));
+    assert.deepEqual(unreadable.waitingUnknown, { cause, detail: 'the watcher reason, carried as detail' }, cause);
+    assert.equal(unreadable.stalled, false, cause);
+  }
+  for (const state of ['none', 'malformed'] as const) assert.equal(row(decide(state)).waitingUnknown, undefined, state);
+  assert.equal(row(decide('none')).stalled, true);
+});
+
+test('an unknown waiting state is rendered on the row, in the detail view and in the source line, each with a message in both languages', () => {
+  const [entry] = build([card('w', { updated: '2026-12-09T08:00:00Z', hasWaiting: true })], [], { waitingUnknown: { cause: 'stale' } }).cards;
+  assert.deepEqual(rowUnknownNote(entry), { testID: 'bridge-waiting-unknown-w', whyKey: 'bridgeWaitingWhy_stale', detail: undefined });
+  assert.deepEqual(detailUnknownNote(entry), { testID: 'bridge-detail-waiting-unknown', whyKey: 'bridgeWaitingWhy_stale', detail: undefined });
+  assert.deepEqual(sourceUnknownNote({ waiting: { cause: 'notWritten' } }), { testID: 'bridge-source-waiting-unknown', whyKey: 'bridgeWaitingWhy_notWritten', detail: undefined });
+  assert.equal(rowUnknownNote({ slug: 'x' }), undefined);
+  assert.equal(sourceUnknownNote({}), undefined);
+  const resources = (messages as unknown as { resources: Record<string, Record<string, string>> }).resources;
+  for (const cause of waitingUnknownCauses) for (const language of ['en', 'zh-Hant']) {
+    assert.equal(typeof resources[language]?.['bridgeWaitingWhy_' + cause], 'string', `${language} ${cause}`);
+  }
+});
+
+test('a waiting value that is not a line of text is read from the decision file and named on the row', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-decisions-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cards = [{ root: '/work/project', workflow: 'dev', slug: 'w', state: 'malformed', problem: { cause: 'notString', value: '' } }];
+  await writeFile(join(dir, 'waiting-decisions.json'), JSON.stringify({ decided_at: '2026-12-09T11:59:00+00:00', projects: [], cards }));
+  const read = await readWaitingDecisions(dir, now) as { cards: typeof cards };
+  assert.deepEqual(read.cards, cards);
+  const [entry] = build([card('w')], [], { waitingDecisions: decide('malformed', { problem: cards[0].problem }) }).cards;
+  assert.equal(entry.waitingProblem?.cause, 'notString');
+  const messages = await readFile(new URL('../client/messages.ts', import.meta.url), 'utf8');
+  assert.equal(messages.match(/bridgeWaitingProblem_notString/gu)?.length, 2);
+});
+
+test('the card reader splits frontmatter as the watcher does: every delimiter variant Spacedock reads is listed, the ones it does not read are unreadable', async t => {
+  const { project, git } = await workflows(t);
+  const body = 'title: T\nstatus: build\n';
+  const readable: Record<string, string> = {
+    plain: '---\n' + body + '---\n', closeSpaces: '---\n' + body + '---  \n', closeTab: '---\n' + body + '---\t\n',
+    closeComment: '---\n' + body + '--- # end of fields\n', closeWord: '---\n' + body + '--- x\n', closeDots: '---\n' + body + '...\n',
+    closeDotsComment: '---\n' + body + '... # end\n', closeEof: '---\n' + body + '---', blankFirst: '\n\n---\n' + body + '---\n',
+    bom: '\ufeff---\n' + body + '---\n', crlf: '---\r\n' + body.replaceAll('\n', '\r\n') + '---  \r\n',
+  };
+  const refused: Record<string, string> = {
+    fourDashes: '---\n' + body + '----\n', closeText: '---\n' + body + '---x\n', indentClose: '---\n' + body + ' ---\n',
+    openSpaces: '---  \n' + body + '---\n', openComment: '--- # c\n' + body + '---\n', textFirst: 'text\n---\n' + body + '---\n',
+  };
+  for (const [name, text] of Object.entries({ ...readable, ...refused })) await writeFile(join(project, 'docs/dev', name + '.md'), text);
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const read = await new CardReader().cards(project);
+  assert.deepEqual(read.cards.map(card => card.slug).sort(), Object.keys(readable).sort());
+  assert.deepEqual(read.unreadableCards.map(card => card.slug).sort(), Object.keys(refused).sort());
 });

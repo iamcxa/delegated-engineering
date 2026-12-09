@@ -1,4 +1,5 @@
 import { constants } from 'node:fs';
+import { cardReadCauses, type WaitingUnknown } from '../shared/bridge.ts';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -240,7 +241,14 @@ export type Notice = {
   notifiedAt?: string; acknowledgedAt?: string; actedAt?: string; actedHow?: string;
 };
 
-const zoned = (value: string) => /(?:Z|[+-]\d\d:?\d\d)$/iu.test(value) && !Number.isNaN(Date.parse(value));
+const zoned = (value: string) => {
+  const found = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/iu.exec(value);
+  if (!found) return false;
+  const [year, month, day, hour, minute, second] = found.slice(1, 7).map(part => Number(part ?? 0)) as [number, number, number, number, number, number];
+  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day
+    && check.getUTCHours() === hour && check.getUTCMinutes() === minute && check.getUTCSeconds() === second;
+};
 const actedHow = new Set(['status', 'waiting', 'commit']);
 
 export async function readNotices(stateDir: string): Promise<Notice[]> {
@@ -284,6 +292,46 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
     const extra = later.get(notice.id);
     return { ...notice, notifiedAt: extra?.notified, acknowledgedAt: extra?.acknowledged, actedAt: extra?.acted, actedHow: extra?.how };
   });
+}
+
+const decisionFile = z.object({
+  decided_at: z.string(),
+  projects: z.array(z.object({ root: z.string(), listed: z.boolean(), error: z.string().optional() })),
+  cards: z.array(z.object({
+    root: z.string(), workflow: z.string(), slug: z.string(), state: z.enum(['waiting', 'malformed', 'none', 'unreadable']),
+    reason: z.string().optional(), until: z.string().optional(), cause: z.enum(cardReadCauses).optional(),
+    problem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString']), value: z.string() }).optional(),
+  })),
+});
+export type WaitingRecord = z.infer<typeof decisionFile>['cards'][number];
+
+// The health check calls the watcher overdue after 8 minutes, which is two of its intervals.
+export const waitingDecisionMaxAgeMs = 8 * 60_000;
+
+export async function readWaitingDecisions(stateDir: string, now: number): Promise<{ cards: WaitingRecord[]; projects: { root: string; listed: boolean; error?: string }[] } | { failed: WaitingUnknown['cause'] }> {
+  let contents: string;
+  try {
+    contents = await readInput(join(stateDir, 'waiting-decisions.json'));
+  } catch (error) {
+    return { failed: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'notWritten' : 'unreadableFile' };
+  }
+  let parsed: z.infer<typeof decisionFile>;
+  try {
+    parsed = decisionFile.parse(JSON.parse(contents));
+  } catch {
+    return { failed: 'unreadableFile' };
+  }
+  const at = Date.parse(parsed.decided_at);
+  if (Number.isNaN(at) || now - at > waitingDecisionMaxAgeMs) return { failed: 'stale' };
+  return { cards: parsed.cards, projects: parsed.projects };
+}
+
+export function waitingUnknownFor(read: Awaited<ReturnType<typeof readWaitingDecisions>>, roots: Map<string, string>, root: string): WaitingUnknown | undefined {
+  if ('failed' in read) return { cause: read.failed };
+  const entry = read.projects.find(project => roots.get(project.root) === root);
+  if (entry?.listed) return undefined;
+  if (!entry) return { cause: 'absent' };
+  return entry.error ? { cause: 'notListed', detail: entry.error } : { cause: 'notListed' };
 }
 
 export type OldWatch = { id: string; createdAt?: string; targetName?: string; registrar?: string; stopReason?: string };
