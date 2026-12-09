@@ -136,12 +136,12 @@ class Check(unittest.TestCase):
                 self.assertEqual(run(self.card(NONE.replace("Proofs: x", searched)))[0], 1, searched)
 
     def test_a_search_command_elsewhere_is_not_refused(self):
-        tried = NONE.replace("Proofs: x", "Proofs: x\nTried: grep -c foo page")
-        self.assertEqual(run(self.card(tried))[0], 0)
-        fenced = NONE.replace("Proofs: x", "Proofs: x\n```\ngrep -c foo page\n```")
-        self.assertEqual(run(self.card(fenced))[0], 0)
-        fenced_proof = NONE.replace("Proofs: x", "```\nProofs: grep foo\n```\nProofs: x")
-        self.assertEqual(run(self.card(fenced_proof))[0], 0)
+        tried = "Tried: grep -c foo page"
+        fenced = "```\ngrep -c foo page\n```"
+        fenced_proof = "```\nProofs: grep foo\n```"
+        for elsewhere, proof in ((tried, "Proofs: grep -c foo page"), (fenced, "Proofs: grep -c foo page"), (fenced_proof, "Proofs: grep foo")):
+            self.assertEqual(run(self.card(NONE.replace("Proofs: x", "Proofs: x\n" + elsewhere)))[0], 0, elsewhere)
+            self.assertEqual(run(self.card(NONE.replace("Proofs: x", proof)))[0], 1, proof)
 
     def test_only_a_search_command_standing_alone_counts(self):
         for text in ("regrep", "grep-like", "org", "rgb", "my_rg", "a-rg", "grep2"):
