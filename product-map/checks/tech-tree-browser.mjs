@@ -282,7 +282,6 @@ try {
   await tab.waitForFunction(() => window.editor.getDocumentSettings().meta.productMap.dependencies.length === 6)
   check('after undepend the page is back to 6', await tab.locator('.tt-lines .tt-dep').count() === 6)
 
-  // 前置路徑 and the two ways of linking, from a tree with nothing selected.
   while (await tab.locator('.product-map-detail').count()) await tab.keyboard.press('Escape')
   const bytes = () => readFileSync(canonicalFile, 'utf8')
   const links = () => (JSON.parse(bytes()).dependencies ?? []).map(d => `${d.blocker}>${d.blocked}`)

@@ -1017,7 +1017,6 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const info = carried ? placementOf(carried) : undefined
   if (info?.placement) goTo(pageTrailForBoard(info.board), shapeId(info.placement) as TLShapeId, true)
  }
- // Outside the mode a card starts 前置路徑; inside it the same entry adds or removes that target.
  const pathActionLabel = (card: string) => !targets.length ? mt('path.label') : targets.includes(card) ? mt('path.removeTarget') : mt('path.addTarget')
  const pathAction = (card: string) => { if (targets.length) toggleTarget(card); else enterPath([card]) }
  const treeMenu = (card: string, trigger: HTMLElement) => {
