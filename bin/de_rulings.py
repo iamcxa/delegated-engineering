@@ -6,7 +6,7 @@ from pathlib import Path
 
 PROGRESS_TIMEOUT = 10
 MARK = re.compile(r'^[ \t]*(?:[-*][ \t]*)?Ruling:[ \t]*(\S+)[ \t]*\|[ \t]*ADR:[ \t]*(?:(?!none\b)[^\s|][^|\n]*|none[ \t]*—[ \t]*\S[^\n]*)[ \t]*$', re.M)
-LEADING_Q = re.compile(r'(?m)^\s*reason:\s*["\']?Q(\d+)\s+\S')
+PASSING = re.compile(r'(?:compared? with|versus|vs\.?|unlike|instead of|besides|not|see|and not)\s+$', re.I)
 CAPTAIN_BY = re.compile(r'(?m)^\s*by:\s*["\']?person:captain["\']?\s*$')
 AT = re.compile(r'(?m)^\s*at:\s*["\']?([0-9T:.\-]+Z?)')
 STATE = re.compile(r'(?m)^["\']?state["\']?[ \t]*:[ \t]*(.*?)[ \t]*$')
@@ -70,14 +70,13 @@ def progress_answers(root):
 
 def resolutions(record):
     out = []
-    for chunk in re.split(r'(?m)^\s*(?:-\s*)?resolution:\s*$', record)[1:]:
+    for chunk in re.split(r'(?m)^\s*(?:-\s*)?(?:resolution|withdrawal):\s*$', record)[1:]:
         chunk = re.split(r'(?m)^\s*application:\s*$', chunk)[0]
-        if not CAPTAIN_BY.search(chunk):
-            continue
         ident = re.search(r'(?m)^\s*id:\s*["\']?(resolution:[^\s"\']+)', chunk)
         at = AT.search(chunk)
-        q = LEADING_Q.search(chunk)
-        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at else None, int(q.group(1)) if q else None))
+        text = chunk
+        qs = {int(m.group(1)) for m in re.finditer(r'\bQ(\d+)\b', text) if not PASSING.search(text[:m.start()])}
+        out.append((ident.group(1) if ident else None, moment(at.group(1)) if at and CAPTAIN_BY.search(chunk) else None, qs))
     return out
 
 
@@ -113,16 +112,19 @@ def check_rulings(plugin_root, args):
             for record in re.split(r'(?m)^\s*- id:\s*(?=gate:)', front)[1:]:
                 gate = re.match(r'\S+', record).group(0)
                 found = resolutions(record)
-                for ident, at, q in found:
-                    refs = {ident} | ({f'Q{q}'} if q else set()) | ({gate} if len(found) == 1 else set())
-                    if q:
+                single = sum(1 for _, at, _ in found if at) == 1
+                for ident, at, qs in found:
+                    for q in qs:
                         asked.setdefault(q, []).append(card)
-                    if refs & own:
-                        if q:
+                        if f'Q{q}' in own:
                             satisfied.add((q, card))
+                    if {ident, *(gate,) * single} & own:
+                        satisfied.update((q, card) for q in qs)
                         continue
-                    if at and at > cutoff and not (q and q in answered and q > baseline):
-                        missing.append(f'{gate if len(found) == 1 else ident} | {card}')
+                    if qs and all(f'Q{q}' in own for q in qs):
+                        continue
+                    if at and at > cutoff and not any(q in answered and q > baseline for q in qs):
+                        missing.append(f'{gate if single else ident} | {card}')
         for q in sorted(answered):
             if q <= baseline:
                 continue

@@ -189,6 +189,20 @@ class RulingsTest(unittest.TestCase):
         status, out, _ = self.run_check(path)
         self.assertEqual((status, [l.split(' | ')[0] for l in out.splitlines()]), (1, ['Q75']))
 
+    def test_real_reason_forms_link_to_their_question(self):
+        path = str(self.bin) + os.pathsep + os.environ['PATH']
+        self.answered('  Q95 (a): A\n  Q75 (b): A\n  Q218 (c): A\n')
+        self.reasoned('one', "'His reply to Progress question Q95, 2026-12-08: this scope.'")
+        self.reasoned('two', "'His answer A to Progress question Q75, 2026-12-08: this scope, compared with Q218'")
+        status, out, _ = self.run_check(path)
+        lines = out.splitlines()
+        self.assertEqual(status, 1)
+        self.assertEqual(sorted(l.split(' | ')[0] for l in lines), ['Q218', 'Q75', 'Q95'])
+        self.assertTrue(all('one.md' in l or 'two.md' in l for l in lines if l.startswith(('Q95', 'Q75'))))
+        (self.state / 'one.md').write_text((self.state / 'one.md').read_text() + 'Ruling: Q95 | ADR: none — x\n')
+        (self.state / 'two.md').write_text((self.state / 'two.md').read_text() + 'Ruling: Q75 | ADR: none — x\n')
+        self.assertEqual([l.split(' | ')[0] for l in self.run_check(path)[1].splitlines()], ['Q218'])
+
     def test_r3_each_resolution_is_judged_alone(self):
         path = str(self.bin) + os.pathsep + os.environ['PATH']
         self.answered('')
