@@ -31,6 +31,7 @@ export function TechTreeLink({ model, boxes, zoom, locale, grab, drag, onDrag, o
  const mt = (key: string, values?: Record<string, string>) => t(key, values, locale)
  const anchorRef = useRef<HTMLDivElement>(null)
  const noteRef = useRef<HTMLDivElement>(null)
+ const labelRef = useRef<HTMLDivElement>(null)
  const [note, setNote] = useState<Note | null>(null)
  const name = (id: string) => shortName(model.cards.find(card => card.id === id)?.text ?? id)
  const from = drag?.from ?? grab
@@ -72,6 +73,18 @@ export function TechTreeLink({ model, boxes, zoom, locale, grab, drag, onDrag, o
   return () => window.clearTimeout(timer)
  }, [note])
 
+ // A refusal is about the drag just made, so the next action takes it down.
+ useEffect(() => {
+  if (note?.tone !== 'no') return
+  const dismiss = (event: Event) => { if (!noteRef.current?.contains(event.target as Node)) clearNote() }
+  window.addEventListener('pointerdown', dismiss, true)
+  window.addEventListener('keydown', dismiss, true)
+  return () => {
+   window.removeEventListener('pointerdown', dismiss, true)
+   window.removeEventListener('keydown', dismiss, true)
+  }
+ }, [note])
+
  // While the line shows, ⌘Z takes the dragged link back; tldraw's own undo must not run under it.
  useEffect(() => {
   const link = note?.undo
@@ -99,6 +112,16 @@ export function TechTreeLink({ model, boxes, zoom, locale, grab, drag, onDrag, o
   return () => window.removeEventListener('keydown', cancel, true)
  }, [drag])
 
+ const clearRightOf = (room: Element) => room.getBoundingClientRect().right - (room.querySelector('.product-map-detail')?.getBoundingClientRect().width ?? 0) - 12
+
+ useLayoutEffect(() => {
+  const label = labelRef.current
+  const room = label?.closest('.product-map-room')
+  if (!label || !room || !drag) return
+  label.style.left = `${drag.x + 14}px`
+  if (label.getBoundingClientRect().right > clearRightOf(room)) label.style.left = `${drag.x - 14 - label.offsetWidth}px`
+ })
+
  // The line sits beside the dropped-on card: the first side that covers no card's title, and of those the one covering least.
  useLayoutEffect(() => {
   const line = noteRef.current
@@ -108,7 +131,7 @@ export function TechTreeLink({ model, boxes, zoom, locale, grab, drag, onDrag, o
   const { offsetWidth: w, offsetHeight: h } = line
   const covered = (selector: string) => room.querySelector(selector)?.getBoundingClientRect().width ?? 0
   const bounds = room.getBoundingClientRect()
-  const clearRight = bounds.right - covered('.product-map-detail') - 12
+  const clearRight = clearRightOf(room)
   const clearLeft = bounds.left + covered('.product-map-outline:not([hidden])') + covered('.product-map-batch:not([hidden])') + 8
   const cards = [...line.closest('.tt-world')!.querySelectorAll<HTMLElement>('.tt-node')]
   const titles = cards.flatMap(card => [...card.querySelectorAll('.tt-cc-title')]).map(title => title.getBoundingClientRect())
@@ -165,8 +188,8 @@ export function TechTreeLink({ model, boxes, zoom, locale, grab, drag, onDrag, o
     <defs><marker id="tt-garr" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" /></marker></defs>
     <path className="tt-ghost-line" d={`M${source.x + source.w},${source.y + source.h / 2} L${drag.x},${drag.y}`} markerEnd="url(#tt-garr)" />
    </svg>
-   <div className="tt-ghost-label map-shared-surface" data-testid="tech-tree.link-label" data-tone={drag.refused ? 'no' : ''}
-    style={{ left: drag.x + 14, top: drag.y + 14 }}>{label}</div>
+   <div ref={labelRef} className="tt-ghost-label map-shared-surface" data-testid="tech-tree.link-label" data-tone={drag.refused ? 'no' : ''}
+    style={{ top: drag.y + 14 }}>{label}</div>
   </>}
   {note && <div ref={noteRef} className="tt-link-note map-shared-surface" role="status" data-testid="tech-tree.link-note" data-tone={note.tone}
    onClick={event => event.stopPropagation()}>

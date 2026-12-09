@@ -1521,7 +1521,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
    {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}
-   {empty && !loadError && <span>{mt('board.empty')}</span>}
+   {empty && view !== 'tree' && !loadError && <span>{mt('board.empty')}</span>}
    {readonly && <span>{mt('board.readonly')}</span>}
    {loadError && <div role="alert">{loadError} <MapButton size="sm" onClick={reload}>{mt('board.retryOpen')}</MapButton></div>}
    {full && !loadError && <span id="product-map-full" role="status">{mt('board.capacityReached', { limit: pageLimit })}</span>}

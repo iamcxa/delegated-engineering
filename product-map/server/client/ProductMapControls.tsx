@@ -1941,7 +1941,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      icon="legend"
      className="map-shelf-icon-btn ia-legend-toggle"
      data-testid="product-map.legend"
-     tooltip={mt('icon.legend')}
+     tooltip={popup === 'legend' ? undefined : mt('icon.legend')}
      aria-label={mt('legend.canvasAria')}
      aria-expanded={popup === 'legend'}
      aria-controls="product-map-legend-body"
