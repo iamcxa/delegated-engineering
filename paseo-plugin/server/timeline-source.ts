@@ -52,9 +52,12 @@ def scalar(value):
 def split_frontmatter(text):
     """Frontmatter as Spacedock finds it: after an optional byte-order mark and empty lines a line of exactly three
     dashes opens it, and the first later line that starts with three dashes or three dots followed by a space, a tab
-    or the line end closes it. None when there is no complete block."""
+    or the line end closes it. None when there is no complete block. Given bytes, only the lines up to the close are
+    decoded, so a damaged byte in the body does not matter."""
     block, opened = [], False
-    for number, line in enumerate(re.findall(r"[^\n]*\n|[^\n]+", text)):
+    pieces = re.findall(rb"[^\n]*\n|[^\n]+", text) if isinstance(text, bytes) else re.findall(r"[^\n]*\n|[^\n]+", text)
+    for number, piece in enumerate(pieces):
+        line = piece.decode("utf-8") if isinstance(piece, bytes) else piece
         bare = line.rstrip("\r\n")
         if number == 0 and bare.startswith("\ufeff"):
             bare = bare[1:]
@@ -161,7 +164,7 @@ def definitions(raw_pages, ruby, cached):
             parsed[key] = cached[key]
         elif key not in missing:
             try:
-                frontmatter = split_frontmatter(raw.decode("utf-8"))
+                frontmatter = split_frontmatter(raw)
             except UnicodeDecodeError:
                 frontmatter = None
             if frontmatter is not None:

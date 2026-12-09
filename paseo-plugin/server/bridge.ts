@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import type { BridgeCard, BridgeNumbers } from '../shared/bridge.ts';
+import type { BridgeCard, BridgeNumbers, WaitingUnknown } from '../shared/bridge.ts';
 import type { WorkflowCard } from './council.ts';
 import type { Notice } from './reader.ts';
 
@@ -80,7 +80,7 @@ const finished = (status: string | undefined) => status === 'idle' || status ===
 const dispatchedStages = ['build', 'verify', 'learn'];
 
 export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline' | 'notString'; value: string };
-export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string; until?: string; problem?: WaitingProblem };
+export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string; until?: string; problem?: WaitingProblem; cause?: Exclude<WaitingUnknown['cause'], 'notWritten' | 'stale' | 'unreadableFile' | 'noFolder' | 'notListed' | 'absent' | 'noDecision'> };
 
 export function isOpenCard(card: WorkflowCard, states: Flags[]) {
   if (card.archived || card.removed) return false;
@@ -105,7 +105,7 @@ export function buildBridge(input: {
   now: number;
   quietMinutes?: number;
   waitingDecisions?: Map<string, WaitingDecision>;
-  waitingUnknown?: string;
+  waitingUnknown?: WaitingUnknown;
 }): { cards: BridgeCard[]; unclassified: Unclassified[]; firstOfficers: Map<string, Agent> } {
   const byId = new Map((input.agents ?? []).map(agent => [agent.id, agent]));
   const idle = new Map<string, Agent>();
@@ -146,8 +146,8 @@ export function buildBridge(input: {
     const waiting = decision?.state === 'waiting' && decision.reason !== undefined && input.now < until
       ? { reason: decision.reason, until: new Date(until).toISOString() } : undefined;
     const waitingProblem = decision?.state === 'malformed' ? decision.problem : undefined;
-    const waitingUnknown = card.hasWaiting && (decision === undefined || decision.state === 'unreadable')
-      ? decision?.reason ?? input.waitingUnknown ?? 'the watcher has no decision for this card' : undefined;
+    const waitingUnknown: WaitingUnknown | undefined = card.hasWaiting && (decision === undefined || decision.state === 'unreadable')
+      ? decision ? { cause: decision.cause ?? 'read' } : input.waitingUnknown ?? { cause: 'noDecision' } : undefined;
     const stalled = !waiting && waitingUnknown === undefined && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;

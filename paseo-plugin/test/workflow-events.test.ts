@@ -124,3 +124,13 @@ test('learning history adds one digest event and labels closing verdicts once', 
   assert.equal(cardEventLabel({ ...closed, workflow: 'dev' }, key => key), 'cardClosed');
   assert.equal(cardEventLabel({ ...closed, verdict: undefined }, key => key), 'cardClosed');
 });
+
+test('a damaged byte in a workflow page body keeps the workflow settings read from its frontmatter', async t => {
+  const { types, git, root } = await fixture(t);
+  const before = types();
+  assert.equal(before.length, 1);
+  await appendFile(join(root, 'docs/dev/README.md'), Buffer.from([0x0a, 0xff, 0xfe, 0x0a]));
+  git('add', '.');
+  git('commit', '-m', 'Damage the workflow page body');
+  assert.deepEqual(types(), before);
+});

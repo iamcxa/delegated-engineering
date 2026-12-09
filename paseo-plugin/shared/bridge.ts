@@ -4,6 +4,12 @@ import { cardEvent } from './timeline.ts';
 
 export const watchesBefore = '2026-12-09';
 
+export const cardReadCauses = ['read', 'containment', 'size', 'parse', 'missing'] as const;
+export const waitingUnknownCauses = ['notWritten', 'stale', 'unreadableFile', 'noFolder', 'notListed', 'absent', 'noDecision', ...cardReadCauses] as const;
+export type WaitingUnknownCause = typeof waitingUnknownCauses[number];
+const waitingUnknown = z.object({ cause: z.enum(waitingUnknownCauses), detail: z.string().optional() });
+export type WaitingUnknown = z.infer<typeof waitingUnknown>;
+
 const agentRef = z.object({ id: z.string(), name: z.string().optional(), status: z.string().optional() });
 
 export const bridgeCard = z.object({
@@ -19,7 +25,7 @@ export const bridgeCard = z.object({
   dispatched: z.boolean(),
   idleOfficer: z.boolean(),
   waiting: z.object({ reason: z.string(), until: z.iso.datetime({ offset: true }) }).optional(),
-  waitingUnknown: z.string().optional(),
+  waitingUnknown: waitingUnknown.optional(),
   waitingProblem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString']), value: z.string() }).optional(),
   undelivered: z.number().int().nonnegative(),
   steps: z.array(cardEvent),
@@ -75,7 +81,7 @@ export const bridgeCards = defineRpc({
     orphanNotices: z.array(z.object({ id: z.string(), slug: z.string().optional(), workflow: z.string().optional(), stage: z.string().optional(),
       queuedAt: z.string(), notifiedAt: z.string().optional() })),
     unrootedNotices: z.array(z.object({ id: z.string(), kind: z.string(), queuedAt: z.string(), reason: z.string() })),
-    missing: z.object({ agents: z.string().optional(), journal: z.string().optional(), waiting: z.string().optional() }),
+    missing: z.object({ agents: z.string().optional(), journal: z.string().optional(), waiting: waitingUnknown.optional() }),
     oldWatches: z.object({ before: z.string(), count: z.number().int().nonnegative(), rows: z.array(oldWatch) }),
   }),
 });

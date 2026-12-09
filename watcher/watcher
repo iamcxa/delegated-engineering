@@ -1550,6 +1550,14 @@ class StepFailed(Exception):
     pass
 
 
+class ContainmentError(StepFailed):
+    pass
+
+
+class SizeError(StepFailed):
+    pass
+
+
 def tool_json(cmd, cwd=None):
     rc, out, _ = run_in(cwd, cmd)
     if rc != 0:
@@ -1756,7 +1764,7 @@ def split_frontmatter(lines):
     for number, line in enumerate(lines):
         size += len(line.encode("utf-8"))
         if size > FRONTMATTER_MAX_BYTES:
-            raise StepFailed("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
+            raise SizeError("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
         bare = line.rstrip("\r\n")
         if number == 0:
             bare = bare.removeprefix("\ufeff")
@@ -1778,39 +1786,53 @@ def card_frontmatter(path, base):
     file has none. Raises StepFailed when the file resolves outside `base`, OSError or UnicodeError when unreadable."""
     real, folder = os.path.realpath(path), os.path.realpath(base)
     if real != folder and not real.startswith(folder + os.sep) or not os.path.isfile(real):
-        raise StepFailed("the card file resolves outside the workflow state folder")
+        raise ContainmentError("the card file resolves outside the workflow state folder")
     def lines(handle):
         size = 0
         for raw in handle:
             size += len(raw)
             if size > FRONTMATTER_MAX_BYTES:
-                raise StepFailed("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
+                raise SizeError("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
             yield raw.decode("utf-8")
 
     with open(real, "rb") as handle:
         return split_frontmatter(lines(handle))
 
 
+UNREADABLE_CAUSES = ("read", "containment", "size", "parse", "missing")
+
+
+def unreadable(cause, reason):
+    """A card whose waiting could not be decided: `cause` is one of UNREADABLE_CAUSES, `reason` is only for people."""
+    return {"state": "unreadable", "cause": cause, "reason": reason}
+
+
 def card_waiting_decision(root, definition, slug, t, base=None):
     """The waiting decision for one card, read from its file whatever the Spacedock listing says: None when the file
-    has no `waiting` key, `none` when the field is empty, `unreadable` with its cause when the file or its frontmatter
-    cannot be read. The frontmatter is always parsed as YAML."""
+    has no `waiting` key, `none` when the field is empty, `unreadable` with its cause category when the file or its
+    frontmatter cannot be read. The frontmatter is parsed once, and everything derived from it stays in this handler."""
     base = base or definition
+    phase = "read"
     try:
         path = next((c for c in (os.path.join(base, slug + ".md"), os.path.join(base, slug, "index.md")) if os.path.isfile(c)), None)
         head = card_frontmatter(path or card_path(root, definition, slug), base)
         if head is None:
-            return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
+            return unreadable("parse", "the watcher found no frontmatter in the card file")
+        phase = "parse"
         read = waiting_read(head)
-        decision = None if read is None else waiting_decision(head, t, read) or {"state": "none"}
+        return None if read is None else waiting_decision(head, t, read) or {"state": "none"}
+    except ContainmentError as error:
+        return unreadable("containment", str(error)[:120])
+    except SizeError as error:
+        return unreadable("size", str(error)[:120])
+    except StepFailed as error:
+        return unreadable("missing", str(error)[:120])
+    except (OSError, UnicodeError) as error:
+        return unreadable("read", "%s: %s" % (type(error).__name__, str(error)[:100]))
     except ValueError as error:
-        if not isinstance(error, UnicodeError):
-            return {"state": "unreadable", "reason": "the watcher could not parse the card frontmatter"}
-        return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % str(error)[:120]}
+        return unreadable("parse", str(error)[:120])
     except Exception as error:
-        detail = str(error)[:120] if isinstance(error, (StepFailed, OSError)) else "%s: %s" % (type(error).__name__, str(error)[:100])
-        return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % detail}
-    return decision
+        return unreadable(phase, "%s: %s" % (type(error).__name__, str(error)[:100]))
 
 
 def working_cards(root, definition, t=None, decisions=None):

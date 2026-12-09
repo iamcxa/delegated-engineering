@@ -1370,7 +1370,8 @@ else:
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         t = datetime.now(timezone.utc)
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
-        for name, value in (("held", "a reply until " + (t + timedelta(hours=2)).isoformat()),
+        reason, deadline = "a reply", (t + timedelta(hours=2)).isoformat()
+        for name, value in (("held", reason + " until " + deadline),
                             ("late", "a reply until " + (t - timedelta(hours=2)).isoformat()),
                             ("odd", "a reply until 2027-02-30T10:00:00Z")):
             Path(paths[name]).write_text("---\nstatus: build\nwaiting: %s\n---\n" % value)
@@ -1382,7 +1383,7 @@ else:
         by_slug = {card["slug"]: card for card in written["cards"]}
         self.assertEqual(sorted(by_slug), ["held", "late", "odd"])
         self.assertEqual({k: v["state"] for k, v in by_slug.items()}, {"held": "waiting", "late": "none", "odd": "malformed"})
-        self.assertTrue(by_slug["held"]["until"])
+        self.assertEqual((by_slug["held"]["reason"], by_slug["held"]["until"]), (reason, deadline))
         self.assertEqual(by_slug["odd"]["problem"]["cause"], "impossibleDate")
         self.assertEqual({card["workflow"] for card in written["cards"]}, {"dev"})
         self.assertEqual(sorted(row["slug"] for row in self.stopped()), ["free", "late", "odd"])
@@ -1401,7 +1402,7 @@ else:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
         by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
         self.assertEqual(by_slug["gone"]["state"], "unreadable")
-        self.assertTrue(by_slug["gone"]["reason"])
+        self.assertEqual(by_slug["gone"]["cause"], "missing")
         self.assertEqual(by_slug["here"]["state"], "waiting")
 
     def test_a_waiting_value_with_any_line_break_or_a_non_string_value_is_malformed_with_its_cause(self):
@@ -1548,8 +1549,8 @@ else:
         self.assertEqual(by_slug["headbad"]["state"], "unreadable")
         for slug in ("linked", "dirlinked"):
             self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
-            self.assertTrue(by_slug[slug]["reason"], slug)
-            self.assertNotEqual(by_slug[slug]["reason"], by_slug["headbad"]["reason"], slug)
+            self.assertEqual(by_slug[slug]["cause"], "containment", slug)
+        self.assertEqual(by_slug["headbad"]["cause"], "read")
         self.assertNotIn("plain", by_slug)
         self.assertNotIn("bodybad", by_slug)
         self.assertNotIn("held", [row["slug"] for row in self.stopped()])
@@ -1580,10 +1581,7 @@ else:
         self.assertEqual(by_slug["held"]["state"], "waiting")
         for slug in ("deep", "memory", "huge"):
             self.assertEqual(by_slug[slug]["state"], "unreadable", slug)
-        self.assertIn("RecursionError", by_slug["deep"]["reason"])
-        self.assertIn("MemoryError", by_slug["memory"]["reason"])
-        self.assertTrue(by_slug["huge"]["reason"])
-        self.assertEqual(len({by_slug[slug]["reason"] for slug in ("deep", "memory", "huge")}), 3)
+        self.assertEqual({slug: by_slug[slug]["cause"] for slug in ("deep", "memory", "huge")}, {"deep": "parse", "memory": "parse", "huge": "size"})
 
     def test_an_error_on_the_second_parse_or_in_a_derived_value_affects_only_that_card_and_the_file_is_fresh(self):
         self.install()
@@ -1619,7 +1617,7 @@ else:
         self.assertGreater(datetime.fromisoformat(written["decided_at"]), datetime.now(timezone.utc) - timedelta(minutes=5))
         by_slug = {card["slug"]: card for card in written["cards"]}
         self.assertEqual(by_slug["healthy"]["state"], "waiting")
-        self.assertEqual(by_slug["derived"]["state"], "unreadable")
+        self.assertEqual((by_slug["derived"]["state"], by_slug["derived"]["cause"]), ("unreadable", "parse"))
         self.assertEqual(by_slug["second"]["state"], "waiting", "a card is parsed once, so a second parse never happens")
 
     def test_the_frontmatter_cap_counts_bytes_before_decoding(self):
@@ -1636,7 +1634,7 @@ else:
         with self.installed_runtime() as runtime:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
         by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
-        self.assertEqual(by_slug["wide"]["state"], "unreadable")
+        self.assertEqual((by_slug["wide"]["state"], by_slug["wide"]["cause"]), ("unreadable", "size"))
         self.assertEqual(by_slug["healthy"]["state"], "waiting")
 
     def test_the_frontmatter_byte_cap_holds_for_every_reader_of_frontmatter(self):
