@@ -103,6 +103,33 @@ test('a card with children is not ranked; its leaves are, with the distance thro
   assert.deepEqual(ranked, [{ card: 'work', targetsReached: 1, distance: 2, startable: true }])
 })
 
+test('ids that are Object.prototype names behave like any other id in all three functions', () => {
+  const ids = ['constructor', '__proto__', 'toString', 'hasOwnProperty']
+  const model = {
+    title: 't',
+    cards: [card('focus', 'F'), ...ids.map(id => card(id, id)), card('out', 'O')],
+    placements: [
+      { board: 'star', card: 'focus', rank: 1 }, { board: 'star', card: 'out', rank: 2 },
+      ...ids.map((id, i) => ({ board: 'focus', card: id, rank: i + 1 })),
+      { board: 'out', card: 'constructor', rank: 9 },
+    ],
+    dependencies: [{ blocker: '__proto__', blocked: 'out' }, { blocker: 'out', blocked: 'toString' }],
+  }
+  const own = (obj, key) => Object.hasOwn(obj, key)
+  const tree = treeLayout(model)
+  for (const id of ['star', 'focus', ...ids, 'out']) assert.ok(own(tree.positions, id), `tree position for ${id}`)
+  assert.ok(own(tree.shared, 'constructor') && tree.shared.constructor === 1)
+  const focus = focusLayout(model, 'focus')
+  for (const id of ['focus', ...ids]) assert.ok(own(focus.positions, id), `focus position for ${id}`)
+  assert.deepEqual(focus.lanes.left.cards.map(c => c.card), ['out'])
+  assert.deepEqual(focus.lanes.right.cards.map(c => c.card), ['out'])
+  assert.ok(own(focus.otherBlockers, 'out'))
+  const { ranked } = prerequisites(model, ['out'])
+  assert.deepEqual(ranked.map(e => e.card).sort(), ['__proto__', 'constructor'].sort())
+  const proto = prerequisites(model, ['__proto__', 'constructor', 'toString', 'hasOwnProperty'])
+  assert.equal(proto.ranked.length + proto.done.length, 0)
+})
+
 test('a card with two parents is laid out once under its first parent and carries the shared count', () => {
   const model = fixture()
   model.placements.push({ board: 'b3', card: 's1', rank: 9 })

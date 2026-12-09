@@ -8,6 +8,14 @@ export const PAD = 48
 export const LANE_GAP = 96
 export const LANE_LIMIT = 5
 
+// Card ids are free text, so a plain object keyed by id would lose `constructor` or `__proto__`; keep Maps inside and
+// build the returned records with own properties only.
+const record = entries => {
+  const out = {}
+  for (const [key, value] of entries) Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true })
+  return out
+}
+
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 function index(model) {
@@ -34,18 +42,19 @@ function index(model) {
 }
 
 function tidy(root, ix, x0, y0, owns) {
-  const positions = {}
+  const positions = new Map()
   let leaves = 0
   const walk = (id, depth) => {
-    const kids = (ix.children.get(id) ?? []).filter(child => owns(id, child) && !(child in positions))
+    const kids = (ix.children.get(id) ?? []).filter(child => owns(id, child) && !positions.has(child))
     if (!kids.length) {
-      positions[id] = { x: x0 + leaves++ * STEP_X, y: y0 + depth * STEP_Y }
+      positions.set(id, { x: x0 + leaves++ * STEP_X, y: y0 + depth * STEP_Y })
       return
     }
-    positions[id] = { x: 0, y: y0 + depth * STEP_Y }
+    const own = { x: 0, y: y0 + depth * STEP_Y }
+    positions.set(id, own)
     for (const kid of kids) walk(kid, depth + 1)
-    const xs = kids.map(kid => positions[kid].x)
-    positions[id].x = (Math.min(...xs) + Math.max(...xs)) / 2
+    const xs = kids.map(kid => positions.get(kid).x)
+    own.x = (Math.min(...xs) + Math.max(...xs)) / 2
   }
   walk(root, 0)
   return positions
@@ -56,9 +65,9 @@ const firstParent = ix => (parent, child) => ix.parents.get(child)?.[0] === pare
 export function treeLayout(model) {
   const ix = index(model)
   const positions = tidy(star, ix, PAD, PAD, firstParent(ix))
-  const shared = {}
-  for (const [card, boards] of ix.parents) if (boards.length > 1 && card in positions) shared[card] = boards.length - 1
-  return { positions, shared }
+  const shared = []
+  for (const [card, boards] of ix.parents) if (boards.length > 1 && positions.has(card)) shared.push([card, boards.length - 1])
+  return { positions: record(positions), shared: record(shared) }
 }
 
 function ownersOf(ix, card) {
@@ -76,20 +85,19 @@ export function focusLayout(model, card) {
   const ix = index(model)
   if (!ix.cards.has(card)) throw new Error(`unknown card: ${card}`)
   const local = tidy(card, ix, 0, 0, () => true)
-  const inside = new Set(Object.keys(local))
+  const inside = new Set(local.keys())
   const outsideOf = pick => dep => inside.has(pick(dep).inside) && !inside.has(pick(dep).outside)
   const left = ix.dependencies.filter(outsideOf(d => ({ inside: d.blocked, outside: d.blocker })))
   const right = ix.dependencies.filter(outsideOf(d => ({ inside: d.blocker, outside: d.blocked })))
-  const xs = Object.values(local).map(p => p.x)
+  const xs = [...local.values()].map(p => p.x)
   const top = PAD + 52
   const shift = (left.length ? PAD + CARD_W + LANE_GAP : PAD + 40) - Math.min(...xs)
-  const positions = {}
-  for (const [id, p] of Object.entries(local)) positions[id] = { x: p.x + shift, y: p.y + top }
+  const positions = new Map([...local].map(([id, p]) => [id, { x: p.x + shift, y: p.y + top }]))
 
   const lane = (links, outsideKey, insideKey, x) => {
     const anchor = new Map()
     for (const link of links) {
-      const y = positions[link[insideKey]].y
+      const y = positions.get(link[insideKey]).y
       anchor.set(link[outsideKey], Math.min(anchor.get(link[outsideKey]) ?? Infinity, y))
     }
     const sorted = [...anchor.keys()].sort((a, b) => anchor.get(a) - anchor.get(b) || cmp(a, b))
@@ -102,11 +110,9 @@ export function focusLayout(model, card) {
     left: left.length ? lane(left, 'blocker', 'blocked', PAD) : { x: null, cards: [], more: 0 },
     right: right.length ? lane(right, 'blocked', 'blocker', rightX) : { x: null, cards: [], more: 0 },
   }
-  const otherBlockers = {}
-  for (const { card: id } of lanes.right.cards) {
-    otherBlockers[id] = new Set(ix.dependencies.filter(d => d.blocked === id && !inside.has(d.blocker)).map(d => d.blocker)).size
-  }
-  return { positions, lanes, owners: ownersOf(ix, card), otherBlockers }
+  const otherBlockers = lanes.right.cards.map(({ card: id }) =>
+    [id, new Set(ix.dependencies.filter(d => d.blocked === id && !inside.has(d.blocker)).map(d => d.blocker)).size])
+  return { positions: record(positions), lanes, owners: ownersOf(ix, card), otherBlockers: record(otherBlockers) }
 }
 
 // Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
