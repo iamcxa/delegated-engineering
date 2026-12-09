@@ -293,6 +293,37 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
   });
 }
 
+const decisionFile = z.object({
+  decided_at: z.string(),
+  cards: z.array(z.object({
+    root: z.string(), workflow: z.string(), slug: z.string(), state: z.enum(['waiting', 'malformed', 'none']),
+    reason: z.string().optional(), until: z.string().optional(),
+    problem: z.object({ cause: z.enum(['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline']), value: z.string() }).optional(),
+  })),
+});
+export type WaitingRecord = z.infer<typeof decisionFile>['cards'][number];
+
+// The health check calls the watcher overdue after 8 minutes, which is two of its intervals.
+export const waitingDecisionMaxAgeMs = 8 * 60_000;
+
+export async function readWaitingDecisions(stateDir: string, now: number): Promise<{ cards: WaitingRecord[] } | { failed: string }> {
+  let contents: string;
+  try {
+    contents = await readInput(join(stateDir, 'waiting-decisions.json'));
+  } catch (error) {
+    return { failed: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'the watcher has not written its waiting decisions' : 'the waiting decisions cannot be read' };
+  }
+  let parsed: z.infer<typeof decisionFile>;
+  try {
+    parsed = decisionFile.parse(JSON.parse(contents));
+  } catch {
+    return { failed: 'the waiting decisions cannot be read' };
+  }
+  const at = Date.parse(parsed.decided_at);
+  if (Number.isNaN(at) || now - at > waitingDecisionMaxAgeMs) return { failed: 'the watcher has not decided for over two of its intervals' };
+  return { cards: parsed.cards };
+}
+
 export type OldWatch = { id: string; createdAt?: string; targetName?: string; registrar?: string; stopReason?: string };
 
 export async function readOldWatches(stateDir: string, before: string): Promise<{ count: number; rows: OldWatch[] }> {

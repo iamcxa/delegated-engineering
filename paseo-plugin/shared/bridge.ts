@@ -74,7 +74,7 @@ export const bridgeCards = defineRpc({
     orphanNotices: z.array(z.object({ id: z.string(), slug: z.string().optional(), workflow: z.string().optional(), stage: z.string().optional(),
       queuedAt: z.string(), notifiedAt: z.string().optional() })),
     unrootedNotices: z.array(z.object({ id: z.string(), kind: z.string(), queuedAt: z.string(), reason: z.string() })),
-    missing: z.object({ agents: z.string().optional(), journal: z.string().optional() }),
+    missing: z.object({ agents: z.string().optional(), journal: z.string().optional(), waiting: z.string().optional() }),
     oldWatches: z.object({ before: z.string(), count: z.number().int().nonnegative(), rows: z.array(oldWatch) }),
   }),
 });

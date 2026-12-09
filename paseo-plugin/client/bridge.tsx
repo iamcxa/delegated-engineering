@@ -124,8 +124,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         {tile('idle', say('bridgeIdleOfficers'), data.numbers.idleFirstOfficers)}
       </View>
       <Text testID="bridge-delivered-today" style={{ ...muted, marginBottom: 8 }}>{say('bridgeDeliveredFoot', { count: data.numbers.deliveredToday })}</Text>
-      {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
-        {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
+      {(data.missing.agents || data.missing.journal || data.missing.waiting) && <Text testID="bridge-source-missing" style={muted}>
+        {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal }), data.missing.waiting && say('bridgeWaitingMissing', { why: data.missing.waiting })].filter(Boolean).join(' · ')}</Text>}
       {data.unreadable + data.unrootedNotices.length + problems.length > 0 && group('unreadable', say('bridgeUnreadable', { count: data.unreadable + data.unrootedNotices.length + problems.length }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
         {problems.map(entry => <Text key={key(entry)} testID={`bridge-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${problemLine(entry.waitingProblem!)}`}</Text>)}
         {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.slug ? entry.workflow + '/' + entry.slug : entry.workflow} · ${reason(entry.reason)}`}</Text>)}

@@ -49,23 +49,6 @@ def scalar(value):
     return value if value not in ("", "~", "null") else None
 
 
-def waiting_read(frontmatter):
-    """(text, one_line) of the top-level waiting key, read with a YAML parser, or None when the key is absent or the
-    text cannot be parsed. One line means a scalar whose source sits on a single line: a block scalar, or a plain or
-    quoted scalar continued on another line, is not. Quoted keys and comments are the parser's business."""
-    try:
-        import yaml
-        root = yaml.compose(frontmatter, Loader=yaml.BaseLoader)
-    except Exception:
-        return None
-    for key, value in root.value if isinstance(root, yaml.MappingNode) else []:
-        if isinstance(key, yaml.ScalarNode) and key.value == "waiting":
-            if not isinstance(value, yaml.ScalarNode):
-                return "", False
-            return value.value, value.style not in ("|", ">") and value.start_mark.line == value.end_mark.line
-    return None
-
-
 def card(text):
     block = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
     if not block:
@@ -73,11 +56,6 @@ def card(text):
     fields = {}
     for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
         fields[name] = scalar(value)
-    read = waiting_read(block[1])
-    if read:
-        fields["waiting"] = read[0]
-        if not read[1]:
-            fields["waitingMultiline"] = True
     gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
     attempts, decisions = [], []
     if gates:
@@ -335,7 +313,7 @@ def card_record(workflow, slug, fields, options, steps, updated):
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
             ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed"),
-            ("owner", "owner"), ("waiting", "waiting"), ("waitingMultiline", "waitingMultiline")]
+            ("owner", "owner")]
         if fields.get(key)
     })
 

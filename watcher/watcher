@@ -1325,7 +1325,7 @@ def card_current(event, t):
     if not all(isinstance(v, str) and v for v in (root, workflow, slug, event.get("stage"), event.get("activity"))):
         return "the notice does not record its card"
     noticed = event.get("worktree") if isinstance(event.get("worktree"), str) and event.get("worktree") else None
-    found = [c for c in working_cards(root, workflow) if c[0] == slug]
+    found = [c for c in working_cards(root, workflow, t) if c[0] == slug]
     if not found:
         return "the card is archived, at a stage that is not working, or gone"
     if found[0][1] != event["stage"]:
@@ -1333,14 +1333,33 @@ def card_current(event, t):
     rel = found[0][2]
     if rel != noticed:
         return "the card moved to another worktree"
-    waiting = card_waiting(found[0][3].get("waiting"))
-    if waiting and t < waiting[1]:
-        return "the card is waiting until %s" % waiting[1].isoformat()
+    wait = found[0][3].get("wait")
+    if wait and wait["state"] == "waiting":
+        return "the card is waiting until %s" % wait["until"]
     tree = os.path.realpath(os.path.join(root, rel)) if rel else None
     activity = card_activity(root, workflow, slug, tree, 0, t)
     if not activity or activity[0] != event["activity"]:
         return "the card has a newer commit"
     return None
+
+
+def notified_boundary(event, tries=5):
+    """(time, card revision) of one moment: the revision is read, the time taken, and the revision read again; when the
+    two reads differ a commit fell between them and the steps repeat. After `tries` the later revision is kept."""
+    if event.get("kind") != STOPPED_KIND:
+        return now(), None
+    revision = None
+    for attempt in range(tries):
+        try:
+            before = card_revision(event)
+            at = now()
+            revision = card_revision(event)
+        except StepFailed:
+            return now(), None
+        if before == revision:
+            return at, revision
+    log("NOTIFIED-BOUNDARY %s card changed during %d reads; recorded the later revision" % (event.get("slug"), tries))
+    return at, revision
 
 
 def wake_notice(a, sender, event_id):
@@ -1365,11 +1384,7 @@ def wake_notice(a, sender, event_id):
         if native_id:
             with service_journal(write=True) as stream:
                 if not journal_read(stream)[event_id].get("notified_at"):
-                    at = now()
-                    try:
-                        revision = card_revision(event) if event.get("kind") == STOPPED_KIND else None
-                    except StepFailed:
-                        revision = None
+                    at, revision = notified_boundary(event)
                     append_notice(stream, {"source": "watcher", "id": event_id, "time": at.isoformat(), "status": "notified",
                                            "message_id": native_id, "card_rev": revision})
         return
@@ -1477,6 +1492,7 @@ def cmd_service_sender(a):
 
 
 PROJECTS = os.path.join(CONFIG, "projects.json")
+WAITING_DECISIONS = os.path.join(STATE, "waiting-decisions.json")
 SPACEDOCK = os.environ.get("WATCHER_SPACEDOCK", "spacedock")
 STOPPED_DEFAULT_MIN = 30
 
@@ -1613,9 +1629,6 @@ def waiting_read(frontmatter):
     return None
 
 
-MULTILINE_LOGGED = set()
-
-
 def card_waiting(value):
     """(reason, until) from a card's `waiting: <reason> until <ISO time>`, or None when it is absent or unreadable."""
     found = WAITING_RE.match(value.strip()) if isinstance(value, str) and "\n" not in value else None
@@ -1628,10 +1641,47 @@ def card_waiting(value):
     return found["reason"], until if until.tzinfo else until.replace(tzinfo=dt.timezone.utc)
 
 
-def working_cards(root, definition):
+def waiting_decision(frontmatter, t):
+    """The one decision about a card's waiting field, or None when the card has none. The parsed value must be a
+    string with no newline character and must come from a single source line; otherwise the field is malformed, with
+    its cause. A valid field before its time is `waiting`, after it `none`."""
+    read = waiting_read(frontmatter)
+    if read is None or not read[0].strip():
+        return None
+    text, one_line = read
+    shown = " ".join(text.split())[:120]
+    if not one_line or "\n" in text:
+        return {"state": "malformed", "problem": {"cause": "multiline", "value": shown}}
+    found = card_waiting(text)
+    if found is None:
+        match = WAITING_RE.match(text.strip())
+        if not match:
+            cause, value = ("noTime" if re.search(r"(?:^|\s)until(?:\s|$)", text) else "noUntil"), shown
+        elif not UNTIL_RE.fullmatch(match["until"]):
+            cause, value = "unparseable", match["until"][:120]
+        else:
+            cause, value = "impossibleDate", match["until"]
+        return {"state": "malformed", "problem": {"cause": cause, "value": value}}
+    reason, until = found
+    return {"state": "waiting" if t < until else "none", "reason": reason, "until": until.isoformat()}
+
+
+def card_waiting_decision(root, definition, slug, t):
+    """The waiting decision for one card, read from its file; None when it has no waiting field or cannot be read."""
+    try:
+        with open(card_path(root, definition, slug)) as handle:
+            head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
+    except (StepFailed, OSError):
+        return None
+    return waiting_decision(head[1], t) if head else None
+
+
+def working_cards(root, definition, t=None, decisions=None):
     """Cards at a working stage: not at a stage the workflow page flags initial, gate or terminal. A card in such
     a stage is never woken, whatever its worktree or completion time. A card is working when it is dispatchable
-    or holds a worktree. Each is (slug, stage, worktree, fields); fields carries the card's `owner` and `waiting`."""
+    or holds a worktree. Each is (slug, stage, worktree, fields); fields carries the card's `owner` and its waiting
+    decision as `wait`. Every card with a waiting field gets a decision, appended to `decisions` when given."""
+    t = t or now()
     flagged = stage_flags(definition)
     entities = card_listing(root, definition)
     dispatch = tool_json([SPACEDOCK, "status", "--next", "--json", "--workflow-dir", definition], root)
@@ -1642,7 +1692,13 @@ def working_cards(root, definition):
     for card in entities:
         slug, stage = card.get("slug"), card.get("status")
         if (not (isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug) and isinstance(stage, str))
-                or card.get("archived") or card.get("gate-readiness") or stage in flagged):
+                or card.get("archived")):
+            continue
+        wait = card_waiting_decision(root, definition, slug, t) if isinstance(card.get("waiting"), str) else None
+        if wait and decisions is not None:
+            decisions.append({"root": root, "workflow": os.path.basename(definition.rstrip("/")), "slug": slug,
+                              "decided_at": now().isoformat(), **wait})
+        if card.get("gate-readiness") or stage in flagged:
             continue
         rel = card.get("worktree")
         if isinstance(rel, str) and rel:
@@ -1654,19 +1710,9 @@ def working_cards(root, definition):
         else:
             rel = None
         if slug in ready or rel:
-            fields = {k: card[k] for k in ("owner", "waiting") if isinstance(card.get(k), str)}
-            if "waiting" in fields:
-                try:
-                    with open(card_path(root, definition, slug)) as handle:
-                        head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
-                    read = waiting_read(head[1]) if head else None
-                except (StepFailed, OSError):
-                    read = None
-                if read and not read[1]:
-                    del fields["waiting"]
-                    if (root, slug) not in MULTILINE_LOGGED:
-                        MULTILINE_LOGGED.add((root, slug))
-                        log("STOPPED-WORK-ERROR %s waiting must be one line; ignored" % slug)
+            fields = {k: card[k] for k in ("owner",) if isinstance(card.get(k), str)}
+            if wait:
+                fields["wait"] = wait
             cards.append((slug, stage, rel, fields))
     return cards
 
@@ -1773,7 +1819,7 @@ def stopped_notice(root, workflow, slug, stage, activity, minutes):
             (NOTICE_HEAD, slug, os.path.relpath(workflow, root), root, stage, activity[:12], minutes))
 
 
-def stopped_work_project(project, agents, t):
+def stopped_work_project(project, agents, t, decisions):
     root = os.path.realpath(project["root"])
     limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
     if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
@@ -1781,15 +1827,14 @@ def stopped_work_project(project, agents, t):
     host = project.get("notify_host", "local")
     for definition in workflow_dirs(root, project):
         try:
-            stopped_work_workflow(project, root, definition, limit, host, agents, t)
+            stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions)
         except StepFailed as e:
             log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(definition.rstrip("/")), e))
 
 
-def stopped_work_workflow(project, root, definition, limit, host, agents, t):
-    for slug, stage, rel, fields in working_cards(root, definition):
-        waiting = card_waiting(fields.get("waiting"))
-        if waiting and t < waiting[1]:
+def stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions):
+    for slug, stage, rel, fields in working_cards(root, definition, t, decisions):
+        if fields.get("wait", {}).get("state") == "waiting":
             continue
         worktree = os.path.realpath(os.path.join(root, rel)) if rel else None
         try:
@@ -1838,7 +1883,7 @@ def card_commits(folder, names):
 
 
 def frontmatter_fields(text):
-    """The `status`, `waiting` and `archived` values of a card's frontmatter, read as YAML text values."""
+    """The `status` and `archived` values of a card's frontmatter as YAML text, and `waiting_until` when its waiting field is valid."""
     head = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
     if not head:
         return {}
@@ -1846,10 +1891,14 @@ def frontmatter_fields(text):
         import yaml
         data = yaml.load(head[1], Loader=yaml.BaseLoader)
         if isinstance(data, dict):
-            return {k: data[k] for k in ("status", "waiting", "archived") if isinstance(data.get(k), str)}
+            fields = {k: data[k] for k in ("status", "archived") if isinstance(data.get(k), str)}
+            decision = waiting_decision(head[1], dt.datetime.min.replace(tzinfo=dt.timezone.utc))
+            if decision and decision["state"] == "waiting":
+                fields["waiting_until"] = decision["until"]
+            return fields
     except Exception:
         pass
-    return {k: v.strip("'\"") for k, v in re.findall(r"(?m)^(status|waiting|archived):[ \t]*(.*?)[ \t]*$", head[1])}
+    return {k: v.strip("'\"") for k, v in re.findall(r"(?m)^(status|archived):[ \t]*(.*?)[ \t]*$", head[1])}
 
 
 def is_archived(value):
@@ -1896,8 +1945,8 @@ def card_change(event, ident):
     if (now_fields is None or (is_archived(now_fields.get("archived")) and not is_archived(then.get("archived")))
             or now_fields.get("status") != then.get("status")):
         return "status"
-    waiting = card_waiting(now_fields.get("waiting"))
-    if waiting and waiting[1] > parse(event["queued_at"]) and now_fields.get("waiting") != then.get("waiting"):
+    until = now_fields.get("waiting_until")
+    if until and parse(until) > parse(event["queued_at"]) and until != then.get("waiting_until"):
         return "waiting"
     return "commit"
 
@@ -1944,11 +1993,16 @@ def stopped_work_step(t):
     except OSError as e:
         log("ACTED-ERROR %s" % type(e).__name__)
     agents = listed_agents()
+    decisions = []
     for project in projects:
         try:
-            stopped_work_project(project, agents, t)
+            stopped_work_project(project, agents, t, decisions)
         except StepFailed as e:
             log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(project["root"]), e))
+    try:
+        atomic_write(WAITING_DECISIONS, {"decided_at": now().isoformat(), "cards": decisions})
+    except OSError as e:
+        log("WAITING-DECISIONS-ERROR %s" % type(e).__name__)
 
 
 def one_line(w):
