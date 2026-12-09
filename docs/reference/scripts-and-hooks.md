@@ -23,7 +23,7 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 - The `spacedock` command (or the path in `SPACEDOCK_BIN`) for everything that calls `state_root.resolve`: `learn.py`, `scope_check.py`, `close_cleanup.py` and `deferred.py` (when a folder holds a `README.md`), and `extensions/progress/sync.py`. `state_root.py` exits 2 when it is missing. CI installs Spacedock before it runs the tests (`.github/workflows/ci.yml`).
 - `bin/de check rulings` (see [de-command.md](de-command.md)) is run by `learn.py check`; it needs `paseo-progress` on PATH and, in the main checkout, `docs/plan/.spacedock-state/rulings.md`.
 - Imports between them: `state_root` is imported by the five just named; `scope_check.py` imports `learn` (`task_pages`, `stages`, `git`, `stamp`); `council.py` imports `workflow_check.frontmatter`. Changing a name in `learn.py`, `state_root.py` or `workflow_check.py` breaks those callers.
-- Tests: `scripts/test_*.py` run in CI as `python3 -B -m unittest discover -s scripts -p 'test_*.py'`. No test file exists for `pr_comments.py`, `state_root.py` (its behaviour is covered inside other tests) or `private-markers.sh`. The Node tests of `de_map.mjs` (`scripts/de_map.test.mjs`) are not run by CI. CI runs nothing else: the tests beside `extensions/adr/scripts/`, `watcher/`, `paseo-plugin/` and `product-map/` are not run by it. `scripts/test_progress_sync.py`, which tests `extensions/progress/sync.py`, lies under `scripts/` and does run.
+- Tests: `scripts/test_*.py` run in CI as `python3 -B -m unittest discover -s scripts -p 'test_*.py'`. No test file exists for `pr_comments.py`, `state_root.py` (its behaviour is covered inside other tests) or `private-markers.sh`. The Node tests of `de_map.mjs` (`scripts/de_map.test.mjs`) are not run by CI. CI also checks changed test assertions; it does not run the tests beside `extensions/adr/scripts/`, `watcher/`, `paseo-plugin/` and `product-map/`. `scripts/test_progress_sync.py`, which tests `extensions/progress/sync.py`, lies under `scripts/` and does run.
 
 ## The programs
 
@@ -149,7 +149,7 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 - Scripts import each other (`scope_check.py` imports `learn`; `council.py` imports `workflow_check`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py`, call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`) and run `bin/de check rulings` (`learn.py`).
 - `sync.py` also runs `paseo-progress`.
 - `bin/de` calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check map`, `progress`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.
-- CI runs the tests (`unittest discover`), installs Spacedock, and the title workflow runs `bin/de check title`.
+- CI runs the tests (`unittest discover`), checks changed test assertions, installs Spacedock, and the title workflow runs `bin/de check title`.
 
 ## Checks
 
