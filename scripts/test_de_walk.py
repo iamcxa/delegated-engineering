@@ -182,6 +182,7 @@ class WalkRangeTests(unittest.TestCase):
             repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
             self.assertEqual(self.judge(repo, 'Walk: user | see it', 'Walk run: user | v1 | proof | see it'), (0, 1, 0))
             self.assertEqual(self.judge(repo, 'Walk: user | see it\n' + OWES_NONE), (1, 1, 0))
+            self.assertEqual(self.judge(repo, 'Proof: command'), (1, 1, 0))
 
     def test_a_range_git_cannot_read_exits_two(self):
         with tempfile.TemporaryDirectory() as tmp:
