@@ -42,7 +42,7 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 **8** Deliver the smallest result that can be accepted and shipped, then the next. Each number or claim to the Captain names the command and date that produced it.
 
-**9** What is built is checked by someone who did not build it, on a model of another family, against the exact version to be merged. A change after a pass is checked again. Before the Captain is asked to run or look at anything, each step is run first as far as it goes and recorded. What a user or an agent will meet is walked as that reader meets it, by someone who did not build it; a match on its words is no proof.
+**9** What is built is checked by someone who did not build it, on a model of another family, against the exact version to be merged. When a family's provider is out of quota, the check moves to another family; when no other family can run it, a different model of the same family does, and the task card records that as an exception. A change after a pass is checked again. Before the Captain is asked to run or look at anything, each step is run first as far as it goes and recorded. What a user or an agent will meet is walked as that reader meets it, by someone who did not build it; a match on its words is no proof.
 
 **10** When the same problem is met a second time, stop before a third try and answer three questions: what is the pain now; is the work really aimed at that point (name the assumption both tries shared and test it); does this problem really need to be solved. Only then go on, re-align, ask, or drop it.
 
@@ -61,3 +61,5 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 **14** When more than one decision waits on the Captain, the main first officer shows the Captain first the one that blocks the most work; the rest wait on the list, not in chat. A decision is kept apart from an action only the Captain can take (a key, a login, a click), and each is shown as what it is.
 
 **15** A main first officer that hands over writes, in one note the next one reads before acting: the Captain's open words, the questions still open, and what it holds (tasks, pull requests, agents). Nothing the Captain ruled is put to the Captain again as new, and nothing open is asked twice.
+
+**16** A new stage, rule or check states the pain it answers and the line it removes.
