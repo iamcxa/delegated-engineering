@@ -55,6 +55,8 @@ Three fresh members initially sit, one from each model family, and each decides 
 - **Good:** each member decided from the brief `council.py brief` prints: his outcomes, protocol, ADRs and answered questions verbatim, and the facts the check found, not the first officer's account of them.
 - **Bad:** a member who saw another member's answer before giving its own.
 
+He may name one key seat by agent type in his own memory, not in the repository. If named, the first officer seats it beside the three members with the same brief, without showing it their answers. On the private card, record `- key <agent type>: <option> — <reason>` under `## Members`, or `- key <agent type>: out — <why>` if it cannot answer. This seat does not vote. If it disagrees with the option the three would rule, the tally hands the question back and the first officer carries its reason into the question. An out record leaves the three members' result intact and the tally notes the absence under `## Ruling`.
+
 ### `rule`
 
 The first officer runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py tally <card>` and writes what it prints.

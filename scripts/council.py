@@ -7,7 +7,8 @@
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
                                -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
                                seat as `out — <why>`; votes must come from at least two model families), or an
-                               answer names no option of the card or no PROTOCOL item that keeps it his
+                               answer names no option of the card or no PROTOCOL item that keeps it his. A key seat
+                               may hand a ruling back on dissent, but does not vote
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
                                `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
                                contradicted, 2 when the card has no question or a premise block has no `$ ` command
@@ -90,6 +91,8 @@ ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
 BULLET = re.compile(r"^[ \t]*[-*+](?:[ \t]|$)")
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\)"
                     r"(?:[ \t]+for[ \t]+`?([\w.-]+)`?)?:[ \t]*`?(.*?)`?[ \t]*$")
+KEY_SEAT = re.compile(r"^[ \t]*[-*][ \t]+key[ \t]+([\w.-]+(?::[\w.-]+)*):[ \t]*"
+                      r"([A-Z]|out)[ \t]+—[ \t]+(\S.*?)[ \t]*$")
 OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
@@ -145,9 +148,18 @@ def tally(text):
         return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
     want = {model: (family, reasoning) for family, model, reasoning in sitting}
-    answers = []
+    answers, key_seat = [], None
     for line in section(text, "Members").splitlines():
         if not BULLET.match(line):
+            continue
+        key = KEY_SEAT.fullmatch(line)
+        if key:
+            if key_seat is not None:
+                return None, "## Members may name only one key seat"
+            key_seat = key.groups()
+            agent_type, option, _ = key_seat
+            if option != "out" and option not in options:
+                return None, f"key seat {agent_type}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
             continue
         member = MEMBER.fullmatch(line)
         if not member:
@@ -205,12 +217,21 @@ def tally(text):
         return None, "a council needs votes from at least two model families"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
-        return f"his {best}: " + "; ".join(his), ""
-    if choices.count(best) >= 2:
-        return f"ruled {best}", ""
-    if len(choices) == 2:
-        return f"his {choices[0]}: the two members chose different options", ""
-    return f"his {choices[0]}: the three members chose three different options", ""
+        result = f"his {best}: " + "; ".join(his)
+    elif choices.count(best) >= 2:
+        result = f"ruled {best}"
+    elif len(choices) == 2:
+        result = f"his {choices[0]}: the two members chose different options"
+    else:
+        result = f"his {choices[0]}: the three members chose three different options"
+    if key_seat:
+        agent_type, option, reason = key_seat
+        if option == "out":
+            separator = ": " if result.startswith("ruled ") else "; "
+            result += f"{separator}key seat {agent_type} is out — {reason}"
+        elif result.startswith("ruled ") and option != best:
+            result = f"his {best}: key seat {agent_type} answers {option} — {reason}"
+    return result, ""
 
 
 QUESTION_TOOL = "mcp__paseo__progress_question_ask"

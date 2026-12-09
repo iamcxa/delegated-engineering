@@ -241,6 +241,37 @@ class TallyTest(unittest.TestCase):
             self.assertTrue(why, name)
 
 
+class KeySeatTest(unittest.TestCase):
+    def test_key_seat_at_the_tally_cli(self):
+        votes = members("A — first", "A — second", "B — third")
+        split = members("A — first", "B — second", "C — third")
+        too_few = members("A — first", "out — quota", "out — quota")
+        dissent = "- key cl-perspective: B — the risk belongs to him\n"
+        agrees = "- key cl-perspective: A — the smaller change\n"
+        out = "- key cl-perspective: out — unavailable\n"
+        cases = (
+            ("no key seat", votes, 0, "ruled A"),
+            ("dissent", votes + dissent, 0, "his A: key seat cl-perspective answers B — the risk belongs to him"),
+            ("agreement", votes + agrees, 0, "ruled A"),
+            ("out", votes + out, 0, "ruled A: key seat cl-perspective is out — unavailable"),
+            ("duplicate", votes + agrees + dissent, 2, "## Members may name only one key seat"),
+            ("does not break a tie", split + agrees, 0, "his A: the three members chose three different options"),
+            ("does not supply missing votes", too_few + agrees, 2,
+             "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"),
+            ("unknown option", votes + "- key cl-perspective: Z — not an option\n", 2,
+             "key seat cl-perspective: option Z is not on the card (it has A, B, C)"),
+            ("missing reason", votes + "- key cl-perspective: out —\n", 2,
+             "invalid ## Members line: - key cl-perspective: out —"),
+        )
+        for name, lines, code, output in cases:
+            with self.subTest(name=name), tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+                f.write(card(members=lines))
+                f.flush()
+                result = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "tally", f.name],
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout.strip()), (code, output))
+
+
 class ReplacementTest(unittest.TestCase):
     def tally(self, lines, **fields):
         with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
