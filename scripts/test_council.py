@@ -241,6 +241,49 @@ class TallyTest(unittest.TestCase):
             self.assertTrue(why, name)
 
 
+class KeySeatTest(unittest.TestCase):
+    def test_key_seat_at_the_tally_cli(self):
+        votes = members("A — first", "A — second", "B — third")
+        split = members("A — first", "B — second", "C — third")
+        too_few = members("A — first", "out — quota", "out — quota")
+        dissent = "- key example-seat: B — the risk belongs to him\n"
+        agrees = "- key example-seat: A — the smaller change\n"
+        out = "- key example-seat: out — unavailable\n"
+        cases = (
+            ("no key seat", votes, 0, "ruled A"),
+            ("dissent", votes + dissent, 0, "his A: key seat example-seat answers B — the risk belongs to him"),
+            ("agreement", votes + agrees, 0, "ruled A"),
+            ("protocol hand-back even on agreement", votes + "- key example-seat: his 11: A — cannot undo\n", 0,
+             "his A: key seat example-seat names PROTOCOL 11 and answers A — cannot undo"),
+            ("ASCII separator", votes + "- key example-seat: B - separate review\n", 0,
+             "his A: key seat example-seat answers B — separate review"),
+            ("ASCII separator when out", votes + "- key example-seat: out - unavailable\n", 0,
+             "ruled A: key seat example-seat is out — unavailable"),
+            ("dissent on existing hand-back", members("A", "A", "his 11: B — cannot undo") + dissent, 0,
+             f"his A: {TOP[2]} names PROTOCOL 11; key seat example-seat answers B — the risk belongs to him"),
+            ("dissent compared with the tie recommendation", members("B", "A", "C") + agrees, 0,
+             "his B: the three members chose three different options; key seat example-seat answers A — the smaller change"),
+            ("unknown protocol item", votes + "- key example-seat: his 99: A — cannot undo\n", 2,
+             "invalid ## Members line: - key example-seat: his 99: A — cannot undo"),
+            ("out", votes + out, 0, "ruled A: key seat example-seat is out — unavailable"),
+            ("duplicate", votes + agrees + dissent, 2, "## Members may name only one key seat"),
+            ("does not break a tie", split + agrees, 0, "his A: the three members chose three different options"),
+            ("does not supply missing votes", too_few + agrees, 2,
+             "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"),
+            ("unknown option", votes + "- key example-seat: Z — not an option\n", 2,
+             "key seat example-seat: option Z is not on the card (it has A, B, C)"),
+            ("missing reason", votes + "- key example-seat: out —\n", 2,
+             "invalid ## Members line: - key example-seat: out —"),
+        )
+        for name, lines, code, output in cases:
+            with self.subTest(name=name), tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+                f.write(card(members=lines))
+                f.flush()
+                result = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "tally", f.name],
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout.strip()), (code, output))
+
+
 class ReplacementTest(unittest.TestCase):
     def tally(self, lines, **fields):
         with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
