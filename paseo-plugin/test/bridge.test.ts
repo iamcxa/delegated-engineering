@@ -322,3 +322,27 @@ test('a card worktree value outside the project or not a registered worktree is 
   assert.ok(stamps.real);
   await assert.rejects(readFile(marker));
 });
+
+test('a card moved to a new stage on disk but not committed starts at the file time and the current marker is on that stage', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: intake\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record card');
+  await writeFile(join(project, 'docs/dev/flat.md'), '---\ntitle: Flat card\nstatus: build\n---\n');
+  const read = await new CardReader().cards(project);
+  const [entry] = build(read.cards, []).cards;
+  assert.equal(entry.stage, 'build');
+  const last = entry.steps.at(-1)!;
+  assert.deepEqual([last.event, last.to, last.detail], ['stage', 'build', 'uncommitted']);
+  assert.equal(entry.stageSince, last.time);
+  assert.notEqual(entry.stageSince, read.cards[0].steps.at(-1)?.time);
+});
+
+test('a quiet time below one minute is accepted as the watcher accepts it', async t => {
+  const config = await mkdtemp(join(tmpdir(), 'bridge-config-'));
+  t.after(() => rm(config, { recursive: true, force: true }));
+  await write(join(config, 'projects.json'), JSON.stringify([{ root, stopped_minutes: 0.5 }]));
+  assert.equal(await readQuietMinutes(root, config), 0.5);
+  const old = '2026-12-09T11:58:00Z';
+  assert.equal(build([card('a', { updated: old })], [], { quietMinutes: 0.5 }).cards[0].stalled, true);
+});

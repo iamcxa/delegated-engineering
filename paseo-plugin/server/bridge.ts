@@ -20,7 +20,7 @@ export async function readQuietMinutes(root: string, configDirectory = process.e
     for (const entry of projects as { root?: unknown; stopped_minutes?: unknown }[]) {
       if (typeof entry?.root !== 'string' || (await realpath(entry.root).catch(() => entry.root)) !== real) continue;
       const minutes = entry.stopped_minutes;
-      return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? Math.floor(minutes) || defaultQuietMinutes : defaultQuietMinutes;
+      return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? minutes : defaultQuietMinutes;
     }
   } catch {
     return defaultQuietMinutes;
@@ -101,7 +101,11 @@ export function buildBridge(input: {
     const states = input.workflows[card.workflow] ?? [];
     const flags = states.find(state => state.name === card.status);
     if (flags?.terminal || (card.verdict && card.completed)) continue;
-    const lastStage = [...card.steps].reverse().find(step => step.event === 'opened' || step.event === 'stage');
+    const uncommitted = card.committedStatus !== undefined && !!card.status && card.committedStatus !== card.status && !!card.fileUpdated;
+    const steps = uncommitted
+      ? [...card.steps, { id: `uncommitted-${card.slug}`, time: card.fileUpdated!, workflow: card.workflow, card: card.slug, event: 'stage' as const, from: card.committedStatus || undefined, to: card.status, detail: 'uncommitted' }]
+      : card.steps;
+    const lastStage = [...steps].reverse().find(step => step.event === 'opened' || step.event === 'stage');
     if (card.status && !flags) {
       unclassified.push({ workflow: card.workflow, slug: card.slug, title: card.title, reason: 'stageUndefined' });
       continue;
@@ -119,11 +123,11 @@ export function buildBridge(input: {
     const missing: BridgeCard['missing'] = {};
     const stageSince = lastStage?.time;
     if (!stageSince) missing.stageSince = 'noCommit';
-    const lastActive = [card.updated, card.treeUpdated, ...card.steps.map(step => step.time)].filter((time): time is string => !!time)
+    const lastActive = [card.updated, card.treeUpdated, ...steps.map(step => step.time)].filter((time): time is string => !!time)
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
-    const stalled = working && quiet !== undefined && quiet > (input.quietMinutes ?? defaultQuietMinutes);
+    const stalled = working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
     if (!input.agents) missing.worker = 'agentsUnreadable';
@@ -164,7 +168,7 @@ export function buildBridge(input: {
       projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage,
       stageSince, updated: lastActive, quietMinutes: quiet, stalled, dispatched: card.workflow === 'dev' && dispatchedStages.includes(stage),
       idleOfficer, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt).length,
-      steps: card.steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
+      steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
     });
   }
   return { cards, unclassified, firstOfficers: idle };

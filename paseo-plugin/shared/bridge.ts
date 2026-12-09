@@ -63,7 +63,7 @@ export const bridgeCards = defineRpc({
     cards: z.array(bridgeCard),
     unreadable: z.number().int().nonnegative(),
     numbers: bridgeNumbers,
-    quietMinutes: z.number().int().positive(),
+    quietMinutes: z.number().positive(),
     unclassified: z.array(z.object({ workflow: z.string(), slug: z.string(), title: z.string().optional(), reason: z.string() })),
     unreadableCards: z.array(z.object({ workflow: z.string(), slug: z.string(), reason: z.string() })),
     idleOfficers: z.array(agentRef),

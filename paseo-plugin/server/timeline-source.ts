@@ -1,7 +1,7 @@
 export const timelineSource = String.raw`
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -351,6 +351,15 @@ def cards(folder, workflow, root=None, disk=False):
             continue
         fields, _, _, options = parsed
         record = card_record(workflow, slug, fields, options, by_card.get(slug, []), touched.get(slug))
+        if disk:
+            before = committed.get(f"HEAD:./{path}")
+            before = card(before.decode("utf-8", errors="replace")) if before is not None else None
+            if before:
+                record["committedStatus"] = before[0].get("status") or ""
+            try:
+                record["fileUpdated"] = datetime.fromtimestamp((Path(folder) / path).stat().st_mtime, timezone.utc).isoformat()
+            except OSError:
+                pass
         if path.startswith("_archive/"):
             record["archived"] = True
         elif disk and root and record.get("worktree"):
