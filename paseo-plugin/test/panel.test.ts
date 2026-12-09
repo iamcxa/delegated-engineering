@@ -183,6 +183,10 @@ async function mountPanel(snapshotInput: Snapshot, t: TestContext, locale?: 'en'
   };
 }
 
+const say = (locale: 'en' | 'zh-Hant', key: string, args?: Record<string, unknown>) => {
+  const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
+  try { return runtime.t(messages.messages, key as never, args as never); } finally { runtime.dispose(); }
+};
 const tabIds = (tree: unknown) => findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID);
 
 test('the panel opens on Stopped cards, then Schedules and Council, with no Activity tab or list controls, under the bilingual heading', async (t) => {
@@ -191,7 +195,7 @@ test('the panel opens on Stopped cards, then Schedules and Council, with no Acti
     const tree = panel.render();
     assert.deepEqual(tabIds(tree), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council']);
     assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(renderedText),
-      locale === 'en' ? ['Stopped cards', 'Schedules', 'Council'] : ['停住的卡片', '排程', '議會']);
+      (['overview', 'schedules', 'councilTitle'] as const).map(key => say(locale, key)));
     assert.equal(byId(tree, 'watcher-tab-overview').props['aria-selected'], true);
     assert.equal(findElements(tree, el => el.type === bridgePanel).length, 1);
     assert.ok(findElements(tree, el => el.props.accessibilityRole === 'header').some(el => renderedText(el) === heading));
@@ -304,13 +308,13 @@ test('the status capsule shows the health read from the server on every tab, and
   }
   activate(byId(panel.render(), 'watcher-health'));
   const opened = renderedText(byId(panel.render(), 'watcher-health-details'));
-  assert.match(opened, /Completed with an issue/);
-  assert.match(opened, /Last completed check/);
-  assert.match(opened, /Last success unknown/);
-  assert.doesNotMatch(opened, /Last successful check/);
-  assert.match(opened, /19 min/);
+  assert.ok(opened.includes(say('en', 'healthDegraded')));
+  assert.ok(opened.includes(say('en', 'healthFinished')));
+  assert.ok(opened.includes(say('en', 'healthUnknownSuccess')));
+  assert.ok(!opened.includes(say('en', 'healthSuccess')));
+  assert.ok(opened.includes(say('en', 'healthGap', { count: 19 })));
   panel.setQueryError(true);
-  assert.match(renderedText(byId(panel.render(), 'watcher-health-details')), /Refresh failed; showing last read/);
+  assert.ok(renderedText(byId(panel.render(), 'watcher-health-details')).includes(say('en', 'healthRefreshFailed')));
   activate(byId(panel.render(), 'watcher-health'));
   assert.equal(findElements(panel.render(), el => el.props.testID === 'watcher-health-details').length, 0);
 });
@@ -354,11 +358,11 @@ test('health strip names heartbeat at the exact stale boundary and only shows a 
   const panel = await mountPanel(snapshot, t, 'en');
   activate(byId(panel.render(), 'watcher-health'));
   let view = panel.render();
-  assert.match(renderedText(byId(view, 'watcher-health-details')), /Recent.*heartbeat\.json/s);
+  assert.ok(renderedText(byId(view, 'watcher-health-details')).includes(say('en', 'healthRecent')));
   assert.equal(findElements(view, el => el.props.testID === 'watcher-health-gap').length, 0);
   panel.updateSnapshot({ ...snapshot, health: { ...snapshot.health!, finished: '2026-12-02T15:56:59.999Z' } });
   view = panel.render();
-  assert.match(renderedText(byId(view, 'watcher-health-details')), /Overdue.*heartbeat\.json/s);
+  assert.ok(renderedText(byId(view, 'watcher-health-details')).includes(say('en', 'healthOverdue')));
 });
 
 test('the refresh header uses natural English and Traditional Chinese relative wording', async (t) => {
@@ -564,7 +568,7 @@ test('the 範圍 menu lists the three scopes, keeps its archived checkbox open, 
   assert.equal(open.props.expanded, true);
   assert.deepEqual((open.props.options as string[][]).map(([key, , , reason]) => [key, Boolean(reason)]), [['workspace', false], ['repo', true], ['all', false]]);
   const menu = panel.renderChild(open);
-  assert.match(renderedText(byId(menu, 'watcher-scope-reason')), /scopeRepoUnavailable/u);
+  assert.ok(renderedText(byId(menu, 'watcher-scope-reason')).includes('scopeRepoUnavailable'));
   byId(menu, 'watcher-scope-retry');
   assert.equal(byId(open.props.extra, 'watcher-scope-archived').props['aria-checked'], false);
   (open.props.choose as (key: string) => void)('all');
@@ -573,7 +577,7 @@ test('the 範圍 menu lists the three scopes, keeps its archived checkbox open, 
   const ticked = panel.dropdown('scope');
   assert.equal(ticked.props.expanded, true, 'ticking archived leaves the menu open');
   assert.equal(byId(ticked.props.extra, 'watcher-scope-archived').props['aria-checked'], true);
-  assert.equal(ticked.props.label, 'all scopeArchivedMark');
+  assert.deepEqual(String(ticked.props.label).split(' '), ['all', 'scopeArchivedMark']);
 });
 
 test('Schedules resolves its own targets: it lists what is in scope and leaves the spinner once they are looked up', async (t) => {
