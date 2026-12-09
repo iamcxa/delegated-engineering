@@ -35,9 +35,9 @@ When the project has a change in `trial` and the count in its `after` is reached
 
 ## One proposed change (first officer)
 
-With no trial running, when the same `Hurt:` or `Skipped:` appears in the entries of two tasks, open one change with `spacedock new <slug>` in `docs/learn` and put it to him at its `proposed` gate. A `Skipped:` seen twice is a proposal to delete that step: a removal is as good as an addition. The words of PROTOCOL.md and the skills together do not grow unless a number moved.
+With no trial running, when the same `Hurt:` or `Skipped:` appears in the entries of two tasks, open one change with `spacedock new <slug>` in `docs/learn` and put it to the council at its `proposed` gate (a council card with `asked_by: learn/<slug>`, run as the council workflow says). A `Skipped:` seen twice is a proposal to delete that step: a removal is as good as an addition. The words of PROTOCOL.md and the skills together do not grow unless a number moved.
 
-On his yes the change becomes work like any other: one development task (`delegated-engineering:dev`), or a plan when it is more than one line (`delegated-engineering:plan`). The trial starts when that task is done; its `baseline` is the key of the last entry at that moment.
+On the council's `ruled`, record the yes with `spacedock gate record <change> --decision approve --actor agent:first-officer --reason "<the council ruled it in his place>" --conn-quote "<the ruling line of the card>" --conn-source "docs/council/<slug>.md" --consume --workflow-dir docs/learn`; on `his` (a change touching PROTOCOL.md, the learning measure or a hard stop, PROTOCOL 11) put it to him as one Question and record his answer. On either yes the change becomes work like any other: one development task (`delegated-engineering:dev`), or a plan when it is more than one line (`delegated-engineering:plan`). Its pull request, once review has passed, is left ready for his merge with a recommendation, not merged. The trial starts when that task is done; its `baseline` is the key of the last entry at that moment.
 
 ## What this loop may not change by itself
 

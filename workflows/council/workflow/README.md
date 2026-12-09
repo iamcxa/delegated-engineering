@@ -36,7 +36,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, re
 The first officer writes the question as he would have asked it.
 
 - **Outputs:** `## Question` (title, question, options, recommendation, background); `## Premises tried`: every premise of the question a command can settle, each a line saying what it shows and a fenced block with the info string `premise` whose first line is `$ <command>` and whose other lines are exactly what it printed; the four classifier fields; `class` from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py classify <card>`.
-- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here.
+- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here, except a change at the learning workflow's `proposed` gate, which comes here as `learn/<slug>`.
 
 ### `check`
 

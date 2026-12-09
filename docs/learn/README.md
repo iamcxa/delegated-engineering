@@ -34,10 +34,10 @@ Frontmatter: `title`, `status`, `started`, `completed`, `verdict` (`PASSED` kept
 
 ### `proposed`
 
-The first officer puts the change to him as one Question (PROTOCOL 6).
+The first officer puts the change to the council (PROTOCOL 12), which rules it in his place: its card names the change in `asked_by` as `learn/<slug>`. A change that touches PROTOCOL.md, the learning measure (`scripts/learn.py`, `hooks/`, `workflows/learn/`) or a hard stop is his by PROTOCOL 11, so the council hands it to him (`tally` prints `his`) and the first officer puts it to him as one Question (PROTOCOL 6).
 
 - **Outputs:** `## Change`: the exact line and file, and what it replaces or which `Hurt:` it answers; `rests_on`, `expects`, `after`.
-- **Gate content:** the `## Change` section. His approval files the change as a development task (or, when it is more than one line, as a plan) and starts the trial once that task is done.
+- **Gate content:** the `## Change` section. The yes, his or the council's ruling, files the change as a development task (or, when it is more than one line, as a plan) and starts the trial once that task is done. The council's yes is recorded with `spacedock gate record <change> --decision approve --actor agent:first-officer --reason "<the council ruled it in his place>" --conn-quote "<the ruling line of the card>" --conn-source "docs/council/<slug>.md" --consume --workflow-dir docs/learn`; the pull request that builds the change is left ready for his merge (the review workflow's `closed`).
 - **Bad:** two changes in one; a rule added with no line removed and no pain named; a change to how the numbers are computed or to the closing hook slipped in as an ordinary change.
 
 ### `trial`
