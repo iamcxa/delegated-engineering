@@ -679,6 +679,11 @@ def main(argv):
     elif argv[1:2] == ["check"]:
         hook = "--hook" in argv
         rest = [a for a in argv[2:] if a != "--hook"]
+        project = main_root(rest[0] if rest else ".")
+        try:
+            subprocess.run([str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"], cwd=project, check=False)
+        except OSError as error:
+            print(f"rulings check: {error}", file=sys.stderr)
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
