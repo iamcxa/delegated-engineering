@@ -38,13 +38,15 @@ def without_question(reason, question):
     """The reason with `answering 「<question>」` removed, whitespace in the question ignored."""
     if not question or not question.strip():
         return reason
-    pattern = r"answering\s*「" + r"\s*".join(re.escape(c) for c in "".join(question.split())) + r"\s*」"
+    pattern = r"answering\s*「\s*" + r"\s*".join(re.escape(c) for c in "".join(question.split())) + r"\s*」"
     return re.sub(pattern, "", reason)
 
 
 def declaration(reason, question=None):
     """(kind, problem, override match): exactly one declaration line, its Override fields filled."""
-    lines = [l.strip().rstrip(" ;.") for l in without_question(reason, question).split("\n")]
+    text = re.sub(r"```.*?```", "", without_question(reason, question), flags=re.S)
+    text = re.sub(r"「[^」]*」", "", text)
+    lines = [l.strip().rstrip(" ;.") for l in text.split("\n")]
     over = [OVERRIDE.match(l) for l in lines if l.startswith("Override: ")]
     followed = [l for l in lines if l == FOLLOWED.rstrip(".")]
     if len(over) + len(followed) > 1:
@@ -190,7 +192,7 @@ def gate_entries(fm):
                 conn_indent = indent
             elif conn_indent >= 0 and indent > conn_indent and key in ("quote", "source"):
                 entry["conn_" + key] = scalar(fm, i, indent)
-            elif key in ("by", "at", "decision", "reason"):
+            elif key in ("id", "by", "at", "decision", "reason"):
                 conn_indent = -1
                 entry[key] = scalar(fm, i, indent)
     if entry is not None:
@@ -231,6 +233,7 @@ def task_rows(slug, path, archived):
             "archived": archived,
             "stage": e["stage"],
             "gate": e["gate"],
+            "resolution": e.get("id") if e["kind"] == "resolution" else None,
             "attempt": e["attempt"],
             "kind": e["kind"],
             "by": e.get("by"),
@@ -278,16 +281,17 @@ def added_adrs(text, adr_dir):
     return {n for n in found if adr_dir and adr_dir.is_dir() and list(adr_dir.glob(f"{n:04d}-*.md"))}
 
 
-def mark_clears(ref, mark_ref, mark_adr, added, root):
-    """A `Ruling:` mark clears a resolution when it names its ref and its ADR is an added number, an existing path, or `none — <reason>`."""
-    if not re.search(re.escape(ref) + r"(?!\w)", mark_ref):
+def mark_clears(ref, mark_ref, mark_adr, added, adr_dir, root):
+    """A `Ruling:` mark clears a resolution when its ref equals `ref` and its ADR is an added number, a record file in the ADR folder, or `none — <reason>`."""
+    if mark_ref.strip() != ref:
         return False
     value = mark_adr.strip()
     if NONE_REASON.match(value):
         return True
     if re.fullmatch(r"\d{1,4}", value):
         return int(value) in added
-    return (root / value).exists()
+    path = (root / value).resolve()
+    return bool(adr_dir) and path.is_file() and path.parent == adr_dir.resolve() and re.fullmatch(r"\d{4}-.+\.md", path.name) is not None
 
 
 def summaries(task_dir):
@@ -321,8 +325,9 @@ def gaps(state, slug, adr_dir, root=None):
         kind, problem, _ = declaration(reason, r["question"])
         if not kind:
             out.append(f"{where}: reason has no usable declaration ({problem})")
-        refs = {r["gate"], r["attempt"], *re.findall(r"\bQ\d+\b", reason)} - {None}
-        if not any(mark_clears(ref, m_ref, m_adr, added, root) for ref in refs for m_ref, m_adr in marks):
+        lead = re.match(r"\s*(Q\d+)[ \t]", reason)
+        refs = {r["gate"], r["attempt"], r["resolution"], lead.group(1) if lead else None} - {None}
+        if not any(mark_clears(ref, m_ref, m_adr, added, adr_dir, root) for ref in refs for m_ref, m_adr in marks):
             out.append(f"{where}: ruling has no Ruling: mark naming it with an ADR that exists")
     prose = re.sub(r"`[^`\n]*`", "", text) + "\n" + "\n".join(summaries(task_dir))
     for m in PRECEDENT.finditer(prose):

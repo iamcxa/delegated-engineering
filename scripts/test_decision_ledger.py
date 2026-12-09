@@ -156,6 +156,17 @@ class GapsTest(LedgerTest):
                 card = CARD.replace(self.SCOPE_REASON, f'reason: "{text}"')
                 self.assertEqual(len(self.only("scope gate-attempt:sample-scope-1: reason has no usable", card)), 1)
 
+    def test_a_declaration_inside_a_fence_or_a_multi_line_quote_does_not_count(self):
+        for text in ("Q10 A\\n```\\nRecommendation: followed\\n```", "Q10 A\\n「he wrote\\nRecommendation: followed\\nthere」"):
+            with self.subTest(text=text):
+                card = CARD.replace(self.SCOPE_REASON, f'reason: "{text}"')
+                self.assertEqual(len(self.only("scope gate-attempt:sample-scope-1: reason has no usable", card)), 1)
+
+    def test_the_bound_question_is_removed_with_the_space_inside_its_brackets(self):
+        write(self.state / "_archive" / "sample" / "review" / "scope" / "briefing-1" / "index.json", json.dumps({"question": "Approve?"}))
+        card = CARD.replace(self.SCOPE_REASON, 'reason: "Q10 A\\nRecommendation: followed\\nanswering 「 Approve? 」"')
+        self.assertEqual(self.only("declaration", card), [])
+
     def test_two_declarations_or_both_kinds_hold(self):
         two = CARD.replace(self.SCOPE_REASON, 'reason: "Recommendation: followed\\nRecommendation: followed"')
         self.assertIn("more than one", self.only("declaration", two)[0])
@@ -190,8 +201,30 @@ class GapsTest(LedgerTest):
             with self.subTest(mark=mark):
                 self.assertEqual(len(self.only("no Ruling: mark", CARD + "\n" + mark + "\n")), left)
 
+    def test_a_q_number_clears_only_at_the_start_of_the_reason(self):
+        card = CARD.replace(self.SCOPE_REASON, 'reason: "Unlike Q9, A.\\nRecommendation: followed"')
+        self.assertEqual(len(self.only("no Ruling: mark", card + "\nRuling: Q9 | ADR: none — x\n")), 3)
+        lead = CARD.replace(self.SCOPE_REASON, 'reason: "Q9 A.\\nRecommendation: followed"')
+        self.assertEqual(len(self.only("no Ruling: mark", lead + "\nRuling: Q9 | ADR: none — x\n")), 2)
+
+    def test_a_ref_must_equal_the_gate_attempt_or_resolution_id_not_a_prefix(self):
+        for ref, left in (("gate-attempt:sample-scope", 3), ("gate:sample:scope", 2), ("gate-attempt:sample-scope-1", 2),
+                          ("resolution:spacedock:sample:scope:1", 2), ("resolution:spacedock:sample:scope", 3)):
+            with self.subTest(ref=ref):
+                card = CARD.replace("                by: person:captain\n                at: \"2026-10-01T01:00:00Z\"",
+                                    "                id: resolution:spacedock:sample:scope:1\n                by: person:captain\n                at: \"2026-10-01T01:00:00Z\"")
+                self.assertEqual(len(self.only("no Ruling: mark", card + f"\nRuling: {ref} | ADR: none — x\n")), left)
+
+    def test_an_adr_path_must_be_a_numbered_record_inside_the_adr_folder(self):
+        write(self.root / "docs" / "adr" / "README.md", "x")
+        write(self.root / "docs" / "other" / "0007-a-rule.md", ADR)
+        for value, left in (("docs/adr/0007-a-rule.md", 2), ("docs/adr/README.md", 3), ("docs/adr", 3),
+                            ("docs/other/0007-a-rule.md", 3), ("docs/adr/../other/0007-a-rule.md", 3)):
+            with self.subTest(value=value):
+                self.assertEqual(len(self.only("no Ruling: mark", CARD + f"\nRuling: gate:sample:scope | ADR: {value}\n")), left)
+
     def test_a_number_clears_only_when_this_task_added_it(self):
-        mark = "\nRuling: Q10 | ADR: 7\n"
+        mark = "\nRuling: gate:sample:scope | ADR: 7\n"
         self.assertEqual(len(self.only("no Ruling: mark", CARD + mark)), 3)
         self.assertEqual(len(self.only("no Ruling: mark", CARD + mark + "\n## Number guards\n\nADR: 0007\n")), 2)
         self.assertEqual(len(self.only("no Ruling: mark", CARD + mark + "\n## Stage Report: build\n\n- DONE: ADR: 0007\n")), 2)
