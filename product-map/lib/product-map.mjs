@@ -447,8 +447,10 @@ function migrateCardToV2(card, nextType) {
 }
 
 export function withHierarchy(source) {
+  const ids = new Set(source.cards.map(card => card.id))
+  const wellFormed = (pair) => pair && typeof pair.blocker === 'string' && typeof pair.blocked === 'string'
   const model = Array.isArray(source.dependencies)
-    ? { ...source, dependencies: source.dependencies.filter(pair => source.cards.some(card => card.id === pair?.blocker) && source.cards.some(card => card.id === pair?.blocked)) }
+    ? { ...source, dependencies: source.dependencies.filter(pair => !wellFormed(pair) || (ids.has(pair.blocker) && ids.has(pair.blocked))) }
     : source
   const types = hierarchy(model)
   const { cycle_settings, ...restModel } = model

@@ -302,3 +302,19 @@ test('addDependency and removeDependency refuse with coded errors and name the c
   removeDependency(model, 'a', 'c')
   assert.equal(model.dependencies.length, 2)
 })
+
+test('a write refuses a malformed dependency pair and leaves the file unchanged, while a removed card still drops its pairs', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }]), { create: true })
+  const before = readFileSync(file)
+  for (const bad of [null, { blocker: 'a' }, { blocked: 'b' }, 'a', { blocker: 'a', blocked: 7 }]) {
+    assert.throws(() => writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }, bad])), (error) => error.code === 'invalid-map')
+    assert.deepEqual(readFileSync(file), before)
+  }
+  const model = readProductMap(file)
+  model.cards = model.cards.filter((card) => card.id !== 'b')
+  model.placements = model.placements.filter((edge) => edge.card !== 'b')
+  writeProductMap(file, model)
+  assert.deepEqual(readProductMap(file).dependencies, [])
+})
