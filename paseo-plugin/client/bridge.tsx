@@ -43,7 +43,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     if (minutes < 1440) return t('compactHours', { count: Math.floor(minutes / 60) });
     return t('compactDays', { count: Math.floor(minutes / 1440) });
   };
-  const absent = (card: BridgeCard, field: Missing) => t('bridgeMissing', { field: t(('bridgeField_' + field) as 'bridgeField_stage'), why: card.missing[field] ?? '' });
+  const absent = (card: BridgeCard, field: Missing) => t('bridgeMissing', { why: card.missing[field] ?? '' });
   const agent = (card: BridgeCard, field: 'worker' | 'firstOfficer') => {
     const value = card[field];
     return value ? [value.name ?? value.id, value.status].filter(Boolean).join(' · ') : absent(card, field);
@@ -97,7 +97,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
           </View>}
           {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
             {[data.missing.agents && t('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && t('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
-          {data.unreadable > 0 && <Text style={muted}>{t('councilUnreadable', { count: data.unreadable })}</Text>}
+          {data.unreadable > 0 && <Text style={muted}>{t('bridgeUnreadable', { count: data.unreadable })}</Text>}
           {!data.cards.length && status(t('bridgeEmpty'))}
           {data.cards.map(entry => <Pressable key={key(entry)} testID={`bridge-row-${entry.workflow}-${entry.slug}`}
             accessibilityRole="button" onPress={() => select(key(entry))}
