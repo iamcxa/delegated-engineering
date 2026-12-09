@@ -56,21 +56,19 @@ Among these boxes the arrows only point down. Hooks reach outside tools only thr
 ## Flow
 
 ```mermaid
-flowchart TB
+flowchart LR
+  subgraph loop["The loop"]
+    direction LR
+    plan -->|task cards| dev
+    dev <-->|findings and verdict| review
+    dev -->|learning entry| learn
+    learn -->|an accepted change re-enters as work| plan
+  end
   CAP(["the Captain"])
-  any["any workflow"]
-  plan -->|task cards| dev
-  dev -->|opens a review| review
-  review -->|fixes, or merged| dev
-  dev -->|learning entry| learn
-  learn -->|accepted change, as a task or a plan| plan
-  learn -->|accepted change, as a task or a plan| dev
-  any -->|a question that is not his| council
-  council -->|ruling| any
-  council -->|his or unavailable| CAP
-  CAP -.->|gate: try| plan
-  CAP -.->|gate: scope| dev
-  CAP -.->|gate: proposed, if PROTOCOL keeps it his| learn
+  CAP -.->|gates: try, scope, proposed| loop
+  loop -.->|a question that is not his| council
+  council -.->|ruling| loop
+  council -.->|his or unavailable| CAP
 ```
 
-Work enters at `plan`, becomes dev tasks, is reviewed and merged, and ends as a learning entry that may start a change of the method; a review can also be entered with no dev task. The council is three models of three families that rule the questions PROTOCOL does not keep the Captain's. The Captain decides at the three gates (dotted) and on what PROTOCOL keeps first-hand. The stage order and the loops inside each workflow are only in [workflows](reference/workflows.md).
+Four workflows form one loop: work enters at `plan`, becomes dev tasks, is reviewed and merged, and ends as a learning entry; an accepted change of the method comes back as a plan, or as a dev task when it is one line. A review can also be entered with no dev task. The council is three models of three families that rule the questions PROTOCOL does not keep the Captain's. The Captain decides at the three gates (`try` in plan, `scope` in dev, `proposed` in learn when PROTOCOL keeps it his) and on what PROTOCOL keeps first-hand. The stage order and the loops inside each workflow are only in [workflows](reference/workflows.md).
