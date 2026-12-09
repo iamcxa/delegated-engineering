@@ -118,7 +118,12 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     if (action === 'depend') addDependency(model, blocker, blocked)
     else removeDependency(model, blocker, blocked)
     model.schema_version = schemaVersion
-    writeProductMap(file, model)
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     const docPut = project(model, records).filter((record: { id: string }) => record.id === TLDOCUMENT_ID)
+     writeProductMap(file, model)
+     return prepareDoc('PATCH', { put: docPut })
+    })
     return { dependencies: model.dependencies ?? [] }
    }
    if (action === 'project-parent') {

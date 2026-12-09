@@ -100,6 +100,9 @@ export const MAP_ICONS = {
  sort: { labelKey: 'icon.sort', glyph: 'svg' },
  check: { labelKey: 'icon.check', glyph: 'svg' },
  close: { labelKey: 'icon.close', glyph: 'svg' },
+ focus: { labelKey: 'focus.label', glyph: 'svg' },
+ tree: { labelKey: 'view.tree', glyph: 'svg' },
+ canvas: { labelKey: 'view.board', glyph: 'svg' },
  unplaced: { labelKey: 'type.unplaced', glyph: '◉' },
 } as const
 
@@ -174,6 +177,29 @@ function iconSvgPaths(name: MapIconName): ReactNode {
     <>
      <circle cx="11" cy="11" r="7" />
      <path d="m20 20-3.8-3.8" />
+    </>
+   )
+  case 'focus':
+   return (
+    <>
+     <path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" />
+     <circle cx="12" cy="12" r="2.5" />
+    </>
+   )
+  case 'tree':
+   return (
+    <>
+     <rect x="9" y="3" width="6" height="5" rx="1" />
+     <rect x="3" y="16" width="6" height="5" rx="1" />
+     <rect x="15" y="16" width="6" height="5" rx="1" />
+     <path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
+    </>
+   )
+  case 'canvas':
+   return (
+    <>
+     <rect x="3" y="4" width="18" height="16" rx="2" />
+     <path d="M3 9h18" />
     </>
    )
   case 'legend':

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>藍圖 · 全圖（深色）</title>
+<link rel="stylesheet" href="product-map.css">
+<link rel="stylesheet" href="tech-tree.css">
+</head>
+<body>
+<div class="journey-canvas-root product-map-room" id="room" data-dc-id="room">
+  <div class="product-map-canvas" data-dc-id="canvas">
+    <div class="tl-container tl-theme__light" id="tl">
+      <section class="tt-stage" id="stage" data-dc-id="stage">
+        <div class="tt-world" id="world" data-dc-id="world">
+          <svg class="tt-lines" id="lines" data-dc-id="lines"></svg>
+          <div id="layer" data-dc-id="layer"></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="map-canvas-header map-shared-surface" role="group" aria-label="藍圖導覽" data-dc-id="header">
+      <div class="map-header-panels">
+        <button type="button" class="map-control map-control-sm map-list-button product-map-open-list" id="listBtn" data-dc-id="list-button" aria-label="清單" aria-pressed="false" onclick="toggleList()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"></path><circle cx="4" cy="6" r="1"></circle><circle cx="4" cy="12" r="1"></circle><circle cx="4" cy="18" r="1"></circle></svg><span class="map-header-btn-label">清單</span></button>
+        <button type="button" class="map-control map-control-sm map-batch-button product-map-open-batch" data-dc-id="batch-button" aria-label="批次" aria-pressed="false" onclick="legacy('批次')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"></path><path d="M20 4v4.5h-4.5"></path><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"></path><path d="M4 20v-4.5h4.5"></path></svg><span class="map-header-btn-label">批次</span></button>
+      </div>
+      <span class="map-header-divider" aria-hidden="true"></span>
+      <div class="tt-view-switch" role="group" aria-label="檢視" data-dc-id="tabs">
+        <button type="button" class="map-control map-control-sm" id="viewBoard" data-dc-id="view-canvas" aria-pressed="false" title="白板：一次看一層，可排卡、加卡和註記。開著的面板會帶過去；選取的卡也會，白板開到那張卡所在的那一張" onclick="toBoard()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 9h18"></path></svg><span class="map-header-btn-label">白板</span></button>
+        <button type="button" class="map-control map-control-sm" id="viewTree" data-dc-id="view-tree" aria-pressed="true" title="全圖：整棵樹和相依箭頭。可以拉線設相依，不能排卡。選取的卡與開著的面板會帶過去" onclick="toTree()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"></rect><rect x="3" y="16" width="6" height="5" rx="1"></rect><rect x="15" y="16" width="6" height="5" rx="1"></rect><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"></path></svg><span class="map-header-btn-label">全圖</span></button>
+      </div>
+      <span class="map-header-divider" aria-hidden="true"></span>
+      <nav class="map-breadcrumbs" aria-label="白板路徑">
+        <span class="map-breadcrumb-entry is-current"><button type="button" class="map-control map-control-ghost map-control-sm map-breadcrumb-item is-current" title="藍圖" aria-label="藍圖" aria-current="page" onclick="toBoard()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"></path><path d="M5 9.5V20h14V9.5"></path><path d="M9.5 20v-6h5v6"></path></svg><span class="map-breadcrumb-label" data-dc-id="title">藍圖</span></button></span>
+      </nav>
+      <div class="map-header-spacer"></div>
+      <div class="map-header-actions">
+        <button type="button" class="map-control map-control-sm map-cmdk-trigger" data-dc-id="cmdk" title="搜尋或指令（⌘K）" aria-label="搜尋卡片或執行指令（⌘K）" onclick="openPalette()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg><span class="map-cmdk-trigger-label">搜尋或指令</span><kbd class="map-kbd map-cmdk-trigger-kbd">⌘K</kbd></button>
+        <div class="map-zoom map-header-zoom" data-dc-id="zoom">
+          <button type="button" class="map-control map-control-sm" id="zoomBtn" aria-label="縮放" aria-expanded="false" onclick="toggleZoomMenu(event)"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8M8 11h6M11 8v6"></path></svg><span id="zlabel" data-dc-id="zlabel">100%</span> ▾</button>
+          <div class="map-popover map-shared-surface" id="zoomMenu" aria-label="縮放選項" hidden>
+            <button type="button" role="menuitem" class="map-menu-item" onclick="fit();closeZoomMenu()"><span class="map-menu-item-label">縮放至全部</span></button>
+            <button type="button" role="menuitem" class="map-menu-item" id="zoomCards" onclick="legacy('卡片視圖')"><span class="map-menu-item-label">卡片視圖</span></button>
+            <div role="separator" class="map-menu-divider"></div>
+            <button type="button" role="menuitem" class="map-menu-item" onclick="zoomBy(0.1)"><span class="map-menu-item-label">放大</span></button>
+            <button type="button" role="menuitem" class="map-menu-item" id="zoomOut" onclick="zoomBy(-0.1)"><span class="map-menu-item-label">縮小</span></button>
+            <button type="button" role="menuitem" class="map-menu-item" onclick="setZoom(1);closeZoomMenu()"><span class="map-menu-item-label">100%</span></button>
+            <button type="button" role="menuitem" class="map-menu-item" onclick="zoomToSelection();closeZoomMenu()"><span class="map-menu-item-label">縮放至選取</span></button>
+          </div>
+        </div>
+        <div class="map-zoom">
+          <button type="button" class="map-control map-control-sm map-options-trigger" data-dc-id="options" aria-label="畫布選項" onclick="legacy('畫布選項')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"></circle><circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none"></circle></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tt-modebar map-shared-surface" id="modebar" data-dc-id="modebar" hidden></div>
+
+    <section class="product-map-notices map-shared-surface" id="toast" data-dc-id="toast" hidden><span id="toastText" data-dc-id="toastText"></span><button type="button" class="map-control map-control-sm" id="toastUndo" onclick="undoAgent()">回到上一個檢視</button><button type="button" class="map-control map-control-ghost map-control-sm" onclick="hideToast()" aria-label="關閉">✕</button></section>
+
+    <div class="map-tool-shelf map-shared-surface" role="group" aria-label="畫布工具" data-dc-id="shelf">
+      <button type="button" class="map-control map-control-has-tip map-control-primary map-shelf-icon-btn" title="新增卡片" aria-label="＋ 卡片" data-board-only onclick="legacy('＋ 卡片')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      <button type="button" class="map-control map-control-has-tip map-shelf-icon-btn" title="選取" aria-label="選取" aria-pressed="true"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 4 6 15 2.4-5.2L19 11.4 5 4Z"></path></svg></button>
+      <button type="button" class="map-control map-control-has-tip map-shelf-icon-btn" id="shelfFocus" aria-label="聚焦" data-tree-only onclick="focusSelected()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"></path><circle cx="12" cy="12" r="2.5"></circle></svg><span class="map-tooltip" id="shelfFocusTip" role="tooltip">聚焦（F）</span></button>
+      <button type="button" class="map-control map-control-has-tip map-shelf-icon-btn" title="移動" aria-label="移動" aria-pressed="false" data-board-only onclick="legacy('移動')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M3 12h18"></path><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"></path></svg></button>
+      <button type="button" class="map-control map-control-has-tip map-shelf-icon-btn" title="註記" aria-label="註記" aria-pressed="false" data-board-only onclick="legacy('註記')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19 7-7 3 3-7 7-3-3Z"></path><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5Z"></path><circle cx="11" cy="11" r="1.5"></circle></svg></button>
+      <button type="button" class="map-control map-control-has-tip map-shelf-icon-btn ia-legend-toggle" id="legendBtn" title="圖例" aria-label="畫布圖例" aria-expanded="false" onclick="toggleLegend(event)"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><path d="M14 7.5h6M14 16.5h6"></path><circle cx="7.5" cy="16.5" r="3"></circle></svg></button>
+      <div class="map-popover map-shared-surface map-legend-popover ia-legend-body" id="legend" data-dc-id="legend" role="region" aria-label="畫布圖例" hidden></div>
+    </div>
+  </div>
+
+  <aside class="map-panel product-map-outline probe-outline probe-left" id="outline" data-dc-id="outline" aria-label="清單" hidden>
+    <div class="outline-top">
+      <header class="map-panel-header"><div class="map-panel-title"><strong>階層清單</strong></div><div class="map-panel-actions"><button type="button" class="map-control map-control-ghost map-control-icon" aria-label="關閉清單" onclick="toggleList()"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div></header>
+      <div class="product-map-outline-filters"><div class="product-map-outline-toolbar">
+        <button type="button" class="map-control map-control-sm" onclick="legacy('新增成果')"><span class="map-icon map-type-icon" data-map-icon="outcome" data-layer="outcome" aria-hidden="true">◎</span>新增成果</button>
+        <div class="product-map-filter-menu"><button type="button" class="map-control map-control-sm ia-filter-trigger" onclick="legacy('篩選')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16l-6 7v5l-4 2v-7L4 6Z"></path></svg>篩選</button></div>
+        <div class="map-select ia-sort-menu"><button type="button" class="map-control map-select-trigger" aria-label="清單排序" onclick="legacy('清單排序')"><svg class="map-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h12M4 12h8M4 17h5"></path><path d="m17 10 3 3-3 3"></path></svg><span>優先順位</span><span aria-hidden="true">▾</span></button></div>
+      </div></div>
+    </div>
+    <div class="probe-body" data-has-grip="true" id="outlineBody" data-dc-id="outline-body"></div>
+  </aside>
+
+  <div class="map-menu-away" id="menuAway" hidden onclick="if(event.target===this)closeMenu()" oncontextmenu="event.preventDefault();closeMenu()"><div role="menu" class="map-menu map-shared-surface product-map-menu" id="menu" data-dc-id="menu" aria-label="卡片操作"></div></div>
+
+  <div class="map-cmdk-backdrop" id="palette" data-dc-id="palette" hidden onclick="if(event.target===this)closePalette()">
+    <aside class="map-panel map-cmdk-dialog map-shared-surface" role="dialog" aria-modal="true" aria-label="搜尋與指令面板">
+      <div class="map-cmdk-search"><svg class="map-icon map-cmdk-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg><input class="map-input" id="pin" data-dc-id="pin" aria-label="搜尋或指令" placeholder="搜尋卡片名稱，或輸入指令…" type="text" oninput="renderPalette()"></div>
+      <div class="map-cmdk-list" id="plist" data-dc-id="plist" role="listbox"></div>
+    </aside>
+  </div>
+</div>
+
+<div class="tt-note" id="anno" data-dc-id="anno"></div>
+
+<script>window.TT_DEFAULT_SCENARIO = 'dark';</script>
+<script src="data.js"></script>
+<script src="tech-tree.js"></script>
+</body>
+</html>

@@ -22,3 +22,22 @@ export function focusLayout(model: Model, card: string): {
   otherBlockers: Record<string, number>
 }
 export function prerequisites(model: Model, targets: string[]): { ranked: Prerequisite[]; done: Prerequisite[] }
+export type CompactPoint = { x: number; y: number; w: number; h: number; column: number; stacked?: string; parent?: string }
+export const COMPACT_H: number
+export const COMPACT_STAR_W: number
+export const COMPACT_STAR_H: number
+export const COMPACT_GAP: number
+export const COMPACT_STACK_GAP: number
+export const COMPACT_INDENT: number
+export const COMPACT_LEVEL_GAP: number
+export const COMPACT_MIN_W: number
+export const COMPACT_MAX_W: number
+export function compactLayout(model: Model, options?: { columnWidth?: number; root?: string }): {
+  positions: Record<string, CompactPoint>
+  columns: number
+  columnWidth: number
+  width: number
+  height: number
+}
+export type Chips = { status: 'not-started' | 'in-progress' | 'waiting' | 'done'; blocked: boolean; startable: boolean }
+export function cardChips(model: Model): Record<string, Chips>
