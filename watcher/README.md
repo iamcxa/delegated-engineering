@@ -105,6 +105,32 @@ once per notice. The watcher makes no GitHub call.
 A failing `spacedock` or `paseo ls` is logged in `alerts.log` and the rest of
 the pass runs. `alerts.log` is opened without following a link.
 
+## Into the Captain's Progress board
+
+The same pass files what needs the Captain with the `paseo-progress` command (`WATCHER_PROGRESS` names another), run
+inside the main checkout of the project (the checkout holding the repository's own `.git`, found with
+`git rev-parse --git-common-dir`), with `PASEO_AGENT_ID`, `PASEO_AGENT_CWD` and `PASEO_WORKSPACE_ID` removed from its
+environment, so the item lands in that checkout's run and no agent's:
+
+- a stopped card whose owner cannot be found (the card names an `owner` and no live agent is labelled `seat=<owner>`
+  inside the project), or whose delivered notice has no valid `acted` record after `unacted_minutes` (project setting,
+  default 60), becomes a blocked ticket naming the card, stage, quiet time and owner;
+- a council card with `verdict: his`, no `applied_to` becomes a question; only a ruling `decided` within two days is newly filed, and a filed
+  question stays until the card is applied or he answers it;
+- a schedule in `$PASEO_HOME/schedules` (default `~/.paseo/schedules`) whose latest run failed, whatever its status
+  (a failure within two days is newly filed; a filed ticket is never withdrawn for its age), or an active one whose
+  `nextRunAt` is 15 minutes past, becomes a blocked ticket in the first registered project's main checkout.
+
+`progress-items.json` in the state folder maps each item to its reference and title, so a later pass adds nothing twice (an open item in the run with exactly
+the same title is adopted before anything is filed). Every title is one line, and a ticket he marked skipped is left alone.
+Each pass reads the run with `show` first: when the run changed (a reference and title that the run no longer holds),
+the item is filed again and the old reference is never used; when no run exists one is started (`需要你處理`). The
+command is started with a `PATH` extended by the usual `node` folders (`~/n/bin`, `~/.volta/bin`, `~/.local/bin`,
+`~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) when the service's own `PATH` has none. When the
+cause clears the ticket is marked done and the question removed, unless the Captain has already answered it. An item
+of a project or source that could not be read completely this pass is left as it is. A failed write is logged as
+`PROGRESS-ERROR` in `alerts.log`, the rest of the pass goes on, and the item is tried again on the next pass.
+
 ## Registered local sender
 
 The host operator registers a dedicated, deterministic Agent Client Protocol
