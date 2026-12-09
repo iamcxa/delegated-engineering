@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const require = createRequire(new URL('../product-map/package.json', import.meta.url))
@@ -112,6 +112,7 @@ async function progress(args) {
   const tasksByCard = new Map()
   const present = new Map()
   const missing = []
+  const unreadable = []
   for (const [slug, path] of cardPaths(cards)) {
     let yaml
     let ids
@@ -120,7 +121,8 @@ async function progress(args) {
       if (!yaml?.has('map')) continue
       ids = new Set(mapIds(yaml))
     } catch (error) {
-      throw new Error(`${path}: ${error.message}`)
+      unreadable.push(`  - ${relative(cards, path)}: ${error.message.split('\n', 1)[0]}`)
+      continue
     }
     const task = `- ${slug} [stage: ${yaml.get('status') ?? 'unset'} | pr: ${yaml.get('pr') || 'none'}]`
     const dangling = []
@@ -148,6 +150,7 @@ async function progress(args) {
   }
   print(root.out)
   if (missing.length) console.log(`\nnot on the map\n${missing.join('\n')}`)
+  if (unreadable.length) console.log(`\ncards whose map: cannot be read\n${unreadable.join('\n')}`)
   return 0
 }
 

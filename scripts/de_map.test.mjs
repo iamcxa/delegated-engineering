@@ -117,3 +117,31 @@ test('de check map and its legacy entry point preserve map-check results', t => 
     assert.equal(result.stdout.includes('good.md: ok'), args.includes(good) && !args[0].endsWith('.missing'))
   }
 })
+
+test('standalone map check uses the running Node even without executables on PATH', t => {
+  const { map, cards, put } = scratch(t)
+  const good = put('good.md', 'map: [slice-a]')
+  const result = spawnSync(process.execPath, [join(root, 'scripts/map_check.mjs'), '--map', map, good], {
+    encoding: 'utf8', cwd: cards, env: { ...process.env, PATH: cards },
+  })
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, `${good}: ok\n`)
+  assert.equal(result.stderr, '')
+})
+
+test('progress reports unreadable card links and still prints valid tasks', t => {
+  const { progress, put } = scratch(t)
+  put('a-block.md', 'status: build\nmap:\n  - slice-a')
+  put('b-malformed.md', 'status: build\nmap: [slice-a')
+  put('z-valid.md', 'status: verify\nmap: [slice-a]')
+  const result = progress('bet-a')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stderr, '')
+  const [tree, unreadable] = result.stdout.split('\ncards whose map: cannot be read\n')
+  assert.match(tree, /Bet \(bet-a\)/)
+  assert.match(tree, /- z-valid \[stage: verify/)
+  assert.doesNotMatch(tree, /a-block|b-malformed/)
+  assert.match(unreadable, /a-block\.md: map: must be a nonempty flow list/)
+  assert.match(unreadable, /b-malformed\.md: Flow sequence/)
+})
