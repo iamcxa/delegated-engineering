@@ -3,10 +3,11 @@
 
   decision_ledger.py STATE                 one JSON line per gate resolution or withdrawal of every card, active and `_archive/`
   decision_ledger.py STATE --gaps TASK     one line per gap in TASK's Captain rulings; exit 1 when there is one
-                                           (`--adr DIR` is the ADR folder; default the `adr-path:` of the workflow page next to STATE, else docs/adr)
+                                           (`--adr DIR` is the ADR folder; default the `adr-path:` of the workflow page, else docs/adr).
+                                           The script never compares his choice with the recommendation; the learn worker reads that.
   decision_ledger.py --reason FILE --task TASK
                                            check a Captain resolution reason before `gate record`: exit 0 when it carries
-                                           exactly one `Override:` line (all fields filled) or `Recommendation: followed`, outside quoted text, and quotes the question open on
+                                           exactly one line `Override: recommended <o>; Captain chose <o>; area: <a>` (all fields filled) or `Recommendation: followed`, and quotes the question open on
                                            TASK (`answering 「<question>」`), 1 when not, 2 on unreadable input
 
 A card is `<slug>.md` or `<slug>/index.md`; its briefing rooms are under `<slug>/`.
@@ -24,51 +25,38 @@ FOLLOWED = "Recommendation: followed"
 PRECEDENT = re.compile(r"Precedent:[ \t]*(?P<text>[^\n]*)")
 PRECEDENT_FORM = re.compile(r"^ADR[ \t]+(?P<n>\d+)[ \t]*(?P<nowords>\(no Words line\))?[ \t]*—[ \t]*「(?P<quote>.+)」")
 WORDS = re.compile(r"^\*\*Words:\*\*[ \t]*「(?P<quote>.+?)」", re.M)
-RECOMMENDED = re.compile(r"(?:\bRecommended option|建議選項|建議選擇)[ \t]*[:：]?[ \t]*(?P<opt>[A-Za-z0-9])(?![A-Za-z0-9])")
-LEADING_CHOICE = re.compile(r"^\s*Q\d+[ \t]+(?P<opt>[A-Za-z0-9])(?![A-Za-z0-9])")
-CHOSE = re.compile(r"Captain chose[ \t]+(?P<opt>[A-Za-z0-9])(?![A-Za-z0-9])")
-LETTER = re.compile(r"^\s*(?:option[ \t]+)?(?P<opt>[A-Za-z0-9])\s*$", re.I)
-QUOTED = re.compile(r"「[^」]*」|`[^`\n]*`|^[ \t]*>.*$", re.M)
-COVERAGE = "covers gate records only; a ruling made outside a gate (feedback, notes, chat) is the reader's check"
+COVERAGE = "covers gate records only; whether his choice differed from the recommendation, and a ruling made outside a gate (feedback, notes, chat), are the reader's check"
 RULING = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Ruling:[ \t]*(?P<ref>[^|\n]+)\|[ \t]*ADR:[ \t]*(?P<adr>[^|\n]*\S)", re.M)
+NONE_REASON = re.compile(r"none[ \t]*—[ \t]*\S")
 
 
 def quotes_bound_question(question, reason):
     return bool(question and norm("answering 「" + question + "」") in norm(reason))
 
 
-def unquoted(text):
-    return QUOTED.sub("", text)
+def without_question(reason, question):
+    """The reason with `answering 「<question>」` removed, whitespace in the question ignored."""
+    if not question or not question.strip():
+        return reason
+    pattern = r"answering\s*「" + r"\s*".join(re.escape(c) for c in "".join(question.split())) + r"\s*」"
+    return re.sub(pattern, "", reason)
 
 
-def declaration(reason):
-    """(kind, problem, override match): exactly one declaration outside quoted evidence, its fields filled."""
-    text = unquoted(reason)
-    over = list(OVERRIDE.finditer(text))
-    followed = text.count(FOLLOWED)
-    if len(over) + followed > 1:
+def declaration(reason, question=None):
+    """(kind, problem, override match): exactly one declaration line, its Override fields filled."""
+    lines = [l.strip().rstrip(" ;.") for l in without_question(reason, question).split("\n")]
+    over = [OVERRIDE.match(l) for l in lines if l.startswith("Override: ")]
+    followed = [l for l in lines if l == FOLLOWED.rstrip(".")]
+    if len(over) + len(followed) > 1:
         return None, "both declarations" if over and followed else "more than one declaration", None
     if not over and not followed:
         return None, "missing declaration", None
     if followed:
         return "followed", None, None
     m = over[0]
-    if any(m.group(f).strip().startswith(("<", ".", "…")) or not m.group(f).strip("<>. …") for f in ("rec", "chose", "area")):
-        return None, "placeholder in the Override fields", m
+    if m is None or any(m.group(f).strip().startswith(("<", ".", "…")) or not m.group(f).strip("<>. …") for f in ("rec", "chose", "area")):
+        return None, "Override fields missing or a placeholder", m
     return "override", None, m
-
-
-def compare(question, reason, conn_quote=None):
-    """True when the recorded choice differs from the recommendation, False when equal, None when not comparable."""
-    rec = RECOMMENDED.search(question or "")
-    found = LEADING_CHOICE.search(reason) or CHOSE.search(unquoted(reason))
-    choice = found.group("opt") if found else None
-    if choice is None and conn_quote:
-        letter = LETTER.match(conn_quote)
-        choice = letter.group("opt") if letter else None
-    if not rec or not choice:
-        return None
-    return rec.group("opt").lower() != choice.lower()
 
 
 def open_question(task):
@@ -110,7 +98,7 @@ def open_question(task):
     return bound, index
 
 
-def check_reason(path, task, conn_quote=None):
+def check_reason(path, task):
     try:
         reason = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
@@ -119,32 +107,24 @@ def check_reason(path, task, conn_quote=None):
     if not reason.strip():
         print("reason: empty file", file=sys.stderr)
         return 2
-    kind, problem, over = declaration(reason)
-    if kind:
-        try:
-            bound, index = open_question(task)
-        except (OSError, UnicodeError, ValueError) as exc:
-            print(f"reason: {exc}", file=sys.stderr)
-            return 2
-        if not quotes_bound_question(bound, reason):
-            print("reason: does not quote the bound question")
-            print(f"next: write answering 「{bound}」 with the bound question copied from {index}; "
-                  "if he answered a different question, gate withdraw and prepare again with the question he answered, then ask him.")
-            return 1
-        differ = compare(bound, reason, conn_quote) if kind == "followed" else None
-        if differ:
-            print("reason: Recommendation: followed, but the choice recorded differs from the recommendation")
-            print("next: write Override: recommended <option>; Captain chose <option>; area: <area>.")
-            return 1
-        if kind == "override":
-            print(f"reason: override (area: {over.group('area').strip()})")
-        else:
-            print("reason: followed" + ("" if differ is False else " (not compared)"))
-        return 0
-    print(f"reason: {problem}")
-    print("next: write exactly one of Override: recommended <option>; Captain chose <option>; area: <area> "
-          "with every field filled, or Recommendation: followed, outside any quoted text.")
-    return 1
+    try:
+        bound, index = open_question(task)
+    except (OSError, UnicodeError, ValueError) as exc:
+        print(f"reason: {exc}", file=sys.stderr)
+        return 2
+    kind, problem, over = declaration(reason, bound)
+    if not kind:
+        print(f"reason: {problem}")
+        print("next: add one line `Override: recommended <option>; Captain chose <option>; area: <area>` with every field filled, "
+              "or the line `Recommendation: followed`.")
+        return 1
+    if not quotes_bound_question(bound, reason):
+        print("reason: does not quote the bound question")
+        print(f"next: write answering 「{bound}」 with the bound question copied from {index}; "
+              "if he answered a different question, gate withdraw and prepare again with the question he answered, then ask him.")
+        return 1
+    print(f"reason: override (area: {over.group('area').strip()})" if kind == "override" else "reason: followed")
+    return 0
 
 
 def unquote(raw):
@@ -260,8 +240,8 @@ def task_rows(slug, path, archived):
             "conn_quote": e.get("conn_quote"),
             "conn_source": e.get("conn_source"),
             "question": question(task_dir, e.get("room")),
-            "override": over.groupdict() if over and declaration(reason)[0] == "override" else None,
-            "followed": declaration(reason)[0] == "followed",
+            "override": over.groupdict() if over and declaration(reason, question(task_dir, e.get("room")))[0] == "override" else None,
+            "followed": declaration(reason, question(task_dir, e.get("room")))[0] == "followed",
         })
     return rows
 
@@ -298,6 +278,18 @@ def added_adrs(text, adr_dir):
     return {n for n in found if adr_dir and adr_dir.is_dir() and list(adr_dir.glob(f"{n:04d}-*.md"))}
 
 
+def mark_clears(ref, mark_ref, mark_adr, added, root):
+    """A `Ruling:` mark clears a resolution when it names its ref and its ADR is an added number, an existing path, or `none — <reason>`."""
+    if not re.search(re.escape(ref) + r"(?!\w)", mark_ref):
+        return False
+    value = mark_adr.strip()
+    if NONE_REASON.match(value):
+        return True
+    if re.fullmatch(r"\d{1,4}", value):
+        return int(value) in added
+    return (root / value).exists()
+
+
 def summaries(task_dir):
     out = []
     for index in sorted(task_dir.glob("review/*/briefing-*/index.json")):
@@ -311,14 +303,14 @@ def summaries(task_dir):
     return out
 
 
-def gaps(state, slug, adr_dir):
-    """(gaps, notes) for one task: notes are resolutions the choice check could not compare."""
+def gaps(state, slug, adr_dir, root=None):
     card = next(((p, a) for s, p, a in cards(state) if s == slug), None)
     if card is None:
         raise ValueError(f"no card for {slug} in {state}")
+    root = root or Path(".")
     text = card[0].read_text()
     task_dir = card[0].parent if card[0].name == "index.md" else card[0].parent / slug
-    out, notes = [], []
+    out = []
     marks = RULING.findall(text)
     added = added_adrs(text, adr_dir)
     for r in task_rows(slug, card[0], card[1]):
@@ -326,20 +318,12 @@ def gaps(state, slug, adr_dir):
             continue
         where = f"{r['stage']} {r['attempt']}"
         reason = r["reason"]
-        kind, problem, _ = declaration(reason)
+        kind, problem, _ = declaration(reason, r["question"])
         if not kind:
             out.append(f"{where}: reason has no usable declaration ({problem})")
-        elif kind == "followed":
-            differ = compare(r["question"], reason, r["conn_quote"])
-            if differ:
-                out.append(f"{where}: {FOLLOWED}, but the choice recorded differs from the question's recommendation")
-            elif differ is None:
-                notes.append(f"{where}: not compared")
         refs = {r["gate"], r["attempt"], *re.findall(r"\bQ\d+\b", reason)} - {None}
-        marked = any(re.search(re.escape(ref) + r"(?!\w)", m_ref) for ref in refs for m_ref, _ in marks)
-        cited = {int(n) for n in re.findall(r"\bADR[ \t]+(\d+)", unquoted(reason))} & added
-        if not (marked or cited):
-            out.append(f"{where}: ruling has no ADR this task added and no Ruling: mark")
+        if not any(mark_clears(ref, m_ref, m_adr, added, root) for ref in refs for m_ref, m_adr in marks):
+            out.append(f"{where}: ruling has no Ruling: mark naming it with an ADR that exists")
     prose = re.sub(r"`[^`\n]*`", "", text) + "\n" + "\n".join(summaries(task_dir))
     for m in PRECEDENT.finditer(prose):
         form = PRECEDENT_FORM.match(m.group("text").strip())
@@ -355,15 +339,25 @@ def gaps(state, slug, adr_dir):
             out.append(f"Precedent: ADR {form.group('n')} has a Words line but is quoted as having none")
         elif not form.group("nowords") and norm(quote) != norm(recorded):
             out.append(f"Precedent: ADR {form.group('n')} quote is not its Words line")
-    return out, notes
+    return out
+
+
+def repo_root(state):
+    state = state.resolve()
+    return state.parents[2] if state.name == ".spacedock-state" else state.parents[1]
 
 
 def adr_folder(state):
-    """The ADR folder of the workflow whose state checkout this is: `adr-path:` of its page, else docs/adr, from the repository root."""
-    root = state.resolve().parents[2] if len(state.resolve().parents) > 2 else Path(".")
-    page = state.resolve().parent / "README.md"
-    found = re.search(r"^adr-path:[ \t]*(\S+)", page.read_text(), re.M) if page.is_file() else None
-    return root / (found.group(1) if found else "docs/adr")
+    """The ADR folder of the workflow whose state this is: `adr-path:` of its page, else docs/adr.
+
+    Split-root state sits in docs/<w>/.spacedock-state with the page at docs/<w>/README.md; inline state is docs/<w> itself."""
+    state = state.resolve()
+    pages = (state.parent / "README.md", state / "README.md") if state.name == ".spacedock-state" else (state / "README.md",)
+    for page in pages:
+        found = re.search(r"^adr-path:[ \t]*(\S+)", page.read_text(), re.M) if page.is_file() else None
+        if found:
+            return repo_root(state) / found.group(1)
+    return repo_root(state) / "docs" / "adr"
 
 
 def main(argv=None):
@@ -374,12 +368,11 @@ def main(argv=None):
     mode.add_argument("--gaps", metavar="TASK", help="report the gaps in one task's Captain rulings")
     ap.add_argument("--task", type=Path, help="task card or folder (with --reason)")
     ap.add_argument("--adr", type=Path, help="ADR folder (with --gaps)")
-    ap.add_argument("--conn-quote", help="the delegated record's --conn-quote, compared when it is just an option letter (with --reason)")
     args = ap.parse_args(argv)
     if args.reason is not None:
         if args.task is None:
             ap.error("--task is required with --reason")
-        return check_reason(args.reason, args.task, args.conn_quote)
+        return check_reason(args.reason, args.task)
     if args.state is None:
         ap.error("state is required unless --reason is used")
     if not args.state.is_dir():
@@ -388,13 +381,11 @@ def main(argv=None):
     if args.gaps is not None:
         adr_dir = args.adr or adr_folder(args.state)
         try:
-            found, notes = gaps(args.state, args.gaps, adr_dir)
+            found = gaps(args.state, args.gaps, adr_dir, repo_root(args.state))
         except (OSError, UnicodeError, ValueError) as exc:
             print(f"gaps: {exc}", file=sys.stderr)
             return 2
         for line in found:
-            print(f"{args.gaps}  {line}")
-        for line in notes:
             print(f"{args.gaps}  {line}")
         print(COVERAGE)
         return 1 if found else 0

@@ -72,7 +72,7 @@ When he chooses differently from the recommendation, FO writes
 resolution reason, so later workers find past rulings with `git grep 'Override:'` in
 the state checkout. A revise asking for what FO did not recommend, and his approval of a
 recommendation FO revised after pushback, also owe one, on the task they concern.
-Otherwise the reason carries `Recommendation: followed`. Exactly one declaration, written outside any quoted text, with every Override field filled; the reason also quotes the gate question as `answering 「<question>」`, starts with `Q<n> <option>` when he answered by letter, and the question states `Recommended option <X>`, so the check can compare them. Whoever records his answer, his own or delegated, runs the check before `gate record`. Before `gate record --actor person:captain`,
+Otherwise the reason carries `Recommendation: followed`. A declaration is a line that begins with `Override: ` (all three fields filled, no `<placeholder>`) or a line that is exactly `Recommendation: followed`; exactly one per reason, and a mention inside a sentence or a quote is not one. The reason also quotes the gate question as `answering 「<question>」`. Whoever records his answer, his own or delegated, runs the check before `gate record`. The script checks only that form; whether his choice differed from the recommendation is read by the learn worker from each resolution and its question.
 FO writes the reason to a file and runs
 `python3 <package>/scripts/decision_ledger.py --reason <file> --task <task>`; nonzero holds the record.
 
