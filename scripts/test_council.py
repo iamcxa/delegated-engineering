@@ -288,6 +288,43 @@ class ReplacementTest(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertIn("unfilled seat recorded out", out)
 
+    def test_review_round_one_rejects_malformed_members_and_names_the_line(self):
+        lines = ("- claude-sonnet-5-5 (medium): A\n"
+                 "- gpt-6.2-sol (high): A\n"
+                 "- gemini-4-neon (medium): out — quota\n")
+        for bad in ("- gpt-6.2-astra (high) for gemini-4-neon (medium): his H2: B — z",
+                    "- gpt-6.2-astra (high) for  gemini-4-neon : his H2: B — z",
+                    "- gpt-6.2-astra (high) replacing gemini-4-neon: his H2: B — z",
+                    "  * unreadable member", "+ incomplete member"):
+            with self.subTest(bad=bad):
+                code, output = self.tally(lines + bad + "\n", options="2")
+                self.assertEqual(code, 2)
+                self.assertIn(bad.strip(), output)
+        self.assertEqual(self.tally(lines + "- gpt-6.2-astra (high) for gemini-4-neon: his H2: B — z\n",
+                                    options="2"), (0, "his A: gpt-6.2-astra names PROTOCOL H2"))
+
+    def test_review_round_one_requires_two_families_to_cast_votes(self):
+        lines = members("out — quota", "A", "out — quota")
+        vote = "- gpt-6.2-sol (high) for gemini-4-neon: A — agrees\n"
+        for attempt in ("", "- claude-sonnet-5-5 (medium) for gemini-4-neon: out — quota too\n"):
+            with self.subTest(attempt=attempt):
+                code, output = self.tally(lines + attempt + vote)
+                self.assertEqual(code, 2)
+                self.assertIn("at least two model families", output)
+
+    def test_review_round_one_an_out_replacement_leaves_the_seat_open(self):
+        lines = members("A", "B", "out — quota")
+        lines += "- gpt-6.2-sol (high) for gemini-4-neon: out — quota too\n"
+        self.assertEqual(self.tally(lines), (0, "his A: the two members chose different options"))
+        lines += "- claude-sonnet-5-5 (medium) for gemini-4-neon: B — agrees\n"
+        self.assertEqual(self.tally(lines), (0, "ruled B"))
+
+    def test_review_round_one_workflow_pages_say_when_to_record_a_seat_out(self):
+        for page in ("docs/council/README.md", "workflows/council/workflow/README.md"):
+            with self.subTest(page=page):
+                deliberate = (HERE.parent / page).read_text().split("### `deliberate`", 1)[1].split("###", 1)[0]
+                self.assertRegex(deliberate, r"quota is out after any route .?MODELS\.md.? gives it, or it failed twice")
+
     def test_claude_via_antigravity_counts_in_its_original_seat(self):
         lines = ("- claude-sonnet-5-5 (medium): B — same model via Antigravity\n"
                  "- gpt-6.2-sol (high): A — first view\n"
