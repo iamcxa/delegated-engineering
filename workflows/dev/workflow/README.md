@@ -31,7 +31,7 @@ stages:
 
 # Development workflow
 
-A repository adopts this file as `docs/dev/README.md`. One task is one outcome he can accept. He decides once, on the task’s scope; after that the mechanism carries it to the merge (PROTOCOL 11), and the close of a task is refused until its learn stage was dispatched and its learning entry can be read. What binds: PROTOCOL.md at the plugin root.
+A repository adopts this file as `docs/dev/README.md`. One task is one outcome he can accept. He decides once, on the task’s scope; after that the mechanism carries it to the merge (PROTOCOL 11), and a closed task without a readable learning entry is reported after the call. What binds: PROTOCOL.md at the plugin root.
 
 ## Schema
 
@@ -81,7 +81,7 @@ The first officer opens a review of the task's pull request in the review workfl
 
 ### `learn`
 
-After the merge, a fresh worker that did not build, verify or review the task is dispatched with `delegated-engineering:learn`. Its dispatch commit (in the state checkout when the workflow has one) and its entry, committed on the trunk, are what let the task close: on Claude Code a hook (`scripts/learn.py guard`) refuses `merge guard`, a terminal `status --set`, `--archive`, and an Edit or Write that sets the last stage's `status:` line, while either is missing. The hook reads commands, so a close made another way (a script, `sed`, a variable) passes it; at each session start `scripts/learn.py check` lists any closed task that has neither. Neither proves who wrote the entry: a commit with the right subject made by the first officer satisfies both. On a host without hooks only that check, run by hand, shows a skipped learn.
+After the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh worker with `delegated-engineering:learn`, recording its dispatch stamp before any state commit. Once its entry is merged on the trunk, close the task. Run one command per call. The Bash post-call hook reports a closed task without a readable trunk entry and asks for it to be reopened. Before an Edit or Write sets the last-stage status, the pre-call hook refuses it if the fetched trunk has no readable entry. Session start checks the same proof. The dispatch subject dates the learn stage but is not proof of learning. These checks do not prove who wrote the entry. On a host without hooks, run `scripts/learn.py check` by hand.
 
 - **Outputs:** one entry appended under `# Entries` of the project's `LEARNING.md`, its numbers printed by `scripts/learn.py entry`, its `Hurt:` and `Skipped:` lines each resting on a quoted record.
 - **Bad:** a number typed by hand; `Hurt:` written from the first officer's account instead of the records; an entry for a task whose pull request is not merged.

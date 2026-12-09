@@ -81,7 +81,7 @@ The first officer opens a review of the task's pull request in the review workfl
 
 ### `learn`
 
-Every task passes here. The first officer runs `delegated-engineering:learn` on the task. On Claude Code a hook of this plugin (`scripts/learn.py guard`) refuses the command that closes a task with no entry in `LEARNING.md`; on a host without hooks nothing refuses it.
+After the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh worker with `delegated-engineering:learn`, recording its dispatch stamp before any state commit. Once its entry is merged on the trunk, close the task. Run one command per call. The Bash post-call hook reports a closed task without a readable trunk entry and asks for it to be reopened. Before an Edit or Write sets the last-stage status, the pre-call hook refuses it if the fetched trunk has no readable entry. Session start checks the same proof. The dispatch subject dates the learn stage but is not proof of learning. These checks do not prove who wrote the entry. On a host without hooks, run `scripts/learn.py check` by hand.
 
 - **Outputs:** one entry appended to the project's `LEARNING.md`, with the task's numbers; where the entry count calls for it, one change opened in the learning workflow (`docs/learn`); where a trial is due, it is read and closed.
 - **Bad:** an entry with no evidence; a rule added with no line removed or pain named.

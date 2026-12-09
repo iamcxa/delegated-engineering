@@ -7,10 +7,10 @@
                                             every entry after <key> (a `<workflow dir>/<slug>`), the median of each
                                             number, and how many tasks came back; exit 1 on an entry after <key> that
                                             cannot be read, or on a <key> that is not there
-  learn.py check [<project root>]           every closed task has a learn dispatch and a readable entry; exit 1 lists
+  learn.py check [<project root>]           every closed task has a readable entry on the trunk; exit 1 lists
                                             the ones that do not. `--hook` prints the same for a session start and exits 0
-  learn.py guard                            a host hook: one tool call as JSON on stdin; exit 2 refuses the call that
-                                            closes a task whose learning is missing
+  learn.py guard [--after]                  host hooks: before a direct edit or after a Bash call; exit 2 reports
+                                            a close whose learning is missing
 
 Numbers and where they come from, reading only commits that touch the task's workflow folder. minutes: from the
 first commit `dispatch|advance: <slug> entering build` to the pull request's merge time (`gh`), else to the first
@@ -19,15 +19,19 @@ counts, as a fresh one's `dispatch` does. gate_attempts: gate attempts recorded 
 fixed, declined: the `F<n> |` lines of the closed review cards whose `task:` is this slug, `unknown` when a card is
 open or its `findings:` disagrees with its lines; 0 only from a card with no line, `verdict: PASSED` and `findings: 0`.
 A number that cannot be read is `unknown`, never 0. Questions put to him in chat are in no record and are not counted.
-came back: a commit on the trunk that reverts the task's merge commit. A task closes only on an entry committed to
-the trunk's LEARNING.md, and only after a `dispatch:` (a fresh worker, never `advance:`) entering learn.
+came back: a commit on the trunk that reverts the task's merge commit. Close proof is a readable entry in the
+trunk's LEARNING.md. The learn dispatch subject dates the stage for the measure, not the close proof.
 """
 import json
+import fcntl
+import hashlib
+import io
+import os
 import re
-import shlex
-import statistics
 import subprocess
 import sys
+import tempfile
+from contextlib import redirect_stderr
 from datetime import datetime
 from pathlib import Path
 
@@ -38,6 +42,7 @@ FIELDS = ("minutes", "returns", "gate_attempts", "findings", "fixed", "declined"
 ENTRY = re.compile(r"^## (\S+/\S+) (\S+) " + " ".join(rf"{f}=(\S+)" for f in FIELDS) + r" pr=(\S+) merge=(\S+)$")
 ENTERING = "^({kinds}): {slug} entering {stage}( |$)"
 MIN_N = 5
+FETCH_TIMEOUT = 3
 
 
 def git(where, *args):
@@ -238,6 +243,8 @@ def came_back(root, entry):
 
 
 def numbers(path, since=None):
+    import statistics
+
     text = Path(path).read_text(errors="replace")
     entries, problems = read_entries(text)
     if since:
@@ -262,40 +269,96 @@ def numbers(path, since=None):
 
 
 def task_pages(root):
-    return [p for p in Path(root).glob("*/*/README.md") if field(front(p), "entity-type") == "task"] + \
-           [p for p in Path(root).glob("*/README.md") if field(front(p), "entity-type") == "task"]
+    paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                "--", ":(glob)**/README.md").split("\0")
+    return [page for name in sorted(set(paths) - {""})
+            if not re.fullmatch(r"workflows/[^/]+/workflow/README\.md", name)
+            and (page := root / name).is_file() and field(front(page), "entity-type") == "task"]
 
 
-def learning_file(root):
-    return Path(root) / "LEARNING.md"
+def task_project(start):
+    root = main_root(Path(start).resolve())
+    for candidate in (root, *(p for p in root.parents if (p / ".git").exists())):
+        pages = task_pages(candidate)
+        if pages:
+            return candidate, pages
+    return root, []
 
 
-def missing(root, folder, slug):
-    """Why this task may not be closed yet, or ''."""
-    if find_card(folder, slug) and not enterings(folder, slug, "learn", "dispatch"):
-        return f"{slug}: no commit `dispatch: {slug} entering learn` (a fresh worker); dispatch the learn stage before closing it"
-    book, trunk = learning_file(root), trunk_of(folder)
-    shown = subprocess.run(["git", "-C", str(root), "show", f"{trunk}:{book.name}"], capture_output=True, text=True,
-                           errors="replace")
-    if shown.returncode != 0:
-        return f"{slug}: no LEARNING.md committed on {trunk} at {root}; create it from the plugin's template and run the learn stage"
+def fetch_trunk(root, source):
+    import signal
+    import uuid
+
+    ref = f"refs/worktree/de-learn/{uuid.uuid4().hex}"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "",
+           "SSH_ASKPASS_REQUIRE": "never"}
+    args = ["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+            "--refmap=", "--no-auto-maintenance", "--no-prune", "--no-recurse-submodules", "origin",
+            f"{source}:{ref}"]
+    try:
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              text=True, errors="replace", env=env, start_new_session=True) as fetch:
+            try:
+                _, error = fetch.communicate(timeout=FETCH_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(fetch.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                fetch.wait()
+                return None, f"timed out after {FETCH_TIMEOUT}s"
+            if fetch.returncode:
+                return None, error.strip()
+        return git(root, "rev-parse", "--verify", f"{ref}^{{commit}}"), ""
+    finally:
+        git(root, "update-ref", "-d", ref)
+
+
+def trunk_proof(root, folder):
+    trunk = trunk_of(folder)
+    remotes = git(root, "remote").splitlines()
+    if "origin" in remotes:
+        ref = f"origin/{trunk}"
+        source = "HEAD" if trunk == "HEAD" else f"refs/heads/{trunk}"
+        sha, error = fetch_trunk(root, source)
+        if sha is None:
+            return None, f"fetch failed; trunk proof unavailable ({error})"
+    elif not remotes:
+        ref = trunk
+        tree = "HEAD" if trunk == "HEAD" else f"refs/heads/{trunk}"
+        print(f"no remote; using local {trunk}", file=sys.stderr)
+        sha = git(root, "rev-parse", "--verify", f"{tree}^{{commit}}")
+    else:
+        return None, "no origin remote; trunk proof unavailable"
+    if not sha:
+        return None, f"{ref}: trunk proof unavailable"
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{sha}:LEARNING.md"],
+                           capture_output=True, text=True, errors="replace")
+    if shown.returncode:
+        listed = subprocess.run(["git", "-C", str(root), "ls-tree", sha, "--", "LEARNING.md"],
+                                capture_output=True, text=True)
+        if listed.returncode == 0 and not listed.stdout:
+            return set(), ref
+        return None, f"{ref}:LEARNING.md unavailable"
     entries, problems = read_entries(shown.stdout)
-    problems = [p[1] for p in problems]
-    key = key_of(folder, slug)
-    if key not in [e["key"] for e in entries]:
-        bad = [p for p in problems if p.startswith(f"cannot read entry: ## {key} ")]
-        return f"{slug}: no readable entry `## {key} ...` in {book} as committed on {trunk}" + (f" ({bad[0]})" if bad else "")
-    mine = [p for p in problems if p.startswith(key + ":")]
-    return f"{slug}: {mine[0]}" if mine else ""
+    invalid = {p[1].split(":", 1)[0] for p in problems}
+    return {e["key"] for e in entries if e["key"] not in invalid}, ref
+
+
+def missing(root, folder, slug, proof):
+    entries, ref = proof
+    key = f"{folder.relative_to(root).as_posix()}/{slug}"
+    return "" if key in entries else f"{key}: no readable entry in {ref}:LEARNING.md"
 
 
 def check(root):
-    root, found = main_root(root), []
+    root, pages = task_project(root)
+    found, proofs = [], {}
     note = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") or root) / "de-learn-errors.log"
-    if note.is_file():
-        lines = note.read_text(errors="replace").splitlines()
+    lines = note.read_text(errors="replace").splitlines() if note.is_file() else []
+    if lines:
         found.append(f"the closing guard failed {len(lines)} time(s) and let the call through; last: {lines[-1][:160]} ({note})")
-    for page in task_pages(root):
+    for page in pages:
         names = stages(page)
         last = names[-1] if names else "done"
         folder = page.parent
@@ -306,10 +369,18 @@ def check(root):
             continue
         cards = [c for c in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"),
                  *base.glob("_archive/*/index.md")] if c.name != "README.md"]
+        trunk = trunk_of(folder)
+        if trunk not in proofs:
+            proofs[trunk] = trunk_proof(root, folder)
+        proof = proofs[trunk]
+        if proof[0] is None:
+            if proof[1] not in found:
+                found.append(proof[1])
+            continue
         for card in cards:
             slug = card.stem if card.name != "index.md" else card.parent.name
             if "_archive" in card.parts or field(front(card), "status") == last:
-                why = missing(root, folder, slug)
+                why = missing(root, folder, slug, proof)
                 if why:
                     found.append(why)
     return found
@@ -330,64 +401,267 @@ def closing(call, root):
                     re.search(rf"^status:[ \t]*{last}[ \t]*$", text, re.M):
                 hits.append((page.parent, path.stem if path.name != "index.md" else path.parent.name))
         return hits
-    command = data.get("command", "")
-    try:
-        lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|")
-        lexer.whitespace_split = True
-        words = list(lexer)
-    except ValueError:
-        words = command.split()
-    words = [w for part in words for w in (part.split("=", 1) if re.match(r"--(set|archive|workflow-dir|verdict)=", part) else [part])]
-    segments = [[]]
-    for w in words:
-        if re.fullmatch(r"[;&|]+", w):
-            segments.append([])
-        else:
-            segments[-1].append(w)
-    slugs = set()
-    for words in segments:
-        given = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "--workflow-dir"), None)
-        for i, w in enumerate(words):
-            if w == "guard" and i and words[i - 1] == "merge":
-                part, rest = [], iter(words[i + 1:])
-                for nxt in rest:
-                    if nxt in ("--verdict", "--workflow-dir"):
-                        next(rest, None)
-                    part.append(nxt)
-                named = [x for x in part if not x.startswith("-")]
-                if named and "--rework" not in part:
-                    slugs.add((given, named[0], None))
-            if w == "--archive" and i + 1 < len(words):
-                slugs.add((given, words[i + 1], None))
-            if w == "--set" and i + 1 < len(words):
-                rest = []
-                for nxt in words[i + 2:]:
-                    if nxt.startswith("-"):
-                        break
-                    rest.append(nxt)
-                slugs.add((given, words[i + 1], tuple(rest)))
-    for given, slug, sets in slugs:
-        for page in pages:
-            if given and in_trunk(Path(call.get("cwd") or ".") / given)[0] != page.parent.resolve():
-                continue
-            last = (stages(page) or ["done"])[-1]
-            if sets is not None and f"status={last}" not in sets:
-                continue
-            if find_card(page.parent, slug):
-                hits.append((page.parent, slug))
     return hits
 
 
 def guard(call):
     data = call.get("tool_input") or {}
-    quick = str(data.get("command") or "") + str(data.get("new_string") or "") + str(data.get("content") or "") + \
+    quick = str(data.get("new_string") or "") + str(data.get("content") or "") + \
         "".join(str(e.get("new_string") or "") for e in data.get("edits") or [])
-    if not re.search(r"guard|--set|--archive|status:", quick):
+    if call.get("tool_name", "Bash") not in ("Edit", "Write", "MultiEdit") or "status:" not in quick:
         return 0, ""
     root = main_root(call.get("cwd") or ".")
-    why = [missing(root, folder, slug) for folder, slug in closing(call, root)]
-    why = [w for w in why if w]
+    why = []
+    for folder, slug in closing(call, root):
+        try:
+            cards_folder(folder)
+        except SystemExit:
+            return 2, f"{folder}: its cards cannot be read"
+        proof = trunk_proof(root, folder)
+        if proof[0] is None:
+            return 0, proof[1]
+        if reason := missing(root, folder, slug, proof):
+            why.append(reason)
     return (2, "; ".join(why) + ". Run delegated-engineering:learn; do not close the task another way.") if why else (0, "")
+
+
+def read_json(path):
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict):
+        raise ValueError("expected an object")
+    return value
+
+
+def write_json(path, value):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump(value, handle)
+            handle.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def file_stamp(path):
+    stat = path.stat()
+    return [stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def checkout_stamp(base):
+    anchor = base / ".git"
+    stamp = file_stamp(anchor)
+    return stamp[:2] if anchor.is_dir() else stamp
+
+
+def state_checkout(root, page, cached):
+    stamp = file_stamp(page)
+    if isinstance(cached, list) and len(cached) == 4 and cached[0] == stamp and isinstance(cached[1], str):
+        base = Path(cached[1])
+        try:
+            if base.is_absolute() and base.is_dir() and (cached[2] is None or checkout_stamp(base) == cached[2]):
+                return base, cached
+        except OSError:
+            pass
+    base, backend = state_root.resolve(root, page.parent.relative_to(root).as_posix(), "learn.py")
+    anchor = checkout_stamp(base) if backend == "split-root" else None
+    return base, [stamp, str(base), anchor, (stages(page) or ["done"])[-1]]
+
+
+def card_slug(name):
+    parts = name.split("/")
+    if parts[0] == "_archive":
+        parts = parts[1:]
+    if len(parts) == 1 and parts[0].endswith(".md") and parts[0] not in ("README.md", "index.md"):
+        return parts[0][:-3]
+    if len(parts) == 2 and parts[1] == "index.md" and not parts[0].startswith("_"):
+        return parts[0]
+    return None
+
+
+def terminal_at(base, rev, slug, last):
+    for name in (f"{slug}.md", f"{slug}/index.md", f"_archive/{slug}.md", f"_archive/{slug}/index.md"):
+        text = git(base, "show", f"{rev}:./{name}")
+        if text and (name.startswith("_archive/") or (text.startswith("---") and
+                      field(text.split("---", 2)[1], "status") == last)):
+            return True
+    return False
+
+
+def saved_state(marker):
+    saved = read_json(marker)
+    head, pending, last = saved.get("head"), saved.get("pending"), saved.get("last", "")
+    if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head)
+            and isinstance(last, str) and isinstance(pending, list)
+            and all(isinstance(slug, str) and slug for slug in pending)):
+        raise ValueError("invalid state marker")
+    return saved
+
+
+def scan_state(base, marker, last, known_pending=()):
+    head = git(base, "rev-parse", "--verify", "HEAD")
+    if not head:
+        raise ValueError("cannot read state HEAD")
+    try:
+        saved = saved_state(marker)
+    except FileNotFoundError:
+        saved = {"head": head, "pending": [slug for slug in known_pending if terminal_at(base, head, slug, last)],
+                 "last": last}
+        write_json(marker, saved)
+        return saved
+    except ValueError:
+        saved = {}
+    old = saved.get("head")
+    same_stage = saved.get("last", last) == last
+    if old == head and same_stage:
+        return saved
+    pending = set(saved.get("pending", []))
+    changed = None
+    if old and same_stage:
+        changed = subprocess.run(["git", "-C", str(base), "diff", "--no-renames",
+                                  "--relative", "--name-only", "-z", old, head, "--", "."],
+                                 capture_output=True, text=True)
+    compare = changed is not None and changed.returncode == 0
+    if not compare:
+        changed = subprocess.run(["git", "-C", str(base), "ls-tree", "-r", "--name-only", "-z",
+                                  head, "--", "."], capture_output=True, text=True)
+        if changed.returncode:
+            raise ValueError("cannot read committed cards")
+    pending.update(slug for name in changed.stdout.split("\0") if (slug := card_slug(name))
+                   and (not compare or not terminal_at(base, old, slug, last)))
+    saved = {"head": head, "pending": sorted(slug for slug in pending if terminal_at(base, head, slug, last)),
+             "last": last}
+    write_json(marker, saved)
+    return saved
+
+
+def cached_pending(row):
+    pending = row.get("pending", []) if isinstance(row, dict) else []
+    return [slug for slug in pending if isinstance(slug, str) and slug] if isinstance(pending, list) else []
+
+
+def unreadable(key, token, previous, reason):
+    row = previous if isinstance(previous, dict) else {"location": previous}
+    marker, pending = row.get("marker"), cached_pending(row)
+    location = row.get("location")
+    if not marker and isinstance(location, list) and len(location) == 4:
+        checkout = git(location[1], "rev-parse", "--absolute-git-dir")
+        if checkout:
+            marker = str(Path(checkout) / f"de-learn-after-{token}.json")
+    if isinstance(marker, str):
+        try:
+            pending = saved_state(Path(marker))["pending"]
+        except (OSError, ValueError):
+            pass
+    row = {"unavailable": reason, "marker": marker, "pending": pending}
+    if pending:
+        cards = ", ".join(f"{key}/{slug}" for slug in pending)
+        return row, f"Pending closes for {cards}: its cards cannot be read ({reason})"
+    return row, reason if row != previous else ""
+
+
+def after(root):
+    root, pages = task_project(root)
+    if not pages:
+        return [], []
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return [], ["cannot locate the Git common directory; no closed task checked"]
+    cache = Path(common) / "de-learn-workflows.json"
+    try:
+        cached = read_json(cache)
+    except (OSError, ValueError):
+        cached = {}
+    updated, proofs, problems, unavailable, scans = {}, {}, [], [], []
+    for page in pages:
+        folder = page.parent
+        key = folder.relative_to(root).as_posix()
+        token = hashlib.sha256(key.encode()).hexdigest()[:16]
+        previous = cached.get(key)
+        stderr = io.StringIO()
+        try:
+            with redirect_stderr(stderr):
+                location = previous.get("location") if isinstance(previous, dict) else previous
+                base, row = state_checkout(root, page, location)
+            checkout = git(base, "rev-parse", "--absolute-git-dir")
+            if not checkout or (row[2] is not None and Path(checkout) == Path(common)):
+                raise ValueError("cannot locate its state Git checkout")
+            marker = Path(checkout) / f"de-learn-after-{token}.json"
+            lock = marker.with_suffix(".lock")
+            last = row[3]
+            with lock.open("a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                pending = scan_state(base, marker, last, cached_pending(previous))["pending"]
+            updated[key] = {"location": row, "marker": str(marker), "pending": pending}
+            if pending:
+                scans.append((folder, key, base, marker, lock, last, set(pending)))
+        except (SystemExit, OSError, ValueError) as error:
+            reason = stderr.getvalue().strip() or f"{key}: its cards cannot be read ({error})"
+            updated[key], message = unreadable(key, token, previous, reason)
+            if message:
+                unavailable.append(message)
+    for folder, key, base, marker, lock, last, first_pending in scans:
+        try:
+            trunk = trunk_of(folder)
+            if trunk not in proofs:
+                proofs[trunk] = trunk_proof(root, folder)
+            proof = proofs[trunk]
+            if proof[0] is None:
+                unavailable.append(proof[1])
+                continue
+            with lock.open("a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                saved = scan_state(base, marker, last, updated[key]["pending"])
+                resolved = set()
+                for slug in saved["pending"]:
+                    if slug in first_pending:
+                        if why := missing(root, folder, slug, proof):
+                            problems.append(why + "; reopen it")
+                        else:
+                            resolved.add(slug)
+                pending = [slug for slug in saved["pending"] if slug not in resolved]
+                if resolved:
+                    write_json(marker, {**saved, "pending": pending})
+                updated[key]["pending"] = pending
+        except (OSError, ValueError) as error:
+            reason = f"{key}: cannot check for closes ({error})"
+            token = hashlib.sha256(key.encode()).hexdigest()[:16]
+            updated[key], message = unreadable(key, token, updated[key], reason)
+            if message:
+                unavailable.append(message)
+    if updated != cached:
+        try:
+            write_json(cache, updated)
+        except OSError:
+            pass
+    return problems, list(dict.fromkeys(unavailable))
+
+
+def guard_log(root, mode, error):
+    detail = f"{type(error).__name__}: {error}"
+    print(f"learn.py {mode} could not judge this call ({detail}); it was let through", file=sys.stderr)
+    start = Path(root if isinstance(root, (str, Path)) else ".").resolve()
+    try:
+        common = git(start, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    except OSError:
+        common = ""
+    try:
+        if not common:
+            for folder in (start, *start.parents):
+                anchor = folder / ".git"
+                if anchor.is_dir():
+                    common = anchor
+                    break
+                if anchor.is_file() and (pointer := anchor.read_text().strip()).startswith("gitdir: "):
+                    gitdir = folder / pointer.removeprefix("gitdir: ")
+                    ref = gitdir / "commondir"
+                    common = (gitdir / ref.read_text().strip()).resolve() if ref.is_file() else gitdir
+                    break
+        note = Path(common or start) / "de-learn-errors.log"
+        with note.open("a") as handle:
+            handle.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {mode}: {detail}\n")
+    except OSError:
+        pass
 
 
 def main(argv):
@@ -407,20 +681,28 @@ def main(argv):
         rest = [a for a in argv[2:] if a != "--hook"]
         found = check(rest[0] if rest else ".")
         if found:
-            print("Closed tasks with no learning (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
+            print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
         return 0 if hook or not found else 1
-    elif argv[1:2] == ["guard"]:
+    elif argv[1:3] == ["guard", "--after"]:
+        root = "."
         try:
-            code, why = guard(json.load(sys.stdin))
-        except Exception as error:  # a guard that crashes shut would refuse every tool call, so it passes and says so
-            print(f"learn.py guard could not judge this call ({type(error).__name__}: {error}); it was let through",
-                  file=sys.stderr)
-            try:
-                note = Path(git(".", "rev-parse", "--git-common-dir") or ".") / "de-learn-errors.log"
-                with note.open("a") as handle:
-                    handle.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} guard: {type(error).__name__}: {error}\n")
-            except OSError:
-                pass
+            call = json.load(sys.stdin)
+            root = call.get("cwd") or "."
+            problems, unavailable = after(root)
+            if problems or unavailable:
+                print("\n".join(problems + unavailable), file=sys.stderr)
+                return 2
+        except Exception as error:
+            guard_log(root, "guard --after", error)
+        return 0
+    elif argv[1:2] == ["guard"]:
+        root = "."
+        try:
+            call = json.load(sys.stdin)
+            root = call.get("cwd") or "."
+            code, why = guard(call)
+        except Exception as error:
+            guard_log(root, "guard", error)
             return 0
         if why:
             print(why, file=sys.stderr)
