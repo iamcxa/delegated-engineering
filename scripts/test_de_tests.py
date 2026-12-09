@@ -107,6 +107,13 @@ class CheckTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_check(), (1, {('errors.test.mjs', n) for n in (1, 2, 3)}))
 
+    def test_one_word_pattern_is_not_refused(self):
+        self.write('base', 'x')
+        self.commit()
+        self.write('word.test.mjs', "assert.match(result.stderr, /missing/);\nassert.match(result.stderr, /^missing-word$/i);\nassert.match(result.stderr, /two words/);\nassert.match(result.stderr, /miss+ing/);\nassert.match(result.stderr, /miss.ng/);\nassert.match(result.stderr, /\\d+/);\nassert.match(result.stderr, /PORT=<port>/);\nassert.throws(run, /usage here/);\nassert.equal(result.stderr, 'one-word');\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('word.test.mjs', n) for n in (3, 4, 5, 6, 7, 8)}))
+
     def test_long_regular_expression_finishes(self):
         self.write('base', 'x')
         self.commit()

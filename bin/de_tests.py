@@ -204,7 +204,7 @@ def js_assertions(text):
             continue
         literals = [m.group(2) for m in re.finditer(r'([\'"`])((?:\\.|(?!\1)[^\\])*?)\1', value) if len(m.group(2).split()) > 1]
         regex = re.match(r'\s*/((?:\\.|[^/\\])+)/[a-z]*', value)
-        if regex:
+        if regex and not re.fullmatch(r'\^?[A-Za-z0-9_-]+\$?', regex.group(1)):
             literals.append(regex.group(1))
         if literals:
             yield text.count('\n', 0, start) + 1, text.count('\n', 0, end) + 1, literals, subject, kind
