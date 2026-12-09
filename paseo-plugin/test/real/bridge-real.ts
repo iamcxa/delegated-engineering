@@ -18,7 +18,7 @@ const answer = bridgeCards.output.parse(await handlers.get(bridgeCards)!({ works
 
 const read = (...args: string[]) => JSON.parse(execFileSync(args[0], args.slice(1), { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 }));
 const workflows = ['dev', 'review', 'plan', 'council'];
-const records = new Map<string, { status: string; title: string; pr: string; worktree: string }>();
+const records = new Map<string, { status: string; title: string; pr: string; worktree: string; verdict: string; completed: string }>();
 const listed = new Map<string, number>();
 for (const workflow of workflows) {
   const entities = read('spacedock', 'status', '--workflow-dir', `docs/${workflow}`, '--all-fields', '--json', '--limit', '0').entities as Record<string, string>[];
@@ -47,14 +47,17 @@ const check = (row: string, field: string, held: boolean, shown: boolean, reason
   if (held && !shown) unknown.push(`${row} ${field}`);
   if (!held && !shown && !reason) unexplained.push(`${row} ${field}`);
 };
+const mismatched: string[] = [];
 for (const card of answer.cards) {
   const id = card.workflow + '/' + card.slug;
+  const named = agents.find(agent => card.worker && agent.id.startsWith(card.worker.id));
+  if (named?.stage && named.stage !== card.stage) mismatched.push(id);
   const record = records.get(id);
   assert.ok(record, `${id} is not listed by spacedock status`);
   check(id, 'stage', !!record.status, !!card.stage, card.missing.stage);
   check(id, 'title', !!record.title, !!card.title, undefined);
   check(id, 'stageSince', card.steps.some(step => step.event === 'opened' || step.event === 'stage'), !!card.stageSince, card.missing.stageSince);
-  const worker = agents.filter(agent => agent.task === card.slug || (record.worktree && agent.cwd === join(root, record.worktree)));
+  const worker = agents.filter(agent => agent.task === card.slug || (record.worktree && agent.cwd === join(root, record.worktree))).filter(agent => !agent.stage || agent.stage === card.stage);
   check(id, 'worker', worker.length > 0, !!card.worker, card.missing.worker);
   check(id, 'firstOfficer', worker.some(agent => agent.parent), !!card.firstOfficer, card.missing.firstOfficer);
   check(id, 'pr', prNumber(record.pr) !== undefined, !!card.pr, card.missing.pr);
@@ -62,11 +65,22 @@ for (const card of answer.cards) {
 const openByWorkflow = new Map<string, number>();
 for (const [id, record] of records) {
   const workflow = id.split('/')[0];
-  if (!terminal.get(workflow)!.has(record.status)) openByWorkflow.set(workflow, (openByWorkflow.get(workflow) ?? 0) + 1);
+  if (!terminal.get(workflow)!.has(record.status) && !(record.verdict && record.completed)) openByWorkflow.set(workflow, (openByWorkflow.get(workflow) ?? 0) + 1);
 }
 const answered = new Map<string, number>();
 for (const card of answer.cards) answered.set(card.workflow, (answered.get(card.workflow) ?? 0) + 1);
+for (const card of answer.unclassified) answered.set(card.workflow, (answered.get(card.workflow) ?? 0) + 1);
 
+const journal = readFileSync(join(homedir(), '.local/state/delegated-engineering/watcher/service-notices.jsonl'), 'utf8').trim().split('\n')
+  .map(line => JSON.parse(line) as Record<string, string>);
+const mine = new Set(journal.filter(row => row.status === 'logged' && (!row.root || row.root === root)).map(row => row.id));
+const delivered = new Map(journal.filter(row => row.status === 'notified' && mine.has(row.id)).map(row => [row.id, row.time]));
+const acknowledged = new Set(journal.filter(row => row.status === 'acknowledged').map(row => row.id));
+const midnight = new Date().setHours(0, 0, 0, 0);
+const hand = {
+  undelivered: [...delivered.keys()].filter(id => !acknowledged.has(id)).length,
+  deliveredToday: [...delivered.values()].filter(time => Date.parse(time) >= midnight).length,
+};
 const directory = join(homedir(), '.local/state/delegated-engineering/watcher');
 const activity = await readActivity(directory);
 let watchRows = 0;
@@ -88,6 +102,9 @@ const report = {
   openBySpacedockMinusTerminal: Object.fromEntries(openByWorkflow),
   openRowsInAnswer: Object.fromEntries(answered),
   numbers: answer.numbers,
+  handCountFromJournal: hand,
+  classifiedRows: { open: answer.cards.length, unclassified: answer.unclassified.length, unreadable: answer.unreadableCards.length },
+  stageMismatchedWorkers: mismatched.length,
   fieldsChecked: fields,
   watchRowsChecked: watchRows,
   unknownHeldButNotShown: unknown.length + watchUnknown.length,
@@ -98,5 +115,7 @@ const report = {
 };
 console.log(JSON.stringify(report, null, 1));
 assert.equal(report.unknownHeldButNotShown, 0);
+assert.equal(mismatched.length, 0);
+assert.deepEqual(hand, { undelivered: answer.numbers.undelivered, deliveredToday: answer.numbers.deliveredToday });
 assert.equal(report.unknownWithoutReason, 0);
 for (const workflow of workflows) assert.equal(answered.get(workflow) ?? 0, openByWorkflow.get(workflow) ?? 0, `${workflow} card count`);

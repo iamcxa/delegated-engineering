@@ -49,14 +49,19 @@ export function prNumber(value: string | undefined) {
   return match ? Number(match[1]) : undefined;
 }
 
-function pickWorker(card: WorkflowCard, root: string, agents: Agent[]) {
+function workersOf(card: WorkflowCard, stage: string | undefined, root: string, agents: Agent[]) {
   const tree = card.worktree ? join(root, card.worktree) : undefined;
-  const found = agents.filter(agent => agent.task === card.slug || (tree && agent.cwd === tree));
-  const rank = (agent: Agent) => (agent.stage && agent.stage === card.status ? 2 : 0) + (agent.status !== 'closed' ? 1 : 0);
-  return found.sort((a, b) => rank(b) - rank(a) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0];
+  const related = agents.filter(agent => agent.task === card.slug || (tree && agent.cwd === tree));
+  const current = related.filter(agent => !agent.stage || !stage || agent.stage === stage);
+  const rank = (agent: Agent) => (agent.stage && agent.stage === stage ? 2 : 0) + (agent.status !== 'closed' ? 1 : 0);
+  current.sort((a, b) => rank(b) - rank(a) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  return { worker: current[0], otherStage: related.length > 0 && current.length === 0 };
 }
 
 const finished = (status: string | undefined) => status === 'idle' || status === 'closed';
+const dispatchedStages = ['build', 'verify', 'learn'];
+
+export type Unclassified = { workflow: string; slug: string; title?: string; reason: string };
 
 export function buildBridge(input: {
   projectKey: string;
@@ -64,55 +69,67 @@ export function buildBridge(input: {
   cards: WorkflowCard[];
   workflows: Record<string, Flags[]>;
   agents: Agent[] | undefined;
-  agentsMissing?: string;
   notices: Notice[] | undefined;
   prs: Map<number, PullRequest | string>;
   now: number;
-}): { cards: BridgeCard[]; firstOfficers: Map<string, Agent> } {
+}): { cards: BridgeCard[]; unclassified: Unclassified[]; firstOfficers: Map<string, Agent> } {
   const byId = new Map((input.agents ?? []).map(agent => [agent.id, agent]));
   const idle = new Map<string, Agent>();
   const cards: BridgeCard[] = [];
+  const unclassified: Unclassified[] = [];
   for (const card of input.cards) {
     if (card.archived || card.removed) continue;
-    const flags = input.workflows[card.workflow]?.find(state => state.name === card.status);
-    if (flags?.terminal) continue;
+    const states = input.workflows[card.workflow] ?? [];
+    const flags = states.find(state => state.name === card.status);
+    if (flags?.terminal || (card.verdict && card.completed)) continue;
+    const lastStage = [...card.steps].reverse().find(step => step.event === 'opened' || step.event === 'stage');
+    let stage = card.status;
+    if (!stage) {
+      const past = states.find(state => state.name === lastStage?.to);
+      if (!past || past.terminal) {
+        unclassified.push({ workflow: card.workflow, slug: card.slug, title: card.title, reason: 'noStatusNoOpenStage' });
+        continue;
+      }
+      stage = past.name;
+    }
+    const stageFlags = states.find(state => state.name === stage);
     const missing: BridgeCard['missing'] = {};
-    const stepTimes = card.steps.map(step => step.time);
-    const stageSince = [...card.steps].reverse().find(step => step.event === 'opened' || step.event === 'stage')?.time;
-    if (!stageSince) missing.stageSince = 'the card has no committed stage change';
-    const lastActive = [card.updated, ...stepTimes].filter((time): time is string => !!time)
+    const stageSince = lastStage?.time;
+    if (!stageSince) missing.stageSince = 'noCommit';
+    const lastActive = [card.updated, ...card.steps.map(step => step.time)].filter((time): time is string => !!time)
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
-    if (!card.status) missing.stage = 'the card file has no status line';
-    else if (!flags) missing.stage = 'the workflow page does not define this stage';
-    const working = !!flags && !flags.initial && !flags.gate;
-    const stalled = working && !!lastActive && input.now - Date.parse(lastActive) > quietMinutes * 60_000;
+    if (!stageFlags) missing.stage = 'stageUndefined';
+    const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
+    const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
+    const stalled = working && quiet !== undefined && quiet > quietMinutes;
 
     let worker: Agent | undefined;
-    if (!input.agents) missing.worker = input.agentsMissing ?? 'paseo ls was not readable';
+    if (!input.agents) missing.worker = 'agentsUnreadable';
     else {
-      worker = pickWorker(card, input.root, input.agents);
-      if (!worker) missing.worker = card.worktree
-        ? 'no live agent runs in the card worktree and none is labelled with this task'
-        : 'the card has no worktree and no agent is labelled with this task';
+      const found = workersOf(card, stage, input.root, input.agents);
+      worker = found.worker;
+      if (!worker) missing.worker = found.otherStage ? 'stageMismatch' : card.worktree ? 'noAgentInWorktree' : 'noWorktreeNoTask';
     }
     let firstOfficer: Agent | undefined;
-    if (!worker) missing.firstOfficer = 'no worker was found, so its parent agent is not known';
+    let idleOfficer = false;
+    if (!worker) missing.firstOfficer = 'noWorker';
+    else if (!worker.parent) missing.firstOfficer = 'noParentLabel';
     else {
-      if (!worker.parent) missing.firstOfficer = 'the worker has no paseo.parent-agent-id label';
-      else {
-        firstOfficer = byId.get(worker.parent) ?? { id: worker.parent, status: '' };
-        if (!byId.has(worker.parent)) missing.firstOfficer = 'paseo ls does not list the parent agent';
-        else if (firstOfficer.status === 'idle' && finished(worker.status) && !idle.has(firstOfficer.id)) idle.set(firstOfficer.id, firstOfficer);
+      firstOfficer = byId.get(worker.parent) ?? { id: worker.parent, status: '' };
+      if (!byId.has(worker.parent)) missing.firstOfficer = 'parentNotListed';
+      else if (firstOfficer.status === 'idle' && finished(worker.status)) {
+        idleOfficer = true;
+        idle.set(firstOfficer.id, firstOfficer);
       }
     }
     const number = prNumber(card.pr);
     let pr: PullRequest | undefined;
-    if (number === undefined) missing.pr = card.pr ? 'the card pr field names no number' : 'the card has no pr field';
+    if (number === undefined) missing.pr = card.pr ? 'prNoNumber' : 'noPrField';
     else {
       const read = input.prs.get(number);
       if (typeof read === 'string') missing.pr = read;
       else if (read) pr = read;
-      else missing.pr = 'gh pr view was not run for this number';
+      else missing.pr = 'prNotRun';
     }
     const notices = (input.notices ?? [])
       .filter(notice => notice.kind === 'stopped-work' && notice.slug === card.slug && notice.root === input.root
@@ -121,12 +138,21 @@ export function buildBridge(input: {
       .map(({ id, queuedAt, notifiedAt, acknowledgedAt }) => ({ id, queuedAt, notifiedAt, acknowledgedAt }));
     const ref = (agent: Agent | undefined) => agent && { id: agent.id.slice(0, 8), name: agent.name, status: agent.status || undefined };
     cards.push({
-      projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage: card.status,
-      stageSince, updated: lastActive, stalled, steps: card.steps, worker: ref(worker), firstOfficer: ref(firstOfficer),
-      pr, notices, missing,
+      projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage,
+      stageSince, updated: lastActive, quietMinutes: quiet, stalled, dispatched: card.workflow === 'dev' && dispatchedStages.includes(stage),
+      idleOfficer, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt).length,
+      steps: card.steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
     });
   }
-  return { cards, firstOfficers: idle };
+  return { cards, unclassified, firstOfficers: idle };
+}
+
+export function projectNotices(notices: Notice[], roots: Map<string, string>) {
+  return notices.flatMap(notice => {
+    if (!notice.root) return [notice];
+    const root = roots.get(notice.root);
+    return root ? [{ ...notice, root }] : [];
+  });
 }
 
 export function bridgeNumbers(cards: BridgeCard[], idleFirstOfficers: number, notices: Notice[], now: number): BridgeNumbers {
@@ -164,8 +190,8 @@ export class BridgeReader {
       .then(({ stdout }): PullRequest | string => {
         const value = JSON.parse(stdout) as { number?: number; state?: string; isDraft?: boolean };
         return typeof value.number === 'number' && typeof value.state === 'string'
-          ? { number: value.number, state: value.state.toLowerCase(), draft: value.isDraft === true } : 'gh pr view returned no state';
-      }).catch((): string => 'gh pr view failed for this number');
+          ? { number: value.number, state: value.state.toLowerCase(), draft: value.isDraft === true } : 'prNoState';
+      }).catch((): string => 'prReadFailed');
     this.prs.set(key, { until: Date.now() + 60_000, read });
     return read;
   }

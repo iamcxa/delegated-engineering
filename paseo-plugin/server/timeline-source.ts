@@ -288,7 +288,7 @@ def card_record(workflow, slug, fields, options, steps, updated):
         output: fields[key] for key, output in [
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
-            ("pr", "pr"), ("worktree", "worktree"), ("started", "started")]
+            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed")]
         if fields.get(key)
     })
 
@@ -301,7 +301,7 @@ def cards(folder, workflow):
              re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) and Path(path).name != "README.md"
              and (Path(folder) / path).is_file()]
     committed = blobs(folder, [f"HEAD:./{path}" for path in paths])
-    records, unreadable = [], 0
+    records, unreadable, unreadable_cards = [], 0, []
     by_card = {}
     for event in events:
         by_card.setdefault(event["card"], []).append(event)
@@ -313,6 +313,7 @@ def cards(folder, workflow):
                 raw = (Path(folder) / path).read_bytes()
             except OSError:
                 unreadable += 1
+                unreadable_cards.append({"slug": Path(path).stem, "reason": "unreadFile"})
                 continue
         slug = Path(path).stem
         if slug in claimed:
@@ -321,6 +322,7 @@ def cards(folder, workflow):
         parsed = card(raw.decode("utf-8", errors="replace"))
         if not parsed:
             unreadable += 1
+            unreadable_cards.append({"slug": slug, "reason": "noFrontmatter"})
             continue
         fields, _, _, options = parsed
         record = card_record(workflow, slug, fields, options, by_card.get(slug, []), touched.get(slug))
@@ -330,7 +332,7 @@ def cards(folder, workflow):
     for slug, (fields, options) in snapshots.items():
         if slug not in claimed and by_card.get(slug, []) and by_card[slug][-1]["event"] == "removed":
             records.append(dict(**card_record(workflow, slug, fields, options, by_card[slug], touched.get(slug)), removed=True))
-    return {"adopted": True, "cards": records, "unreadable": unreadable}
+    return {"adopted": True, "cards": records, "unreadable": unreadable, "unreadableCards": unreadable_cards}
 
 
 def mark_returns(events, states):
@@ -373,6 +375,7 @@ def main():
     result = {"adopted": False, ("cards" if listing else "events"): [], "unreadable": 0}
     if args.cards:
         result["workflows"] = {}
+        result["unreadableCards"] = []
     types, parsed = [], {}
 
     def read_history(page, folder, path="."):
@@ -436,6 +439,8 @@ def main():
                         mark_returns(card["steps"], states)
                     result["cards"].extend(read.get("cards", []))
                     result["unreadable"] += read.get("unreadable", 0)
+                    if args.cards:
+                        result["unreadableCards"].extend({"workflow": workflow_name, **entry} for entry in read.get("unreadableCards", []))
                     if args.cards and read:
                         result["workflows"][workflow_name] = states
                 else:

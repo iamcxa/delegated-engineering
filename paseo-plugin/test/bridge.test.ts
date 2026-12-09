@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { bridgeNumbers, buildBridge, parseAgents, prNumber, type Agent } from '../server/bridge.ts';
+import { bridgeNumbers, buildBridge, parseAgents, prNumber, projectNotices, type Agent } from '../server/bridge.ts';
 import { CardReader, type WorkflowCard } from '../server/council.ts';
 import { readFile } from 'node:fs/promises';
 import { hydrateActivity, readNotices, parseNotice } from '../server/reader.ts';
@@ -39,19 +39,17 @@ test('a card line carries its stage time, worker, first officer and pull request
 test('a value the records do not hold names the record that is missing', () => {
   const { cards } = build([card('b'), card('c', { status: undefined })], [agent('x', { task: 'other' })]);
   const [b, c] = cards;
-  assert.match(b.missing.worker!, /no worktree/u);
-  assert.match(b.missing.firstOfficer!, /no worker/u);
-  assert.match(b.missing.pr!, /no pr field/u);
-  assert.match(b.missing.stageSince!, /no committed stage change/u);
-  assert.match(c.missing.stage!, /no status line/u);
-  assert.match(build([card('e', { status: 'legacy' })], []).cards[0].missing.stage!, /does not define this stage/u);
-  assert.match(build([card('b')], undefined, { agentsMissing: 'paseo ls failed' }).cards[0].missing.worker!, /paseo ls failed/u);
+  assert.deepEqual([b.missing.worker, b.missing.firstOfficer, b.missing.pr, b.missing.stageSince],
+    ['noWorktreeNoTask', 'noWorker', 'noPrField', 'noCommit']);
+  assert.equal(build([card('e', { status: 'legacy' })], []).cards[0].missing.stage, 'stageUndefined');
+  assert.equal(build([card('b')], undefined).cards[0].missing.worker, 'agentsUnreadable');
+  assert.equal(c, undefined);
 });
 
 test('a worker is found by task label when the card has no worktree, and a worker without a parent label says so', () => {
   const { cards } = build([card('d')], [agent('w', { task: 'd' })]);
   assert.equal(cards[0].worker?.id, 'w');
-  assert.match(cards[0].missing.firstOfficer!, /no paseo\.parent-agent-id/u);
+  assert.equal(cards[0].missing.firstOfficer, 'noParentLabel');
 });
 
 test('the four numbers count stalled cards, undelivered notices, idle first officers with a finished worker, and notices delivered today', () => {
@@ -128,18 +126,21 @@ async function workflows(t: TestContext) {
 
 test('the card reader lists dev and review cards by folder, including a card that is not committed yet', async t => {
   const { project, git } = await workflows(t);
-  await writeFile(join(project, 'docs/dev/one.md'), '---\ntitle: One\nstatus: build\npr: "#3"\nworktree: .worktrees/one\n---\n');
+  await writeFile(join(project, 'docs/dev/one.md'), '---\ntitle: One\nstatus: build\npr: "#3"\nworktree: .worktrees/one\ncompleted: 2026-12-01\n---\n');
   await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Review nine\nstatus: intake\n---\n');
   git('add', '.');
   git('commit', '-m', 'Record cards');
   await writeFile(join(project, 'docs/dev/two.md'), '---\ntitle: Two\nstatus: build\n---\n');
+  await writeFile(join(project, 'docs/dev/bad.md'), 'no frontmatter here\n');
   const read = await new CardReader().cards(project);
+  assert.deepEqual(read.unreadableCards, [{ workflow: 'dev', slug: 'bad', reason: 'noFrontmatter' }]);
   const rows = read.cards.map(entry => [entry.workflow, entry.slug, entry.status, entry.pr, entry.worktree]);
   assert.deepEqual(rows.sort(), [['dev', 'one', 'build', '#3', '.worktrees/one'], ['dev', 'two', 'build', undefined, undefined], ['review', 'pr-9', 'intake', undefined, undefined]]);
   assert.deepEqual(Object.keys(read.workflows).sort(), ['dev', 'review']);
   assert.ok(read.workflows.dev.some(state => state.name === 'done' && state.terminal));
   const one = read.cards.find(entry => entry.slug === 'one')!;
   assert.ok(one.updated);
+  assert.equal(one.completed, '2026-12-01');
   assert.equal(one.steps[0]?.event, 'opened');
 });
 
@@ -160,4 +161,32 @@ test('the panel opens on the card list', async () => {
   const source = await readFile(new URL('../client/panel.tsx', import.meta.url), 'utf8');
   assert.match(source, /useState<PanelView>\('cards'\)/u);
   assert.match(source, /panelViews = \[\s*\{ key: 'cards', hasContent: true \}/u);
+});
+
+test('a completed review with a verdict is closed whatever its status, and a card with no status and no open stage is unclassified', () => {
+  const result = build([
+    card('closed-one', { status: 'build', verdict: 'PASSED', completed: '2026-12-08' }),
+    card('blank-closed', { status: undefined, steps: [step('blank-closed', 'stage', '2026-12-09T10:00:00Z', 'done')] }),
+    card('blank-none', { status: undefined }),
+    card('blank-open', { status: undefined, steps: [step('blank-open', 'stage', '2026-12-09T10:00:00Z', 'build')] }),
+    card('n', { steps: [step('n', 'opened', '2026-12-09T10:00:00Z')] }),
+  ], []);
+  assert.deepEqual(result.cards.map(entry => [entry.slug, entry.stage]), [['blank-open', 'build'], ['n', 'build']]);
+  assert.deepEqual(result.unclassified.map(entry => entry.slug), ['blank-closed', 'blank-none']);
+});
+
+test('a worker whose stage label differs from the card stage is not its current worker', () => {
+  const result = build([card('m', { status: 'verify', worktree: 'w' })], [
+    agent('w-old', { cwd: join(root, 'w'), stage: 'build', parent: 'fo', status: 'closed' }), agent('fo', { status: 'idle' }),
+  ]);
+  assert.equal(result.cards[0].worker, undefined);
+  assert.equal(result.cards[0].missing.worker, 'stageMismatch');
+  assert.equal(result.firstOfficers.size, 0);
+});
+
+test('notices of another project root are left out before the counters', () => {
+  const notice = (id: string, noticeRoot: string | undefined) => ({ id, kind: 'stopped-work', queuedAt: '2026-12-09T07:00:00Z', notifiedAt: '2026-12-09T07:01:00Z', root: noticeRoot });
+  const kept = projectNotices([notice('a', root), notice('b', '/other/project'), notice('c', undefined), notice('d', '/real/project')],
+    new Map([[root, root], ['/real/project', root]]));
+  assert.deepEqual(kept.map(entry => [entry.id, entry.root]), [['a', root], ['c', undefined], ['d', root]]);
 });

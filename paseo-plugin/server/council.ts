@@ -18,10 +18,13 @@ export const workflowCard = councilCard.extend({
   started: z.string().optional(),
   pr: z.string().optional(),
   worktree: z.string().optional(),
+  completed: z.string().optional(),
   archived: z.literal(true).optional(),
 });
 export type WorkflowCard = z.infer<typeof workflowCard>;
-const allCards = summary.extend({ cards: z.array(workflowCard), workflows: z.record(z.string(), z.array(stateFlags)) });
+const allCards = summary.extend({
+  unreadableCards: z.array(z.object({ workflow: z.string(), slug: z.string(), reason: z.string() })),
+  cards: z.array(workflowCard), workflows: z.record(z.string(), z.array(stateFlags)) });
 
 export class CardReader {
   private definitions = new Map<string, unknown>();
