@@ -137,6 +137,65 @@ class Worktrees(Fixture):
         self.assertIn("kept     branch main", done.stdout)
 
 
+class SquashCleanup(Fixture):
+    def squash(self):
+        path = self.worktree("beta")
+        branch_head = self.g(path, "rev-parse", "HEAD").strip()
+        self.g(self.origin, "update-ref", "refs/pull/7/head", branch_head)
+        self.g(self.repo, "merge", "--squash", "beta")
+        self.g(self.repo, "commit", "-q", "-m", "squash")
+        self.g(self.repo, "push", "-q", "origin", "main", ":beta")
+        return path
+
+    def check_result(self, path, done, removed):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(path.exists(), not removed, done.stdout)
+        self.assertEqual(bool(self.g(self.repo, "branch", "--list", "beta").strip()), not removed, done.stdout)
+        if removed:
+            self.assertIn("removed  worktree", done.stdout)
+            self.assertIn("removed  branch beta", done.stdout)
+        else:
+            self.assertIn("commits not pushed", done.stdout)
+
+    def test_squash_with_pr_removes_worktree_and_branch(self):
+        path = self.squash()
+        self.check_result(path, self.run_cmd("beta", "--remove", "--pr", "7"), True)
+
+    def test_squash_without_pr_keeps_worktree_and_branch(self):
+        path = self.squash()
+        self.check_result(path, self.run_cmd("beta", "--remove"), False)
+
+    def test_unpushed_branch_is_kept_with_pr(self):
+        self.g(self.origin, "update-ref", "refs/pull/7/head", self.g(self.repo, "rev-parse", "main").strip())
+        path = self.worktree("beta", pushed=False)
+        self.check_result(path, self.run_cmd("beta", "--remove", "--pr", "7"), False)
+
+    def test_squash_clone_folder_requires_pr(self):
+        self.squash()
+        folder = self.scratch / "de-beta"
+        self.g(self.tmp, "clone", "-q", "-b", "beta", str(self.repo), str(folder))
+        self.g(folder, "remote", "set-url", "origin", str(self.origin))
+        without = self.run_cmd("beta", "--remove")
+        self.assertEqual(without.returncode, 0, without.stdout + without.stderr)
+        self.assertTrue(folder.is_dir(), without.stdout)
+        self.assertIn("has commits not pushed", without.stdout)
+        with_pr = self.run_cmd("beta", "--remove", "--pr", "7")
+        self.assertEqual(with_pr.returncode, 0, with_pr.stdout + with_pr.stderr)
+        self.assertFalse(folder.exists(), with_pr.stdout)
+        self.assertIn("removed  folder", with_pr.stdout)
+
+    def test_commit_after_pull_request_head_is_kept(self):
+        path = self.squash()
+        self.commit(path, "later", name="later.txt")
+        self.check_result(path, self.run_cmd("beta", "--remove", "--pr", "7"), False)
+
+    def test_merge_commit_still_removes_worktree_and_branch(self):
+        path = self.worktree("beta")
+        self.g(self.repo, "merge", "-q", "--no-ff", "-m", "merge", "beta")
+        self.g(self.repo, "push", "-q", "origin", "main", ":beta")
+        self.check_result(path, self.run_cmd("beta", "--remove", "--pr", "7"), True)
+
+
 class Remote(Fixture):
     def refs(self, where):
         return self.g(where, "for-each-ref", "--format=%(refname) %(objectname)")
