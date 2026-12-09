@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { currentWatch, health, type WatcherEvent } from '../shared/recent.ts';
@@ -145,6 +145,7 @@ export async function hydrateActivity(stateDir: string, id: number, raw: string,
   const configured = state.registrar;
   event.subject = state.subject;
   event.registrar = configured;
+  if (watch.alert_to === 'seat') event.registrarSeat = true;
   if (kind === 'WAIT') event.waitId = wait?.[3];
   if (state.currentWatch) {
     event.currentWatch = state.currentWatch;
@@ -176,6 +177,11 @@ const loggedNotice = z.object({
   recipient_host: z.string().min(1),
   time: journalTime.optional(),
   queued_at: journalTime.optional(),
+  slug: z.string().optional(),
+  stage: z.string().optional(),
+  workflow: z.string().optional(),
+  worktree: z.string().optional(),
+  wake_at: journalTime.optional(),
 });
 
 export function parseNotice(raw: string): (WatcherEvent & { id: string }) | 'invalid' | null {
@@ -197,11 +203,12 @@ export function parseNotice(raw: string): (WatcherEvent & { id: string }) | 'inv
   if (!notice.success || !(notice.data.time ?? notice.data.queued_at)) {
     return 'invalid';
   }
-  const { kind, time, queued_at, message, recipient, recipient_host } = notice.data;
+  const { kind, time, queued_at, message, recipient, recipient_host, slug, stage, workflow, worktree, wake_at } = notice.data;
   return {
     id: row.id, action: 'JOURNAL', condition: kind, time: time ?? queued_at, message,
     raw: JSON.stringify({ source: row.source, id: row.id, status: row.status, ...notice.data }),
     subject: null, registrar: null, recipient: identity(recipient, recipient_host),
+    ...(slug ? { notice: { slug, stage, workflow, worktree, wakeAt: wake_at } } : {}),
   };
 }
 
@@ -226,6 +233,71 @@ export async function readJournal(stateDir: string): Promise<{ events: WatcherEv
     else if (previous.raw !== event.raw) incomplete = true;
   }
   return { events: [...events.values()], incomplete };
+}
+
+export type Notice = {
+  id: string; kind: string; queuedAt: string; slug?: string; stage?: string; workflow?: string; root?: string;
+  notifiedAt?: string; acknowledgedAt?: string;
+};
+
+export async function readNotices(stateDir: string): Promise<Notice[]> {
+  let contents: string;
+  try {
+    contents = await readInput(join(stateDir, 'service-notices.jsonl'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const notices = new Map<string, Notice>();
+  const later = new Map<string, { notified?: string; acknowledged?: string }>();
+  for (const raw of contents.split('\n')) {
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (row?.source !== 'watcher' || typeof row.id !== 'string' || typeof row.time !== 'string') continue;
+    const id = row.id.toLowerCase();
+    if (row.status === 'logged' && typeof row.kind === 'string') {
+      const str = (key: string) => typeof row[key] === 'string' ? row[key] as string : undefined;
+      if (!notices.has(id)) notices.set(id, {
+        id, kind: row.kind, queuedAt: str('queued_at') ?? row.time, slug: str('slug'), stage: str('stage'),
+        workflow: str('workflow'), root: str('root'),
+      });
+    } else if (row.status === 'notified' || row.status === 'acknowledged') {
+      const entry = later.get(id) ?? {};
+      if (row.status === 'notified') entry.notified ??= row.time; else entry.acknowledged ??= row.time;
+      later.set(id, entry);
+    }
+  }
+  return [...notices.values()].map(notice => {
+    const extra = later.get(notice.id);
+    return { ...notice, notifiedAt: extra?.notified, acknowledgedAt: extra?.acknowledged };
+  });
+}
+
+export type OldWatch = { id: string; createdAt?: string; targetName?: string; registrar?: string; stopReason?: string };
+
+export async function readOldWatches(stateDir: string, before: string, limit: number): Promise<{ count: number; rows: OldWatch[] }> {
+  let names: string[];
+  try {
+    names = (await readdir(join(stateDir, 'watches'))).filter(name => /^w-[a-f0-9]{6}\.json$/u.test(name));
+  } catch {
+    return { count: 0, rows: [] };
+  }
+  const rows: OldWatch[] = [];
+  for (const name of names) {
+    const watch = await readWatch(stateDir, name.slice(0, -5));
+    if (!watch || typeof watch.created_at !== 'string' || watch.created_at.slice(0, 10) >= before) continue;
+    const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
+    rows.push({
+      id: String(watch.id), createdAt: watch.created_at, targetName: text(watch.target_name),
+      registrar: text(watch.alert_to), stopReason: text(watch.stop_reason),
+    });
+  }
+  rows.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  return { count: rows.length, rows: rows.slice(0, limit) };
 }
 
 export async function readHealth(stateDir: string, now = Date.now()): Promise<z.infer<typeof health>> {

@@ -48,6 +48,7 @@ test('the shared refresh button refetches the query of the view that is showing 
       getPaseoClient: () => ({}), useTranslation: () => ({ locale: 'en', t: (key: string) => key }),
     },
     './council': { CouncilPanel: () => null },
+    './bridge': { BridgePanel: () => null },
     '../shared/recent': { recent: {} },
     '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
   };
@@ -57,7 +58,7 @@ test('the shared refresh button refetches the query of the view that is showing 
     if (cached) return cached;
     const exports: Record<string, unknown> = {};
     loaded.set(file, exports);
-    const code = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    const code = ts.transpileModule(readFileSync(file, 'utf8').replace("useState<PanelView>('cards')", "useState<PanelView>('activity')"), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     compileFunction(code, ['exports', 'require'], {
       filename: file, contextExtensions: [{ requestAnimationFrame: (run: () => void) => run(), globalThis: { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) } }],
     })(exports, (name: string) => {

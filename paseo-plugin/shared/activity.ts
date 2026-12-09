@@ -23,6 +23,7 @@ export type Activity = {
   arrow?: string;
   subject: Identity | null;
   registrar: Identity | null;
+  registrarSeat?: true;
   recipient: Recipient | null;
   waitingOn: null;
   currentWatch?: CurrentWatch;
