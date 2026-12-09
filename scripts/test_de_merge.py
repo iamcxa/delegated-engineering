@@ -106,13 +106,14 @@ else:
         self.assertEqual(done.returncode, 1)
         self.assertEqual(len(done.stdout.splitlines()), 1)
 
-    def test_unreadable_successful_merge_warns_before_retry(self):
+    def test_unreadable_answer_after_the_merge_call_exits_two(self):
         for answer in ('not json', '{}', json.dumps({'merged': True})):
             with self.subTest(answer=answer):
+                self.log.unlink(missing_ok=True)
                 self.env['MERGE_ANSWER'] = answer
                 done = self.call('owner/repo', '7', HEAD)
                 self.assertEqual(done.returncode, 2)
-                self.assertIn('may have happened', done.stderr)
+                self.assertEqual(len(self.calls()), 2)
                 self.assertEqual(len(done.stderr.splitlines()), 1)
 
     def test_failure_without_json_exits_two(self):

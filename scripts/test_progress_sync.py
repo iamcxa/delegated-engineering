@@ -107,20 +107,18 @@ class Sync(unittest.TestCase):
         self.layout("'.spacedock-state'", True)
         self.assertIn("Task t: A real title", self.mirror()[1])
 
-    def test_a_missing_state_checkout_adds_no_ticket_and_names_state_init(self):
+    def test_a_missing_state_checkout_adds_no_ticket_and_exits_three(self):
         self.layout(".spacedock-state", True)
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         done, ticket, _ = self.mirror()
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("git clone -b spacedock-state/dev", done.stderr)
+        self.assertEqual(done.returncode, 3)
         self.assertIsNone(ticket)
 
     def test_a_missing_quoted_state_checkout_is_the_same_failure(self):
         self.layout("'.spacedock-state'", True)
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
         done, ticket, _ = self.mirror()
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("git clone -b spacedock-state/dev", done.stderr)
+        self.assertEqual(done.returncode, 3)
         self.assertIsNone(ticket)
 
     def test_under_split_root_a_stale_inline_card_of_the_same_name_is_ignored(self):

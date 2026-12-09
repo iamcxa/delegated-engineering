@@ -12,7 +12,7 @@
   scope_check.py audit [<root>]   one line per scope gate attempt in the repository's history: the card, the attempt, the commit of the
                                   card as the gate room recorded it at prepare, and `ok`, what it lacked, or `unknown`
                                   when the room does not hold the card; a split-root workflow is read in its
-                                  state checkout and log as Spacedock reports them, and exits 2 naming the clone command
+                                  state checkout and log as Spacedock reports them, and exits 3 naming the clone command
                                   when that checkout is missing
 """
 import hashlib

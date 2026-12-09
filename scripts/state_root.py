@@ -2,7 +2,8 @@
 """Where a workflow keeps its cards: ask Spacedock, never guess from folders or the page's `state:` text.
 
   state_root.py <workflow-dir> [<root>]   print the cards' folder and the backend (`single-root` or `split-root`);
-                                          exit 2 naming the clone command when the state checkout is missing
+                                          exit 3 naming the clone command when the state checkout is missing;
+                                          exit 2 with a message for every other failure
 """
 import json
 from functools import lru_cache
@@ -15,7 +16,7 @@ from pathlib import Path
 
 @lru_cache(maxsize=None)
 def resolve(root, folder, who):
-    """(entity_dir, backend) of `folder` (relative to `root`), as `spacedock status --boot --json` reports; exits 2 with a diagnostic on any failure, a missing `spacedock` command included."""
+    """(entity_dir, backend) of `folder` (relative to `root`), as `spacedock status --boot --json` reports; exits 3 with a diagnostic when the state checkout is not checked out and 2 on any other failure, a missing `spacedock` command included."""
     binary = os.environ.get("SPACEDOCK_BIN") or shutil.which("spacedock") or "spacedock"
     if not shutil.which(binary):
         sys.exit(_fail(who, f"reading the cards of {folder} needs the `spacedock` command, "
@@ -31,7 +32,7 @@ def resolve(root, folder, who):
     if data.get("error") == "state-checkout-missing":
         sys.exit(_fail(who, f"{folder} keeps its cards in a state checkout that is not checked out; "
                             f"clone its branch there: `git clone -b spacedock-state/{Path(str(folder)).name} <records repository> {folder}/.spacedock-state` "
-                            f"(README.md, \"Use in a project\"; `spacedock state init` fetches only from the code repository's origin and cannot get it)"))
+                            f"(README.md, \"Use in a project\"; `spacedock state init` fetches only from the code repository's origin and cannot get it)", 3))
     entity_dir = data.get("entity_dir")
     if done.returncode or not isinstance(entity_dir, str) or not entity_dir:
         sys.exit(_fail(who, f"Spacedock could not read {folder}: {data.get('message') or done.stderr.strip() or 'no usable entity_dir'}"))
@@ -41,9 +42,9 @@ def resolve(root, folder, who):
     return Path(entity_dir), backend
 
 
-def _fail(who, message):
+def _fail(who, message, status=2):
     print(f"{who}: {message}", file=sys.stderr)
-    return 2
+    return status
 
 
 if __name__ == "__main__":
