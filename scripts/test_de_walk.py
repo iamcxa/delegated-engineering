@@ -207,7 +207,12 @@ class WalkRangeTests(unittest.TestCase):
             repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
             self.assertEqual(self.judge(repo, 'Proof: command')[0], 1)
             self.assertEqual(self.judge(repo, 'Proof: command', revision_range='HEAD..HEAD'), (2, 0, 1))
-            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='HEAD'), (2, 0, 1))
+
+    def test_a_bare_revision_is_not_a_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo_with(tmp, ['SKILL.md'], self.touch('SKILL.md'))
+            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='HEAD~1..HEAD')[0], 1)
+            self.assertEqual(self.judge(repo, 'Proof: command', revision_range='HEAD~1'), (2, 0, 1))
 
     def test_a_relative_diff_setting_does_not_hide_a_page(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -13,14 +13,10 @@ def is_page(path):
 
 
 def changed_pages(revision_range):
-    if revision_range.startswith('-'):
-        print('expected a git range', file=sys.stderr)
+    if revision_range.startswith('-') or '..' not in revision_range:
+        print('expected a git range <base>..<head>', file=sys.stderr)
         return None
-    try:
-        done = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '--no-relative', '-z', revision_range, '--'], capture_output=True, text=True)
-    except (OSError, UnicodeError) as exc:
-        print(f'cannot run git: {exc}', file=sys.stderr)
-        return None
+    done = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '--no-relative', '-z', revision_range, '--'], capture_output=True, text=True)
     if done.returncode != 0:
         print('cannot read the git range: ' + ' '.join(done.stderr.split()), file=sys.stderr)
         return None
