@@ -110,6 +110,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+      - run: python3 -m pip install pyyaml
       - run: |
           python3 -B -m unittest watcher/test_package.py
   map:
