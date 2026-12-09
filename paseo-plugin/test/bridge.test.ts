@@ -11,7 +11,7 @@ import { hydrateActivity, readNotices, parseNotice } from '../server/reader.ts';
 
 const now = Date.parse('2026-12-09T12:00:00Z');
 const root = '/work/project';
-const flags = { dev: [{ name: 'scope', initial: true as const, gate: true as const }, { name: 'build' }, { name: 'done', terminal: true as const }] };
+const flags = { dev: [{ name: 'scope', initial: true as const, gate: true as const }, { name: 'build' }, { name: 'verify' }, { name: 'done', terminal: true as const }] };
 const card = (slug: string, extra: Partial<WorkflowCard> = {}): WorkflowCard => ({
   slug, workflow: 'dev', status: 'build', title: 'Title ' + slug, options: [], steps: [], ...extra,
 });
@@ -41,7 +41,6 @@ test('a value the records do not hold names the record that is missing', () => {
   const [b, c] = cards;
   assert.deepEqual([b.missing.worker, b.missing.firstOfficer, b.missing.pr, b.missing.stageSince],
     ['noWorktreeNoTask', 'noWorker', 'noPrField', 'noCommit']);
-  assert.equal(build([card('e', { status: 'legacy' })], []).cards[0].missing.stage, 'stageUndefined');
   assert.equal(build([card('b')], undefined).cards[0].missing.worker, 'agentsUnreadable');
   assert.equal(c, undefined);
 });
@@ -175,6 +174,12 @@ test('a completed review with a verdict is closed whatever its status, and a car
   assert.deepEqual(result.unclassified.map(entry => entry.slug), ['blank-closed', 'blank-none']);
 });
 
+test('a status that is not a stage of the workflow never counts as open', () => {
+  const result = build([card('legacy-done', { status: 'done-ish' }), card('real', { status: 'build' })], []);
+  assert.deepEqual(result.cards.map(entry => entry.slug), ['real']);
+  assert.deepEqual(result.unclassified.map(entry => [entry.slug, entry.reason]), [['legacy-done', 'stageUndefined']]);
+});
+
 test('a worker whose stage label differs from the card stage is not its current worker', () => {
   const result = build([card('m', { status: 'verify', worktree: 'w' })], [
     agent('w-old', { cwd: join(root, 'w'), stage: 'build', parent: 'fo', status: 'closed' }), agent('fo', { status: 'idle' }),
@@ -186,7 +191,9 @@ test('a worker whose stage label differs from the card stage is not its current 
 
 test('notices of another project root are left out before the counters', () => {
   const notice = (id: string, noticeRoot: string | undefined) => ({ id, kind: 'stopped-work', queuedAt: '2026-12-09T07:00:00Z', notifiedAt: '2026-12-09T07:01:00Z', root: noticeRoot });
-  const kept = projectNotices([notice('a', root), notice('b', '/other/project'), notice('c', undefined), notice('d', '/real/project')],
+  const { scoped, unrooted } = projectNotices([notice('a', root), notice('b', '/other/project'), notice('c', undefined), notice('d', '/real/project')],
     new Map([[root, root], ['/real/project', root]]));
-  assert.deepEqual(kept.map(entry => [entry.id, entry.root]), [['a', root], ['c', undefined], ['d', root]]);
+  assert.deepEqual(scoped.map(entry => [entry.id, entry.root]), [['a', root], ['d', root]]);
+  assert.deepEqual(unrooted.map(entry => entry.id), ['c']);
+  assert.deepEqual(projectNotices([{ id: 'e', kind: 'idle', queuedAt: '2026-12-09T07:00:00Z' }], new Map()).unrooted, []);
 });

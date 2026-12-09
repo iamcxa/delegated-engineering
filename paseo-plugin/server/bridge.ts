@@ -83,6 +83,10 @@ export function buildBridge(input: {
     const flags = states.find(state => state.name === card.status);
     if (flags?.terminal || (card.verdict && card.completed)) continue;
     const lastStage = [...card.steps].reverse().find(step => step.event === 'opened' || step.event === 'stage');
+    if (card.status && !flags) {
+      unclassified.push({ workflow: card.workflow, slug: card.slug, title: card.title, reason: 'stageUndefined' });
+      continue;
+    }
     let stage = card.status;
     if (!stage) {
       const past = states.find(state => state.name === lastStage?.to);
@@ -98,7 +102,6 @@ export function buildBridge(input: {
     if (!stageSince) missing.stageSince = 'noCommit';
     const lastActive = [card.updated, ...card.steps.map(step => step.time)].filter((time): time is string => !!time)
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
-    if (!stageFlags) missing.stage = 'stageUndefined';
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
     const stalled = working && quiet !== undefined && quiet > quietMinutes;
@@ -148,11 +151,14 @@ export function buildBridge(input: {
 }
 
 export function projectNotices(notices: Notice[], roots: Map<string, string>) {
-  return notices.flatMap(notice => {
-    if (!notice.root) return [notice];
-    const root = roots.get(notice.root);
-    return root ? [{ ...notice, root }] : [];
-  });
+  const scoped: Notice[] = [];
+  const unrooted: Notice[] = [];
+  for (const notice of notices) {
+    const root = notice.root && roots.get(notice.root);
+    if (!notice.root) { if (notice.notifiedAt) unrooted.push(notice); }
+    else if (root) scoped.push({ ...notice, root });
+  }
+  return { scoped, unrooted };
 }
 
 export function bridgeNumbers(cards: BridgeCard[], idleFirstOfficers: number, notices: Notice[], now: number): BridgeNumbers {

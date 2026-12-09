@@ -113,8 +113,9 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       <Text testID="bridge-delivered-today" style={{ ...muted, marginBottom: 8 }}>{say('bridgeDeliveredFoot', { count: data.numbers.deliveredToday })}</Text>
       {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
         {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
-      {data.unreadable > 0 && group('unreadable', say('bridgeUnreadable', { count: data.unreadable }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
+      {data.unreadable + data.unrootedNotices.length > 0 && group('unreadable', say('bridgeUnreadable', { count: data.unreadable + data.unrootedNotices.length }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
         {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.workflow}/${entry.slug} · ${reason(entry.reason)}`}</Text>)}
+        {data.unrootedNotices.map(entry => <Text key={entry.id} style={muted}>{`${entry.kind} · ${stamp(entry.queuedAt) ?? ''} · ${reason(entry.reason)}`}</Text>)}
       </View>)}
       {filter && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
         <Text style={muted}>{say('bridgeFilter', { name: filter === 'stalled' ? say('bridgeStalledTile', { minutes: data.quietMinutes }) : filter === 'undelivered' ? say('bridgeUndelivered') : say('bridgeIdleOfficers') })}</Text>

@@ -26,13 +26,15 @@ for (const workflow of workflows) {
   for (const entity of entities) records.set(workflow + '/' + entity.slug, entity as never);
 }
 const terminal = new Map<string, Set<string>>();
+const stages = new Map<string, Set<string>>();
 for (const workflow of workflows) {
   const page = readFileSync(join(root, 'docs', workflow, 'README.md'), 'utf8');
   const names = new Set<string>();
   let current = '';
+  stages.set(workflow, new Set<string>());
   for (const line of page.split('\n')) {
     const name = /^\s+- name:\s*(\S+)/u.exec(line);
-    if (name) current = name[1];
+    if (name) { current = name[1]; stages.get(workflow)!.add(current); }
     if (/^\s+terminal:\s*true/u.test(line) && current) names.add(current);
   }
   terminal.set(workflow, names);
@@ -40,6 +42,7 @@ for (const workflow of workflows) {
 const agents = parseAgents(execFileSync('paseo', ['ls', '-g', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 }));
 
 const unknown: string[] = [];
+const outside = answer.cards.filter(card => !stages.get(card.workflow)?.has(card.stage ?? ''));
 const unexplained: string[] = [];
 let fields = 0;
 const check = (row: string, field: string, held: boolean, shown: boolean, reason: string | undefined) => {
@@ -73,7 +76,9 @@ for (const card of answer.unclassified) answered.set(card.workflow, (answered.ge
 
 const journal = readFileSync(join(homedir(), '.local/state/delegated-engineering/watcher/service-notices.jsonl'), 'utf8').trim().split('\n')
   .map(line => JSON.parse(line) as Record<string, string>);
-const mine = new Set(journal.filter(row => row.status === 'logged' && (!row.root || row.root === root)).map(row => row.id));
+const mine = new Set(journal.filter(row => row.status === 'logged' && row.root === root).map(row => row.id));
+const deliveredIds = new Set(journal.filter(row => row.status === 'notified').map(row => row.id));
+const unrootedIds = journal.filter(row => row.status === 'logged' && !row.root && deliveredIds.has(row.id)).map(row => row.id);
 const delivered = new Map(journal.filter(row => row.status === 'notified' && mine.has(row.id)).map(row => [row.id, row.time]));
 const acknowledged = new Set(journal.filter(row => row.status === 'acknowledged').map(row => row.id));
 const midnight = new Date().setHours(0, 0, 0, 0);
@@ -105,6 +110,8 @@ const report = {
   handCountFromJournal: hand,
   classifiedRows: { open: answer.cards.length, unclassified: answer.unclassified.length, unreadable: answer.unreadableCards.length },
   stageMismatchedWorkers: mismatched.length,
+  unrootedNotices: answer.unrootedNotices.length,
+  cardsWithStageOutsideWorkflow: outside.length,
   fieldsChecked: fields,
   watchRowsChecked: watchRows,
   unknownHeldButNotShown: unknown.length + watchUnknown.length,
@@ -116,6 +123,8 @@ const report = {
 console.log(JSON.stringify(report, null, 1));
 assert.equal(report.unknownHeldButNotShown, 0);
 assert.equal(mismatched.length, 0);
+assert.equal(outside.length, 0);
+assert.deepEqual(answer.unrootedNotices.map(entry => entry.id).sort(), unrootedIds.sort());
 assert.deepEqual(hand, { undelivered: answer.numbers.undelivered, deliveredToday: answer.numbers.deliveredToday });
 assert.equal(report.unknownWithoutReason, 0);
 for (const workflow of workflows) assert.equal(answered.get(workflow) ?? 0, openByWorkflow.get(workflow) ?? 0, `${workflow} card count`);

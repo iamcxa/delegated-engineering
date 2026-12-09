@@ -110,7 +110,7 @@ export default function contribute(server: PluginServerContext) {
     };
   });
   server.handle(bridgeCards, async ({ workspaceId, all }, context) => {
-    const empty = { cards: [], unclassified: [], unreadableCards: [], idleOfficers: [], unreadable: 0, quietMinutes, missing: {},
+    const empty = { cards: [], unclassified: [], unreadableCards: [], unrootedNotices: [], idleOfficers: [], unreadable: 0, quietMinutes, missing: {},
       numbers: { stalled: 0, undelivered: 0, idleFirstOfficers: 0, deliveredToday: 0 },
       oldWatches: { before: watchesBefore, count: 0, rows: [] } };
     const projects = await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
@@ -132,7 +132,8 @@ export default function contribute(server: PluginServerContext) {
       roots.set(project.root, project.root);
       roots.set(await realpath(project.root).catch(() => project.root), project.root);
     }
-    const notices = 'notices' in noticeRead ? projectNotices(noticeRead.notices, roots) : undefined;
+    const projected = 'notices' in noticeRead ? projectNotices(noticeRead.notices, roots) : undefined;
+    const notices = projected?.scoped;
     const prs = new Map<number, Awaited<ReturnType<BridgeReader['pullRequest']>>>();
     const open = adopted.map(read => ({ read, numbers: new Set(read.cards.flatMap(card => prNumber(card.pr) ?? [])) }));
     await Promise.all(open.flatMap(({ read, numbers: wanted }) => [...wanted].map(async number => {
@@ -150,6 +151,7 @@ export default function contribute(server: PluginServerContext) {
       cards: listed,
       unclassified: built.flatMap(item => item.unclassified),
       unreadableCards: adopted.flatMap(read => read.unreadableCards),
+      unrootedNotices: (projected?.unrooted ?? []).map(({ id, kind, queuedAt }) => ({ id, kind, queuedAt, reason: 'noRoot' })),
       idleOfficers: [...idleOfficers.values()].map(agent => ({ id: agent.id.slice(0, 8), name: agent.name, status: agent.status || undefined })),
       unreadable: adopted.reduce((total, read) => total + read.unreadable, 0) + reads.filter(read => read.status === 'rejected').length,
       numbers: bridgeNumbers(listed, idleOfficers.size, notices ?? [], now),
