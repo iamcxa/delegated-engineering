@@ -1,4 +1,6 @@
 import ast
+import io
+import tokenize
 import re
 import subprocess
 from pathlib import Path
@@ -10,8 +12,25 @@ def is_test(path):
 
 
 def reader_ok(root, lines, line, literal, python):
-    comment = r'#' if python else r'//'
-    marker = re.search(comment + r'\s*reader:\s*([^\s]+)', '\n'.join(lines[max(0, line - 2):line]))
+    candidates = []
+    if python:
+        for token in tokenize.generate_tokens(io.StringIO('\n'.join(lines)).readline):
+            if token.type == tokenize.COMMENT and token.start[0] in (line - 1, line):
+                candidates.append(token.string)
+    else:
+        for source in lines[max(0, line - 2):line]:
+            index = 0
+            while index < len(source):
+                if source[index] in "'\"`":
+                    quote = source[index]
+                    index += 1
+                    while index < len(source) and source[index] != quote:
+                        index += 2 if source[index] == '\\' else 1
+                elif source[index:index + 2] == '//':
+                    candidates.append(source[index:])
+                    break
+                index += 1
+    marker = re.search(r'^(?:#|//)\s*reader:\s*([^\s]+)', '\n'.join(candidates), re.M)
     if not marker:
         return False
     target = (root / marker.group(1)).resolve()
