@@ -877,6 +877,59 @@ else:
         self.assertEqual((self.instance / "state" / "alerts.log").read_text().count("TICK-ERROR stopped_work_step"), 1)
         self.assertIn("finished", json.loads((self.instance / "state" / "heartbeat.json").read_text()))
 
+    def test_the_decision_file_says_per_project_whether_the_watcher_listed_it(self):
+        self.install()
+        good = self.scratch_project("good", [("stuck", "build")], age=60)
+        bad = self.scratch_project("bad", [("stuck", "build")], age=60)
+        config = json.loads((self.root / "spacedock.json").read_text())
+        config[str(bad)]["fail"] = True
+        self.write(self.root / "spacedock.json", config)
+        self.set_agents(("chief-agent", "idle", good))
+        self.write(self.instance / "projects.json", [{"root": str(bad), "notify": "chief-agent"},
+                                                    {"root": str(good), "notify": "chief-agent"}])
+        self.cli("tick")
+        listed = {Path(entry["root"]).name: entry for entry in self.decisions()["projects"]}
+        self.assertEqual({name: entry["listed"] for name, entry in listed.items()}, {"good": True, "bad": False})
+        self.assertTrue(listed["bad"]["error"])
+        self.assertNotIn("error", listed["good"])
+
+    def test_a_notice_is_not_confirmed_while_the_card_keeps_changing_between_the_two_reads(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        calls, timeline = [], {}
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return timeline
+            calls.append((recipient, args[4]))
+            return {"agentId": recipient, "status": "queued", "activeTurnBehavior": "queue"}
+
+        def deliver_all(runtime):
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            counter = iter(range(1000))
+            with patch.dict(runtime, card_revision=lambda event: "rev%d" % next(counter)):
+                deliver_all(runtime)
+            self.assertEqual([row for row in self.notices() if row.get("status") == "notified"], [])
+            self.assertIn("NOTIFIED-BOUNDARY", (self.instance / "state" / "alerts.log").read_text())
+            deliver_all(runtime)
+            confirmed = [row for row in self.notices() if row.get("status") == "notified"]
+            self.assertEqual([row["card_rev"] for row in confirmed], [self.revision(root, "one")])
+
     def test_a_gap_alert_whose_seat_holder_is_gone_is_retired_once_and_not_retried(self):
         self.install()
         gap_file = self.instance / "state" / "gap.json"

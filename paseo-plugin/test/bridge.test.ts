@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { BridgeReader, bridgeNumbers, buildBridge, isOpenCard, orphanNotices, parseAgents, prFingerprint, prNumber, projectNotices, readQuietMinutes, type Agent } from '../server/bridge.ts';
 import { CardReader, type WorkflowCard } from '../server/council.ts';
 import { readFile, writeFile as write } from 'node:fs/promises';
-import { hydrateActivity, readNotices, readOldWatches, parseNotice, readWaitingDecisions } from '../server/reader.ts';
+import { hydrateActivity, readNotices, readOldWatches, parseNotice, readWaitingDecisions, waitingUnknownReason } from '../server/reader.ts';
 
 const now = Date.parse('2026-12-09T12:00:00Z');
 const root = '/work/project';
@@ -397,14 +397,15 @@ test('the panel reads the watcher decision file, and says the waiting state is u
   const at = Date.parse('2026-12-09T12:00:00Z');
   const file = join(dir, 'waiting-decisions.json');
   assert.match((await readWaitingDecisions(dir, at) as { failed: string }).failed, /not written/u);
+  const projects = [{ root: '/work/project', listed: true }];
   const cards = [{ root: '/work/project', workflow: 'dev', slug: 'w', state: 'waiting', reason: 'r', until: '2026-12-10T08:00:00+00:00' }];
-  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:58:00+00:00', cards }));
-  assert.deepEqual(await readWaitingDecisions(dir, at), { cards });
-  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:50:00+00:00', cards }));
+  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:58:00+00:00', projects, cards }));
+  assert.deepEqual(await readWaitingDecisions(dir, at), { cards, projects });
+  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:50:00+00:00', projects, cards }));
   assert.match((await readWaitingDecisions(dir, at) as { failed: string }).failed, /two of its intervals/u);
   await writeFile(file, '{not json');
   assert.match((await readWaitingDecisions(dir, at) as { failed: string }).failed, /cannot be read/u);
-  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:59:00+00:00', cards: [{ slug: 'w', state: 'maybe' }] }));
+  await writeFile(file, JSON.stringify({ decided_at: '2026-12-09T11:59:00+00:00', projects, cards: [{ slug: 'w', state: 'maybe' }] }));
   assert.match((await readWaitingDecisions(dir, at) as { failed: string }).failed, /cannot be read/u);
 });
 
@@ -415,6 +416,8 @@ test('the panel holds no code that reads the waiting field itself', async () => 
   }
   const client = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
   assert.match(client, /bridgeWaitingMissing/u);
+  assert.match(client, /bridge-waiting-unknown-/u);
+  assert.match(client, /bridge-detail-waiting-unknown/u);
 });
 
 test('a notice the watcher journaled as acted on is read with how, and no longer counts as delivered and not acted on', async t => {
@@ -504,4 +507,35 @@ test('an acted record is applied only when its reason, card and time fit the del
   await writeFile(join(dir, 'service-notices.jsonl'), [JSON.stringify(acted({ time: at(-20) })), rows(acted({}))].join('\n'));
   assert.equal((await readNotices(dir))[0]!.actedAt, at(-5));
   assert.equal((await read(acted({}))).actedHow, 'commit');
+});
+
+test('a card with a waiting key is unknown, not stopped, when the watcher decision is missing, stale or lacks its project', () => {
+  const quiet = '2026-12-09T08:00:00Z';
+  const rows = (unknown: string | undefined) => build([card('w', { updated: quiet, hasWaiting: true }), card('x', { updated: quiet })], [], { waitingUnknown: unknown }).cards;
+  const [keyed, plain] = rows('the watcher has not written its waiting decisions');
+  assert.equal(keyed.waitingUnknown, 'the watcher has not written its waiting decisions');
+  assert.equal(keyed.stalled, false);
+  assert.equal(plain.waitingUnknown, undefined);
+  assert.equal(plain.stalled, true);
+  assert.equal(rows(undefined)[0].stalled, true);
+  assert.equal(bridgeNumbers(rows('why'), 0, [], now).stalled, 1);
+});
+
+test('a project the watcher did not list this pass makes the waiting state of its cards unknown, and an absent project too', () => {
+  const roots = new Map([['/work/project', '/work/project'], ['/work/other', '/work/other'], ['/work/absent', '/work/absent']]);
+  const read = { cards: [], projects: [{ root: '/work/project', listed: true }, { root: '/work/other', listed: false, error: 'status failed' }] };
+  assert.equal(waitingUnknownReason(read, roots, '/work/project'), undefined);
+  assert.match(waitingUnknownReason(read, roots, '/work/other')!, /could not list this project: status failed/u);
+  assert.match(waitingUnknownReason(read, roots, '/work/absent')!, /did not list this project/u);
+  assert.equal(waitingUnknownReason({ failed: 'stale' }, roots, '/work/project'), 'stale');
+});
+
+test('the card reader marks a card that has a waiting key, whatever its value or key quoting', async t => {
+  const { project, git } = await workflows(t);
+  await writeFile(join(project, 'docs/review/pr-9.md'), '---\ntitle: Nine\nstatus: build\n"waiting": nonsense\n---\n');
+  await writeFile(join(project, 'docs/review/pr-8.md'), '---\ntitle: Eight\nstatus: build\n---\n');
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const entries = (await new CardReader().cards(project)).cards;
+  assert.deepEqual(entries.map(entry => [entry.slug, entry.hasWaiting]).sort(), [['pr-8', undefined], ['pr-9', true]]);
 });

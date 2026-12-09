@@ -106,6 +106,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         <Text style={muted}>{say('bridgePr') + ' ' + (pr(entry) ?? say('bridgeDash'))}</Text>
       </View>
       {entry.waiting && <Text testID={`bridge-waiting-${entry.slug}`} style={muted}>{waitingLine(entry.waiting)}</Text>}
+      {entry.waitingUnknown && <Text testID={`bridge-waiting-unknown-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{say('bridgeWaitingMissing', { why: entry.waitingUnknown })}</Text>}
       {entry.waitingProblem && <Text testID={`bridge-waiting-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{problemLine(entry.waitingProblem)}</Text>}
       {entry.notices.slice(0, 1).map(noticeLine)}
     </Pressable>;
@@ -177,6 +178,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
               <Text key={field} testID={`bridge-line-${field}`} style={muted}>{say(label)}{'　'}{value ?? say('bridgeDash')}{card.missing[field] ? ' · ' + reason(card.missing[field]!) : ''}</Text>)}
             {fields.filter(field => !['worker', 'firstOfficer', 'pr'].includes(field) && card.missing[field]).map(field => <Text key={field} testID={`bridge-missing-${field}`} style={muted}>
               {say('bridgeField_' + field)}{'　'}{reason(card.missing[field]!)}</Text>)}
+            {card.waitingUnknown && <Text testID="bridge-detail-waiting-unknown" style={{ ...muted, color: colors.statusWarning }}>{say('bridgeWaitingMissing', { why: card.waitingUnknown })}</Text>}
             {card.waitingProblem && <Text testID="bridge-detail-waiting-problem" style={{ ...muted, color: colors.statusWarning }}>{problemLine(card.waitingProblem)}</Text>}
             {card.notices.length ? card.notices.map(noticeLine)
               : <Text testID="bridge-no-notice" style={muted}>{card.waiting ? say('bridgeNoNoticeWaiting', { until: stamp(card.waiting.until) ?? '' }) : say('bridgeNoNotice')}</Text>}

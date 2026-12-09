@@ -56,6 +56,8 @@ def card(text):
     fields = {}
     for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
         fields[name] = scalar(value)
+    if re.search(r"^[\"']?waiting[\"']?[ \t]*:", block[1], re.M):
+        fields["@waiting"] = "1"
     gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
     attempts, decisions = [], []
     if gates:
@@ -308,7 +310,8 @@ def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
 
 
 def card_record(workflow, slug, fields, options, steps, updated):
-    return dict(slug=slug, workflow=workflow, steps=steps, options=options, **({"updated": updated} if updated else {}), **{
+    return dict(slug=slug, workflow=workflow, steps=steps, options=options, **({"updated": updated} if updated else {}),
+                **({"hasWaiting": True} if fields.get("@waiting") else {}), **{
         output: fields[key] for key, output in [
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),

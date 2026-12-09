@@ -105,6 +105,7 @@ export function buildBridge(input: {
   now: number;
   quietMinutes?: number;
   waitingDecisions?: Map<string, WaitingDecision>;
+  waitingUnknown?: string;
 }): { cards: BridgeCard[]; unclassified: Unclassified[]; firstOfficers: Map<string, Agent> } {
   const byId = new Map((input.agents ?? []).map(agent => [agent.id, agent]));
   const idle = new Map<string, Agent>();
@@ -145,7 +146,8 @@ export function buildBridge(input: {
     const waiting = decision?.state === 'waiting' && decision.reason !== undefined && input.now < until
       ? { reason: decision.reason, until: new Date(until).toISOString() } : undefined;
     const waitingProblem = decision?.state === 'malformed' ? decision.problem : undefined;
-    const stalled = !waiting && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
+    const waitingUnknown = card.hasWaiting && input.waitingUnknown !== undefined ? input.waitingUnknown : undefined;
+    const stalled = !waiting && waitingUnknown === undefined && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
     if (!input.agents) missing.worker = 'agentsUnreadable';
@@ -185,7 +187,7 @@ export function buildBridge(input: {
     cards.push({
       projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage,
       stageSince, updated: lastActive, quietMinutes: quiet, stalled, dispatched: card.workflow === 'dev' && dispatchedStages.includes(stage),
-      idleOfficer, waiting, waitingProblem, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt).length,
+      idleOfficer, waiting, waitingProblem, waitingUnknown, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !notice.actedAt).length,
       steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
     });
   }

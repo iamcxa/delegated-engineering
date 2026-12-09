@@ -6,7 +6,7 @@ import { readSchedules } from './server/schedules.ts';
 import { ActivityIndex } from './server/activity-index.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
-import { readActivity, readJournal, readHealth, readNotices, readOldWatches, readWaitingDecisions } from './server/reader.ts';
+import { readActivity, readJournal, readHealth, readNotices, readOldWatches, readWaitingDecisions, waitingUnknownReason } from './server/reader.ts';
 import { BridgeReader, buildBridge, projectNotices, bridgeNumbers, prNumber, isOpenCard, prFingerprint, readQuietMinutes, orphanNotices, defaultQuietMinutes, type WaitingDecision } from './server/bridge.ts';
 import { CardReader } from './server/council.ts';
 import { activityDayKey } from './shared/day-key.ts';
@@ -157,9 +157,10 @@ export default function contribute(server: PluginServerContext) {
         decided.set(root, forRoot);
       }
     }
+    const unknownFor = (root: string) => waitingUnknownReason(waitingRead, roots, root);
     const built = adopted.map(read => buildBridge({
       projectKey: read.project.key, root: read.project.root, cards: read.cards, workflows: read.workflows, agents,
-      notices, prs, now, quietMinutes: quiet.get(read.project.root), waitingDecisions: decided.get(read.project.root) ?? new Map(),
+      notices, prs, now, quietMinutes: quiet.get(read.project.root), waitingDecisions: decided.get(read.project.root) ?? new Map(), waitingUnknown: unknownFor(read.project.root),
     }));
     const listed = built.flatMap(item => item.cards).sort((a, b) =>
       Date.parse(b.updated ?? '') - Date.parse(a.updated ?? '') || a.slug.localeCompare(b.slug));

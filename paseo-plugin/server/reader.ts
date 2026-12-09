@@ -295,6 +295,7 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
 
 const decisionFile = z.object({
   decided_at: z.string(),
+  projects: z.array(z.object({ root: z.string(), listed: z.boolean(), error: z.string().optional() })),
   cards: z.array(z.object({
     root: z.string(), workflow: z.string(), slug: z.string(), state: z.enum(['waiting', 'malformed', 'none']),
     reason: z.string().optional(), until: z.string().optional(),
@@ -306,7 +307,7 @@ export type WaitingRecord = z.infer<typeof decisionFile>['cards'][number];
 // The health check calls the watcher overdue after 8 minutes, which is two of its intervals.
 export const waitingDecisionMaxAgeMs = 8 * 60_000;
 
-export async function readWaitingDecisions(stateDir: string, now: number): Promise<{ cards: WaitingRecord[] } | { failed: string }> {
+export async function readWaitingDecisions(stateDir: string, now: number): Promise<{ cards: WaitingRecord[]; projects: { root: string; listed: boolean; error?: string }[] } | { failed: string }> {
   let contents: string;
   try {
     contents = await readInput(join(stateDir, 'waiting-decisions.json'));
@@ -321,7 +322,14 @@ export async function readWaitingDecisions(stateDir: string, now: number): Promi
   }
   const at = Date.parse(parsed.decided_at);
   if (Number.isNaN(at) || now - at > waitingDecisionMaxAgeMs) return { failed: 'the watcher has not decided for over two of its intervals' };
-  return { cards: parsed.cards };
+  return { cards: parsed.cards, projects: parsed.projects };
+}
+
+export function waitingUnknownReason(read: Awaited<ReturnType<typeof readWaitingDecisions>>, roots: Map<string, string>, root: string): string | undefined {
+  if ('failed' in read) return read.failed;
+  const entry = read.projects.find(project => roots.get(project.root) === root);
+  if (entry?.listed) return undefined;
+  return entry?.error ? `the watcher could not list this project: ${entry.error}` : 'the watcher did not list this project';
 }
 
 export type OldWatch = { id: string; createdAt?: string; targetName?: string; registrar?: string; stopReason?: string };

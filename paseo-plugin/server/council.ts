@@ -19,6 +19,7 @@ export const workflowCard = councilCard.extend({
   pr: z.string().optional(),
   worktree: z.string().optional(),
   owner: z.string().optional(),
+  hasWaiting: z.literal(true).optional(),
   completed: z.string().optional(),
   committedStatus: z.string().optional(),
   fileUpdated: z.iso.datetime({ offset: true }).optional(),

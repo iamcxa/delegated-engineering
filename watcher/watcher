@@ -1345,7 +1345,8 @@ def card_current(event, t):
 
 def notified_boundary(event, tries=5):
     """(time, card revision) of one moment: the revision is read, the time taken, and the revision read again; when the
-    two reads differ a commit fell between them and the steps repeat. After `tries` the later revision is kept."""
+    two reads differ a commit fell between them and the steps repeat. After `tries`, or when the card cannot be read,
+    it returns (None, None): no baseline was agreed and nothing is recorded."""
     if event.get("kind") != STOPPED_KIND:
         return now(), None
     revision = None
@@ -1354,12 +1355,13 @@ def notified_boundary(event, tries=5):
             before = card_revision(event)
             at = now()
             revision = card_revision(event)
-        except StepFailed:
-            return now(), None
+        except StepFailed as error:
+            log("NOTIFIED-BOUNDARY %s card unreadable; not confirmed, retried next pass: %s" % (event.get("slug"), error))
+            return None, None
         if before == revision:
             return at, revision
-    log("NOTIFIED-BOUNDARY %s card changed during %d reads; recorded the later revision" % (event.get("slug"), tries))
-    return at, revision
+    log("NOTIFIED-BOUNDARY %s card changed during %d reads; not confirmed, retried next pass" % (event.get("slug"), tries))
+    return None, None
 
 
 def wake_notice(a, sender, event_id):
@@ -1385,8 +1387,9 @@ def wake_notice(a, sender, event_id):
             with service_journal(write=True) as stream:
                 if not journal_read(stream)[event_id].get("notified_at"):
                     at, revision = notified_boundary(event)
-                    append_notice(stream, {"source": "watcher", "id": event_id, "time": at.isoformat(), "status": "notified",
-                                           "message_id": native_id, "card_rev": revision})
+                    if at is not None:
+                        append_notice(stream, {"source": "watcher", "id": event_id, "time": at.isoformat(), "status": "notified",
+                                               "message_id": native_id, "card_rev": revision})
         return
 
     destination = sender_paseo(a, "inspect", recipient)
@@ -1819,8 +1822,9 @@ def stopped_notice(root, workflow, slug, stage, activity, minutes):
             (NOTICE_HEAD, slug, os.path.relpath(workflow, root), root, stage, activity[:12], minutes))
 
 
-def stopped_work_project(project, agents, t, decisions):
+def stopped_work_project(project, agents, t, decisions, listings=None):
     root = os.path.realpath(project["root"])
+    failure = []
     limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
     if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
         limit = STOPPED_DEFAULT_MIN
@@ -1829,7 +1833,10 @@ def stopped_work_project(project, agents, t, decisions):
         try:
             stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions)
         except StepFailed as e:
+            failure.append(str(e))
             log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(definition.rstrip("/")), e))
+    if listings is not None:
+        listings.append({"root": root, "listed": not failure, **({"error": failure[0][:200]} if failure else {})})
 
 
 def stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions):
@@ -1993,14 +2000,15 @@ def stopped_work_step(t):
     except OSError as e:
         log("ACTED-ERROR %s" % type(e).__name__)
     agents = listed_agents()
-    decisions = []
+    decisions, listings = [], []
     for project in projects:
         try:
-            stopped_work_project(project, agents, t, decisions)
+            stopped_work_project(project, agents, t, decisions, listings)
         except StepFailed as e:
+            listings.append({"root": os.path.realpath(project["root"]), "listed": False, "error": str(e)[:200]})
             log("STOPPED-WORK-ERROR %s %s" % (os.path.basename(project["root"]), e))
     try:
-        atomic_write(WAITING_DECISIONS, {"decided_at": now().isoformat(), "cards": decisions})
+        atomic_write(WAITING_DECISIONS, {"decided_at": now().isoformat(), "projects": listings, "cards": decisions})
     except OSError as e:
         log("WAITING-DECISIONS-ERROR %s" % type(e).__name__)
 
