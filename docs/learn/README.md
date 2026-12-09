@@ -22,13 +22,13 @@ stages:
 
 # Learning workflow
 
-A repository adopts this file as `docs/learn/README.md`. One change is one smallest change of how the work is done: one line of a skill, a workflow page or PROTOCOL.md added, changed or removed. It starts from entries of the project's `LEARNING.md`, which every development task writes at its `learn` stage, and it ends kept or reverted on a number. What binds: PROTOCOL.md at the plugin root.
+A repository adopts this file as `docs/learn/README.md`. One change is one smallest change of how the work is done: one line of a skill, a workflow page or PROTOCOL.md added, changed or removed. It starts from entries of the project's `LEARNING.md`, which every development task writes at its `learn` stage, or from cards the nightly pass read, and it ends kept or reverted on a number. What binds: PROTOCOL.md at the plugin root.
 
 The loop: a plan is cut into tasks; a task is built, verified and recorded; records become a change; an accepted change is itself planned and built like any other work, and the next plans and tasks run under it.
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `verdict` (`PASSED` kept, `REJECTED` reverted), `rests_on` (the `LEARNING.md` entries, by task slug), `expects` (one number and its direction: `minutes`, `asked`, `returns` or `findings`), `after` (how many closed tasks before it is read; three by default), `baseline` (the key of the last `LEARNING.md` entry when the trial began), `task` (the development task that made the change).
+Frontmatter: `title`, `status`, `started`, `completed`, `verdict` (`PASSED` kept, `REJECTED` reverted), `rests_on` (the `LEARNING.md` entries by task slug, or cards of the other workflows as `<workflow>/<slug>`), `expects` (one number and its direction: `minutes`, `returns`, `gate_attempts` or `findings`), `after` (how many closed tasks before it is read; five by default), `baseline` (the key of the last `LEARNING.md` entry when the trial began), `task` (the development task that made the change).
 
 ## Stages
 
@@ -46,11 +46,27 @@ Before convening anything the first officer compares the change's paths with wha
 
 The change is approved and, once built, in force; tasks run under it. One trial at a time per project. The approval already sets `status: trial`, but the trial has not begun while `task` and `baseline` are empty: the change is approved and not yet built. When its development task is done, `task` and `baseline` are written and the trial begins; `after` counts from there.
 
-- **Outputs:** `task` and `baseline` recorded when the development task is done; after `after` closed tasks, run `python3 scripts/learn.py numbers LEARNING.md --since <baseline>` and set the result beside the change's `expects`.
+- **Outputs:** `task` and `baseline` recorded when the development task is done; after `after` closed tasks, `learn.py numbers --since <baseline>` beside what the change expected.
 
 ### `closed`
 
-Terminal. `verdict: PASSED` when the expected number moved and none got worse: the change stays. `verdict: REJECTED` otherwise: the change is reverted by a development task and the numbers are written here. Either way one line goes under `## Kept` or `## Reverted` of `LEARNING.md`.
+Terminal. `verdict: PASSED` when the expected number moved, none got worse and no task came back: the change stays. `verdict: REJECTED` otherwise: the change is reverted by a development task and the numbers are written here. Either way one line goes under `## Kept` or `## Reverted` of `LEARNING.md`.
+
+## The nightly pass
+
+Run by hand, one day at a time, by a fresh worker who did none of that day's work. There is no schedule yet. For the day `<yyyy-mm-dd>` it reads:
+
+- **Cards changed that day.** In each of the plan, council and review workflows, the card folder is the `entity_dir` printed by `spacedock status --boot --json --workflow-dir <dir>`. The candidates are the plan, council and review cards named by `git log --since '<day> 00:00:00' --until '<day> 23:59:59' --name-only` in that folder's repository (commit time at or after 00:00:00 and before 24:00:00 of the day in the machine's local time; a commit at 00:00:00 of the next day is not in it). Each is read as committed at the day's end (`git log --until '<day> 23:59:59' -1` for its path).
+- **The day's Progress questions**, each with what the chosen option meant, not its letter. Read the host's record, `~/.local/state/paseo-progress/<worktree name>-<first 8 hex of the SHA-1 of the absolute worktree path>/progress.jsonl` (JSON lines): a `question.ask` line holds `id`, `title` and `options` (each with `letter` and `label`), a `question.answer` line holds `id` and `choice`, and both carry a `ts` in UTC and a `ws`. An answer is tied to its question by the pair `ws` and `id` (an ask with no `ws` serves every workspace), taking the latest `question.ask` with that pair before the answer; an answer whose question cannot be tied to one ask is listed with no meaning claimed. Take the questions answered that day (the day's bounds in local time) and the meaning from the `label` of the option whose `letter` is the `choice`. `paseo-progress show` is only the fallback: it prints an answered question as title and letter, so take the option text from the card that cites it. A question whose meaning cannot be read is listed with none claimed. A day with none is fine.
+- **Memory files written that day on this machine** (by modification time) in the host's project memory folder. None is fine.
+
+A candidate is **finished** when it is under `_archive/`, or its `status:` is a terminal stage of its workflow page, or its body holds a verdict line (a line starting PASS, PASSED, REJECT or REJECTED under `## Verdict`, or such a whole sentence in the last paragraph, or its last paragraph says it merged, as a line `Merge ... merged as <7-40 hex>`), whatever its `status:` says. It is **returned** when the last gate `decision:` recorded on it that day is `revise`. A card deleted that day and not moved to `_archive/` is **removed**, listed and not judged. A card none of these decides is written under `Skipped:` with the reason, never dropped.
+
+The digest is `daily/<yyyy-mm-dd>.md` in the learning workflow's card folder, under 80 lines: what finished, returned and removed (`<workflow>/<slug>`), the questions and memories read, then one `Hurt:` line for each pain (the pain, the record it quotes, the pieces it shows on) and the `Skipped:` lines. A day with nothing finished gets one line and no change. It is not a card, and `spacedock state commit` refuses a path, so it is committed with plain git in that folder's repository and pushed to that checkout's remote. Where the checkout has no remote, the pass says so in its report and the commit stays local.
+
+When the same pain shows on two or more pieces, the pass opens at most one change at `proposed` with `spacedock new <slug> --workflow-dir <learn dir>`: `rests_on` names those cards as `<workflow>/<slug>`, `expects` and `after` stay empty, and `## Change` is written; the card is committed with `spacedock state commit <slug> --workflow-dir <learn dir>`. It opens none when an open change already answers that pain. A trial already running does not stop it: the change waits at `proposed` for the council, or for him when it touches what PROTOCOL keeps his (see `proposed`).
+
+If `daily/<yyyy-mm-dd>.md` already exists, the pass stops: no second change, and the digest is not rewritten.
 
 ## Change template
 
@@ -63,7 +79,7 @@ completed:
 verdict:
 rests_on:
 expects:
-after: 3
+after: 5
 baseline:
 task:
 ---
