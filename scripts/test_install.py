@@ -155,8 +155,9 @@ class Install(unittest.TestCase):
         self.assertIn("--provider codex/gpt-6.2-astra --thinking medium", creates[0])
 
     @staticmethod
-    def inspected(cwd, status="active"):
-        return json.dumps({"id": "x", "status": status, "target": {"type": "new-agent", "config": {"cwd": str(cwd)}}}, indent=2)
+    def inspected(cwd, status="active", archive=None):
+        config = {"cwd": str(cwd), **({} if archive is None else {"archiveOnFinish": archive})}
+        return json.dumps({"id": "x", "status": status, "target": {"type": "new-agent", "config": config}}, indent=2)
 
     def listed(self, folder):
         return json.dumps([{"id": "x", "name": f"de-nightly-pass-{folder.name}", "status": "active"}], indent=2)
@@ -167,6 +168,23 @@ class Install(unittest.TestCase):
                                      schedules=self.listed(folder), inspect={"x": self.inspected(folder)})
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse([c for c in calls if "schedule create" in c], calls)
+        self.assertIn("already scheduled", run.stdout)
+
+    def test_an_active_schedule_that_keeps_its_workspaces_open_is_reported_not_replaced(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"},
+                                     schedules=self.listed(folder), inspect={"x": self.inspected(folder, archive=False)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse([c for c in calls if "schedule create" in c or "schedule delete" in c], calls)
+        self.assertNotIn("already scheduled", run.stdout)
+        self.assertIn("keeps its runs' workspaces open", run.stderr)
+        self.assertIn("paseo schedule delete", run.stderr)
+        self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
+
+    def test_an_active_schedule_that_archives_its_runs_is_already_scheduled(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"},
+                                     schedules=self.listed(folder), inspect={"x": self.inspected(folder, archive=True)})
         self.assertIn("already scheduled", run.stdout)
 
     def test_a_schedule_of_the_same_name_for_another_project_does_not_stand_in(self):

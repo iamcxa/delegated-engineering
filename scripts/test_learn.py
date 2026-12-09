@@ -903,6 +903,12 @@ class WaitingChanges(Fixture):
                 self.council("ask-a", text)
                 self.assertEqual(self.hook(), (0, ""))
 
+    def test_a_commented_or_quoted_status_still_counts_as_proposed(self):
+        for text in ("proposed # awaits council", '"proposed"', "'proposed' # awaits council"):
+            with self.subTest(text=text):
+                self.change("a", status=text)
+                self.assertEqual(self.hook(), (0, "First officer: put learn/a to the council.\n"))
+
     def test_an_archived_council_card_still_names_the_change(self):
         self.change("a")
         self.council("ask-a", "learn/a", where="docs/council/_archive")

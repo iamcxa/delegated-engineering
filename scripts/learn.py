@@ -294,7 +294,7 @@ def waiting_changes(root):
     for page in task_pages(root, "change"):
         base = cards_folder(page.parent)
         for card in [*base.glob("*.md"), *base.glob("*/index.md")]:
-            if card.name != "README.md" and field(front(card), "status") == "proposed":
+            if card.name != "README.md" and re.sub(r"\s+#.*$", "", field(front(card), "status")).strip().strip("'\"") == "proposed":
                 slugs.append(card.stem if card.name != "index.md" else card.parent.name)
     if not slugs:
         return []
