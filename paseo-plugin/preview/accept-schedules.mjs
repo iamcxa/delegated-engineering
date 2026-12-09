@@ -94,7 +94,7 @@ async function connect() {
   browser('wait', '--text', 'Watcher preview', '--timeout', '10000'); browser('find', 'text', 'Watcher preview', 'click', '--exact');
   await showPanel();
 }
-function reloadSchedules() { click('watcher-tab-activity'); click('watcher-tab-schedules'); }
+function reloadSchedules() { click('watcher-tab-overview'); click('watcher-tab-schedules'); }
 async function resize(width) {
   browser('set', 'viewport', width, '760'); await wait(750); await showPanel();
   click('watcher-tab-schedules'); completeLoad();
@@ -131,8 +131,8 @@ async function openFresh() {
   click('watcher-tab-schedules'); completeLoad();
 }
 function activityWorks() {
-  click('watcher-tab-activity');
-  assert(evaluate(`[...document.querySelectorAll('[data-testid^="watcher-row-"]')].some(e => e.clientWidth)`), 'Activity shows no row');
+  click('watcher-tab-overview');
+  assert(exists('bridge-list'), 'The stopped-cards tab shows no list');
 }
 function namesSource(state) {
   const view = text('schedules-view');
@@ -187,22 +187,19 @@ try {
   await writeFile(catalogPath, JSON.stringify(catalog));
   await startPanel();
   assert.equal(evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`), 'America/Los_Angeles');
-  assert.deepEqual(evaluate(`[...document.querySelectorAll('[data-testid^="watcher-tab-"]')].map(e=>e.getAttribute('data-testid'))`), ['watcher-tab-activity', 'watcher-tab-schedules']);
-  assert.equal(evaluate(`document.querySelector(${JSON.stringify(selector('watcher-tab-activity'))}).getAttribute('aria-selected')`), 'true');
-  const activityStyle = evaluate(`(() => { const row = document.querySelector('[data-testid^="watcher-row-"]'); const icon = row?.querySelector('[data-testid="watcher-icon-slot"]'); const style = getComputedStyle(row); return [style.minHeight, style.paddingTop, style.paddingLeft, style.gap, getComputedStyle(icon).width]; })()`);
+  assert.deepEqual(evaluate(`[...document.querySelectorAll('[data-testid^="watcher-tab-"]')].map(e=>e.getAttribute('data-testid'))`), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council']);
+  assert.equal(evaluate(`document.querySelector(${JSON.stringify(selector('watcher-tab-overview'))}).getAttribute('aria-selected')`), 'true');
   click('watcher-tab-schedules'); completeLoad();
   assert(exists('schedule-row-sample-far') && text('schedule-row-sample-far').includes(runId), `The panel does not show the records seeded into ${home}: pass the --home of the daemon behind ${url.href}`);
   assert(evaluate(`[...document.querySelectorAll(${JSON.stringify(selector('schedule-group-name'))})].some(e => e.textContent.includes(${JSON.stringify(runId)}))`), `The panel does not read ${catalogPath}: the preview daemon must use the fixtures folder beside its home`);
   click('schedule-row-sample-far'); waitFor('schedule-dialog');
   assert.match(text('schedule-dialog'), /Asia\/Singapore/, 'This script expects the preview daemon in Asia/Singapore');
-  closeDetail(); click('watcher-tab-activity');
+  closeDetail(); click('watcher-tab-overview');
   console.log('Preview binding PASSED: seeded home, fixtures catalog and daemon zone');
   if (selected.includes(1)) {
     click('watcher-tab-schedules'); completeLoad();
     for (const id of ['sample-heartbeat-a', 'sample-heartbeat-b', 'sample-heartbeat-c', 'sample-heartbeat-d', 'sample-once', 'sample-capped', 'sample-days', 'sample-far', 'sample-foreign-daily', 'sample-foreign-weekly']) waitFor('schedule-row-' + id);
     assert.equal(evaluate(`document.querySelectorAll(${JSON.stringify(selector('schedule-group'))}).length`), 2);
-    const scheduleStyle = evaluate(`(() => { const row = document.querySelector(${JSON.stringify(selector('schedule-row-sample-heartbeat-a'))}); const icon = row.querySelector('[data-testid="schedule-icon-slot"]'); const style = getComputedStyle(row); return [style.minHeight, style.paddingTop, style.paddingLeft, style.gap, getComputedStyle(icon).width]; })()`);
-    assert.deepEqual(scheduleStyle, activityStyle);
     const groups = evaluate(`[...document.querySelectorAll(${JSON.stringify(selector('schedule-group-name'))})].map(e => ({ name: e.textContent, hasOpen: !!e.parentElement.parentElement.querySelector(${JSON.stringify(selector('schedule-open-agent'))}) }))`);
     assert(groups.some(group => /Preview coordinator|示範協調代理/.test(group.name) && group.hasOpen));
     assert(groups.some(group => group.name.includes(unknownTarget.slice(0, 8)) && !group.name.includes(unknownTarget) && !group.hasOpen));
@@ -278,13 +275,6 @@ try {
       }
     }
     await openFresh();
-    click('watcher-tab-activity'); browser('fill', selector('watcher-search'), 'test'); click('watcher-tab-schedules'); completeLoad(); click('watcher-tab-activity'); assert.equal(evaluate(`document.querySelector(${JSON.stringify(selector('watcher-search'))}).value`), 'test');
-    // Filling an empty string leaves the controlled input unchanged, so delete a last typed character instead.
-    browser('fill', selector('watcher-search'), 'x'); browser('press', 'Backspace'); assert.equal(evaluate(`${query('watcher-search')}.value`), ''); click('watcher-by-agent'); waitFor('watcher-group'); assert(exists('watcher-group')); evaluate(`document.querySelector(${JSON.stringify(selector('watcher-group'))}).click()`); evaluate(`document.querySelector(${JSON.stringify(selector('watcher-group'))}).click()`);
-    click('watcher-type'); clickRef(/option "(?:Idle|閒置)"/);
-    const activityRow = evaluate(`[...document.querySelectorAll('[data-testid^="watcher-row-"]')].find(e => e.clientWidth)?.getAttribute('data-testid')`);
-    assert(activityRow); click(activityRow); waitFor('watcher-dialog'); clickRef(/button "(?:Close activity details|關閉活動詳細資料)"/);
-    click('watcher-tab-schedules'); completeLoad(); click('watcher-tab-activity'); assert.equal(evaluate(`document.querySelector(${JSON.stringify(selector('watcher-by-agent'))}).getAttribute('aria-selected')`), 'true'); assert.match(text('watcher-type'), /Idle|閒置/);
     const delay = join(fixtureDir, '.schedule-delay');
     const status = `document.querySelector('[data-testid="schedules-view"] [role=progressbar]')`;
     const announced = () => assert.match(evaluate(`${status}?.getAttribute('aria-label') ?? ''`), /Reading schedules|正在讀取排程/);
@@ -294,10 +284,10 @@ try {
       browser('set', 'media', 'light', 'reduced-motion'); waitFor('schedule-spinner-static');
       announced(); assert(!exists('schedule-spinner'));
       assert(evaluate(`(() => { const el = ${query('schedule-spinner-static')}; return el.getBoundingClientRect().width > 0 && el.getAnimations().length === 0; })()`), 'The reduced-motion glyph is hidden or moving');
-      click('watcher-tab-activity'); assert(exists('watcher-list'));
+      click('watcher-tab-overview'); assert(exists('bridge-list'));
       click('watcher-tab-schedules'); completeLoad();
     } finally { await rm(delay, { force: true }); browser('set', 'media', 'light'); }
-    click('watcher-tab-activity');
+    click('watcher-tab-overview');
     const saved = scheduleDir + '.saved';
     let aside = false;
     try {

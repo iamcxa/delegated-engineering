@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getPaseoClient, useHosts } from '@getpaseo/plugin/client';
-import type { Identity } from '../shared/activity';
+import type { Identity } from '../shared/recent';
 import { classifyAgent, lookupRef, type Lookup } from './scope';
 
 type WorkspaceInfo = { projectId: string; name: string; project: string };

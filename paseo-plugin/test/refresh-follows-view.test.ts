@@ -7,21 +7,20 @@ import { compileFunction } from 'node:vm';
 import { Fragment } from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
-import * as sharedScope from '../shared/scope.ts';
 import { legacyLookups, legacyScope } from './legacy-scope.ts';
 
 type Node = { type: unknown; props: Record<string, any> };
 
-// Blocks: Schedules showing, shared refresh pressed -> the Activity query is refetched and the
-// "refreshed" time is the Activity query's, while the schedule list got neither a refetch nor a time.
-test('the shared refresh button refetches the query of the view that is showing and its time follows that query', () => {
-  const ACTIVITY_AT = Date.parse('2026-12-02T16:00:00Z');
+// Blocks: Schedules showing, refresh pressed -> the health query is refetched and the "refreshed" time is
+// the health query's, while the schedule list got neither a refetch nor a time.
+test('the refresh button exists only on Schedules, refetches the schedule query and its time follows that query', () => {
+  const HEALTH_AT = Date.parse('2026-12-02T16:00:00Z');
   const SCHEDULES_AT = Date.parse('2026-12-02T16:04:00Z');
   const refetched: string[] = [];
   const hooks = new Map<number, unknown>();
   let position = 0;
   const query = (name: string, updatedAt: number) => ({
-    data: { events: [], incomplete: false, catalog: [], schedules: { state: 'complete', source: 'configured', zone: 'UTC', incomplete: false, items: [] } },
+    data: { catalog: [], schedules: { state: 'complete', source: 'configured', zone: 'UTC', incomplete: false, items: [] } },
     isPending: false, isError: false, isFetching: false, dataUpdatedAt: updatedAt,
     refetch: () => { refetched.push(name); return Promise.resolve({}); },
   });
@@ -41,7 +40,7 @@ test('the shared refresh button refetches the query of the view that is showing 
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View', ActivityIndicator: 'ActivityIndicator',
     },
     '@tanstack/react-query': {
-      useQuery: ({ queryKey }: { queryKey: string[] }) => queryKey[0] === 'watcher-preview-schedules' ? query('schedules', SCHEDULES_AT) : query('activity', ACTIVITY_AT),
+      useQuery: ({ queryKey }: { queryKey: string[] }) => queryKey[0] === 'watcher-preview-schedules' ? query('schedules', SCHEDULES_AT) : query('health', HEALTH_AT),
     },
     '@getpaseo/plugin/client': {
       defineTranslations: (value: unknown) => value, useRpc: () => () => ({}), useHosts: () => [{ serverId: 'preview', label: 'Preview', status: 'online' }],
@@ -50,7 +49,7 @@ test('the shared refresh button refetches the query of the view that is showing 
     './council': { CouncilPanel: () => null },
     './bridge': { BridgePanel: () => null },
     '../shared/recent': { recent: {} },
-    '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
+    './scope': legacyScope, './scope-lookup': legacyLookups,
   };
   const loaded = new Map<string, Record<string, unknown>>();
   function load(file: string): Record<string, unknown> {
@@ -58,7 +57,7 @@ test('the shared refresh button refetches the query of the view that is showing 
     if (cached) return cached;
     const exports: Record<string, unknown> = {};
     loaded.set(file, exports);
-    const code = ts.transpileModule(readFileSync(file, 'utf8').replace("useState<PanelView>('cards')", "useState<PanelView>('activity')"), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    const code = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     compileFunction(code, ['exports', 'require'], {
       filename: file, contextExtensions: [{ requestAnimationFrame: (run: () => void) => run(), globalThis: { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) } }],
     })(exports, (name: string) => {
@@ -80,13 +79,12 @@ test('the shared refresh button refetches the query of the view that is showing 
 
   assert.equal(find(render(), 'watcher-refreshed-at').length, 0);
   one('watcher-health').props.onPress();
-  assert.equal(one('watcher-refreshed-at').props.value, ACTIVITY_AT);
-  one('watcher-refresh').props.onPress();
-  assert.deepEqual(refetched, ['activity']);
+  assert.equal(one('watcher-refreshed-at').props.value, HEALTH_AT);
+  assert.equal(find(render(), 'watcher-refresh').length, 0);
 
   one('watcher-tab-schedules').props.onPress();
   one('watcher-health').props.onPress();
   assert.equal(one('watcher-refreshed-at').props.value, SCHEDULES_AT);
   one('watcher-refresh').props.onPress();
-  assert.deepEqual(refetched, ['activity', 'schedules']);
+  assert.deepEqual(refetched, ['schedules']);
 });

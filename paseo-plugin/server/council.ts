@@ -2,12 +2,10 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { councilCard } from '../shared/council.ts';
-import { cardEvent } from '../shared/timeline.ts';
 import { timelineSource } from './timeline-source.ts';
 
 const reader = promisify(execFile);
 const summary = z.object({ adopted: z.boolean(), unreadable: z.number().int() });
-const timeline = summary.extend({ events: z.array(cardEvent) });
 const council = summary.extend({ cards: z.array(councilCard) });
 const stateFlags = z.object({
   name: z.string(), initial: z.literal(true).optional(), gate: z.literal(true).optional(), terminal: z.literal(true).optional(),
@@ -65,7 +63,6 @@ export class CardReader {
     return read;
   }
 
-  timeline(root: string, day: string) { return this.read(root, ['--day', day], timeline); }
   council(root: string) { return this.read(root, ['--council'], council); }
   cards(root: string) { return this.read(root, ['--cards'], allCards); }
 }

@@ -7,8 +7,7 @@
   "scripts": {
     "test": "TZ=Asia/Singapore node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "preview": "zsh preview/launch.zsh",
-    "test:preview": "node preview/walk.mjs"
+    "preview": "zsh preview/launch.zsh"
   },
   "devDependencies": {
     "@getpaseo/client": "0.18.1",

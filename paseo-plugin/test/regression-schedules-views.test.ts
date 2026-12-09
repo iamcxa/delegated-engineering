@@ -11,7 +11,6 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
 import contribute from '../index.server.ts';
 import { recent } from '../shared/recent.ts';
-import * as sharedScope from '../shared/scope.ts';
 import { legacyLookups, legacyScope } from './legacy-scope.ts';
 
 // Behaviour 4: next run reads as minutes, then hours, then days, then no relative text (date only).
@@ -74,7 +73,6 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
   let inSchedules = false;
   const slot = () => `${owner}#${position++}`;
   const snapshot = {
-    events: [], incomplete: false,
     catalog: [{ host: 'local', id: first, title: { en: 'Known coordinator', 'zh-Hant': '示範代理' }, labels: {} }],
     schedules: { state: 'complete', source: 'configured', zone: 'Asia/Singapore', incomplete: false, items },
   };
@@ -111,7 +109,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     './council': { CouncilPanel: () => null },
     './bridge': { BridgePanel: () => null },
     '../shared/recent': { recent: {} },
-    '../shared/scope': sharedScope, './scope': legacyScope, './scope-lookup': legacyLookups,
+    './scope': legacyScope, './scope-lookup': legacyLookups,
   };
   const loaded = new Map<string, Record<string, unknown>>();
   function load(file: string): Record<string, unknown> {
@@ -119,7 +117,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     if (cached) return cached;
     const exports: Record<string, unknown> = {};
     loaded.set(file, exports);
-    const code = ts.transpileModule(readFileSync(file, 'utf8').replace("useState<PanelView>('cards')", "useState<PanelView>('activity')"), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    const code = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     compileFunction(code, ['exports', 'require'], {
       filename: file,
       contextExtensions: [{ requestAnimationFrame: (run: () => void) => run(), globalThis: { matchMedia: () => ({ matches: reducedMotion, addEventListener() {}, removeEventListener() {} }) } }],
@@ -174,16 +172,16 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
   return { render, find, all, one, words, text, press, rows, openSchedules, runEffects, sharedCalls };
 }
 
-test('behaviour 1: the tab row offers Activity then Schedules and returns to Activity', () => {
+test('behaviour 1: the tab row offers Stopped cards, Schedules and Council, opens on Stopped cards and returns to it', () => {
   // A missing tab, another default or a tab that does not switch back leaves one view unreachable.
   const panel = mount([item('job')]);
-  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-cards', 'watcher-tab-activity', 'watcher-tab-schedules', 'watcher-tab-council']);
-  assert.equal(panel.one('watcher-tab-activity').props['aria-selected'], true);
+  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council']);
+  assert.equal(panel.one('watcher-tab-overview').props['aria-selected'], true);
   panel.openSchedules();
   assert.equal(panel.one('watcher-tab-schedules').props['aria-selected'], true);
-  panel.press('watcher-tab-activity');
+  panel.press('watcher-tab-overview');
   assert.equal(panel.all('schedules-view').length, 0);
-  panel.one('watcher-list');
+  assert.equal(panel.one('watcher-tab-overview').props['aria-selected'], true);
 });
 
 test('behaviour 2: heartbeats are grouped by the agent they wake, fold, and carry the pulse icon', () => {
