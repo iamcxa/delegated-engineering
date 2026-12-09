@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -62,9 +63,9 @@ class Fixture(unittest.TestCase):
         call = call or {"tool_name": "Bash", "tool_input": {"command": command}}
         return self.learn("guard", stdin=json.dumps({**call, "cwd": str(self.root)}))[0]
 
-    def after(self, command="true", cwd=None):
+    def after(self, command="true", cwd=None, env=None):
         return self.learn("guard", "--after", stdin=json.dumps(
-            {"cwd": str(cwd or self.root), "tool_name": "Bash", "tool_input": {"command": command}}))
+            {"cwd": str(cwd or self.root), "tool_name": "Bash", "tool_input": {"command": command}}), env=env)
 
     def built(self):
         self.step("dispatch: add-item entering build", "2026-12-06T10:00:00+08:00")
@@ -160,6 +161,71 @@ class Closing(Fixture):
         self.assertEqual(code, 2)
         self.assertIn("docs/dev/another-item: no readable entry", out)
         self.assertNotIn("docs/dev/add-item:", out)
+
+    def test_wrong_shape_marker_recovers_and_reports_committed_close(self):
+        self.assertEqual(self.after(), (0, ""))
+        marker, = (self.root / ".git").glob("de-learn-after-*.json")
+        saved = json.loads(marker.read_text())
+        self.close()
+        current = self.git("rev-parse", "HEAD").stdout.strip()
+        marker.write_text(json.dumps({**saved, "head": current, "pending": 5}))
+        for _ in range(2):
+            code, out = self.after()
+            self.assertEqual(code, 2, out)
+            self.assertIn("docs/dev/add-item: no readable entry", out)
+        self.assertEqual(json.loads(marker.read_text())["pending"], ["add-item"])
+
+    def test_after_error_with_git_missing_is_logged_for_session_start(self):
+        empty = self.root / "empty-bin"
+        empty.mkdir()
+        worker = self.root / "worker"
+        self.git("worktree", "add", "-q", "--detach", str(worker))
+        code, out = self.after(cwd=worker, env={"PATH": str(empty)})
+        self.assertEqual(code, 0, out)
+        self.assertIn("FileNotFoundError", (self.root / ".git/de-learn-errors.log").read_text())
+        code, out = self.learn("check", "--hook")
+        self.assertEqual(code, 0, out)
+        self.assertIn("the closing guard failed 1 time(s)", out)
+        self.assertIn("guard --after: FileNotFoundError", out)
+
+    def test_a_stalled_fetch_times_out_without_holding_the_state_lock(self):
+        self.assertEqual(self.after(), (0, ""))
+        lock, = (self.root / ".git").glob("de-learn-after-*.lock")
+        self.close()
+        self.git("remote", "add", "origin", "./not-used")
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        receipt = fake_bin / "fetch-receipt"
+        fake_git = fake_bin / "git"
+        fake_git.write_text(f"""#!{sys.executable}
+import fcntl
+import os
+from pathlib import Path
+import sys
+import time
+if "fetch" not in sys.argv:
+    os.execv({shutil.which("git")!r}, sys.argv)
+with open({str(lock)!r}, "a") as handle:
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = "unlocked"
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    except BlockingIOError:
+        state = "locked"
+Path({str(receipt)!r}).write_text(state + " " + os.getenv("GIT_TERMINAL_PROMPT", "unset"))
+time.sleep(8)
+""")
+        fake_git.chmod(0o755)
+        start = time.monotonic()
+        code, out = self.after(env={"PATH": f"{fake_bin}:{os.environ['PATH']}", "GIT_TERMINAL_PROMPT": "1"})
+        elapsed = time.monotonic() - start
+        self.assertEqual(receipt.read_text(), "unlocked 0")
+        self.assertLess(elapsed, 7, f"stalled fetch took {elapsed:.2f}s")
+        self.assertEqual(code, 2, out)
+        self.assertIn("fetch failed; trunk proof unavailable", out)
+        self.assertNotIn("no readable entry", out)
+        marker, = (self.root / ".git").glob("de-learn-after-*.json")
+        self.assertEqual(json.loads(marker.read_text())["pending"], ["add-item"])
 
     def test_an_edit_that_sets_the_last_stage_is_refused(self):
         card = str(self.root / "docs/dev/add-item.md")
@@ -344,6 +410,25 @@ class Checkouts(Fixture):
         self.assertEqual(asked_from, str((self.root / "docs/dev").resolve()))
         self.assertNotIn(".spacedock-state", asked_from)
 
+    def test_missing_state_checkout_is_reported_once_and_retry_finds_restored_cards(self):
+        page = self.root / "docs/dev/README.md"
+        page.write_text(page.read_text().replace("state: $inline", "state: .spacedock-state"))
+        code, out = self.after()
+        self.assertEqual(code, 2, out)
+        self.assertIn("clone its branch there", out)
+        self.assertEqual(self.after(), (0, ""))
+        code, out = self.learn("check", "--hook")
+        self.assertEqual(code, 0, out)
+        self.assertIn("clone its branch there", out)
+        state = self.split()
+        self.commit("open", card="add-item.md", where=state)
+        self.assertEqual(self.after(), (0, ""))
+        (state / "add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close", card="add-item.md", where=state)
+        code, out = self.after()
+        self.assertEqual(code, 2, out)
+        self.assertIn("docs/dev/add-item: no readable entry", out)
+
     def test_a_missing_state_checkout_is_never_a_clean_result(self):
         self.split()
         self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
@@ -511,6 +596,13 @@ class Numbers(Fixture):
         self.assertEqual(code, 0, out)
         self.assertIn("minutes=75", out)
         self.assertIn("pr=17 merge=unknown", out)
+
+    def test_a_learn_line_in_a_commit_body_is_not_a_dispatch(self):
+        self.built()
+        self.step("notes\n\ndispatch: add-item entering learn", "2026-12-06T11:00:00+08:00")
+        self.assertIn("minutes=unknown", self.learn("evidence", "docs/dev", "add-item")[1])
+        self.learned()
+        self.assertIn("minutes=75", self.learn("evidence", "docs/dev", "add-item")[1])
 
     def test_a_review_that_found_nothing_counts_zero(self):
         (self.root / "docs/review/pr-1.md").write_text(REVIEW.split("## Findings")[0].replace("status: closed", "status: closed\nverdict: PASSED\nfindings: 0"))

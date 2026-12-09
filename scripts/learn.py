@@ -25,11 +25,13 @@ trunk's LEARNING.md. The learn dispatch subject dates the stage for the measure,
 import json
 import fcntl
 import hashlib
+import io
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stderr
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +42,7 @@ FIELDS = ("minutes", "returns", "gate_attempts", "findings", "fixed", "declined"
 ENTRY = re.compile(r"^## (\S+/\S+) (\S+) " + " ".join(rf"{f}=(\S+)" for f in FIELDS) + r" pr=(\S+) merge=(\S+)$")
 ENTERING = "^({kinds}): {slug} entering {stage}( |$)"
 MIN_N = 5
+FETCH_TIMEOUT = 3
 
 
 def git(where, *args):
@@ -288,8 +291,13 @@ def trunk_proof(root, folder):
     if "origin" in remotes:
         ref = f"origin/{trunk}"
         source = "HEAD" if trunk == "HEAD" else f"refs/heads/{trunk}"
-        fetched = subprocess.run(["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "origin",
-                                  f"+{source}:refs/remotes/{ref}"], capture_output=True, text=True)
+        try:
+            fetched = subprocess.run(["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "origin",
+                                      f"+{source}:refs/remotes/{ref}"], capture_output=True, text=True,
+                                     errors="replace", timeout=FETCH_TIMEOUT,
+                                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        except subprocess.TimeoutExpired:
+            return None, f"fetch failed; trunk proof unavailable (timed out after {FETCH_TIMEOUT}s)"
         if fetched.returncode:
             return None, f"fetch failed; trunk proof unavailable ({fetched.stderr.strip()})"
         tree = f"refs/remotes/{ref}"
@@ -325,8 +333,8 @@ def check(root):
     root, pages = task_project(root)
     found, proofs = [], {}
     note = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") or root) / "de-learn-errors.log"
-    if note.is_file():
-        lines = note.read_text(errors="replace").splitlines()
+    lines = note.read_text(errors="replace").splitlines() if note.is_file() else []
+    if lines:
         found.append(f"the closing guard failed {len(lines)} time(s) and let the call through; last: {lines[-1][:160]} ({note})")
     for page in pages:
         names = stages(page)
@@ -458,6 +466,52 @@ def terminal_at(base, rev, slug, last):
     return False
 
 
+def saved_state(marker):
+    saved = read_json(marker)
+    head, pending, last = saved.get("head"), saved.get("pending"), saved.get("last", "")
+    if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head)
+            and isinstance(last, str) and isinstance(pending, list)
+            and all(isinstance(slug, str) and slug for slug in pending)):
+        raise ValueError("invalid state marker")
+    return saved
+
+
+def scan_state(base, marker, last):
+    head = git(base, "rev-parse", "--verify", "HEAD")
+    if not head:
+        raise ValueError("cannot read state HEAD")
+    try:
+        saved = saved_state(marker)
+    except FileNotFoundError:
+        saved = {"head": head, "pending": [], "last": last}
+        write_json(marker, saved)
+        return saved
+    except ValueError:
+        saved = {}
+    old = saved.get("head")
+    same_stage = saved.get("last", last) == last
+    if old == head and same_stage:
+        return saved
+    pending = set(saved.get("pending", []))
+    changed = None
+    if old and same_stage:
+        changed = subprocess.run(["git", "-C", str(base), "diff", "--no-renames",
+                                  "--relative", "--name-only", "-z", old, head, "--", "."],
+                                 capture_output=True, text=True)
+    compare = changed is not None and changed.returncode == 0
+    if not compare:
+        changed = subprocess.run(["git", "-C", str(base), "ls-tree", "-r", "--name-only", "-z",
+                                  head, "--", "."], capture_output=True, text=True)
+        if changed.returncode:
+            raise ValueError("cannot read committed cards")
+    pending.update(slug for name in changed.stdout.split("\0") if (slug := card_slug(name))
+                   and (not compare or not terminal_at(base, old, slug, last)))
+    saved = {"head": head, "pending": sorted(slug for slug in pending if terminal_at(base, head, slug, last)),
+             "last": last}
+    write_json(marker, saved)
+    return saved
+
+
 def after(root):
     root, pages = task_project(root)
     if not pages:
@@ -475,55 +529,44 @@ def after(root):
         folder = page.parent
         key = folder.relative_to(root).as_posix()
         try:
-            base, row = state_checkout(root, page, cached.get(key))
+            stderr = io.StringIO()
+            try:
+                with redirect_stderr(stderr):
+                    base, row = state_checkout(root, page, cached.get(key))
+            except SystemExit:
+                reason = stderr.getvalue().strip() or f"{key}: its cards cannot be read"
+                updated[key] = {"unavailable": reason}
+                if cached.get(key) != updated[key]:
+                    unavailable.append(reason)
+                continue
             checkout = git(base, "rev-parse", "--absolute-git-dir")
             if not checkout or (row[2] is not None and Path(checkout) == Path(common)):
                 raise ValueError("cannot locate its state Git checkout")
             updated[key] = row
             token = hashlib.sha256(key.encode()).hexdigest()[:16]
             marker = Path(checkout) / f"de-learn-after-{token}.json"
-            with marker.with_suffix(".lock").open("a") as handle:
+            lock = marker.with_suffix(".lock")
+            last = row[3]
+            with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX)
-                head = git(base, "rev-parse", "--verify", "HEAD")
-                if not head:
-                    raise ValueError("cannot read state HEAD")
-                try:
-                    saved = read_json(marker)
-                except FileNotFoundError:
-                    write_json(marker, {"head": head, "pending": [], "last": row[3]})
+                if not scan_state(base, marker, last)["pending"]:
                     continue
-                except ValueError:
-                    saved = {}
-                last, old = row[3], saved.get("head")
-                pending = set(saved.get("pending", []))
-                if old == head and not pending and saved.get("last", last) == last:
-                    continue
-                if old != head or saved.get("last", last) != last:
-                    changed = subprocess.run(["git", "-C", str(base), "diff", "--no-renames",
-                                              "--relative", "--name-only", "-z", old or "HEAD", head, "--", "."],
-                                             capture_output=True, text=True)
-                    compare = old and changed.returncode == 0 and saved.get("last", last) == last
-                    if not compare:
-                        changed = subprocess.run(["git", "-C", str(base), "ls-tree", "-r", "--name-only", "-z",
-                                                  head, "--", "."], capture_output=True, text=True)
-                        if changed.returncode:
-                            raise ValueError("cannot read committed cards")
-                    pending.update(slug for name in changed.stdout.split("\0") if (slug := card_slug(name))
-                                   and (not compare or not terminal_at(base, old, slug, last)))
-                pending = {slug for slug in pending if terminal_at(base, head, slug, last)}
-                if pending:
-                    trunk = trunk_of(folder)
-                    if trunk not in proofs:
-                        proofs[trunk] = trunk_proof(root, folder)
-                    proof = proofs[trunk]
-                    if proof[0] is None:
-                        unavailable.append(proof[1])
-                    else:
-                        pending = {slug for slug in pending if missing(root, folder, slug, proof)}
-                        problems.extend(missing(root, folder, slug, proof) + "; reopen it" for slug in sorted(pending))
-                write_json(marker, {"head": head, "pending": sorted(pending), "last": last})
-        except SystemExit:
-            unavailable.append(f"{key}: its cards cannot be read")
+            trunk = trunk_of(folder)
+            if trunk not in proofs:
+                proofs[trunk] = trunk_proof(root, folder)
+            proof = proofs[trunk]
+            if proof[0] is None:
+                unavailable.append(proof[1])
+                continue
+            with lock.open("a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                saved = scan_state(base, marker, last)
+                problems_for_cards = {slug: why for slug in saved["pending"]
+                                      if (why := missing(root, folder, slug, proof))}
+                pending = sorted(problems_for_cards)
+                if pending != saved["pending"]:
+                    write_json(marker, {**saved, "pending": pending})
+                problems.extend(problems_for_cards[slug] + "; reopen it" for slug in pending)
         except (OSError, ValueError) as error:
             unavailable.append(f"{key}: cannot check for closes ({error})")
     if updated != cached:
@@ -532,6 +575,33 @@ def after(root):
         except OSError:
             pass
     return problems, list(dict.fromkeys(unavailable))
+
+
+def guard_log(root, mode, error):
+    detail = f"{type(error).__name__}: {error}"
+    print(f"learn.py {mode} could not judge this call ({detail}); it was let through", file=sys.stderr)
+    start = Path(root if isinstance(root, (str, Path)) else ".").resolve()
+    try:
+        common = git(start, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    except OSError:
+        common = ""
+    try:
+        if not common:
+            for folder in (start, *start.parents):
+                anchor = folder / ".git"
+                if anchor.is_dir():
+                    common = anchor
+                    break
+                if anchor.is_file() and (pointer := anchor.read_text().strip()).startswith("gitdir: "):
+                    gitdir = folder / pointer.removeprefix("gitdir: ")
+                    ref = gitdir / "commondir"
+                    common = (gitdir / ref.read_text().strip()).resolve() if ref.is_file() else gitdir
+                    break
+        note = Path(common or start) / "de-learn-errors.log"
+        with note.open("a") as handle:
+            handle.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {mode}: {detail}\n")
+    except OSError:
+        pass
 
 
 def main(argv):
@@ -554,27 +624,25 @@ def main(argv):
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
         return 0 if hook or not found else 1
     elif argv[1:3] == ["guard", "--after"]:
+        root = "."
         try:
             call = json.load(sys.stdin)
-            problems, unavailable = after(call.get("cwd") or ".")
+            root = call.get("cwd") or "."
+            problems, unavailable = after(root)
             if problems or unavailable:
                 print("\n".join(problems + unavailable), file=sys.stderr)
                 return 2
         except Exception as error:
-            print(f"learn.py guard --after could not judge: {error}", file=sys.stderr)
+            guard_log(root, "guard --after", error)
         return 0
     elif argv[1:2] == ["guard"]:
+        root = "."
         try:
-            code, why = guard(json.load(sys.stdin))
-        except Exception as error:  # a guard that crashes shut would refuse every tool call, so it passes and says so
-            print(f"learn.py guard could not judge this call ({type(error).__name__}: {error}); it was let through",
-                  file=sys.stderr)
-            try:
-                note = Path(git(".", "rev-parse", "--git-common-dir") or ".") / "de-learn-errors.log"
-                with note.open("a") as handle:
-                    handle.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} guard: {type(error).__name__}: {error}\n")
-            except OSError:
-                pass
+            call = json.load(sys.stdin)
+            root = call.get("cwd") or "."
+            code, why = guard(call)
+        except Exception as error:
+            guard_log(root, "guard", error)
             return 0
         if why:
             print(why, file=sys.stderr)
