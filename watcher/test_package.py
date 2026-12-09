@@ -1583,6 +1583,60 @@ else:
         self.assertIn("MemoryError", by_slug["memory"]["reason"])
         self.assertIn("too large", by_slug["huge"]["reason"])
 
+    def test_an_error_on_the_second_parse_or_in_a_derived_value_affects_only_that_card_and_the_file_is_fresh(self):
+        self.install()
+        until = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slugs = ["healthy", "second", "derived"]
+        root = self.scratch_project("project", [(slug, "build") for slug in slugs], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        paths["healthy"].write_text("---\nstatus: build\nwaiting: a reply until %s\n---\n" % until)
+        paths["second"].write_text("---\nstatus: build\nwaiting: SECOND until %s\n---\n" % until)
+        paths["derived"].write_text("---\nstatus: build\nwaiting: DERIVED until %s\n---\n" % until)
+        stale = self.instance / "state" / "waiting-decisions.json"
+        self.write(stale, {"decided_at": "2000-01-01T00:00:00+00:00", "projects": [], "cards": []})
+        with self.installed_runtime() as runtime:
+            real_read, real_waiting = runtime["waiting_read"], runtime["card_waiting"]
+            reads = {}
+
+            def read(frontmatter):
+                reads[frontmatter] = reads.get(frontmatter, 0) + 1
+                if "SECOND" in frontmatter and reads[frontmatter] > 1:
+                    raise RecursionError("injected on the second parse")
+                return real_read(frontmatter)
+
+            def waiting(value):
+                if "DERIVED" in value:
+                    raise MemoryError("injected")
+                return real_waiting(value)
+
+            with patch.dict(runtime, waiting_read=read, card_waiting=waiting):
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
+        written = self.decisions()
+        self.assertGreater(datetime.fromisoformat(written["decided_at"]), datetime.now(timezone.utc) - timedelta(minutes=5))
+        by_slug = {card["slug"]: card for card in written["cards"]}
+        self.assertEqual(by_slug["healthy"]["state"], "waiting")
+        self.assertEqual(by_slug["derived"]["state"], "unreadable")
+        self.assertEqual(by_slug["second"]["state"], "waiting", "a card is parsed once, so a second parse never happens")
+
+    def test_the_frontmatter_cap_counts_bytes_before_decoding(self):
+        self.install()
+        root = self.scratch_project("project", [("wide", "build"), ("healthy", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        paths = {slug: Path(path) for slug, path in json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"].items()}
+        header = "note: " + "\u00e9" * 40000
+        self.assertLess(len(header), 64 * 1024)
+        self.assertGreater(len(header.encode("utf-8")), 64 * 1024)
+        paths["wide"].write_bytes(("---\nstatus: build\n%s\nwaiting: a reply until 2099-01-01T00:00:00Z\n---\n" % header).encode("utf-8"))
+        paths["healthy"].write_text("---\nstatus: build\nwaiting: a reply until 2099-01-01T00:00:00Z\n---\n")
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["wide"]["state"], "unreadable")
+        self.assertEqual(by_slug["healthy"]["state"], "waiting")
+
     def test_a_missing_yaml_library_fails_the_pass_not_each_card(self):
         self.install()
         root = self.scratch_project("project", [("one", "build")], age=90)

@@ -566,3 +566,24 @@ test('a waiting value that is not a line of text is read from the decision file 
   const messages = await readFile(new URL('../client/messages.ts', import.meta.url), 'utf8');
   assert.equal(messages.match(/bridgeWaitingProblem_notString/gu)?.length, 2);
 });
+
+test('the card reader splits frontmatter as the watcher does: every delimiter variant Spacedock reads is listed, the ones it does not read are unreadable', async t => {
+  const { project, git } = await workflows(t);
+  const body = 'title: T\nstatus: build\n';
+  const readable: Record<string, string> = {
+    plain: '---\n' + body + '---\n', closeSpaces: '---\n' + body + '---  \n', closeTab: '---\n' + body + '---\t\n',
+    closeComment: '---\n' + body + '--- # end of fields\n', closeWord: '---\n' + body + '--- x\n', closeDots: '---\n' + body + '...\n',
+    closeDotsComment: '---\n' + body + '... # end\n', closeEof: '---\n' + body + '---', blankFirst: '\n\n---\n' + body + '---\n',
+    bom: '\ufeff---\n' + body + '---\n', crlf: '---\r\n' + body.replaceAll('\n', '\r\n') + '---  \r\n',
+  };
+  const refused: Record<string, string> = {
+    fourDashes: '---\n' + body + '----\n', closeText: '---\n' + body + '---x\n', indentClose: '---\n' + body + ' ---\n',
+    openSpaces: '---  \n' + body + '---\n', openComment: '--- # c\n' + body + '---\n', textFirst: 'text\n---\n' + body + '---\n',
+  };
+  for (const [name, text] of Object.entries({ ...readable, ...refused })) await writeFile(join(project, 'docs/dev', name + '.md'), text);
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const read = await new CardReader().cards(project);
+  assert.deepEqual(read.cards.map(card => card.slug).sort(), Object.keys(readable).sort());
+  assert.deepEqual(read.unreadableCards.map(card => card.slug).sort(), Object.keys(refused).sort());
+});

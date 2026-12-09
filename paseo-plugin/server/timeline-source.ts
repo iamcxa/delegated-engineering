@@ -49,16 +49,38 @@ def scalar(value):
     return value if value not in ("", "~", "null") else None
 
 
+def split_frontmatter(text):
+    """Frontmatter as Spacedock finds it: after an optional byte-order mark and empty lines a line of exactly three
+    dashes opens it, and the first later line that starts with three dashes or three dots followed by a space, a tab
+    or the line end closes it. None when there is no complete block."""
+    block, opened = [], False
+    for number, line in enumerate(re.findall(r"[^\n]*\n|[^\n]+", text)):
+        bare = line.rstrip("\r\n")
+        if number == 0 and bare.startswith("\ufeff"):
+            bare = bare[1:]
+        if not opened:
+            if bare == "":
+                continue
+            if bare != "---":
+                return None
+            opened = True
+        elif re.match(r"(?:---|\.\.\.)(?:[ \t]|$)", bare):
+            return "".join(block).rstrip("\r\n")
+        else:
+            block.append(line)
+    return None
+
+
 def card(text):
-    block = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
-    if not block:
+    block = split_frontmatter(text)
+    if block is None:
         return None
     fields = {}
-    for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
+    for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block, re.M):
         fields[name] = scalar(value)
-    if re.search(r"^[\"']?waiting[\"']?[ \t]*:", block[1], re.M):
+    if re.search(r"^[\"']?waiting[\"']?[ \t]*:", block, re.M):
         fields["@waiting"] = "1"
-    gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
+    gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block, re.M)
     attempts, decisions = [], []
     if gates:
         record, record_depth, attempt, attempt_row = [None], None, None, None
@@ -138,12 +160,12 @@ def definitions(raw_pages, ruby, cached):
         if key in cached:
             parsed[key] = cached[key]
         elif key not in missing:
-            frontmatter = re.match(rb"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", raw, re.S)
-            if frontmatter:
-                try:
-                    missing[key] = frontmatter[1].decode("utf-8")
-                except UnicodeDecodeError:
-                    pass
+            try:
+                frontmatter = split_frontmatter(raw.decode("utf-8"))
+            except UnicodeDecodeError:
+                frontmatter = None
+            if frontmatter is not None:
+                missing[key] = frontmatter
     if ruby and missing:
         try:
             output = subprocess.run([ruby, "-rpsych", "-rdate", "-rjson", "-e", READ_DEFINITIONS],

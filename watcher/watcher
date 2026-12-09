@@ -1696,11 +1696,13 @@ def card_waiting(value):
     return found["reason"], until if until.tzinfo else until.replace(tzinfo=dt.timezone.utc)
 
 
-def waiting_decision(frontmatter, t):
+def waiting_decision(frontmatter, t, read=...):
     """The one decision about a card's waiting field, or None when the card has none or an empty one. The parsed value
     must be a string with no line break of any kind and must come from a single source line; a sequence, a mapping or
-    an empty block is malformed too, each with its cause. A valid field before its time is `waiting`, after it `none`."""
-    read = waiting_read(frontmatter)
+    an empty block is malformed too, each with its cause. A valid field before its time is `waiting`, after it `none`.
+    `read` is the result of `waiting_read` when the caller already has it, so the frontmatter is parsed once."""
+    if read is ...:
+        read = waiting_read(frontmatter)
     if read is None:
         return None
     text, one_line = read
@@ -1749,7 +1751,7 @@ def split_frontmatter(lines):
     empty lines, a line of exactly `---` opens it; the first later line that starts with `---` or `...` followed by
     a space, a tab or the line end (so a trailing comment is fine) closes it. None when there is no complete block.
     `lines` yields the file's lines one at a time, so a caller can stop reading at the close."""
-    block, opened, size = [], False, 0
+    block, opened = [], False
     for number, line in enumerate(lines):
         bare = line.rstrip("\r\n")
         if number == 0:
@@ -1764,9 +1766,6 @@ def split_frontmatter(lines):
             return "".join(block).rstrip("\r\n")
         else:
             block.append(line)
-            size += len(line)
-            if size > FRONTMATTER_MAX_BYTES:
-                raise StepFailed("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
     return None
 
 
@@ -1776,8 +1775,16 @@ def card_frontmatter(path, base):
     real, folder = os.path.realpath(path), os.path.realpath(base)
     if real != folder and not real.startswith(folder + os.sep) or not os.path.isfile(real):
         raise StepFailed("the card file resolves outside the workflow state folder")
+    def lines(handle):
+        size = 0
+        for raw in handle:
+            size += len(raw)
+            if size > FRONTMATTER_MAX_BYTES:
+                raise StepFailed("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
+            yield raw.decode("utf-8")
+
     with open(real, "rb") as handle:
-        return split_frontmatter(line.decode("utf-8") for line in handle)
+        return split_frontmatter(lines(handle))
 
 
 def card_waiting_decision(root, definition, slug, t, base=None):
@@ -1791,6 +1798,7 @@ def card_waiting_decision(root, definition, slug, t, base=None):
         if head is None:
             return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
         read = waiting_read(head)
+        decision = None if read is None else waiting_decision(head, t, read) or {"state": "none"}
     except ValueError as error:
         if not isinstance(error, UnicodeError):
             return {"state": "unreadable", "reason": "the watcher could not parse the card frontmatter"}
@@ -1798,9 +1806,7 @@ def card_waiting_decision(root, definition, slug, t, base=None):
     except Exception as error:
         detail = str(error)[:120] if isinstance(error, (StepFailed, OSError)) else "%s: %s" % (type(error).__name__, str(error)[:100])
         return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % detail}
-    if read is None:
-        return None
-    return waiting_decision(head, t) or {"state": "none"}
+    return decision
 
 
 def working_cards(root, definition, t=None, decisions=None):
