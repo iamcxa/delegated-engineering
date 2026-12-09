@@ -3,7 +3,8 @@
 
   state_root.py <workflow-dir> [<root>]   print the cards' folder and the backend (`single-root` or `split-root`);
                                           exit 3 naming the clone command when the state checkout is missing;
-                                          exit 2 with a message for every other failure
+                                          exit 2 with a message for every other failure;
+                                          exit 1 and print usage when run with no argument
 """
 import json
 from functools import lru_cache
