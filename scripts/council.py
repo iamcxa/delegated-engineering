@@ -5,8 +5,8 @@
                                `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
-                               -> <reason>`; exit 2 when the members are not exactly the three its class seats (a seat
-                               may answer `out — <why>`; fewer than two votes is refused), or an
+                               -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
+                               seat as `out — <why>`; votes must come from at least two model families), or an
                                answer names no option of the card or no PROTOCOL item that keeps it his
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
                                `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
@@ -87,7 +87,9 @@ def seated(kind):
 
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
-MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
+BULLET = re.compile(r"^[ \t]*[-*+](?:[ \t]|$)")
+MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\)"
+                    r"(?:[ \t]+for[ \t]+`?([\w.-]+)`?)?:[ \t]*`?(.*?)`?[ \t]*$")
 OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
@@ -131,8 +133,8 @@ def unfenced(text):
 
 def tally(text):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
-    option it would recommend to him. A member may be recorded `out — <why>` (its family's quota is out, or it failed
-    twice) and is then not counted; fewer than two votes is refused. Any `his` hands the question to him with the
+    option it would recommend to him. An `out — <why>` seat does not vote; its replacement may vote instead.
+    Votes must come from at least two model families. Any `his` hands the question to him with the
     most recommended option; two on one option rule it; all different options hand it to him."""
     kind = classify(text)
     if kind is None:
@@ -142,16 +144,50 @@ def tally(text):
     except ValueError as error:
         return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
-    want = {model: reasoning for _, model, reasoning in sitting}
-    answers = MEMBER.findall(unfenced(section(text, "Members")))
-    if sorted(m for m, _, _ in answers) != sorted(want):
+    want = {model: (family, reasoning) for family, model, reasoning in sitting}
+    answers = []
+    for line in section(text, "Members").splitlines():
+        if not BULLET.match(line):
+            continue
+        member = MEMBER.fullmatch(line)
+        if not member:
+            return None, f"invalid ## Members line: {line.strip()}"
+        answers.append(member.groups(default=""))
+    if sorted(m for m, _, replaced, _ in answers if not replaced) != sorted(want):
         return None, f"the members must be exactly {', '.join(sorted(want))}, once each"
+    unfilled = {model for model, _, replaced, answer in answers if not replaced and OUT.match(answer)}
+    used = set(want)
+    if any(replaced for _, _, replaced, _ in answers):
+        other = "complex" if kind == "simple" else "simple"
+        level = CLASS_LEVEL[other]
+        try:
+            alternates = {model: (family, reasoning) for family, model, reasoning in seated(other)}
+        except ValueError as error:
+            return None, str(error)
     choices, his = [], []
-    for model, reasoning, answer in answers:
-        if reasoning != want[model]:
-            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {want[model]}"
+    voting_families = set()
+    for model, reasoning, replaced, answer in answers:
+        if replaced:
+            if replaced not in unfilled:
+                return None, f"{model} must replace an unfilled seat recorded out; {replaced} is not one"
+            if model in used:
+                return None, f"{model} is already sitting"
+            if model not in alternates:
+                return None, f"{model} is not in the {level} row of {TABLE.name}"
+            family, expected = alternates[model]
+            if family == want[replaced][0]:
+                return None, f"{model} is of the same family as {replaced}"
+            if reasoning != expected:
+                return None, f"{model} sat at {reasoning}; the {level} row seats it at {expected}"
+            used.add(model)
+        else:
+            family, expected = want[model]
+            if reasoning != expected:
+                return None, f"{model} sat at {reasoning}; the {kind} class seats it at {expected}"
         if OUT.match(answer):
             continue
+        if replaced:
+            unfilled.remove(replaced)
         parsed = ANSWER.match(answer)
         if not parsed:
             return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
@@ -160,10 +196,13 @@ def tally(text):
         if option not in options:
             return None, f"{model}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
         choices.append(option)
+        voting_families.add(family)
         if item:
             his.append(f"{model} names PROTOCOL {item}")
     if len(choices) < 2:
         return None, "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"
+    if len(voting_families) < 2:
+        return None, "a council needs votes from at least two model families"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
         return f"his {best}: " + "; ".join(his), ""
