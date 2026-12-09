@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { project, validateProductMap } from './product-map.mjs'
-import { cardChips, compactLayout, focusLayout, prerequisites, treeLayout, COMPACT_MIN_W, COMPACT_MAX_W, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
+import { cardChips, compactLayout, focusLayout, pathHighlight, prerequisites, treeLayout, COMPACT_MIN_W, COMPACT_MAX_W, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
 
 const card = (id, text, state = null) => ({ id, text, state })
 const fixture = () => ({
@@ -34,7 +34,7 @@ test('a waiting card is not startable and ranks after the startable ones', () =>
   const model = fixture()
   model.cards.find(c => c.id === 's6').state = 'waiting'
   const { ranked } = prerequisites(model, ['o2'])
-  assert.deepEqual(ranked.map(e => [e.card, e.startable]), [['s1', true], ['s6', false], ['s5', false], ['s4', false]])
+  assert.deepEqual(ranked.map(e => [e.card, e.startable]), [['s1', true], ['s6', false], ['s4', false], ['s5', false]])
 })
 
 test('equal reach and startable go to the shorter distance, then the name', () => {
@@ -429,3 +429,59 @@ test('a route ends at the right edge of the card done later, so its arrow points
   assert.equal(end[0], positions.s2.x + positions.s2.w + 2)
   assert.ok(end[1] > positions.s2.y && end[1] < positions.s2.y + positions.s2.h)
 })
+
+// Five slices of one bet: 2 waits for 1, 3 for 2, 4 for 1 and 3, 5 for 3 and 4. The fourth slice's name sorts
+// before the third's, so an order that looks only at distance and name lists the fourth first.
+const slices = () => {
+  const model = {
+    title: 't',
+    cards: [card('bet', 'Greenhouse'), card('s1', 'Order the seeds', 'done'), card('s2', 'Fill the trays', 'in-progress'),
+      card('s3', 'Water the beds'), card('s4', 'Hang the lamps'), card('s5', 'Open the doors')],
+    placements: [{ board: 'star', card: 'bet' }, ...['s1', 's2', 's3', 's4', 's5'].map((id, i) => ({ board: 'bet', card: id, rank: i }))],
+    dependencies: [['s1', 's2'], ['s2', 's3'], ['s1', 's4'], ['s3', 's4'], ['s3', 's5'], ['s4', 's5']]
+      .map(([blocker, blocked]) => ({ blocker, blocked })),
+  }
+  return model
+}
+
+test('a card is listed before any card it blocks: the fifth slice waits for the second, third and fourth in that order', () => {
+  const { ranked, done } = prerequisites(slices(), ['s5'])
+  assert.deepEqual(ranked.map(e => e.card), ['s2', 's3', 's4'])
+  assert.deepEqual(ranked.map(e => e.distance), [2, 1, 1])
+  assert.deepEqual(done.map(e => e.card), ['s1'])
+})
+
+test('a card reaching more targets still comes first', () => {
+  const { ranked } = prerequisites(slices(), ['s3', 's5'])
+  assert.deepEqual(ranked.map(e => [e.card, e.targetsReached]), [['s2', 2], ['s4', 1]])
+})
+
+test('a card that waits for a card further down the chain is listed after it, not only after its direct blocker', () => {
+  const model = slices()
+  model.cards.push(card('s6', 'Apple stall'))
+  model.placements.push({ board: 'bet', card: 's6', rank: 6 })
+  model.dependencies.push({ blocker: 's6', blocked: 's2' })
+  const { ranked } = prerequisites(model, ['s5'])
+  assert.deepEqual(ranked.map(e => e.card), ['s6', 's2', 's3', 's4'])
+})
+
+test('the work under a blocking parent is listed before the card the parent blocks', () => {
+  const model = {
+    title: 't',
+    cards: [card('t', 'T'), card('stall', 'Apple stall'), card('gate', 'Build'), card('frame', 'Zinc frame', 'waiting')],
+    placements: [{ board: 'star', card: 't' }, { board: 'star', card: 'stall', rank: 1 }, { board: 'star', card: 'gate', rank: 2 },
+      { board: 'gate', card: 'frame' }],
+    dependencies: [{ blocker: 'stall', blocked: 't' }, { blocker: 'gate', blocked: 'stall' }],
+  }
+  assert.deepEqual(prerequisites(model, ['t']).ranked.map(e => e.card), ['frame', 'stall'])
+})
+
+test('pathHighlight: targets, their open and done work, the cards above them, and everything else faded', () => {
+  const model = slices()
+  model.cards.push(card('other', 'Beehive'), card('hive', 'Honey'))
+  model.placements.push({ board: 'star', card: 'other', rank: 9 }, { board: 'other', card: 'hive' })
+  const { looks, reached } = pathHighlight(model, ['s3'])
+  assert.deepEqual(looks, { star: 'ctx', bet: 'ctx', s1: 'donec', s2: 'work', s3: 'target', s4: 'faded', s5: 'faded', other: 'faded', hive: 'faded' })
+  assert.deepEqual([...reached].sort(), ['s1', 's2', 's3'])
+})
+

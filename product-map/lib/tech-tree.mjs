@@ -230,12 +230,35 @@ export function cardChips(model) {
   return record(out)
 }
 
-// Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
-export function prerequisites(model, targets) {
-  const ix = index(model)
-  const status = statuses(ix)
-  const blockersOf = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
-  const isBlocked = id => status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
+// Every card `id` waits for through a chain of dependencies. A blocker with children is done only when they are, so they count.
+function waitsFor(ix, id, blockersOf) {
+  const seen = new Set()
+  const queue = blockersOf(id)
+  for (let i = 0; i < queue.length; i++) {
+    const at = queue[i]
+    if (seen.has(at)) continue
+    seen.add(at)
+    queue.push(...(ix.children.get(at) ?? []), ...blockersOf(at))
+  }
+  return seen
+}
+
+// Takes the cards in their given order, but never one that still waits for a card not yet taken.
+function blockersFirst(ix, pool, blockersOf) {
+  const left = new Map(pool.map(entry => [entry.card, waitsFor(ix, entry.card, blockersOf)]))
+  const rest = [...pool]
+  const out = []
+  while (rest.length) {
+    const free = rest.findIndex(entry => ![...left.get(entry.card)].some(card => card !== entry.card && left.has(card)))
+    const [next] = rest.splice(Math.max(free, 0), 1)
+    left.delete(next.card)
+    out.push(next)
+  }
+  return out
+}
+
+// What each target waits for: its subtree and its blockers, theirs in turn, each with the fewest steps to a target.
+function reachFrom(ix, targets, blockersOf) {
   const reach = new Map()
   const distance = new Map()
   for (const target of new Set(targets)) {
@@ -256,6 +279,32 @@ export function prerequisites(model, targets) {
       distance.set(id, Math.min(distance.get(id) ?? Infinity, d))
     }
   }
+  return { reach, distance }
+}
+
+// How 全圖 draws each card while 前置路徑 is on, and which cards the targets reach.
+export function pathHighlight(model, targets) {
+  const ix = index(model)
+  const status = statuses(ix)
+  const { reach } = reachFrom(ix, targets, id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker))
+  const above = new Set(reach.size ? [star] : [])
+  for (const id of reach.keys()) for (const owner of ownersOf(ix, id)) above.add(owner)
+  const look = id => {
+    if (targets.includes(id)) return 'target'
+    if (!reach.has(id)) return above.has(id) ? 'ctx' : 'faded'
+    if (ix.children.get(id)?.length) return 'path'
+    return status.get(id) === 'done' ? 'donec' : 'work'
+  }
+  return { looks: record([star, ...ix.cards.keys()].map(id => [id, look(id)])), reached: [...reach.keys()] }
+}
+
+// Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
+export function prerequisites(model, targets) {
+  const ix = index(model)
+  const status = statuses(ix)
+  const blockersOf = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
+  const isBlocked = id => status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
+  const { reach, distance } = reachFrom(ix, targets, blockersOf)
   const isTarget = id => targets.includes(id)
   const leaf = id => !(ix.children.get(id)?.length)
   const reached = [...reach.keys()].filter(id => !isTarget(id) && leaf(id))
@@ -266,9 +315,10 @@ export function prerequisites(model, targets) {
     startable: (status.get(id) === 'not-started' || status.get(id) === 'in-progress') && !isBlocked(id),
   })
   const name = id => ix.cards.get(id).text
-  const ranked = reached.filter(id => status.get(id) !== 'done').map(entry).sort((a, b) =>
+  const pool = reached.filter(id => status.get(id) !== 'done').map(entry).sort((a, b) =>
     b.targetsReached - a.targetsReached || Number(b.startable) - Number(a.startable) ||
     a.distance - b.distance || cmp(name(a.card), name(b.card)) || cmp(a.card, b.card))
+  const ranked = blockersFirst(ix, pool, blockersOf)
   const done = reached.filter(id => status.get(id) === 'done').map(entry).sort((a, b) =>
     a.distance - b.distance || cmp(name(a.card), name(b.card)) || cmp(a.card, b.card))
   return { ranked, done }
