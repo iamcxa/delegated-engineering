@@ -547,15 +547,15 @@ test('the card reader marks a card that has a waiting key, whatever its value or
   assert.deepEqual(entries.map(entry => [entry.slug, entry.hasWaiting]).sort(), [['pr-8', undefined], ['pr-9', true]]);
 });
 
-test('a card with a waiting key and no decision entry of its own is unknown whatever the reason, and an unreadable entry keeps its category', () => {
+test('a card with a waiting key and no decision entry of its own is unknown whatever the reason, and an unreadable entry keeps its category and its reason as detail', () => {
   const quiet = '2026-12-09T08:00:00Z';
   const row = (decisions: ReturnType<typeof decide>) => build([card('w', { updated: quiet, hasWaiting: true })], [], { waitingDecisions: decisions }).cards[0];
   const omitted = row(new Map());
   assert.deepEqual(omitted.waitingUnknown, { cause: 'noDecision' });
   assert.equal(omitted.stalled, false);
   for (const cause of ['read', 'containment', 'size', 'parse', 'missing'] as const) {
-    const unreadable = row(decide('unreadable', { cause, reason: 'prose that is not asserted' }));
-    assert.deepEqual(unreadable.waitingUnknown, { cause }, cause);
+    const unreadable = row(decide('unreadable', { cause, reason: 'the watcher reason, carried as detail' }));
+    assert.deepEqual(unreadable.waitingUnknown, { cause, detail: 'the watcher reason, carried as detail' }, cause);
     assert.equal(unreadable.stalled, false, cause);
   }
   for (const state of ['none', 'malformed'] as const) assert.equal(row(decide(state)).waitingUnknown, undefined, state);

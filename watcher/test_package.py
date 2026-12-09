@@ -1391,16 +1391,26 @@ else:
 
     def test_a_card_whose_file_cannot_be_read_is_written_as_an_unreadable_decision(self):
         self.install()
-        root = self.scratch_project("project", [("gone", "build"), ("here", "build")], age=90)
+        root = self.scratch_project("project", [("gone", "build"), ("toolfail", "build"), ("here", "build")], age=90)
         self.set_agents(("chief", "idle", root))
         self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
         paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
-        self.wait_on(root, "here", "a reply until 2099-12-10T08:00:00Z")
-        self.wait_on(root, "gone", "a reply until 2099-12-10T08:00:00Z")
+        for slug in ("here", "gone", "toolfail"):
+            self.wait_on(root, slug, "a reply until 2099-12-10T08:00:00Z")
         Path(paths["gone"]).unlink()
+        Path(paths["toolfail"]).unlink()
         with self.installed_runtime() as runtime:
-            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            real = runtime["tool_json"]
+
+            def tool(cmd, cwd=None):
+                if "--resolve" in cmd and "toolfail" in cmd:
+                    raise runtime["StepFailed"]("spacedock exit 1")
+                return real(cmd, cwd)
+
+            with patch.dict(runtime, tool_json=tool):
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
         by_slug = {card["slug"]: card for card in self.decisions()["cards"]}
+        self.assertEqual(by_slug["toolfail"]["cause"], "read", "a failing Spacedock tool is not a missing card")
         self.assertEqual(by_slug["gone"]["state"], "unreadable")
         self.assertEqual(by_slug["gone"]["cause"], "missing")
         self.assertEqual(by_slug["here"]["state"], "waiting")

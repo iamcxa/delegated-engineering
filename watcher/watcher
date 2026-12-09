@@ -1558,6 +1558,10 @@ class SizeError(StepFailed):
     pass
 
 
+class NoCardFile(StepFailed):
+    pass
+
+
 def tool_json(cmd, cwd=None):
     rc, out, _ = run_in(cwd, cmd)
     if rc != 0:
@@ -1622,7 +1626,7 @@ def card_path(root, definition, slug):
     found = tool_json([SPACEDOCK, "status", "--resolve", slug, "--json", "--workflow-dir", definition], root)
     path = found.get("path") if isinstance(found, dict) else None
     if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
-        raise StepFailed("spacedock resolved no card file for %s" % slug)
+        raise NoCardFile("spacedock resolved no card file for %s" % slug)
     return path
 
 
@@ -1825,8 +1829,10 @@ def card_waiting_decision(root, definition, slug, t, base=None):
         return unreadable("containment", str(error)[:120])
     except SizeError as error:
         return unreadable("size", str(error)[:120])
-    except StepFailed as error:
+    except NoCardFile as error:
         return unreadable("missing", str(error)[:120])
+    except StepFailed as error:
+        return unreadable("read", str(error)[:120])
     except (OSError, UnicodeError) as error:
         return unreadable("read", "%s: %s" % (type(error).__name__, str(error)[:100]))
     except ValueError as error:

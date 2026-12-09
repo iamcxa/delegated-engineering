@@ -147,7 +147,7 @@ export function buildBridge(input: {
       ? { reason: decision.reason, until: new Date(until).toISOString() } : undefined;
     const waitingProblem = decision?.state === 'malformed' ? decision.problem : undefined;
     const waitingUnknown: WaitingUnknown | undefined = card.hasWaiting && (decision === undefined || decision.state === 'unreadable')
-      ? decision ? { cause: decision.cause ?? 'read' } : input.waitingUnknown ?? { cause: 'noDecision' } : undefined;
+      ? decision ? { cause: decision.cause ?? 'read', ...(decision.reason ? { detail: decision.reason } : {}) } : input.waitingUnknown ?? { cause: 'noDecision' } : undefined;
     const stalled = !waiting && waitingUnknown === undefined && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
