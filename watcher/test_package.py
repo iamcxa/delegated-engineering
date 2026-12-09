@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 
 PACKAGE = Path(__file__).resolve().parent
+REAL_SPACEDOCK = shutil.which("spacedock")
 ORIGIN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 NOTE = ("## Goal\nContinue the approved task.\n## Position\nImplementation.\n"
         "## Completed\nCandidate prepared.\n## Next action or wait\nReview the candidate.\n"
@@ -1458,6 +1459,68 @@ else:
             deliver_all(runtime)
         confirmed = [row for row in self.notices() if row.get("status") == "notified"]
         self.assertEqual([row.get("card_rev") for row in confirmed], [self.revision(root, "one")])
+
+    def test_a_card_with_no_committed_history_is_notified_with_an_empty_baseline_and_its_first_commit_is_acted_on(self):
+        self.install()
+        sender, chief = "service-fixture", "chief-fixture"
+        root = self.scratch_project("repo", [("one", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": chief}])
+        self.set_agents((chief, "idle", root))
+        calls, timeline, cli, deliver_all = self.delivery_rig(root, chief)
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            t = datetime.now(timezone.utc)
+            runtime["stopped_work_step"](t)
+            deliver_all(runtime)
+            timeline.update(agentId=chief, items=[{"type": "tool_call", "name": "agent_message", "callId": "paseo-agent-message:m",
+                                                   "agentMessage": {"sender": {"id": sender}, "text": calls[0][1]}}])
+            real = runtime["card_commits"]
+            empty = {"on": True}
+
+            def history(folder, names, strict=False):
+                return [] if empty["on"] else real(folder, names, strict)
+
+            with patch.dict(runtime, card_commits=history):
+                deliver_all(runtime)
+                notified = [row for row in self.notices() if row.get("status") == "notified"]
+                self.assertEqual([row.get("card_rev") for row in notified], [""])
+                runtime["stopped_work_step"](t + timedelta(minutes=2))
+                self.assertEqual([row for row in self.notices() if row.get("status") == "acted"], [])
+                empty["on"] = False
+                self.edit_card(root, "one", None, "first\n", datetime.now(timezone.utc) + timedelta(minutes=5))
+                runtime["stopped_work_step"](t + timedelta(minutes=3))
+            self.assertEqual([row["how"] for row in self.notices() if row.get("status") == "acted"], ["commit"])
+
+    @unittest.skipUnless(REAL_SPACEDOCK, "needs the real spacedock binary")
+    def test_a_list_valued_waiting_is_malformed_in_a_real_spacedock_workflow_that_lists_no_such_field(self):
+        self.install()
+        repo = (self.root / "real").resolve()
+        flow = repo / "docs" / "dev"
+        flow.mkdir(parents=True)
+        flow.joinpath("README.md").write_text(
+            "---\nentity-type: task\nid-style: slug\nstate: .spacedock-state\nstages:\n  defaults:\n    concurrency: 2\n  states:\n"
+            "    - name: scope\n      initial: true\n    - name: build\n    - name: done\n      terminal: true\n---\n\n# Real\n")
+        git = lambda *args, cwd=repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "init")
+        git("worktree", "add", "-q", "-b", "spacedock-state/dev", str(flow / ".spacedock-state"))
+        state = flow / ".spacedock-state"
+        state.joinpath("listed.md").write_text("---\ntitle: A\nstatus: build\nwaiting:\n  - a\n  - b\n---\n")
+        state.joinpath("folded.md").write_text("---\ntitle: B\nstatus: build\nwaiting: >-\n---\n")
+        git("add", "-A", cwd=state)
+        git("commit", "-qm", "cards", cwd=state)
+        ran = subprocess.run([REAL_SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", str(flow)],
+                             cwd=repo, capture_output=True, text=True)
+        listing = json.loads(ran.stdout or "{}")
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertTrue(listing["entities"], listing)
+        self.assertTrue(all("waiting" not in card for card in listing["entities"]), "the real listing carries no waiting field")
+        decisions = []
+        real_env = dict(os.environ)
+        with self.installed_runtime() as runtime, patch.dict(runtime, SPACEDOCK=REAL_SPACEDOCK), patch.dict(os.environ, real_env):
+            runtime["working_cards"](str(repo), str(flow), datetime.now(timezone.utc), decisions)
+        self.assertEqual({d["slug"]: (d["state"], d["problem"]["cause"]) for d in decisions},
+                         {"listed": ("malformed", "notString"), "folded": ("malformed", "notString")})
 
     def test_a_commit_dated_after_the_first_stamp_forces_a_new_stamp_and_is_not_acted_on(self):
         self.install()

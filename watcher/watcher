@@ -1424,7 +1424,7 @@ def wake_notice(a, sender, event_id):
                     at, revision = notified_boundary(event)
                     if at is not None:
                         append_notice(stream, {"source": "watcher", "id": event_id, "time": at.isoformat(), "status": "notified",
-                                               "message_id": native_id, **({"card_rev": revision} if revision else {})})
+                                               "message_id": native_id, **({"card_rev": revision} if revision is not None else {})})
         return
 
     destination = sender_paseo(a, "inspect", recipient)
@@ -1721,16 +1721,44 @@ def waiting_decision(frontmatter, t):
     return {"state": "waiting" if t < until else "none", "reason": reason, "until": until.isoformat()}
 
 
-def card_waiting_decision(root, definition, slug, t):
-    """The waiting decision for one card, read from its file: `none` when the field is empty, `unreadable` with its
-    cause when the file cannot be read."""
+def local_card_file(definition, slug):
+    """The card file found without asking Spacedock: in the state folder the workflow page names (or the workflow
+    folder itself), as `<slug>.md` or `<slug>/index.md`. None when it is not there."""
+    base = definition
     try:
-        with open(card_path(root, definition, slug)) as handle:
+        import yaml
+        with open(os.path.join(definition, "README.md")) as handle:
+            head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
+        state = yaml.load(head.group(1), Loader=yaml.BaseLoader).get("state")
+        if isinstance(state, str) and state and state != "$inline":
+            base = os.path.normpath(os.path.join(definition, state))
+    except Exception:
+        return None
+    for candidate in (os.path.join(base, slug + ".md"), os.path.join(base, slug, "index.md")):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+WAITING_KEY_RE = re.compile(r"^[\"']?waiting[\"']?[ \t]*:", re.M)
+
+
+def card_waiting_decision(root, definition, slug, t):
+    """The waiting decision for one card, read from its file whatever the Spacedock listing says: None when the file
+    has no `waiting` key, `none` when the field is empty, `unreadable` with its cause when the file or its frontmatter
+    cannot be read."""
+    try:
+        path = local_card_file(definition, slug) or card_path(root, definition, slug)
+        with open(path) as handle:
             head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
     except (StepFailed, OSError) as error:
         return {"state": "unreadable", "reason": "the watcher could not read the card file: %s" % str(error)[:120]}
     if not head:
         return {"state": "unreadable", "reason": "the watcher found no frontmatter in the card file"}
+    if not WAITING_KEY_RE.search(head[1]):
+        return None
+    if waiting_read(head[1]) is None:
+        return {"state": "unreadable", "reason": "the watcher could not parse the card frontmatter"}
     return waiting_decision(head[1], t) or {"state": "none"}
 
 
@@ -1752,7 +1780,7 @@ def working_cards(root, definition, t=None, decisions=None):
         if (not (isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug) and isinstance(stage, str))
                 or card.get("archived")):
             continue
-        wait = card_waiting_decision(root, definition, slug, t) if "waiting" in card else None
+        wait = card_waiting_decision(root, definition, slug, t)
         if wait and decisions is not None:
             decisions.append({"root": root, "workflow": os.path.basename(definition.rstrip("/")), "slug": slug,
                               "decided_at": now().isoformat(), **wait})
@@ -1988,10 +2016,11 @@ def card_location(event, ident):
 
 
 def card_revision(event):
-    """The newest commit that touched the notice's card file, or None."""
+    """The newest commit that touched the notice's card file; "" when the history was read and has none. A failed
+    read raises StepFailed."""
     folder, name = card_location(event, (event["root"], event["workflow"], event["slug"]))
     commits = card_commits(folder, [name], strict=True)
-    return commits[0][0] if commits else None
+    return commits[0][0] if commits else ""
 
 
 def card_change(event, ident):
@@ -2004,7 +2033,8 @@ def card_change(event, ident):
         return None
     commits = card_commits(folder, [name])
     notified = parse(event["notified_at"])
-    delivered = event.get("notified_rev") or next((sha for sha, when in commits if when <= notified), None)
+    recorded = event.get("notified_rev")
+    delivered = (recorded or None) if isinstance(recorded, str) else next((sha for sha, when in commits if when <= notified), None)
     if not commits or commits[0][0] == delivered:
         return None
     then = card_fields_at(folder, delivered, name) if delivered else None
