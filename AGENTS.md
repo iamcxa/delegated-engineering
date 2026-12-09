@@ -1,0 +1,1 @@
+The release pull request is merged by the scheduled release job `.github/workflows/release-merge.yml` (PROTOCOL 11). Do not merge it by hand; to release before its next scheduled run, run that workflow manually.
