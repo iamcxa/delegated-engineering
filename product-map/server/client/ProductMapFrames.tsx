@@ -203,7 +203,7 @@ export function syncProjectFrames(editor: Editor, projectId: string) {
  }
 }
 
-export function ProductMapLegendBody() {
+export function ProductMapLegendBody({ tree = false }: { tree?: boolean }) {
  const mt = useMapT()
  return (
   <>
@@ -216,7 +216,7 @@ export function ProductMapLegendBody() {
    </div>
    <div className="ia-legend-row">
     <span className="ia-legend-heading">{mt('legend.cardsAndBadges')}</span>
-    <span><i className="ia-legend-card-swatch" /> {mt('legend.cardSwatch')}</span>
+    <span><i className={tree ? 'ia-legend-card-swatch tt-sel' : 'ia-legend-card-swatch'} /> {mt(tree ? 'legend.cardSwatchTree' : 'legend.cardSwatch')}</span>
     <span><i className="ia-legend-frame-swatch" /> <MapTypeIcon type="milestone" showLabel label={mt('legend.milestoneFrame')} /></span>
     <span><MapTag className="ia-legend-pill">#N</MapTag> {mt('legend.rank')}</span>
     <span><MapTag className="ia-legend-pill">⧉ N</MapTag> {mt('legend.shared')}</span>

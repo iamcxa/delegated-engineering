@@ -85,7 +85,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
 export function ProductMapDetail({
  item, parents, parentIds, allOutcomes, ownerMilestones, progress, statusSummary,
  workloadInfo, knownBatches, batchSettings, readonly, initialField, fieldNonce,
- saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, treeActions,
+ saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, relations, treeActions,
 }: {
  item: DetailItem
  parents: string[]
@@ -110,6 +110,7 @@ export function ProductMapDetail({
  onClearError: () => void
  onClose: () => void
  chips?: ReactNode
+ relations?: ReactNode
  treeActions?: ReactNode
 }) {
  const mt = useMapT()
@@ -849,6 +850,8 @@ export function ProductMapDetail({
     <p role="alert" className="product-map-warning ia-appetite-warning">⚠ {workloadSummary.full}</p>
    )}
   </section>
+
+  {relations}
 
   {treeActions}
 

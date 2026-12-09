@@ -13,6 +13,7 @@ import {
 } from '../../lib/product-map-labels.mjs'
 import { TechTreeView, type TreeViewHandle } from './TechTreeView'
 import { CardChips } from './TechTreeChips'
+import { CardRelations } from './TechTreeRelations'
 import {
  formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
 } from './product-map-note-tools'
@@ -983,12 +984,19 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const info = carried ? placementOf(carried) : undefined
   if (info?.placement) goTo(pageTrailForBoard(info.board), shapeId(info.placement) as TLShapeId, true)
  }
- const treeMenu = (card: string, x: number, y: number, trigger: HTMLElement) => {
+ const treeMenu = (card: string, trigger: HTMLElement) => {
   const info = placementOf(card)
   if (!info?.placement) return
-  const detailLeft = roomRoot?.querySelector('.product-map-detail')?.getBoundingClientRect().left ?? window.innerWidth
-  const left = x + 230 > detailLeft - 8 ? Math.max(8, x - 230) : x
-  setMenu({ id: shapeId(info.placement) as TLShapeId, x: left, y, boards: pageTrailForBoard(info.board), trigger })
+  const placement = info.placement
+  selectTreeCard(card)
+  // The menu is placed beside the card, once the panel has its width and the map has slid.
+  window.setTimeout(() => {
+   treeRef.current?.reveal(card, true)
+   const at = trigger.getBoundingClientRect()
+   const detailLeft = roomRoot?.querySelector('.product-map-detail')?.getBoundingClientRect().left ?? window.innerWidth
+   const x = at.right + 240 <= detailLeft - 8 ? at.right + 12 : Math.max(8, at.left - 240)
+   setMenu({ id: shapeId(placement) as TLShapeId, x, y: at.top, boards: pageTrailForBoard(info.board), trigger })
+  }, 80)
  }
  const setZoomStep = (delta: number) => setTreeZoom(zoom => Math.max(1, Math.min(1.6, Math.round((zoom + delta) * 10) / 10)))
  const treeControls = {
@@ -1118,6 +1126,14 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    editor.select(targetCard.shapeId)
    editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
   }, 150)
+ }
+
+ // On a 白板 the open panel follows the canvas selection, so going to the card is enough.
+ const selectRelated = (card: string) => {
+  const item = paletteCards.find(entry => entry.id === card)
+  if (!item) return
+  if (viewRef.current === 'tree') selectTreeCard(card)
+  else goTo(item.pages.length ? item.pages : [root], item.shapeId, true)
  }
 
  useLayoutEffect(() => {
@@ -1404,6 +1420,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
      }
     }}
     chips={<CardChips chips={treeData.chips[detailMeta.card]} locale={userLocale} />}
+    relations={<CardRelations model={treeData.model} chips={treeData.chips} card={detailMeta.card} locale={userLocale}
+     subtreeOf={view === 'tree' && detailMeta.card === focusCard ? focusCard : null} onSelect={selectRelated} />}
     treeActions={view === 'tree' ? <section aria-label={mt('view.onTreeAria')}>
      <h3>{mt('view.onTree')}</h3>
      <div className="product-map-detail-buttons">

@@ -17,7 +17,7 @@ export type TreeModel = {
  dependencies: { blocker: string; blocked: string }[]
 }
 
-export type TreeViewHandle = { fit: () => void; reveal: (card: string) => void }
+export type TreeViewHandle = { fit: () => void; reveal: (card: string, instant?: boolean) => void }
 
 const LANE_W = 200
 const LANE_GAP = 96
@@ -38,16 +38,14 @@ type Props = {
  onBack: () => void
  onStep?: () => void
  canStep: boolean
- onMenu: (card: string, x: number, y: number, trigger: HTMLElement) => void
+ onMenu: (card: string, trigger: HTMLElement) => void
 }
 
-const coverOf = (room: Element | null) => {
- const width = (selector: string) => {
-  const el = room?.querySelector<HTMLElement>(selector)
-  return el && !el.hidden ? el.getBoundingClientRect().width : 0
- }
- return width('.product-map-outline:not([hidden])') + width('.product-map-batch:not([hidden])') + width('.product-map-detail')
-}
+const panelWidth = (room: Element | null, selector: string) =>
+ room?.querySelector<HTMLElement>(selector)?.getBoundingClientRect().width ?? 0
+const leftCover = (room: Element | null) =>
+ panelWidth(room, '.product-map-outline:not([hidden])') + panelWidth(room, '.product-map-batch:not([hidden])')
+const coverOf = (room: Element | null) => leftCover(room) + panelWidth(room, '.product-map-detail')
 
 export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeView(props, ref) {
  const { target, model, types, ranks, locale, selected, focus, zoom, onSelect, onFocus, onBack, onStep, canStep, onMenu } = props
@@ -57,6 +55,12 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  const [fit, setFit] = useState<{ width: number; ox: number } | null>(null)
  const savedScroll = useRef<{ left: number; top: number } | null>(null)
  const wasFocused = useRef(false)
+ const [cover, setCover] = useState(0)
+ // A panel opens in the same commit that selects its card, so the world's spare width is read after the DOM has it.
+ useLayoutEffect(() => {
+  const next = coverOf(stageRef.current?.closest('.product-map-room') ?? null)
+  if (next !== cover) setCover(next)
+ })
 
  const cardMap = useMemo(() => new Map(model.cards.map(card => [card.id, card])), [model])
  const chips = useMemo(() => cardChips(model) as Record<string, Chips>, [model])
@@ -134,20 +138,26 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   wasFocused.current = focusOk
  }, [focusOk])
 
- const reveal = (card: string) => {
+ // Pan only, by the smallest distance that brings the card out from under a panel or the edge.
+ const reveal = (card: string, instant?: boolean) => {
   const stage = stageRef.current
+  const world = stage?.querySelector('.tt-world')
   const box = boxes[card]
-  if (!stage || !box) return
+  if (!stage || !world || !box) return
   const room = stage.closest('.product-map-room')
-  const cover = coverOf(room)
-  const left = (focusOk ? 0 : fit?.ox ?? 0) + box.x * zoom
+  const view = stage.getBoundingClientRect()
+  const origin = world.getBoundingClientRect()
+  const left = origin.left + box.x * zoom
   const right = left + box.w * zoom
-  const top = box.y * zoom + 104
+  const top = origin.top + box.y * zoom
   const bottom = top + box.h * zoom
-  const view = { l: stage.scrollLeft, r: stage.scrollLeft + stage.clientWidth - cover - 16, t: stage.scrollTop + 96, b: stage.scrollTop + stage.clientHeight - 96 }
-  const dx = left < view.l + 16 ? left - view.l - 16 : right > view.r ? right - view.r : 0
-  const dy = top < view.t ? top - view.t : bottom > view.b ? bottom - view.b : 0
-  if (dx || dy) stage.scrollBy({ left: dx, top: dy, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  const minLeft = view.left + leftCover(room) + 16
+  const maxRight = view.right - panelWidth(room, '.product-map-detail') - 44
+  let dx = right > maxRight ? right - maxRight : 0
+  if (left - dx < minLeft) dx = left - minLeft
+  let dy = bottom > view.bottom - 80 ? bottom - view.bottom + 80 : 0
+  if (top - dy < view.top + 96) dy = top - view.top - 96
+  if (dx || dy) stage.scrollBy({ left: dx, top: dy, behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
  }
  useImperativeHandle(ref, () => ({ fit: measure, reveal }))
 
@@ -180,7 +190,6 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  const lit = hover ?? selected
  const shown = Object.keys(boxes).filter(id => id === star || cardMap.has(id))
  const ox = focusOk ? 0 : fit?.ox ?? 0
- const stageStyle: CSSProperties = { paddingTop: focusOk ? 150 : 104 }
  const nameOf = (id: string) => id === star ? model.title : cardMap.get(id)?.text ?? id
 
  const card = (id: string) => {
@@ -197,7 +206,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
    onClick={event => { event.stopPropagation(); onSelect(id) }}
    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(id) } }}
    onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(current => current === id ? null : current)}
-   onContextMenu={event => { event.preventDefault(); onMenu(id, event.clientX, event.clientY, event.currentTarget) }}>
+   onContextMenu={event => { event.preventDefault(); onMenu(id, event.currentTarget) }}>
    <div className="tt-cc" data-type={type} data-map-card={id}>
     <div className="tt-cc-title"><MapTypeIcon type={type as never} /><span title={text}>{text}</span></div>
     <div className="tt-cc-foot">
@@ -237,9 +246,9 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
    <span className="map-pill tt-target" title={nameOf(focus!)}><span>{nameOf(focus!)}</span></span>
    {canStep && <MapButton size="sm" data-testid="tech-tree.step" title={mt('focus.stepTitle')} onClick={onStep}>{mt('focus.step')}</MapButton>}
   </div>}
-  <div ref={stageRef} className="tt-stage" style={stageStyle} role="region" aria-label={mt('view.treeAria')} data-testid="tech-tree.stage"
+  <div ref={stageRef} className="tt-stage" role="region" aria-label={mt('view.treeAria')} data-testid="tech-tree.stage"
    data-view={focusOk ? 'focus' : 'tree'} onClick={() => onSelect(null)}>
-   <div className="tt-world" style={{ zoom, marginLeft: ox, width: worldW + (coverOf(stageRef.current?.closest('.product-map-room') ?? null) + 80) / zoom, height: worldH, ['--z' as string]: zoom }}>
+   <div className="tt-world" style={{ zoom, marginLeft: ox, width: worldW + (cover + 80) / zoom, height: worldH, ['--z' as string]: zoom }}>
     <svg className="tt-lines" width={worldW} height={worldH} aria-hidden="true">
      <defs><marker id="tt-arr" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7.5" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" /></marker></defs>
      {shown.map(id => {

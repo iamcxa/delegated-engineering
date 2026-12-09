@@ -2061,17 +2061,15 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
        legendTrigger.current?.focus()
       }}
      >
-      <ProductMapLegendBody />
-      {treeOpen && <>
-       <div className="ia-legend-row" data-testid="tech-tree.legend-marks">
-        <span className="ia-legend-heading">{mt('legend.treeMarks')}</span>
-        <span>{mt('legend.treeMarksBody')}</span>
-       </div>
-       <div className="ia-legend-row" data-testid="tech-tree.legend-focus">
-        <span className="ia-legend-heading">{mt('focus.label')}</span>
-        <span>{mt('legend.treeFocusHint')}</span>
-       </div>
-      </>}
+      <ProductMapLegendBody tree={treeOpen} />
+      {treeOpen && <div className="ia-legend-row" data-testid="tech-tree.legend-marks">
+       <span className="ia-legend-heading">{mt('legend.treeMarks')}</span>
+       <span><i className="tt-legend-line" /> {mt('legend.contains')}</span>
+       <span><i className="tt-legend-line dep" />▸ {mt('legend.depArrow')}</span>
+       <span><span className="map-tag" data-tone="blocked">{mt('chip.blocked')}</span> {mt('legend.blockedMeans')}</span>
+       <span><span className="map-tag" data-tone="accent">{mt('chip.startable')}</span> {mt('legend.startableMeans')}</span>
+       <span data-testid="tech-tree.legend-focus"><kbd className="tt-kbd">F</kbd> {mt('legend.treeFocusHint')}</span>
+      </div>}
      </MapPopover>
     )}
    </div>
