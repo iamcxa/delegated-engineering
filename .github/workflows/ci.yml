@@ -156,18 +156,6 @@ jobs:
       - run: |
           npm ci --prefix product-map
           npm test --prefix product-map
-      - if: always()
-        working-directory: product-map
-        run: |
-          echo '{"title":"t","cards":[],"placements":[]}' > "$RUNNER_TEMP/m.json"
-          export HOME="$RUNNER_TEMP/home" PRODUCT_MAP_FILE="$RUNNER_TEMP/m.json" JOURNEY_API_PORT=5959 JOURNEY_CANVAS_PORT=3939 JOURNEY_ORIGIN=http://127.0.0.1:3939 VITE_CONFIG_NATIVE_IGNORE_WARNING=true
-          node --import tsx server/canvas-server.ts > "$RUNNER_TEMP/svc.out" 2>&1 &
-          ./node_modules/.bin/vite dev > "$RUNNER_TEMP/vite.out" 2>&1 &
-          sleep 25
-          echo "=== service stdout/stderr"; cat "$RUNNER_TEMP/svc.out" | cat -A | head -30
-          echo "=== vite stdout/stderr"; cat "$RUNNER_TEMP/vite.out" | cat -A | head -30
-          echo "=== identity"; curl -s -m 3 -X POST http://127.0.0.1:5959/product-map-api/identity; echo; curl -s -m 3 -X POST http://127.0.0.1:3939/product-map-api/identity; echo
-          kill %1 %2 || true
   plugin:
     needs: changes
     if: needs.changes.outputs.plugin == 'true'
