@@ -81,7 +81,7 @@ const dispatchedStages = ['build', 'verify', 'learn'];
 
 const untilShape = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/u;
 
-export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate'; value: string };
+export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline'; value: string };
 
 function parseUntil(text: string): number | WaitingProblem['cause'] {
   const found = untilShape.exec(text);
@@ -161,7 +161,7 @@ export function buildBridge(input: {
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
-    const held = parseWaiting(card.waiting);
+    const held = card.waitingMultiline ? { problem: { cause: 'multiline' as const, value: (card.waiting ?? '').slice(0, 120) } } : parseWaiting(card.waiting);
     const waiting = held && 'until' in held && input.now < held.until ? { reason: held.reason, until: new Date(held.until).toISOString() } : undefined;
     const waitingProblem = held && 'problem' in held ? held.problem : undefined;
     const stalled = !waiting && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);

@@ -20,6 +20,7 @@ export const workflowCard = councilCard.extend({
   worktree: z.string().optional(),
   owner: z.string().optional(),
   waiting: z.string().optional(),
+  waitingMultiline: z.literal(true).optional(),
   completed: z.string().optional(),
   committedStatus: z.string().optional(),
   fileUpdated: z.iso.datetime({ offset: true }).optional(),

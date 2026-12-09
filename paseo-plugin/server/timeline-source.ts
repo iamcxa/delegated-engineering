@@ -49,35 +49,19 @@ def scalar(value):
     return value if value not in ("", "~", "null") else None
 
 
-def block_field(block, name):
-    """A top-level field written over several lines, read as YAML does: a folded or literal block scalar, or a plain
-    value continued on indented lines. None when the field is written on one line."""
-    lines = block.split("\n")
+def waiting_multiline(frontmatter):
+    """True when the card's waiting field is written over several lines: a block scalar, a continued plain value or a
+    quoted value left open on its line. The watcher applies the same rule."""
+    lines = frontmatter.split("\n")
     for index, line in enumerate(lines):
-        found = re.match(name + r":[ \t]*(.*?)[ \t]*$", line)
+        found = re.match(r"waiting:[ \t]*(.*?)[ \t]*$", line)
         if not found:
             continue
-        body = []
-        for following in lines[index + 1:]:
-            if following.strip() and following[:1] not in " \t":
-                break
-            body.append(following.strip())
-        while body and not body[-1]:
-            body.pop()
-        head = found[1]
-        style = re.fullmatch(r"([>|])[+-]?\d*[+-]?", head)
-        if style and style[1] == "|":
-            return "\n".join(body) or None
-        if not style and (not body or (head and head[0] in "'\"")):
-            return None
-        text = "" if style else head
-        for part in body:
-            if part:
-                text += (" " if text and not text.endswith("\n") else "") + part
-            else:
-                text += "\n"
-        return text or None
-    return None
+        value = found[1]
+        following = next((entry for entry in lines[index + 1:] if entry.strip()), "")
+        return bool(re.fullmatch(r"[>|][+-]?\d*[+-]?", value) or following[:1] in (" ", "\t")
+                    or (value[:1] in ("'", '"') and not re.fullmatch(r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*')[ \t]*(?:#.*)?", value)))
+    return False
 
 
 def card(text):
@@ -87,9 +71,8 @@ def card(text):
     fields = {}
     for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
         fields[name] = scalar(value)
-    multiline = block_field(block[1], "waiting")
-    if multiline:
-        fields["waiting"] = multiline
+    if waiting_multiline(block[1]):
+        fields["waitingMultiline"] = True
     gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
     attempts, decisions = [], []
     if gates:
@@ -347,7 +330,7 @@ def card_record(workflow, slug, fields, options, steps, updated):
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
             ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed"),
-            ("owner", "owner"), ("waiting", "waiting")]
+            ("owner", "owner"), ("waiting", "waiting"), ("waitingMultiline", "waitingMultiline")]
         if fields.get(key)
     })
 

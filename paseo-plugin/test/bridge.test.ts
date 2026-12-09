@@ -465,24 +465,35 @@ test('a waiting card line shows the reason and an acted-on notice shows how', as
   assert.doesNotMatch(source, /bridgeNoOwner|noowner/u);
 });
 
-test('a waiting field written as a folded, literal or continued YAML scalar is read whole, as Spacedock reads it', async t => {
+const multilineWaiting: [string, string][] = [
+  ['folded', 'waiting: >-\n  the captain reply\n  until 2099-12-10T08:00:00Z'],
+  ['folded keep', 'waiting: >\n  the captain reply until 2099-12-10T08:00:00Z'],
+  ['literal', 'waiting: |\n  the captain reply\n  until 2099-12-10T08:00:00Z'],
+  ['literal strip', 'waiting: |-\n  the captain reply until 2099-12-10T08:00:00Z'],
+  ['plain continued', 'waiting: the captain reply\n  until 2099-12-10T08:00:00Z'],
+  ['double-quoted continued', 'waiting: "the captain reply\n  until 2099-12-10T08:00:00Z"'],
+];
+
+test('a waiting field over several lines is reported as malformed with its cause and never suppresses, as in the watcher', async t => {
   const { project, git } = await workflows(t);
-  const until = '2099-12-10T08:00:00Z';
-  await writeFile(join(project, 'docs/dev/folded.md'), `---\ntitle: A\nstatus: build\nwaiting: >-\n  the captain's reply\n  until ${until}\n---\n`);
-  await writeFile(join(project, 'docs/dev/literal.md'), `---\ntitle: B\nstatus: build\nwaiting: |\n  the captain's reply\n  until ${until}\n---\n`);
-  await writeFile(join(project, 'docs/dev/plain.md'), `---\ntitle: C\nstatus: build\nwaiting: the captain's reply\n  until ${until}\nowner: seat-a\n---\n`);
-  await writeFile(join(project, 'docs/dev/single.md'), `---\ntitle: D\nstatus: build\nwaiting: a reply until ${until}\n---\n`);
+  for (const [name, field] of multilineWaiting) await writeFile(join(project, 'docs/dev', name.replaceAll(' ', '-') + '.md'), `---\ntitle: A\nstatus: build\n${field}\nowner: seat-a\n---\n`);
+  await writeFile(join(project, 'docs/dev/single.md'), '---\ntitle: D\nstatus: build\nwaiting: "a reply until 2099-12-10T08:00:00Z"\n---\n');
+  await writeFile(join(project, 'docs/dev/single-plain.md'), '---\ntitle: E\nstatus: build\nwaiting: a reply until 2099-12-10T08:00:00Z\nowner: seat-a\n---\n');
   git('add', '.');
   git('commit', '-m', 'Record cards');
   const read = await new CardReader().cards(project);
   const bridge = buildBridge({ projectKey: 'k', root, cards: read.cards, workflows: read.workflows, agents: [], notices: [], prs: new Map(), now: Date.parse('2026-12-09T12:00:00Z') });
   const by = (slug: string) => bridge.cards.find(entry => entry.slug === slug)!;
-  assert.equal(by('folded').waiting?.reason, "the captain's reply");
-  assert.equal(by('literal').waiting?.reason, "the captain's reply");
-  assert.equal(by('plain').waiting?.reason, "the captain's reply");
-  assert.equal(read.cards.find(entry => entry.slug === 'plain')?.owner, 'seat-a');
-  assert.equal(by('single').waiting?.reason, 'a reply');
-  assert.ok(['folded', 'literal', 'plain', 'single'].every(slug => by(slug).waitingProblem === undefined));
+  for (const [name] of multilineWaiting) {
+    const entry = by(name.replaceAll(' ', '-'));
+    assert.equal(entry.waiting, undefined, name);
+    assert.equal(entry.waitingProblem?.cause, 'multiline', name);
+  }
+  assert.equal(read.cards.find(entry => entry.slug === 'folded')?.owner, 'seat-a');
+  for (const slug of ['single', 'single-plain']) {
+    assert.ok(by(slug).waiting, slug);
+    assert.equal(by(slug).waitingProblem, undefined, slug);
+  }
 });
 
 test('an acted record is applied only when its reason, card and time fit the delivered notice', async t => {
@@ -497,6 +508,9 @@ test('an acted record is applied only when its reason, card and time fit the del
   const read = async (...extra: object[]) => { await writeFile(join(dir, 'service-notices.jsonl'), rows(...extra)); return (await readNotices(dir))[0]!; };
   assert.equal((await read(acted({ how: 'magic' }))).actedAt, undefined);
   assert.equal((await read(acted({ slug: 'another' }))).actedAt, undefined);
+  assert.equal((await read(acted({ slug: undefined }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: '2026-12-09T12:00:00' }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: 'soon' }))).actedAt, undefined);
   assert.equal((await read(acted({ time: at(-20) }))).actedAt, undefined);
   await writeFile(join(dir, 'service-notices.jsonl'), [JSON.stringify(acted({ time: at(-20) })), rows(acted({}))].join('\n'));
   assert.equal((await readNotices(dir))[0]!.actedAt, at(-5));

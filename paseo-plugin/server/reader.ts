@@ -240,6 +240,7 @@ export type Notice = {
   notifiedAt?: string; acknowledgedAt?: string; actedAt?: string; actedHow?: string;
 };
 
+const zoned = (value: string) => /(?:Z|[+-]\d\d:?\d\d)$/iu.test(value) && !Number.isNaN(Date.parse(value));
 const actedHow = new Set(['status', 'waiting', 'commit']);
 
 export async function readNotices(stateDir: string): Promise<Notice[]> {
@@ -271,8 +272,9 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
       const entry = later.get(id) ?? {};
       if (row.status === 'notified') entry.notified ??= row.time;
       else if (row.status === 'acted') {
-        const valid = typeof row.how === 'string' && actedHow.has(row.how) && entry.notified && Date.parse(row.time) > Date.parse(entry.notified)
-          && (row.slug === undefined || row.slug === notices.get(id)?.slug);
+        const slug = notices.get(id)?.slug;
+        const valid = typeof row.how === 'string' && actedHow.has(row.how) && !!entry.notified && zoned(row.time) && zoned(entry.notified)
+          && Date.parse(row.time) > Date.parse(entry.notified) && typeof row.slug === 'string' && row.slug === slug;
         if (valid && !entry.acted) { entry.acted = row.time; entry.how = row.how as string; }
       } else entry.acknowledged ??= row.time;
       later.set(id, entry);
