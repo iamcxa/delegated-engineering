@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """dev2 watcher: model-free tick over registered watches. See README.md."""
-import argparse, datetime as dt, fcntl, glob, hashlib, io, json, math, os, re, signal, stat, subprocess, sys, uuid
+import argparse, datetime as dt, fcntl, glob, hashlib, io, json, math, os, re, shutil, signal, stat, subprocess, sys, uuid
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -2232,6 +2232,9 @@ PASEO_HOME = os.environ.get("PASEO_HOME") or os.path.join(HOME, ".paseo")
 UNACTED_DEFAULT_MIN = 60
 COUNCIL_DAYS = 2
 SCHEDULE_GRACE_MIN = 15
+SCHEDULE_FAILED_DAYS = 2
+NODE_HOMES = ("n/bin", ".volta/bin", ".local/bin", ".bun/bin")
+NODE_ROOTS = ("/opt/homebrew/bin", "/usr/local/bin")
 # The progress command files its run under the nearest .git of its working directory and, from these, a Paseo agent
 # or workspace: the watcher is none of them, and its items belong to the main checkout's run.
 PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")
@@ -2240,7 +2243,7 @@ PROGRESS_ENV_DROP = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "PASEO_WORKSPACE_ID")
 def board_new(projects):
     """What one pass wants on the board. `want` maps an item key to its scope and spec; a scope in `seen` was read
     this pass and one in `unsure` was read only in part, so an item of it is never resolved on this pass's word."""
-    return {"want": {}, "seen": set(), "unsure": set(), "journal": {}, "projects": projects,
+    return {"want": {}, "seen": set(), "unsure": set(), "journal": {}, "projects": projects, "kept": {},
             "roots": [os.path.realpath(p["root"]) for p in projects]}
 
 
@@ -2310,10 +2313,11 @@ def council_step(project, root, t, board):
             age = minutes_since(decided if "T" in str(decided) else "%sT00:00:00Z" % decided, t)
         except (ValueError, TypeError):
             continue
-        if age > COUNCIL_DAYS * 24 * 60:
-            continue
-        choice = card.get("choice") if isinstance(card.get("choice"), str) and card.get("choice") else "see the card"
-        board_want(board, scope, "council|%s|%s" % (root, slug), "question", {
+        key = "council|%s|%s" % (root, slug)
+        if age > COUNCIL_DAYS * 24 * 60 and key not in board["kept"]:
+            continue  # the age window decides what is newly filed, never what is withdrawn
+        choice = card.get("choice") if isinstance(card.get("choice"), str) and card.get("choice") else "見卡片"
+        board_want(board, scope, key, "question", {
             "title": "議會交給你：%s" % slug[:60],
             "question": "%s 議會多數建議 %s" % (str(card.get("title") or slug)[:200], choice),
             "recommend": choice, "background": "議會卡片 %s（%s）；裁定日 %s" % (slug, root, card.get("decided"))})
@@ -2339,16 +2343,17 @@ def schedules_step(t, board):
             runs = [r for r in record.get("runs", []) if isinstance(r, dict)]
             if not isinstance(sid, str) or not isinstance(status, str):
                 raise ValueError("no id or status")
-            if status != "active":
-                continue
             label = str(record.get("name") or sid)[:60]
             last = max(runs, key=lambda r: parse(r.get("scheduledFor") or r.get("startedAt")), default=None)
             if last and last.get("status") == "failed":
-                board_want(board, "schedules", "schedule|%s|failed|%s" % (sid, last.get("id")), "ticket", {
-                    "title": "排程 %s：%s 那次跑失敗" % (label, clock(last.get("scheduledFor") or last.get("startedAt"))),
-                    "status": "blocked", "note": "run %s%s" % (last.get("id"), " · %s" % sid if sid != label else "")})
+                at = last.get("scheduledFor") or last.get("startedAt")
+                key = "schedule|%s|failed|%s" % (sid, last.get("id"))
+                if key in board["kept"] or minutes_since(at, t) <= SCHEDULE_FAILED_DAYS * 24 * 60:
+                    board_want(board, "schedules", key, "ticket", {
+                        "title": "排程 %s：%s 那次跑失敗" % (label, clock(at)), "status": "blocked",
+                        "note": "run %s%s" % (last.get("id"), " · %s" % sid if sid != label else "")})
             due = record.get("nextRunAt")
-            if due and minutes_since(due, t) >= SCHEDULE_GRACE_MIN:
+            if status == "active" and due and minutes_since(due, t) >= SCHEDULE_GRACE_MIN:
                 board_want(board, "schedules", "schedule|%s|missed|%s" % (sid, due), "ticket", {
                     "title": "排程 %s：%s 那次沒跑" % (label, clock(due)), "status": "blocked",
                     **({"note": sid} if sid != label else {})})
@@ -2358,8 +2363,23 @@ def schedules_step(t, board):
     board["seen"].add("schedules")
 
 
+def node_dir(env):
+    """The folder of a `node` the progress command can start under: one on the PATH, else the first of the usual
+    places a launchd job's short PATH leaves out; None when there is none."""
+    found = shutil.which("node", path=env.get("PATH", ""))
+    if found:
+        return None
+    for folder in [os.path.join(HOME, d) for d in NODE_HOMES] + list(NODE_ROOTS):
+        if os.access(os.path.join(folder, "node"), os.X_OK):
+            return folder
+    return None
+
+
 def progress_call(cwd, args):
     env = {k: v for k, v in os.environ.items() if k not in PROGRESS_ENV_DROP}
+    extra = node_dir(env)
+    if extra:
+        env["PATH"] = extra + os.pathsep + env.get("PATH", "")
     try:
         p = subprocess.run([PROGRESS_CMD, *args], capture_output=True, text=True, timeout=45, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
@@ -2369,7 +2389,43 @@ def progress_call(cwd, args):
     return p.returncode, p.stdout + p.stderr
 
 
-def progress_add(cwd, item):
+def progress_view(cwd, cache):
+    """What the run of the checkout at `cwd` holds now, read once a pass from the command's own `show`: whether
+    there is a run, each ticket by reference with its title, and the questions waiting and answered."""
+    if cwd in cache:
+        return cache[cwd]
+    rc, text = progress_call(cwd, ["show"])
+    if rc != 0 and "is finished" not in text:
+        raise StepFailed("progress show exit %s: %s" % (rc, text.strip()[:120]))
+    view = {"norun": "No run yet" in text or "is finished" in text, "tickets": [], "waiting": [], "answered": []}
+    part = None
+    for line in text.splitlines():
+        if line in ("Tickets", "Questions waiting", "Answered"):
+            part = {"Tickets": "tickets", "Questions waiting": "waiting", "Answered": "answered"}[line]
+        elif line and not line[0].isspace():
+            part = None
+        elif part and line.strip():
+            view[part].append(line.strip())
+    cache[cwd] = view
+    return view
+
+
+def item_state(view, rec):
+    """`open` when the run holds the item this record made (same reference and same title), `answered` for a
+    question the Captain has answered, else `gone`: the run changed or the item was removed. A reference alone
+    never identifies an item, because references restart with each run."""
+    ref, title = rec["ref"], rec.get("title")
+    if not title:
+        return "gone"
+    if rec["kind"] == "ticket":
+        found = any(l.split(None, 1)[0] == ref and l.endswith(title) for l in view["tickets"] if l.split())
+        return "open" if found else "gone"
+    if any(l.startswith("%s (%s)" % (ref, title)) for l in view["waiting"]):
+        return "open"
+    return "answered" if any(l.startswith("%s (%s)" % (ref, title)) for l in view["answered"]) else "gone"
+
+
+def progress_add(cwd, item, cache):
     """File the item in the run of the checkout at `cwd`; the new reference (T3, Q2) or raises StepFailed."""
     spec = item["spec"]
     if item["kind"] == "ticket":
@@ -2379,6 +2435,11 @@ def progress_add(cwd, item):
         args = ["question", "ask", spec["title"], spec["question"], "--recommend", spec["recommend"],
                 "--background", spec["background"]]
         found = r"Asked (Q\d+)"
+    # a question asked where no run has started is not shown, so a run is started first
+    if progress_view(cwd, cache)["norun"]:
+        rc, text = progress_call(cwd, ["start", "需要你處理"])
+        if rc != 0:
+            raise StepFailed("progress start exit %s: %s" % (rc, text.strip()[:160]))
     rc, text = progress_call(cwd, args)
     if rc != 0 and "is finished" in text:
         rc, text = progress_call(cwd, ["start", "需要你處理"])
@@ -2393,25 +2454,31 @@ def progress_add(cwd, item):
     return match.group(1)
 
 
-def progress_resolve(cwd, rec):
-    """Close an item whose cause cleared; True when it is closed or already gone from the run."""
-    ref = rec["ref"]
+def progress_resolve(cwd, rec, cache):
+    """Close an item whose cause cleared, only when the run still holds that very item; True when it is closed or
+    is no longer in the run (answered by the Captain, or the run changed): his record stays as it is."""
+    if item_state(progress_view(cwd, cache), rec) != "open":
+        return True
     if rec["kind"] == "ticket":
-        rc, text = progress_call(cwd, ["ticket", "update", ref, "--status", "done"])
+        rc, text = progress_call(cwd, ["ticket", "update", rec["ref"], "--status", "done"])
         return rc == 0 or "No ticket" in text or "is finished" in text
-    rc, text = progress_call(cwd, ["show"])
-    if rc != 0:
-        raise StepFailed("progress show exit %s" % rc)
-    waiting = re.search(r"(?m)^Questions waiting\n((?:[ \t]+.*\n?)*)", text)
-    if not waiting or not re.search(r"(?m)^\s+%s \(" % ref, waiting.group(1)):
-        return True  # answered by the Captain, or no longer in this run: his record stays as it is
-    rc, text = progress_call(cwd, ["question", "remove", ref])
+    rc, text = progress_call(cwd, ["question", "remove", rec["ref"]])
     return rc == 0 or "No question" in text
 
 
 def board_step(t, projects, board):
     """Reconcile the board with what this pass found. A failure here is logged and never stops the watcher."""
     try:
+        try:
+            with open(PROGRESS_ITEMS) as f:
+                board["kept"] = json.load(f)
+            if not isinstance(board["kept"], dict):
+                raise ValueError("not a mapping")
+        except FileNotFoundError:
+            board["kept"] = {}
+        except (OSError, ValueError) as e:
+            log("PROGRESS-ERROR progress-items.json unreadable (%s); nothing written this pass" % type(e).__name__)
+            return
         for project in projects:
             root = os.path.realpath(project["root"])
             try:
@@ -2426,17 +2493,7 @@ def board_step(t, projects, board):
 
 
 def progress_sync(board):
-    try:
-        with open(PROGRESS_ITEMS) as f:
-            kept = json.load(f)
-        if not isinstance(kept, dict):
-            raise ValueError("not a mapping")
-    except FileNotFoundError:
-        kept = {}
-    except (OSError, ValueError) as e:
-        log("PROGRESS-ERROR progress-items.json unreadable (%s); nothing written this pass" % type(e).__name__)
-        return
-    want, failed = board["want"], []
+    kept, want, failed, views = board["kept"], board["want"], [], {}
     checkouts = {}
 
     def checkout(root):
@@ -2444,14 +2501,23 @@ def progress_sync(board):
             checkouts[root] = main_checkout(root)
         return checkouts[root]
 
+    def save():
+        atomic_write(PROGRESS_ITEMS, kept)
+
     for key, rec in list(kept.items()):
         scope = rec.get("scope")
-        if key in want or scope in board["unsure"] or scope not in board["seen"]:
+        if scope in board["unsure"] or scope not in board["seen"]:
             continue
         try:
-            if progress_resolve(rec["cwd"], rec):
+            if key in want:
+                # a record whose item the run no longer holds (the run changed, or the item was removed) is
+                # dropped so the item is filed again below; a reference alone never says which item it was
+                if item_state(progress_view(rec["cwd"], views), rec) == "gone":
+                    del kept[key]
+                    save()
+            elif progress_resolve(rec["cwd"], rec, views):
                 del kept[key]
-                atomic_write(PROGRESS_ITEMS, kept)
+                save()
             else:
                 failed.append("resolve %s" % rec.get("ref"))
         except (StepFailed, KeyError, OSError) as e:
@@ -2467,9 +2533,11 @@ def progress_sync(board):
             continue
         cwd = checkout(root)
         try:
-            ref = progress_add(cwd, item)
-            kept[key] = {"ref": ref, "kind": item["kind"], "scope": item["scope"], "cwd": cwd}
-            atomic_write(PROGRESS_ITEMS, kept)
+            ref = progress_add(cwd, item, views)
+            views.pop(cwd, None)
+            kept[key] = {"ref": ref, "kind": item["kind"], "scope": item["scope"], "cwd": cwd,
+                         "title": item["spec"]["title"]}
+            save()
         except (StepFailed, OSError) as e:
             failed.append(str(e))
     if failed:

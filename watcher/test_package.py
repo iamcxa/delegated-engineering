@@ -2845,8 +2845,10 @@ def option(name):
 if os.environ.get('FIXTURE_PROGRESS_FAIL'):
     done('the progress plugin is not reachable', 1)
 command = ' '.join(args[:2]) if args[0] in ('ticket', 'question') else args[0]
+if os.environ.get('FIXTURE_PROGRESS_FAIL_ON') and os.environ['FIXTURE_PROGRESS_FAIL_ON'] in ' '.join(args):
+    done('this one write is refused', 1)
 if command == 'start':
-    data.update(finished=False, tickets={}, questions={})
+    data.update(finished=False, tickets={}, questions={}, n=0)
     data['run'] = args[1]
     done('Started run: ' + args[1])
 if command == 'finish':
@@ -2881,6 +2883,8 @@ if command == 'question remove':
     del data['questions'][args[2]]
     done('Removed ' + args[2])
 if command == 'show':
+    if 'run' not in data:
+        done('Worktree: ' + directory + '\\n\\nNo run yet. Start one with: paseo-progress start "<title>"')
     lines = ['Worktree: ' + directory, '', 'Tickets'] + ['  %s  %s  %s' % (i, t['status'], t['title']) for i, t in data['tickets'].items()]
     lines += ['', 'Questions waiting'] + ['  %s (%s): %s' % (i, q['title'], q['question']) for i, q in data['questions'].items() if not q['answer']]
     lines += ['', 'Answered'] + ['  %s (%s): %s' % (i, q['title'], q['answer']) for i, q in data['questions'].items() if q['answer']]
@@ -3048,7 +3052,7 @@ done('unknown command ' + command, 1)
         self.schedule_file("late", runs=[], nextRunAt=iso(-40))
         self.schedule_file("fine", runs=[{"id": "r1", "scheduledFor": iso(-90), "status": "succeeded"}], nextRunAt=iso(20))
         self.schedule_file("soon", nextRunAt=iso(-3))
-        self.schedule_file("paused", status="paused", nextRunAt=iso(-300), runs=[failed])
+        self.schedule_file("paused", status="paused", nextRunAt=iso(-300), runs=[])
         self.board_pass(0)
         self.board_pass(5)
         tickets = self.board(root)["tickets"]
@@ -3069,6 +3073,108 @@ done('unknown command ' + command, 1)
         self.write(self.root / "spacedock.json", config)
         self.board_pass(2)
         self.assertEqual([t["status"] for t in self.board(root)["tickets"].values()], ["blocked"])
+
+    def test_a_filed_council_question_stays_past_the_filing_window_until_it_is_taken_up(self):
+        self.install()
+        self.progress_stub()
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        (root / "docs" / "council").mkdir()
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        config = json.loads((self.root / "spacedock.json").read_text())
+        config[str(root)]["council"] = [self.council_card("his-new", verdict="his", choice="")]
+        self.write(self.root / "spacedock.json", config)
+        self.board_pass(0)
+        (question,) = self.board(root)["questions"].values()
+        self.assertEqual(question["recommend"], "見卡片")
+        calls = [c[:2] if c[0] != "show" else c for c in self.board(root)["calls"]]
+        self.assertEqual(calls[:3], [["show"], ["start", "需要你處理"], ["question", "ask"]], "a run is started before the first question")
+        self.board_pass(5 * 24 * 60)
+        self.assertEqual(len(self.board(root)["questions"]), 1, "the window decides filing only, not withdrawal")
+        self.assertEqual([c[:2] for c in self.board(root)["calls"] if c[0] == "question"], [["question", "ask"]])
+
+    def test_a_failed_last_run_is_filed_whatever_the_schedule_status_inside_the_window_only(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        now_utc = datetime.now(timezone.utc)
+        iso = lambda minutes: (now_utc + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.schedule_file("one-shot", status="completed", runs=[{"id": "r1", "scheduledFor": iso(-60), "status": "failed"}])
+        self.schedule_file("paused-one", status="paused", runs=[{"id": "r1", "scheduledFor": iso(-60), "status": "failed"}])
+        self.schedule_file("ancient", status="completed", runs=[{"id": "r1", "scheduledFor": iso(-60 * 24 * 9), "status": "failed"}])
+        self.board_pass(0)
+        titles = sorted(t["title"] for t in self.board(root)["tickets"].values())
+        self.assertEqual(len(titles), 2)
+        self.assertTrue(all("one" in t for t in titles) and not any("ancient" in t for t in titles))
+        self.board_pass(4 * 24 * 60)
+        self.assertEqual({t["status"] for t in self.board(root)["tickets"].values()}, {"blocked"}, "age never withdraws a ticket")
+
+    def test_a_run_that_changed_is_not_updated_by_an_old_reference_and_the_item_is_filed_again(self):
+        root, _ = self.stuck_and_delivered(owner="seat-x")
+        self.board_pass(1)
+        (first,) = self.board(root)["tickets"].values()
+        stub = str(self.bin / "paseo-progress")
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        for command in (["start", "another run"], ["ticket", "add", "someone else's work", "--estimate", "1"]):
+            subprocess.run([stub, *command], cwd=root, env=clean, check=True, capture_output=True)
+        self.board_pass(2)
+        tickets = self.board(root)["tickets"]
+        self.assertEqual(sorted(t["title"].split()[0] for t in tickets.values()), ["someone", "stuck"])
+        self.assertEqual({t["title"]: t["status"] for t in tickets.values()}["someone else's work"], "not_started")
+        self.card_fields(root, "stuck", status="verify")
+        self.board_pass(3)
+        tickets = self.board(root)["tickets"].values()
+        self.assertEqual([t["status"] for t in tickets if t["title"].startswith("someone")], ["not_started"],
+                         "the old reference never touches another run's ticket")
+        self.assertIn("done", [t["status"] for t in tickets if t["title"].startswith("stuck")])
+        subprocess.run([stub, "start", "third run"], cwd=root, env=clean, check=True, capture_output=True)
+        subprocess.run([stub, "ticket", "add", "unrelated", "--estimate", "1"], cwd=root, env=clean, check=True, capture_output=True)
+        self.board_pass(4)
+        self.assertEqual([t["status"] for t in self.board(root)["tickets"].values() if t["title"] == "unrelated"], ["not_started"])
+
+    def test_one_failed_write_leaves_the_rest_of_the_pass_written(self):
+        self.install()
+        self.progress_stub()
+        self.env["PASEO_HOME"] = str(self.root / "paseo-home")
+        root = self.scratch_project("project", [("stuck", "build")], age=1)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.set_agents(("chief", "idle", root))
+        now_utc = datetime.now(timezone.utc)
+        when = (now_utc - timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        for name in ("alpha", "beta", "gamma"):
+            self.schedule_file(name, status="completed", runs=[{"id": "r1", "scheduledFor": when, "status": "failed"}])
+        self.env["FIXTURE_PROGRESS_FAIL_ON"] = "beta"
+        self.board_pass(0)
+        titles = " ".join(t["title"] for t in self.board(root)["tickets"].values())
+        self.assertTrue("alpha" in titles and "gamma" in titles and "beta" not in titles)
+        self.assertIn("PROGRESS-ERROR", self.log_text())
+        del self.env["FIXTURE_PROGRESS_FAIL_ON"]
+        self.board_pass(1)
+        self.assertEqual(len(self.board(root)["tickets"]), 3)
+
+    def test_the_progress_command_is_started_when_the_service_path_has_no_node(self):
+        self.install()
+        home = self.root / "fake-home"
+        (home / "n" / "bin").mkdir(parents=True)
+        stub = self.root / "stub-body.py"
+        stub.write_text(f"#!{sys.executable}\n" + self.PROGRESS_STUB)
+        node = home / "n" / "bin" / "node"
+        node.write_text(f"#!/bin/sh\nscript=$1; shift\nexec {sys.executable} {stub} \"$@\"\n")
+        node.chmod(0o755)
+        command = self.root / "needs-node"
+        command.write_text("#!/usr/bin/env node\n")
+        command.chmod(0o755)
+        self.env.update(HOME=str(home), PATH="%s:/usr/bin:/bin" % self.bin, WATCHER_PROGRESS=str(command),
+                        FIXTURE_PROGRESS=str(self.root / "progress"))
+        root = self.scratch_project("project", [("stuck", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.set_agents(("chief", "idle", root))
+        self.board_pass(0)
+        self.assertEqual(len(self.board(root)["tickets"]), 1)
 
     def test_a_failed_progress_write_is_logged_and_does_not_stop_the_notices_and_is_retried(self):
         self.install()
@@ -3110,7 +3216,7 @@ done('unknown command ' + command, 1)
         data = self.board(root)
         self.assertEqual(len(data["tickets"]), 1, "the first ticket is gone with the finished run, one new one stands")
         self.assertEqual(data["leaks"], [])
-        self.assertEqual([c[0] for c in data["calls"][-4:]], ["ticket", "start", "ticket", "ticket"])
+        self.assertEqual([c[0] for c in data["calls"][-4:]], ["show", "start", "ticket", "ticket"])
         self.assertEqual(data["run"], "需要你處理")
 
     def test_the_real_progress_command_files_the_ticket_in_the_main_checkouts_run(self):
