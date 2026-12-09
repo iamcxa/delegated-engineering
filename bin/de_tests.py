@@ -191,6 +191,12 @@ def js_assertions(text):
             if len(args) < 2:
                 continue
             subject, value = args[:2]
+        if kind in ('assert.throws', 'assert.rejects') and value.startswith('{') and value.endswith('}'):
+            properties, _ = js_arguments('(' + value[1:-1] + ')', 0)
+            messages = [m.group(1) for part in properties if (m := re.match(r'''(?s)^\s*(?:message|["']message["'])\s*:\s*(.*?)\s*$''', part))]
+            if not messages:
+                continue
+            value = messages[0]
         if re.search(r'\bJSON\s*\.\s*parse\s*\(', subject) or re.match(r'\s*[\[{]', value):
             continue
         parsed_names = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*JSON\.parse\s*\(', text[:start])
@@ -268,7 +274,7 @@ def check_tests(plugin_root, args):
                     context = (segment + ' ' + sources + ' ' + kind).lower()
                     code_context = (code + ' ' + sources + ' ' + kind).lower()
                     from_page = bool(re.search(r'\.md\b', context) and re.search(r'read_text|\.read\s*\(|readfilesync|readfile|read_file', context))
-                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|exception|read_text|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
+                    if not from_page and not re.search(r'\b(?:stdout|stderr|output|exception|read_text|readfilesync|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
                         continue
                     category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', code_context, re.I) else 'page' if from_page else 'text'
                     if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):

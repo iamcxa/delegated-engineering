@@ -91,6 +91,27 @@ class CheckTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_check(), (1, {('fixture.test.mjs', n) for n in list(range(1, 12)) + [13]}))
 
+    def test_expected_error_object_messages(self):
+        self.write('base', 'x')
+        self.commit()
+        lines = [
+            "assert.throws(() => run('de'), { message: 'boom sentence here' });",
+            "assert.throws(() => run('de'), { message: /boom sentence here/ });",
+            "assert.rejects(() => run('de'), { message: 'boom sentence here' });",
+            "assert.throws(() => run('de'), { code: 'BAD CODE' });",
+            "assert.rejects(() => run('de'), { name: 'Error Name' });",
+        ]
+        self.write('errors.test.mjs', '\n'.join(lines) + '\n')
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('errors.test.mjs', n) for n in (1, 2, 3)}))
+
+    def test_source_file_text(self):
+        self.write('panel.tsx', 'const marker = "visible output marker";\n')
+        self.commit()
+        self.write('source.test.mjs', "assert.ok(readFileSync('panel.tsx', 'utf8').includes('visible output marker'));\n")
+        self.commit()
+        self.assertEqual(self.run_check(), (1, {('source.test.mjs', 1)}))
+
     def test_page_sources_and_data(self):
         self.write('guide.md', 'Open the pull request and wait for review.\n')
         self.write('reader.js', 'if (text.includes("pull request")) {}\n')
