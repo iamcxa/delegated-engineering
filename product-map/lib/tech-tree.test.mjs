@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { project, validateProductMap } from './product-map.mjs'
-import { cardChips, compactLayout, focusLayout, prerequisites, treeLayout, COMPACT_MIN_W, COMPACT_MAX_W, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
+import { cardChips, compactLayout, focusLayout, pathHighlight, prerequisites, treeLayout, COMPACT_MIN_W, COMPACT_MAX_W, LANE_LIMIT, STEP_Y } from './tech-tree.mjs'
 
 const card = (id, text, state = null) => ({ id, text, state })
 const fixture = () => ({
@@ -475,3 +475,13 @@ test('the work under a blocking parent is listed before the card the parent bloc
   }
   assert.deepEqual(prerequisites(model, ['t']).ranked.map(e => e.card), ['frame', 'stall'])
 })
+
+test('pathHighlight: targets, their open and done work, the cards above them, and everything else faded', () => {
+  const model = slices()
+  model.cards.push(card('other', 'Beehive'), card('hive', 'Honey'))
+  model.placements.push({ board: 'star', card: 'other', rank: 9 }, { board: 'other', card: 'hive' })
+  const { looks, reached } = pathHighlight(model, ['s3'])
+  assert.deepEqual(looks, { star: 'ctx', bet: 'ctx', s1: 'donec', s2: 'work', s3: 'target', s4: 'faded', s5: 'faded', other: 'faded', hive: 'faded' })
+  assert.deepEqual([...reached].sort(), ['s1', 's2', 's3'])
+})
+

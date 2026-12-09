@@ -14,6 +14,7 @@ import {
 import { TechTreeView, type TreeViewHandle } from './TechTreeView'
 import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
+import { ProductMapPathPanel } from './TechTreePath'
 import { refusalLine, type Link } from './dependency-lines'
 import {
  formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
@@ -152,6 +153,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
  const [focusHist, setFocusHist] = useState<string[]>([])
+ const [targets, setTargets] = useState<string[]>([])
  const [treeZoom, setTreeZoom] = useState(1)
  const treeRef = useRef<TreeViewHandle>(null)
  const returnSelRef = useRef<string | null>(null)
@@ -783,7 +785,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
        { id: 'batch', label: mt('menu.assignBatch'), icon: 'batch', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'batch', trigger) },
       ]
   const treeOnly: MenuAction[] = viewRef.current === 'tree'
-   ? [{ id: 'focus', label: mt('focus.label'), icon: 'focus' as const, disabled: shapeMeta.card === focusCard, run: () => enterFocus(shapeMeta.card) }]
+   ? [
+      { id: 'focus', label: mt('focus.label'), icon: 'focus' as const, disabled: shapeMeta.card === focusCard, run: () => enterFocus(shapeMeta.card) },
+      { id: 'path', label: pathActionLabel(shapeMeta.card), icon: 'path' as const, run: () => pathAction(shapeMeta.card) },
+     ]
    : []
   const actions: MenuAction[] = [
    ...treeOnly,
@@ -933,13 +938,31 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }
  const enterFocus = (card: string) => {
   if (!placementOf(card)) return
-  if (focusCard === null) returnSelRef.current = treeSel
-  else if (focusCard !== card) setFocusHist(hist => [...hist, focusCard])
+  if (focusCard === null && !targets.length) returnSelRef.current = treeSel
+  else if (focusCard !== null && focusCard !== card) setFocusHist(hist => [...hist, focusCard])
+  setTargets([])
   setFocusCard(card)
   selectTreeCard(card)
  }
+ // 前置路徑 opens on its list: no card selected, and the targets are the whole state of the mode.
+ const enterPath = (next: string[]) => {
+  const cards = next.filter(card => placementOf(card))
+  if (!cards.length) return
+  if (focusCard === null && !targets.length) returnSelRef.current = treeSel
+  if (viewRef.current !== 'tree') switchView('tree')
+  setFocusCard(null)
+  setFocusHist([])
+  setTargets(cards)
+  selectTreeCard(null)
+ }
+ const toggleTarget = (card: string) => {
+  const next = targets.includes(card) ? targets.filter(id => id !== card) : [...targets, card]
+  if (next.length) enterPath(next)
+  else backToTree()
+ }
  const backToTree = () => {
   const sel = returnSelRef.current
+  setTargets([])
   setFocusCard(null)
   setFocusHist([])
   returnSelRef.current = null
@@ -952,6 +975,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   setFocusCard(previous)
   selectTreeCard(previous)
  }
+ useEffect(() => {
+  if (view !== 'tree' || !targets.length) return
+  const timer = window.setTimeout(() => treeRef.current?.reveal(targets[targets.length - 1]), 60)
+  return () => window.clearTimeout(timer)
+ }, [view, targets])
  useEffect(() => {
   if (view !== 'tree' || !detail) return
   setTreeSel(detail.card)
@@ -967,6 +995,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const leaveTree = () => {
   viewRef.current = 'board'
   setView('board')
+  setTargets([])
   setFocusCard(null)
   setFocusHist([])
   returnSelRef.current = null
@@ -985,6 +1014,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const info = carried ? placementOf(carried) : undefined
   if (info?.placement) goTo(pageTrailForBoard(info.board), shapeId(info.placement) as TLShapeId, true)
  }
+ // Outside the mode a card starts 前置路徑; inside it the same entry adds or removes that target.
+ const pathActionLabel = (card: string) => !targets.length ? mt('path.label') : targets.includes(card) ? mt('path.removeTarget') : mt('path.addTarget')
+ const pathAction = (card: string) => { if (targets.length) toggleTarget(card); else enterPath([card]) }
  const treeMenu = (card: string, trigger: HTMLElement) => {
   const info = placementOf(card)
   if (!info?.placement) return
@@ -1012,6 +1044,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    fit: () => { setTreeZoom(1); treeRef.current?.fit() },
    toSelection: treeSel ? () => treeRef.current?.reveal(treeSel) : undefined,
   },
+  path: targets.length > 0,
   focus: {
    disabled: !canFocus,
    tooltip: canFocus ? mt('focus.shelf') : treeSel ? mt('focus.shelfAlready') : mt('focus.shelfNone'),
@@ -1033,6 +1066,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const onEscape = (event: KeyboardEvent) => {
    if (event.defaultPrevented || event.isComposing || event.key !== 'Escape' || typing(event)) return
    if (detailRef.current) { closeDetail(); return }
+   if (targets.length) { backToTree(); return }
    if (!focusCard) return
    if (focusHist.length) stepBack()
    else backToTree()
@@ -1046,6 +1080,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  })
 
  const paletteCommands: CommandPaletteCommandItem[] = [
+  {
+   id: 'path-selected',
+   label: treeSel ? mt('cmd.pathSelected', { action: pathActionLabel(treeSel) }) : mt('path.label'),
+   icon: 'path',
+   disabled: view !== 'tree' || !treeSel,
+   run: () => { if (treeSel) pathAction(treeSel) },
+  },
   {
    id: 'view-tree',
    label: mt('cmd.viewTree'),
@@ -1440,14 +1481,22 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
       <MapButton icon="focus" data-testid="product-map.detail-focus" disabled={detailMeta.card === focusCard}
        title={detailMeta.card === focusCard ? mt('focus.shelfAlready') : undefined}
        onClick={() => enterFocus(detailMeta.card)}>{mt('focus.label')}</MapButton>
+      <MapButton icon="path" data-testid="product-map.detail-path" onClick={() => pathAction(detailMeta.card)}>{pathActionLabel(detailMeta.card)}</MapButton>
      </div>
     </section> : undefined}
+    backLink={view === 'tree' && targets.length > 0
+     ? <button type="button" className="tt-link tt-backlink" data-testid="tech-tree.back-to-path" onClick={closeDetail}>{mt('path.backToList')}</button>
+     : undefined}
     onClose={closeDetail} />}
+
+   {view === 'tree' && targets.length > 0 && !detail && <ProductMapPathPanel model={treeData.model} chips={treeData.chips} types={treeData.types}
+    targets={targets} locale={userLocale} onSelect={card => { selectTreeCard(card) }} />}
 
    <ProductMapCommandPalette
     open={commandPaletteOpen}
     cards={paletteCards}
     commands={paletteCommands}
+    cardAction={{ label: pathActionLabel, run: card => pathAction(card.id) }}
     onSelectCard={selectCardFromPalette}
     onClose={() => setCommandPaletteOpen(false)}
    />
@@ -1464,7 +1513,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom}
-   onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu} />}
+   onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu}
+   targets={targets} onToggleTarget={toggleTarget} />}
 
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
    {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}

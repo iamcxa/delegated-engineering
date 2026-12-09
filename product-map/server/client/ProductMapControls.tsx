@@ -102,6 +102,8 @@ export type CommandPaletteCommandItem = {
  run: () => void
 }
 
+export type CommandPaletteCardAction = { label: (card: string) => string; run: (card: CommandPaletteCardItem) => void }
+
 type BoardControls = {
  add?: { unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
  card?: CardActions
@@ -121,6 +123,7 @@ type BoardControls = {
   mode: 'board' | 'tree'
   set: (mode: 'board' | 'tree') => void
   zoom: { percent: number; floor: boolean; ceiling: boolean; zoomIn: () => void; zoomOut: () => void; fit: () => void; toSelection?: () => void }
+  path: boolean
   focus: { disabled: boolean; tooltip: string; run: () => void }
  }
  commandPalette?: {
@@ -856,12 +859,14 @@ export function ProductMapCommandPalette({
  commands,
  onSelectCard,
  onClose,
+ cardAction,
 }: {
  open: boolean
  cards: CommandPaletteCardItem[]
  commands: CommandPaletteCommandItem[]
  onSelectCard: (item: CommandPaletteCardItem) => void
  onClose: () => void
+ cardAction?: CommandPaletteCardAction
 }) {
  const mt = useMapT()
  const locale = useMapLocale()
@@ -957,7 +962,7 @@ export function ProductMapCommandPalette({
        {matchedCards.map((card, i) => {
         const entryIndex = i
         const active = entryIndex === safeIndex
-        return (
+        const row = (
          <button
           key={`card:${card.board}:${card.id}`}
           data-entry={`card:${card.id}`}
@@ -974,6 +979,13 @@ export function ProductMapCommandPalette({
           </span>
           <span className="map-cmdk-item-sub">{card.boardLabel}</span>
          </button>
+        )
+        if (!cardAction) return row
+        return (
+         <div key={`card:${card.board}:${card.id}`} className="tt-cmdk-row">
+          {row}
+          <MapButton size="sm" data-card-action={card.id} onClick={() => { onClose(); cardAction.run(card) }}>{cardAction.label(card.id)}</MapButton>
+         </div>
         )
        })}
       </div>
@@ -2069,6 +2081,16 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
        <span><span className="map-tag" data-tone="blocked">{mt('chip.blocked')}</span> {mt('legend.blockedMeans')}</span>
        <span><span className="map-tag" data-tone="accent">{mt('chip.startable')}</span> {mt('legend.startableMeans')}</span>
        <span data-testid="tech-tree.legend-focus"><kbd className="tt-kbd">F</kbd> {mt('legend.treeFocusHint')}</span>
+      </div>}
+      {treeOpen && view?.path && <div className="ia-legend-row" data-testid="tech-tree.legend-path">
+       <span className="ia-legend-heading">{mt('legend.pathMode')}</span>
+       <span><span className="map-tag" data-tone="target">{mt('path.targetTag')}</span> {mt('legend.pathTarget')}</span>
+       <span><i className="tt-legend-box work" /> {mt('legend.pathWork')}</span>
+       <span><i className="tt-legend-box path" /> {mt('legend.pathParent')}</span>
+       <span><i className="tt-legend-box ctx" /> {mt('legend.pathContext')}</span>
+       <span><span className="map-tag" data-tone="done">{mt('status.done')}</span> {mt('legend.pathDone')}</span>
+       <span><i className="tt-legend-box faded" /> {mt('legend.pathFaded')}</span>
+       <span>{mt('legend.pathShift')}</span>
       </div>}
      </MapPopover>
     )}

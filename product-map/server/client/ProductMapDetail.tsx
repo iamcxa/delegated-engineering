@@ -85,7 +85,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
 export function ProductMapDetail({
  item, parents, parentIds, allOutcomes, ownerMilestones, progress, statusSummary,
  workloadInfo, knownBatches, batchSettings, readonly, initialField, fieldNonce,
- saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, relations, treeActions,
+ saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, relations, treeActions, backLink,
 }: {
  item: DetailItem
  parents: string[]
@@ -112,6 +112,7 @@ export function ProductMapDetail({
  chips?: ReactNode
  relations?: ReactNode
  treeActions?: ReactNode
+ backLink?: ReactNode
 }) {
  const mt = useMapT()
  const locale = useMapLocale()
@@ -471,6 +472,8 @@ export function ProductMapDetail({
      onClick={onClose} />
    }
   />
+
+  {backLink}
 
   {warningText && <p role="alert" className="product-map-warning">⚠ {warningText}</p>}
 

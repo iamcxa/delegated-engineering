@@ -17,7 +17,7 @@ const local = ['POST /auth/local/start', 'POST /auth/local/consume']
 const provider = ['POST /auth/provider/start', 'GET /auth/login']
 const pairing = ['inspect', 'approve', 'deny', 'list', 'revoke'].map(operation => 'POST /agents/' + operation)
 const optional = ['GET /save', 'POST /save', 'GET /repo-doc']
-const loopbackOnly = ['load', 'save', 'publish', 'create', 'reorder', 'project-parent', 'batch-settings'].map(action => 'POST /product-map-api/' + action)
+const loopbackOnly = ['load', 'save', 'publish', 'create', 'reorder', 'project-parent', 'batch-settings', 'depend', 'undepend'].map(action => 'POST /product-map-api/' + action)
 const loopbackUnused = ['discard', 'cycle-settings'].map(action => 'POST /product-map-api/' + action)
 const all = [...loopbackOnly, ...loopbackUnused, ...core, 'GET /health', ...human, ...local, ...provider, 'GET /auth/account', ...pairing, ...optional].sort()
 

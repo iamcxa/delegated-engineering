@@ -257,12 +257,8 @@ function blockersFirst(ix, pool, blockersOf) {
   return out
 }
 
-// Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
-export function prerequisites(model, targets) {
-  const ix = index(model)
-  const status = statuses(ix)
-  const blockersOf = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
-  const isBlocked = id => status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
+// What each target waits for: its subtree and its blockers, theirs in turn, each with the fewest steps to a target.
+function reachFrom(ix, targets, blockersOf) {
   const reach = new Map()
   const distance = new Map()
   for (const target of new Set(targets)) {
@@ -283,6 +279,32 @@ export function prerequisites(model, targets) {
       distance.set(id, Math.min(distance.get(id) ?? Infinity, d))
     }
   }
+  return { reach, distance }
+}
+
+// How 全圖 draws each card while 前置路徑 is on, and which cards the targets reach.
+export function pathHighlight(model, targets) {
+  const ix = index(model)
+  const status = statuses(ix)
+  const { reach } = reachFrom(ix, targets, id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker))
+  const above = new Set(reach.size ? [star] : [])
+  for (const id of reach.keys()) for (const owner of ownersOf(ix, id)) above.add(owner)
+  const look = id => {
+    if (targets.includes(id)) return 'target'
+    if (!reach.has(id)) return above.has(id) ? 'ctx' : 'faded'
+    if (ix.children.get(id)?.length) return 'path'
+    return status.get(id) === 'done' ? 'donec' : 'work'
+  }
+  return { looks: record([star, ...ix.cards.keys()].map(id => [id, look(id)])), reached: [...reach.keys()] }
+}
+
+// Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
+export function prerequisites(model, targets) {
+  const ix = index(model)
+  const status = statuses(ix)
+  const blockersOf = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
+  const isBlocked = id => status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
+  const { reach, distance } = reachFrom(ix, targets, blockersOf)
   const isTarget = id => targets.includes(id)
   const leaf = id => !(ix.children.get(id)?.length)
   const reached = [...reach.keys()].filter(id => !isTarget(id) && leaf(id))
