@@ -124,6 +124,35 @@ cause clears the ticket is marked done and the question removed, unless the Capt
 of a project or source that could not be read completely this pass is left as it is. A failed write is logged as
 `PROGRESS-ERROR` in `alerts.log`, the rest of the pass goes on, and the item is tried again on the next pass.
 
+## Daily task metrics
+
+On the first pass of each local day the tick starts `watcher metrics run` in the background (it streams transcripts, so
+it never holds the tick; a run that has not finished is started again after an hour). For each registered project with
+a `docs/*/.spacedock-state` checkout it computes, for every task whose first `entering build` state commit is on or
+after `WATCHER_METRICS_SINCE` (default 2026-12-07 00:00 +08:00), the questions to the Captain after build started, total
+minutes, his wait, active minutes (total minus wait) and tokens, and writes `metrics-latest.json`, a dated copy and
+`report.html` under `state/metrics/<project>/`. Nothing is written into the repository. The page is registered once
+with `paseo-progress deliverable add ... --kind report` in the project's main checkout; the next day's run removes the
+earlier deliverable (its id is kept in `deliverable.json`) and adds the new one.
+
+- **His wait** is the union of Progress `question.ask` to `question.answer` intervals and the chat waits: from a main
+  first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose
+  `等待` line names him, to his next typed message in that session. A turn that also asks through Progress is covered by
+  that question. A wait is the task's when the turn names one task's slug or ticket; otherwise it is the day's shared wait,
+  cut at local midnight.
+- **A main first officer session** is a Claude Code transcript under the project root that hands the Captain something
+  (a `progress_question_ask`, a `paseo-progress question ask` or a `follow_needs_you`) and holds at least three typed
+  Captain messages. A message is the Captain's unless the row is a tool result, meta, a compact summary, carries an
+  `origin` (task notices, peer messages), is a sidechain, or starts with a known machine prefix (`MACHINE_PREFIXES` in
+  `metrics.py`). A worker that gets one prompt and asks once is not one.
+- **Tokens**: dispatched Claude agents from the transcript's `message.usage` (once per message id), Codex from the last
+  `token_count`, Antigravity from per-step tokens; an agent belongs to a task when its title, else its first prompt,
+  names the slug. The main first officer's turns count for a task only when they name that one task; the rest is a
+  shared line per day. Figures leave out cache reads. A number that cannot be computed is shown as 缺, never 0.
+
+Sources move with `WATCHER_PASEO_RECORDS`, `WATCHER_CLAUDE_PROJECTS`, `WATCHER_CODEX_SESSIONS`,
+`WATCHER_CODEX_ARCHIVED`, `WATCHER_ANTIGRAVITY_BRAIN`, `WATCHER_METRICS_PROGRESS_LOGS` and `WATCHER_GH`.
+
 ## Registered local sender
 
 The host operator registers a dedicated, deterministic Agent Client Protocol

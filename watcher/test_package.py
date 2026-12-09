@@ -40,6 +40,135 @@ def role(member, grant, successor=None):
             "checkpoint": "checkpoint-v1", "conversation_url": member["conversation_url"]}
 
 
+def iso_at(hour, minute=0, day=8):
+    return "2026-12-%02dT%02d:%02d:00Z" % (day, hour, minute)
+
+
+def git(directory, *args, when=None):
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    if when:
+        env["GIT_COMMITTER_DATE"] = env["GIT_AUTHOR_DATE"] = when
+    done = subprocess.run(["git", "-C", str(directory), *args], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def jsonl(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def fo_row(kind, at, content=None, usage=None, blocks=None, cwd=None, **extra):
+    row = {"type": kind, "timestamp": at, "cwd": cwd, "uuid": "u-" + at + kind}
+    if kind == "user":
+        row["message"] = {"role": "user", "content": content}
+    else:
+        row["message"] = {"role": "assistant", "id": "m-" + at, "content": blocks or [], "usage": usage}
+    row.update(extra)
+    return row
+
+
+def say(text):
+    return {"type": "text", "text": text}
+
+
+def asks(kind, **extra):
+    return {"type": "tool_use", "name": "mcp__paseo__follow_needs_you", "input": {"ask": "x", "kind": kind, **extra}}
+
+
+def build_metrics_sources(root):
+    """Disposable copies of the record shapes the metrics read: state history, LEARNING.md, Progress logs, agent
+    records and transcripts of the three providers, and the main first officer's session. Returns (repo, env)."""
+    repo, state = root / "metricsrepo", root / "metricsrepo" / "docs" / "dev" / ".spacedock-state"
+    state.mkdir(parents=True)
+    git(repo, "init", "-q")
+    git(state, "init", "-q")
+    for slug, stage, at in (("oldtask", "build", iso_at(10, day=5)), ("alpha", "build", iso_at(10)), ("beta", "build", iso_at(13)),
+                            ("gamma", "build", iso_at(14)), ("gamma", "learn", iso_at(14, 30))):
+        git(state, "commit", "-q", "--allow-empty", "-m", "dispatch: %s entering %s" % (slug, stage), when=at)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "merge alpha", when=iso_at(12))
+    sha = git(repo, "rev-parse", "HEAD")
+    (repo / "LEARNING.md").write_text("## docs/dev/alpha 2026-12-08T12:05+00:00 minutes=120 returns=0 pr=5 merge=%s\n" % sha)
+    log = [{"type": "ticket.add", "ts": iso_at(9), "id": "T01", "source": {"path": "docs/dev/.spacedock-state/alpha.md"}},
+           {"type": "ticket.update", "ts": iso_at(10, 5), "id": "T01", "source": {"url": "https://example.invalid/pull/5"}},
+           {"type": "question.ask", "ts": iso_at(9, 30), "id": "Q1", "ticket": "T01", "title": "before", "question": "q"},
+           {"type": "question.ask", "ts": iso_at(10, 30), "id": "Q2", "ticket": "T01", "title": "after", "question": "q"},
+           {"type": "question.answer", "ts": iso_at(10, 40), "id": "Q2"},
+           {"type": "question.ask", "ts": iso_at(10, 50), "id": "Q3", "title": "withdrawn", "question": "mentions alpha"},
+           {"type": "question.remove", "ts": iso_at(10, 55), "id": "Q3"},
+           {"type": "question.ask", "ts": iso_at(13, 10), "id": "Q4", "title": "beta", "question": "about beta"},
+           {"type": "ticket.update", "ts": iso_at(12, 30), "id": "T01", "source": {"path": "docs/dev/.spacedock-state/beta.md"}}]
+    jsonl(root / "progress" / "metricsrepo-1" / "progress.jsonl", log)
+    jsonl(root / "progress" / "other-2" / "progress.jsonl",
+          [{"type": "question.ask", "ts": iso_at(11), "id": "Q9", "ticket": "T77", "title": "no card", "question": "q"}])
+
+    def agent(ident, provider, title, at, sid, cwd=None):
+        (root / "agents" / "p").mkdir(parents=True, exist_ok=True)
+        (root / "agents" / "p" / (ident + ".json")).write_text(json.dumps({
+            "id": ident, "provider": provider, "title": title, "createdAt": at, "cwd": cwd or str(repo / ".worktrees" / "w"),
+            "persistence": {"provider": provider, "sessionId": sid}}))
+
+    def usage(i, o, cr, cc):
+        return {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cc}
+    agent("a1", "claude", "Build alpha", iso_at(10, 1), "claude-session-1")
+    jsonl(root / "claude" / "p" / "claude-session-1.jsonl", [
+        fo_row("user", iso_at(10, 1), "go"),
+        fo_row("assistant", iso_at(10, 2), usage=usage(5, 5, 0, 0), blocks=[say("a")], **{}) | {"message": {"role": "assistant", "id": "m1", "content": [], "usage": usage(5, 5, 0, 0)}},
+        fo_row("assistant", iso_at(10, 3)) | {"message": {"role": "assistant", "id": "m1", "content": [], "usage": usage(100, 40, 1000, 10)}},
+        fo_row("assistant", iso_at(10, 4)) | {"message": {"role": "assistant", "id": "m2", "content": [], "usage": usage(50, 10, 0, 0)}}])
+    agent("a2", "codex", "Review alpha", iso_at(11), "codex-session-1")
+    jsonl(root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-1.jsonl", [
+        {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 20}}}},
+        {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50}}}}])
+    agent("a3", "antigravity", "Check alpha", iso_at(11, 30), 'plugin:{"version":1,"data":{"sessionId":"agy-session-1"}}')
+    jsonl(root / "brain" / "agy-session-1" / ".system_generated" / "logs" / "transcript_full.jsonl", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "go"},
+        {"step_index": 1, "source": "MODEL", "input_tokens": 10, "cache_read_tokens": 5, "output_tokens": 3},
+        {"step_index": 2, "source": "MODEL", "input_tokens": 10, "cache_read_tokens": 5, "output_tokens": 3}])
+    agent("a4", "claude", "Dispatch", iso_at(14, 5), "claude-session-2")
+    jsonl(root / "claude" / "p" / "claude-session-2.jsonl", [
+        fo_row("user", iso_at(14, 5), "please work on gamma"),
+        fo_row("assistant", iso_at(14, 6)) | {"message": {"role": "assistant", "id": "g1", "content": [], "usage": usage(7, 3, 0, 0)}}])
+    agent("a5", "claude", "Build alpha too early", iso_at(9), "claude-session-3")
+    jsonl(root / "claude" / "p" / "claude-session-3.jsonl", [fo_row("assistant", iso_at(9, 1)) | {"message": {"role": "assistant", "id": "e1", "content": [], "usage": usage(1000, 1000, 0, 0)}}])
+    agent("a6", "claude", "Build alpha elsewhere", iso_at(10, 30), "claude-session-4", cwd="/elsewhere/other")
+    jsonl(root / "claude" / "p" / "claude-session-4.jsonl", [fo_row("assistant", iso_at(10, 31)) | {"message": {"role": "assistant", "id": "e2", "content": [], "usage": usage(900, 900, 0, 0)}}])
+
+    cwd = str(repo)
+    captain = lambda at, text="ok": fo_row("user", at, text, cwd=cwd)
+    machine = lambda at, text, **x: fo_row("user", at, text, cwd=cwd, **x)
+    turn = lambda at, blocks, u: fo_row("assistant", at, blocks=blocks, usage=usage(*u), cwd=cwd)
+    jsonl(root / "claude" / "-metricsrepo" / "fo-1.jsonl", [
+        captain(iso_at(8), "start"),
+        turn(iso_at(8, 1), [say("nothing named here")], (1, 1, 0, 0)),
+        captain(iso_at(10, 34), "continue"),
+        turn(iso_at(10, 35), [say("alpha waits.\n等待: 你，見卡片 Q4")], (8, 2, 0, 0)),
+        machine(iso_at(10, 41), "From the first officer: hello"),
+        captain(iso_at(10, 45)),
+        turn(iso_at(10, 50), [say("alpha"), asks("decision", context="alpha")], (100, 20, 500, 5)),
+        machine(iso_at(11), "<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
+        machine(iso_at(11, 5), "ok, going ahead", origin={"kind": "peer"}),
+        captain(iso_at(11, 20)),
+        turn(iso_at(11, 30), [say("alpha and beta both\n等待: None from Kent")], (10, 10, 0, 0)),
+        captain(iso_at(11, 35)),
+        turn(iso_at(11, 40), [say("a status\n等待: 你，見卡片 Q9")], (3, 3, 0, 0)),
+        machine(iso_at(11, 41), "<task-notification>another</task-notification>", origin={"kind": "task-notification"}),
+        turn(iso_at(11, 42), [say("alpha\n等待: 你"), {"type": "tool_use", "name": "mcp__paseo__progress_question_ask", "input": {"title": "alpha"}}], (1, 1, 0, 0)),
+        captain(iso_at(11, 50))])
+    jsonl(root / "claude" / "-metricsrepo" / "worker-1.jsonl", [
+        captain(iso_at(10, 10), "do alpha"),
+        turn(iso_at(10, 11), [say("alpha"), asks("decision")], (5000, 5000, 0, 0))])
+    jsonl(root / "claude" / "-other" / "fo-2.jsonl", [captain(iso_at(10, d)) | {"cwd": "/elsewhere/other"} for d in (1, 2, 3)] +
+          [turn(iso_at(10, 6), [say("alpha"), asks("decision")], (4000, 4000, 0, 0)) | {"cwd": "/elsewhere/other"}])
+    env = {"WATCHER_PASEO_RECORDS": str(root / "agents"), "WATCHER_CLAUDE_PROJECTS": str(root / "claude"),
+           "WATCHER_CODEX_SESSIONS": str(root / "codex"), "WATCHER_CODEX_ARCHIVED": str(root / "archived"),
+           "WATCHER_ANTIGRAVITY_BRAIN": str(root / "brain"), "WATCHER_METRICS_PROGRESS_LOGS": str(root / "progress" / "*" / "progress.jsonl"),
+           "WATCHER_GH": str(root / "no-such-gh"), "WATCHER_METRICS_SINCE": "2026-12-07T00:00:00+00:00",
+           "WATCHER_METRICS_REPO_EPOCH": ""}
+    return repo, state, env
+
+
 class PackageTest(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory(prefix="watcher-install-")
@@ -2106,7 +2235,7 @@ else:
         self.assertEqual(first, self.install())
         source = self.root / "updated source"
         source.mkdir()
-        for path in ("watcher", "seat_directory.py", "install.py"):
+        for path in ("watcher", "seat_directory.py", "metrics.py", "install.py"):
             (source / path).write_bytes((PACKAGE / path).read_bytes())
         with (source / "watcher").open("a") as changed:
             changed.write("\n# update fixture\n")
@@ -2844,9 +2973,9 @@ def option(name):
     return args[args.index(name) + 1] if name in args else None
 if os.environ.get('FIXTURE_PROGRESS_FAIL'):
     done('the progress plugin is not reachable', 1)
-command = ' '.join(args[:2]) if args[0] in ('ticket', 'question') else args[0]
+command = ' '.join(args[:2]) if args[0] in ('ticket', 'question', 'deliverable') else args[0]
 if command == 'start':
-    data.update(finished=False, tickets={}, questions={})
+    data.update(finished=False, tickets={}, questions={}, deliverables={})
     data['run'] = args[1]
     done('Started run: ' + args[1])
 if command == 'finish':
@@ -2879,6 +3008,16 @@ if command == 'question remove':
     if args[2] not in data['questions']:
         done('No question %s in this run.' % args[2], 1)
     del data['questions'][args[2]]
+    done('Removed ' + args[2])
+if command == 'deliverable add':
+    data['n'] += 1
+    ident = 'D%d' % data['n']
+    data.setdefault('deliverables', {})[ident] = {'title': args[2], 'path': args[3], 'kind': option('--kind')}
+    done('Added %s: %s' % (ident, args[2]))
+if command == 'deliverable remove':
+    if args[2] not in data.get('deliverables', {}):
+        done('No deliverable %s in this run. Deliverables: none.' % args[2], 1)
+    del data['deliverables'][args[2]]
     done('Removed ' + args[2])
 if command == 'show':
     lines = ['Worktree: ' + directory, '', 'Tickets'] + ['  %s  %s  %s' % (i, t['status'], t['title']) for i, t in data['tickets'].items()]
@@ -3160,6 +3299,158 @@ done('unknown command ' + command, 1)
         (ticket,) = self.board(root)["tickets"].values()
         self.assertIn("seat-x", ticket["title"])
         self.assertNotIn("seat-x", ticket["note"])
+
+    def metrics_cfg(self):
+        sys.path.insert(0, str(PACKAGE))
+        import metrics
+        self.metrics = metrics
+        repo, state, env = build_metrics_sources(self.root)
+        cfg = metrics.build_cfg(str(repo), str(state), str(self.root / "out"), env=env, home=str(self.root / "nohome"))
+        cfg["zone"] = timezone.utc
+        return cfg
+
+    def test_metrics_per_task_numbers_come_from_the_records(self):
+        cfg = self.metrics_cfg()
+        rows = {r["slug"]: r for r in self.metrics.compute(cfg)["tasks"]}
+        self.assertEqual(sorted(rows), ["alpha", "beta", "gamma"], "a task that began before the start date is not counted")
+        alpha = rows["alpha"]
+        self.assertEqual((alpha["total_min"], alpha["end_source"]), (120.0, "merge commit date"))
+        self.assertEqual((alpha["q_before"], alpha["q_after"]), (1, 1), "a withdrawn question and another store's unmatched one are not counted")
+        self.assertEqual((alpha["wait_min"], alpha["wait_chat_min"], alpha["active_min"]), (45.0, 40.0, 75.0),
+                         "the Progress wait and the chat waits are merged where they overlap")
+        self.assertEqual(alpha["tokens_agents"], 210 + 650 + 26, "Claude message usage once per message id, Codex net of cache, Antigravity per step; an agent "
+                         "before the window or outside the repository adds nothing")
+        self.assertEqual(alpha["tokens_fo"], 125 + 10 + 2)
+        gamma = rows["gamma"]
+        self.assertEqual((gamma["end_source"], gamma["total_min"], gamma["q_after"], gamma["wait_min"]),
+                         ("first commit entering learn (no merge found)", 30.0, 0, 0.0))
+        self.assertEqual(gamma["tokens_agents"], 10, "an agent whose title names no task is found by its first prompt")
+
+    def test_metrics_a_number_that_cannot_be_computed_is_missing_not_zero(self):
+        cfg = self.metrics_cfg()
+        rows = {r["slug"]: r for r in self.metrics.compute(cfg)["tasks"]}
+        beta = rows["beta"]
+        for field in ("end", "total_min", "wait_min", "active_min", "q_after", "tokens_agents", "tokens_fo"):
+            self.assertIsNone(beta[field], field)
+        self.assertIsNone(rows["gamma"]["tokens_fo"])
+        page = self.metrics.render_html(self.metrics.compute(cfg))
+        beta_row = re.search(r"<tr><td>beta</td>.*?</tr>", page).group(0)
+        self.assertEqual(beta_row.count('class="n missing">缺'), 6)
+        self.assertNotIn(">0<", beta_row)
+
+    def test_metrics_the_main_fo_session_is_told_by_its_handovers_and_the_captains_own_messages(self):
+        cfg = self.metrics_cfg()
+        found = self.metrics.main_fo_sessions(cfg, cfg["since"])
+        self.assertEqual([Path(f["path"]).name for f in found], ["fo-1.jsonl"],
+                         "a worker with one typed message and a session from another folder are not the main FO")
+        self.assertEqual(len(found[0]["captain"]), 6, "task notices, peer messages and 'From the' rows are not the Captain's")
+        result = self.metrics.compute(cfg)
+        day = next(d for d in result["days"] if d["day"] == "2026-12-08")
+        self.assertEqual((day["shared_fo_tokens"], day["shared_wait_min"]), (2 + 20 + 6, 10.0),
+                         "turns naming no task or two tasks, and a wait naming no task, stay in the shared line")
+
+    def test_metrics_per_day_medians_and_coverage(self):
+        cfg = self.metrics_cfg()
+        result = self.metrics.compute(cfg)
+        day = next(d for d in result["days"] if d["day"] == "2026-12-08")
+        self.assertEqual((day["tasks"], day["with_end"], day["tokens_covered"]), (3, 2, 2))
+        self.assertEqual((day["q_after"], day["total_min"], day["wait_min"], day["active_min"], day["tokens_agents"]),
+                         (0.5, 75.0, 22.5, 52.5, 448.0))
+        self.assertEqual(result["main_fo_sessions"], 1)
+
+    def test_metrics_end_is_the_pr_merge_time_only_when_it_agrees_with_the_merge_commit(self):
+        cfg = self.metrics_cfg()
+        gh = self.root / "fake-gh"
+        gh.write_text("#!%s\nimport os, sys\nprint('{\"mergedAt\": \"%%s\"}' %% os.environ['FIXTURE_MERGED'])\n" % sys.executable)
+        gh.chmod(0o700)
+        cfg["gh"] = [str(gh)]
+        with patch.dict(os.environ, {"FIXTURE_MERGED": iso_at(12, 10)}):
+            row = next(r for r in self.metrics.compute(cfg)["tasks"] if r["slug"] == "alpha")
+        self.assertEqual((row["end_source"], row["total_min"]), ("pr merge time", 130.0))
+        os.remove(cfg["pr_cache"])
+        with patch.dict(os.environ, {"FIXTURE_MERGED": iso_at(14, 0)}):
+            row = next(r for r in self.metrics.compute(cfg)["tasks"] if r["slug"] == "alpha")
+        self.assertEqual((row["end_source"], row["total_min"]), ("merge commit date", 120.0), "a PR number from another numbering is not trusted")
+        cfg["gh"] = [str(self.root / "no-such-gh")]
+        row = next(r for r in self.metrics.compute(cfg)["tasks"] if r["slug"] == "alpha")
+        self.assertEqual(row["total_min"], 120.0)
+
+    def test_metrics_a_shared_wait_is_cut_at_local_midnight(self):
+        cfg = self.metrics_cfg()
+        zone = timezone(timedelta(hours=8))
+        cut = self.metrics.split_by_day([(datetime(2026, 12, 8, 15, 30, tzinfo=timezone.utc), datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc))], zone)
+        self.assertEqual({day: self.metrics.merge_intervals(iv) for day, iv in cut.items()}, {"2026-12-08": 30.0, "2026-12-09": 60.0})
+
+    def test_metrics_page_is_one_offline_chinese_file(self):
+        cfg = self.metrics_cfg()
+        page = self.metrics.render_html(self.metrics.compute(cfg))
+        self.assertIn('lang="zh-Hant"', page)
+        self.assertIn("每日中位數", page)
+        alpha_row = re.search(r"<tr><td>alpha</td>.*?</tr>", page).group(0)
+        self.assertEqual(re.findall(r"<td class=\"n\">([^<]*)</td>", alpha_row), ["1", "120.0", "45.0", "75.0", "886", "137"])
+        for outward in ("http://", "https://", "<script", "<link", "src="):
+            self.assertNotIn(outward, page)
+
+    def metrics_run_setup(self):
+        self.install()
+        self.progress_stub()
+        repo, _state, env = build_metrics_sources(self.root)
+        self.env.update(env)
+        self.write(self.instance / "projects.json", [{"root": str(repo), "notify": "chief"}])
+        return repo
+
+    def test_metrics_run_writes_the_tables_and_replaces_the_deliverable_each_day(self):
+        repo = self.metrics_run_setup()
+        out = self.instance / "state" / "metrics" / "metricsrepo"
+        self.cli("metrics", "run")
+        data = json.loads((out / "metrics-latest.json").read_text())
+        self.assertEqual(sorted(r["slug"] for r in data["tasks"]), ["alpha", "beta", "gamma"])
+        self.assertIn("任務指標", (out / "report.html").read_text())
+        (first,) = self.board(repo)["deliverables"].items()
+        self.assertEqual((first[1]["kind"], first[1]["path"]), ("report", str(out.resolve() / "report.html")))
+        self.cli("metrics", "run")
+        board = self.board(repo)
+        (second,) = board["deliverables"].items()
+        self.assertNotEqual(first[0], second[0], "yesterday's deliverable is removed and today's added")
+        self.assertEqual(board["leaks"], [])
+        state = json.loads((self.instance / "state" / "metrics" / "state.json").read_text())
+        self.assertEqual(state["done_day"], datetime.now(timezone.utc).astimezone().date().isoformat())
+        self.assertFalse((repo / "metrics-latest.json").exists() or list(repo.glob("**/report.html")), "nothing is written into the repository")
+
+    def test_metrics_deliverable_of_a_finished_run_starts_a_new_run(self):
+        repo = self.metrics_run_setup()
+        self.cli("metrics", "run")
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        subprocess.run([str(self.bin / "paseo-progress"), "finish", "done"], cwd=repo, env=clean, check=True, capture_output=True)
+        self.cli("metrics", "run")
+        board = self.board(repo)
+        self.assertEqual(len(board["deliverables"]), 1)
+        self.assertFalse(board["finished"])
+
+    def test_metrics_run_starts_once_per_local_day_on_the_first_pass(self):
+        repo = self.metrics_run_setup()
+        state_dir = self.root / "state-checkout"
+        now = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc)
+        with self.installed_runtime() as runtime, patch.object(subprocess, "Popen") as popen:
+            runtime["metrics_projects"] = lambda: [("metricsrepo", str(repo), str(state_dir))]
+            step = runtime["metrics_step"]
+            step(now)
+            step(now + timedelta(minutes=5))
+            self.assertEqual(popen.call_count, 1, "a run already started is not started again within the hour")
+            step(now + timedelta(minutes=90))
+            self.assertEqual(popen.call_count, 2, "a run that never finished is tried again after an hour")
+            runtime["atomic_write"](runtime["METRICS_STATE"], {"done_day": runtime["local_day"](now)})
+            step(now + timedelta(minutes=120))
+            self.assertEqual(popen.call_count, 2, "a day that is done is not run again")
+            step(now + timedelta(hours=26))
+            self.assertEqual(popen.call_count, 3, "the first pass of the next local day runs")
+            self.assertEqual(popen.call_args.args[0][-2:], ["metrics", "run"])
+
+    def test_metrics_a_tick_in_a_folder_with_no_state_checkout_starts_nothing(self):
+        self.install()
+        with self.installed_runtime() as runtime, patch.object(subprocess, "Popen") as popen:
+            runtime["metrics_step"](datetime.now(timezone.utc))
+            popen.assert_not_called()
 
     def test_the_watcher_executable_stays_mode_755(self):
         self.assertEqual((PACKAGE / "watcher").stat().st_mode & 0o777, 0o755)

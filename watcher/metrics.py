@@ -1,0 +1,717 @@
+"""Task metrics: how often a task asked the Captain after work started, its time without his waits, its tokens.
+
+Everything here is read-only on the records it reads and takes its sources from one `cfg` mapping, so a test can
+point it at a disposable HOME. A number that cannot be computed is None, never 0."""
+import datetime as dt
+import glob
+import html
+import json
+import os
+import re
+import statistics
+import subprocess
+
+TOKEN_KEYS = ("input", "output", "cache_read", "cache_creation")
+BUILD_RE = re.compile(r"(?:^|[\s:;])([a-z0-9][a-z0-9-]*) entering (build|learn|done)\b")
+TICKET_RE = re.compile(r"(?<![A-Za-z0-9])T(\d{1,5})(?![A-Za-z0-9])")
+STATUS_WAIT_RE = re.compile(r"(?m)^[\s`]*等待[:：]\s*(.+)$")
+HANDOVER_KINDS = ("decision", "action", "review")
+# Text a harness or another agent puts in a user row; the Captain's own typing never starts with these.
+MACHINE_PREFIXES = ("<task-notification", "<paseo-system", "<system-reminder", "<command-name", "<local-command",
+                    "[Request interrupted", "[Image:", "Agent ", "From the ", "Another Claude session",
+                    "This session is being continued", "Base directory for this skill", "Caveat:")
+MIN_CAPTAIN_MESSAGES = 3
+PR_MATCH_MINUTES = 15
+WINDOW_LEAD_MIN = 2
+
+
+def parse_ts(s):
+    d = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def minutes(a, b):
+    return (b - a).total_seconds() / 60.0
+
+
+def day_of(t, zone):
+    return t.astimezone(zone).date().isoformat()
+
+
+def median(values):
+    values = [v for v in values if v is not None]
+    return round(statistics.median(values), 1) if values else None
+
+
+def slug_pattern(slug):
+    return re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(slug) + r"(?![A-Za-z0-9_-])")
+
+
+def run(cmd, cwd=None, timeout=60):
+    try:
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+    return p.returncode, p.stdout
+
+
+def stream(path):
+    """Parsed JSON lines of a file, one at a time; a damaged line is skipped."""
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict):
+                    yield d
+    except OSError:
+        return
+
+
+# ------------------------------------------------------------------ cards and state history
+
+def state_commits(cfg):
+    rc, out = run(["git", "-C", cfg["state_dir"], "log", "--all", "--format=%H%x09%cI%x09%s"], timeout=120)
+    found = {}
+    for line in out.splitlines():
+        sha, _, rest = line.partition("\t")
+        when, _, subject = rest.partition("\t")
+        m = BUILD_RE.search(subject)
+        if m:
+            found.setdefault(m.group(1), {}).setdefault(m.group(2), []).append(parse_ts(when))
+    return found
+
+
+def card_pr(cfg, slug):
+    base = cfg["state_dir"]
+    for rel in ("%s.md", "_archive/%s.md", "%s/index.md", "_archive/%s/index.md"):
+        path = os.path.join(base, rel % slug)
+        if os.path.isfile(path):
+            with open(path, errors="replace") as f:
+                head = f.read(6000)
+            m = re.search(r"(?m)^pr:\s*[^\d\n]*(\d+)\s*$", head)
+            return int(m.group(1)) if m else None
+    return None
+
+
+def learning_entries(cfg):
+    out = {}
+    try:
+        with open(os.path.join(cfg["repo_root"], "LEARNING.md"), errors="replace") as f:
+            for line in f:
+                m = re.match(r"## \S*?/([a-z0-9][a-z0-9-]*) \S+ (.*)$", line)
+                if not m:
+                    continue
+                kv = dict(p.split("=", 1) for p in m.group(2).split() if "=" in p)
+                out[m.group(1)] = {"pr": int(kv["pr"]) if kv.get("pr", "").isdigit() else None,
+                                   "merge": kv.get("merge") if re.fullmatch(r"[0-9a-f]{7,40}", kv.get("merge", "")) else None}
+    except OSError:
+        pass
+    return out
+
+
+def commit_time(cfg, sha):
+    rc, out = run(["git", "-C", cfg["repo_root"], "log", "-1", "--format=%cI", sha])
+    try:
+        return parse_ts(out.strip()) if rc == 0 and out.strip() else None
+    except ValueError:
+        return None
+
+
+def merged_at(cfg, pr, cache):
+    key = str(pr)
+    if key in cache:
+        return parse_ts(cache[key]) if cache[key] else None
+    rc, out = run(list(cfg["gh"]) + ["pr", "view", str(pr), "--repo", cfg["repo"], "--json", "mergedAt"])
+    if rc != 0:
+        return None  # not cached: a failed call is tried again next day
+    try:
+        value = json.loads(out).get("mergedAt")
+    except ValueError:
+        return None
+    if value:
+        cache[key] = value
+    return parse_ts(value) if value else None
+
+
+def task_end(cfg, slug, start, commits, learn, cache):
+    """(end time, source) in this order: the pull request's merge time when it matches the merge commit, the merge
+    commit's date, the first commit entering learn or done after the start."""
+    pr = card_pr(cfg, slug) or (learn.get(slug) or {}).get("pr")
+    sha = (learn.get(slug) or {}).get("merge")
+    sha_time = commit_time(cfg, sha) if sha else None
+    merged = merged_at(cfg, pr, cache) if pr else None
+    if merged is not None:
+        epoch = cfg.get("repo_epoch")
+        if sha_time is not None and abs(minutes(merged, sha_time)) <= PR_MATCH_MINUTES:
+            return merged, "pr merge time"
+        if sha_time is None and epoch is not None and start >= epoch:
+            return merged, "pr merge time"
+    if sha_time is not None:
+        return sha_time, "merge commit date"
+    later = sorted(t for k in ("learn", "done") for t in commits.get(k, []) if t >= start)
+    return (later[0], "first commit entering learn (no merge found)") if later else (None, None)
+
+
+# ------------------------------------------------------------------ Progress logs
+
+def slug_of_path(path):
+    if not isinstance(path, str) or not path.endswith(".md"):
+        return None
+    parts = path[:-3].split("/")
+    stem = parts[-1] if parts[-1] != "index" else (parts[-2] if len(parts) > 1 else None)
+    return stem if stem and re.fullmatch(r"[a-z0-9][a-z0-9-]*", stem) else None
+
+
+class Store:
+    """One Progress event log: its tickets over time, and its questions with their answers."""
+
+    def __init__(self, path):
+        self.name = os.path.basename(os.path.dirname(path))
+        self.sources = {}  # ticket id -> [(time, slug or None)]
+        self.asks, self.answers, self.removed = [], {}, set()
+        for e in stream(path):
+            kind, ts = e.get("type"), e.get("ts")
+            if not ts:
+                continue
+            try:
+                at = parse_ts(ts)
+            except ValueError:
+                continue
+            if kind in ("ticket.add", "ticket.update") and isinstance(e.get("source"), dict) and "path" in e["source"]:
+                self.sources.setdefault(e.get("id"), []).append((at, slug_of_path(e["source"]["path"])))
+            elif kind == "question.ask":
+                self.asks.append({"id": e.get("id"), "at": at, "ticket": e.get("ticket"),
+                                  "text": " ".join(str(e.get(k) or "") for k in ("title", "question", "background"))})
+            elif kind == "question.answer":
+                self.answers.setdefault(e.get("id"), []).append(at)
+            elif kind == "question.remove":
+                self.removed.add(e.get("id"))
+
+    def ticket_slug(self, tid, at):
+        best = None
+        for when, slug in self.sources.get(tid, []):
+            if when <= at:
+                best = slug
+        return best
+
+    def answer_after(self, qid, at):
+        later = [a for a in self.answers.get(qid, []) if a > at]
+        return min(later) if later else None
+
+
+def load_stores(cfg):
+    stores = []
+    for p in sorted(glob.glob(cfg["progress_logs"])):
+        if os.path.isfile(p):
+            stores.append(Store(p))
+    return stores
+
+
+def questions_by_task(stores, slugs):
+    patterns = {s: slug_pattern(s) for s in slugs}
+    out = {s: [] for s in slugs}
+    for st in stores:
+        for q in st.asks:
+            if q["id"] in st.removed:
+                continue
+            hit = {st.ticket_slug(q["ticket"], q["at"])} if q["ticket"] else set()
+            hit |= {s for s, p in patterns.items() if p.search(q["text"])}
+            for s in hit & set(slugs):
+                out[s].append({"at": q["at"], "answered": st.answer_after(q["id"], q["at"]), "id": q["id"], "store": st.name})
+    return out
+
+
+def merge_intervals(intervals):
+    total, cur = 0.0, None
+    for a, b in sorted(i for i in intervals if i[1] > i[0]):
+        if cur is None or a > cur[1]:
+            if cur:
+                total += minutes(*cur)
+            cur = [a, b]
+        else:
+            cur[1] = max(cur[1], b)
+    return total + (minutes(*cur) if cur else 0.0)
+
+
+# ------------------------------------------------------------------ agent tokens
+
+def add_tokens(total, usage):
+    for k in TOKEN_KEYS:
+        total[k] += usage.get(k, 0) or 0
+
+
+def claude_usage(cfg, sid):
+    files = glob.glob(os.path.join(glob.escape(cfg["claude_projects"]), "*", sid + ".jsonl"))
+    if len(files) != 1:
+        return None
+    last = {}
+    for d in stream(files[0]):
+        m = d.get("message")
+        if d.get("type") == "assistant" and isinstance(m, dict) and isinstance(m.get("usage"), dict):
+            last[m.get("id") or d.get("uuid")] = m["usage"]
+    if not last:
+        return None
+    total = dict.fromkeys(TOKEN_KEYS, 0)
+    for u in last.values():
+        add_tokens(total, {"input": u.get("input_tokens"), "output": u.get("output_tokens"),
+                           "cache_read": u.get("cache_read_input_tokens"), "cache_creation": u.get("cache_creation_input_tokens")})
+    return total
+
+
+def codex_file(cfg, sid):
+    for pattern in (os.path.join(glob.escape(cfg["codex_sessions"]), "*", "*", "*", "rollout-*-" + sid + ".jsonl"),
+                    os.path.join(glob.escape(cfg["codex_archived"]), "rollout-*-" + sid + ".jsonl")):
+        found = glob.glob(pattern)
+        if found:
+            return found[0]
+    return None
+
+
+def codex_usage(cfg, sid):
+    path = codex_file(cfg, sid)
+    if not path:
+        return None
+    last = None
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                if '"token_count"' in line:
+                    try:
+                        info = json.loads(line).get("payload", {}).get("info")
+                    except ValueError:
+                        continue
+                    if isinstance(info, dict) and isinstance(info.get("total_token_usage"), dict):
+                        last = info["total_token_usage"]
+    except OSError:
+        return None
+    if not last:
+        return None
+    cached = last.get("cached_input_tokens") or 0
+    return {"input": max((last.get("input_tokens") or 0) - cached, 0), "output": last.get("output_tokens") or 0,
+            "cache_read": cached, "cache_creation": last.get("cache_write_input_tokens") or 0}
+
+
+def antigravity_file(cfg, sid):
+    return os.path.join(cfg["antigravity_brain"], sid, ".system_generated", "logs", "transcript_full.jsonl")
+
+
+def antigravity_usage(cfg, sid):
+    total, seen = dict.fromkeys(TOKEN_KEYS, 0), False
+    for d in stream(antigravity_file(cfg, sid)):
+        if d.get("source") == "MODEL" and any(k in d for k in ("input_tokens", "output_tokens")):
+            seen = True
+            add_tokens(total, {"input": d.get("input_tokens"), "output": d.get("output_tokens"), "cache_read": d.get("cache_read_tokens")})
+    return total if seen else None
+
+
+def first_prompt(cfg, provider, sid):
+    if provider == "claude":
+        for f in glob.glob(os.path.join(glob.escape(cfg["claude_projects"]), "*", sid + ".jsonl"))[:1]:
+            for d in stream(f):
+                if d.get("type") == "user" and not d.get("isMeta"):
+                    c = (d.get("message") or {}).get("content")
+                    return c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+    elif provider == "codex":
+        path = codex_file(cfg, sid)
+        for i, d in enumerate(stream(path) if path else ()):
+            p = d.get("payload") or {}
+            if p.get("type") == "user_message":
+                return str(p.get("message") or "")
+            if i > 80:
+                break
+    elif provider == "antigravity":
+        for d in stream(antigravity_file(cfg, sid)):
+            if d.get("type") == "USER_INPUT":
+                return str(d.get("content") or "")
+            break
+    return ""
+
+
+def session_of(rec):
+    p = rec.get("persistence") or {}
+    sid = p.get("sessionId")
+    if rec.get("provider") == "antigravity" and isinstance(sid, str) and sid.startswith("plugin:"):
+        try:
+            sid = json.loads(sid[7:])["data"]["sessionId"]
+        except (ValueError, KeyError, TypeError):
+            return None
+    return sid if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9-]{8,80}", sid) else None
+
+
+def family(provider):
+    if provider == "codex":
+        return "codex"
+    if provider == "antigravity":
+        return "antigravity"
+    return "claude" if re.search(r"(^|-)claude($|-)", provider or "") or provider == "claude" else None
+
+
+def named_agents(cfg, slugs, earliest):
+    """Agents that name a task slug in their title, else in their first prompt: [{slug, created, provider, usage}]."""
+    patterns = {s: slug_pattern(s) for s in slugs}
+
+    def first_hit(text):
+        hits = [(m.start(), -len(s), s) for s, p in patterns.items() for m in [p.search(text)] if m]
+        return min(hits)[2] if hits else None
+    out = []
+    for path in glob.glob(os.path.join(glob.escape(cfg["paseo_agents"]), "*", "*.json")):
+        try:
+            with open(path) as f:
+                rec = json.load(f)
+            created = parse_ts(rec["createdAt"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        fam, sid = family(rec.get("provider")), session_of(rec)
+        if created < earliest or fam is None or sid is None or cfg["repo_name"] not in str(rec.get("cwd") or ""):
+            continue
+        slug = first_hit(str(rec.get("title") or "")) or first_hit(first_prompt(cfg, fam, sid))
+        if slug:
+            reader = {"claude": claude_usage, "codex": codex_usage, "antigravity": antigravity_usage}[fam]
+            out.append({"slug": slug, "created": created, "provider": fam, "usage": reader(cfg, sid)})
+    return out
+
+
+def token_sum(agents):
+    """Summed usage of agents; None when no agent has a readable record."""
+    have = [a for a in agents if a["usage"]]
+    if not have:
+        return None
+    total = dict.fromkeys(TOKEN_KEYS, 0)
+    for a in have:
+        add_tokens(total, a["usage"])
+    total["agents"], total["agents_with_usage"] = len(agents), len(have)
+    total["total_without_cache_read"] = total["input"] + total["output"] + total["cache_creation"]
+    return total
+
+
+# ------------------------------------------------------------------ the main first officer's sessions
+
+def is_captain_row(d):
+    if d.get("type") != "user" or d.get("isMeta") or d.get("isCompactSummary") or d.get("origin") or d.get("isSidechain"):
+        return False
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+            return False
+        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    return isinstance(c, str) and bool(c.strip()) and not c.lstrip().startswith(MACHINE_PREFIXES)
+
+
+def is_user_input(d):
+    """Any row that starts a main-FO turn: a user row that is not a tool result."""
+    if d.get("type") != "user" or d.get("isSidechain"):
+        return False
+    c = (d.get("message") or {}).get("content")
+    return not (isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c))
+
+
+def handover_kind(block):
+    """'progress' for a Progress question, 'chat' for a needs-you of kind decision, action or review, else None."""
+    name, inp = block.get("name") or "", block.get("input") or {}
+    if name.endswith("progress_question_ask") or (name == "Bash" and "paseo-progress question ask" in str(inp.get("command", ""))):
+        return "progress"
+    if name.endswith("follow_needs_you") and inp.get("kind") in HANDOVER_KINDS:
+        return "chat"
+    return None
+
+
+def has_marker(path):
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if b"follow_needs_you" in line or b"progress_question_ask" in line or b"question ask" in line:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def read_session(path):
+    """One streaming pass: the Captain's message times and, per turn, tokens, text, handover and status block."""
+    captain, turns, cur, cwd = [], [], None, None
+
+    def close():
+        if cur and cur["end"] is not None:
+            turns.append(cur)
+    for d in stream(path):
+        cwd = cwd or d.get("cwd")
+        try:
+            at = parse_ts(d["timestamp"])
+        except (KeyError, ValueError):
+            continue
+        if is_user_input(d):
+            close()
+            cur = {"start": at, "end": None, "usage": {}, "text": [], "handover": set(), "final": "", "progress_ask": False}
+            if is_captain_row(d):
+                captain.append(at)
+        elif d.get("type") == "assistant" and cur is not None and not d.get("isSidechain"):
+            m = d.get("message") or {}
+            cur["end"] = at
+            if isinstance(m.get("usage"), dict):
+                cur["usage"][m.get("id") or d.get("uuid")] = m["usage"]
+            for b in m.get("content") if isinstance(m.get("content"), list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text":
+                    cur["text"].append(b.get("text") or "")
+                    cur["final"] = b.get("text") or ""
+                elif b.get("type") == "tool_use":
+                    cur["text"].append(json.dumps(b.get("input") or {}, ensure_ascii=False))
+                    kind = handover_kind(b)
+                    if kind:
+                        cur["handover"].add(kind)
+    close()
+    return captain, turns, cwd
+
+
+def names_him(turn):
+    """The turn ends by handing him something: a needs-you of kind decision, action or review, or a status block
+    that names him under 等待. A turn that also asked through Progress is covered by that question's own record."""
+    if "progress" in turn["handover"]:
+        return False
+    if "chat" in turn["handover"]:
+        return True
+    for value in STATUS_WAIT_RE.findall(turn["final"]):
+        v = value.strip().strip("`")
+        if not re.match(r"(無|None|none|N/A|-)", v) and re.search(r"你|Kent|Captain", v):
+            return True
+    return False
+
+
+def main_fo_sessions(cfg, since):
+    found = []
+    for path in glob.glob(os.path.join(glob.escape(cfg["claude_projects"]), "*", "*.jsonl")):
+        try:
+            if os.path.getmtime(path) < since.timestamp() or os.path.getsize(path) == 0 or not has_marker(path):
+                continue
+        except OSError:
+            continue
+        captain, turns, cwd = read_session(path)
+        here = cwd == cfg["repo_root"] or str(cwd).startswith(cfg["repo_root"].rstrip("/") + "/")
+        if here and len(captain) >= MIN_CAPTAIN_MESSAGES and any(t["handover"] for t in turns):
+            found.append({"path": path, "captain": captain, "turns": turns})
+    return found
+
+
+def turn_slugs(turn, patterns, stores, tasks, at):
+    text = "\n".join(turn["text"])
+    names = {s for s, p in patterns.items() if p.search(text)}
+    for tid in set(TICKET_RE.findall(text)):
+        for st in stores:
+            slug = st.ticket_slug("T" + tid, at)
+            if slug in tasks:
+                names.add(slug)
+    return names
+
+
+def first_officer(cfg, tasks, stores, zone, since):
+    """Per-task and shared (per local day) tokens of the main first officer, and his waits in chat."""
+    patterns = {s: slug_pattern(s) for s in tasks}
+    main = [s for s in stores if s.name.startswith(cfg["repo_name"] + "-")] or stores
+    tok, tok_shared = {}, {}
+    waits, waits_shared = {}, []
+    sessions = main_fo_sessions(cfg, since)
+    for sess in sessions:
+        for t in sess["turns"]:
+            names = turn_slugs(t, patterns, main, tasks, t["end"])
+            usage = dict.fromkeys(TOKEN_KEYS, 0)
+            for u in t["usage"].values():
+                add_tokens(usage, {"input": u.get("input_tokens"), "output": u.get("output_tokens"),
+                                   "cache_read": u.get("cache_read_input_tokens"), "cache_creation": u.get("cache_creation_input_tokens")})
+            if t["usage"]:
+                bucket = tok.setdefault(next(iter(names)), dict.fromkeys(TOKEN_KEYS, 0)) if len(names) == 1 else \
+                    tok_shared.setdefault(day_of(t["end"], zone), dict.fromkeys(TOKEN_KEYS, 0))
+                add_tokens(bucket, usage)
+            if names_him(t):
+                later = [c for c in sess["captain"] if c > t["end"]]
+                if later:
+                    iv = (t["end"], min(later))
+                    if len(names) == 1:
+                        waits.setdefault(next(iter(names)), []).append(iv)
+                    else:
+                        waits_shared.append(iv)
+    return {"sessions": len(sessions), "tokens": tok, "tokens_shared": tok_shared, "waits": waits, "waits_shared": waits_shared}
+
+
+def split_by_day(intervals, zone):
+    """{local day: [intervals]}: each interval cut at local midnight so a day never holds more than 24 hours."""
+    out = {}
+    for a, b in intervals:
+        while a < b:
+            local = a.astimezone(zone)
+            midnight = (local + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
+            piece_end = min(b, midnight)
+            out.setdefault(local.date().isoformat(), []).append((a, piece_end))
+            a = piece_end
+    return out
+
+
+def spent(usage):
+    return None if usage is None else usage["input"] + usage["output"] + usage["cache_creation"]
+
+
+# ------------------------------------------------------------------ the computation
+
+def compute(cfg):
+    zone, since = cfg["zone"], cfg["since"]
+    commits = state_commits(cfg)
+    starts = {s: min(c["build"]) for s, c in commits.items() if "build" in c}
+    starts = {s: t for s, t in starts.items() if t >= since}
+    learn = learning_entries(cfg)
+    cache = {}
+    try:
+        with open(cfg["pr_cache"]) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        pass
+    stores = load_stores(cfg)
+    slugs = sorted(starts)
+    qs = questions_by_task(stores, slugs)
+    agents = named_agents(cfg, slugs, min(starts.values()) - dt.timedelta(days=1)) if slugs else []
+    fo = first_officer(cfg, set(slugs), stores, zone, since) if slugs else \
+        {"sessions": 0, "tokens": {}, "tokens_shared": {}, "waits": {}, "waits_shared": []}
+    rows = []
+    for slug in slugs:
+        start = starts[slug]
+        end, source = task_end(cfg, slug, start, commits[slug], learn, cache)
+        row = {"slug": slug, "day": day_of(start, zone), "build_start": start.isoformat(), "end": end.isoformat() if end else None,
+               "end_source": source, "total_min": None, "wait_min": None, "wait_chat_min": None, "active_min": None,
+               "q_before": sum(1 for q in qs[slug] if q["at"] < start), "q_after": None,
+               "tokens_agents": None, "tokens_fo": spent(fo["tokens"].get(slug)), "notes": []}
+        mine = [a for a in agents if a["slug"] == slug]
+        window = [a for a in mine if a["created"] >= start - dt.timedelta(minutes=WINDOW_LEAD_MIN) and (end is None or a["created"] <= end)]
+        row["tokens_agents"] = spent(token_sum(window))
+        row["agents_in_window"], row["agents_with_usage"] = len(window), sum(1 for a in window if a["usage"])
+        if end is not None and end >= start:
+            after = [q for q in qs[slug] if start <= q["at"] <= end]
+            row["q_after"] = len(after)
+            log_iv = [(q["at"], min(q["answered"] or end, end)) for q in after]
+            chat_iv = [(max(a, start), min(b, end)) for a, b in fo["waits"].get(slug, [])]
+            row["total_min"] = round(minutes(start, end), 1)
+            row["wait_min"] = round(merge_intervals(log_iv + chat_iv), 1)
+            row["wait_chat_min"] = round(merge_intervals(chat_iv), 1)
+            row["active_min"] = round(row["total_min"] - row["wait_min"], 1)
+        if end is None:
+            row["notes"].append("沒有結束時間")
+        elif source and source.startswith("first commit"):
+            row["notes"].append("結束時間是退而求其次（進入學習階段的提交）")
+        rows.append(row)
+    shared_waits = split_by_day(fo["waits_shared"], zone)
+    days = {}
+    for r in rows:
+        days.setdefault(r["day"], []).append(r)
+    daily = []
+    first_day = day_of(since, zone)
+    for day in sorted(d for d in set(days) | set(fo["tokens_shared"]) | set(shared_waits) if d >= first_day):
+        rs = days.get(day, [])
+        done = [r for r in rs if r["total_min"] is not None]
+        shared_wait = merge_intervals(shared_waits.get(day, []))
+        daily.append({
+            "day": day, "tasks": len(rs), "with_end": len(done),
+            "q_after": median([r["q_after"] for r in done]), "total_min": median([r["total_min"] for r in done]),
+            "wait_min": median([r["wait_min"] for r in done]), "active_min": median([r["active_min"] for r in done]),
+            "tokens_agents": median([r["tokens_agents"] for r in done]),
+            "tokens_covered": sum(1 for r in done if r["tokens_agents"] is not None),
+            "shared_fo_tokens": spent(fo["tokens_shared"].get(day)) if day in fo["tokens_shared"] else None,
+            "shared_wait_min": round(shared_wait, 1) if day in shared_waits else None})
+    every = [r for r in rows if r["total_min"] is not None]
+    total = {"day": "all", "tasks": len(rows), "with_end": len(every),
+             "q_after": median([r["q_after"] for r in every]), "total_min": median([r["total_min"] for r in every]),
+             "wait_min": median([r["wait_min"] for r in every]), "active_min": median([r["active_min"] for r in every]),
+             "tokens_agents": median([r["tokens_agents"] for r in every]),
+             "tokens_covered": sum(1 for r in every if r["tokens_agents"] is not None),
+             "shared_fo_tokens": None, "shared_wait_min": None}
+    try:
+        os.makedirs(os.path.dirname(cfg["pr_cache"]), exist_ok=True)
+        with open(cfg["pr_cache"], "w") as f:
+            json.dump(cache, f)
+    except OSError:
+        pass
+    return {"generated": dt.datetime.now(dt.timezone.utc).isoformat(), "since": since.isoformat(), "zone": str(zone),
+            "main_fo_sessions": fo["sessions"], "tasks": rows, "days": daily, "all": total}
+
+
+# ------------------------------------------------------------------ the page
+
+def cell(v, fmt="%s"):
+    return '<td class="n missing">缺</td>' if v is None else '<td class="n">%s</td>' % html.escape(fmt % v)
+
+
+def tokens_cell(v):
+    return cell(v, "%s") if v is None else '<td class="n">%s</td>' % ("{:,}".format(int(v)))
+
+
+def render_html(result):
+    day_rows = []
+    for d in result["days"] + [result["all"]]:
+        day_rows.append("<tr><td>%s</td><td class='n'>%d</td><td class='n'>%d</td>%s%s%s%s%s<td class='n'>%d / %d</td></tr>" % (
+            html.escape("全部" if d["day"] == "all" else d["day"]), d["tasks"], d["with_end"], cell(d["q_after"]),
+            cell(d["total_min"]), cell(d["wait_min"]), cell(d["active_min"]), tokens_cell(d["tokens_agents"]),
+            d["tokens_covered"], d["with_end"]))
+    shared = ["<tr><td>%s</td>%s%s</tr>" % (html.escape(d["day"]), tokens_cell(d["shared_fo_tokens"]), cell(d["shared_wait_min"]))
+              for d in result["days"]]
+    task_rows = []
+    for r in sorted(result["tasks"], key=lambda r: r["build_start"]):
+        task_rows.append("<tr><td>%s</td><td>%s</td><td>%s</td>%s%s%s%s%s%s<td>%s</td></tr>" % (
+            html.escape(r["slug"]), r["day"], html.escape(r["end_source"] or "缺"), cell(r["q_after"]), cell(r["total_min"]),
+            cell(r["wait_min"]), cell(r["active_min"]), tokens_cell(r["tokens_agents"]), tokens_cell(r["tokens_fo"]),
+            html.escape("；".join(r["notes"]))))
+    return """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>任務指標</title><style>
+body{font:14px/1.5 -apple-system,"PingFang TC","Noto Sans TC",sans-serif;margin:24px;color:#1b1f24;background:#fff}
+h1{font-size:20px}h2{font-size:16px;margin-top:28px}p.note{color:#57606a;max-width:70em}
+table{border-collapse:collapse;margin:8px 0}th,td{border:1px solid #d0d7de;padding:4px 10px;text-align:left}
+th{background:#f6f8fa}td.n{text-align:right;font-variant-numeric:tabular-nums}td.missing{color:#8c959f}
+</style></head><body><h1>任務指標（每天由看守自己算）</h1>
+<p class="note">產生時間 %(generated)s；統計從 %(since)s 起開工的任務；主 FO 工作階段 %(sessions)d 個。「缺」表示算不出來，不是 0。
+分鐘為中位數；token 不含快取讀取。「開工」指卡片第一次進入建置階段。</p>
+<h2>每日中位數（依開工日）</h2>
+<table><tr><th>開工日</th><th>任務數</th><th>有結束時間</th><th>開工後問我次數</th><th>總耗時（分）</th><th>等我（分）</th><th>工作時間（分）</th><th>代理 token</th><th>token 有數字的任務</th></tr>
+%(days)s</table>
+<h2>共用（無法歸到單一任務）的主 FO</h2>
+<table><tr><th>日</th><th>主 FO token</th><th>等我（分）</th></tr>%(shared)s</table>
+<h2>每個任務</h2>
+<table><tr><th>任務</th><th>開工日</th><th>結束時間來源</th><th>開工後問我次數</th><th>總耗時（分）</th><th>等我（分）</th><th>工作時間（分）</th><th>代理 token</th><th>主 FO token</th><th>備註</th></tr>
+%(tasks)s</table></body></html>
+""" % {"generated": html.escape(result["generated"]), "since": html.escape(result["since"][:10]),
+       "sessions": result["main_fo_sessions"], "days": "".join(day_rows), "shared": "".join(shared), "tasks": "".join(task_rows)}
+
+
+# ------------------------------------------------------------------ wiring
+
+def build_cfg(repo_root, state_dir, out_dir, env=None, home=None):
+    """Sources for one project. Each can be moved with the same WATCHER_* variables the watcher already reads."""
+    env = os.environ if env is None else env
+    home = home or os.path.expanduser("~")
+    since = parse_ts(env.get("WATCHER_METRICS_SINCE", "2026-12-07T00:00:00+08:00"))
+    rc, remote = run(["git", "-C", repo_root, "remote", "get-url", "origin"])
+    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?\s*$", remote)
+    epoch = env.get("WATCHER_METRICS_REPO_EPOCH", "2026-12-08T11:04:00+08:00")
+    return {
+        "repo_root": repo_root, "state_dir": state_dir, "repo_name": os.path.basename(repo_root.rstrip("/")),
+        "repo": m.group(1) if m else "", "gh": [env.get("WATCHER_GH", "gh")],
+        "repo_epoch": parse_ts(epoch) if epoch else None, "since": since,
+        "zone": dt.datetime.now().astimezone().tzinfo, "pr_cache": os.path.join(out_dir, "pr-merge-cache.json"),
+        "progress_logs": env.get("WATCHER_METRICS_PROGRESS_LOGS", os.path.join(home, ".local", "state", "paseo-progress", "*", "progress.jsonl")),
+        "paseo_agents": env.get("WATCHER_PASEO_RECORDS", os.path.join(home, ".paseo", "agents")),
+        "claude_projects": env.get("WATCHER_CLAUDE_PROJECTS", os.path.join(home, ".claude", "projects")),
+        "codex_sessions": env.get("WATCHER_CODEX_SESSIONS", os.path.join(home, ".codex", "sessions")),
+        "codex_archived": env.get("WATCHER_CODEX_ARCHIVED", os.path.join(home, ".codex", "archived_sessions")),
+        "antigravity_brain": env.get("WATCHER_ANTIGRAVITY_BRAIN", os.path.join(home, ".gemini", "antigravity-cli", "brain"))}
+
+
+def write_outputs(cfg, out_dir):
+    """Compute and write metrics.json (dated copy kept) and report.html into out_dir; returns the result."""
+    result = compute(cfg)
+    os.makedirs(out_dir, exist_ok=True)
+    day = day_of(parse_ts(result["generated"]), cfg["zone"])
+    for name, text in (("metrics-%s.json" % day, json.dumps(result, ensure_ascii=False, indent=1)),
+                       ("metrics-latest.json", json.dumps(result, ensure_ascii=False, indent=1)),
+                       ("report.html", render_html(result))):
+        tmp = os.path.join(out_dir, name + ".tmp")
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, os.path.join(out_dir, name))
+    return result

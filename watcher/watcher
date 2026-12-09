@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 
 from seat_directory import Directory, json_object, retired as retired_role
+import metrics
 
 try:
     import yaml
@@ -2476,6 +2477,108 @@ def progress_sync(board):
         log("PROGRESS-ERROR %d item(s) not written: %s" % (len(failed), failed[0][:200]))
 
 
+# ------------------------------------------------ the daily task metrics
+
+METRICS_DIR = os.path.join(STATE, "metrics")
+METRICS_STATE = os.path.join(METRICS_DIR, "state.json")
+METRICS_LOCK = os.path.join(METRICS_DIR, "run.lock")
+METRICS_RETRY_MIN = 60
+METRICS_TITLE = "任務指標：開工後問我、耗時、token"
+
+
+def local_day(t):
+    return t.astimezone().date().isoformat()
+
+
+def metrics_projects():
+    """[(name, main checkout, state checkout)] for each registered project that keeps a Spacedock state checkout."""
+    found = []
+    for project in load_projects():
+        root = main_checkout(os.path.realpath(project["root"]))
+        for state in sorted(glob.glob(os.path.join(glob.escape(root), "docs", "*", ".spacedock-state"))):
+            if os.path.exists(os.path.join(state, ".git")):
+                found.append((os.path.basename(root), root, state))
+    return found
+
+
+def metrics_deliverable(cwd, html_path, record_path):
+    """Replace yesterday's deliverable with today's in the run of the checkout at `cwd`; never a second one."""
+    kept = jread(record_path)
+    if kept.get("id"):
+        rc, text = progress_call(cwd, ["deliverable", "remove", kept["id"]])
+        if rc != 0 and "No deliverable" not in text and "is finished" not in text:
+            raise StepFailed("progress deliverable remove exit %s: %s" % (rc, text.strip()[:160]))
+        atomic_write(record_path, {})
+    args = ["deliverable", "add", METRICS_TITLE, html_path, "--kind", "report"]
+    rc, text = progress_call(cwd, args)
+    if rc != 0 and "is finished" in text:
+        rc, text = progress_call(cwd, ["start", "任務指標"])
+        rc, text = progress_call(cwd, args) if rc == 0 else (rc, text)
+    match = re.search(r"Added (D\d+)", text) if rc == 0 else None
+    if not match:
+        raise StepFailed("progress deliverable add exit %s: %s" % (rc, text.strip()[:160]))
+    atomic_write(record_path, {"id": match.group(1), "cwd": cwd})
+    return match.group(1)
+
+
+def metrics_run(t):
+    """Compute every project's table into the state folder and replace its deliverable. Returns the failures."""
+    failed = []
+    for name, root, state in metrics_projects():
+        out = os.path.join(METRICS_DIR, safe_name(name))
+        try:
+            cfg = metrics.build_cfg(root, state, out)
+            metrics.write_outputs(cfg, out)
+            metrics_deliverable(root, os.path.join(out, "report.html"), os.path.join(out, "deliverable.json"))
+        except (StepFailed, OSError, ValueError) as e:
+            failed.append("%s: %s" % (name, e))
+            log("METRICS-ERROR %s %s" % (name, str(e)[:200]))
+    return failed
+
+
+def cmd_metrics(a):
+    os.makedirs(METRICS_DIR, exist_ok=True)
+    try:
+        os.mkdir(METRICS_LOCK)
+    except FileExistsError:
+        if now().timestamp() - os.path.getmtime(METRICS_LOCK) < 3600:
+            sys.exit("another metrics run holds run.lock")
+        os.utime(METRICS_LOCK)
+    try:
+        t = now()
+        failed = metrics_run(t)
+        if failed:
+            sys.exit("metrics failed: " + "; ".join(failed))
+        state = jread(METRICS_STATE)
+        state.update({"done_day": local_day(t), "finished_at": iso(now())})
+        atomic_write(METRICS_STATE, state)
+        print("metrics written to " + METRICS_DIR)
+    finally:
+        os.rmdir(METRICS_LOCK)
+
+
+def metrics_step(t):
+    """Once per local day, on the first pass after midnight, start the metrics run in the background: it reads
+    gigabytes of transcripts and must not hold the tick. A run that did not finish is tried again after an hour."""
+    state = jread(METRICS_STATE)
+    if state.get("done_day") == local_day(t):
+        return
+    try:
+        if not metrics_projects():
+            return
+    except StepFailed:
+        return
+    if state.get("started_at") and minutes_since(state["started_at"], t) < METRICS_RETRY_MIN:
+        return
+    os.makedirs(METRICS_DIR, exist_ok=True)
+    state["started_at"] = iso(t)
+    atomic_write(METRICS_STATE, state)
+    with open(os.path.join(METRICS_DIR, "run.log"), "a") as logfile:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "metrics", "run"], stdout=logfile, stderr=logfile,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    log("METRICS-STARTED day=%s" % local_day(t))
+
+
 def one_line(w):
     """Bring a saved watch to the one context line before anything is judged on it: levels are dropped and a
     percentage line of any other value becomes 90. A watch that counts tokens (`ctx_tokens`) is left as it is."""
@@ -2936,6 +3039,10 @@ def cmd_tick(a):
             stopped_work_step(now())
         except Exception as e:  # a wake error must not stop the pass
             log("TICK-ERROR stopped_work_step %s" % type(e).__name__)
+        try:
+            metrics_step(now())
+        except Exception as e:  # the daily table must not stop the pass
+            log("TICK-ERROR metrics_step %s" % type(e).__name__)
         try:
             jnote = jobs_step(now())
             if jnote:
@@ -4598,6 +4705,9 @@ def main():
     jps.add_parser("remove").add_argument("id")
     jps.add_parser("ack").add_argument("id")
     jp.set_defaults(f=cmd_job)
+    mp = sub.add_parser("metrics", help="the daily task table: how often tasks asked the Captain, their time, their tokens")
+    mp.add_argument("metrics_cmd", choices=("run",))
+    mp.set_defaults(f=cmd_metrics)
     s = sub.add_parser("stop")
     s.add_argument("watch")
     s.add_argument("--reason", default="stopped-by-operator")
