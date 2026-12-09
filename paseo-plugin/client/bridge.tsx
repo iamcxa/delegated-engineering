@@ -51,7 +51,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     return t('compactDays', { count: Math.floor(minutes / 1440) });
   };
   const agent = (value: BridgeCard['worker']) => value ? [value.name ?? value.id, value.status].filter(Boolean).join(' · ') : undefined;
-  const pr = (card: BridgeCard) => card.pr ? `#${card.pr.number} ${card.pr.state}${card.pr.draft ? ' draft' : ''}` : undefined;
+  const pr = (card: BridgeCard) => card.pr ? [`#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ') : undefined;
   const noticeLine = (notice: BridgeCard['notices'][number]) => say('bridgeNoticeLine', {
     queued: stamp(notice.queuedAt) ?? '', notified: stamp(notice.notifiedAt) ?? say('bridgeNone'), acknowledged: stamp(notice.acknowledgedAt) ?? say('bridgeNone'),
   });
@@ -103,7 +103,6 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     const rows = filter ? data.cards.filter(entry => counts(entry, filter)) : data.cards;
     const stalled = data.cards.filter(entry => entry.stalled).sort((a, b) => (b.quietMinutes ?? 0) - (a.quietMinutes ?? 0));
     const healthy = data.cards.filter(entry => !entry.stalled);
-    const listed = data.cards.reduce((total, entry) => total + entry.undelivered, 0);
     body = <>
       <View testID="bridge-numbers" style={{ flexDirection: 'row', gap: 8, marginBottom: 6 }}>
         {tile('stalled', say('bridgeStalledTile', { minutes: data.quietMinutes }), data.numbers.stalled)}
@@ -114,7 +113,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
         {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
       {data.unreadable + data.unrootedNotices.length > 0 && group('unreadable', say('bridgeUnreadable', { count: data.unreadable + data.unrootedNotices.length }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
-        {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.workflow}/${entry.slug} · ${reason(entry.reason)}`}</Text>)}
+        {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.slug ? entry.workflow + '/' + entry.slug : entry.workflow} · ${reason(entry.reason)}`}</Text>)}
         {data.unrootedNotices.map(entry => <Text key={entry.id} style={muted}>{`${entry.kind} · ${stamp(entry.queuedAt) ?? ''} · ${reason(entry.reason)}`}</Text>)}
       </View>)}
       {filter && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
@@ -123,9 +122,9 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       </View>}
       {filter === 'idle' && <Text testID="bridge-idle-names" style={{ ...text, marginBottom: 8 }}>
         {say('bridgeIdleNames', { names: data.idleOfficers.map(officer => officer.name ?? officer.id).join('、') || say('bridgeNone') })}</Text>}
-      {filter === 'undelivered' && data.numbers.undelivered > listed && <Text style={{ ...muted, marginBottom: 8 }}>{say('bridgeOutside', { count: data.numbers.undelivered - listed })}</Text>}
       {!data.cards.length && status(say('bridgeEmpty'))}
-      {filter ? rows.map(row) : <>
+      {filter ? <>{rows.map(row)}{filter === 'undelivered' && data.orphanNotices.map(entry => <View key={entry.id} testID={`bridge-orphan-${entry.id}`} style={{ ...box, padding: 10, marginBottom: 8 }}>
+        <Text style={muted}>{say('bridgeOrphan', { name: [entry.workflow, entry.slug].filter(Boolean).join('/') || entry.id, notified: stamp(entry.notifiedAt) ?? '' })}</Text></View>)}</> : <>
         {stalled.length > 0 ? stalled.map(row) : data.cards.length > 0 && <Text testID="bridge-all-clear" style={{ ...text, color: colors.statusSuccess, marginBottom: 8 }}>{say('bridgeAllClear')}</Text>}
         {healthy.length > 0 && group('healthy', say('bridgeHealthy', { count: healthy.length }), healthy.map(row))}
         {data.unclassified.length > 0 && group('unclassified', say('bridgeUnclassified', { count: data.unclassified.length }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
@@ -137,7 +136,6 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
           <Text style={text}>{watch.id}{'　'}{watch.targetName ?? ''}</Text>
           <Text style={muted}>{[stamp(watch.createdAt), watch.registrar === 'seat' ? say('seatRegistrar') : watch.registrar?.slice(0, 8), watch.stopReason].filter(Boolean).join(' · ')}</Text>
         </View>)}
-        {data.oldWatches.count > data.oldWatches.rows.length && <Text style={muted}>{say('bridgeOldMore', { shown: data.oldWatches.rows.length, count: data.oldWatches.count })}</Text>}
       </View>)}
     </>;
   }

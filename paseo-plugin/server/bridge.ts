@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,7 +10,23 @@ import type { Notice } from './reader.ts';
 
 const run = promisify(execFile);
 
-export const quietMinutes = 30;
+export const defaultQuietMinutes = 30;
+
+export async function readQuietMinutes(root: string, configDirectory = process.env.WATCHER_CONFIG_DIR ?? join(homedir(), '.config', 'delegated-engineering', 'watcher')) {
+  try {
+    const projects = JSON.parse(await readFile(join(configDirectory, 'projects.json'), 'utf8')) as unknown;
+    const real = await realpath(root).catch(() => root);
+    if (!Array.isArray(projects)) return defaultQuietMinutes;
+    for (const entry of projects as { root?: unknown; stopped_minutes?: unknown }[]) {
+      if (typeof entry?.root !== 'string' || (await realpath(entry.root).catch(() => entry.root)) !== real) continue;
+      const minutes = entry.stopped_minutes;
+      return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? Math.floor(minutes) || defaultQuietMinutes : defaultQuietMinutes;
+    }
+  } catch {
+    return defaultQuietMinutes;
+  }
+  return defaultQuietMinutes;
+}
 
 export type Agent = {
   id: string; name?: string; status: string; cwd?: string; updatedAt?: string;
@@ -51,9 +68,10 @@ export function prNumber(value: string | undefined) {
 
 function workersOf(card: WorkflowCard, stage: string | undefined, root: string, agents: Agent[]) {
   const tree = card.worktree ? join(root, card.worktree) : undefined;
-  const related = agents.filter(agent => agent.task === card.slug || (tree && agent.cwd === tree));
+  const inRoot = (agent: Agent) => agent.cwd === root || !!agent.cwd?.startsWith(root + '/');
+  const related = agents.filter(agent => (tree && agent.cwd === tree) || (agent.task === card.slug && inRoot(agent)));
   const current = related.filter(agent => !agent.stage || !stage || agent.stage === stage);
-  const rank = (agent: Agent) => (agent.stage && agent.stage === stage ? 2 : 0) + (agent.status !== 'closed' ? 1 : 0);
+  const rank = (agent: Agent) => (tree && agent.cwd === tree ? 4 : 0) + (agent.stage && agent.stage === stage ? 2 : 0) + (agent.status !== 'closed' ? 1 : 0);
   current.sort((a, b) => rank(b) - rank(a) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
   return { worker: current[0], otherStage: related.length > 0 && current.length === 0 };
 }
@@ -72,6 +90,7 @@ export function buildBridge(input: {
   notices: Notice[] | undefined;
   prs: Map<number, PullRequest | string>;
   now: number;
+  quietMinutes?: number;
 }): { cards: BridgeCard[]; unclassified: Unclassified[]; firstOfficers: Map<string, Agent> } {
   const byId = new Map((input.agents ?? []).map(agent => [agent.id, agent]));
   const idle = new Map<string, Agent>();
@@ -100,11 +119,11 @@ export function buildBridge(input: {
     const missing: BridgeCard['missing'] = {};
     const stageSince = lastStage?.time;
     if (!stageSince) missing.stageSince = 'noCommit';
-    const lastActive = [card.updated, ...card.steps.map(step => step.time)].filter((time): time is string => !!time)
+    const lastActive = [card.updated, card.treeUpdated, ...card.steps.map(step => step.time)].filter((time): time is string => !!time)
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
-    const stalled = working && quiet !== undefined && quiet > quietMinutes;
+    const stalled = working && quiet !== undefined && quiet > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
     if (!input.agents) missing.worker = 'agentsUnreadable';
@@ -126,10 +145,11 @@ export function buildBridge(input: {
       }
     }
     const number = prNumber(card.pr);
-    let pr: PullRequest | undefined;
+    let pr: { number: number; state?: string; draft?: boolean } | undefined;
     if (number === undefined) missing.pr = card.pr ? 'prNoNumber' : 'noPrField';
     else {
       const read = input.prs.get(number);
+      pr = { number };
       if (typeof read === 'string') missing.pr = read;
       else if (read) pr = read;
       else missing.pr = 'prNotRun';
@@ -161,6 +181,12 @@ export function projectNotices(notices: Notice[], roots: Map<string, string>) {
   return { scoped, unrooted };
 }
 
+export function orphanNotices(notices: Notice[], cards: BridgeCard[]) {
+  const listed = new Set(cards.flatMap(card => card.notices.map(notice => notice.id)));
+  return notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !listed.has(notice.id))
+    .map(({ id, slug, workflow, stage, queuedAt, notifiedAt }) => ({ id, slug, workflow: workflow?.split('/').at(-1), stage, queuedAt, notifiedAt }));
+}
+
 export function bridgeNumbers(cards: BridgeCard[], idleFirstOfficers: number, notices: Notice[], now: number): BridgeNumbers {
   const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
@@ -179,7 +205,7 @@ export class BridgeReader {
 
   listAgents() {
     if (this.agents && this.agents.until > Date.now()) return this.agents.read;
-    const read = run('paseo', ['ls', '-g', '--json'], { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 })
+    const read = run('paseo', ['ls', '-g', '--background', '--json'], { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 })
       .then(({ stdout }) => parseAgents(stdout)).catch(error => {
         this.agents = undefined;
         throw error;

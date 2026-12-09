@@ -210,12 +210,16 @@ def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
             if workflow == "learn" and re.fullmatch(r"daily/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md", relative):
                 slugs.add(relative.removesuffix(".md"))
                 continue
+            folder_card = re.fullmatch(r"(?:_archive/)?([^/\r\n]+)/index\.md", relative)
+            if folder_card:
+                slugs.add(folder_card[1])
+                continue
             if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", relative) or Path(relative).name == "README.md":
                 continue
             slugs.add(Path(relative).stem)
         for slug in sorted(slugs):
             locations = ("",) if slug.startswith("daily/") else ("", "_archive/")
-            paths = [f"./{relative_dir}{location}{slug}.md" for location in locations]
+            paths = [f"./{relative_dir}{location}{slug}{suffix}" for location in locations for suffix in (".md", "/index.md")]
             before = [f"{parent}:{path}" for path in paths] if parent else []
             after = [f"{ref}:{path}" for path in paths]
             names.extend(before + after)
@@ -272,7 +276,10 @@ def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
             verdict = fields.get("verdict")
             if workflow == "council" and verdict and verdict != old_fields.get("verdict"):
                 emit("council-ruled", verdict=verdict, choice=fields.get("choice"))
-            archived = newname == after[1] and (not before or oldname != before[1])
+            def retired(name):
+                return name is not None and name.split(":./", 1)[1].startswith(f"{relative_dir}_archive/")
+
+            archived = retired(newname) and not retired(oldname)
             if workflow == "learn":
                 if old_fields.get("status") != "closed" and (fields.get("status") == "closed" or archived):
                     emit("closed", verdict=verdict)
@@ -293,12 +300,13 @@ def card_record(workflow, slug, fields, options, steps, updated):
     })
 
 
-def cards(folder, workflow):
+def cards(folder, workflow, root=None, disk=False):
     snapshots, touched = {}, {}
     events, _ = history(folder, workflow, snapshots=snapshots, touched=touched)
     paths = os.fsdecode(git(folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")).split("\0")
     paths = [path for path in sorted(set(paths), key=lambda path: (path.startswith("_archive/"), path)) if
-             re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) and Path(path).name != "README.md"
+             (re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", path) and Path(path).name != "README.md"
+              or re.fullmatch(r"(?:_archive/)?[^/\r\n]+/index\.md", path))
              and (Path(folder) / path).is_file()]
     committed = blobs(folder, [f"HEAD:./{path}" for path in paths])
     records, unreadable, unreadable_cards = [], 0, []
@@ -307,15 +315,15 @@ def cards(folder, workflow):
         by_card.setdefault(event["card"], []).append(event)
     claimed = set()
     for path in paths:
-        raw = committed.get(f"HEAD:./{path}")
+        raw = None if disk else committed.get(f"HEAD:./{path}")
         if raw is None:
             try:
                 raw = (Path(folder) / path).read_bytes()
             except OSError:
                 unreadable += 1
-                unreadable_cards.append({"slug": Path(path).stem, "reason": "unreadFile"})
+                unreadable_cards.append({"slug": Path(path).parent.name if path.endswith("/index.md") else Path(path).stem, "reason": "unreadFile"})
                 continue
-        slug = Path(path).stem
+        slug = Path(path).parent.name if path.endswith("/index.md") else Path(path).stem
         if slug in claimed:
             continue
         claimed.add(slug)
@@ -328,6 +336,15 @@ def cards(folder, workflow):
         record = card_record(workflow, slug, fields, options, by_card.get(slug, []), touched.get(slug))
         if path.startswith("_archive/"):
             record["archived"] = True
+        elif disk and root and record.get("worktree"):
+            tree = Path(root) / record["worktree"]
+            if tree.is_dir():
+                try:
+                    stamp = git(tree, "log", "-1", "--format=%cI", "HEAD").decode().strip()
+                except subprocess.CalledProcessError:
+                    stamp = ""
+                if stamp:
+                    record["treeUpdated"] = stamp
         records.append(record)
     for slug, (fields, options) in snapshots.items():
         if slug not in claimed and by_card.get(slug, []) and by_card[slug][-1]["event"] == "removed":
@@ -381,7 +398,7 @@ def main():
     def read_history(page, folder, path="."):
         try:
             if listing:
-                return cards(folder, page.name)
+                return cards(folder, page.name, root, args.cards)
             events, unreadable = history(folder, page.name, args.day, path=path)
             return {"events": events, "unreadable": unreadable}
         except (subprocess.CalledProcessError, OSError):
@@ -451,6 +468,10 @@ def main():
 
             for page, read in zip(pages, active):
                 if read is None:
+                    if args.cards:
+                        result["adopted"] = True
+                        result["unreadable"] += 1
+                        result["unreadableCards"].append({"workflow": page.name, "slug": "", "reason": "noStateCheckout"})
                     continue
                 definition = parsed.get(definition_id(raw_pages[page]))
                 if definition is None:

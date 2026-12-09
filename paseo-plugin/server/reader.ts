@@ -279,7 +279,7 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
 
 export type OldWatch = { id: string; createdAt?: string; targetName?: string; registrar?: string; stopReason?: string };
 
-export async function readOldWatches(stateDir: string, before: string, limit: number): Promise<{ count: number; rows: OldWatch[] }> {
+export async function readOldWatches(stateDir: string, before: string): Promise<{ count: number; rows: OldWatch[] }> {
   let names: string[];
   try {
     names = (await readdir(join(stateDir, 'watches'))).filter(name => /^w-[a-f0-9]{6}\.json$/u.test(name));
@@ -297,7 +297,7 @@ export async function readOldWatches(stateDir: string, before: string, limit: nu
     });
   }
   rows.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-  return { count: rows.length, rows: rows.slice(0, limit) };
+  return { count: rows.length, rows };
 }
 
 export async function readHealth(stateDir: string, now = Date.now()): Promise<z.infer<typeof health>> {

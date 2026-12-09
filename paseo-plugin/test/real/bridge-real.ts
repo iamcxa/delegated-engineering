@@ -65,14 +65,22 @@ for (const card of answer.cards) {
   check(id, 'firstOfficer', worker.some(agent => agent.parent), !!card.firstOfficer, card.missing.firstOfficer);
   check(id, 'pr', prNumber(record.pr) !== undefined, !!card.pr, card.missing.pr);
 }
-const openByWorkflow = new Map<string, number>();
+const openIds = new Set<string>();
+const blankIds = new Set<string>();
 for (const [id, record] of records) {
   const workflow = id.split('/')[0];
-  if (!terminal.get(workflow)!.has(record.status) && !(record.verdict && record.completed)) openByWorkflow.set(workflow, (openByWorkflow.get(workflow) ?? 0) + 1);
+  if (!record.status) blankIds.add(id);
+  else if (stages.get(workflow)!.has(record.status) && !terminal.get(workflow)!.has(record.status) && !(record.verdict && record.completed)) openIds.add(id);
 }
+const shown = new Set(answer.cards.map(card => card.workflow + '/' + card.slug));
+const unclassifiedIds = new Set(answer.unclassified.map(card => card.workflow + '/' + card.slug));
+const openNotListed = [...openIds].filter(id => !shown.has(id));
+const listedNotOpen = [...shown].filter(id => !openIds.has(id) && !blankIds.has(id));
+const openOnlyUnclassified = [...openIds].filter(id => !shown.has(id) && unclassifiedIds.has(id));
 const answered = new Map<string, number>();
 for (const card of answer.cards) answered.set(card.workflow, (answered.get(card.workflow) ?? 0) + 1);
-for (const card of answer.unclassified) answered.set(card.workflow, (answered.get(card.workflow) ?? 0) + 1);
+const openByWorkflow = new Map<string, number>();
+for (const id of openIds) openByWorkflow.set(id.split('/')[0], (openByWorkflow.get(id.split('/')[0]) ?? 0) + 1);
 
 const journal = readFileSync(join(homedir(), '.local/state/delegated-engineering/watcher/service-notices.jsonl'), 'utf8').trim().split('\n')
   .map(line => JSON.parse(line) as Record<string, string>);
@@ -106,6 +114,9 @@ const report = {
   listedBySpacedock: Object.fromEntries(listed),
   openBySpacedockMinusTerminal: Object.fromEntries(openByWorkflow),
   openRowsInAnswer: Object.fromEntries(answered),
+  openCardsNotListedAsOpen: openNotListed.length,
+  rowsListedAsOpenButNotOpen: listedNotOpen.length,
+  openCardsOnlyUnderUnclassified: openOnlyUnclassified.length,
   numbers: answer.numbers,
   handCountFromJournal: hand,
   classifiedRows: { open: answer.cards.length, unclassified: answer.unclassified.length, unreadable: answer.unreadableCards.length },
@@ -124,7 +135,13 @@ console.log(JSON.stringify(report, null, 1));
 assert.equal(report.unknownHeldButNotShown, 0);
 assert.equal(mismatched.length, 0);
 assert.equal(outside.length, 0);
+assert.deepEqual(openNotListed, []);
+assert.deepEqual(listedNotOpen, []);
+assert.deepEqual(openOnlyUnclassified, []);
 assert.deepEqual(answer.unrootedNotices.map(entry => entry.id).sort(), unrootedIds.sort());
 assert.deepEqual(hand, { undelivered: answer.numbers.undelivered, deliveredToday: answer.numbers.deliveredToday });
 assert.equal(report.unknownWithoutReason, 0);
-for (const workflow of workflows) assert.equal(answered.get(workflow) ?? 0, openByWorkflow.get(workflow) ?? 0, `${workflow} card count`);
+for (const workflow of workflows) {
+  const blank = [...shown].filter(id => id.startsWith(workflow + '/') && blankIds.has(id)).length;
+  assert.equal((answered.get(workflow) ?? 0) - blank, openByWorkflow.get(workflow) ?? 0, `${workflow} card count`);
+}

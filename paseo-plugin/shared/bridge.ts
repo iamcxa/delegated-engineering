@@ -22,7 +22,7 @@ export const bridgeCard = z.object({
   steps: z.array(cardEvent),
   worker: agentRef.optional(),
   firstOfficer: agentRef.optional(),
-  pr: z.object({ number: z.number().int(), state: z.string(), draft: z.boolean() }).optional(),
+  pr: z.object({ number: z.number().int(), state: z.string().optional(), draft: z.boolean().optional() }).optional(),
   notices: z.array(z.object({
     id: z.string(),
     queuedAt: z.string(),
@@ -67,6 +67,8 @@ export const bridgeCards = defineRpc({
     unclassified: z.array(z.object({ workflow: z.string(), slug: z.string(), title: z.string().optional(), reason: z.string() })),
     unreadableCards: z.array(z.object({ workflow: z.string(), slug: z.string(), reason: z.string() })),
     idleOfficers: z.array(agentRef),
+    orphanNotices: z.array(z.object({ id: z.string(), slug: z.string().optional(), workflow: z.string().optional(), stage: z.string().optional(),
+      queuedAt: z.string(), notifiedAt: z.string().optional() })),
     unrootedNotices: z.array(z.object({ id: z.string(), kind: z.string(), queuedAt: z.string(), reason: z.string() })),
     missing: z.object({ agents: z.string().optional(), journal: z.string().optional() }),
     oldWatches: z.object({ before: z.string(), count: z.number().int().nonnegative(), rows: z.array(oldWatch) }),
