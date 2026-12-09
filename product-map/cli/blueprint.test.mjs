@@ -62,7 +62,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'init', 'levels', 'cards', 'show', 'find', 'add', 'edit', 'export', 'import'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'find', 'add', 'edit', 'export', 'import'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -1331,4 +1331,76 @@ test('with no canvas running, add and edit write the map file directly under the
     assert.match(held.out.error, /Another writer has held .* for 10 seconds\. Nothing was written/)
   } finally { rmSync(mapLockPath(mapFile)) }
   assert.equal(cardOf(mapFile, id).text, 'Edited offline')
+})
+
+const depMap = () => {
+  const mapFile = join(dir, `dep-${Math.random().toString(36).slice(2)}.json`)
+  writeFileSync(mapFile, JSON.stringify({
+    title: 'Dep map',
+    cards: ['a', 'b', 'c'].map((id) => ({ id, text: `Card ${id}`, state: null })),
+    placements: ['a', 'b', 'c'].map((id, index) => ({ board: 'star', card: id, rank: index + 1 })),
+  }, null, 2))
+  return mapFile
+}
+let deadService
+before(async () => { deadService = `http://127.0.0.1:${await freePort()}` })
+const offline = (mapFile, ...args) => starmap('--map', mapFile, '--service', deadService, ...args)
+
+test('depend and undepend write the map file and show lists blocks and blockedBy', () => {
+  const mapFile = depMap()
+  const first = offline(mapFile, 'depend', 'a', 'b')
+  assert.equal(first.code, 0)
+  assert.deepEqual(first.out.dependencies, [{ blocker: 'a', blocked: 'b' }])
+  assert.deepEqual(JSON.parse(readFileSync(mapFile, 'utf8')).dependencies, [{ blocker: 'a', blocked: 'b' }])
+  const blocker = offline(mapFile, 'show', '--card', 'a').out
+  const blocked = offline(mapFile, 'show', '--card', 'b').out
+  assert.deepEqual(blocker.blocks, [{ id: 'b', text: 'Card b' }])
+  assert.deepEqual(blocker.blockedBy, [])
+  assert.deepEqual(blocked.blockedBy, [{ id: 'a', text: 'Card a' }])
+  const positional = offline(mapFile, 'show', 'b')
+  assert.equal(positional.code, 0)
+  assert.deepEqual(positional.out, blocked)
+  assert.equal(offline(mapFile, 'undepend', 'a', 'b').code, 0)
+  assert.deepEqual(offline(mapFile, 'show', '--card', 'b').out.blockedBy, [])
+})
+
+test('a refused depend exits 1, names the reason and leaves the file byte for byte unchanged', () => {
+  const mapFile = depMap()
+  assert.equal(offline(mapFile, 'depend', 'a', 'b').code, 0)
+  assert.equal(offline(mapFile, 'depend', 'b', 'c').code, 0)
+  const before = readFileSync(mapFile)
+  const cases = [
+    [['depend', 'c', 'a'], /cycle: Card a \(a\) -> Card b \(b\) -> Card c \(c\) -> Card a \(a\)/],
+    [['depend', 'a', 'a'], /block itself/],
+    [['depend', 'a', 'b'], /already exists/],
+    [['depend', 'a', 'nope'], /does not exist: nope/],
+    [['undepend', 'a', 'c'], /no dependency/],
+    [['depend', 'a'], /exactly two card ids/],
+  ]
+  for (const [args, message] of cases) {
+    const result = offline(mapFile, ...args)
+    assert.equal(result.code, 1, args.join(' '))
+    assert.match(result.out.error, message)
+    assert.match(result.out.error, /Nothing was written|exactly two/)
+    assert.deepEqual(readFileSync(mapFile), before, args.join(' '))
+  }
+})
+
+test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {
+  const svc = await startService('dep')
+  assert.equal((await apply(svc.service, svc.mapFile, 'depend', 's1', 's2')).code, 0)
+  assert.deepEqual(JSON.parse(bytes(svc.mapFile)).dependencies, [{ blocker: 's1', blocked: 's2' }])
+  const before = bytes(svc.mapFile)
+  const cycle = await apply(svc.service, svc.mapFile, 'depend', 's2', 's1')
+  assert.equal(cycle.code, 1)
+  assert.match(cycle.out.error, /close a cycle/)
+  assert.equal(bytes(svc.mapFile), before)
+  const raw = await fetch(`${svc.service}/product-map-api/depend`, { method: 'POST', body: JSON.stringify({ blocker: 's2', blocked: 's1' }) })
+  assert.equal(raw.status, 409)
+  assert.equal((await raw.json()).code, 'cycle')
+  const unknown = await fetch(`${svc.service}/product-map-api/depend`, { method: 'POST', body: JSON.stringify({ blocker: 's1', blocked: 'nope' }) })
+  assert.equal(unknown.status, 404)
+  assert.equal((await unknown.json()).code, 'unknown-card')
+  assert.equal((await apply(svc.service, svc.mapFile, 'undepend', 's1', 's2')).code, 0)
+  assert.equal(JSON.parse(bytes(svc.mapFile)).dependencies.length, 0)
 })

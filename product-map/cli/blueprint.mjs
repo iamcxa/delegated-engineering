@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
-import { cardStatus, hierarchy, pageId, placementId, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
+import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
 const UNREACHABLE = 'unreachable'
@@ -32,7 +32,15 @@ const COMMANDS = {
   },
   show: {
     usage: 'show --card CARD_ID',
-    returns: 'One card with its parents and its children in their order on the card\'s own board, first child first.',
+    returns: 'The card id may also be given positionally (show CARD_ID). One card with its parents and its children in their order on the card\'s own board, first child first, and blocks / blockedBy: the cards it blocks (阻擋) and the cards that block it (被阻擋).',
+  },
+  depend: {
+    usage: 'depend BLOCKER_ID BLOCKED_ID',
+    returns: 'Records that the first card blocks the second, through the running service or, when no canvas runs, in the map file directly. Refuses a link to itself, a repeat, an unknown card and a link that would close a cycle (the answer names the cards in the cycle); a refusal exits 1 and writes nothing.',
+  },
+  undepend: {
+    usage: 'undepend BLOCKER_ID BLOCKED_ID',
+    returns: 'Removes that blocking link; refuses one that does not exist and writes nothing.',
   },
   find: {
     usage: 'find --text TEXT',
@@ -418,6 +426,40 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, canvas, card: { id, text, revision: card.revision }, next: show } }
   }
 
+  async function link(command, ids) {
+    const [blocker, blocked] = ids
+    const usage = cmd(command, 'BLOCKER_ID BLOCKED_ID')
+    if (!blocker || !blocked || ids.length !== 2) throw new Refusal(`${command} needs exactly two card ids: the blocker, then the blocked card.`, usage)
+    const change = (model) => (command === 'depend' ? addDependency : removeDependency)(model, blocker, blocked)
+    const refuse = (error) => new Refusal(`${error.message} Nothing was written.`, cmd('show', flag('card', blocker)))
+    const done = (dependencies) => ({ code: 0, out: { applied: true, [command === 'depend' ? 'linked' : 'unlinked']: { blocker, blocked }, dependencies, next: cmd('show', flag('card', blocked)) } })
+    const identity = await call(serviceOf().base, 'identity', {})
+    if (identity.down && identity.refused) {
+      try {
+        return await withMapLock(mapFile, async (target) => {
+          const again = await call(serviceOf().base, 'identity', {})
+          if (!(again.down && again.refused)) throw new Refusal('A canvas started while this command waited for the map file. Nothing was written; run this command again.', cmd(command, `${quote(blocker)} ${quote(blocked)}`))
+          const model = readProductMap(target)
+          try { change(model) } catch (error) { if (!(error instanceof ProductMapError)) throw error; throw refuse(error) }
+          model.schema_version = schemaVersion
+          writeProductMap(target, model)
+          return done(model.dependencies)
+        })
+      } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, usage)
+        throw error
+      }
+    }
+    const base = await connect(command, identity)
+    const result = await call(base, command, { blocker, blocked })
+    if (result.down) throw new Refusal(`The Blueprint service at ${base} did not answer, so the change may or may not be written. Check with the command in next before running this command again.`, cmd('show', flag('card', blocker)))
+    if (!result.ok) {
+      if ([404, 409, 422].includes(result.status) && typeof result.body?.code === 'string') throw new Refusal(`${result.body.error} Nothing was written.`, cmd('show', flag('card', blocker)))
+      throw new Refusal(`The Blueprint service at ${base} answered ${result.status}, so the change may or may not be written. Check with the command in next before running this command again.`, cmd('show', flag('card', blocker)))
+    }
+    return done(result.body.dependencies)
+  }
+
   async function write(command) {
     const apply = flags.get('apply') === true
     const raw = flags.get('text')
@@ -577,7 +619,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     if (command === 'show') {
-      const id = flags.get('card')
+      const id = flags.get('card') ?? extra[0]
       if (!id) throw new Refusal('--card is required.', cmd('levels'))
       if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', `${flag('text', id)}`))
       const kids = [...map.children.get(id)].map((kid, index) => ({ order: index + 1, ...summary(map, kid) }))
@@ -587,7 +629,11 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         : map.parents.get(id)[0] && map.parents.get(id)[0] !== star
           ? cmd('show', `${flag('card', map.parents.get(id)[0])}`)
           : cmd('levels')
-      return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, next } }
+      const deps = map.model.dependencies ?? []
+      const link = (other) => ({ id: other, text: map.cards.get(other).text })
+      const blocks = deps.filter((pair) => pair.blocker === id).map((pair) => link(pair.blocked))
+      const blockedBy = deps.filter((pair) => pair.blocked === id).map((pair) => link(pair.blocker))
+      return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, blocks, blockedBy, next } }
     }
 
     if (command === 'start') {
@@ -607,6 +653,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (!shown.ok || viaPage !== served) throw new Refusal(`The canvas service for this map answers at ${base}, but its page at ${address} does not show this map, so the canvas cannot be opened. Stop that service and run the command in next.`, start)
       return { code: 0, out: { running: true, service: base, page: address, next: cmd('levels') } }
     }
+    if (command === 'depend' || command === 'undepend') return await link(command, extra)
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 

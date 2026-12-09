@@ -6,6 +6,7 @@ import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { mapLockPath, readProductMap, withMapLock, writeProductMap } from './product-map-file.mjs'
+import { addDependency, removeDependency, validateProductMap } from './product-map.mjs'
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'pm-file-'))
 const base = () => ({
@@ -244,4 +245,90 @@ test('withMapLock locks the file a link points at, hands that path to the writer
   assert.equal(await withMapLock(join(dir, 'link.json'), async (target) => target), realpathSync(file))
   assert.equal(mapLockPath(join(dir, 'link.json')), mapLockPath(file))
   assert.deepEqual(readdirSync(dir).sort(), ['link.json', `${'m'.repeat(247)}.json`].sort())
+})
+
+const withCards = (dependencies) => ({
+  title: 'Star',
+  cards: ['a', 'b', 'c'].map((id) => ({ id, text: `Text ${id}`, state: null })),
+  placements: ['a', 'b', 'c'].map((id) => ({ board: 'star', card: id })),
+  ...(dependencies ? { dependencies } : {}),
+})
+const refuses = (map) => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  assert.throws(() => writeProductMap(file, map, { create: true }), (error) => error.code === 'invalid-map')
+  assert.equal(existsSync(file), false)
+}
+
+test('a map without dependencies stays valid and gets no dependencies key; a valid pair survives a write', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, withCards(), { create: true })
+  assert.equal(readProductMap(file).dependencies, undefined)
+  writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }]))
+  assert.deepEqual(readProductMap(file).dependencies, [{ blocker: 'a', blocked: 'b' }])
+})
+
+test('a write refuses an unknown card, a self link, a duplicate pair and a directed cycle in dependencies', () => {
+  assert.throws(() => validateProductMap(withCards([{ blocker: 'a', blocked: 'missing' }])), /does not exist: missing/)
+  refuses(withCards([{ blocker: 'a', blocked: 'a' }]))
+  refuses(withCards([{ blocker: 'a', blocked: 'b' }, { blocker: 'a', blocked: 'b' }]))
+  refuses(withCards([{ blocker: 'a', blocked: 'b' }, { blocker: 'b', blocked: 'c' }, { blocker: 'c', blocked: 'a' }]))
+  refuses({ ...withCards(), dependencies: 'a' })
+})
+
+test('writing a map whose card was removed drops the pairs of that card', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }, { blocker: 'b', blocked: 'c' }]), { create: true })
+  const model = readProductMap(file)
+  model.cards = model.cards.filter((card) => card.id !== 'b')
+  model.placements = model.placements.filter((edge) => edge.card !== 'b')
+  writeProductMap(file, model)
+  assert.deepEqual(readProductMap(file).dependencies, [])
+})
+
+test('addDependency and removeDependency refuse with coded errors and name the cards of a cycle', () => {
+  const model = withCards([{ blocker: 'a', blocked: 'b' }, { blocker: 'b', blocked: 'c' }])
+  const code = (fn) => { try { fn(); return undefined } catch (error) { return error } }
+  assert.equal(code(() => addDependency(model, 'c', 'a')).code, 'cycle')
+  assert.match(code(() => addDependency(model, 'c', 'a')).message, /Text a \(a\) -> Text b \(b\) -> Text c \(c\) -> Text a \(a\)/)
+  assert.equal(code(() => addDependency(model, 'a', 'zzz')).code, 'unknown-card')
+  assert.equal(code(() => addDependency(model, 'a', 'a')).code, 'invalid-dependency')
+  assert.equal(code(() => addDependency(model, 'a', 'b')).code, 'invalid-dependency')
+  assert.equal(code(() => removeDependency(model, 'a', 'c')).code, 'unknown-card')
+  assert.equal(model.dependencies.length, 2)
+  addDependency(model, 'a', 'c')
+  removeDependency(model, 'a', 'c')
+  assert.equal(model.dependencies.length, 2)
+})
+
+test('a write refuses a malformed dependency pair and leaves the file unchanged, while a removed card still drops its pairs', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }]), { create: true })
+  const before = readFileSync(file)
+  for (const bad of [null, { blocker: 'a' }, { blocked: 'b' }, 'a', { blocker: 'a', blocked: 7 }]) {
+    assert.throws(() => writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }, bad])), (error) => error.code === 'invalid-map')
+    assert.deepEqual(readFileSync(file), before)
+  }
+  const model = readProductMap(file)
+  model.cards = model.cards.filter((card) => card.id !== 'b')
+  model.placements = model.placements.filter((edge) => edge.card !== 'b')
+  writeProductMap(file, model)
+  assert.deepEqual(readProductMap(file).dependencies, [])
+})
+
+test('a write of a map with no cards list or a null card is refused as invalid-map and leaves the file unchanged', () => {
+  const dir = scratch()
+  const file = join(dir, 'map.json')
+  writeProductMap(file, withCards([{ blocker: 'a', blocked: 'b' }]), { create: true })
+  const before = readFileSync(file)
+  const dependencies = [{ blocker: 'a', blocked: 'b' }]
+  const noCards = { title: 'Star', placements: [], dependencies }
+  const nullCard = { ...withCards(dependencies), cards: [...withCards().cards, null] }
+  for (const bad of [noCards, nullCard]) {
+    assert.throws(() => writeProductMap(file, bad), (error) => error.code === 'invalid-map')
+    assert.deepEqual(readFileSync(file), before)
+  }
 })
