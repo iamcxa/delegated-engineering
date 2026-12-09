@@ -51,6 +51,7 @@ type SavePayload = {
 }
 type NewCard = { id: string; board: string; text: string }
 type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; pending?: boolean }
+type AgentView = { view: 'tree' | 'list' | 'canvas'; focus: string | null; targets: string[]; at: string }
 type BoardPath = TLPageId[]
 type Feedback = { kind: 'saving' | 'error' | 'pending' | 'saved'; text: string; code?: string }
 type Intent = { path: BoardPath; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
@@ -1034,6 +1035,72 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }, 80)
  }
  const setZoomStep = (delta: number) => setTreeZoom(zoom => Math.max(1, Math.min(1.6, Math.round((zoom + delta) * 10) / 10)))
+ const agentView = useValue('product map agent view', () => editor.getDocumentSettings().meta.blueprintView as AgentView | undefined, [editor])
+ // Seeded with what the room already holds, so opening the page does not replay an earlier switch.
+ const appliedAtRef = useRef(agentView?.at ?? '')
+ const [detailHeld, setDetailHeld] = useState(false)
+ const [agentNotice, setAgentNotice] = useState<{ label: string; before: {
+  view: 'board' | 'tree'; treeSel: string | null; focusCard: string | null; focusHist: string[]; targets: string[];
+  leftPanel: 'list' | 'batch' | null; returnSel: string | null; detail: string | null
+ } } | null>(null)
+ const titleOf = (card: string) => placementOf(card)?.renderedText ?? card
+ const applyAgentView = ({ view: next, focus, targets: wanted }: AgentView) => {
+  const cards = (focus ? [focus] : wanted).filter(card => placementOf(card))
+  if ((focus || wanted.length) && !cards.length) return
+  const before = { view, treeSel, focusCard, focusHist, targets, leftPanel, returnSel: returnSelRef.current, detail: detailRef.current?.card ?? null }
+  let label: string
+  if (next === 'list') {
+   if (leftPanel !== 'list') toggleLeftPanel('list')
+   label = mt('outline.aria')
+  } else if (next === 'canvas') {
+   switchView('board')
+   label = mt('view.board')
+  } else if (focus) {
+   switchView('tree')
+   enterFocus(focus)
+   label = mt('agent.focus', { name: titleOf(focus) })
+  } else if (cards.length) {
+   enterPath(cards)
+   label = mt('agent.path', { name: cards.map(titleOf).join(userLocale === 'zh-TW' ? '、' : ', ') })
+  } else {
+   switchView('tree')
+   setTargets([])
+   setFocusCard(null)
+   setFocusHist([])
+   returnSelRef.current = null
+   label = mt('view.tree')
+  }
+  setAgentNotice({ label, before })
+ }
+ const agentHeld = detailHeld || createForm !== null || isBusy
+ useEffect(() => {
+  if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return
+  appliedAtRef.current = agentView.at
+  applyAgentView(agentView)
+ }, [agentView, agentHeld])
+ const undoAgentView = () => {
+  if (!agentNotice) return
+  const { before } = agentNotice
+  setAgentNotice(null)
+  if (before.view === 'board') {
+   if (viewRef.current === 'tree') leaveTree()
+  } else if (viewRef.current !== 'tree') {
+   editor.selectNone()
+   viewRef.current = 'tree'
+   setView('tree')
+  }
+  const info = before.detail ? placementOf(before.detail) : undefined
+  if (info?.placement) openDetail(shapeId(info.placement) as TLShapeId)
+  else closeDetail()
+  if (before.view === 'tree') {
+   setTargets(before.targets)
+   setFocusCard(before.focusCard)
+   setFocusHist(before.focusHist)
+   setTreeSel(before.treeSel)
+   returnSelRef.current = before.returnSel
+  }
+  setLeftPanel(before.leftPanel)
+ }
  const treeControls = {
   mode: view,
   set: switchView,
@@ -1489,6 +1556,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     backLink={view === 'tree' && targets.length > 0
      ? <button type="button" className="tt-link tt-backlink" data-testid="tech-tree.back-to-path" onClick={closeDetail}>{mt('path.backToList')}</button>
      : undefined}
+    onHold={setDetailHeld}
     onClose={closeDetail} />}
 
    {view === 'tree' && targets.length > 0 && !detail && <ProductMapPathPanel model={treeData.model} chips={treeData.chips} types={treeData.types}
@@ -1524,6 +1592,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    {empty && view !== 'tree' && !loadError && <span>{mt('board.empty')}</span>}
    {readonly && <span>{mt('board.readonly')}</span>}
    {loadError && <div role="alert">{loadError} <MapButton size="sm" onClick={reload}>{mt('board.retryOpen')}</MapButton></div>}
+   {agentNotice && <div role="status" className="product-map-edit" data-testid="product-map.agent-notice">
+    <span>{mt('agent.switched', { name: agentNotice.label })}</span>
+    <MapButton size="sm" data-testid="product-map.agent-undo" onClick={undoAgentView}>{mt('agent.undo')}</MapButton>
+    <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('agent.dismiss')} title={mt('agent.dismiss')} onClick={() => setAgentNotice(null)} />
+   </div>}
    {full && !loadError && <span id="product-map-full" role="status">{mt('board.capacityReached', { limit: pageLimit })}</span>}
    {createForm && !listCreate && !locked && <form id="product-map-create" className="product-map-edit product-map-create" onSubmit={event => {
     event.preventDefault()

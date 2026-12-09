@@ -85,7 +85,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
 export function ProductMapDetail({
  item, parents, parentIds, allOutcomes, ownerMilestones, progress, statusSummary,
  workloadInfo, knownBatches, batchSettings, readonly, initialField, fieldNonce,
- saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, relations, treeActions, backLink,
+ saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, relations, treeActions, backLink, onHold,
 }: {
  item: DetailItem
  parents: string[]
@@ -113,6 +113,7 @@ export function ProductMapDetail({
  relations?: ReactNode
  treeActions?: ReactNode
  backLink?: ReactNode
+ onHold?: (held: boolean) => void
 }) {
  const mt = useMapT()
  const locale = useMapLocale()
@@ -246,6 +247,10 @@ export function ProductMapDetail({
   (field === 'text' && text !== item.text) ||
   hasMilestoneChanges,
  )
+ // An open title edit counts before anything is typed: switching the view would close it under the cursor.
+ const held = field === 'text' || dirtyRef.current
+ useEffect(() => { onHold?.(held) }, [held])
+ useEffect(() => () => onHold?.(false), [])
 
  const commitChange = async (targetField: string, change: DetailChange, closeOnOk = false): Promise<boolean> => {
   setLocalError('')
