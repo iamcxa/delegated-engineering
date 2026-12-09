@@ -1750,9 +1750,13 @@ def split_frontmatter(lines):
     """The frontmatter text of a card, found the way Spacedock finds it: after an optional byte-order mark and any
     empty lines, a line of exactly `---` opens it; the first later line that starts with `---` or `...` followed by
     a space, a tab or the line end (so a trailing comment is fine) closes it. None when there is no complete block.
-    `lines` yields the file's lines one at a time, so a caller can stop reading at the close."""
-    block, opened = [], False
+    `lines` yields the file's lines one at a time, so a caller can stop reading at the close; more than 64 KiB read
+    before the close raises StepFailed, for every caller."""
+    block, opened, size = [], False, 0
     for number, line in enumerate(lines):
+        size += len(line.encode("utf-8"))
+        if size > FRONTMATTER_MAX_BYTES:
+            raise StepFailed("the frontmatter is too large (over %d KiB)" % (FRONTMATTER_MAX_BYTES // 1024))
         bare = line.rstrip("\r\n")
         if number == 0:
             bare = bare.removeprefix("\ufeff")

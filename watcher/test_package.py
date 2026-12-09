@@ -1639,6 +1639,23 @@ else:
         self.assertEqual(by_slug["wide"]["state"], "unreadable")
         self.assertEqual(by_slug["healthy"]["state"], "waiting")
 
+    def test_the_frontmatter_byte_cap_holds_for_every_reader_of_frontmatter(self):
+        self.install()
+        wide = "note: " + "\u00e9" * 40000
+        oversized = "---\nstatus: build\n%s\n---\n" % wide
+        small = "---\nstatus: build\n---\n"
+        flow = self.root / "flow"
+        flow.mkdir()
+        flow.joinpath("README.md").write_text("---\nstate: .cards\n---\n")
+        with self.installed_runtime() as runtime:
+            self.assertEqual(runtime["frontmatter_fields"](small), {"status": "build"})
+            self.assertEqual(runtime["frontmatter_fields"](oversized), {})
+            self.assertEqual(runtime["state_folder"](str(flow)), str(flow / ".cards"))
+            flow.joinpath("README.md").write_text("---\nstate: .cards\n%s\n---\n" % wide)
+            self.assertIsNone(runtime["state_folder"](str(flow)))
+            with self.assertRaises(runtime["StepFailed"]):
+                runtime["split_frontmatter"](oversized.splitlines(keepends=True))
+
     def test_a_missing_yaml_library_fails_the_pass_not_each_card(self):
         self.install()
         root = self.scratch_project("project", [("one", "build")], age=90)
