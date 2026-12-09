@@ -271,12 +271,31 @@ def numbers(path, since=None):
     return "\n".join(lines + [f"PROBLEM {p}" for p in problems]), 1 if problems else 0
 
 
-def task_pages(root):
+def task_pages(root, kind="task"):
     paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                 "--", ":(glob)**/README.md").split("\0")
     return [page for name in sorted(set(paths) - {""})
             if not re.fullmatch(r"workflows/[^/]+/workflow/README\.md", name)
-            and (page := root / name).is_file() and field(front(page), "entity-type") == "task"]
+            and (page := root / name).is_file() and field(front(page), "entity-type") == kind]
+
+
+def waiting_changes(root):
+    """Slugs of changes at `proposed` in the learning workflow that no council card names in `asked_by`."""
+    slugs = []
+    for page in task_pages(root, "change"):
+        base = cards_folder(page.parent)
+        for card in [*base.glob("*.md"), *base.glob("*/index.md")]:
+            if card.name != "README.md" and field(front(card), "status") == "proposed":
+                slugs.append(card.stem if card.name != "index.md" else card.parent.name)
+    if not slugs:
+        return []
+    named = set()
+    for page in task_pages(root, "council"):
+        base = cards_folder(page.parent)
+        for card in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"), *base.glob("_archive/*/index.md")]:
+            if card.name != "README.md":
+                named.add(field(front(card), "asked_by"))
+    return [slug for slug in sorted(slugs) if f"learn/{slug}" not in named]
 
 
 def task_project(start):
@@ -709,6 +728,12 @@ def main(argv):
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
+        if hook:
+            try:
+                for slug in waiting_changes(project):
+                    print(f"First officer: put learn/{slug} to the council.")
+            except SystemExit:
+                pass
         return 0 if hook or not found else 1
     elif argv[1:3] == ["guard", "--after"]:
         root = "."

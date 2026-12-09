@@ -26,9 +26,9 @@ You did not build, verify or review this task. Work from records, not from anyon
    - `Skipped:` a step the method required that changed nothing in this task. `nothing` when there was none.
 5. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
 
-## The nightly pass (a dispatched worker, by hand, one day)
+## The nightly pass (a dispatched worker, on a timer or by hand)
 
-You did none of that day's work. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): list the day's changed plan, council and review cards from the card folders' git history, judge each finished, returned, removed or Skipped, read the day's Progress questions and the host's project memory files written that day, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout, committed with plain git and pushed (or, with no remote, say so in your report). Every `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
+You did none of the work you read. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): read each card folder from the commit the last digest names (`Read to:`) to the `HEAD` you record first, judge each changed plan, council and review card finished, returned, removed or Skipped, read the Progress questions and the host's project memory files since the last digest, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout with its `Read to:` lines, committed with plain git and pushed (or, with no remote, say so in your report); stop when that date's digest exists. Every `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
 
 ## The running trial (first officer)
 

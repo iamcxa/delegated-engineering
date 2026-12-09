@@ -13,6 +13,8 @@ FAKE_PASEO = textwrap.dedent("""\
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
       "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '{"error": {}}'; exit 1 ;;
+      "schedule ls") [ -f "$SCHEDULES" ] && cat "$SCHEDULES" || echo '[]'; exit 0 ;;
+      "schedule create") [ -n "${FAIL_SCHEDULE:-}" ] && exit 1 ;;
       "plugin install") case "$3" in git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
     esac
     exit 0
@@ -27,7 +29,7 @@ def listing(identity, path):
 
 
 class Install(unittest.TestCase):
-    def run_script(self, ls=None, paseo=True, fail_git=False):
+    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
@@ -40,6 +42,10 @@ class Install(unittest.TestCase):
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(work)}
         if ls is not None:
             (work / "ls.json").write_text(ls + "\n")
+        env.update(extra or {})
+        if schedules is not None:
+            (work / "schedules.json").write_text(schedules)
+            env["SCHEDULES"] = str(work / "schedules.json")
         if fail_git:
             env["FAIL_GIT"] = "1"
         run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True)
@@ -115,6 +121,49 @@ class Install(unittest.TestCase):
         run, calls = self.run_script(paseo=False)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("Paseo is not on PATH", run.stdout)
+        self.assertEqual(calls, [])
+
+    def project(self):
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(folder)])
+        (folder / "docs/learn").mkdir(parents=True)
+        (folder / "docs/learn/README.md").write_text("---\n---\n")
+        return folder
+
+    def test_the_nightly_pass_is_scheduled_when_a_project_asks_for_it(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "Asia/Taipei"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        creates = [c for c in calls if c.startswith("paseo schedule create")]
+        self.assertEqual(len(creates), 1, calls)
+        self.assertIn('--cron 0 1 * * * --timezone Asia/Taipei', creates[0])
+        self.assertTrue(creates[0].endswith(f"--name de-nightly-pass-{folder.name} --cwd {folder} --archive-on-finish"), creates[0])
+        self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
+
+    def test_a_schedule_already_made_is_not_made_twice(self):
+        folder = self.project()
+        listed = json.dumps([{"id": "x", "name": f"de-nightly-pass-{folder.name}"}], indent=2)
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"}, schedules=listed)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse([c for c in calls if "schedule create" in c], calls)
+        self.assertIn("already scheduled", run.stdout)
+
+    def test_a_failed_schedule_does_not_fail_the_install(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC", "FAIL_SCHEDULE": "1"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("was not scheduled", run.stderr)
+        self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
+
+    def test_without_a_project_nothing_is_scheduled(self):
+        run, calls = self.run_script()
+        self.assertFalse([c for c in calls if "schedule" in c], calls)
+
+    def test_without_paseo_the_nightly_pass_says_so_and_the_install_succeeds(self):
+        folder = self.project()
+        run, calls = self.run_script(paseo=False, extra={"DE_NIGHTLY_PROJECT": str(folder)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("the nightly pass was not scheduled", run.stdout)
         self.assertEqual(calls, [])
 
 

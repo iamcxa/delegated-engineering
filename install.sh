@@ -2,6 +2,7 @@
 # One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
+# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone).
 set -euo pipefail
 
 repo=iamcxa/delegated-engineering
@@ -22,7 +23,23 @@ fi
 
 if ! command -v paseo >/dev/null 2>&1; then
   echo "Paseo is not on PATH: the watcher panel was not installed."
+  [ -z "${DE_NIGHTLY_PROJECT:-}" ] || echo "Paseo is not on PATH: the nightly pass was not scheduled; run it by hand (docs/learn/README.md, \"The nightly pass\")."
   exit 0
+fi
+if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
+  project=$(cd "$DE_NIGHTLY_PROJECT" 2>/dev/null && pwd) || project=
+  zone=${DE_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')}
+  name="de-nightly-pass-$(basename "${project:-none}")"
+  if [ -z "$project" ] || [ ! -f "$project/docs/learn/README.md" ]; then
+    echo "DE_NIGHTLY_PROJECT is not a project with docs/learn/README.md: the nightly pass was not scheduled." >&2
+  elif [ -z "$zone" ]; then
+    echo "The host's time zone could not be read; set DE_TIMEZONE=<iana> to schedule the nightly pass." >&2
+  elif paseo schedule ls --all --json 2>/dev/null | grep -Fq "\"name\": \"$name\""; then
+    echo "The nightly pass is already scheduled ($name)."
+  elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
+      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --archive-on-finish; then
+    echo "The nightly pass was not scheduled; the rest continues." >&2
+  fi
 fi
 source="git:$repo:paseo-plugin"
 ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
