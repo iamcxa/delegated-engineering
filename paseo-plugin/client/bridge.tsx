@@ -51,7 +51,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     return t('compactDays', { count: Math.floor(minutes / 1440) });
   };
   const agent = (value: BridgeCard['worker']) => value ? [value.name ?? value.id, value.status].filter(Boolean).join(' · ') : undefined;
-  const pr = (card: BridgeCard) => card.pr ? [`#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ') : undefined;
+  const pr = (card: BridgeCard) => card.pr ? [`#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined,
+    card.missing.pr === 'prReadFailed' || card.missing.pr === 'prNoState' ? say('bridgePrUnavailable') : undefined].filter(Boolean).join(' ') : undefined;
   const handled = (notice: BridgeCard['notices'][number]) => notice.acknowledgedAt ? say('bridgeAcknowledged', { time: stamp(notice.acknowledgedAt) ?? '' })
     : notice.actedAt ? say('bridgeActed', { time: stamp(notice.actedAt) ?? '', how: say('bridgeHow_' + notice.actedHow) }) : undefined;
   const noticeLine = (notice: BridgeCard['notices'][number]) => {

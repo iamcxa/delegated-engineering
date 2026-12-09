@@ -240,6 +240,8 @@ export type Notice = {
   notifiedAt?: string; acknowledgedAt?: string; actedAt?: string; actedHow?: string;
 };
 
+const actedHow = new Set(['status', 'waiting', 'commit']);
+
 export async function readNotices(stateDir: string): Promise<Notice[]> {
   let contents: string;
   try {
@@ -265,11 +267,13 @@ export async function readNotices(stateDir: string): Promise<Notice[]> {
         id, kind: row.kind, queuedAt: str('queued_at') ?? row.time, slug: str('slug'), stage: str('stage'),
         workflow: str('workflow'), root: str('root'),
       });
-    } else if (row.status === 'notified' || row.status === 'acknowledged' || (row.status === 'acted' && typeof row.how === 'string')) {
+    } else if (row.status === 'notified' || row.status === 'acknowledged' || row.status === 'acted') {
       const entry = later.get(id) ?? {};
       if (row.status === 'notified') entry.notified ??= row.time;
       else if (row.status === 'acted') {
-        if (!entry.acted) { entry.acted = row.time; entry.how = row.how as string; }
+        const valid = typeof row.how === 'string' && actedHow.has(row.how) && entry.notified && Date.parse(row.time) > Date.parse(entry.notified)
+          && (row.slug === undefined || row.slug === notices.get(id)?.slug);
+        if (valid && !entry.acted) { entry.acted = row.time; entry.how = row.how as string; }
       } else entry.acknowledged ??= row.time;
       later.set(id, entry);
     }

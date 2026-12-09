@@ -1157,6 +1157,16 @@ def queue_notice(recipient, host, message, kind, *, event_id=None, extra=None):
     return 0, event_id, ""
 
 
+ACTED_HOW = ("status", "waiting", "commit")
+
+
+def valid_after(at, earlier):
+    try:
+        return parse(at) > parse(earlier)
+    except ValueError:
+        return False
+
+
 def journal_read(stream):
     events = {}
     stream.seek(0)
@@ -1178,11 +1188,12 @@ def journal_read(stream):
                 continue
             if status == "acknowledged":
                 event["acknowledged_at"] = at
-            elif status == "acted" and isinstance(row.get("how"), str):
+            elif (status == "acted" and row.get("how") in ACTED_HOW and event.get("notified_at")
+                    and row.get("slug") in (None, event.get("slug")) and valid_after(at, event["notified_at"])):
                 event.setdefault("acted_at", at)
                 event.setdefault("acted_how", row["how"])
             elif status == "submission-started" and isinstance(row.get("sender"), str):
-                event.setdefault("submission", {"sender": row["sender"], "started_at": at})
+                event.setdefault("submission", {"sender": row["sender"], "started_at": at, "card_rev": row.get("card_rev")})
             elif isinstance(event.get("submission"), dict):
                 if status == "submission-receipt" and row.get("result") in ("accepted", "uncertain"):
                     event["submission"]["result"] = row["result"]
@@ -1368,6 +1379,10 @@ def wake_notice(a, sender, event_id):
                     sender_transition(stream, event_id, "acknowledged")
             log("STOPPED-WORK-DROPPED %s %s" % (event_id, stale))
             return
+    try:
+        revision = card_revision(event) if event.get("kind") == STOPPED_KIND else None
+    except StepFailed:
+        revision = None
     # Serialize the final acknowledgement check and attempt with other journal writers.
     # A missing or uncertain CLI receipt only permits native readback, never another send.
     with service_journal(write=True) as stream:
@@ -1376,7 +1391,7 @@ def wake_notice(a, sender, event_id):
         if (not current or not sendable(current, selected) or current.get("submission")
                 or backoff_closed(events, current)):
             return
-        sender_transition(stream, event_id, "submission-started", sender=sender)
+        sender_transition(stream, event_id, "submission-started", sender=sender, card_rev=revision)
         receipt = sender_paseo(a, "send", recipient, "--no-wait", "--behavior", "queue", "--prompt", prompt)
         accepted = (receipt.get("agentId") == recipient and receipt.get("status") == "queued"
                     and receipt.get("activeTurnBehavior") == "queue")
@@ -1648,20 +1663,24 @@ OWNER_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 INVALID_OWNER_LOGGED = set()
 
 
-def in_project(agent, root):
+def in_project(agent, root, roots):
+    """True when `root` is the most specific registered project root that contains the agent's working directory."""
     cwd = agent["cwd"]
-    return bool(root and cwd and (cwd == root or cwd.startswith(root + os.sep)))
+    inside = [r for r in set(roots) | {root} if cwd and r and (cwd == r or cwd.startswith(r + os.sep))]
+    return bool(root and inside and max(inside, key=len) == root)
 
 
-def wake_targets(notify, worktree, slug, agents, host, owner=None, root=None):
+def wake_targets(notify, worktree, slug, agents, host, owner=None, root=None, roots=None):
     """The agents a stopped card's notice may reach: whoever works in its worktree, and the card's first officer:
     the live agent inside the project root labelled `seat=<owner>` when the card names an owner, else the one named
-    by the parent label of a worker labelled with this card, else `notify`."""
+    by the parent label of a worker labelled with this card, else `notify`. An agent belongs to the most specific
+    registered project root that contains its working directory."""
     targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
     if host == "local":
+        roots = [os.path.realpath(p["root"]) for p in load_projects()] if roots is None else roots
         by_id = {a["id"]: a for a in agents}
         seated = {a["id"] for a in agents if owner and a["labels"].get("seat") == owner
-                  and a["status"] not in ("closed", "error") and in_project(a, root)}
+                  and a["status"] not in ("closed", "error") and in_project(a, root, roots)}
         officers = {a["labels"].get("paseo.parent-agent-id") for a in targets.values() if a["labels"].get("task") == slug}
         for officer in seated or {o for o in officers if o in by_id} or {notify}:
             targets.setdefault(officer, by_id.get(officer))
@@ -1676,8 +1695,11 @@ def recipient_gone(event):
         return None
     rel = event.get("worktree")
     worktree = os.path.realpath(os.path.join(root, rel)) if isinstance(rel, str) and rel else None
+    found = [c for c in working_cards(root, event["workflow"]) if c[0] == event.get("slug")] if event.get("workflow") else []
+    owner = found[0][3].get("owner") if found else event.get("owner")
+    owner = owner if isinstance(owner, str) and OWNER_RE.fullmatch(owner) else None
     if event.get("recipient") not in wake_targets(project["notify"], worktree, event.get("slug"), listed_agents(),
-                                                   project.get("notify_host", "local"), event.get("owner"), root):
+                                                   project.get("notify_host", "local"), owner, root):
         return "the card's first officer is now another agent"
     return None
 
@@ -1763,16 +1785,6 @@ def stopped_work_workflow(project, root, definition, limit, host, agents, t):
                                                      event_id if rc == 0 else ""))
 
 
-def card_fields_at(folder, sha, name):
-    """The `status` and `waiting` values the card file held at one commit."""
-    rc, out, _ = run_in(folder, ["git", "show", "%s:./%s" % (sha, name)])
-    head = re.match(r"---\r?\n(.*?)\r?\n---", out, re.S) if rc == 0 else None
-    fields = {}
-    for key, value in re.findall(r"(?m)^(status|waiting):[ \t]*(.*?)[ \t]*$", head[1] if head else ""):
-        fields[key] = value.strip("'\"")
-    return fields
-
-
 def card_commits(folder, names):
     """(sha, commit time) of every commit touching any of the paths, newest first."""
     rc, out, _ = run_in(folder, ["git", "log", "--format=%H%x09%cI", "--", *names])
@@ -1783,38 +1795,54 @@ def card_commits(folder, names):
     return commits
 
 
-def card_change(event, entity, ident):
-    """How a delivered notice's card changed after the delivery (`status`, `waiting` or `commit`), or None. Only a
-    commit of the card file later than the delivery counts, and it is compared with the card as of the delivery.
-    A card that is archived or gone counts as `status` only when the commit that archived or removed it is later."""
-    gone = entity is None or entity.get("archived")
-    try:
-        path = card_path(*ident)
-    except StepFailed:
-        path = event.get("card_path") if gone and isinstance(event.get("card_path"), str) else None
-        if path is None:
-            if gone:
-                return None
-            raise
-    folder, name = os.path.dirname(path), os.path.basename(path)
-    notified = parse(event["notified_at"])
-    if gone:
-        if name == "index.md":
-            folder, names = os.path.dirname(folder), [os.path.basename(folder) + "/index.md",
-                                                      "_archive/" + os.path.basename(folder) + "/index.md"]
-        else:
-            names = [name, "_archive/" + name]
-        newest = card_commits(folder, names)
-        return "status" if newest and newest[0][1] > notified else None
-    commits = card_commits(folder, [name])
-    if not commits or commits[0][1] <= notified:
+def card_fields_at(folder, sha, name):
+    """The `status`, `waiting` and `archived` values the card file held at one commit; None when the commit has no such file."""
+    rc, out, _ = run_in(folder, ["git", "show", "%s:./%s" % (sha, name)])
+    if rc != 0:
         return None
-    delivered = next((sha for sha, when in commits if when <= notified), None)
-    then = card_fields_at(folder, delivered, name) if delivered else {}
-    if entity.get("status") != then.get("status", event.get("stage")):
+    head = re.match(r"---\r?\n(.*?)\r?\n---", out, re.S)
+    fields = {}
+    for key, value in re.findall(r"(?m)^(status|waiting|archived):[ \t]*(.*?)[ \t]*$", head[1] if head else ""):
+        fields[key] = value.strip("'\"")
+    return fields
+
+
+def card_location(event, ident):
+    path = event.get("card_path") if isinstance(event.get("card_path"), str) else None
+    if path is None:
+        path = card_path(*ident)
+    return os.path.dirname(path), os.path.basename(path)
+
+
+def card_revision(event):
+    """The newest commit that touched the notice's card file, or None."""
+    folder, name = card_location(event, (event["root"], event["workflow"], event["slug"]))
+    commits = card_commits(folder, [name])
+    return commits[0][0] if commits else None
+
+
+def card_change(event, ident):
+    """How a delivered notice's card changed after the delivery (`status`, `waiting` or `commit`), or None. The card is
+    compared by commit identity with the revision recorded when the notice was sent, and only committed card states
+    decide the reason; a card that no longer exists at its newest commit, or carries `archived`, counts as `status`."""
+    try:
+        folder, name = card_location(event, ident)
+    except StepFailed:
+        return None
+    commits = card_commits(folder, [name])
+    delivered = (event.get("submission") or {}).get("card_rev")
+    if not commits or commits[0][0] == delivered:
+        return None
+    if not delivered and commits[0][1] <= parse(event["notified_at"]):
+        return None
+    then = card_fields_at(folder, delivered, name) if delivered else None
+    if then is None:
+        then = {"status": event.get("stage")}
+    now_fields = card_fields_at(folder, commits[0][0], name)
+    if now_fields is None or now_fields.get("archived") or now_fields.get("status") != then.get("status"):
         return "status"
-    waiting = card_waiting(entity.get("waiting"))
-    if waiting and waiting[1] > parse(event["queued_at"]) and entity.get("waiting") != then.get("waiting"):
+    waiting = card_waiting(now_fields.get("waiting"))
+    if waiting and waiting[1] > parse(event["queued_at"]) and now_fields.get("waiting") != then.get("waiting"):
         return "waiting"
     return "commit"
 
@@ -1827,7 +1855,6 @@ def acted_step(t):
             events = journal_read(stream)
     except FileNotFoundError:
         return
-    listings = {}
     for event in events.values():
         root, workflow, slug = event.get("root"), event.get("workflow"), event.get("slug")
         if (event.get("kind") != STOPPED_KIND or not event.get("notified_at") or event.get("acted_at")
@@ -1835,9 +1862,7 @@ def acted_step(t):
                                                                                   event.get("queued_at")))):
             continue
         try:
-            if (root, workflow) not in listings:
-                listings[(root, workflow)] = {c.get("slug"): c for c in card_listing(root, workflow)}
-            how = card_change(event, listings[(root, workflow)].get(slug), (root, workflow, slug))
+            how = card_change(event, (root, workflow, slug))
         except (StepFailed, ValueError) as e:
             log("ACTED-ERROR %s %s" % (slug, e))
             continue

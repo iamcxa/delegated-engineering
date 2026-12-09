@@ -436,25 +436,18 @@ test('pull request state is read once per card change and not again on later ref
   assert.deepEqual(seen, ['7', '8', '7']);
 });
 
-test('a failed pull request read is tried again after a minute, not on every refresh', async t => {
-  let answer: string | Error = new Error('offline');
-  const reader = new BridgeReader(async () => {
-    if (answer instanceof Error) throw answer;
-    return { stdout: answer };
-  });
+test('a failed pull request read is kept until its card changes, and the row says the state is unavailable', async t => {
+  const reader = new BridgeReader(async () => { throw new Error('offline'); });
   let clock = Date.now();
   t.mock.method(Date, 'now', () => clock);
   assert.equal(await reader.pullRequest(root, 7, 'f'), 'prReadFailed');
-  clock += 30_000;
+  clock += 3_600_000;
   assert.equal(await reader.pullRequest(root, 7, 'f'), 'prReadFailed');
   assert.equal(reader.ghCalls, 1);
-  answer = JSON.stringify({ number: 7, state: 'MERGED', isDraft: false });
-  clock += 31_000;
-  assert.deepEqual(await reader.pullRequest(root, 7, 'f'), { number: 7, state: 'merged', draft: false });
+  await reader.pullRequest(root, 7, 'changed');
   assert.equal(reader.ghCalls, 2);
-  clock += 3_600_000;
-  await reader.pullRequest(root, 7, 'f');
-  assert.equal(reader.ghCalls, 2);
+  const source = await readFile(new URL('../client/bridge.tsx', import.meta.url), 'utf8');
+  assert.match(source, /bridgePrUnavailable/u);
 });
 
 test('only an open card needs its pull request read', () => {
@@ -470,4 +463,42 @@ test('a waiting card line shows the reason and an acted-on notice shows how', as
   assert.match(source, /bridge-waiting-problem-/u);
   assert.match(source, /bridge-chip-waiting-/u);
   assert.doesNotMatch(source, /bridgeNoOwner|noowner/u);
+});
+
+test('a waiting field written as a folded, literal or continued YAML scalar is read whole, as Spacedock reads it', async t => {
+  const { project, git } = await workflows(t);
+  const until = '2099-12-10T08:00:00Z';
+  await writeFile(join(project, 'docs/dev/folded.md'), `---\ntitle: A\nstatus: build\nwaiting: >-\n  the captain's reply\n  until ${until}\n---\n`);
+  await writeFile(join(project, 'docs/dev/literal.md'), `---\ntitle: B\nstatus: build\nwaiting: |\n  the captain's reply\n  until ${until}\n---\n`);
+  await writeFile(join(project, 'docs/dev/plain.md'), `---\ntitle: C\nstatus: build\nwaiting: the captain's reply\n  until ${until}\nowner: seat-a\n---\n`);
+  await writeFile(join(project, 'docs/dev/single.md'), `---\ntitle: D\nstatus: build\nwaiting: a reply until ${until}\n---\n`);
+  git('add', '.');
+  git('commit', '-m', 'Record cards');
+  const read = await new CardReader().cards(project);
+  const bridge = buildBridge({ projectKey: 'k', root, cards: read.cards, workflows: read.workflows, agents: [], notices: [], prs: new Map(), now: Date.parse('2026-12-09T12:00:00Z') });
+  const by = (slug: string) => bridge.cards.find(entry => entry.slug === slug)!;
+  assert.equal(by('folded').waiting?.reason, "the captain's reply");
+  assert.equal(by('literal').waiting?.reason, "the captain's reply");
+  assert.equal(by('plain').waiting?.reason, "the captain's reply");
+  assert.equal(read.cards.find(entry => entry.slug === 'plain')?.owner, 'seat-a');
+  assert.equal(by('single').waiting?.reason, 'a reply');
+  assert.ok(['folded', 'literal', 'plain', 'single'].every(slug => by(slug).waitingProblem === undefined));
+});
+
+test('an acted record is applied only when its reason, card and time fit the delivered notice', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-acted-bad-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const at = (minute: number) => new Date(now + minute * 60_000).toISOString();
+  const id = 'c'.repeat(32);
+  const logged = { source: 'watcher', id, time: at(-30), status: 'logged', kind: 'stopped-work', slug: 'one', stage: 'build', workflow: join(root, 'docs/dev'), root, message: 'm', recipient: 'r', recipient_host: 'local' };
+  const rows = (...extra: object[]) => [logged, { source: 'watcher', id, time: at(-10), status: 'notified', message_id: 'x' }, ...extra]
+    .map(row => JSON.stringify(row)).join('\n') + '\n';
+  const acted = (extra: object) => ({ source: 'watcher', id, time: at(-5), status: 'acted', slug: 'one', how: 'commit', ...extra });
+  const read = async (...extra: object[]) => { await writeFile(join(dir, 'service-notices.jsonl'), rows(...extra)); return (await readNotices(dir))[0]!; };
+  assert.equal((await read(acted({ how: 'magic' }))).actedAt, undefined);
+  assert.equal((await read(acted({ slug: 'another' }))).actedAt, undefined);
+  assert.equal((await read(acted({ time: at(-20) }))).actedAt, undefined);
+  await writeFile(join(dir, 'service-notices.jsonl'), [JSON.stringify(acted({ time: at(-20) })), rows(acted({}))].join('\n'));
+  assert.equal((await readNotices(dir))[0]!.actedAt, at(-5));
+  assert.equal((await read(acted({}))).actedHow, 'commit');
 });

@@ -945,10 +945,18 @@ else:
         card.update(fields)
         self.write(status, configs)
 
-    def notified(self, event_id):
+    def revision(self, root, slug):
+        path = Path(json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"][slug])
+        out = subprocess.run(["git", "-C", str(path.parent), "log", "-1", "--format=%H", "--", path.name],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        return out or None
+
+    def notified(self, event_id, rev=None):
+        """Journal the delivery of a notice, recording the card revision the way the sender does."""
         stamp_now = datetime.now(timezone.utc).isoformat()
         with open(self.log, "a") as journal:
-            for row in ({"status": "submission-started", "sender": "svc"}, {"status": "notified", "message_id": "m"}):
+            for row in ({"status": "submission-started", "sender": "svc", "card_rev": rev},
+                        {"status": "notified", "message_id": "m"}):
                 journal.write(json.dumps({"source": "watcher", "id": event_id, "time": stamp_now, **row}) + "\n")
 
     def test_a_card_owner_receives_the_notice_before_the_worker_parent_and_the_fallback(self):
@@ -997,6 +1005,107 @@ else:
             self.assertIsNotNone(waiting("a review until 2026-12-10T08:00"))
             for bad in ("2027-02-30T10:00:00Z", "9999", "never", "2026-12-10", "2026-12-10T24:00:00Z", "2026-13-01T00:00:00Z"):
                 self.assertIsNone(waiting("a review until " + bad), bad)
+
+    def test_a_card_commit_in_the_same_second_as_the_delivery_is_acted_on(self):
+        self.install()
+        root = self.scratch_project("project", [("one", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        t = datetime.now(timezone.utc)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](t)
+            event_id = self.stopped()[0]["id"]
+            self.notified(event_id, self.revision(root, "one"))
+            delivered = datetime.fromisoformat(self.notices()[-1]["time"])
+            self.edit_card(root, "one", None, "note\n", delivered.replace(microsecond=0))
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+        self.assertEqual([row["how"] for row in self.notices() if row.get("status") == "acted"], ["commit"])
+
+    def test_the_acted_reason_comes_from_committed_card_states_only(self):
+        self.install()
+        root = self.scratch_project("project", [("one", "build"), ("two", "build"), ("three", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        t = datetime.now(timezone.utc)
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](t)
+            by_slug = {row["slug"]: row["id"] for row in self.stopped()}
+            for slug, event_id in by_slug.items():
+                self.notified(event_id, self.revision(root, slug))
+            paths = json.loads((self.root / "spacedock.json").read_text())[str(root)]["paths"]
+            later = datetime.now(timezone.utc) + timedelta(minutes=5)
+            self.edit_card(root, "one", None, "note\n", later)
+            self.edit_card(root, "two", None, "note\n", later)
+            Path(paths["one"]).write_text(Path(paths["one"]).read_text().replace("status: build", "status: verify"))
+            Path(paths["two"]).unlink()
+            Path(paths["three"]).unlink()
+            runtime["stopped_work_step"](t + timedelta(minutes=2))
+        rows = {row["slug"]: row["how"] for row in self.notices() if row.get("status") == "acted"}
+        self.assertEqual(rows, {"one": "commit", "two": "commit"}, "an uncommitted edit or removal decides nothing")
+
+    def test_an_acted_record_that_does_not_fit_its_notice_is_ignored(self):
+        self.install()
+        root = self.scratch_project("project", [("one", "build")], age=90)
+        self.set_agents(("chief", "idle", root))
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            event_id = self.stopped()[0]["id"]
+            before = datetime.now(timezone.utc) - timedelta(minutes=1)
+            with open(self.log, "a") as journal:
+                journal.write(json.dumps({"source": "watcher", "id": event_id, "time": before.isoformat(), "status": "acted", "how": "commit"}) + "\n")
+            self.notified(event_id, self.revision(root, "one"))
+            after = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+            with open(self.log, "a") as journal:
+                for row in ({"how": "magic"}, {"how": "commit", "slug": "another"}):
+                    journal.write(json.dumps({"source": "watcher", "id": event_id, "time": after, "status": "acted", **row}) + "\n")
+            event = json.loads(self.cli("journal", "--all").splitlines()[0])
+            self.assertNotIn("acted_at", event)
+            with open(self.log, "a") as journal:
+                journal.write(json.dumps({"source": "watcher", "id": event_id, "time": after, "status": "acted", "how": "status", "slug": "one"}) + "\n")
+            event = json.loads(self.cli("journal", "--all").splitlines()[0])
+            self.assertEqual(event["acted_how"], "status")
+
+    def test_a_queued_notice_is_dropped_when_the_cards_owner_changes_without_a_commit(self):
+        self.install()
+        sender = "service-fixture"
+        root = self.scratch_project("repo", [("card", "build")], age=90)
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "chief"}])
+        self.card_fields(root, "card", owner="seat-a")
+        self.set_agents(("chief", "idle", root), ("a-agent", "idle", root, {"seat": "seat-a"}), ("b-agent", "idle", root, {"seat": "seat-b"}))
+        policy = self.instance / "service-sender.json"
+        self.write(policy, {"agent_id": sender})
+        policy.chmod(0o600)
+        sent = []
+
+        def cli(_options, verb, recipient, *args):
+            if verb == "inspect":
+                return {"Id": recipient, "Archived": False, "Status": "idle"}
+            if verb == "logs":
+                return {}
+            sent.append(recipient)
+            return {}
+
+        with self.installed_runtime() as runtime, patch.dict(runtime, sender_paseo=cli):
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+            self.assertEqual([row["recipient"] for row in self.stopped()], ["a-agent"])
+            self.card_fields(root, "card", owner="seat-b")
+            for event_id in list(runtime["sender_pass"](SimpleNamespace(), sender)):
+                runtime["wake_notice"](SimpleNamespace(), sender, event_id)
+        self.assertEqual(sent, [])
+        self.assertIn("STOPPED-WORK-DROPPED", (self.instance / "state" / "alerts.log").read_text())
+
+    def test_a_seat_agent_in_a_nested_registered_project_is_not_the_parents_owner(self):
+        self.install()
+        root = self.scratch_project("outer", [("stuck", "build")], age=45)
+        child = self.scratch_project("outer/inner", [("other", "build")], age=45)
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "outer-fo"}, {"root": str(child), "notify": "inner-fo"}])
+        self.set_agents(("outer-fo", "idle", root), ("inner-fo", "idle", child), ("outer-seat", "idle", root, {"seat": "seat-x"}),
+                        ("inner-seat", "idle", child, {"seat": "seat-x"}))
+        with self.installed_runtime() as runtime:
+            runtime["stopped_work_step"](datetime.now(timezone.utc))
+        self.assertEqual(sorted(row["recipient"] for row in self.stopped() if row["slug"] == "stuck"), ["outer-seat"])
 
     def test_a_waiting_card_raises_no_notice_until_its_time(self):
         self.install()
@@ -1082,19 +1191,19 @@ else:
             # Changes made after the notice was queued and before it was delivered do not count.
             self.edit_card(root, "five", "status: build", "status: verify", t)
             self.card_fields(root, "five", status="verify")
-            self.edit_card(root, "six", None, "waiting: early until %s\n" % until, t)
+            self.edit_card(root, "six", "status: build", "status: build\nwaiting: early until %s" % until, t)
             self.card_fields(root, "six", waiting="early until " + until)
             self.leave(root, "seven", t, archive=True)
             self.leave(root, "eight", t)
-            for event_id in by_slug.values():
-                self.notified(event_id)
+            for slug, event_id in by_slug.items():
+                self.notified(event_id, self.revision(root, slug))
             runtime["stopped_work_step"](t + timedelta(minutes=2))
             self.assertEqual(acted(), {}, "a change before the delivery, or none, is not acted on")
             later = datetime.now(timezone.utc) + timedelta(minutes=5)
             self.edit_card(root, "one", None, "note\n", later)
             self.edit_card(root, "two", "status: build", "status: verify", later)
             self.card_fields(root, "two", status="verify")
-            self.edit_card(root, "three", None, "waiting: the captain until %s\n" % until, later)
+            self.edit_card(root, "three", "status: build", "status: build\nwaiting: the captain until %s" % until, later)
             self.card_fields(root, "three", waiting="the captain until " + until)
             self.edit_card(root, "five", None, "note\n", later)
             self.leave(root, "nine", later, archive=True)

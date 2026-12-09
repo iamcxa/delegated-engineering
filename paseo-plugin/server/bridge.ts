@@ -244,7 +244,7 @@ type Gh = (args: string[], cwd: string) => Promise<{ stdout: string }>;
 
 export class BridgeReader {
   private agents: { until: number; read: Promise<Agent[]> } | undefined;
-  private prs = new Map<string, { fingerprint: string; at: number; failed: boolean; read: Promise<PullRequest | string> }>();
+  private prs = new Map<string, { fingerprint: string; read: Promise<PullRequest | string> }>();
   ghCalls = 0;
 
   private gh: Gh;
@@ -267,19 +267,15 @@ export class BridgeReader {
   pullRequest(root: string, number: number, fingerprint: string) {
     const key = root + '#' + number;
     const cached = this.prs.get(key);
-    if (cached && cached.fingerprint === fingerprint && (!cached.failed || Date.now() - cached.at < 60_000)) return cached.read;
+    if (cached && cached.fingerprint === fingerprint) return cached.read;
     this.ghCalls += 1;
-    const entry = { fingerprint, at: Date.now(), failed: false, read: undefined as unknown as Promise<PullRequest | string> };
+    const entry = { fingerprint, read: undefined as unknown as Promise<PullRequest | string> };
     entry.read = this.gh(['pr', 'view', String(number), '--json', 'number,state,isDraft'], root)
       .then(({ stdout }): PullRequest | string => {
         const value = JSON.parse(stdout) as { number?: number; state?: string; isDraft?: boolean };
         return typeof value.number === 'number' && typeof value.state === 'string'
           ? { number: value.number, state: value.state.toLowerCase(), draft: value.isDraft === true } : 'prNoState';
-      }).catch((): string => 'prReadFailed')
-      .then(result => {
-        entry.failed = typeof result === 'string';
-        return result;
-      });
+      }).catch((): string => 'prReadFailed');
     this.prs.set(key, entry);
     return entry.read;
   }
