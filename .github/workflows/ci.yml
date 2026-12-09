@@ -158,8 +158,8 @@ jobs:
           npm test --prefix product-map
       - if: failure()
         run: |
-          echo '{"cards":[]}' > "$RUNNER_TEMP/m.json"
-          PRODUCT_MAP_FILE="$RUNNER_TEMP/m.json" JOURNEY_API_PORT=5959 JOURNEY_CANVAS_PORT=3939 timeout 75 node product-map/server/map-canvas.mjs 2>&1 | head -60 || true
+          echo '{"title":"t","cards":[],"placements":[]}' > "$RUNNER_TEMP/m.json"
+          HOME="$RUNNER_TEMP/home" PRODUCT_MAP_FILE="$RUNNER_TEMP/m.json" JOURNEY_API_PORT=5959 JOURNEY_CANVAS_PORT=3939 timeout 75 node product-map/server/map-canvas.mjs 2>&1 | head -60 || true
   plugin:
     needs: changes
     if: needs.changes.outputs.plugin == 'true'
