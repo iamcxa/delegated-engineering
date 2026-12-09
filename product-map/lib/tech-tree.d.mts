@@ -4,7 +4,8 @@ type Model = {
   dependencies?: { blocker: string; blocked: string }[]
 }
 export type Point = { x: number; y: number }
-export type Lane = { x: number | null; cards: string[]; more: number }
+export type LaneCard = { card: string; x: number; y: number }
+export type Lane = { x: number | null; cards: LaneCard[]; more: number }
 export type Prerequisite = { card: string; targetsReached: number; distance: number; startable: boolean }
 export const CARD_W: number
 export const CARD_H: number

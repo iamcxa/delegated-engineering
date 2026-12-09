@@ -59,10 +59,11 @@ test('two calls give identical coordinates', () => {
 
 test('focusLayout for 導航 puts 燃料泵 left and 緩衝, 點火 right', () => {
   const { positions, lanes, owners } = focusLayout(fixture(), 'b2')
-  assert.deepEqual(lanes.left.cards, ['s1'])
-  assert.deepEqual([...lanes.right.cards].sort(), ['s2', 's5'])
+  const ids = lane => lane.cards.map(c => c.card)
+  assert.deepEqual(ids(lanes.left), ['s1'])
+  assert.deepEqual(ids(lanes.right).sort(), ['s2', 's5'])
   assert.deepEqual(owners, ['o1'])
-  assert.ok(positions.s1.x < positions.b2.x && positions.s5.x > positions.s4.x && positions.s2.x > positions.s4.x)
+  assert.ok(lanes.left.cards[0].x < positions.b2.x && lanes.right.cards.every(c => c.x > positions.s4.x))
   assert.equal(positions.b2.y < positions.s4.y, true)
 })
 
@@ -73,6 +74,33 @@ test('a lane shows at most 5 cards and counts the rest', () => {
   const { lanes } = focusLayout(model, 'f')
   assert.equal(lanes.right.cards.length, LANE_LIMIT)
   assert.equal(lanes.right.more, 3)
+})
+
+test('a card in both lanes keeps a position in each', () => {
+  const model = {
+    title: 't',
+    cards: [card('focus', 'F'), card('leaf', 'L'), card('outside', 'O')],
+    placements: [{ board: 'star', card: 'focus' }, { board: 'focus', card: 'leaf' }, { board: 'star', card: 'outside', rank: 1 }],
+    dependencies: [{ blocker: 'focus', blocked: 'outside' }, { blocker: 'outside', blocked: 'leaf' }],
+  }
+  const { lanes, positions } = focusLayout(model, 'focus')
+  assert.deepEqual(lanes.left.cards.map(c => c.card), ['outside'])
+  assert.deepEqual(lanes.right.cards.map(c => c.card), ['outside'])
+  assert.equal(lanes.left.cards[0].x, lanes.left.x)
+  assert.equal(lanes.right.cards[0].x, lanes.right.x)
+  assert.notEqual(lanes.left.cards[0].x, lanes.right.cards[0].x)
+  assert.equal('outside' in positions, false)
+})
+
+test('a card with children is not ranked; its leaves are, with the distance through it', () => {
+  const model = {
+    title: 't',
+    cards: [card('target', 'T'), card('gate', 'G'), card('work', 'W')],
+    placements: [{ board: 'star', card: 'target' }, { board: 'star', card: 'gate', rank: 1 }, { board: 'gate', card: 'work' }],
+    dependencies: [{ blocker: 'gate', blocked: 'target' }],
+  }
+  const { ranked } = prerequisites(model, ['target'])
+  assert.deepEqual(ranked, [{ card: 'work', targetsReached: 1, distance: 2, startable: true }])
 })
 
 test('a card with two parents is laid out once under its first parent and carries the shared count', () => {

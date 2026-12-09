@@ -71,6 +71,7 @@ function ownersOf(ix, card) {
   return owners
 }
 
+// positions holds the subtree only; lane cards carry their own coordinates, because one outside card can sit in both lanes.
 export function focusLayout(model, card) {
   const ix = index(model)
   if (!ix.cards.has(card)) throw new Error(`unknown card: ${card}`)
@@ -93,8 +94,8 @@ export function focusLayout(model, card) {
     }
     const sorted = [...anchor.keys()].sort((a, b) => anchor.get(a) - anchor.get(b) || cmp(a, b))
     const shown = sorted.slice(0, LANE_LIMIT)
-    shown.forEach((id, i) => { positions[id] = { x, y: top - 8 + 24 + i * (CARD_H + 20) } })
-    return { x, cards: shown, more: sorted.length - shown.length }
+    const cards = shown.map((id, i) => ({ card: id, x, y: top - 8 + 24 + i * (CARD_H + 20) }))
+    return { x, cards, more: sorted.length - shown.length }
   }
   const rightX = Math.max(...xs) + shift + CARD_W + LANE_GAP
   const lanes = {
@@ -102,12 +103,13 @@ export function focusLayout(model, card) {
     right: right.length ? lane(right, 'blocked', 'blocker', rightX) : { x: null, cards: [], more: 0 },
   }
   const otherBlockers = {}
-  for (const id of lanes.right.cards) {
+  for (const { card: id } of lanes.right.cards) {
     otherBlockers[id] = new Set(ix.dependencies.filter(d => d.blocked === id && !inside.has(d.blocker)).map(d => d.blocker)).size
   }
   return { positions, lanes, owners: ownersOf(ix, card), otherBlockers }
 }
 
+// Only leaves are ranked: a card with children has no work of its own, so its leaves are listed with the reach and distance through it.
 export function prerequisites(model, targets) {
   const ix = index(model)
   const children = new Map([...ix.children].map(([id, list]) => [id, new Set(list)]))
