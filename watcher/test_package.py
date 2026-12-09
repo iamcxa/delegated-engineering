@@ -3106,7 +3106,10 @@ if command == 'question remove':
 if command == 'deliverable add':
     data['n'] += 1
     ident = 'D%d' % data['n']
-    data.setdefault('deliverables', {})[ident] = {'title': args[2], 'path': args[3], 'kind': option('--kind')}
+    # the real command stores a path inside the run's root relative to it, and shows it so
+    absolute = os.path.abspath(args[3])
+    inside = os.path.relpath(absolute, os.getcwd())
+    data.setdefault('deliverables', {})[ident] = {'title': args[2], 'path': absolute if inside.startswith('..') else inside, 'kind': option('--kind')}
     done('Added %s: %s' % (ident, args[2]))
 if command == 'deliverable remove':
     if args[2] not in data.get('deliverables', {}):
@@ -3859,8 +3862,8 @@ done('unknown command ' + command, 1)
         self.assertIn("任務指標", (out / "report.html").read_text())
         published = repo.resolve() / "progress-files" / "task-metrics"
         (first,) = self.board(repo)["deliverables"].items()
-        self.assertEqual((first[1]["kind"], first[1]["path"]), ("report", str(published / "report.html")),
-                         "the page is registered from inside the worktree, the only place the panel opens one from")
+        self.assertEqual((first[1]["kind"], first[1]["path"]), ("report", "progress-files/task-metrics/report.html"),
+                         "the page is registered from inside the worktree, shown root-relative as the real command does")
         self.assertEqual((published / "report.html").read_text(), (out / "report.html").read_text())
         self.assertEqual(json.loads((published / "metrics-latest.json").read_text())["tasks"], data["tasks"])
         self.cli("metrics", "run")
@@ -3955,11 +3958,13 @@ done('unknown command ' + command, 1)
         self.metrics_cfg()
         home = self.root / "gh-home"
         (home / ".local" / "bin").mkdir(parents=True)
+        (home / "empty").mkdir()
         gh = home / ".local" / "bin" / "gh"
         gh.write_text("#!/bin/sh\n")
         gh.chmod(0o755)
-        self.assertEqual(self.metrics.find_gh({"PATH": "/usr/bin:/bin"}, str(home), ("/no/such/gh", "~/.local/bin/gh")), str(gh))
-        self.assertEqual(self.metrics.find_gh({"PATH": "/usr/bin:/bin", "WATCHER_GH": "/x/gh"}, str(home), ("~/.local/bin/gh",)), "/x/gh")
+        self.assertEqual(self.metrics.find_gh({"PATH": str(home / "empty")}, str(home), ("/no/such/gh", "~/.local/bin/gh")), str(gh))
+        self.assertEqual(self.metrics.find_gh({"PATH": str(home / "empty")}, str(home), ("/no/such/gh",)), "gh", "nothing found: the bare name")
+        self.assertEqual(self.metrics.find_gh({"PATH": str(home / "empty"), "WATCHER_GH": "/x/gh"}, str(home), ("~/.local/bin/gh",)), "/x/gh")
 
     def test_metrics_merge_times_that_cannot_be_read_are_logged_once_a_day(self):
         self.metrics_run_setup()

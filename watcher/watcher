@@ -2700,6 +2700,16 @@ def metrics_publish(root, out):
     return os.path.join(folder, "report.html")
 
 
+def metrics_listed(line, kept, root):
+    """Whether a `Latest deliverables` line is the one recorded: the id, the title and the same file. The command
+    stores a path inside the run's root relative to it and shows it so, so either form is compared relative."""
+    head = "%s  %s: " % (kept["id"], METRICS_TITLE)
+    if not line.startswith(head) or not kept.get("path"):
+        return False
+    rel = lambda p: os.path.relpath(p, root) if os.path.isabs(p) and p.startswith(root + os.sep) else p
+    return rel(line[len(head):]) == rel(kept["path"])
+
+
 def metrics_deliverable(t, cwd, workspace, out, record_path):
     """Replace yesterday's deliverable with today's in the run the project's `progress_workspace` is shown; never a
     second one and never a new run. Yesterday's is removed only when the run still lists that id with this title and
@@ -2715,7 +2725,7 @@ def metrics_deliverable(t, cwd, workspace, out, record_path):
                   % (workspace, os.path.basename(cwd)))
         return None
     kept = jread(record_path)
-    if kept.get("id") and "%s  %s: %s" % (kept["id"], METRICS_TITLE, kept.get("path")) in view["deliverables"]:
+    if kept.get("id") and any(metrics_listed(line, kept, cwd) for line in view["deliverables"]):
         rc, text = progress_call(cwd, ["deliverable", "remove", kept["id"]])
         if rc != 0 and "No deliverable" not in text:
             raise StepFailed("progress deliverable remove exit %s: %s" % (rc, text.strip()[:160]))
