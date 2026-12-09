@@ -101,3 +101,4 @@ Run from the repository root.
 12. `grep -c "opens a review of the task's pull request" workflows/dev/workflow/README.md` prints `1`, and ``grep -c 'A new head returns to `intake`' workflows/review/workflow/README.md`` prints `1`.
 13. `grep -c 'spacedock new <task-slug> --workflow-dir' workflows/plan/workflow/README.md` prints `1`.
 14. ``grep -c 'the same `Hurt:` or `Skipped:` appears' workflows/learn/skills/learn/SKILL.md`` prints `1`, and ``grep -c '`ruled`: do what the choice says' workflows/council/skills/council/SKILL.md`` prints `1`.
+15. `grep -c 'files the change as a development task' workflows/learn/workflow/README.md` prints `1`.

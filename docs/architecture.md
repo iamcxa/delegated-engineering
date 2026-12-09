@@ -51,7 +51,7 @@ flowchart TB
   PG -.->|also call directly| outside
 ```
 
-Arrows only point down. Hooks reach outside tools only through a program; pages and skills may also call them directly. `bin/de` and `scripts/` call each other (`learn.py` runs `de check rulings`; `de check map` and `de progress` run `scripts/de_map.mjs`). Detail: [the `de` command](reference/de-command.md), [scripts and hooks](reference/scripts-and-hooks.md).
+Among these boxes the arrows only point down. Hooks reach outside tools only through a program; pages and skills may also call them directly. What starts the callers is not drawn: the agent host runs the hooks, and CI and the git pre-push hook run `bin/de` and the scripts. `bin/de` and `scripts/` call each other (`learn.py` runs `de check rulings`; `de check map` and `de progress` run `scripts/de_map.mjs`). Detail: [workflows](reference/workflows.md) for the pages and skills, [the `de` command](reference/de-command.md), [scripts and hooks](reference/scripts-and-hooks.md).
 
 ## Flow
 
@@ -73,4 +73,4 @@ flowchart TB
   CAP -.->|gate: proposed, if PROTOCOL keeps it his| learn
 ```
 
-Work enters at `plan`, becomes dev tasks, is reviewed and merged, and ends as a learning entry that may start a change of the method; a review can also be entered with no dev task. The council is three models of three families that rule the questions PROTOCOL does not keep the Captain's. The Captain decides at the three gates (dotted). The stage order and the loops inside each workflow are only in [workflows](reference/workflows.md).
+Work enters at `plan`, becomes dev tasks, is reviewed and merged, and ends as a learning entry that may start a change of the method; a review can also be entered with no dev task. The council is three models of three families that rule the questions PROTOCOL does not keep the Captain's. The Captain decides at the three gates (dotted) and on what PROTOCOL keeps first-hand. The stage order and the loops inside each workflow are only in [workflows](reference/workflows.md).
