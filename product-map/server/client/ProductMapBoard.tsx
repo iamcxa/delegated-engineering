@@ -1160,9 +1160,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const onToolKey = (event: KeyboardEvent) => {
    if (event.isComposing || typing(event) || event.metaKey || event.ctrlKey || event.altKey) return
    const key = event.key.toLowerCase()
-   // Space still presses a button or menu item elsewhere; on a card or the shelf it is the hand.
+   // Space still presses a button or menu item elsewhere; on a card, the shelf or a header button it is the hand.
    const target = event.target as HTMLElement | null
-   if (key === ' ' && target?.closest('button, a, [role="button"], [role="menuitem"], [role="option"]') && !target.closest('.tt-node, .tt-lane-card, .map-tool-shelf')) return
+   const headerButton = target?.closest('.map-canvas-header') && !target.closest('[role="menu"], [role="listbox"]')
+   if (key === ' ' && target?.closest('button, a, [role="button"], [role="menuitem"], [role="option"]') && !headerButton && !target.closest('.tt-node, .tt-lane-card, .map-tool-shelf')) return
    const run = key === ' ' ? () => setSpaceHeld(true) : key === 'v' ? selectTool : key === 'h' ? handTool : key === 'f' ? focusKey : key === 'p' ? pathKey
     : key === 'escape' && pick ? () => setPick(null) : null
    if (!run) return
