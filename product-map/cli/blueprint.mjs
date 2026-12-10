@@ -59,8 +59,12 @@ function canvasFiles(mapFile) {
     return undefined
   }
   const running = recorded((pid) => ps('-o', 'command=', '-p', String(pid)).includes(`server/map-canvas.mjs ${tag}`))
-  // The record of a launcher that died alone: its service or page still runs in its process group. A reused group id is told apart by those commands.
-  const orphaned = recorded((pid) => ps('-A', '-o', 'pgid=,command=').split('\n').some((line) => Number.parseInt(line, 10) === pid && (line.includes('server/canvas-server.ts') || line.includes(`${join(packageDir, 'node_modules', '.bin', 'vite')} dev`))))
+  // The record of a launcher that died alone: its service or page still runs in its process group. A reused group id is told apart by those commands, and by having no launcher.
+  const orphaned = recorded((pid) => {
+    const members = ps('-A', '-o', 'pgid=,command=').split('\n').filter((line) => Number.parseInt(line, 10) === pid)
+    const vite = `${join(packageDir, 'node_modules', '.bin', 'vite')} dev`
+    return !members.some((line) => line.includes('server/map-canvas.mjs')) && members.some((line) => line.includes('server/canvas-server.ts') || line.includes(vite))
+  })
   return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned }
 }
 
