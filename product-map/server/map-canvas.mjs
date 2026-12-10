@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const port = (name, fallback) => {
@@ -39,7 +40,7 @@ for (const [name, child] of children) {
   child.stdout?.on('data', (chunk) => {
     if (up.has(name)) return
     seen = (seen + chunk).slice(-4096)
-    if (seen.includes(listening[name])) up.add(name)
+    if (stripVTControlCharacters(seen).includes(listening[name])) up.add(name)
   })
 }
 const running = (child) => child.pid !== undefined && child.exitCode === null && child.signalCode === null

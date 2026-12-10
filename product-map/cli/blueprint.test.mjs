@@ -522,6 +522,26 @@ test('a taken page port stops the service too', async () => {
   assert.equal(await closed(apiPort), 'closed')
 })
 
+test('the launcher finds an address its child prints with colour codes inside it', async () => {
+  const fake = join(dir, 'coloured')
+  for (const sub of ['server', 'node_modules/.bin']) mkdirSync(join(fake, sub), { recursive: true })
+  copyFileSync(join(root, 'server/map-canvas.mjs'), join(fake, 'server/map-canvas.mjs'))
+  symlinkSync(join(root, 'node_modules/tsx'), join(fake, 'node_modules/tsx'))
+  const answer = (port, line) => `require('node:http').createServer((q, r) => r.end(JSON.stringify({ file: process.env.PRODUCT_MAP_FILE }))).listen(Number(process.env.${port}), '127.0.0.1', () => console.log(${line}))\n`
+  writeFileSync(join(fake, 'server/canvas-server.ts'), answer('JOURNEY_API_PORT', "'service on 127.0.0.1:' + process.env.JOURNEY_API_PORT"))
+  // vite bolds the port inside the address, so the codes split the text the launcher looks for.
+  writeFileSync(join(fake, 'node_modules/.bin/vite'), `#!${process.execPath}\n` + answer('JOURNEY_CANVAS_PORT', "'http://127.0.0.1:\\x1b[1m' + process.env.JOURNEY_CANVAS_PORT + '\\x1b[22m/'"))
+  chmodSync(join(fake, 'node_modules/.bin/vite'), 0o755)
+  const mapFile = join(dir, 'coloured.json')
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const pagePort = await freePort()
+  const launcher = spawn(process.execPath, ['server/map-canvas.mjs'], { cwd: fake, env: { ...launchEnv(pagePort), PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(await freePort()) }, stdio: ['ignore', 'pipe', 'ignore'] })
+  services.push(launcher)
+  await opened(launcher)
+  launcher.kill('SIGTERM')
+  await new Promise((done) => launcher.once('exit', done))
+})
+
 test('start does not call a canvas running when only its service answers', async () => {
   const mapFile = join(dir, 'halfway.json')
   writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
