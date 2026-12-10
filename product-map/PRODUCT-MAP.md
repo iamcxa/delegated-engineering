@@ -16,13 +16,14 @@ In a checkout, `npm ci` here and `node cli/blueprint.mjs` work the same. Import 
 node lib/product-map-file.mjs import /path/to/board.json /path/to/data/product-map.json
 ```
 
-Ask the command line how to start the canvas for that file, then run the command it prints in its own terminal and leave it running:
+Start the canvas for that file; the command returns once the service and the page both answer, and the canvas keeps running in the background:
 
 ```sh
 blueprint --map /path/to/data/product-map.json start
+blueprint --map /path/to/data/product-map.json stop
 ```
 
-That command runs the service and its page together and prints the page address once both answer; Ctrl+C stops both. Run `start` again to see whether the canvas answers and at which address. The ports default to 5858 for the service and 3737 for the page; put `JOURNEY_API_PORT=<port>` or `JOURNEY_CANVAS_PORT=<port>` before `start` to choose others.
+`start` prints the page address; run again, it reports the running canvas and starts nothing. `stop` ends the canvas that `start` started. The ports default to 5858 for the service and 3737 for the page; put `JOURNEY_API_PORT=<port>` or `JOURNEY_CANVAS_PORT=<port>` before `start` to choose others.
 
 Open the address it printed. On a writable board, choose 「＋卡片」 in the canvas toolbar, type the card's text and choose 「確認新增」 or press Enter. Use 「取消」 or Escape to close an unsent form. The card appears on the current board and opens into its own empty board. If the result is uncertain, retry from the same form or reopen the board to see what was saved.
 
