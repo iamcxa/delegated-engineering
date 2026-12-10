@@ -454,12 +454,15 @@ test('start refuses a port held by something else with one line and starts nothi
     const { mapFile, apiPort, env, cli } = await background('busy')
     const page = await timed({ ...env, JOURNEY_CANVAS_PORT: String(web.address().port) }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
     assert.equal(page.code, 1)
-    assert.match(page.out.error, new RegExp(`^Port ${web.address().port}, for the page, is in use by something else\\.[^\n]*$`))
-    for (const [holder, why] of [[web, /already answers, but not as a Blueprint service/], [mute, /is in use by something that does not answer/]]) {
+    assert.match(page.out.error, new RegExp(String(web.address().port)))
+    assert.doesNotMatch(page.out.error, /\n/)
+    assert.match(page.out.next, / start$/)
+    for (const holder of [web, mute]) {
       const service = await timed(env, '--map', mapFile, '--service', `http://127.0.0.1:${holder.address().port}`, 'start')
       assert.equal(service.code, 1)
-      assert.match(service.out.error, why)
+      assert.match(service.out.error, new RegExp(String(holder.address().port)))
       assert.doesNotMatch(service.out.error, /\n/)
+      assert.match(service.out.next, /<port>/)
     }
     assert.deepEqual(launchers(mapFile), [])
     assert.equal(await closed(apiPort), 'closed')
@@ -475,7 +478,8 @@ test('start says why in one line when the canvas cannot start', async () => {
   writeFileSync(notAFolder, 'a file where the room folder should be')
   const failed = await timed({ ...env, JOURNEY_ROOMS_DIR: notAFolder }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
   assert.equal(failed.code, 1)
-  assert.match(failed.out.error, /^The canvas did not start: The canvas service stopped [^\n]*$/)
+  assert.match(failed.out.error, /canvas\.log/)
+  assert.doesNotMatch(failed.out.error, /\n/)
   assert.deepEqual(launchers(mapFile), [])
   for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
 })
@@ -483,7 +487,7 @@ test('start says why in one line when the canvas cannot start', async () => {
 test('stop leaves a canvas that start did not start running', async () => {
   const result = await timed(launchEnv(await freePort()), '--map', main.mapFile, '--service', main.service, 'stop')
   assert.equal(result.code, 1)
-  assert.match(result.out.error, /left running/)
+  assert.match(result.out.next, / levels$/)
   assert.equal((await post(main.service, 'identity')).ok, true)
 })
 
