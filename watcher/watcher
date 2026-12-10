@@ -2451,8 +2451,9 @@ def progress_read(cwd):
         raise StepFailed("progress show exit %s: %s" % (rc, text.strip()[:120]))
     # A finished run shows as `Finished <when>: <outcome>` and `This run is closed.` with exit 0; a write to it is
     # refused with `The run "<title>" is finished.`
-    closed = bool(re.search(r"^(?:Finished .+: |This run is closed\.)", text, re.M))
-    view = {"norun": "No run yet" in text or "is finished" in text or closed, "tickets": [], "waiting": [], "answered": [],
+    # Only the lines the command prints at the left margin say so: a title that holds these words is indented.
+    closed = bool(re.search(r"^(?:No run yet\.|Finished .+: |This run is closed\.)", text, re.M))
+    view = {"norun": closed, "tickets": [], "waiting": [], "answered": [],
             "deliverables": []}
     part = None
     for line in text.splitlines():
@@ -2664,6 +2665,11 @@ def local_day(t):
     return t.astimezone().date().isoformat()
 
 
+def metrics_out_dir(name, root):
+    """One state folder for each project root, not for each folder name: two projects may share a name."""
+    return os.path.join(METRICS_DIR, "%s-%s" % (safe_name(name), hashlib.sha256(root.encode()).hexdigest()[:8]))
+
+
 def metrics_workflow_state(root):
     """The state checkout of the project's dev workflow (`docs/dev/.spacedock-state`), else the only one, else
     None: the other workflows (council, learn, plan, review) keep cards of their own, not the tasks measured."""
@@ -2748,7 +2754,7 @@ def metrics_run(t):
         log("METRICS-ERROR projects: %s" % str(e)[:200])
         return ["projects: %s" % e]
     for name, root, state, workspace in projects:
-        out = os.path.join(METRICS_DIR, safe_name(name))
+        out = metrics_out_dir(name, root)
         try:
             cfg = metrics.build_cfg(root, state, out)
             result = metrics.write_outputs(cfg, out)
@@ -3267,7 +3273,7 @@ def cmd_tick(a):
             log("TICK-ERROR stopped_work_step %s" % type(e).__name__)
         try:
             metrics_step(now())
-        except Exception as e:  # the daily table must not stop the pass
+        except Exception as e:
             log("TICK-ERROR metrics_step %s" % type(e).__name__)
         try:
             jnote = jobs_step(now())

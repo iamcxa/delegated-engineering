@@ -73,8 +73,6 @@ def stream(path):
         return
 
 
-# ------------------------------------------------------------------ cards and state history
-
 def state_commits(cfg):
     rc, out = run(["git", "-C", cfg["state_dir"], "log", "--all", "--format=%H%x09%cI%x09%s"], timeout=120)
     found = {}
@@ -176,8 +174,6 @@ def task_end(cfg, slug, start, commits, learn, cache):
     return (later[0], "first commit entering learn (no merge found)") if later else (None, None)
 
 
-# ------------------------------------------------------------------ Progress logs
-
 def slug_of_path(path):
     if not isinstance(path, str) or not path.endswith(".md"):
         return None
@@ -231,18 +227,38 @@ def load_stores(cfg):
     return stores
 
 
-def questions_by_task(stores, slugs):
+ASK_LAG = dt.timedelta(minutes=2)
+
+
+def asking_turn_slug(asked, at):
+    """The one task the main first officer's turn that asked at `at` names, else None."""
+    named = {slug for start, end, slug in asked if start - ASK_LAG <= at <= end + ASK_LAG}
+    return named.pop() if len(named) == 1 else None
+
+
+def questions_by_task(stores, slugs, asked=(), shared_stores=()):
+    """({slug: [questions]}, [unattributed questions of `shared_stores`]). A question belongs to the task the turn
+    that asked it names (`asked`: (start, end, slug) of main-FO turns that asked through Progress), else to the task
+    of its ticket or a slug in its text; one that no task claims is left for the day's shared wait."""
     patterns = {s: slug_pattern(s) for s in slugs}
     out = {s: [] for s in slugs}
+    unclaimed = []
     for st in stores:
         for q in st.asks:
             if q["id"] in st.removed:
                 continue
-            hit = {st.ticket_slug(q["ticket"], q["at"])} if q["ticket"] else set()
-            hit |= {s for s, p in patterns.items() if p.search(q["text"])}
+            by_turn = asking_turn_slug(asked, q["at"]) if st in shared_stores else None
+            if by_turn in out:
+                hit = {by_turn}
+            else:
+                hit = {st.ticket_slug(q["ticket"], q["at"])} if q["ticket"] else set()
+                hit |= {s for s, p in patterns.items() if p.search(q["text"])}
+            rec = {"at": q["at"], "answered": st.answer_after(q["id"], q["at"]), "id": q["id"], "store": st.name}
+            if not hit & set(slugs) and st in shared_stores:
+                unclaimed.append(rec)
             for s in hit & set(slugs):
-                out[s].append({"at": q["at"], "answered": st.answer_after(q["id"], q["at"]), "id": q["id"], "store": st.name})
-    return out
+                out[s].append(rec)
+    return out, unclaimed
 
 
 def merge_intervals(intervals):
@@ -256,8 +272,6 @@ def merge_intervals(intervals):
             cur[1] = max(cur[1], b)
     return total + (minutes(*cur) if cur else 0.0)
 
-
-# ------------------------------------------------------------------ agent tokens
 
 def add_tokens(total, usage):
     for k in TOKEN_KEYS:
@@ -373,7 +387,7 @@ def family(provider):
     return "claude" if re.search(r"(^|-)claude($|-)", provider or "") or provider == "claude" else None
 
 
-def named_agents(cfg, slugs, earliest):
+def named_agents(cfg, slugs, earliest, skip=()):
     """Agents that name a task slug in their title, else in their first prompt: [{slug, created, provider, usage}]."""
     patterns = {s: slug_pattern(s) for s in slugs}
 
@@ -389,7 +403,7 @@ def named_agents(cfg, slugs, earliest):
         except (OSError, ValueError, KeyError, TypeError):
             continue
         fam, sid = family(rec.get("provider")), session_of(rec)
-        if created < earliest or fam is None or sid is None or cfg["repo_name"] not in str(rec.get("cwd") or ""):
+        if created < earliest or fam is None or sid is None or sid in skip or cfg["repo_name"] not in str(rec.get("cwd") or ""):
             continue
         slug = first_hit(str(rec.get("title") or "")) or first_hit(first_prompt(cfg, fam, sid))
         if slug:
@@ -410,8 +424,6 @@ def token_sum(agents):
     total["total_without_cache_read"] = total["input"] + total["output"] + total["cache_creation"]
     return total
 
-
-# ------------------------------------------------------------------ the main first officer's sessions
 
 def is_captain_row(d):
     if d.get("type") != "user" or d.get("isMeta") or d.get("isCompactSummary") or d.get("origin") or d.get("isSidechain"):
@@ -468,7 +480,7 @@ def read_session(path):
             continue
         if is_user_input(d):
             close()
-            cur = {"start": at, "end": None, "usage": {}, "text": [], "handover": set(), "final": "", "progress_ask": False}
+            cur = {"start": at, "end": None, "usage": {}, "text": [], "handover": set(), "final": "", "progress_ask": False, "ask_times": []}
             if is_captain_row(d):
                 captain.append(at)
         elif d.get("type") == "assistant" and cur is not None and not d.get("isSidechain"):
@@ -487,6 +499,8 @@ def read_session(path):
                     kind = handover_kind(b)
                     if kind:
                         cur["handover"].add(kind)
+                    if kind == "progress":
+                        cur["ask_times"].append(at)
     close()
     return captain, turns, cwd
 
@@ -531,24 +545,52 @@ def turn_slugs(turn, patterns, stores, tasks, at):
     return names
 
 
+def main_stores(cfg, stores):
+    return [s for s in stores if s.name.startswith(cfg["repo_name"] + "-")] or stores
+
+
+def subagent_usage(path):
+    """(first timestamp, first prompt, {message id: usage}) of one subagent transcript."""
+    first, prompt, usage = None, "", {}
+    for d in stream(path):
+        if first is None:
+            try:
+                first = parse_ts(d["timestamp"])
+            except (KeyError, ValueError):
+                pass
+        m = d.get("message")
+        if d.get("type") == "user" and not prompt and isinstance(m, dict):
+            c = m.get("content")
+            prompt = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+        if d.get("type") == "assistant" and isinstance(m, dict) and isinstance(m.get("usage"), dict):
+            usage[m.get("id") or d.get("uuid")] = m["usage"]
+    return first, prompt, usage
+
+
 def first_officer(cfg, tasks, stores, zone, since):
-    """Per-task and shared (per local day) tokens of the main first officer, and his waits in chat."""
+    """Per-task and shared (per local day) tokens of the main first officer and of its own subagents, his waits in
+    chat, and the turns that asked through Progress."""
     patterns = {s: slug_pattern(s) for s in tasks}
-    main = [s for s in stores if s.name.startswith(cfg["repo_name"] + "-")] or stores
+    main = main_stores(cfg, stores)
     tok, tok_shared = {}, {}
-    waits, waits_shared = {}, []
+    waits, waits_shared, asked = {}, [], []
     sessions = main_fo_sessions(cfg, since)
+
+    def count(usage, names, at):
+        total = dict.fromkeys(TOKEN_KEYS, 0)
+        for u in usage.values():
+            add_tokens(total, {"input": u.get("input_tokens"), "output": u.get("output_tokens"),
+                               "cache_read": u.get("cache_read_input_tokens"), "cache_creation": u.get("cache_creation_input_tokens")})
+        if usage:
+            bucket = tok.setdefault(next(iter(names)), dict.fromkeys(TOKEN_KEYS, 0)) if len(names) == 1 else \
+                tok_shared.setdefault(day_of(at, zone), dict.fromkeys(TOKEN_KEYS, 0))
+            add_tokens(bucket, total)
     for sess in sessions:
         for t in sess["turns"]:
             names = turn_slugs(t, patterns, main, tasks, t["end"])
-            usage = dict.fromkeys(TOKEN_KEYS, 0)
-            for u in t["usage"].values():
-                add_tokens(usage, {"input": u.get("input_tokens"), "output": u.get("output_tokens"),
-                                   "cache_read": u.get("cache_read_input_tokens"), "cache_creation": u.get("cache_creation_input_tokens")})
-            if t["usage"]:
-                bucket = tok.setdefault(next(iter(names)), dict.fromkeys(TOKEN_KEYS, 0)) if len(names) == 1 else \
-                    tok_shared.setdefault(day_of(t["end"], zone), dict.fromkeys(TOKEN_KEYS, 0))
-                add_tokens(bucket, usage)
+            count(t["usage"], names, t["end"])
+            if len(names) == 1:
+                asked.extend((at, at, next(iter(names))) for at in t["ask_times"])
             if names_him(t):
                 later = [c for c in sess["captain"] if c > t["end"]]
                 if later:
@@ -557,7 +599,13 @@ def first_officer(cfg, tasks, stores, zone, since):
                         waits.setdefault(next(iter(names)), []).append(iv)
                     else:
                         waits_shared.append(iv)
-    return {"sessions": len(sessions), "tokens": tok, "tokens_shared": tok_shared, "waits": waits, "waits_shared": waits_shared}
+        for sub in sorted(glob.glob(os.path.join(glob.escape(sess["path"][:-len(".jsonl")]), "subagents", "*.jsonl"))):
+            first, prompt, usage = subagent_usage(sub)
+            if first is not None:
+                count(usage, {s for s, p in patterns.items() if p.search(prompt)}, first)
+    ids = {os.path.basename(s["path"])[:-len(".jsonl")] for s in sessions}
+    return {"sessions": len(sessions), "session_ids": ids, "tokens": tok, "tokens_shared": tok_shared, "waits": waits,
+            "waits_shared": waits_shared, "asked": asked}
 
 
 def split_by_day(intervals, zone):
@@ -577,8 +625,6 @@ def spent(usage):
     return None if usage is None else usage["input"] + usage["output"] + usage["cache_creation"]
 
 
-# ------------------------------------------------------------------ the computation
-
 def compute(cfg):
     zone, since = cfg["zone"], cfg["since"]
     commits = state_commits(cfg)
@@ -593,10 +639,11 @@ def compute(cfg):
         pass
     stores = load_stores(cfg)
     slugs = sorted(starts)
-    qs = questions_by_task(stores, slugs)
-    agents = named_agents(cfg, slugs, min(starts.values()) - dt.timedelta(days=1)) if slugs else []
     fo = first_officer(cfg, set(slugs), stores, zone, since) if slugs else \
-        {"sessions": 0, "tokens": {}, "tokens_shared": {}, "waits": {}, "waits_shared": []}
+        {"sessions": 0, "session_ids": set(), "tokens": {}, "tokens_shared": {}, "waits": {}, "waits_shared": [], "asked": []}
+    qs, unclaimed = questions_by_task(stores, slugs, fo["asked"], main_stores(cfg, stores))
+    agents = named_agents(cfg, slugs, min(starts.values()) - dt.timedelta(days=1), fo["session_ids"]) if slugs else []
+    unclaimed_waits = [(q["at"], q["answered"]) for q in unclaimed if q["answered"] and q["at"] >= since]
     rows = []
     for slug in slugs:
         start = starts[slug]
@@ -623,7 +670,7 @@ def compute(cfg):
         elif source and source.startswith("first commit"):
             row["notes"].append("結束時間是退而求其次（進入學習階段的提交）")
         rows.append(row)
-    shared_waits = split_by_day(fo["waits_shared"], zone)
+    shared_waits = split_by_day(fo["waits_shared"] + unclaimed_waits, zone)
     days = {}
     for r in rows:
         days.setdefault(r["day"], []).append(r)
@@ -657,8 +704,6 @@ def compute(cfg):
     return {"generated": dt.datetime.now(dt.timezone.utc).isoformat(), "since": since.isoformat(), "zone": str(zone),
             "main_fo_sessions": fo["sessions"], "pr_unread": len(cfg.get("pr_unread", ())), "tasks": rows, "days": daily, "all": total}
 
-
-# ------------------------------------------------------------------ the page
 
 def cell(v, fmt="%s"):
     return '<td class="n missing">缺</td>' if v is None else '<td class="n">%s</td>' % html.escape(fmt % v)
@@ -702,8 +747,6 @@ th{background:#f6f8fa}td.n{text-align:right;font-variant-numeric:tabular-nums}td
 """ % {"generated": html.escape(result["generated"]), "since": html.escape(result["since"][:10]),
        "sessions": result["main_fo_sessions"], "days": "".join(day_rows), "shared": "".join(shared), "tasks": "".join(task_rows)}
 
-
-# ------------------------------------------------------------------ wiring
 
 def build_cfg(repo_root, state_dir, out_dir, env=None, home=None):
     """Sources for one project. Each can be moved with the same WATCHER_* variables the watcher already reads."""

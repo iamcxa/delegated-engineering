@@ -3855,8 +3855,8 @@ done('unknown command ' + command, 1)
 
     def test_metrics_run_writes_the_tables_and_replaces_the_deliverable_each_day(self):
         repo = self.metrics_run_setup()
-        out = self.instance / "state" / "metrics" / "metricsrepo"
         self.cli("metrics", "run")
+        out = self.metrics_out()
         data = json.loads((out / "metrics-latest.json").read_text())
         self.assertEqual(sorted(r["slug"] for r in data["tasks"]), ["alpha", "beta", "gamma"])
         self.assertIn("任務指標", (out / "report.html").read_text())
@@ -3881,7 +3881,7 @@ done('unknown command ' + command, 1)
     def test_metrics_the_tasks_are_those_of_the_dev_workflow_only(self):
         repo = self.metrics_run_setup()
         self.cli("metrics", "run")
-        data = json.loads((self.instance / "state" / "metrics" / "metricsrepo" / "metrics-latest.json").read_text())
+        data = json.loads((self.metrics_out() / "metrics-latest.json").read_text())
         self.assertEqual(sorted(r["slug"] for r in data["tasks"]), ["alpha", "beta", "gamma"], "no council, learn, plan or review card")
 
     def test_metrics_yesterdays_deliverable_is_removed_only_when_the_run_still_lists_it_as_ours(self):
@@ -3899,8 +3899,100 @@ done('unknown command ' + command, 1)
         self.assertEqual(sorted(d["title"] for d in board["deliverables"].values()), ["a screenshot", "任務指標：開工後問我、耗時、token"])
         self.assertEqual([c for c in board["calls"] if c[:2] == ["deliverable", "remove"]], [], "another agent's deliverable is left alone")
 
+    def metrics_out(self):
+        (folder,) = (self.instance / "state" / "metrics").glob("metricsrepo-*")
+        return folder
+
     def alerts(self):
         return (self.instance / "state" / "alerts.log").read_text()
+
+    def more_fo_sessions(self, cfg, sessions):
+        """Extra main first officer sessions: {name: [(time, blocks or None for a typed message)]}; each is made of
+        three typed messages first so it counts as one, and every row sits in the repository."""
+        cwd = cfg["repo_root"]
+        for name, rows in sessions.items():
+            body = [fo_row("user", iso_at(7, m), "hello", cwd=cwd) for m in (1, 2, 3)]
+            for at, blocks in rows:
+                body.append(fo_row("user", at, "ok", cwd=cwd) if blocks is None else
+                            fo_row("assistant", at, blocks=blocks, usage={"input_tokens": 0, "output_tokens": 0}, cwd=cwd))
+            jsonl(self.root / "claude" / "-metricsrepo" / (name + ".jsonl"), body)
+
+    def day_8(self, cfg):
+        result = self.metrics.compute(cfg)
+        rows = {r["slug"]: r for r in result["tasks"]}
+        return rows, next(d for d in result["days"] if d["day"] == "2026-12-08"), result
+
+    def test_metrics_a_progress_question_follows_the_turn_that_asked_it_else_the_day(self):
+        cfg = self.metrics_cfg()
+        before_rows, before_day, _ = self.day_8(cfg)
+        ask = {"type": "tool_use", "name": "mcp__paseo__progress_question_ask", "input": {"title": "gamma thing", "question": "q"}}
+        self.more_fo_sessions(cfg, {"fo-session-3": [(iso_at(14, 10), [say("gamma"), ask]), (iso_at(14, 25), None)]})
+        with open(self.root / "progress" / "metricsrepo-1" / "progress.jsonl", "a") as f:
+            for event in ({"type": "question.ask", "ts": iso_at(14, 10, 8).replace(":00Z", ":30Z"), "id": "Q11", "title": "unrelated", "question": "x"},
+                          {"type": "question.answer", "ts": iso_at(14, 20), "id": "Q11"},
+                          {"type": "question.ask", "ts": iso_at(12, 20), "id": "Q12", "title": "names no task", "question": "x"},
+                          {"type": "question.answer", "ts": iso_at(12, 50), "id": "Q12"}):
+                f.write(json.dumps(event) + "\n")
+        rows, day, _ = self.day_8(cfg)
+        self.assertEqual((before_rows["gamma"]["q_after"], before_rows["gamma"]["wait_min"]), (0, 0.0))
+        self.assertEqual((rows["gamma"]["q_after"], rows["gamma"]["wait_min"]), (1, 9.5), "the turn that asked names gamma")
+        self.assertEqual((before_day["shared_wait_min"], day["shared_wait_min"]), (10.0, 40.0),
+                         "a question no turn and no ticket places is the day's shared wait")
+
+    def test_metrics_waits_of_overlapping_sessions_are_a_union_not_a_sum(self):
+        cfg = self.metrics_cfg()
+        _, before, _ = self.day_8(cfg)
+        self.more_fo_sessions(cfg, {"fo-session-3": [(iso_at(15, 0), [say("x"), asks("decision")]), (iso_at(15, 30), None)],
+                                    "fo-session-4": [(iso_at(15, 5), [say("y"), asks("decision")]), (iso_at(15, 25), None)]})
+        _, day, _ = self.day_8(cfg)
+        self.assertEqual(day["shared_wait_min"] - before["shared_wait_min"], 30.0)
+
+    def test_metrics_the_main_fos_own_subagents_count_to_the_task_their_prompt_names(self):
+        cfg = self.metrics_cfg()
+        before_rows, before_day, _ = self.day_8(cfg)
+        self.more_fo_sessions(cfg, {"fo-session-3": [(iso_at(14, 10), [say("nothing"), asks("decision")])]})
+        folder = self.root / "claude" / "-metricsrepo" / "fo-session-3" / "subagents"
+
+        def worker(name, prompt, ident):
+            usage = {"input_tokens": 20, "output_tokens": 10}
+            jsonl(folder / name, [fo_row("user", iso_at(14, 12), prompt),
+                                  fo_row("assistant", iso_at(14, 13)) | {"message": {"role": "assistant", "id": ident, "content": [], "usage": usage}},
+                                  fo_row("assistant", iso_at(14, 14)) | {"message": {"role": "assistant", "id": ident, "content": [], "usage": usage}}])
+        worker("agent-a.jsonl", "verify gamma", "v1")
+        worker("agent-b.jsonl", "review something else", "v2")
+        rows, day, _ = self.day_8(cfg)
+        self.assertEqual((before_rows["gamma"]["tokens_fo"], rows["gamma"]["tokens_fo"]), (None, 30), "once per message id")
+        self.assertEqual((before_day["shared_fo_tokens"], day["shared_fo_tokens"]), (28, 58))
+
+    def test_metrics_the_main_fo_is_not_also_counted_as_a_named_agent(self):
+        cfg = self.metrics_cfg()
+        before_rows, _, _ = self.day_8(cfg)
+        self.more_fo_sessions(cfg, {"fo-session-3": [(iso_at(10, 20), [say("alpha")])]})
+        jsonl(self.root / "claude" / "-metricsrepo" / "fo-session-3.jsonl", [
+            fo_row("user", iso_at(7, m), "hello", cwd=cfg["repo_root"]) for m in (1, 2, 3)] + [
+            fo_row("assistant", iso_at(10, 20), blocks=[say("alpha"), asks("decision")], cwd=cfg["repo_root"]) |
+            {"message": {"role": "assistant", "id": "big", "content": [say("alpha"), asks("decision")], "usage": {"input_tokens": 5000, "output_tokens": 5000}}}])
+        (self.root / "agents" / "p" / "a9.json").write_text(json.dumps({
+            "id": "a9", "provider": "claude", "title": "Build alpha again", "createdAt": iso_at(10, 20), "cwd": cfg["repo_root"] + "/.worktrees/w",
+            "persistence": {"provider": "claude", "sessionId": "fo-session-3"}}))
+        rows, _, _ = self.day_8(cfg)
+        self.assertEqual(rows["alpha"]["tokens_agents"], before_rows["alpha"]["tokens_agents"], "a main FO session is not a dispatched agent")
+
+    def test_metrics_a_state_folder_belongs_to_one_project_root(self):
+        self.install()
+        with self.installed_runtime() as runtime:
+            names = {runtime["metrics_out_dir"]("proj", root) for root in ("/a/x/proj", "/b/y/proj")}
+        self.assertEqual(len(names), 2, "two projects with one folder name do not share a state folder")
+
+    def test_metrics_a_ticket_title_saying_finished_is_not_a_closed_run(self):
+        repo = self.metrics_run_setup()
+        clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
+        clean["PASEO_WORKSPACE_ID"] = self.WS
+        subprocess.run([str(self.bin / "paseo-progress"), "ticket", "add", "--estimate=1", "--", "the build is finished"],
+                       cwd=repo, env=clean, check=True, capture_output=True)
+        self.cli("metrics", "run")
+        self.assertEqual(len(self.board(repo)["deliverables"]), 1)
+        self.assertEqual(self.alerts().count("no run is shown"), 0)
 
     def test_metrics_a_finished_run_gets_no_deliverable_and_no_new_run_and_one_log_line_a_day(self):
         repo = self.metrics_run_setup()
@@ -3913,7 +4005,7 @@ done('unknown command ' + command, 1)
         self.assertEqual((len(board.get("deliverables", {})), board["finished"], [c[0] for c in board["calls"] if c[0] == "start"]),
                          (0, True, ["start"]), "the only start is the Captain's own")
         self.assertEqual(self.alerts().count("PROGRESS-ERROR no run is shown to workspace"), 1)
-        out = self.instance / "state" / "metrics" / "metricsrepo"
+        out = self.metrics_out()
         self.assertTrue((out / "metrics-latest.json").exists(), "the numbers are still written to the state folder")
 
     def test_metrics_a_finished_run_as_the_real_command_shows_it_is_no_run_and_the_day_is_done(self):

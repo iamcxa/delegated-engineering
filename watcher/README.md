@@ -144,7 +144,7 @@ it never holds the tick; a run that has not finished is started again after an h
 a dev workflow state checkout (`docs/dev/.spacedock-state`, else the only `docs/*/.spacedock-state`) it computes, for every task whose first `entering build` state commit is on or
 after `WATCHER_METRICS_SINCE` (default 2026-12-07 00:00 +08:00), the questions to the Captain after build started, total
 minutes, his wait, active minutes (total minus wait) and tokens, and writes `metrics-latest.json`, a dated copy and
-`report.html` under `state/metrics/<project>/`. The page and `metrics-latest.json` are also copied into the project's
+`report.html` under `state/metrics/<project>-<hash of its root>/`. The page and `metrics-latest.json` are also copied into the project's
 `progress-files/task-metrics/`, the only place the Progress panel opens a deliverable from; the folder is created, and the
 project should ignore it in git (this repository does, through `.git/info/exclude`; the watcher does not set that up
 elsewhere). Nothing else is written into the repository. The page is registered once with `paseo-progress deliverable add ... --kind report` in the run the project's `progress_workspace` is shown; the next
@@ -157,14 +157,18 @@ state folder and the page is not registered, with one `PROGRESS-ERROR` line a da
   first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose
   `等待` line names him (not when it says he is not needed: `無需你`, `不需要你`, `no need for you`), to his next typed message in that session. A turn that also asks through Progress is covered by
   that question. A wait is the task's when the turn names one task's slug or ticket; otherwise it is the day's shared wait,
-  cut at local midnight.
+  cut at local midnight. A Progress question belongs to the task the turn that asked it names, else to the task of its
+  ticket or a slug in its text, else its ask-to-answer time goes into the day's shared wait. Waits of parallel sessions
+  are united, never added.
 - **A main first officer session** is a Claude Code transcript under the project root that hands the Captain something
   (a `progress_question_ask`, a `paseo-progress question ask` or a `follow_needs_you`) and holds at least three typed
   Captain messages. A message is the Captain's unless the row is a tool result, meta, a compact summary, carries an
   `origin` (task notices, peer messages), is a sidechain, or starts with a known machine prefix (`MACHINE_PREFIXES` in
   `metrics.py`). A worker that gets one prompt and asks once is not one.
 - **Tokens**: dispatched Claude agents from the transcript's `message.usage` (once per message id), subagent transcripts in
-  `<session>/subagents/` included, Codex from the last
+  `<session>/subagents/` included. The main first officer's own subagents (its Agent tool: verify and review workers)
+  count to the task their dispatch prompt names, else to the shared line; a main first officer session is never also
+  counted as a dispatched agent, Codex from the last
   `token_count`, Antigravity from per-step tokens; an agent belongs to a task when its title, else its first prompt,
   names the slug. The main first officer's turns count for a task only when they name that one task; the rest is a
   shared line per day. Figures leave out cache reads. A number that cannot be computed is shown as 缺, never 0.
