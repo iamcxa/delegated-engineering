@@ -16,7 +16,7 @@ At filing:
 4. The outcome the plan serves: `blueprint --map <cards>/blueprint/map.json find --text "<a word of the plan's outcome>"`, and reuse a match whose `level` is `outcome` and whose text states it. Otherwise `blueprint --map <cards>/blueprint/map.json add --parent star --text "<the outcome, from the plan's ## Intent>" --key <plan-slug>-outcome --apply`. Its `card.id` is the outcome id.
 5. The plan as a bet: `blueprint --map <cards>/blueprint/map.json add --parent <outcome id> --text "<plan title>" --key <plan-slug> --apply`. Its `card.id` is the bet id.
 6. Each filed task as a slice, in the order filed: `blueprint --map <cards>/blueprint/map.json add --parent <bet id> --text "<task title>" --key <task-slug> --apply`.
-7. `blueprint --map <cards>/blueprint/map.json export --out <cards>/blueprint/map.tldr`, then run `blueprint --map <cards>/blueprint/map.json stop` if step 2 printed `started: true`.
+7. `blueprint --map <cards>/blueprint/map.json export --out <cards>/blueprint/map.tldr`, then run `blueprint --map <cards>/blueprint/map.json stop` if step 2 printed `started: true`, or if an earlier run of this filing started it.
 8. Write `map: [<slice id>, ...]` as a YAML flow list in each task card's frontmatter by hand, using the `card.id` from step 6, and write `Blueprint: <bet id>` into the plan card; commit those cards and `<cards>/blueprint/`, each in the checkout that holds it, before `spacedock merge guard`.
 
 A filing that stopped half way is run again from step 2: an add with the same key and text under the same parent makes no second card; the same key with other text is refused.

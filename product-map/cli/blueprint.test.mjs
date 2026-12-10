@@ -446,6 +446,66 @@ test('two starts at once leave one launcher', async () => {
   }
 })
 
+const group = (pgid) => spawnSync('ps', ['-A', '-o', 'pgid='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => Number(line) === pgid).length
+async function killLauncher(mapFile) {
+  const [pid] = launchers(mapFile)
+  process.kill(pid, 'SIGKILL')
+  for (let waited = 0; launchers(mapFile).length && waited < 100; waited++) await new Promise((done) => setTimeout(done, 100))
+  return pid
+}
+
+test('a canvas whose launcher died alone is still reported by start and ended by stop', async () => {
+  const { mapFile, apiPort, pagePort, cli } = await background('orphan')
+  let pid
+  try {
+    assert.equal((await cli('start')).code, 0)
+    pid = await killLauncher(mapFile)
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'open')
+    const again = await cli('start')
+    assert.deepEqual([again.code, again.out.started], [0, false], JSON.stringify(again.out))
+    const stopped = await cli('stop')
+    assert.deepEqual([stopped.code, stopped.out.stopped], [0, true], JSON.stringify(stopped.out))
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+  } finally {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    await cli('stop')
+  }
+})
+
+test('start on other ports ends the canvas whose launcher died before it takes over the record', async () => {
+  const { mapFile, apiPort, pagePort, env } = await background('moved')
+  const at = async (port, pageAt, command) => timed({ ...env, JOURNEY_CANVAS_PORT: String(pageAt) }, '--map', mapFile, '--service', `http://127.0.0.1:${port}`, command)
+  const [otherApi, otherPage] = [await freePort(), await freePort()]
+  let pid
+  try {
+    assert.equal((await at(apiPort, pagePort, 'start')).code, 0)
+    pid = await killLauncher(mapFile)
+    const moved = await at(otherApi, otherPage, 'start')
+    assert.deepEqual([moved.code, moved.out.started], [0, true], JSON.stringify(moved.out))
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+  } finally {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    await at(otherApi, otherPage, 'stop')
+  }
+})
+
+test('a launcher that dies while starting leaves nothing listening', async () => {
+  const { mapFile, apiPort, pagePort, cli } = await background('midstart')
+  let pid
+  try {
+    const starting = cli('start')
+    for (let waited = 0; !(launchers(mapFile).length && group(launchers(mapFile)[0]) >= 3) && waited < 2000; waited++) await new Promise((done) => setTimeout(done, 10))
+    pid = await killLauncher(mapFile)
+    const failed = await starting
+    assert.equal(failed.code, 1, JSON.stringify(failed.out))
+    assert.equal(group(pid), 0)
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+  } finally {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    await cli('stop')
+  }
+})
+
 test('start refuses a port held by something else with one line and starts nothing', async () => {
   const web = createServer((request, response) => response.end('someone else'))
   const mute = createTcpServer((socket) => socket.destroy())

@@ -35,20 +35,33 @@ async function endLauncher(pid) {
   }
 }
 
+// For a group whose launcher is gone: nothing is left to close its children, so signal them together.
+async function endGroup(pgid) {
+  try { process.kill(-pgid, 'SIGTERM') } catch {}
+  for (let waited = 0; alive(-pgid) && waited < 100; waited++) {
+    if (waited === 50) try { process.kill(-pgid, 'SIGKILL') } catch {}
+    await pause(100)
+  }
+}
+
 // The canvas blueprint start keeps for a map: its launcher's pid and addresses, beside the launcher's log.
 function canvasFiles(mapFile) {
   const home = mapHome(mapFile)
   const record = join(home, 'canvas.pid')
   // The launcher ignores this argument; it tells this map's launcher from a process that took over a dead one's pid.
   const tag = basename(home)
-  const running = () => {
+  const ps = (...args) => execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const recorded = (matches) => () => {
     try {
       const saved = JSON.parse(readFileSync(record, 'utf8'))
-      if (execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(saved.pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(`server/map-canvas.mjs ${tag}`)) return saved
+      if (matches(saved.pid)) return saved
     } catch {}
     return undefined
   }
-  return { home, record, log: join(home, 'canvas.log'), tag, running }
+  const running = recorded((pid) => ps('-o', 'command=', '-p', String(pid)).includes(`server/map-canvas.mjs ${tag}`))
+  // The record of a launcher that died alone: its service or page still runs in its process group. A reused group id is told apart by those commands.
+  const orphaned = recorded((pid) => ps('-A', '-o', 'pgid=,command=').split('\n').some((line) => Number.parseInt(line, 10) === pid && (line.includes('server/canvas-server.ts') || line.includes(`${join(packageDir, 'node_modules', '.bin', 'vite')} dev`))))
+  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned }
 }
 
 const COMMANDS = {
@@ -305,6 +318,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const spawnOnce = async () => {
         canvas = files.running()
         if (canvas) return
+        const left = files.orphaned()
+        if (left) await endGroup(left.pid)
         if (await listening(Number(env.JOURNEY_CANVAS_PORT))) {
           throw new Refusal(`Port ${env.JOURNEY_CANVAS_PORT}, for the page, is in use by something else. Put JOURNEY_CANVAS_PORT=<port> before the command.`, cmd('start'))
         }
@@ -324,6 +339,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const deadline = Date.now() + 75000
     for (;;) {
       if (child ? child.exitCode !== null || child.signalCode !== null : !alive(canvas.pid)) {
+        if (files.orphaned()) await endGroup(canvas.pid)
         rmSync(files.record, { force: true })
         const why = readFileSync(files.log, 'utf8').trim().split('\n').pop()
         throw new Refusal(`The canvas did not start: ${why || 'its launcher exited without saying why'} (log: ${files.log})`, cmd('start'))
@@ -344,9 +360,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const files = canvasFiles(mapFile)
     const canvas = files.running()
     if (canvas) await endLauncher(canvas.pid)
+    const left = canvas ? undefined : files.orphaned()
+    if (left) await endGroup(left.pid)
     rmSync(files.record, { force: true })
-    if (!canvas && await shows(base)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
-    return { code: 0, out: { running: false, stopped: Boolean(canvas), next: cmd('start') } }
+    const ended = Boolean(canvas ?? left)
+    if (!ended && await shows(base)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
+    return { code: 0, out: { running: false, stopped: ended, next: cmd('start') } }
   }
 
   async function connect(command, answered) {
