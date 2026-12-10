@@ -707,6 +707,20 @@ def compute(cfg):
             "main_fo_sessions": fo["sessions"], "pr_unread": len(cfg.get("pr_unread", ())), "tasks": rows, "days": daily, "all": total}
 
 
+def activity_line(result, day):
+    """The one Progress Activity line of a day: the medians of the tasks that started building on `day` (YYYY-MM-DD)."""
+    label = "%s/%s" % (day[5:7], day[8:10])
+    row = next((d for d in result["days"] if d["day"] == day), None)
+    if not row or not row["tasks"]:
+        return "任務指標 %s：當天沒有開工的任務" % label
+
+    def fmt(v, shape):
+        return "缺" if v is None else shape % v
+    return "任務指標 %s（%d 件）：開工後問我 %s 次｜總耗時 %s 分｜等我 %s 分｜工作 %s 分" % (
+        label, row["tasks"], fmt(row["q_after"], "%g"), fmt(row["total_min"], "%.1f"), fmt(row["wait_min"], "%.1f"),
+        fmt(row["active_min"], "%.1f"))
+
+
 def cell(v, fmt="%s"):
     return '<td class="n missing">缺</td>' if v is None else '<td class="n">%s</td>' % html.escape(fmt % v)
 

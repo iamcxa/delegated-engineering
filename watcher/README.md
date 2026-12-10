@@ -151,7 +151,9 @@ elsewhere). Nothing else is written into the repository. The page is registered 
 day's run removes the earlier deliverable (its id, title and path are kept in `deliverable.json`) only when the run
 still lists that id with that title and path (ids restart with each run), and adds the new one. Like the items
 above it never starts a run: with no `progress_workspace`, or no run shown to it (a finished run shows `This run is closed.`), the numbers are still written to the
-state folder and the page is not registered, with one `PROGRESS-ERROR` line a day.
+state folder and the page is not registered, with one `PROGRESS-ERROR` line a day. After the page is published the run adds one Activity line
+(`paseo-progress activity add`) with the medians of yesterday's build-start day (`任務指標 12/09（25 件）：開工後問我 0 次｜總耗時
+87.9 分｜等我 12.6 分｜工作 65.0 分`, or `任務指標 12/09：當天沒有開工的任務`); a second run on the same local day adds none.
 
 - **His wait** is the union of Progress `question.ask` to `question.answer` intervals and the chat waits: from a main
   first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose

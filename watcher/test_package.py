@@ -3010,7 +3010,7 @@ else:
     PROGRESS_STUB = """\
 import json, os, pathlib, re, sys
 raw = sys.argv[1:]
-words = raw[:2] if raw[0] in ('ticket', 'question', 'deliverable') else raw[:1]
+words = raw[:2] if raw[0] in ('ticket', 'question', 'deliverable', 'activity') else raw[:1]
 opts, pos, rest, bare = [], [], raw[len(words):], False
 for i, a in enumerate(rest):
     if bare:
@@ -3055,7 +3055,7 @@ def option(name):
     return args[args.index(name) + 1] if name in args else None
 if os.environ.get('FIXTURE_PROGRESS_FAIL'):
     done('the progress plugin is not reachable', 1)
-command = ' '.join(args[:2]) if args[0] in ('ticket', 'question', 'deliverable') else args[0]
+command = ' '.join(args[:2]) if args[0] in ('ticket', 'question', 'deliverable', 'activity') else args[0]
 if os.environ.get('FIXTURE_PROGRESS_FAIL_ON') and os.environ['FIXTURE_PROGRESS_FAIL_ON'] in ' '.join(args):
     done('this one write is refused', 1)
 if command == 'start':
@@ -3111,6 +3111,9 @@ if command == 'deliverable add':
     inside = os.path.relpath(absolute, os.getcwd())
     data.setdefault('deliverables', {})[ident] = {'title': args[2], 'path': absolute if inside.startswith('..') else inside, 'kind': option('--kind')}
     done('Added %s: %s' % (ident, args[2]))
+if command == 'activity add':
+    data.setdefault('activity', []).append(args[2])
+    done('Logged A%d: %s' % (len(data['activity']), args[2]))
 if command == 'deliverable remove':
     if args[2] not in data.get('deliverables', {}):
         done('No deliverable %s in this run. Deliverables: none.' % args[2], 1)
@@ -4037,6 +4040,30 @@ done('unknown command ' + command, 1)
         self.assertEqual(len(self.board(repo)["deliverables"]), 1)
         self.assertEqual(self.alerts().count("no run is shown"), 0)
 
+    def test_metrics_the_activity_line_carries_the_days_medians_in_chinese(self):
+        cfg = self.metrics_cfg()
+        result = self.metrics.compute(cfg)
+        self.assertEqual(self.metrics.activity_line(result, "2026-12-08"),
+                         "任務指標 12/08（3 件）：開工後問我 0.5 次｜總耗時 75.0 分｜等我 22.5 分｜工作 52.5 分")
+        self.assertEqual(self.metrics.activity_line(result, "2026-12-09"), "任務指標 12/09：當天沒有開工的任務")
+        row = next(d for d in result["days"] if d["day"] == "2026-12-08")
+        row["wait_min"] = None
+        self.assertIn("等我 缺 分", self.metrics.activity_line(result, "2026-12-08"), "a value that cannot be computed is 缺, never 0")
+
+    def test_metrics_one_activity_line_a_day_after_the_page_is_published(self):
+        repo = self.metrics_run_setup()
+        yesterday = (datetime.now(timezone.utc).astimezone().date() - timedelta(days=1)).strftime("%m/%d")
+        self.cli("metrics", "run")
+        self.cli("metrics", "run")
+        board = self.board(repo)
+        self.assertEqual(board["activity"], ["任務指標 %s：當天沒有開工的任務" % yesterday], "a second pass on the same day adds nothing")
+        record = self.metrics_out() / "deliverable.json"
+        kept = json.loads(record.read_text())
+        kept["activity_day"] = "2020-01-01"
+        record.write_text(json.dumps(kept))
+        self.cli("metrics", "run")
+        self.assertEqual(len(self.board(repo)["activity"]), 2, "the next day adds its own line")
+
     def test_metrics_a_finished_run_gets_no_deliverable_and_no_new_run_and_one_log_line_a_day(self):
         repo = self.metrics_run_setup()
         clean = {k: v for k, v in self.env.items() if not k.startswith("PASEO_")}
@@ -4047,6 +4074,7 @@ done('unknown command ' + command, 1)
         board = self.board(repo)
         self.assertEqual((len(board.get("deliverables", {})), board["finished"], [c[0] for c in board["calls"] if c[0] == "start"]),
                          (0, True, ["start"]), "the only start is the Captain's own")
+        self.assertEqual(board.get("activity", []), [], "no line to a closed run")
         self.assertEqual(self.alerts().count("PROGRESS-ERROR no run is shown to workspace"), 1)
         out = self.metrics_out()
         self.assertTrue((out / "metrics-latest.json").exists(), "the numbers are still written to the state folder")
@@ -4114,6 +4142,7 @@ done('unknown command ' + command, 1)
         self.cli("metrics", "run")
         board = self.board(repo)
         self.assertEqual((len(board.get("deliverables", {})), [c[0] for c in board["calls"] if c[0] == "start"]), (0, ["start"]))
+        self.assertEqual(board.get("activity", []), [], "no line where no run is shown")
         self.assertEqual(self.alerts().count("PROGRESS-ERROR no run is shown to workspace wks_fedcba9876543210"), 1)
 
     def test_metrics_a_project_without_progress_workspace_gets_nothing_and_one_log_line_a_day(self):
@@ -4123,6 +4152,7 @@ done('unknown command ' + command, 1)
         self.cli("metrics", "run")
         board = self.board(repo)
         self.assertEqual((len(board.get("deliverables", {})), [c[0] for c in board["calls"]]), (0, ["start"]))
+        self.assertEqual(board.get("activity", []), [], "no line without a workspace key")
         self.assertEqual(self.alerts().count("PROGRESS-ERROR no progress_workspace in projects.json for metricsrepo"), 1)
 
     def test_metrics_run_starts_once_per_local_day_on_the_first_pass(self):

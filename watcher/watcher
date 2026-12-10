@@ -2716,7 +2716,7 @@ def metrics_listed(line, kept, root):
     return rel(line[len(head):]) == rel(kept["path"])
 
 
-def metrics_deliverable(t, cwd, workspace, out, record_path):
+def metrics_deliverable(t, cwd, workspace, out, record_path, line=None):
     """Replace yesterday's deliverable with today's in the run the project's `progress_workspace` is shown; never a
     second one and never a new run. Yesterday's is removed only when the run still lists that id with this title and
     path (ids restart with each run). Returns the id, or None when nothing may be written (logged once a day)."""
@@ -2731,6 +2731,7 @@ def metrics_deliverable(t, cwd, workspace, out, record_path):
                   % (workspace, os.path.basename(cwd)))
         return None
     kept = jread(record_path)
+    told = kept.get("activity_day")
     if kept.get("id") and any(metrics_listed(line, kept, cwd) for line in view["deliverables"]):
         rc, text = progress_call(cwd, ["deliverable", "remove", kept["id"]])
         if rc != 0 and "No deliverable" not in text:
@@ -2741,7 +2742,14 @@ def metrics_deliverable(t, cwd, workspace, out, record_path):
     match = re.search(r"Added (D\d+)", text) if rc == 0 else None
     if not match:
         raise StepFailed("progress deliverable add exit %s: %s" % (rc, text.strip()[:160]))
-    atomic_write(record_path, {"id": match.group(1), "title": METRICS_TITLE, "path": page, "cwd": cwd})
+    record = {"id": match.group(1), "title": METRICS_TITLE, "path": page, "cwd": cwd, "activity_day": told}
+    atomic_write(record_path, record)
+    if line and told != local_day(t):
+        rc, text = progress_call(cwd, ["activity", "add", line])
+        if rc != 0 or not re.search(r"Logged A\d+", text):
+            raise StepFailed("progress activity add exit %s: %s" % (rc, text.strip()[:160]))
+        record["activity_day"] = local_day(t)
+        atomic_write(record_path, record)
     return match.group(1)
 
 
@@ -2761,7 +2769,9 @@ def metrics_run(t):
             if result.get("pr_unread"):
                 log_daily(t, "gh|" + root, "PR merge times could not be read for %d task(s) in %s (gh: %s); their end "
                           "falls back to the merge commit or the learn commit" % (result["pr_unread"], name, cfg["gh"][0]))
-            metrics_deliverable(t, root, workspace, out, os.path.join(out, "deliverable.json"))
+            yesterday = (t.astimezone().date() - dt.timedelta(days=1)).isoformat()
+            metrics_deliverable(t, root, workspace, out, os.path.join(out, "deliverable.json"),
+                                metrics.activity_line(result, yesterday))
         except (StepFailed, OSError, ValueError) as e:
             failed.append("%s: %s" % (name, e))
             log("METRICS-ERROR %s %s" % (name, str(e)[:200]))
