@@ -396,7 +396,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
    {(!pathOn || pick === 'focus') && slot}
   </div>}
   <div ref={stageRef} className="tt-stage" role="region" aria-label={mt('view.treeAria')} data-testid="tech-tree.stage"
-   data-view={mode} data-hand={hand || undefined} onPointerDownCapture={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}
+   data-view={mode} data-hand={hand || undefined} data-picking={pick ? true : undefined} onPointerDownCapture={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}
    onClickCapture={event => { if (hand || swallow.current) event.stopPropagation() }}
    onClick={() => { if (!pick) onSelect(null) }}>
    <div ref={panRef} className="tt-pan">

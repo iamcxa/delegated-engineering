@@ -19,6 +19,8 @@
 .tt-stage[data-hand], .tt-stage[data-hand] * { cursor: grab !important; }
 .tt-stage[data-panning], .tt-stage[data-panning] * { cursor: grabbing !important; }
 .tt-node[data-pick="true"]::after { content: ""; position: absolute; inset: -6px; border: 2px dashed var(--ia-ink); border-radius: 12px; pointer-events: none; }
+/* nothing is selected while a card is being picked, so no card wears the solid focus ring */
+.tt-stage[data-picking] :is(.tt-node, .tt-lane-card):focus-visible { outline: none; }
 .tt-slot { border: 1px dashed var(--ia-ink); background: transparent; min-height: 30px; }
 .tt-world { position: relative; transform-origin: 0 0; --z: 1; }
 .tt-lines { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }

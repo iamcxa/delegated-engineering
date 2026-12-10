@@ -1156,16 +1156,19 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  useEffect(() => {
   if (view !== 'tree') return
   const typing = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]'))
-  const textField = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"])'))
+  const textField = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('textarea, select, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"])'))
   // tldraw binds F, H, V and Space; the 全圖 view owns them while it is open, so they are taken before tldraw sees them.
   const onToolKey = (event: KeyboardEvent) => {
    const key = event.key.toLowerCase()
    if (event.isComposing || (key === ' ' ? textField : typing)(event) || event.metaKey || event.ctrlKey || event.altKey) return
-   // Space is the hand whatever has focus, except where a popup menu or a dialog covers the drawing.
-   if (key === ' ' && (event.target as HTMLElement | null)?.closest('.map-popover, [role="menu"], [role="listbox"], [aria-modal="true"], dialog, .tlui-dialog__content')) return
    const run = key === ' ' ? () => setSpaceHeld(true) : key === 'v' ? selectTool : key === 'h' ? handTool : key === 'f' ? focusKey : key === 'p' ? pathKey
     : key === 'escape' && pick ? () => setPick(null) : null
    if (!run) return
+   // A popup menu or a dialog covers the drawing: Space and Esc are its own, and the letters must not reach tldraw either.
+   if ((event.target as HTMLElement | null)?.closest('.map-popover, [role="menu"], [role="listbox"], [aria-modal="true"], dialog, .tlui-dialog__content')) {
+    if (key !== ' ' && key !== 'escape') event.stopPropagation()
+    return
+   }
    event.preventDefault()
    event.stopPropagation()
    if (!event.repeat) run()
