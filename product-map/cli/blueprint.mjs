@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
@@ -12,11 +14,68 @@ const UNREACHABLE = 'unreachable'
 
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
+const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
+
+const listening = (port) => new Promise((done) => {
+  const socket = createConnection({ port, host: '127.0.0.1' })
+  const answer = (value) => { socket.destroy(); done(value) }
+  socket.once('connect', () => answer(true)).once('error', () => answer(false))
+  socket.setTimeout(2000, () => answer(true))
+})
+
+async function endLauncher(pid) {
+  try { process.kill(pid, 'SIGTERM') } catch {}
+  // The launcher closes both of its children within 5 s; after 10 s its whole process group is killed.
+  for (let waited = 0; alive(pid) && waited < 150; waited++) {
+    if (waited === 100) try { process.kill(-pid, 'SIGKILL') } catch {}
+    await pause(100)
+  }
+}
+
+// For a group whose launcher is gone: nothing is left to close its children, so signal them together.
+async function endGroup(pgid) {
+  try { process.kill(-pgid, 'SIGTERM') } catch {}
+  for (let waited = 0; alive(-pgid) && waited < 100; waited++) {
+    if (waited === 50) try { process.kill(-pgid, 'SIGKILL') } catch {}
+    await pause(100)
+  }
+}
+
+// The canvas blueprint start keeps for a map: its launcher's pid and addresses, beside the launcher's log.
+function canvasFiles(mapFile) {
+  const home = mapHome(mapFile)
+  const record = join(home, 'canvas.pid')
+  // The launcher ignores this argument; it tells this map's launcher from a process that took over a dead one's pid.
+  const tag = basename(home)
+  const ps = (...args) => execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const recorded = (matches) => () => {
+    try {
+      const saved = JSON.parse(readFileSync(record, 'utf8'))
+      if (matches(saved.pid)) return saved
+    } catch {}
+    return undefined
+  }
+  const running = recorded((pid) => ps('-o', 'command=', '-p', String(pid)).includes(`server/map-canvas.mjs ${tag}`))
+  // The record of a launcher that died alone: its service or page still runs in its process group. A reused group id is told apart by those commands, and by having no launcher.
+  const orphaned = recorded((pid) => {
+    const members = ps('-A', '-o', 'pgid=,command=').split('\n').filter((line) => Number.parseInt(line, 10) === pid)
+    const vite = `${join(packageDir, 'node_modules', '.bin', 'vite')} dev`
+    return !members.some((line) => line.includes('server/map-canvas.mjs')) && members.some((line) => line.includes('server/canvas-server.ts') || line.includes(vite))
+  })
+  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned }
+}
 
 const COMMANDS = {
   start: {
     usage: 'start',
-    returns: 'Whether a canvas for this map already answers, the address of its page, and the one command that starts the canvas (its service and page): run it in its own shell and leave it running; it prints the page address once both answer. Starts nothing.',
+    returns: 'Starts the canvas (its service and page) in the background when it is not running, waits until both answer, and returns running: true with the address of the page. A canvas that already answers is reported and nothing is started. A port in use by something else is refused. stop ends the canvas.',
+  },
+  stop: {
+    usage: 'stop',
+    returns: 'Stops the canvas that start started for this map. A canvas started any other way is left running and the command refuses.',
   },
   init: {
     usage: 'init --title TEXT',
@@ -220,7 +279,97 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const pagePort = process.env.JOURNEY_CANVAS_PORT || '3737'
     if (!/^\d+$/.test(pagePort) || Number(pagePort) < 1 || Number(pagePort) > 65535) throw new Refusal(`JOURNEY_CANVAS_PORT=${pagePort} is not a port from 1 to 65535.`, cmd('levels'))
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} JOURNEY_CANVAS_PORT=${Number(pagePort)}${carried} node server/map-canvas.mjs`
-    return { base: url.origin, start, page: `http://127.0.0.1:${Number(pagePort)}/`, rooms: places.JOURNEY_ROOMS_DIR }
+    const env = { PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(url.port || 80), JOURNEY_CANVAS_PORT: String(Number(pagePort)), ...places }
+    return { base: url.origin, start, env, page: `http://127.0.0.1:${Number(pagePort)}/`, rooms: places.JOURNEY_ROOMS_DIR }
+  }
+
+  const servedBy = (identity) => {
+    const file = identity.body?.file
+    if (typeof file !== 'string') return undefined
+    try { return realpathSync(file) } catch { return file }
+  }
+  const shows = async (address) => {
+    const identity = await call(address.replace(/\/$/, ''), 'identity', {})
+    return identity.ok === true && servedBy(identity) === realpathSync(mapFile)
+  }
+
+  async function answering(base, page) {
+    const identity = await call(base, 'identity', {})
+    if (identity.down && identity.refused) return undefined
+    const elsewhere = `Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before the command, or pass --service http://127.0.0.1:<port>.`
+    const retry = cmd('start', '--service http://127.0.0.1:<port>')
+    if (identity.down) throw new Refusal(`${base} is in use by something that does not answer as a Blueprint service. ${elsewhere}`, retry)
+    if (!identity.ok || servedBy(identity) !== realpathSync(mapFile)) {
+      throw new Refusal(`${base} already answers, but ${servedBy(identity) ? `serves ${identity.body.file}` : 'not as a Blueprint service'}, not ${mapFile}. ${elsewhere}`, retry)
+    }
+    let address = page
+    try { const reported = new URL(identity.body.page); if (LOOPBACK.has(reported.hostname)) address = `${reported.origin}/` } catch {}
+    if (!await shows(address)) throw new Refusal(`The canvas service for this map answers at ${base}, but its page at ${address} does not show this map, so the canvas cannot be opened. Stop that service and run the command in next.`, cmd('start'))
+    return { service: base, page: address }
+  }
+
+  async function startCanvas() {
+    const { base, page, env } = serviceOf()
+    const files = canvasFiles(mapFile)
+    const report = (canvas, started) => ({ code: 0, out: { running: true, started, service: canvas.service, page: canvas.page, next: cmd('levels') } })
+    let canvas = files.running()
+    let child
+    if (!canvas) {
+      const found = await answering(base, page)
+      if (found) return report(found, false)
+      mkdirSync(files.home, { recursive: true })
+      // Under the map lock, so two starts at once spawn one launcher.
+      const spawnOnce = async () => {
+        canvas = files.running()
+        if (canvas) return
+        const left = files.orphaned()
+        if (left) await endGroup(left.pid)
+        if (await listening(Number(env.JOURNEY_CANVAS_PORT))) {
+          throw new Refusal(`Port ${env.JOURNEY_CANVAS_PORT}, for the page, is in use by something else. Put JOURNEY_CANVAS_PORT=<port> before the command.`, cmd('start'))
+        }
+        const log = openSync(files.log, 'w')
+        child = spawn(process.execPath, ['server/map-canvas.mjs', files.tag], { cwd: packageDir, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', log, log] })
+        closeSync(log)
+        child.unref()
+        canvas = { pid: child.pid, service: base, page }
+        writeFileSync(files.record, JSON.stringify(canvas))
+      }
+      try { await withMapLock(mapFile, spawnOnce) } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was started; run this command again.`, cmd('start'))
+        throw error
+      }
+    }
+    // The launcher gives up on its own after 60 s.
+    const deadline = Date.now() + 75000
+    for (;;) {
+      if (child ? child.exitCode !== null || child.signalCode !== null : !alive(canvas.pid)) {
+        if (files.orphaned()) await endGroup(canvas.pid)
+        rmSync(files.record, { force: true })
+        const why = readFileSync(files.log, 'utf8').trim().split('\n').pop()
+        throw new Refusal(`The canvas did not start: ${why || 'its launcher exited without saying why'} (log: ${files.log})`, cmd('start'))
+      }
+      // The launcher can still stop itself until it has printed that the canvas is open.
+      if (readFileSync(files.log, 'utf8').includes(`is open at ${canvas.page}`) && await shows(canvas.service) && await shows(canvas.page)) return report(canvas, child !== undefined)
+      if (Date.now() > deadline) {
+        await endLauncher(canvas.pid)
+        rmSync(files.record, { force: true })
+        throw new Refusal(`The canvas did not answer within 75 seconds, so it was stopped (log: ${files.log})`, cmd('start'))
+      }
+      await pause(250)
+    }
+  }
+
+  async function stopCanvas() {
+    const { base } = serviceOf()
+    const files = canvasFiles(mapFile)
+    const canvas = files.running()
+    if (canvas) await endLauncher(canvas.pid)
+    const left = canvas ? undefined : files.orphaned()
+    if (left) await endGroup(left.pid)
+    rmSync(files.record, { force: true })
+    const ended = Boolean(canvas ?? left)
+    if (!ended && await shows(base)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
+    return { code: 0, out: { running: false, stopped: ended, next: cmd('start') } }
   }
 
   async function connect(command, answered) {
@@ -696,23 +845,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, blocks, blockedBy, next } }
     }
 
-    if (command === 'start') {
-      const { base, start, page } = serviceOf()
-      const identity = await call(base, 'identity', {})
-      if (identity.down) return { code: 0, out: { running: false, service: base, page, start, next: cmd('levels') } }
-      let served = typeof identity.body?.file === 'string' ? identity.body.file : undefined
-      try { if (served) served = realpathSync(served) } catch {}
-      if (!identity.ok || served !== realpathSync(mapFile)) {
-        throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Blueprint service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
-      }
-      let address = page
-      try { const reported = new URL(identity.body.page); if (LOOPBACK.has(reported.hostname)) address = `${reported.origin}/` } catch {}
-      const shown = await call(address.slice(0, -1), 'identity', {})
-      let viaPage = typeof shown.body?.file === 'string' ? shown.body.file : undefined
-      try { if (viaPage) viaPage = realpathSync(viaPage) } catch {}
-      if (!shown.ok || viaPage !== served) throw new Refusal(`The canvas service for this map answers at ${base}, but its page at ${address} does not show this map, so the canvas cannot be opened. Stop that service and run the command in next.`, start)
-      return { code: 0, out: { running: true, service: base, page: address, next: cmd('levels') } }
-    }
+    if (command === 'start') return await startCanvas()
+    if (command === 'stop') return await stopCanvas()
     if (command === 'depend' || command === 'undepend') return await link(command, extra)
     if (command === 'view' || command === 'focus' || command === 'path') return await switchView(command, extra)
     if (command === 'add' || command === 'edit') return await write(command)
