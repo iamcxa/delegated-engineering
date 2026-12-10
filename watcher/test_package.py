@@ -3939,6 +3939,49 @@ done('unknown command ' + command, 1)
         self.assertEqual((before_day["shared_wait_min"], day["shared_wait_min"]), (10.0, 40.0),
                          "a question no turn and no ticket places is the day's shared wait")
 
+    def ask_call(self, title):
+        return {"type": "tool_use", "name": "mcp__paseo__progress_question_ask", "input": {"title": title, "question": "q"}}
+
+    def questions_with_asks(self, cfg, sessions, events):
+        self.more_fo_sessions(cfg, sessions)
+        with open(self.root / "progress" / "metricsrepo-1" / "progress.jsonl", "a") as f:
+            for event in events:
+                f.write(json.dumps(event) + "\n")
+        stores = self.metrics.load_stores(cfg)
+        fo = self.metrics.first_officer(cfg, {"alpha", "beta", "gamma"}, stores, cfg["zone"], cfg["since"])
+        qs, unclaimed = self.metrics.questions_by_task(stores, ["alpha", "beta", "gamma"], fo["asked"], self.metrics.main_stores(cfg, stores))
+        return {slug: sorted(q["id"] for q in found) for slug, found in qs.items()}, sorted(q["id"] for q in unclaimed)
+
+    def test_metrics_a_questions_own_ticket_beats_a_nearby_turn_of_another_task(self):
+        cfg = self.metrics_cfg()
+        ids, _ = self.questions_with_asks(
+            cfg, {"fo-session-3": [(iso_at(14, 10), [say("gamma"), self.ask_call("gamma q")]), (iso_at(14, 25), None)]},
+            [{"type": "question.ask", "ts": iso_at(14, 10, 8).replace(":00Z", ":20Z"), "id": "Q20", "ticket": "T01", "title": "tied", "question": "x"}])
+        self.assertEqual((ids["beta"], ids["gamma"]), (["Q20", "Q4"], []), "T01 names beta by then; the gamma turn beside it does not take it")
+
+    def test_metrics_two_asks_seconds_apart_for_different_tasks_each_keep_their_own_question(self):
+        cfg = self.metrics_cfg()
+        ids, unclaimed = self.questions_with_asks(
+            cfg, {"fo-session-3": [(iso_at(14, 10), [say("gamma"), self.ask_call("gamma q")]), (iso_at(14, 25), None)],
+                  "fo-session-4": [(iso_at(14, 10, 8).replace(":00Z", ":20Z"), [say("alpha"), self.ask_call("alpha q")]), (iso_at(14, 26), None)]},
+            [{"type": "question.ask", "ts": iso_at(14, 10, 8).replace(":00Z", ":05Z"), "id": "Q30", "title": "gamma q", "question": "x"},
+             {"type": "question.ask", "ts": iso_at(14, 10, 8).replace(":00Z", ":25Z"), "id": "Q31", "title": "alpha q", "question": "x"},
+             {"type": "question.ask", "ts": iso_at(14, 10, 8).replace(":00Z", ":15Z"), "id": "Q32", "title": "a third title", "question": "x"},
+             {"type": "question.answer", "ts": iso_at(14, 40), "id": "Q32"}])
+        self.assertEqual((ids["gamma"], ids["alpha"]), (["Q30"], ["Q1", "Q2", "Q31"]), "Q31 is alpha's, Q30 gamma's")
+        self.assertIn("Q32", unclaimed, "a question whose own call is not found, with two calls beside it, is the day's shared wait")
+
+    def test_metrics_a_bare_time_match_needs_exactly_one_call_beside_the_question(self):
+        cfg = self.metrics_cfg()
+        ids, unclaimed = self.questions_with_asks(
+            cfg, {"fo-session-3": [(iso_at(14, 10), [say("gamma"), self.ask_call("g1")]),
+                                   (iso_at(14, 10, 8).replace(":00Z", ":10Z"), [say("gamma"), self.ask_call("g2")]), (iso_at(14, 25), None)]},
+            [{"type": "question.ask", "ts": iso_at(14, 10, 8).replace(":00Z", ":05Z"), "id": "Q40", "title": "neither", "question": "x"},
+             {"type": "question.answer", "ts": iso_at(14, 40), "id": "Q40"},
+             {"type": "question.ask", "ts": iso_at(16, 0), "id": "Q41", "title": "no call at all", "question": "x"},
+             {"type": "question.answer", "ts": iso_at(16, 10), "id": "Q41"}])
+        self.assertEqual((ids["gamma"], sorted(set(unclaimed) & {"Q40", "Q41"})), ([], ["Q40", "Q41"]))
+
     def test_metrics_waits_of_overlapping_sessions_are_a_union_not_a_sum(self):
         cfg = self.metrics_cfg()
         _, before, _ = self.day_8(cfg)

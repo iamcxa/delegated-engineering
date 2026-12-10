@@ -157,8 +157,9 @@ state folder and the page is not registered, with one `PROGRESS-ERROR` line a da
   first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose
   `等待` line names him (not when it says he is not needed: `無需你`, `不需要你`, `no need for you`), to his next typed message in that session. A turn that also asks through Progress is covered by
   that question. A wait is the task's when the turn names one task's slug or ticket; otherwise it is the day's shared wait,
-  cut at local midnight. A Progress question belongs to the task the turn that asked it names, else to the task of its
-  ticket or a slug in its text, else its ask-to-answer time goes into the day's shared wait. Waits of parallel sessions
+  cut at local midnight. A Progress question belongs to the task of its own ticket or a slug in its text, else to the task
+  the turn that made it names (its ask call is found by the question's title; with no such call, the one call beside
+  it), else its ask-to-answer time goes into the day's shared wait. Waits of parallel sessions
   are united, never added.
 - **A main first officer session** is a Claude Code transcript under the project root that hands the Captain something
   (a `progress_question_ask`, a `paseo-progress question ask` or a `follow_needs_you`) and holds at least three typed

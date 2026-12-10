@@ -200,7 +200,7 @@ class Store:
             if kind in ("ticket.add", "ticket.update") and isinstance(e.get("source"), dict) and "path" in e["source"]:
                 self.sources.setdefault(e.get("id"), []).append((at, slug_of_path(e["source"]["path"])))
             elif kind == "question.ask":
-                self.asks.append({"id": e.get("id"), "at": at, "ticket": e.get("ticket"),
+                self.asks.append({"id": e.get("id"), "at": at, "ticket": e.get("ticket"), "title": str(e.get("title") or ""),
                                   "text": " ".join(str(e.get(k) or "") for k in ("title", "question", "background"))})
             elif kind == "question.answer":
                 self.answers.setdefault(e.get("id"), []).append(at)
@@ -230,16 +230,21 @@ def load_stores(cfg):
 ASK_LAG = dt.timedelta(minutes=2)
 
 
-def asking_turn_slug(asked, at):
-    """The one task the main first officer's turn that asked at `at` names, else None."""
-    named = {slug for start, end, slug in asked if start - ASK_LAG <= at <= end + ASK_LAG}
-    return named.pop() if len(named) == 1 else None
+def asking_call_slug(calls, q):
+    """The one task the main first officer's turn that made this question names, or None. The call is the one in
+    the window whose input holds the question's title; with no such call, the only call in the window. A call
+    that names no task or two leaves the question to the shared line."""
+    near = [c for c in calls if abs((c["at"] - q["at"]).total_seconds()) <= ASK_LAG.total_seconds()]
+    own = [c for c in near if q["title"].strip() and q["title"].strip() in c["text"]]
+    chosen = own or (near if len(near) == 1 else [])
+    named = set().union(*(c["names"] for c in chosen)) if chosen else set()
+    return next(iter(named)) if len(named) == 1 else None
 
 
 def questions_by_task(stores, slugs, asked=(), shared_stores=()):
-    """({slug: [questions]}, [unattributed questions of `shared_stores`]). A question belongs to the task the turn
-    that asked it names (`asked`: (start, end, slug) of main-FO turns that asked through Progress), else to the task
-    of its ticket or a slug in its text; one that no task claims is left for the day's shared wait."""
+    """({slug: [questions]}, [unattributed questions of `shared_stores`]). A question belongs to the task of its own
+    ticket or a slug in its text, else to the task the turn that made it names (`asked`: the main-FO calls that asked
+    through Progress, with the tasks their turn names); one that no task claims is left for the day's shared wait."""
     patterns = {s: slug_pattern(s) for s in slugs}
     out = {s: [] for s in slugs}
     unclaimed = []
@@ -247,12 +252,10 @@ def questions_by_task(stores, slugs, asked=(), shared_stores=()):
         for q in st.asks:
             if q["id"] in st.removed:
                 continue
-            by_turn = asking_turn_slug(asked, q["at"]) if st in shared_stores else None
-            if by_turn in out:
-                hit = {by_turn}
-            else:
-                hit = {st.ticket_slug(q["ticket"], q["at"])} if q["ticket"] else set()
-                hit |= {s for s, p in patterns.items() if p.search(q["text"])}
+            hit = {st.ticket_slug(q["ticket"], q["at"])} if q["ticket"] else set()
+            hit |= {s for s, p in patterns.items() if p.search(q["text"])}
+            if not hit & set(slugs) and st in shared_stores:
+                hit = {asking_call_slug(asked, q)}
             rec = {"at": q["at"], "answered": st.answer_after(q["id"], q["at"]), "id": q["id"], "store": st.name}
             if not hit & set(slugs) and st in shared_stores:
                 unclaimed.append(rec)
@@ -500,7 +503,7 @@ def read_session(path):
                     if kind:
                         cur["handover"].add(kind)
                     if kind == "progress":
-                        cur["ask_times"].append(at)
+                        cur["ask_times"].append((at, json.dumps(b.get("input") or {}, ensure_ascii=False)))
     close()
     return captain, turns, cwd
 
@@ -589,8 +592,7 @@ def first_officer(cfg, tasks, stores, zone, since):
         for t in sess["turns"]:
             names = turn_slugs(t, patterns, main, tasks, t["end"])
             count(t["usage"], names, t["end"])
-            if len(names) == 1:
-                asked.extend((at, at, next(iter(names))) for at in t["ask_times"])
+            asked.extend({"at": at, "text": text, "names": set(names)} for at, text in t["ask_times"])
             if names_him(t):
                 later = [c for c in sess["captain"] if c > t["end"]]
                 if later:
