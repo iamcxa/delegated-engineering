@@ -13,6 +13,13 @@
   background-attachment: local;
 }
 .tt-stage::-webkit-scrollbar { display: none; }
+.tt-stage { user-select: none; }
+.tt-pan { width: max-content; }
+/* The hand (H or held Space): open at rest, closed while dragging, whatever is under it */
+.tt-stage[data-hand], .tt-stage[data-hand] * { cursor: grab !important; }
+.tt-stage[data-panning], .tt-stage[data-panning] * { cursor: grabbing !important; }
+.tt-node[data-pick="true"]::after { content: ""; position: absolute; inset: -6px; border: 2px dashed var(--ia-ink); border-radius: 12px; pointer-events: none; }
+.tt-slot { border: 1px dashed var(--ia-ink); background: transparent; min-height: 30px; }
 .tt-world { position: relative; transform-origin: 0 0; --z: 1; }
 .tt-lines { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
 /* At rest an arrow is thin and light; a card's own arrows come to full strength on hover or selection. */

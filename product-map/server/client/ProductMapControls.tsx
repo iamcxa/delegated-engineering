@@ -124,7 +124,9 @@ type BoardControls = {
   set: (mode: 'board' | 'tree') => void
   zoom: { percent: number; floor: boolean; ceiling: boolean; zoomIn: () => void; zoomOut: () => void; fit: () => void; toSelection?: () => void }
   path: boolean
-  focus: { disabled: boolean; tooltip: string; run: () => void }
+  tool: { hand: boolean; select: () => void; move: () => void }
+  focus: { disabled: boolean; picking: boolean; tooltip: string; run: () => void }
+  pathTool: { picking: boolean; tooltip: string; run: () => void }
  }
  commandPalette?: {
   open: boolean
@@ -1887,11 +1889,12 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
     <MapButton
      icon="select"
      className="map-shelf-icon-btn"
-     tooltip={mt('icon.select')}
+     tooltip={treeOpen ? mt('tree.select') : mt('icon.select')}
      data-testid="product-map.select"
      aria-label={mt('icon.select')}
-     aria-pressed={treeOpen || activeToolState.id === 'select'}
-     onClick={() => chooseTool('select')}
+     aria-pressed={treeOpen ? !view?.tool.hand : activeToolState.id === 'select'}
+     aria-keyshortcuts={treeOpen ? 'V' : undefined}
+     onClick={() => treeOpen ? view?.tool.select() : chooseTool('select')}
     />
     {!treeOpen && <MapButton
      icon="move"
@@ -1901,18 +1904,41 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      aria-pressed={activeToolState.id === 'hand'}
      onClick={() => chooseTool('hand')}
     />}
-    {treeOpen && view && (
+    {treeOpen && view && (<>
+     <MapButton
+      icon="move"
+      className="map-shelf-icon-btn"
+      tooltip={mt('tree.hand')}
+      data-testid="product-map.shelf-move"
+      aria-label={mt('tree.handName')}
+      aria-keyshortcuts="H Space"
+      aria-pressed={view.tool.hand}
+      onClick={view.tool.move}
+     />
      <MapButton
       icon="focus"
       className="map-shelf-icon-btn extra-shelf-focus"
       tooltip={view.focus.tooltip}
+      tooltipOpen={view.focus.picking}
       data-testid="product-map.shelf-focus"
       aria-label={mt('focus.label')}
       aria-keyshortcuts="F"
+      aria-pressed={view.focus.picking}
       disabled={view.focus.disabled}
       onClick={view.focus.run}
      />
-    )}
+     <MapButton
+      icon="path"
+      className="map-shelf-icon-btn"
+      tooltip={view.pathTool.tooltip}
+      tooltipOpen={view.pathTool.picking}
+      data-testid="product-map.shelf-path"
+      aria-label={mt('path.label')}
+      aria-keyshortcuts="P"
+      aria-pressed={view.pathTool.picking}
+      onClick={view.pathTool.run}
+     />
+    </>)}
     {!readonly && !treeOpen && (
      <MapButton
       ref={toolsTrigger}
@@ -2081,6 +2107,8 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
        <span><span className="map-tag" data-tone="blocked">{mt('chip.blocked')}</span> {mt('legend.blockedMeans')}</span>
        <span><span className="map-tag" data-tone="accent">{mt('chip.startable')}</span> {mt('legend.startableMeans')}</span>
        <span data-testid="tech-tree.legend-focus"><kbd className="tt-kbd">F</kbd> {mt('legend.treeFocusHint')}</span>
+       <span data-testid="tech-tree.legend-path-key"><kbd className="tt-kbd">P</kbd> {mt('legend.treePathHint')}</span>
+       <span data-testid="tech-tree.legend-hand"><kbd className="tt-kbd">H</kbd> {mt('legend.treeHandHint')} <kbd className="tt-kbd">V</kbd> {mt('legend.treeSelectHint')}</span>
        <span><i className="tt-legend-handle" /> {mt('legend.dragHandle')}</span>
       </div>}
       {treeOpen && view?.path && <div className="ia-legend-row" data-testid="tech-tree.legend-path">
