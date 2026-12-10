@@ -13,7 +13,7 @@ import shutil
 import tempfile
 
 
-PAYLOAD = ("watcher", "seat_directory.py")
+PAYLOAD = ("watcher", "seat_directory.py", "metrics.py")
 # An installation told no instance directory keeps no copy of the watcher: it runs the installed plugin's, found by launch.py.
 FIXED_PAYLOAD = ("launch.py",)
 SOURCE = Path(__file__).resolve().parent

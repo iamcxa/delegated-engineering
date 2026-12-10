@@ -137,6 +137,50 @@ cause clears the ticket is marked done and the question removed, unless the Capt
 of a project or source that could not be read completely this pass is left as it is. A failed write is logged as
 `PROGRESS-ERROR` in `alerts.log`, the rest of the pass goes on, and the item is tried again on the next pass.
 
+## Daily task metrics
+
+On the first pass of each local day the tick starts `watcher metrics run` in the background (it streams transcripts, so
+it never holds the tick; a run that has not finished is started again after an hour). For each registered project with
+a dev workflow state checkout (`docs/dev/.spacedock-state`, else the only `docs/*/.spacedock-state`) it computes, for every task whose first `entering build` state commit is on or
+after `WATCHER_METRICS_SINCE` (default 2026-12-07 00:00 +08:00), the questions to the Captain after build started, total
+minutes, his wait, active minutes (total minus wait) and tokens, and writes `metrics-latest.json`, a dated copy and
+`report.html` under `state/metrics/<project>-<hash of its root>/`. The page and `metrics-latest.json` are also copied into the project's
+`progress-files/task-metrics/`, the only place the Progress panel opens a deliverable from; the folder is created, and the
+project should ignore it in git (this repository does, through `.git/info/exclude`; the watcher does not set that up
+elsewhere). Nothing else is written into the repository. The page is registered once with `paseo-progress deliverable add ... --kind report` in the run the project's `progress_workspace` is shown; the next
+day's run removes the earlier deliverable (its id, title and path are kept in `deliverable.json`) only when the run
+still lists that id with that title and path (ids restart with each run), and adds the new one. Like the items
+above it never starts a run: with no `progress_workspace`, or no run shown to it (a finished run shows `This run is closed.`), the numbers are still written to the
+state folder and the page is not registered, with one `PROGRESS-ERROR` line a day. After the page is published the run adds one Activity line
+(`paseo-progress activity add`) with the medians of yesterday's build-start day (`任務指標 12/09（25 件）：開工後問我 0 次｜總耗時
+87.9 分｜等我 12.6 分｜工作 65.0 分`, or `任務指標 12/09：當天沒有開工的任務`); a second run on the same local day adds none.
+
+- **His wait** is the union of Progress `question.ask` to `question.answer` intervals and the chat waits: from a main
+  first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose
+  `等待` line names him (not when it says he is not needed: `無需你`, `不需要你`, `no need for you`), to his next typed message in that session. A turn that also asks through Progress is covered by
+  that question. A wait is the task's when the turn names one task's slug or ticket; otherwise it is the day's shared wait,
+  cut at local midnight. A Progress question belongs to the task of its own ticket or a slug in its text, else to the task
+  the turn that made it names (its ask call is found by the question's title; with no such call, the one call beside
+  it), else its ask-to-answer time goes into the day's shared wait. Waits of parallel sessions
+  are united, never added.
+- **A main first officer session** is a Claude Code transcript under the project root that hands the Captain something
+  (a `progress_question_ask`, a `paseo-progress question ask` or a `follow_needs_you`) and holds at least three typed
+  Captain messages. A message is the Captain's unless the row is a tool result, meta, a compact summary, carries an
+  `origin` (task notices, peer messages), is a sidechain, or starts with a known machine prefix (`MACHINE_PREFIXES` in
+  `metrics.py`). A worker that gets one prompt and asks once is not one.
+- **Tokens**: dispatched Claude agents from the transcript's `message.usage` (once per message id), subagent transcripts in
+  `<session>/subagents/` included. The main first officer's own subagents (its Agent tool: verify and review workers)
+  count to the task their dispatch prompt names, else to the shared line; a main first officer session is never also
+  counted as a dispatched agent, Codex from the last
+  `token_count`, Antigravity from per-step tokens; an agent belongs to a task when its title, else its first prompt,
+  names the slug. The main first officer's turns count for a task only when they name that one task; the rest is a
+  shared line per day. Figures leave out cache reads. A number that cannot be computed is shown as 缺, never 0.
+
+Sources move with `WATCHER_PASEO_RECORDS`, `WATCHER_CLAUDE_PROJECTS`, `WATCHER_CODEX_SESSIONS`,
+`WATCHER_CODEX_ARCHIVED`, `WATCHER_ANTIGRAVITY_BRAIN`, `WATCHER_METRICS_PROGRESS_LOGS` and `WATCHER_GH`. Without `WATCHER_GH` the run uses the
+first `gh` on its `PATH`, else `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` or `/usr/bin`; when merge times
+cannot be read it logs one `PROGRESS-ERROR` line a day and the task's end falls back to its merge commit.
+
 ## Registered local sender
 
 The host operator registers a dedicated, deterministic Agent Client Protocol
