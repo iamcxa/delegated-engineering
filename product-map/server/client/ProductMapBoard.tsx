@@ -1162,7 +1162,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    const key = event.key.toLowerCase()
    // Space still presses a button or menu item elsewhere; on a card, the shelf or a header button it is the hand.
    const target = event.target as HTMLElement | null
-   const headerButton = target?.closest('.map-canvas-header') && !target.closest('[role="menu"], [role="listbox"]')
+   const headerButton = target?.closest('.map-canvas-header') && !target.closest('.map-popover, [role="menu"], [role="listbox"]')
    if (key === ' ' && target?.closest('button, a, [role="button"], [role="menuitem"], [role="option"]') && !headerButton && !target.closest('.tt-node, .tt-lane-card, .map-tool-shelf')) return
    const run = key === ' ' ? () => setSpaceHeld(true) : key === 'v' ? selectTool : key === 'h' ? handTool : key === 'f' ? focusKey : key === 'p' ? pathKey
     : key === 'escape' && pick ? () => setPick(null) : null
