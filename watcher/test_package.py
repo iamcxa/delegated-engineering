@@ -286,7 +286,7 @@ else:
         # exist until a test installs a stand-in; the guard below checks both at the end of every test.
         (self.root / "scratch-home").mkdir()
         self.env.update(HOME=str(self.root / "scratch-home"), XDG_STATE_HOME=str(self.root / "scratch-home" / "state"),
-                        PYTHONUSERBASE=USER_SITE_BASE, WATCHER_PROGRESS=str(self.root / "no-such-progress-command"))
+                        PYTHONUSERBASE=USER_SITE_BASE, PASEO_HOME=str(self.root / "paseo-home"), WATCHER_PROGRESS=str(self.root / "no-such-progress-command"))
         self.addCleanup(lambda: self.assertTrue(
             all(Path(self.env[k]).resolve().is_relative_to(self.root.resolve()) for k in ("HOME", "WATCHER_PROGRESS")),
             "a test pointed HOME or the progress command outside its scratch folder"))
