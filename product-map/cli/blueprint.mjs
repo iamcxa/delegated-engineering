@@ -302,7 +302,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (found) return report(found, false)
       mkdirSync(files.home, { recursive: true })
       // Under the map lock, so two starts at once spawn one launcher.
-      await withMapLock(mapFile, async () => {
+      const spawnOnce = async () => {
         canvas = files.running()
         if (canvas) return
         if (await listening(Number(env.JOURNEY_CANVAS_PORT))) {
@@ -314,7 +314,11 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         child.unref()
         canvas = { pid: child.pid, service: base, page }
         writeFileSync(files.record, JSON.stringify(canvas))
-      })
+      }
+      try { await withMapLock(mapFile, spawnOnce) } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was started; run this command again.`, cmd('start'))
+        throw error
+      }
     }
     // The launcher gives up on its own after 60 s.
     const deadline = Date.now() + 75000

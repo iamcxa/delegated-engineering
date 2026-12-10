@@ -479,6 +479,7 @@ test('start says why in one line when the canvas cannot start', async () => {
   const failed = await timed({ ...env, JOURNEY_ROOMS_DIR: notAFolder }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
   assert.equal(failed.code, 1)
   assert.ok(failed.out.error.includes('canvas.log'))
+  assert.ok(failed.out.error.includes('service'))
   assert.ok(!failed.out.error.includes('\n'))
   assert.deepEqual(launchers(mapFile), [])
   for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
