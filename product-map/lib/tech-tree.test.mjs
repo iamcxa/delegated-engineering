@@ -48,7 +48,7 @@ test('equal reach and startable go to the shorter distance, then the name', () =
     dependencies: [{ blocker: 'c', blocked: 't' }],
   }
   const { ranked } = prerequisites(model, ['t'])
-  assert.deepEqual(ranked.map(e => [e.card, e.distance]), [['b', 1], ['a', 1], ['c', 1], ['e', 2]])
+  assert.deepEqual(ranked.map(e => [e.card, e.distance]), [['c', 1], ['b', 1], ['a', 1], ['e', 2]])
 })
 
 test('two calls give identical coordinates', () => {
@@ -493,3 +493,60 @@ test('pathHighlight: targets, their open and done work, the cards above them, an
   assert.deepEqual([...reached].sort(), ['s1', 's2', 's3'])
 })
 
+
+// x blocks outcome p and bet q; p holds bet b with two slices.
+const heldMap = () => ({
+  ...synthetic(['x', 'p', 'b', 's1', 's2', 'r', 'q', 't1'], [
+    ['star', 'x'], ['star', 'p', 2], ['p', 'b'], ['b', 's1'], ['b', 's2', 2], ['star', 'r', 3], ['r', 'q'], ['q', 't1'],
+  ]),
+  dependencies: [{ blocker: 'x', blocked: 'p' }, { blocker: 'x', blocked: 'q' }],
+})
+
+test('a blocker on an outcome blocks every card under it, and none of them is startable', () => {
+  const chips = cardChips(heldMap())
+  for (const id of ['p', 'b', 's1', 's2']) assert.deepEqual([chips[id].blocked, chips[id].startable], [true, false], id)
+})
+
+test('a blocker on a bet blocks the cards under it and not the cards above it', () => {
+  const chips = cardChips(heldMap())
+  assert.deepEqual([chips.t1.blocked, chips.t1.startable], [true, false])
+  assert.equal(chips.r.blocked, false)
+})
+
+test('前置路徑 for a card under a blocked parent lists the blocker before the cards under that parent', () => {
+  for (const target of ['p', 'b']) {
+    const { ranked } = prerequisites(heldMap(), [target])
+    assert.deepEqual(ranked.map(e => [e.card, e.startable]), [['x', true], ['s1', false], ['s2', false]], target)
+  }
+  assert.deepEqual(prerequisites(heldMap(), ['s1']).ranked.map(e => e.card), ['x'])
+})
+
+test('when the blocker on the parent is done the cards under it are free again', () => {
+  const model = heldMap()
+  const before = cardChips(model)
+  model.cards.find(c => c.id === 'x').state = 'done'
+  const chips = cardChips(model)
+  for (const id of ['s1', 's2', 't1']) assert.deepEqual([before[id].blocked, chips[id].blocked, chips[id].startable], [true, false, true], id)
+  assert.deepEqual(prerequisites(model, ['b']).ranked.map(e => [e.card, e.startable]), [['s1', true], ['s2', true]])
+})
+
+test('a card under either of two parents is blocked by that parent\'s blocker', () => {
+  const model = heldMap()
+  model.placements.push({ board: 'q', card: 's2', rank: 9 })
+  model.dependencies = [{ blocker: 'x', blocked: 'q' }]
+  const chips = cardChips(model)
+  assert.deepEqual([chips.s1.blocked, chips.s2.blocked], [false, true])
+})
+
+test('an inherited blocker that waits for the card itself does not hold it', () => {
+  const model = heldMap()
+  model.dependencies = [{ blocker: 'p', blocked: 'b' }]
+  assert.deepEqual([cardChips(model).s1.blocked, cardChips(model).s2.blocked], [false, false])
+  model.dependencies = [{ blocker: 's1', blocked: 'p' }]
+  let chips = cardChips(model)
+  assert.deepEqual([chips.s1.blocked, chips.s1.startable, chips.s2.blocked], [false, true, true])
+  model.dependencies = [{ blocker: 'x', blocked: 'p' }, { blocker: 's1', blocked: 'x' }]
+  chips = cardChips(model)
+  assert.deepEqual([chips.s1.blocked, chips.s1.startable, chips.x.blocked, chips.s2.blocked], [false, true, true, true])
+  assert.deepEqual(prerequisites(model, ['b']).ranked.map(e => e.card), ['s1', 'x', 's2'])
+})

@@ -215,15 +215,38 @@ function statuses(ix) {
   return status
 }
 
+// A card waits for its own blockers and for those of every card above it, through every parent. An inherited blocker that
+// itself waits for the card is left out, or the two would hold each other for good.
+function inheritedBlockers(ix) {
+  const own = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
+  const memo = new Map()
+  return id => {
+    if (!memo.has(id)) {
+      const above = new Set()
+      const queue = [...(ix.parents.get(id) ?? [])]
+      for (let i = 0; i < queue.length; i++) {
+        if (above.has(queue[i])) continue
+        above.add(queue[i])
+        queue.push(...(ix.parents.get(queue[i]) ?? []))
+      }
+      // waitsFor starts at a card's dependencies, so the blocker's own children are handed to it with them.
+      const waits = b => waitsFor(ix, b, at => (at === b ? [...own(at), ...(ix.children.get(at) ?? [])] : own(at)))
+      const inherited = [...above].flatMap(own).filter(b => b !== id && !waits(b).has(id))
+      memo.set(id, [...new Set([...own(id), ...inherited])])
+    }
+    return [...memo.get(id)]
+  }
+}
+
 // What a card's chips say: its rolled-up status, whether a card it waits for is unfinished, and 可直接做, which only a childless
 // card can carry (a bet with no blocker of its own would otherwise read startable while every slice under it is blocked).
 export function cardChips(model) {
   const ix = index(model)
   const status = statuses(ix)
+  const blockersOf = inheritedBlockers(ix)
   const out = []
   for (const id of ix.cards.keys()) {
-    const blocked = status.get(id) !== 'done' &&
-      ix.dependencies.some(d => d.blocked === id && status.get(d.blocker) !== 'done')
+    const blocked = status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
     const childless = !(ix.children.get(id)?.length)
     out.push([id, { status: status.get(id), blocked, startable: childless && status.get(id) === 'not-started' && !blocked }])
   }
@@ -302,7 +325,7 @@ export function pathHighlight(model, targets) {
 export function prerequisites(model, targets) {
   const ix = index(model)
   const status = statuses(ix)
-  const blockersOf = id => ix.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
+  const blockersOf = inheritedBlockers(ix)
   const isBlocked = id => status.get(id) !== 'done' && blockersOf(id).some(b => status.get(b) !== 'done')
   const { reach, distance } = reachFrom(ix, targets, blockersOf)
   const isTarget = id => targets.includes(id)
