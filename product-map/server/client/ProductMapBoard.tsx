@@ -1156,14 +1156,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  useEffect(() => {
   if (view !== 'tree') return
   const typing = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]'))
+  const textField = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"])'))
   // tldraw binds F, H, V and Space; the 全圖 view owns them while it is open, so they are taken before tldraw sees them.
   const onToolKey = (event: KeyboardEvent) => {
-   if (event.isComposing || typing(event) || event.metaKey || event.ctrlKey || event.altKey) return
    const key = event.key.toLowerCase()
-   // Space still presses a button or menu item elsewhere; on a card, the shelf or a header button it is the hand.
-   const target = event.target as HTMLElement | null
-   const headerButton = target?.closest('.map-canvas-header') && !target.closest('.map-popover, [role="menu"], [role="listbox"]')
-   if (key === ' ' && target?.closest('button, a, [role="button"], [role="menuitem"], [role="option"]') && !headerButton && !target.closest('.tt-node, .tt-lane-card, .map-tool-shelf')) return
+   if (event.isComposing || (key === ' ' ? textField : typing)(event) || event.metaKey || event.ctrlKey || event.altKey) return
+   // Space is the hand whatever has focus, except where a popup menu or a dialog covers the drawing.
+   if (key === ' ' && (event.target as HTMLElement | null)?.closest('.map-popover, [role="menu"], [role="listbox"], [aria-modal="true"], dialog, .tlui-dialog__content')) return
    const run = key === ' ' ? () => setSpaceHeld(true) : key === 'v' ? selectTool : key === 'h' ? handTool : key === 'f' ? focusKey : key === 'p' ? pathKey
     : key === 'escape' && pick ? () => setPick(null) : null
    if (!run) return
