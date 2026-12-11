@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0](https://github.com/iamcxa/delegated-engineering/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **blueprint:** follow the system into a three-colour dark theme ([#186](https://github.com/iamcxa/delegated-engineering/issues/186)) ([1d63898](https://github.com/iamcxa/delegated-engineering/commit/1d638984ad7a5fddfd569e2481d720d2957773e6))
+* **blueprint:** pan the tree by hand and put its path on the shelf ([#181](https://github.com/iamcxa/delegated-engineering/issues/181)) ([614de15](https://github.com/iamcxa/delegated-engineering/commit/614de150f7c77b94d906bbf391c4f282cc75a3a2))
+* **pages:** rewrite the five workflow pages from the plugin on upgrade ([#190](https://github.com/iamcxa/delegated-engineering/issues/190)) ([e76dfb4](https://github.com/iamcxa/delegated-engineering/commit/e76dfb4c11092740394b6e6472aaff363d28c202))
+
 ## [0.6.0](https://github.com/iamcxa/delegated-engineering/compare/v0.5.0...v0.6.0) (2026-12-10)
 
 
