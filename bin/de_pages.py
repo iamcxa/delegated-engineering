@@ -1,0 +1,151 @@
+"""`de pages write`: a project's five workflow pages, generated from the plugin and its settings file."""
+import hashlib
+import json
+import re
+import shlex
+import sys
+from pathlib import Path
+
+WORKFLOWS = ("plan", "dev", "review", "council", "learn")
+SETTINGS = ".delegated-engineering.yaml"
+HEADER = "# Written by `de pages write`. `state` and `extensions` are yours to edit; `version` and `pages` are not.\n"
+
+
+def front_matter(text, name):
+    lines = text.split("\n")
+    if lines[0] != "---" or "---" not in lines[1:]:
+        raise ValueError(f"{name}: no front matter")
+    end = lines.index("---", 1)
+    return lines[1:end], lines[end:]
+
+
+def value_of(lines, key, name):
+    for index, line in enumerate(lines):
+        if line.startswith(key + ":"):
+            value = line[len(key) + 1:].strip()
+            if not value:
+                raise ValueError(f"{name}: write `{key}:` on one line")
+            return value
+    return None
+
+
+def generate(template, state, extensions, version, name="template"):
+    front, rest = front_matter(template, name)
+    at = next((i for i, line in enumerate(front) if line.startswith("state:")), None)
+    if at is None:
+        raise ValueError(f"{name}: no `state:` line")
+    front[at:at + 1] = ([f"extensions: {extensions}"] if extensions else []) + [f"state: {state}"] + \
+        ([f"generated-from: delegated-engineering@{version}"] if version else [])
+    return "\n".join(["---", *front, *rest])
+
+
+def without_stamp(text):
+    return re.sub(r"(?m)^generated-from: .*\n", "", text, count=1)
+
+
+def first_difference(page, written):
+    page, written = without_stamp(page).split("\n"), without_stamp(written).split("\n")
+    at = next((i for i, (a, b) in enumerate(zip(page, written)) if a != b), min(len(page), len(written)))
+    has, would = (f"`{lines[at]}`" if at < len(lines) else "nothing" for lines in (page, written))
+    return f"first difference at line {at + 1}: the page has {has}, this release writes {would}"
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_settings(path):
+    settings = {"version": None, "state": None, "extensions": {}, "pages": {}}
+    section = None
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        item = re.fullmatch(r"( *)([\w-]+):(?: +(.*?))? *", line)
+        indent, key, value = item.groups() if item else (None, None, None)
+        if indent == "" and key in ("version", "state") and value:
+            settings[key], section = value, None
+        elif indent == "" and key in ("extensions", "pages") and value in (None, "{}"):
+            section = key
+        elif indent and section and key in WORKFLOWS and value:
+            settings[section][key] = value
+        else:
+            raise ValueError(f"{SETTINGS} line {number}: not a setting: {line.strip()}")
+    if not settings["state"]:
+        raise ValueError(f"{SETTINGS}: no `state:`")
+    return settings
+
+
+def settings_from(pages):
+    states, extensions = {}, {}
+    for workflow, text in pages.items():
+        name = f"docs/{workflow}/README.md"
+        if text is None:
+            raise ValueError(f"{name}: missing, and there is no {SETTINGS} to write it from")
+        front, _ = front_matter(text, name)
+        states[workflow] = value_of(front, "state", name) or "$inline"
+        listed = value_of(front, "extensions", name)
+        if listed:
+            extensions[workflow] = listed
+    if len(set(states.values())) > 1:
+        found = ", ".join(f"docs/{workflow}/README.md says {state}" for workflow, state in states.items())
+        raise ValueError(f"the pages name different `state:` values and {SETTINGS} holds one: {found}")
+    return {"version": None, "state": states[WORKFLOWS[0]], "extensions": extensions, "pages": {}}
+
+
+def settings_text(version, state, extensions, pages):
+    lines = [f"version: {version}", f"state: {state}", "extensions:" if extensions else "extensions: {}"]
+    lines += [f"  {workflow}: {extensions[workflow]}" for workflow in WORKFLOWS if workflow in extensions]
+    lines += ["pages:"] + [f"  {workflow}: {pages[workflow]}" for workflow in WORKFLOWS]
+    return HEADER + "\n".join(lines) + "\n"
+
+
+def pages_write(plugin_root, args):
+    force = "--force" in args
+    rest = [arg for arg in args if arg != "--force"]
+    if len(rest) != 1 or rest[0].startswith("-"):
+        raise ValueError("usage: de pages write <project> [--force]")
+    project = Path(rest[0]).resolve()
+    version = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    paths = {workflow: project / "docs" / workflow / "README.md" for workflow in WORKFLOWS}
+    current = {workflow: path.read_text(encoding="utf-8") if path.exists() else None
+               for workflow, path in paths.items()}
+    settings_path = project / SETTINGS
+    settings = read_settings(settings_path) if settings_path.exists() else settings_from(current)
+
+    new, edited = {}, []
+    for workflow in WORKFLOWS:
+        template = (plugin_root / "workflows" / workflow / "workflow" / "README.md").read_text(encoding="utf-8")
+        values = (template, settings["state"], settings["extensions"].get(workflow))
+        new[workflow] = generate(*values, version)
+        page = current[workflow]
+        if page is None or page == new[workflow]:
+            continue
+        recorded = settings["pages"].get(workflow)
+        if recorded:
+            kept = digest(page) == recorded
+        else:
+            kept = without_stamp(page) == generate(*values, None)
+        if not kept:
+            edited.append(f"docs/{workflow}/README.md: {first_difference(page, new[workflow])}")
+
+    if edited and not force:
+        for found in edited:
+            print(f"de: {found}", file=sys.stderr)
+        command = shlex.join([str(plugin_root / "bin" / "de"), "pages", "write", str(project), "--force"])
+        print("de: nothing was written. Each page above was edited by hand, or written by a release this project "
+              f"never recorded. Move what you need out of it, then run: {command}", file=sys.stderr)
+        return 2
+
+    changed = [workflow for workflow in WORKFLOWS if new[workflow] != current[workflow]]
+    for workflow in changed:
+        paths[workflow].parent.mkdir(parents=True, exist_ok=True)
+        paths[workflow].write_text(new[workflow], encoding="utf-8", newline="\n")
+        print(f"wrote docs/{workflow}/README.md")
+    text = settings_text(version, settings["state"], settings["extensions"],
+                         {workflow: digest(new[workflow]) for workflow in WORKFLOWS})
+    if not settings_path.exists() or settings_path.read_text(encoding="utf-8") != text:
+        settings_path.write_text(text, encoding="utf-8", newline="\n")
+        print(f"wrote {SETTINGS}")
+    elif not changed:
+        print("pages are up to date")
+    return 0

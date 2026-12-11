@@ -1,0 +1,157 @@
+"""`de pages write` on a temporary project and plugin root."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS = ("plan", "dev", "review", "council", "learn")
+EXTENSIONS = {"plan": "[progress, product-map]", "dev": "[progress]"}
+SETTINGS = ".delegated-engineering.yaml"
+
+
+class PagesWrite(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.plugin = Path(scratch.name).resolve() / "plugin"
+        self.project = Path(scratch.name).resolve() / "project"
+        shutil.copytree(ROOT / "bin", self.plugin / "bin")
+        self.release("1.0.0")
+        for workflow in WORKFLOWS:
+            source = Path("workflows") / workflow / "workflow" / "README.md"
+            (self.plugin / source).parent.mkdir(parents=True)
+            shutil.copy(ROOT / source, self.plugin / source)
+            text = (ROOT / source).read_text(encoding="utf-8")
+            if workflow in EXTENSIONS:
+                text = text.replace("state: ", f"extensions: {EXTENSIONS[workflow]}\nstate: ", 1)
+            self.page(workflow).parent.mkdir(parents=True)
+            self.page(workflow).write_text(text, encoding="utf-8")
+
+    def release(self, version):
+        manifest = self.plugin / ".claude-plugin" / "plugin.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"name": "delegated-engineering", "version": version}))
+
+    def page(self, workflow):
+        return self.project / "docs" / workflow / "README.md"
+
+    def write(self, *flags):
+        return subprocess.run([self.plugin / "bin" / "de", "pages", "write", self.project, *flags],
+                              capture_output=True, text=True, check=False)
+
+    def snapshot(self):
+        return {str(p.relative_to(self.project)): p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
+
+    def assert_ok(self, run):
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_the_settings_file_is_written_from_the_pages(self):
+        self.assert_ok(self.write())
+        settings = (self.project / SETTINGS).read_text()
+        self.assertIn("version: 1.0.0\nstate: .spacedock-state\nextensions:\n"
+                      "  plan: [progress, product-map]\n  dev: [progress]\npages:\n", settings)
+        dev = self.page("dev").read_text()
+        self.assertIn("extensions: [progress]\nstate: .spacedock-state\n"
+                      "generated-from: delegated-engineering@1.0.0\n", dev)
+        self.assertNotIn("extensions:", self.page("review").read_text().split("\n---\n")[0])
+
+    def test_a_second_run_changes_nothing(self):
+        self.assert_ok(self.write())
+        before = self.snapshot()
+        run = self.write()
+        self.assert_ok(run)
+        self.assertEqual((self.snapshot(), run.stdout), (before, "pages are up to date\n"))
+
+    def test_a_hand_edited_page_is_refused_and_kept_until_forced(self):
+        self.assert_ok(self.write())
+        edited = self.page("review").read_text() + "\nOur own rule.\n"
+        self.page("review").write_text(edited)
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertIn("docs/review/README.md: first difference at line", run.stderr)
+        self.assertIn("Our own rule.", self.page("review").read_text())
+        self.assertEqual(self.snapshot(), before)
+        self.assert_ok(self.write("--force"))
+        self.assertNotIn("Our own rule.", self.page("review").read_text())
+
+    def test_a_first_run_names_the_changed_key_and_writes_nothing(self):
+        text = self.page("dev").read_text().replace("migrations-path: none", "migrations-path: db/migrations")
+        self.page("dev").write_text(text)
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertIn("docs/dev/README.md", run.stderr)
+        self.assertIn("the page has `migrations-path: db/migrations`, this release writes `migrations-path: none`",
+                      run.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assert_ok(self.write("--force"))
+        self.assertIn("migrations-path: none", self.page("dev").read_text())
+
+    def test_a_new_release_replaces_the_page_whole_and_keeps_the_settings(self):
+        self.assert_ok(self.write())
+        template = self.plugin / "workflows" / "plan" / "workflow" / "README.md"
+        front = template.read_text().split("\n---\n")[0]
+        template.write_text(front + "\n---\n\nA new page.\n")
+        self.release("1.1.0")
+        self.assert_ok(self.write())
+        plan = self.page("plan").read_text()
+        self.assertTrue(plan.endswith("\n---\n\nA new page.\n"), plan[-200:])
+        self.assertIn("extensions: [progress, product-map]\nstate: .spacedock-state\n"
+                      "generated-from: delegated-engineering@1.1.0\n", plan)
+        self.assertIn("version: 1.1.0\n", (self.project / SETTINGS).read_text())
+
+    def test_an_edited_setting_is_filled_into_the_pages(self):
+        self.assert_ok(self.write())
+        settings = self.project / SETTINGS
+        settings.write_text(settings.read_text().replace("state: .spacedock-state", "state: $inline")
+                            .replace("  dev: [progress]", "  dev: [progress, roborev]"))
+        self.assert_ok(self.write())
+        self.assertIn("extensions: [progress, roborev]\nstate: $inline\n", self.page("dev").read_text())
+
+    def test_what_cannot_be_read_exits_two_and_writes_nothing(self):
+        cases = {
+            "pages disagree on state": lambda: self.page("learn").write_text(
+                self.page("learn").read_text().replace("state: .spacedock-state", "state: $inline")),
+            "a page is missing": lambda: self.page("council").unlink(),
+            "a block list": lambda: self.page("dev").write_text(
+                self.page("dev").read_text().replace("extensions: [progress]", "extensions:\n  - progress")),
+            "an unknown setting": lambda: (self.project / SETTINGS).write_text("state: $inline\nlessons: x\n"),
+        }
+        original = self.snapshot()
+        for name, spoil in cases.items():
+            with self.subTest(name):
+                for path, data in original.items():
+                    (self.project / path).write_bytes(data)
+                (self.project / SETTINGS).unlink(missing_ok=True)
+                spoil()
+                before = self.snapshot()
+                run = self.write("--force")
+                self.assertEqual(run.returncode, 2, run.stdout)
+                self.assertEqual(self.snapshot(), before)
+
+    @unittest.skipUnless(shutil.which("spacedock"), "spacedock is not installed")
+    def test_spacedock_reads_each_generated_page(self):
+        self.assert_ok(self.write())
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+        def run(*command):
+            return subprocess.run(command, cwd=self.project, env=env, capture_output=True, text=True, check=False)
+
+        for command in (("git", "init", "-q", "-b", "main"), ("git", "add", "-A"), ("git", "commit", "-qm", "pages")):
+            self.assertEqual(run(*command).returncode, 0)
+        for workflow in WORKFLOWS:
+            with self.subTest(workflow):
+                made = run("spacedock", "state", "new", "--workflow-dir", f"docs/{workflow}")
+                self.assertEqual(made.returncode, 0, made.stderr + made.stdout)
+                read = run("spacedock", "status", "--workflow-dir", f"docs/{workflow}")
+                self.assertEqual(read.returncode, 0, read.stderr + read.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

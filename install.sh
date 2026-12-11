@@ -2,6 +2,7 @@
 # One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
+# DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 # DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> the run's model, default claude/claude-sonnet-5-5).
 set -euo pipefail
 
@@ -15,7 +16,28 @@ fi
 claude plugin marketplace add "$repo"
 claude plugin marketplace update de-next
 claude plugin install delegated-engineering@de-next
-claude plugin update delegated-engineering@de-next
+claude plugin update --scope user delegated-engineering@de-next
+
+if [ -n "${DE_PROJECT:-}" ]; then
+  if ! target=$(cd "$DE_PROJECT" 2>/dev/null && pwd -P); then
+    echo "DE_PROJECT is not a folder: $DE_PROJECT" >&2
+    exit 1
+  fi
+  installed=$(claude plugin list --json | python3 -c '
+import json, os, shlex, sys
+target = sys.argv[1]
+entries = [e for e in json.load(sys.stdin) if e["id"] == "delegated-engineering@de-next"]
+if any(e["scope"] == "project" and os.path.realpath(e.get("projectPath", "")) == target for e in entries):
+    sys.exit("A project-scope install in this project takes precedence over the updated one; no page was written.\n"
+             "Remove it, then run this install again: cd " + shlex.quote(target)
+             + " && claude plugin uninstall delegated-engineering@de-next --scope project")
+paths = [e["installPath"] for e in entries if e["scope"] == "user"]
+if not paths:
+    sys.exit("claude plugin list shows no user-scope delegated-engineering@de-next; no page was written.")
+print(paths[0])
+' "$target")
+  "$installed/bin/de" pages write "$target"
+fi
 
 if ! curl -fsSL "https://raw.githubusercontent.com/$repo/${BLUEPRINT_REF:-main}/product-map/install.sh" | bash; then
   echo "Blueprint was not installed; the rest continues." >&2

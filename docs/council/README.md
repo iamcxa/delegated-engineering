@@ -6,6 +6,7 @@ entity-label: council
 entity-label-plural: councils
 trunk: main
 state: .spacedock-state
+generated-from: delegated-engineering@0.6.0
 stages:
   defaults:
     concurrency: 2

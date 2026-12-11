@@ -30,17 +30,20 @@ def listing(identity, path):
 
 
 class Install(unittest.TestCase):
-    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None, inspect=None):
+    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None, inspect=None, plugins=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
         bin_dir.mkdir()
-        (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n')
+        (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
+                                        '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\nexit 0\n')
+        (work / "plugins.json").write_text(json.dumps(plugins or []))
         if paseo:
             (bin_dir / "paseo").write_text(FAKE_PASEO)
         for tool in bin_dir.iterdir():
             tool.chmod(0o755)
-        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(work)}
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(work),
+               "PLUGINS": str(work / "plugins.json")}
         if ls is not None:
             (work / "ls.json").write_text(ls + "\n")
         env.update(extra or {})
@@ -55,7 +58,56 @@ class Install(unittest.TestCase):
             env["FAIL_GIT"] = "1"
         run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True)
         calls = (work / "calls").read_text().splitlines() if (work / "calls").exists() else []
+        self.calls = calls
         return run, [c for c in calls if c.startswith("paseo") and " ls " not in c and " logs " not in c]
+
+    def installed(self, scope, project=None):
+        """A plugin install whose `bin/de` records the arguments it is run with."""
+        path = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(path)])
+        (path / "bin").mkdir()
+        (path / "bin/de").write_text(f'#!/bin/bash\necho "de@{scope} $*" >> "$CALLS"\nexit "${{DE_EXIT:-0}}"\n')
+        (path / "bin/de").chmod(0o755)
+        entry = {"id": "delegated-engineering@de-next", "scope": scope, "installPath": str(path)}
+        return entry if project is None else {**entry, "projectPath": str(project)}
+
+    def de_calls(self):
+        return [c for c in self.calls if c.startswith("de@")]
+
+    def test_the_user_install_writes_the_pages_of_the_project(self):
+        folder = self.project()
+        link = folder.parent / f"{folder.name}-link"
+        link.symlink_to(folder)
+        self.addCleanup(link.unlink)
+        elsewhere = self.installed("project", self.project())
+        run, _ = self.run_script(extra={"DE_PROJECT": str(link)}, plugins=[elsewhere, self.installed("user")])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("claude plugin update --scope user delegated-engineering@de-next", self.calls)
+        self.assertEqual(self.de_calls(), [f"de@user pages write {folder}"])
+
+    def test_a_project_install_in_that_project_stops_before_any_page(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_PROJECT": str(folder)},
+                                     plugins=[self.installed("user"), self.installed("project", folder)])
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"cd {folder} && claude plugin uninstall delegated-engineering@de-next --scope project", run.stderr)
+        self.assertEqual((self.de_calls(), calls), ([], []))
+
+    def test_a_refused_page_fails_the_install(self):
+        run, _ = self.run_script(extra={"DE_PROJECT": str(self.project()), "DE_EXIT": "2"},
+                                 plugins=[self.installed("user")])
+        self.assertEqual(run.returncode, 2)
+
+    def test_without_a_user_install_no_page_is_written(self):
+        run, _ = self.run_script(extra={"DE_PROJECT": str(self.project())})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("no user-scope", run.stderr)
+
+    def test_without_de_project_no_page_is_written(self):
+        run, _ = self.run_script(plugins=[self.installed("user")])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.de_calls(), [])
+        self.assertNotIn("claude plugin list --json", self.calls)
 
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()
