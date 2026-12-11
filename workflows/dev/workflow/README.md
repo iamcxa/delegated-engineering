@@ -98,7 +98,7 @@ After the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh w
 
 Terminal, reached with `spacedock merge guard <slug> --verdict passed --workflow-dir docs/dev`, which sets `completed` and archives the card. Before the close, the first officer runs `python3 scripts/close_cleanup.py <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` for the task's pull request) and pastes its output into the task's card, never into a pull request. It removes what is pushed and clean and names what it keeps and why; the first officer archives the Paseo agents it prints.
 
-A task whose scope has a `Handoff:` line is handed on after its merge: the first officer adds a Progress ticket 「待你試玩：<plan>」 that holds the start command, how to try each `Walk: user` line and the known limits, then records `Handed: <ticket> | <walk report path>` on the card. Before `done` he runs `${CLAUDE_PLUGIN_ROOT}/bin/de check handoff <card>`; anything but `ok` holds it. Nothing waits for the Captain.
+A task whose scope has a `Handoff:` line is handed on after its merge: the first officer adds a Progress ticket titled 「待你試玩：<plan>（方向）」 for a `Handoff: direction` line and 「待你試玩：<plan>（成果）」 for a `Handoff: outcome` line, that holds the start command, how to try each `Walk: user` line and the known limits, then records `Handed: <ticket> | <walk report path>` on the card. Before `done` he runs `${CLAUDE_PLUGIN_ROOT}/bin/de check handoff <card>`; anything but `ok` holds it. Nothing waits for the Captain.
 
 ## Small changes
 

@@ -19,7 +19,7 @@ def check_handoff(plugin_root, rest_args):
         return 2
     scope = sections(card).get('Scope', '')
     owed = [m[1] for line in scope.splitlines()
-            if (m := re.fullmatch(r'(?:[-*] )?(Handoff: .+)', line.strip()))]
+            if (m := re.fullmatch(r'(?:(?:[-*]|\d+\.) )?(Handoff: .+)', line.strip()))]
     handed = any(re.fullmatch(r'(?:[-*] )?Handed: (\S.*?) \| (\S.*)', line.strip())
                  for line in card.replace(scope, '', 1).splitlines())
     missing = [] if handed else owed

@@ -80,7 +80,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
   - The Shape Up pitch: problem, appetite, solution (what is built and how), rabbit holes and no-gos. Include the wireframe and mock-up or prototype for every screen that went through `delegated-engineering:design-align`, and the IA for each screen designed for the first time.
   - `## Tasks` with each result and its `Tried:` lines. Keep the plan-wide `Shortest path:`, `Does not touch:` and `Why not shorter:` above the list, except on a plan already past `cut` when those lines became required.
   - The first task’s whole `## Scope`, with its own shortest-path lines and `Tried:` lines as it will be filed.
-  - Something he can play: a screen, a command or a file he can open, whatever the plan builds. A plan with nothing to play says so and why.
+  - Something he can play: a screen, a command or a file he can open, whatever the plan builds.
   - `## QA` with at least three questions he would ask and their answers. Aim for three to five, and add more as needed. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
 
   He may take it away and answer later. His approval after seeing the QA passes the intent, the task list and the first task’s scope. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.

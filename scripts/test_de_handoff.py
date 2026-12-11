@@ -36,10 +36,15 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(self.run_card(OWED, tail), (0, 'ok\n'))
 
     def test_handed_line_needs_ticket_and_path(self):
-        self.assertEqual(self.run_card(OWED, 'Handed: T9\n')[0], 1)
+        self.assertEqual(self.run_card(OWED, '## Notes\nHanded: T9\n')[0], 1)
 
     def test_handed_line_in_scope_does_not_answer(self):
         self.assertEqual(self.run_card(OWED + 'Handed: T9 | p\n')[0], 1)
+
+    def test_bullet_and_numbered_handoff_lines_are_owed(self):
+        for line in ('- Handoff: outcome -> t', '1. Handoff: outcome -> t'):
+            with self.subTest(line=line):
+                self.assertEqual(self.run_card(line + '\n'), (1, 'Handoff: outcome -> t\n'))
 
     def test_unreadable_card(self):
         with tempfile.TemporaryDirectory() as tmp:
