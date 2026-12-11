@@ -3975,6 +3975,7 @@ done('unknown command ' + command, 1)
         self.metrics.write_outputs(cfg, str(out))
         read = lambda: {x["id"]: x for x in map(json.loads, (out / "dispatches.jsonl").read_text().splitlines())}
         before = read()
+        orders = {i: (out / x["order_path"]).read_text() for i, x in before.items() if x["order_path"]}
         (self.root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-c1.jsonl").unlink()
         (self.root / "claude" / "p" / "claude-session-p1.jsonl").unlink()
         self.metrics.write_outputs(cfg, str(out))
@@ -3983,7 +3984,8 @@ done('unknown command ' + command, 1)
         self.assertEqual(len(backed), 2, "the Codex rollout's line and the Paseo Claude transcript's line")
         for did in backed:
             self.assertEqual(after[did], before[did], "the Paseo record is read again but gives no tokens, order, model or effort; the kept ones stay")
-            self.assertTrue((out / after[did]["order_path"]).exists())
+            self.assertEqual((out / after[did]["order_path"]).read_text(), orders[did], "the work order is not overwritten with an empty one")
+            self.assertNotEqual(orders[did], "")
         self.assertEqual(sum(x["tokens"] is not None for x in after.values()), sum(x["tokens"] is not None for x in before.values()))
         gamma = next(t for t in json.loads((out / "metrics-latest.json").read_text())["tasks"] if t["slug"] == "gamma")
         self.assertEqual(gamma["tokens_by_model"], {"claude-opus-5-5": 10, "gpt-6.2-astra": 650, "unknown": 10})

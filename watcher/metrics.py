@@ -1014,7 +1014,7 @@ def write_dispatches(out_dir, entries):
     lines = []
     for e in entries:
         order = e.pop("order", None)
-        if e["order_path"] and order is not None:
+        if e["order_path"] and order:
             with open(os.path.join(out_dir, e["order_path"]), "w", errors="backslashreplace") as f:
                 f.write(order)
         lines.append(json.dumps(e, ensure_ascii=False))
