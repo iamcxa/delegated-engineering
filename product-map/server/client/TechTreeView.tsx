@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
  cardChips, compactLayout, focusLayout, pathHighlight, COMPACT_GAP, COMPACT_MAX_W, COMPACT_MIN_W, PAD,
@@ -25,6 +25,9 @@ const LANE_W = 200
 const LANE_GAP = 96
 const LANE_CARD_H = 64
 const LANE_TOP = 50
+// How much of the drawing a pan always leaves in the clear area, and the stage's header padding.
+const KEEP = 140
+const HEADER = 104
 
 type Props = {
  target: Element
@@ -46,6 +49,11 @@ type Props = {
  onLink: (link: Link) => Promise<string>
  onUnlink: (link: Link) => Promise<string>
  onMenu: (card: string, trigger: HTMLElement) => void
+ hand: boolean
+ pick: 'path' | 'focus' | null
+ onPick: (card: string) => void
+ onTogglePick: () => void
+ onCancelPick: () => void
 }
 
 const panelWidth = (room: Element | null, selector: string) =>
@@ -53,24 +61,56 @@ const panelWidth = (room: Element | null, selector: string) =>
 const leftCover = (room: Element | null) =>
  panelWidth(room, '.product-map-outline:not([hidden])') + panelWidth(room, '.product-map-batch:not([hidden])')
 const coverOf = (room: Element | null) => leftCover(room) + panelWidth(room, '.product-map-detail')
+const behavior = (instant?: boolean): ScrollBehavior => instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 
 export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeView(props, ref) {
- const { target, model, types, ranks, locale, selected, focus, zoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink } = props
+ const { target, model, types, ranks, locale, selected, focus, zoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink, hand, pick, onPick, onTogglePick, onCancelPick } = props
  const mt = (key: string, values?: Record<string, string | number | undefined>) => t(key, values, locale)
  const stageRef = useRef<HTMLDivElement>(null)
  const [hover, setHover] = useState<string | null>(null)
  const [fit, setFit] = useState<{ width: number; ox: number } | null>(null)
- const savedScroll = useRef<{ left: number; top: number } | null>(null)
+ const savedScroll = useRef<{ left: number; top: number; pushed: number } | null>(null)
  const lastMode = useRef<'tree' | 'focus' | 'path'>('tree')
- const [picking, setPicking] = useState(false)
  const [grab, setGrab] = useState<string | null>(null)
  const [drag, setDrag] = useState<LinkDrag | null>(null)
  const [flash, setFlash] = useState<Link | null>(null)
- const [cover, setCover] = useState(0)
- // A panel opens in the same commit that selects its card, so the world's spare width is read after the DOM has it.
+ const [listCover, setListCover] = useState(0)
+ const panRef = useRef<HTMLDivElement>(null)
+ // The spare room around the drawing: scrolling into it is the pan, and its size is the pan's limit.
+ const spare = useRef({ x: 0, y: 0 })
+ // The browser rewrites a padding shorthand, so the last one set is kept to compare with.
+ const padded = useRef('')
+ const pushed = useRef(0)
+ const moving = useRef({ to: 0, until: 0 })
+ const press = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null)
+ const swallow = useRef(false)
+ const [, setStageSize] = useState('')
+ useEffect(() => {
+  const stage = stageRef.current
+  if (!stage) return
+  const observer = new ResizeObserver(() => setStageSize(`${stage.clientWidth}x${stage.clientHeight}`))
+  observer.observe(stage)
+  return () => observer.disconnect()
+ }, [])
+ // A panel opens in the same commit that selects its card, so its width is read after the DOM has it.
  useLayoutEffect(() => {
-  const next = coverOf(stageRef.current?.closest('.product-map-room') ?? null)
-  if (next !== cover) setCover(next)
+  const stage = stageRef.current
+  const pad = panRef.current
+  if (!stage || !pad) return
+  const room = stage.closest('.product-map-room')
+  const list = leftCover(room)
+  if (list !== listCover) setListCover(list)
+  // The world starts at its centring margin, which counts against the room to its left.
+  const x = Math.max(0, stage.clientWidth - KEEP - panelWidth(room, '.product-map-detail') - (focusOk ? 0 : (fit?.ox ?? 0) * zoom))
+  const y = Math.max(0, stage.clientHeight - HEADER - 80 - KEEP)
+  const padding = `${y}px ${Math.max(0, stage.clientWidth - KEEP - list)}px ${Math.max(0, stage.clientHeight - HEADER - 150 - KEEP)}px ${x}px`
+  if (padded.current === padding) return
+  padded.current = padding
+  const { scrollLeft, scrollTop } = stage
+  pad.style.padding = padding
+  stage.scrollLeft = scrollLeft + x - spare.current.x
+  stage.scrollTop = scrollTop + y - spare.current.y
+  spare.current = { x, y }
  })
 
  const cardMap = useMemo(() => new Map(model.cards.map(card => [card.id, card])), [model])
@@ -140,33 +180,101 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  const worldW = Math.max(...Object.values(boxes).map(p => p.x + p.w)) + PAD
  const worldH = Math.max(...Object.values(boxes).map(p => p.y + p.h)) + 150
 
+ // Moves the drawing right by the least that leaves no card on screen under the open left list, and back when it closes.
+ const pushForList = (instant?: boolean) => {
+  const stage = stageRef.current
+  const world = stage?.querySelector('.tt-world')
+  if (!stage || !world) return
+  const current = Date.now() < moving.current.until ? moving.current.to : stage.scrollLeft
+  const base = current + pushed.current
+  const room = stage.closest('.product-map-room')
+  const list = leftCover(room)
+  let need = 0
+  if (list) {
+   const view = stage.getBoundingClientRect()
+   const origin = world.getBoundingClientRect().left - view.left - (base - stage.scrollLeft)
+   const onScreen = Object.values(boxes).filter(box => origin + (box.x + box.w) * zoom > 0 && origin + box.x * zoom < stage.clientWidth)
+   if (onScreen.length) need = Math.max(0, list + 16 - Math.max(0, Math.min(...onScreen.map(box => origin + box.x * zoom))))
+   // With both panels open the selected card wins over the cards on the left.
+   const chosen = selected ? boxes[selected] : undefined
+   const detail = panelWidth(room, '.product-map-detail')
+   if (chosen && detail) need = Math.min(need, Math.max(0, stage.clientWidth - detail - 44 - origin - (chosen.x + chosen.w) * zoom))
+  }
+  pushed.current = need
+  moving.current = { to: base - need, until: Date.now() + 500 }
+  stage.scrollTo({ left: base - need, behavior: behavior(instant) })
+ }
+ const goHome = () => {
+  pushed.current = 0
+  moving.current.until = 0
+  stageRef.current?.scrollTo({ left: spare.current.x, top: spare.current.y })
+  pushForList(true)
+ }
+ useLayoutEffect(() => { if (fit) goHome() }, [fit])
+ useLayoutEffect(() => { if (fit) pushForList() }, [listCover])
+
  // Leaving the plain tree keeps its place; 聚焦 starts at the top and 返回全圖 puts the place back.
  useLayoutEffect(() => {
   const stage = stageRef.current
   if (!stage) return
   const last = lastMode.current
-  if (last === 'tree' && mode !== 'tree') savedScroll.current = { left: stage.scrollLeft, top: stage.scrollTop }
-  if (mode === 'focus' && last !== 'focus') stage.scrollTo({ left: 0, top: 0 })
-  else if (last === 'focus' && mode === 'path' && savedScroll.current) stage.scrollTo(savedScroll.current)
-  else if (mode === 'tree' && last !== 'tree' && savedScroll.current) {
-   stage.scrollTo(savedScroll.current)
+  const saved = savedScroll.current
+  const restore = () => {
+   pushed.current = saved!.pushed
+   moving.current.until = 0
+   stage.scrollTo({ left: spare.current.x + saved!.left, top: spare.current.y + saved!.top })
+   pushForList(true)
+  }
+  if (last === 'tree' && mode !== 'tree') savedScroll.current = { left: stage.scrollLeft - spare.current.x, top: stage.scrollTop - spare.current.y, pushed: pushed.current }
+  if (mode === 'focus' && last !== 'focus') goHome()
+  else if (last === 'focus' && mode === 'path' && saved) restore()
+  else if (mode === 'tree' && last !== 'tree' && saved) {
+   restore()
    savedScroll.current = null
   }
   lastMode.current = mode
  }, [mode])
 
- useEffect(() => { if (!pathOn) setPicking(false) }, [pathOn])
  const canLink = !focusOk && !readonly
- useEffect(() => {
-  if (!picking) return
-  const cancel = (event: KeyboardEvent) => {
-   if (event.key !== 'Escape') return
-   event.preventDefault()
-   setPicking(false)
+
+ // The hand drags from anywhere; 選取 drags from empty canvas. Either way the click that ends a drag selects nothing.
+ const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+  swallow.current = false
+  if (event.button !== 0) return
+  const stage = event.currentTarget
+  if (!hand && (event.pointerType === 'touch' || (event.target as Element).closest('.tt-node, .tt-lane-card, .tt-link-handle, .tt-link-note, button'))) return
+  event.preventDefault()
+  if (hand) {
+   event.stopPropagation()
+   stage.setPointerCapture(event.pointerId)
   }
-  window.addEventListener('keydown', cancel, true)
-  return () => window.removeEventListener('keydown', cancel, true)
- }, [picking])
+  press.current = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false }
+ }
+ const movePan = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const from = press.current
+  if (!from) return
+  const stage = event.currentTarget
+  const dx = event.clientX - from.x
+  const dy = event.clientY - from.y
+  if (!from.moved) {
+   if (Math.hypot(dx, dy) < 4) return
+   from.moved = true
+   // A view the user chose by hand is not moved back when the list closes.
+   pushed.current = 0
+   moving.current.until = 0
+   stage.setPointerCapture(event.pointerId)
+   stage.dataset.panning = 'true'
+  }
+  stage.scrollTo({ left: from.left - dx, top: from.top - dy })
+ }
+ const endPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+  if (press.current?.moved) {
+   swallow.current = true
+   window.setTimeout(() => { swallow.current = false })
+  }
+  press.current = null
+  delete event.currentTarget.dataset.panning
+ }
 
  // Pan only, by the smallest distance that brings the card out from under a panel or the edge.
  const reveal = (card: string, instant?: boolean) => {
@@ -187,7 +295,8 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   if (left - dx < minLeft) dx = left - minLeft
   let dy = bottom > view.bottom - 80 ? bottom - view.bottom + 80 : 0
   if (top - dy < view.top + 96) dy = top - view.top - 96
-  if (dx || dy) stage.scrollBy({ left: dx, top: dy, behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  if (dx) pushed.current = 0
+  if (dx || dy) stage.scrollBy({ left: dx, top: dy, behavior: behavior(instant) })
  }
  useImperativeHandle(ref, () => ({ fit: measure, reveal }))
 
@@ -210,16 +319,18 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   const isSelected = selected === id
   const common = {
    className: 'tt-node', 'data-id': id, 'data-selected': String(isSelected), 'data-stacked': String(Boolean(box.stacked)),
-   'data-look': focusOk && id === focus ? 'focus' : highlight?.looks[id] ?? '', style: { left: box.x, top: box.y, width: box.w } as CSSProperties,
+   'data-look': focusOk && id === focus ? 'focus' : highlight?.looks[id] ?? '', 'data-pick': pick && hover === id && id !== star && !liveTargets.includes(id) ? 'true' : undefined, style: { left: box.x, top: box.y, width: box.w } as CSSProperties,
   }
-  const pick = (shift: boolean) => {
-   if (shift || picking) { setPicking(false); onToggleTarget(id) } else onSelect(id)
+  const choose = (shift: boolean) => {
+   if (pick) onPick(id)
+   else if (shift) onToggleTarget(id)
+   else onSelect(id)
   }
   if (id === star) return <div key={id} {...common}><div className="tt-cstar"><MapIcon name="home" /><strong title={text}>{text}</strong></div></div>
   const type = types[id]
   return <div key={id} {...common} role="button" tabIndex={0} aria-label={text} aria-pressed={isSelected}
-   onClick={event => { event.stopPropagation(); pick(event.shiftKey) }}
-   onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(event.shiftKey) } }}
+   onClick={event => { event.stopPropagation(); choose(event.shiftKey) }}
+   onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(event.shiftKey) } }}
    data-drop={drag?.from === id ? 'from' : drag?.over === id ? (drag.refused ? 'no' : 'ok') : undefined}
    onMouseEnter={() => { setHover(id); setGrab(id) }}
    onMouseLeave={event => {
@@ -251,8 +362,8 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
    <div className="tt-lane" data-lane={side} style={{ left: data.x - 12, top: LANE_TOP - 10, width: LANE_W + 24, height: data.height }}>{title}</div>
    {data.cards.map(c => <div key={c.card} className="tt-lane-card" data-lane-card={c.card} role="button" tabIndex={0}
     title={mt('focus.refocusTitle', { name: nameOf(c.card) })} style={{ left: c.x, top: c.y, height: c.h }}
-    onClick={event => { event.stopPropagation(); onFocus(c.card) }}
-    onKeyDown={event => { if (event.key === 'Enter') onFocus(c.card) }}>
+    onClick={event => { event.stopPropagation(); (pick ? onPick : onFocus)(c.card) }}
+    onKeyDown={event => { if (event.key === 'Enter') (pick ? onPick : onFocus)(c.card) }}>
     <div className="tt-lane-head"><MapTypeIcon type={types[c.card] as never} /><strong title={nameOf(c.card)}>{nameOf(c.card)}</strong><span className="tt-go" aria-hidden="true">↗</span></div>
     <div className="tt-lane-foot">{chips[c.card] && (chips[c.card].status !== 'not-started' || chips[c.card].blocked || chips[c.card].startable)
      ? <CardChips chips={chips[c.card]} locale={locale} /> : <span className="tt-loc">{mt('status.notStarted')}</span>}</div>
@@ -262,26 +373,34 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   </div>
  }
 
+ const slot = <span className="map-pill tt-slot" data-testid="tech-tree.pick-slot">{mt('pick.slot')}</span>
+ const pathBar = !focusOk && (pathOn || pick === 'path')
+
  return createPortal(<>
-  {focusOk && <div className="tt-modebar map-shared-surface" role="group" aria-label={mt('focus.label')} data-testid="tech-tree.modebar">
+  {(focusOk || (!pathBar && pick === 'focus')) && <div className="tt-modebar map-shared-surface" role="group" aria-label={mt('focus.label')} data-testid="tech-tree.modebar">
    <span className="tt-mode-label">{mt('focus.label')}</span>
-   <MapButton size="sm" title={mt('focus.backTitle')} data-testid="tech-tree.back" onClick={onBack}>{mt('focus.back')}</MapButton>
-   <span className="map-pill tt-target" title={nameOf(focus!)}><span>{nameOf(focus!)}</span></span>
-   {canStep && <MapButton size="sm" data-testid="tech-tree.step" title={mt('focus.stepTitle')} onClick={onStep}>{mt('focus.step')}</MapButton>}
+   <MapButton size="sm" title={mt('focus.backTitle')} data-testid="tech-tree.back" onClick={focusOk ? onBack : onCancelPick}>{mt('focus.back')}</MapButton>
+   {focusOk && <span className="map-pill tt-target" title={nameOf(focus!)}><span>{nameOf(focus!)}</span></span>}
+   {pick && slot}
+   {focusOk && canStep && <MapButton size="sm" data-testid="tech-tree.step" title={mt('focus.stepTitle')} onClick={onStep}>{mt('focus.step')}</MapButton>}
   </div>}
-  {pathOn && <div className="tt-modebar map-shared-surface" role="group" aria-label={mt('path.label')} data-testid="tech-tree.modebar">
+  {pathBar && <div className="tt-modebar map-shared-surface" role="group" aria-label={mt('path.label')} data-testid="tech-tree.modebar">
    <span className="tt-mode-label">{mt('path.label')}</span>
-   <MapButton size="sm" title={mt('focus.backTitle')} data-testid="tech-tree.back" onClick={onBack}>{mt('focus.back')}</MapButton>
+   <MapButton size="sm" title={mt('focus.backTitle')} data-testid="tech-tree.back" onClick={pathOn ? onBack : onCancelPick}>{mt('focus.back')}</MapButton>
    {liveTargets.map(id => <span key={id} className="map-pill tt-target" data-target={id} title={nameOf(id)}>
     <button type="button" className="tt-target-name" title={mt('path.revealTitle', { name: nameOf(id) })} onClick={() => reveal(id)}>{nameOf(id)}</button>
     <button type="button" className="tt-target-x" aria-label={mt('path.removeTarget')} title={mt('path.removeThisTarget')} onClick={() => onToggleTarget(id)}>✕</button>
    </span>)}
-   <MapButton size="sm" icon="add" aria-pressed={picking} data-testid="tech-tree.pick-target" title={mt('path.pickTitle')}
-    onClick={() => setPicking(current => !current)}>{picking ? mt('path.picking') : mt('path.pick')}</MapButton>
+   {pathOn && <MapButton size="sm" icon="add" aria-pressed={pick === 'path'} data-testid="tech-tree.pick-target" title={mt('path.pickTitle')}
+    onClick={onTogglePick}>{pick === 'path' ? mt('path.picking') : mt('path.pick')}</MapButton>}
+   {(!pathOn || pick === 'focus') && slot}
   </div>}
   <div ref={stageRef} className="tt-stage" role="region" aria-label={mt('view.treeAria')} data-testid="tech-tree.stage"
-   data-view={mode} onClick={() => onSelect(null)}>
-   <div className="tt-world" style={{ zoom, marginLeft: ox, width: worldW + (cover + 80) / zoom, height: worldH, ['--z' as string]: zoom }}>
+   data-view={mode} data-hand={hand || undefined} data-picking={pick ? true : undefined} onPointerDownCapture={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}
+   onClickCapture={event => { if (hand || swallow.current) event.stopPropagation() }}
+   onClick={() => { if (!pick) onSelect(null) }}>
+   <div ref={panRef} className="tt-pan">
+   <div className="tt-world" style={{ zoom, marginLeft: ox, width: worldW, height: worldH, ['--z' as string]: zoom }}>
     <svg className="tt-lines" width={worldW} height={worldH} aria-hidden="true">
      <defs><marker id="tt-arr" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7.5" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" /></marker></defs>
      {shown.map(id => {
@@ -301,7 +420,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
      })}
     </svg>
     {shown.map(card)}
-    {canLink && <TechTreeLink model={model} boxes={boxes} zoom={zoom} locale={locale} grab={grab} drag={drag} onDrag={setDrag}
+    {canLink && <TechTreeLink model={model} boxes={boxes} zoom={zoom} locale={locale} grab={hand || pick ? null : grab} drag={drag} onDrag={setDrag}
      onLeave={() => { setGrab(null); setHover(null) }} onFlash={setFlash} onLink={onLink} onUnlink={onUnlink} />}
     {focusOk && focusBox && <div className="tt-crumbs" data-testid="tech-tree.owners" style={{ left: focusBox.x, top: 0 }} onClick={event => event.stopPropagation()}>
      {mt('focus.owners')}
@@ -314,6 +433,9 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
      </span>)}
     </div>}
     {focusOk && lane && <div onClick={event => event.stopPropagation()}>{laneBlock('L', lane.left)}{laneBlock('R', lane.right)}</div>}
+    {pick && hover && hover !== star && boxes[hover] && !liveTargets.includes(hover) && <div className="tt-ghost-label map-shared-surface" data-testid="tech-tree.pick-hover"
+     style={{ left: boxes[hover].x + boxes[hover].w * 0.55 + 14, top: boxes[hover].y + boxes[hover].h * 0.5 + 16 }}>{mt('pick.hover')}</div>}
+   </div>
    </div>
   </div>
  </>, target)

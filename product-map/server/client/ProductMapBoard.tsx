@@ -154,6 +154,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
  const [focusHist, setFocusHist] = useState<string[]>([])
+ const [treeTool, setTreeTool] = useState<'select' | 'hand'>('select')
+ const [spaceHeld, setSpaceHeld] = useState(false)
+ const [pick, setPick] = useState<'path' | 'focus' | null>(null)
  const [pickedTargets, setTargets] = useState<string[]>([])
  const [treeZoom, setTreeZoom] = useState(1)
  const treeRef = useRef<TreeViewHandle>(null)
@@ -996,6 +999,28 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }, [view, treeSel])
  const canFocus = view === 'tree' && treeSel !== null && treeSel !== focusCard
  const focusSelected = () => { if (canFocus && treeSel) enterFocus(treeSel) }
+ const hand = view === 'tree' && (treeTool === 'hand' || spaceHeld)
+ const selectTool = () => { setPick(null); setTreeTool('select') }
+ const handTool = () => { setPick(null); setTreeTool('hand') }
+ const startPick = (kind: 'path' | 'focus') => { setTreeTool('select'); setPick(current => current === kind ? null : kind) }
+ const focusKey = () => { if (treeSel) focusSelected(); else startPick('focus') }
+ const pathKey = () => {
+  if (targets.length) { if (treeSel) toggleTarget(treeSel); else startPick('path'); return }
+  const card = treeSel ?? focusCard
+  if (card) enterPath([card])
+  else startPick('path')
+ }
+ const choosePick = (card: string) => {
+  setPick(null)
+  if (pick === 'focus') enterFocus(card)
+  else toggleTarget(card)
+ }
+ useEffect(() => setPick(null), [view, treeSel, focusCard, targets.join('\n')])
+ useEffect(() => {
+  if (view === 'tree') return
+  setTreeTool('select')
+  setSpaceHeld(false)
+ }, [view])
  const leaveTree = () => {
   viewRef.current = 'board'
   setView('board')
@@ -1114,36 +1139,63 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    toSelection: treeSel ? () => treeRef.current?.reveal(treeSel) : undefined,
   },
   path: targets.length > 0,
+  tool: { hand, select: selectTool, move: handTool },
   focus: {
-   disabled: !canFocus,
-   tooltip: canFocus ? mt('focus.shelf') : treeSel ? mt('focus.shelfAlready') : mt('focus.shelfNone'),
-   run: focusSelected,
+   disabled: treeSel !== null && !canFocus,
+   picking: pick === 'focus',
+   tooltip: pick === 'focus' ? mt('pick.prompt') : treeSel && !canFocus ? mt('focus.shelfAlready') : mt('focus.shelf'),
+   run: focusKey,
+  },
+  pathTool: {
+   picking: pick === 'path',
+   tooltip: pick === 'path' ? mt('pick.prompt') : !targets.length ? mt('path.shelf') : treeSel && targets.includes(treeSel) ? mt('path.shelfRemove') : mt('path.shelfAdd'),
+   run: pathKey,
   },
  }
 
  useEffect(() => {
   if (view !== 'tree') return
   const typing = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]'))
-  // tldraw binds F to its frame tool; the 全圖 view owns the key while it is open, so it is taken before tldraw sees it.
-  const onFocusKey = (event: KeyboardEvent) => {
-   if (event.isComposing || typing(event) || event.metaKey || event.ctrlKey || event.altKey) return
-   if (event.key !== 'f' && event.key !== 'F') return
+  const textField = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('textarea, select, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"])'))
+  // tldraw binds F, H, V and Space; the 全圖 view owns them while it is open, so they are taken before tldraw sees them.
+  const onToolKey = (event: KeyboardEvent) => {
+   const key = event.key.toLowerCase()
+   if (event.isComposing || (key === ' ' ? textField : typing)(event) || event.metaKey || event.ctrlKey || event.altKey) return
+   const run = key === ' ' ? () => setSpaceHeld(true) : key === 'v' ? selectTool : key === 'h' ? handTool : key === 'f' ? focusKey : key === 'p' ? pathKey
+    : key === 'escape' && pick ? () => setPick(null) : null
+   if (!run) return
+   // A popup menu or a dialog covers the drawing: Space and Esc are its own, and the letters must not reach tldraw either.
+   if ((event.target as HTMLElement | null)?.closest('.map-popover, [role="menu"], [role="listbox"], [aria-modal="true"], dialog, .tlui-dialog__content')) {
+    if (key !== ' ' && key !== 'escape') event.stopPropagation()
+    return
+   }
    event.preventDefault()
    event.stopPropagation()
-   focusSelected()
+   if (!event.repeat) run()
   }
+  const onKeyUp = (event: KeyboardEvent) => {
+   if (event.key !== ' ' || !spaceHeld) return
+   event.preventDefault()
+   setSpaceHeld(false)
+  }
+  const onBlur = () => setSpaceHeld(false)
   const onEscape = (event: KeyboardEvent) => {
    if (event.defaultPrevented || event.isComposing || event.key !== 'Escape' || typing(event)) return
+   if (treeTool === 'hand') { setTreeTool('select'); return }
    if (detailRef.current) { closeDetail(); return }
    if (targets.length) { backToTree(); return }
    if (!focusCard) return
    if (focusHist.length) stepBack()
    else backToTree()
   }
-  window.addEventListener('keydown', onFocusKey, true)
+  window.addEventListener('keydown', onToolKey, true)
+  window.addEventListener('keyup', onKeyUp, true)
+  window.addEventListener('blur', onBlur)
   window.addEventListener('keydown', onEscape)
   return () => {
-   window.removeEventListener('keydown', onFocusKey, true)
+   window.removeEventListener('keydown', onToolKey, true)
+   window.removeEventListener('keyup', onKeyUp, true)
+   window.removeEventListener('blur', onBlur)
    window.removeEventListener('keydown', onEscape)
   }
  })
@@ -1153,8 +1205,25 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    id: 'path-selected',
    label: treeSel ? mt('cmd.pathSelected', { action: pathActionLabel(treeSel) }) : mt('path.label'),
    icon: 'path',
-   disabled: view !== 'tree' || !treeSel,
-   run: () => { if (treeSel) pathAction(treeSel) },
+   shortcut: 'P',
+   disabled: view !== 'tree',
+   run: pathKey,
+  },
+  {
+   id: 'tool-hand',
+   label: mt('tree.handName'),
+   icon: 'move',
+   shortcut: 'H',
+   disabled: view !== 'tree',
+   run: handTool,
+  },
+  {
+   id: 'tool-select',
+   label: mt('icon.select'),
+   icon: 'select',
+   shortcut: 'V',
+   disabled: view !== 'tree',
+   run: selectTool,
   },
   {
    id: 'view-tree',
@@ -1585,7 +1654,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom}
    onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu}
    targets={targets} onToggleTarget={toggleTarget} readonly={locked}
-   onLink={link => editDependency('depend', link)} onUnlink={link => editDependency('undepend', link)} />}
+   onLink={link => editDependency('depend', link)} onUnlink={link => editDependency('undepend', link)}
+   hand={hand} pick={pick} onPick={choosePick} onTogglePick={() => startPick('path')} onCancelPick={() => setPick(null)} />}
 
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
    {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}

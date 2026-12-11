@@ -503,6 +503,7 @@ export const MapButton = forwardRef<
   size?: 'sm' | 'md'
   icon?: MapIconName
   tooltip?: string
+  tooltipOpen?: boolean
  }
 >(function MapButton(
  {
@@ -512,6 +513,7 @@ export const MapButton = forwardRef<
   size = 'md',
   icon,
   tooltip,
+  tooltipOpen,
   children,
   onPointerDown,
   onPointerMove,
@@ -587,7 +589,7 @@ export const MapButton = forwardRef<
    {icon && <MapIcon name={icon} />}
    {children}
    {tooltip && label && (
-    <span role="tooltip" className="map-tooltip map-shared-surface" data-open={tipOpen ? 'true' : undefined}>
+    <span role="tooltip" className="map-tooltip map-shared-surface" data-open={tipOpen || tooltipOpen ? 'true' : undefined}>
      {label}
     </span>
    )}
