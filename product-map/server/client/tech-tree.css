@@ -1,13 +1,12 @@
 /* 全圖 (the tech tree), 聚焦 and the card state chips. Product tokens only (--ia-*). */
-.product-map-room { --tt-select: light-dark(#3a66c4, #8fb0f2); }
 
 /* The tree stands in for the tldraw canvas while 全圖 is open; the header and shelf sit above it. */
 .tt-stage {
   position: absolute; inset: 0; z-index: 300; overflow: auto; scrollbar-width: none; box-sizing: border-box; padding-top: 104px;
   background-color: var(--ia-surface);
   background-image:
-    radial-gradient(circle, light-dark(rgba(110,110,110,.62), rgba(170,170,170,.5)) 1px, transparent 1.4px),
-    radial-gradient(circle, light-dark(rgba(110,110,110,.16), rgba(170,170,170,.12)) 1px, transparent 1.4px);
+    radial-gradient(circle, light-dark(oklch(0.42 0.012 80 / 0.42), oklch(0.78 0.008 80 / 0.24)) 1px, transparent 1.4px),
+    radial-gradient(circle, light-dark(oklch(0.42 0.012 80 / 0.11), oklch(0.78 0.008 80 / 0.07)) 1px, transparent 1.4px);
   background-size: 40px 40px, 10px 10px;
   background-position: 4.5px 12.5px, 4.5px 2.5px;
   background-attachment: local;
@@ -38,7 +37,7 @@
 .tt-node .tt-cc { transition: box-shadow .15s, background .15s, opacity .3s; }
 /* selected: a blue outline standing off the card; the focused card is ringed black */
 .tt-node[data-selected="true"]::after {
-  content: ""; position: absolute; inset: -6px; border: 2px solid var(--tt-select); border-radius: 3px; pointer-events: none;
+  content: ""; position: absolute; inset: -6px; border: 2px solid var(--ia-accent); border-radius: 3px; pointer-events: none;
 }
 .tt-node[data-look="focus"] .tt-cc { box-shadow: 0 0 0 1px var(--ia-panel), 0 0 0 4px var(--ia-ink), var(--ia-shadow); }
 /* 前置路徑: targets ringed black, the work they wait for lit, cards above them dashed, the unrelated rest faded */
@@ -51,12 +50,6 @@
 .tt-lines .tt-dep.hl[data-lit] { stroke: var(--ia-ink); stroke-width: 2.2px; stroke-dasharray: 7 3; }
 .tt-lines .ia-mindmap-branch[data-lit="true"] { stroke: var(--ia-accent); stroke-width: 2.2px; }
 .map-tag[data-tone="target"] { background: var(--ia-ink); color: var(--ia-panel); }
-
-/* Word chips: the product's map-tag, in the card foot. Held at 11px on screen while the card is zoomed out. */
-.map-tag[data-tone="blocked"] { background: var(--ia-danger-bg); color: var(--ia-danger); }
-.map-tag[data-tone="wip"] { background: light-dark(#dfe6f4, #2b3650); color: light-dark(#2f426b, #c3d1f0); }
-.map-tag[data-tone="waiting"] { background: light-dark(#fbecc8, #463512); color: light-dark(#633c00, #ffd57a); }
-.map-tag[data-tone="done"] { background: light-dark(#dcebe4, #1e3a2e); color: light-dark(#1f5440, #a6dcc4); }
 
 /* The 全圖 card (精簡): title 12px, chips 11px at 100%, the smallest 全圖 draws */
 .tt-cc {
@@ -137,12 +130,11 @@
 
 /* 前置路徑: the ranked list in the right panel */
 .tt-backlink { display: block; flex: 0 0 auto; margin: 12px 0 0; font: 500 13px/18px system-ui, sans-serif; }
-.tt-now { display: grid; gap: 2px; width: 100%; box-sizing: border-box; text-align: left; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ia-accent); background: var(--ia-accent-bg); color: var(--ia-ink); font: 400 13px/18px system-ui, sans-serif; cursor: pointer; }
-.tt-now b { font: 600 12px/16px system-ui, sans-serif; color: var(--ia-accent); }
-.tt-now.none { cursor: default; border-color: var(--ia-line); background: var(--ia-surface); }
-.tt-now.none b { color: var(--ia-ink); }
-.tt-now.yours { border-color: light-dark(#d9a441, #a37a22); background: light-dark(#fdf5df, #3a2d10); margin-bottom: 6px; }
-.tt-now.yours b { color: light-dark(#633c00, #ffd57a); }
+.tt-now { display: grid; gap: 2px; width: 100%; box-sizing: border-box; text-align: left; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ia-line); background: color-mix(in oklab, var(--ia-ink) 9%, var(--ia-panel)); color: var(--ia-ink); font: 400 13px/18px system-ui, sans-serif; cursor: pointer; }
+.tt-now b { font: 600 12px/16px system-ui, sans-serif; color: var(--ia-ink); }
+.tt-now.none { cursor: default; background: var(--ia-surface); }
+.tt-now.yours { border-color: var(--ia-amber); background: color-mix(in oklab, var(--ia-amber) 12%, var(--ia-panel)); margin-bottom: 6px; }
+.tt-now.yours b { color: var(--ia-amber); }
 .tt-sort { margin-bottom: 6px; }
 .tt-rank { display: block; width: 100%; box-sizing: border-box; text-align: left; border: 1px solid var(--ia-line); border-radius: 8px; padding: 8px 10px; margin: 6px 0; cursor: pointer; background: var(--ia-panel); color: var(--ia-ink); font: 400 13px/18px system-ui, sans-serif; }
 .tt-rank:hover { border-color: var(--ia-accent); }
@@ -174,7 +166,7 @@
 .tt-ghost marker path { fill: var(--ia-ink); }
 .tt-ghost[data-tone="no"] marker path { fill: var(--ia-danger); }
 .tt-ghost .tt-ghost-line { fill: none; stroke: var(--ia-ink); stroke-width: 2.2px; stroke-dasharray: 7 3; }
-.tt-ghost[data-tone="no"] .tt-ghost-line { stroke: var(--ia-danger); }
+.tt-ghost[data-tone="no"] .tt-ghost-line { stroke: var(--ia-danger); stroke-dasharray: 2 5; }
 .tt-ghost-label, .tt-link-note {
   position: absolute; z-index: 7; white-space: nowrap; pointer-events: none; padding: 4px 9px; border-radius: 7px;
   font: 500 12px/16px system-ui, -apple-system, "PingFang TC", sans-serif; color: var(--ia-ink); box-shadow: var(--ia-shadow);
@@ -182,16 +174,16 @@
 .tt-link-note { pointer-events: auto; }
 .tt-link-note .tt-link-undo { margin-left: 10px; padding: 0 8px; height: 20px; border: 1px solid var(--ia-ink); border-radius: 5px; background: var(--ia-panel); color: var(--ia-ink); font: inherit; cursor: pointer; }
 .tt-link-note .tt-link-undo:hover { background: var(--ia-ink); color: var(--ia-panel); }
-.tt-ghost-label[data-tone="no"], .tt-link-note[data-tone="no"] { color: var(--ia-danger); border-color: var(--ia-danger); }
+.tt-ghost-label[data-tone="no"], .tt-link-note[data-tone="no"] { color: var(--ia-danger); border-color: var(--ia-danger); border-style: dashed; }
 .tt-node[data-drop="from"] .tt-cc { box-shadow: 0 0 0 2px var(--ia-ink); }
 .tt-node[data-drop="ok"] .tt-cc { box-shadow: 0 0 0 3px var(--ia-ink); background: var(--ia-accent-bg); }
-.tt-node[data-drop="no"] .tt-cc { box-shadow: 0 0 0 3px var(--ia-danger); background: var(--ia-danger-bg); }
+.tt-node[data-drop="no"] .tt-cc { box-shadow: none; outline: 3px dotted var(--ia-ink); outline-offset: 0; background: var(--ia-danger-bg); }
 .tt-legend-handle { display: inline-block; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; background: var(--ia-panel); border: 2px solid var(--ia-ink); vertical-align: -1px; }
 
 .tt-legend-line { display: inline-block; width: 26px; height: 0; border-top: 2px solid var(--ia-line); vertical-align: middle; }
 .tt-legend-line.dep { border-top: 1.5px dashed var(--ia-muted); }
 .tt-kbd { font: 600 11px/1 system-ui, sans-serif; padding: 1px 5px; border: 1px solid var(--ia-line); border-radius: 4px; background: var(--ia-surface); }
-.ia-legend-card-swatch.tt-sel { outline: 2px solid var(--tt-select); outline-offset: 1px; box-shadow: none; border-color: var(--ia-line); }
+.ia-legend-card-swatch.tt-sel { outline: 2px solid var(--ia-accent); outline-offset: 1px; box-shadow: none; border-color: var(--ia-line); }
 
 @media (prefers-reduced-motion: reduce) {
   .tt-node, .tt-node .tt-cc { transition: none; }

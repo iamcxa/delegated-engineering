@@ -113,6 +113,141 @@ try {
   tab.on('pageerror', error => errors.push(error.message))
   tab.on('console', message => { if (message.type() === 'error' && !message.location().url.endsWith('/favicon.ico') && !/status of (409|422)/.test(message.text())) errors.push(message.text() + ' ' + message.location().url) })
   tab.on('response', response => { if (isRefusal(response.status(), response.url())) refused.push(response.status()); else if (response.status() >= 400 && !response.url().endsWith('/favicon.ico')) errors.push(`${response.status()} ${new URL(response.url()).pathname}`) })
+  // Theme: each context is someone who never chose a colour scheme, on a system set to it.
+  // It runs before the main tab joins the room: another viewer's cursor has a colour of its own, which the hue count would catch.
+  const themed = async colorScheme => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-TW', colorScheme })
+    const page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(origin)
+    await page.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
+    await page.getByTestId('product-map.view-tree').click()
+    await page.locator('.tt-stage').waitFor()
+    await pause(400)
+    return { context, page }
+  }
+  // Text of every chip, link and line of Blueprint's own UI against what is painted behind it; faded and disabled ones are left out.
+  const contrast = () => {
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    const paint = colour => { g.fillStyle = colour; g.fillRect(0, 0, 1, 1) }
+    const read = () => [...g.getImageData(0, 0, 1, 1).data].slice(0, 3)
+    const light = rgb => rgb.map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+    const found = []
+    for (const el of document.querySelectorAll('.product-map-room *')) {
+      if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue
+      if (!el.getBoundingClientRect().width || el.closest('option, :disabled, [aria-disabled="true"], .tl-canvas')) continue
+      const chain = []; for (let e = el; e; e = e.parentElement) chain.unshift(e)
+      if (chain.some(e => +getComputedStyle(e).opacity < 1 || getComputedStyle(e).visibility === 'hidden')) continue
+      g.clearRect(0, 0, 1, 1)
+      for (const e of chain.slice(chain.findIndex(e => e.classList.contains('product-map-room')))) paint(getComputedStyle(e).backgroundColor)
+      const behind = read(); paint(getComputedStyle(el).color)
+      const [hi, lo] = [light(read()), light(behind)].sort((a, b) => b - a)
+      const chip = el.closest('.map-tag')
+      found.push({ role: chip ? `chip ${chip.dataset.tone ?? 'plain'}` : el.closest('.tt-link') ? 'link' : 'text', ratio: (hi + 0.05) / (lo + 0.05), text: el.textContent.trim().slice(0, 20) })
+    }
+    return found
+  }
+  // Saturated pixels of a screenshot, counted by hue.
+  const hues = async png => tab.evaluate(async data => {
+    const img = new Image(); img.src = `data:image/png;base64,${data}`; await img.decode()
+    const canvas = document.createElement('canvas'); canvas.width = img.width; canvas.height = img.height
+    const g = canvas.getContext('2d'); g.drawImage(img, 0, 0)
+    const d = g.getImageData(0, 0, canvas.width, canvas.height).data, n = { blue: 0, amber: 0, red: 0, other: 0 }
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, green, b] = [d[i], d[i + 1], d[i + 2]], max = Math.max(r, green, b), diff = max - Math.min(r, green, b)
+      if (diff < 60) continue
+      const h = (60 * (max === r ? (green - b) / diff : max === green ? 2 + (b - r) / diff : 4 + (r - green) / diff) + 360) % 360
+      n[h >= 180 && h <= 235 ? 'blue' : h >= 25 && h <= 55 ? 'amber' : h >= 340 || h < 15 ? 'red' : 'other']++
+    }
+    return n
+  }, png.toString('base64'))
+
+  const measured = {}
+  for (const scheme of ['light', 'dark']) {
+    const { context, page } = await themed(scheme)
+    const lowest = {}, seen = []
+    const plain = await page.locator(`.tt-node[data-id="${slice.stores}"] .tt-cc`).evaluate(el => getComputedStyle(el).backgroundColor)
+    const card = page.locator(`.tt-node[data-id="${slice.view}"]`)
+    // The path is measured with one prerequisite waiting for him, set and put back through the panel.
+    const setState = async (id, state) => {
+      await page.locator(`.tt-node[data-id="${id}"]`).click()
+      const select = page.locator('.product-map-detail label select')
+      await page.locator('.product-map-detail-title').filter({ hasText: model.cards.find(c => c.id === id).text }).waitFor()
+      await select.selectOption(state)
+      await page.locator(`.tt-node[data-id="${id}"] .map-tag[data-tone="${state === 'waiting' ? 'waiting' : 'wip'}"]`).waitFor()
+      await card.click()
+    }
+    const reach = {
+      selected: () => card.click(),
+      path: async () => { await setState(slice.lays, 'waiting'); await page.keyboard.press('p'); await page.locator('.tt-now.yours').waitFor() },
+      focus: async () => { await page.getByTestId('tech-tree.back').click(); await setState(slice.lays, 'in-progress'); await page.keyboard.press('f'); await page.locator('.tt-stage[data-view="focus"]').waitFor() },
+      board: async () => { await page.getByTestId('product-map.view-board').click(); await page.locator('.tt-stage').waitFor({ state: 'detached' }) },
+      list: async () => { await page.getByTestId('product-map.outline').click(); await page.locator('.probe-outline:not([hidden])').waitFor() },
+    }
+    for (const [state, go] of Object.entries(reach)) {
+      await go()
+      await page.waitForFunction(() => window.editor.getCollaborators().length === 0)
+      await pause(700)
+      await page.mouse.move(0, 899)
+      seen.push({ state, ...await hues(await page.screenshot({ path: resolve(shots, `theme-${scheme}-${state}.png`) })) })
+      for (const m of await page.evaluate(contrast)) if (!lowest[m.role] || m.ratio < lowest[m.role].ratio) lowest[m.role] = m
+    }
+    measured[scheme] = { lowest, seen, card: plain, canvas: await page.locator('.product-map-room').evaluate(el => getComputedStyle(el).backgroundColor) }
+    await context.close()
+  }
+  for (const [scheme, { lowest, seen, canvas }] of Object.entries(measured)) {
+    console.log(`${scheme} canvas ${canvas}`)
+    for (const n of seen) console.log(`${scheme} ${n.state} saturated pixels: blue ${n.blue}, amber ${n.amber}, red ${n.red}, other ${n.other}`)
+    for (const [role, m] of Object.entries(lowest)) console.log(`${scheme} lowest ${role}: ${m.ratio.toFixed(2)} (${m.text})`)
+  }
+  for (const [scheme, { lowest, seen }] of Object.entries(measured)) {
+    const missing = ['chip wip', 'chip waiting', 'chip done', 'chip blocked', 'chip accent', 'chip target', 'link'].filter(role => !lowest[role])
+    check(`${scheme}: every kind of chip and a link were measured`, missing.length === 0, missing.join())
+    const low = Object.entries(lowest).filter(([, m]) => m.ratio < 4.5)
+    check(`${scheme}: every chip, link and text is at AA`, low.length === 0, low.map(([role, m]) => `${role} ${m.ratio.toFixed(2)} ${m.text}`).join(' | '))
+    check(`${scheme}: saturated pixels are blue, amber and red only`, seen.every(n => n.other === 0 && n.blue > 0) && ['amber', 'red'].every(hue => seen.some(n => n[hue] > 0)) && seen.find(n => n.state === 'path').amber > 0, JSON.stringify(seen))
+  }
+  check('the canvas is #191A22 in dark', measured.dark.canvas === 'rgb(25, 26, 34)', measured.dark.canvas)
+  check('a card is #21222C in dark', measured.dark.card === 'rgb(33, 34, 44)', measured.dark.card)
+
+  const { context: followed, page: follower } = await themed('dark')
+  const isDark = () => follower.evaluate(() => document.querySelector('.tl-container').classList.contains('tl-theme__dark') && getComputedStyle(document.querySelector('.tt-stage')).backgroundColor === 'rgb(25, 26, 34)')
+  const isLight = () => follower.evaluate(() => document.querySelector('.tl-container').classList.contains('tl-theme__light') && getComputedStyle(document.querySelector('.tt-stage')).backgroundColor !== 'rgb(25, 26, 34)')
+  const system = async colorScheme => { await follower.emulateMedia({ colorScheme }); await pause(400) }
+  const themeMenu = async () => {
+    await follower.getByTestId('product-map.options').click()
+    await follower.getByRole('menuitem', { name: '白板設定' }).click()
+    await follower.getByRole('menuitem', { name: '配色' }).click()
+  }
+  const option = name => follower.getByRole('menuitemcheckbox', { name })
+  const ticked = () => follower.locator('.map-utility-menu [aria-checked="true"]').allTextContents()
+  const closeMenu = async () => { await follower.mouse.click(300, 700); await follower.locator('.map-utility-menu').waitFor({ state: 'detached' }) }
+  check('with no stored choice a dark system gives the dark theme', await isDark())
+  await system('light')
+  check('and the page switches when the system does', await isLight())
+  await system('dark')
+  check('and switches back', await isDark())
+  await themeMenu()
+  check('配色 shows 跟隨系統 for someone who never chose', (await ticked()).join().includes('跟隨系統'), (await ticked()).join())
+  await option('淺色').click()
+  await closeMenu()
+  await pause(400)
+  check('a chosen 淺色 wins over a dark system', await isLight())
+  await follower.reload()
+  await follower.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
+  if (await follower.locator('.tt-stage').count() === 0) await follower.getByTestId('product-map.view-tree').click()
+  await follower.locator('.tt-stage').waitFor()
+  await pause(400)
+  check('and is still 淺色 after a reload', await isLight())
+  await themeMenu()
+  await option('深色').click()
+  await closeMenu()
+  await system('light')
+  check('a chosen 深色 wins over a light system', await isDark())
+  await followed.close()
+
   await tab.goto(origin)
   await tab.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
   const shot = name => tab.screenshot({ path: resolve(shots, `${name}.png`) })
@@ -457,6 +592,8 @@ try {
   await refusal(slice.agent, slice.lays, ['已經在等', '不能反過來'], 'a drag that would make a cycle is refused')
   await pause(400)
   await shot('drag-refused-cycle')
+  const noteHues = await hues(await note.screenshot())
+  check('a refused drag says so without red', noteHues.red === 0 && noteHues.other === 0, JSON.stringify(noteHues))
   await refusal(slice.lays, slice.lays, ['不能等自己'], 'a drag onto the same card is refused')
   await shot('drag-refused-same')
   await refusal(slice.lays, slice.view, ['本來就在等'], 'a drag over an existing link is refused')
@@ -490,6 +627,8 @@ try {
   await tab.getByTestId('product-map.depend-error').waitFor()
   check('the popover refuses a cycle with one line and no change', (await tab.getByTestId('product-map.depend-error').textContent()).includes('不能反過來') && bytes() === unchanged)
   await shot('dep-refused-cycle')
+  const errorHues = await hues(await tab.getByTestId('product-map.depend-error').screenshot())
+  check('the popover refusal is not red', errorHues.red === 0 && errorHues.other === 0, JSON.stringify(errorHues))
   await popover.locator('.tt-pop-picked .tt-link').click()
   await popover.locator('input').fill('zzz-no-such-card')
   check('a search with no match says 找不到這張卡', (await popover.textContent()).includes('找不到這張卡'))

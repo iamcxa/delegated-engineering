@@ -393,7 +393,7 @@ function useEditorMenuConditions(editor: Editor) {
     inputMode: editor.user.getUserPreferences().inputMode,
     wheelBehavior: editor.getCameraOptions().wheelBehavior,
     invertZoom: editor.user.getIsZoomDirectionInverted(),
-    colorScheme: editor.user.getUserPreferences().colorScheme ?? (editor.user.getIsDarkMode() ? 'dark' : 'light'),
+    colorScheme: editor.user.getUserPreferences().colorScheme ?? 'system',
     locale: normalizeLocale(editor.user.getUserPreferences().locale),
     pages: editor.getPages(),
     currentPageId: editor.getCurrentPageId(),

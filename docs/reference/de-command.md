@@ -8,13 +8,13 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress` and `de dispatch model`; `install.sh` calls `de pages write`; `scripts/learn.py check` runs `de check rulings`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
-- No arguments, `--help` or `-h`: prints the usage and the three exit-code lines to stdout, exit 0.
+- No arguments, `--help` or `-h`: prints the usage and the four exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch` or `merge`, and 1 for any other subcommand (`bp` and `progress`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge` or `pages`, and 1 for any other subcommand (`bp` and `progress`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -98,6 +98,12 @@ No workflow page, extension or skill calls it. Runs the `blueprint` program foun
 
 Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_arguments_and_exit_code`); a closed pipe ends it as `blueprint` would (`test_bp_dies_of_sigpipe_like_blueprint_does`); the missing-program message (`test_bp_without_blueprint_says_how_to_install_it`).
 
+### `de pages write <project> [--force]`
+
+Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and `learn` whole from the plugin's `workflows/<w>/workflow/README.md`, filling in `state` and `extensions` from `<project>/.delegated-engineering.yaml` and a `generated-from: delegated-engineering@<version>` line. With no settings file it reads those two settings from the existing pages. It then writes the settings file: `version`, `state`, `extensions` per workflow and `pages`, a digest of each written page. A page may be replaced when it matches its recorded digest or, with none recorded, equals the plugin's page with the settings filled in; any other page is named with its first differing line and nothing is written, unless `--force`. Exit 0 written or already current; 2 when a page is refused, a page is missing and there is no settings file, the pages name different `state:` values, the settings file or a page's front matter cannot be read, a page or the settings file links outside the project, or the arguments are wrong.
+
+Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit is refused and kept until `--force`, a changed key is named on a first run, a new release replaces a page and keeps the settings, unreadable input writes nothing, a link out of the project is not followed, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
+
 ## Checks
 
 Run from the repository root. Each command runs a program or tests and passes on the exit status named. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
@@ -109,5 +115,6 @@ Run from the repository root. Each command runs a program or tests and passes on
 5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
 6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
 7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
+8. `python3 -B -m unittest scripts.test_de_pages` prints `Ran 9 tests`, `OK`.
 
 What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.

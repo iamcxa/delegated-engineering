@@ -17,6 +17,7 @@ from de_check_map import check_map
 from de_progress import progress
 from de_docs import check_docs
 from de_tests import check_tests
+from de_pages import pages_write
 
 
 SUBCOMMANDS = {
@@ -31,6 +32,7 @@ SUBCOMMANDS = {
     ("check", "tests"): check_tests,
     ("bp",): run_blueprint,
     ("progress",): progress,
+    ("pages", "write"): pages_write,
     ("dispatch", "model"): dispatch_model,
 }
 
@@ -42,6 +44,7 @@ def print_help(stream):
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
+    print("de pages write exit codes: 0 written or current, 2 refuses or cannot run", file=stream)
 
 
 def main(args, plugin_root):
@@ -59,7 +62,7 @@ def main(args, plugin_root):
         return command(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 2 if args[0] in ("check", "dispatch", "merge") else 1
+        return 2 if args[0] in ("check", "dispatch", "merge", "pages") else 1
 
 
 if __name__ == "__main__":
