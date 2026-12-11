@@ -354,8 +354,7 @@ def first_prompt(cfg, provider, sid):
         for f in glob.glob(os.path.join(glob.escape(cfg["claude_projects"]), "*", sid + ".jsonl"))[:1]:
             for d in stream(f):
                 if d.get("type") == "user" and not d.get("isMeta"):
-                    c = (d.get("message") or {}).get("content")
-                    return c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+                    return message_text(d.get("message") or {})
     elif provider == "codex":
         path = codex_file(cfg, sid)
         for i, d in enumerate(stream(path) if path else ()):
@@ -564,8 +563,7 @@ def subagent_usage(path):
                 pass
         m = d.get("message")
         if d.get("type") == "user" and not prompt and isinstance(m, dict):
-            c = m.get("content")
-            prompt = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+            prompt = message_text(m)
         if d.get("type") == "assistant" and isinstance(m, dict) and isinstance(m.get("usage"), dict):
             usage[m.get("id") or d.get("uuid")] = m["usage"]
     return first, prompt, usage
@@ -643,7 +641,7 @@ def card_slugs(cfg):
 
 
 def stage_of(label, prompt):
-    word = re.match(r"\s*([A-Za-z]+)", label or "")
+    word = re.match(r"\s*([A-Za-z]+)(?![A-Za-z0-9_-])", label or "")
     if word and word.group(1).lower() in STAGE_WORDS:
         return word.group(1).lower()
     for skill in SKILL_RE.findall(prompt or ""):
@@ -673,8 +671,8 @@ def dispatch_id(provider, native):
 
 
 def message_text(m):
-    c = m.get("content")
-    return c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+    c = m.get("content") if isinstance(m, dict) else None
+    return c if isinstance(c, str) else " ".join(str(x.get("text") or "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
 
 
 def scan_claude(path):
@@ -745,6 +743,18 @@ def dominant(models):
     return max(models.items(), key=lambda kv: (kv[1], kv[0]))[0] if models else None
 
 
+def previous_ledger(cfg):
+    """{id: line} of dispatches.jsonl as an earlier run wrote it; a damaged line is skipped."""
+    return {d["id"]: d for d in stream(os.path.join(cfg.get("ledger_dir") or "", "dispatches.jsonl")) if isinstance(d.get("id"), str)}
+
+
+def merge_ledger(cfg, found):
+    """Lines of earlier runs whose logs the host has since deleted stay; a dispatch seen again replaces its old line."""
+    merged = {i: d for i, d in previous_ledger(cfg).items() if d.get("at") and parse_ts(d["at"]) >= cfg["since"]}
+    merged.update({d["id"]: d for d in found})
+    return sorted(merged.values(), key=lambda e: (e["at"], e["id"]))
+
+
 def dispatches(cfg, skip=()):
     """One entry per dispatched worker that began since cfg['since'], from logs the hosts keep: Claude subagents
     (`<session>/subagents`) and Paseo agents of any provider, except sessions in `skip` (the main first officers).
@@ -782,7 +792,8 @@ def dispatches(cfg, skip=()):
         if created < cfg["since"] or fam is None or sid is None or sid in skip or cfg["repo_name"] not in str(rec.get("cwd") or ""):
             continue
         conf = rec.get("config") if isinstance(rec.get("config"), dict) else {}
-        meta = ((rec.get("persistence") or {}).get("metadata")) or {}
+        persisted = rec.get("persistence") if isinstance(rec.get("persistence"), dict) else {}
+        meta = persisted.get("metadata") if isinstance(persisted.get("metadata"), dict) else {}
         model, effort = conf.get("model") or meta.get("model"), conf.get("thinkingOptionId") or meta.get("thinkingOptionId")
         tokens, models = None, {}
         if fam == "claude":
@@ -825,7 +836,7 @@ def compute(cfg):
     agents = named_agents(cfg, slugs, min(starts.values()) - dt.timedelta(days=1), fo["session_ids"]) if slugs else []
     unclaimed_waits = [(q["at"], q["answered"]) for q in unclaimed if q["answered"] and q["at"] >= since]
     skip = fo["session_ids"] if slugs else {os.path.basename(x["path"])[:-len(".jsonl")] for x in main_fo_sessions(cfg, since)}
-    ledger = dispatches(cfg, skip)
+    ledger = merge_ledger(cfg, dispatches(cfg, skip))
     rows = []
     for slug in slugs:
         start = starts[slug]
@@ -958,7 +969,7 @@ def build_cfg(repo_root, state_dir, out_dir, env=None, home=None):
     m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?\s*$", remote)
     epoch = env.get("WATCHER_METRICS_REPO_EPOCH", "2026-12-08T11:04:00+08:00")
     return {
-        "repo_root": repo_root, "state_dir": state_dir, "repo_name": os.path.basename(repo_root.rstrip("/")),
+        "repo_root": repo_root, "state_dir": state_dir, "ledger_dir": out_dir, "repo_name": os.path.basename(repo_root.rstrip("/")),
         "repo": m.group(1) if m else "", "gh": [find_gh(env, home)],
         "repo_epoch": parse_ts(epoch) if epoch else None, "since": since,
         "zone": dt.datetime.now().astimezone().tzinfo, "pr_cache": os.path.join(out_dir, "pr-merge-cache.json"),
@@ -976,9 +987,9 @@ def write_dispatches(out_dir, entries):
     os.makedirs(os.path.join(out_dir, "work-orders"), exist_ok=True)
     lines = []
     for e in entries:
-        order = e.pop("order")
-        if e["order_path"]:
-            with open(os.path.join(out_dir, e["order_path"]), "w") as f:
+        order = e.pop("order", None)
+        if e["order_path"] and order is not None:
+            with open(os.path.join(out_dir, e["order_path"]), "w", errors="backslashreplace") as f:
                 f.write(order)
         lines.append(json.dumps(e, ensure_ascii=False))
     tmp = os.path.join(out_dir, "dispatches.jsonl.tmp")
