@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0](https://github.com/iamcxa/delegated-engineering/compare/v0.5.0...v0.6.0) (2026-12-10)
+
+
+### Features
+
+* **blueprint:** start runs the canvas in the background and add stop ([#179](https://github.com/iamcxa/delegated-engineering/issues/179)) ([b91146b](https://github.com/iamcxa/delegated-engineering/commit/b91146b88fbe5b0a1f23c1315c7bc58516bd40ad))
+* **watcher:** a daily task table of questions to the Captain, time without his waits, and tokens ([#164](https://github.com/iamcxa/delegated-engineering/issues/164)) ([ca9c388](https://github.com/iamcxa/delegated-engineering/commit/ca9c388c40c212092f64ca00709e3e57d9888367))
+
+
+### Bug Fixes
+
+* **blueprint:** read the canvas address through colour codes ([#178](https://github.com/iamcxa/delegated-engineering/issues/178)) ([e7f405a](https://github.com/iamcxa/delegated-engineering/commit/e7f405a608efd88701b8dd6ea8b8dbb4e7566584))
+* **product-map:** hold the cards under a blocked parent ([#175](https://github.com/iamcxa/delegated-engineering/issues/175)) ([d29627a](https://github.com/iamcxa/delegated-engineering/commit/d29627a40e63b8415512daedc4df960cab7c9602))
+
 ## [0.5.0](https://github.com/iamcxa/delegated-engineering/compare/v0.4.0...v0.5.0) (2026-12-09)
 
 
