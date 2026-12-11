@@ -3945,8 +3945,10 @@ done('unknown command ' + command, 1)
         cfg = self.dispatch_cfg()
         out = self.root / "out"
         self.metrics.write_outputs(cfg, str(out))
-        s8 = next(x for x in map(json.loads, (out / "dispatches.jsonl").read_text().splitlines()) if x["stage"] is None and x["provider"] == "claude" and "ud800" in (out / x["order_path"]).read_text())
-        self.assertIn("broken \\ud800 end", (out / s8["order_path"]).read_text())
+        lines = [json.loads(line) for line in (out / "dispatches.jsonl").read_text().splitlines()]
+        written = {line["id"]: (out / line["order_path"]).read_text() for line in lines if line["order_path"]}
+        escaped = "ORDER-S8 broken \\ud800 end"
+        self.assertEqual(sum(text == escaped for text in written.values()), 1, "the lone surrogate is written as an escape, not an error")
         self.assertTrue((out / "metrics-latest.json").exists())
 
     def test_dispatches_a_line_stays_after_the_host_deletes_its_transcript(self):
