@@ -14,13 +14,14 @@ claims:
   - .github/CODEOWNERS
   - LEARNING.md
   - OUTCOMES.md
+  - .delegated-engineering.yaml
 ---
 
 # Adoption
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks; the copied pages supply the project's own workflow state and rules. This page says what is where and what changes together.
+A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks; the pages supply the workflow rules, generated from the plugin and the project's settings file. This page says what is where and what changes together.
 
 ## The plugin
 
@@ -47,9 +48,30 @@ The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, 
 - `workflows/learn/LEARNING.template.md` to `LEARNING.md` at the project root.
 - A `.gitignore` beside each page with the line `.spacedock-state/`.
 
-All eleven files are committed on the project's trunk before the first plan, because a dispatched worker's worktree holds only what is committed. The copies belong to the project and it may change them. A lesson that would change a skill or `PROTOCOL.md` goes back to this repository, never into the installed plugin copy. A copy may list `extensions:` in its frontmatter; the source pages list none.
+All eleven files are committed on the project's trunk before the first plan, because a dispatched worker's worktree holds only what is committed. A lesson that would change a skill, a workflow page or `PROTOCOL.md` goes back to this repository, never into the installed plugin copy or an adopted page.
 
-This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own copies. The root `README.md` says they change only through the learning workflow; each copy equals its source page except for its `extensions:` line (check 1). `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
+## Pages are generated
+
+Do not edit `docs/<w>/README.md`: an upgrade rewrites all five whole from the installed plugin's pages. A project setting goes in `.delegated-engineering.yaml` at the project root, committed with the pages:
+
+| Key | Holds | Edit it |
+| --- | --- | --- |
+| `state` | where cards are kept, one value for all five workflows (`.spacedock-state` or `$inline`) | yes |
+| `extensions` | per workflow, the list such as `dev: [progress]` | yes |
+| `version` | the plugin version that last wrote the pages | no |
+| `pages` | the digest of each page as written, by which a hand edit is noticed | no |
+
+To upgrade, update the plugin and rewrite the pages in one line:
+
+    curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | DE_PROJECT=<path of the project> bash
+
+Then commit the settings file and the pages. After editing a setting, `<plugin installPath>/bin/de pages write <path>` rewrites the pages without an upgrade (`claude plugin list --json` shows the `installPath`). The first run on a project without the settings file writes it from the `state:` and `extensions:` lines of the existing pages; each page also gains a `generated-from:` line.
+
+A page that would lose something is refused (exit 2, the page and its first differing line are named, nothing is written): it was edited by hand, or, on a first run, written by an older release. Move what you need out of it and rerun with `--force` ([de-command.md](de-command.md)). Only `state` and `extensions` survive: a changed `trunk:`, `adr-path:` or `migrations-path:` line is replaced by the plugin's.
+
+install.sh stops with the `claude plugin uninstall` command when the project also has a project-scope install of the plugin, which would take precedence over the updated one.
+
+This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own. The root `README.md` says they change only through the learning workflow; each page is generated from its source page and `.delegated-engineering.yaml` (check 1), so a change to a source page is followed by `bin/de pages write .`. `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
 ## Code and records
 
@@ -61,7 +83,7 @@ This repository is public. A home-folder path or a full agent id is refused in t
 
 ## Extensions
 
-An extension is a folder with an `EXTENSION.md` that says what it joins and how. A project turns one on by listing it under `extensions:` in the frontmatter of the workflow pages it wants. For `roborev` the first officer must also read the page and add its joins to the dispatch, or nothing runs. `adr` needs no listing: its joins are in the core `plan` and `dev` pages.
+An extension is a folder with an `EXTENSION.md` that says what it joins and how. A project turns one on by listing it under the workflow in `.delegated-engineering.yaml` (for example `dev: [roborev]`); the rewritten page then carries it in its `extensions:` line. For `roborev` the first officer must also read the page and add its joins to the dispatch, or nothing runs. `adr` needs no listing: its joins are in the core `plan` and `dev` pages.
 
 | Extension | Joins | Needs |
 | --- | --- | --- |
@@ -81,10 +103,10 @@ CI runs the unit tests under `scripts/` (`ci.yml`), the title check, and the pri
 
 Run from the repository root. Each command runs a program or tests and passes on exit status 0.
 
-1. `python3 -B -m unittest scripts.test_adopted_pages` prints `Ran 1 test`, `OK`: each `docs/<w>/README.md` equals `workflows/<w>/workflow/README.md` apart from its `extensions:` line.
+1. `python3 -B -m unittest scripts.test_adopted_pages` prints `Ran 1 test`, `OK`: each `docs/<w>/README.md` equals what `.delegated-engineering.yaml` and `workflows/<w>/workflow/README.md` generate, at the version the file records.
 2. `python3 -B -m unittest scripts.test_de -k test_project_install_takes_precedence_over_user_install -k test_missing_registry_is_no_install_record -k test_malformed_registry_cannot_be_read -k test_codex_list_failures_exit_two` prints `Ran 4 tests`, `OK`: `bin/de check version` and its exit codes.
 3. `python3 -B -m unittest scripts.test_install` exits 0: the installer.
 4. `bin/de check title 'feat: x'; echo $?` prints `ok`, then `0`: the title rule that `.github/workflows/pr-title.yml` runs.
 5. `bash scripts/private-markers.sh` exits 0 on a clean tree: the scan that `.githooks/pre-push` runs. It proves only the clean case.
 
-What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` a copy lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the names `delegated-engineering` and `de-next`; and the clone command in the root `README.md`; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id.
+What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` the settings file lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the names `delegated-engineering` and `de-next`; and the clone command in the root `README.md`; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id.

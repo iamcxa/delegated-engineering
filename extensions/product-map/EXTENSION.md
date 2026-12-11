@@ -2,7 +2,7 @@
 
 Draws each filed plan on the project's Blueprint map, so he and agents find a plan's outcome, bet and tasks on one map. The map is the guide; the cards of the workflows stay the record, and the map holds only their slugs as keys.
 
-A project turns it on by listing `product-map` under `extensions:` in the frontmatter of its planning page (`docs/plan/README.md`).
+A project turns it on by listing `product-map` under `plan` in `.delegated-engineering.yaml`.
 
 - **Needs:** Node 22.13 or later and `npm ci` in this plugin's `product-map/` folder. Below, `blueprint` stands for `node <plugin root>/product-map/cli/blueprint.mjs`; run it from the project's root.
 - **Where the map lives:** beside the plan cards, so it is exactly as private as they are: `<cards>/blueprint/map.json`, with what was drawn by hand on the canvas beside it as `<cards>/blueprint/map.tldr`, where `<cards>` is the folder the plan cards are in (`docs/plan/.spacedock-state` when the project keeps its work records apart from the code, `docs/plan` otherwise). Never put the map in a repository more public than the cards: it carries the plan's outcome and task titles.
