@@ -728,6 +728,22 @@ def codex_scan(cfg, sid):
     return usage, {model or "unknown": usage["spent"]}, effort
 
 
+def work_order(cfg, fam, sid):
+    """The prompt a Paseo agent was given. A Codex rollout that has no `user_message` event keeps it in its first
+    user `response_item` that is not injected instructions."""
+    text = first_prompt(cfg, fam, sid)
+    path = codex_file(cfg, sid) if fam == "codex" and not text else None
+    for i, d in enumerate(stream(path) if path else ()):
+        p = d.get("payload") or {}
+        if d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "user":
+            text = " ".join(x.get("text", "") for x in p.get("content") or [] if isinstance(x, dict))
+            if not text.startswith(("# AGENTS.md", "<environment_context", "<user_instructions")):
+                return text
+        if i > 80:
+            break
+    return text
+
+
 def dominant(models):
     return max(models.items(), key=lambda kv: (kv[1], kv[0]))[0] if models else None
 
@@ -783,7 +799,7 @@ def dispatches(cfg, skip=()):
             if tokens:
                 tokens["spent"] = tokens["input"] + tokens["output"] + tokens["cache_creation"]
                 models = {model or "unknown": tokens["spent"]}
-        entry(sid, fam, created, str(rec.get("title") or ""), first_prompt(cfg, fam, sid), model, effort, tokens, models)
+        entry(sid, fam, created, str(rec.get("title") or ""), work_order(cfg, fam, sid), model, effort, tokens, models)
     out.sort(key=lambda e: (e["at"], e["id"]))
     return out
 

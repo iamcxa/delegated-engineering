@@ -3877,6 +3877,11 @@ done('unknown command ' + command, 1)
             {"type": "turn_context", "payload": {"model": "gpt-6.2-astra", "effort": "high"}},
             {"type": "event_msg", "payload": {"type": "user_message", "message": "ORDER-C1"}},
             {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50}}}}])
+        agent("c2", "codex", "Verify beta", iso_at(13, 20), "codex-session-c2", None, None)
+        item = lambda text: {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+        jsonl(self.root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-c2.jsonl", [
+            item("# AGENTS.md instructions\nstanding rules"), {"type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}, item("ORDER-C2 the task"),
+            {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5}}}}])
         return cfg
 
     def ledger(self, cfg):
@@ -3916,16 +3921,20 @@ done('unknown command ' + command, 1)
         self.assertEqual(p1["tokens_by_model"], {"claude-opus-5-5": 10})
 
     def test_dispatches_a_codex_rollout_gives_its_model_effort_and_net_tokens(self):
-        c1 = self.ledger(self.dispatch_cfg())["ORDER-C1"]
+        cfg = self.dispatch_cfg()
+        c1 = self.ledger(cfg)["ORDER-C1"]
         self.assertEqual((c1["slug"], c1["stage"], c1["provider"], c1["model"], c1["effort"]),
                          ("gamma", "review", "codex", "gpt-6.2-astra", "high"))
         self.assertEqual((c1["tokens"]["spent"], c1["tokens"]["cache_read"], c1["tokens_by_model"]), (650, 400, {"gpt-6.2-astra": 650}),
                          "cached input is not spend")
+        c2 = self.ledger(cfg)["ORDER-C2"]
+        self.assertEqual((c2["slug"], c2["stage"], c2["model"]), ("beta", "verify", "gpt-6.2-sol"),
+                         "a rollout without a user_message event gives its order from the first user message that is not injected instructions")
 
     def test_dispatches_each_task_gains_tokens_by_model_over_all_its_dispatches(self):
         cfg = self.dispatch_cfg()
         rows = {r["slug"]: r for r in self.metrics.compute(cfg)["tasks"]}
-        self.assertEqual(rows["beta"]["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10})
+        self.assertEqual(rows["beta"]["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10, "gpt-6.2-sol": 15})
         self.assertEqual(rows["gamma"]["tokens_by_model"], {"claude-opus-5-5": 10, "gpt-6.2-astra": 650, "unknown": 10},
                          "a record that names no model is kept under 'unknown', not dropped")
         self.assertEqual(rows["alpha"]["tokens_by_model"]["claude-opus-5-5"], 10)
@@ -3939,10 +3948,11 @@ done('unknown command ' + command, 1)
         self.assertEqual([x["at"] for x in lines], sorted(x["at"] for x in lines), "oldest first")
         s1 = next(x for x in lines if x["slug"] == "beta" and x["stage"] == "verify")
         self.assertNotIn("order", s1, "the work order is in its own file, not in the line")
-        self.assertEqual((out / s1["order_path"]).read_text(), "ORDER-S1 you check it.")
+        given = "ORDER-S1 you check it."
+        self.assertEqual((out / s1["order_path"]).read_text(), given)
         latest = json.loads((out / "metrics-latest.json").read_text())
         beta = next(t for t in latest["tasks"] if t["slug"] == "beta")
-        self.assertEqual(beta["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10})
+        self.assertEqual(beta["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10, "gpt-6.2-sol": 15})
         self.assertNotIn("dispatches", latest)
         self.metrics.write_outputs(cfg, str(out))
         self.assertEqual(len((out / "dispatches.jsonl").read_text().splitlines()), len(lines), "a second run rewrites, it does not append")
