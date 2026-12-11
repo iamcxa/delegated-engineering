@@ -3969,6 +3969,42 @@ done('unknown command ' + command, 1)
         self.assertEqual(beta["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10, "gpt-6.2-sol": 15},
                          "a task's split is summed from the kept ledger, so it survives the cleanup too")
 
+    def test_dispatches_a_paseo_backed_line_keeps_what_its_deleted_transcript_gave(self):
+        cfg = self.dispatch_cfg()
+        out = self.root / "out"
+        self.metrics.write_outputs(cfg, str(out))
+        read = lambda: {x["id"]: x for x in map(json.loads, (out / "dispatches.jsonl").read_text().splitlines())}
+        before = read()
+        (self.root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-c1.jsonl").unlink()
+        (self.root / "claude" / "p" / "claude-session-p1.jsonl").unlink()
+        self.metrics.write_outputs(cfg, str(out))
+        after = read()
+        backed = [i for i, x in before.items() if x["provider"] == "codex" and x["slug"] == "gamma" or x["slug"] == "alpha" and x["stage"] == "verify" and x["provider"] == "claude" and x["effort"] == "high"]
+        self.assertEqual(len(backed), 2, "the Codex rollout's line and the Paseo Claude transcript's line")
+        for did in backed:
+            self.assertEqual(after[did], before[did], "the Paseo record is read again but gives no tokens, order, model or effort; the kept ones stay")
+            self.assertTrue((out / after[did]["order_path"]).exists())
+        self.assertEqual(sum(x["tokens"] is not None for x in after.values()), sum(x["tokens"] is not None for x in before.values()))
+        gamma = next(t for t in json.loads((out / "metrics-latest.json").read_text())["tasks"] if t["slug"] == "gamma")
+        self.assertEqual(gamma["tokens_by_model"], {"claude-opus-5-5": 10, "gpt-6.2-astra": 650, "unknown": 10})
+
+    def test_dispatches_a_damaged_or_incomplete_kept_line_is_dropped_and_an_old_one_too(self):
+        cfg = self.dispatch_cfg()
+        out = self.root / "out"
+        out.mkdir()
+        full = {"id": "claude-aaaaaaaaaaaa", "at": "2026-12-09T01:00:00+00:00", "slug": None, "stage": None, "provider": "claude", "model": "m",
+                "effort": None, "order_path": None, "tokens": None, "tokens_by_model": {"m": 5}}
+        lines = [full, {"id": "claude-bbbbbbbbbbbb"}, dict(full, id="claude-cccccccccccc", at="not a time"),
+                 dict(full, id="claude-dddddddddddd", tokens_by_model="text"), dict(full, id="claude-eeeeeeeeeeee", tokens_by_model={"m": "x"}),
+                 dict(full, id="claude-ffffffffffff", at=None), {k: v for k, v in dict(full, id="claude-hhhhhhhhhhhh").items() if k != "slug"}, dict(full, id="claude-gggggggggggg", at="2026-12-01T01:00:00+00:00")]
+        (out / "dispatches.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines) + "{broken\n[1]\n")
+        self.metrics.write_outputs(cfg, str(out))
+        ids = {x["id"] for x in map(json.loads, (out / "dispatches.jsonl").read_text().splitlines())}
+        self.assertIn("claude-aaaaaaaaaaaa", ids, "a complete line is kept")
+        self.assertEqual({i for i in ids if i.startswith("claude-") and i[7:] == i[7] * 12} - {"claude-aaaaaaaaaaaa", "claude-gggggggggggg"}, set(),
+                         "a line with missing keys, an unreadable time or a wrong shape is not kept")
+        self.assertNotIn("claude-gggggggggggg", ids, "a kept line older than the start date is dropped")
+
     def test_dispatches_a_main_first_officer_session_is_not_a_dispatch(self):
         cfg = self.dispatch_cfg()
         self.assertIn("fo-main-session.jsonl", [Path(f["path"]).name for f in self.metrics.main_fo_sessions(cfg, cfg["since"])])

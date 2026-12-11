@@ -176,7 +176,7 @@ state folder and the page is not registered, with one `PROGRESS-ERROR` line a da
   names the slug. The main first officer's turns count for a task only when they name that one task; the rest is a
   shared line per day. Figures leave out cache reads. A number that cannot be computed is shown as 缺, never 0.
 - **The dispatch ledger**: beside `metrics-latest.json` the run writes `dispatches.jsonl` (one line per dispatched worker that
-  began on or after `WATCHER_METRICS_SINCE`, oldest first; each run keeps the lines of earlier runs whose logs the host has since deleted, and a dispatch seen again replaces its line by `id`) and `work-orders/<id>.txt`, the prompt
+  began on or after `WATCHER_METRICS_SINCE`, oldest first; each run keeps the lines of earlier runs whose logs the host has since deleted, and a dispatch seen again replaces its line by `id`, keeping the tokens, work order, effort, slug and stage its logs no longer give; a kept line is not re-judged once its source is gone; a kept line that is damaged or incomplete is dropped) and `work-orders/<id>.txt`, the prompt
   the worker was given. A line is `{id, at, slug, stage, provider, model, effort, order_path, tokens, tokens_by_model}`;
   `id` is the provider and a hash of the native id. Both stay in the state folder, never in the repository. Workers are Claude
   subagents (`<session>/subagents/*.meta.json` and `.jsonl`, kept when the transcript's own `cwd` is inside the project)

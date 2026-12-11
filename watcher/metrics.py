@@ -743,15 +743,41 @@ def dominant(models):
     return max(models.items(), key=lambda kv: (kv[1], kv[0]))[0] if models else None
 
 
+LINE_KEYS = ("id", "at", "slug", "stage", "provider", "model", "effort", "order_path", "tokens", "tokens_by_model")
+
+
+def kept_line(d):
+    """True for a line that has every key and readable shapes; the ledger is the one place a damaged line could
+    otherwise stop every project's run."""
+    try:
+        parse_ts(d["at"])
+        return (all(k in d for k in LINE_KEYS) and isinstance(d["id"], str)
+                and (d["tokens_by_model"] is None or (isinstance(d["tokens_by_model"], dict)
+                     and all(isinstance(n, (int, float)) for n in d["tokens_by_model"].values()))))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def previous_ledger(cfg):
-    """{id: line} of dispatches.jsonl as an earlier run wrote it; a damaged line is skipped."""
-    return {d["id"]: d for d in stream(os.path.join(cfg.get("ledger_dir") or "", "dispatches.jsonl")) if isinstance(d.get("id"), str)}
+    """{id: line} of dispatches.jsonl as an earlier run wrote it; a line that is damaged or incomplete is dropped."""
+    return {d["id"]: d for d in stream(os.path.join(cfg.get("ledger_dir") or "", "dispatches.jsonl")) if kept_line(d)}
 
 
 def merge_ledger(cfg, found):
-    """Lines of earlier runs whose logs the host has since deleted stay; a dispatch seen again replaces its old line."""
-    merged = {i: d for i, d in previous_ledger(cfg).items() if d.get("at") and parse_ts(d["at"]) >= cfg["since"]}
-    merged.update({d["id"]: d for d in found})
+    """Lines of earlier runs whose logs the host has since deleted stay; a dispatch seen again replaces its old line,
+    except that what its logs no longer give (tokens with their model, work order, effort, slug, stage) keeps the
+    earlier value. A kept line is not re-judged once its source is gone."""
+    kept = previous_ledger(cfg)
+    merged = {i: d for i, d in kept.items() if parse_ts(d["at"]) >= cfg["since"]}
+    for d in found:
+        old = kept.get(d["id"])
+        if old:
+            if d["tokens"] is None and old["tokens"] is not None:
+                d["tokens"], d["tokens_by_model"], d["model"] = old["tokens"], old["tokens_by_model"], old["model"]
+            for key in ("order_path", "effort", "slug", "stage"):
+                if d[key] is None:
+                    d[key] = old[key]
+        merged[d["id"]] = d
     return sorted(merged.values(), key=lambda e: (e["at"], e["id"]))
 
 
