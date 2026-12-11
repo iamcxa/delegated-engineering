@@ -3846,16 +3846,16 @@ done('unknown command ' + command, 1)
                 "role": "assistant", "id": ident, "model": model, "content": [],
                 "usage": {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cc}}}
 
-        def sub(name, description, order, at, rows=(), cwd=None, meta=None):
+        def sub(name, description, order, at, rows=(), cwd=None, meta=None, **extra):
             (sessions).mkdir(parents=True, exist_ok=True)
             (sessions / (name + ".meta.json")).write_text(meta if meta is not None else json.dumps(
-                {"description": description, "model": "opus", "pickedEffortModel": "claude-meta-model"}))
+                {"description": description, "model": "opus", "pickedEffortModel": "claude-meta-model", **extra}))
             jsonl(sessions / (name + ".jsonl"), [{"type": "user", "timestamp": at, "cwd": cwd or str(repo), "message": {"role": "user", "content": order}}, *rows])
         opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
         sub("agent-s1", "verify: PR 6 handoff", "ORDER-S1 you check it. card /s/alpha.md", iso_at(13, 5), [
             msg(iso_at(13, 6), "m1", opus, 1, 1, 1, 1), msg(iso_at(13, 7), "m1", opus, 10, 5, 100, 20),
             msg(iso_at(13, 8), "m2", sonnet, 4, 6, 0, 0), msg(iso_at(13, 9), "m3", "<synthetic>", 900, 900, 0, 0)])
-        sub("agent-s2", "build: alpha", "ORDER-S2 card /s/beta.md delegated-engineering:verify", iso_at(10, 20))
+        sub("agent-s2", "build: alpha", "ORDER-S2 card /s/beta.md delegated-engineering:verify", iso_at(10, 20), effort="medium")
         sub("agent-s3", "Quick check", "ORDER-S3 delegated-engineering:review-diff of /s/gamma.md and alpha", iso_at(14, 10),
             [msg(iso_at(14, 11), "g1", opus, 3, 2, 0, 5)])
         sub("agent-s4", "Stage 2 feasibility evaluation", "ORDER-S4 alphabet and alpha-two only", iso_at(15))
@@ -3874,9 +3874,13 @@ done('unknown command ' + command, 1)
             msg(iso_at(12, 31), "p1", opus, 7, 3, 0, 0)])
         agent("c1", "codex", "Review gamma", iso_at(14, 20), "codex-session-c1", "gpt-requested", None)
         jsonl(self.root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-c1.jsonl", [
+            {"type": "turn_context", "payload": {"model": "gpt-6.1-terra", "effort": "low"}},
             {"type": "turn_context", "payload": {"model": "gpt-6.2-astra", "effort": "high"}},
             {"type": "event_msg", "payload": {"type": "user_message", "message": "ORDER-C1"}},
             {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50}}}}])
+        fo_rows = [json.loads(line) for line in (self.root / "claude" / "-metricsrepo" / "fo-1.jsonl").read_text().splitlines()]
+        jsonl(self.root / "claude" / "-metricsrepo" / "fo-main-session.jsonl", fo_rows)
+        agent("f1", "claude", "Build alpha", iso_at(8, 5), "fo-main-session", "claude-requested", None)
         agent("c2", "codex", "Verify beta", iso_at(13, 20), "codex-session-c2", None, None)
         item = lambda text: {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
         jsonl(self.root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-c2.jsonl", [
@@ -3903,8 +3907,9 @@ done('unknown command ' + command, 1)
         self.assertEqual((s2["slug"], s2["stage"]), ("alpha", "build"), "the slug in the description wins over the card path in the prompt")
         self.assertEqual((s3["slug"], s3["stage"]), ("gamma", "review"),
                          "a card path in the prompt beats an earlier-or-later bare slug, and a skill named in the prompt gives the stage")
-        self.assertEqual((s2["model"], s2["tokens"], s2["tokens_by_model"]), ("claude-meta-model", None, None),
-                         "a dispatch with no usage keeps the meta file's model and shows tokens as missing, not 0")
+        self.assertEqual((s2["model"], s2["tokens"], s2["tokens_by_model"]), ("opus", None, None),
+                         "a dispatch with no usage keeps the meta file's own model, not the one its effort picker named, and shows tokens as missing, not 0")
+        self.assertEqual((s2["effort"], ledger["ORDER-S1"]["effort"]), ("medium", None), "effort is the meta file's when it has one, else missing")
 
     def test_dispatches_one_that_names_nothing_has_no_slug_and_no_stage_and_foreign_ones_are_left_out(self):
         ledger = self.ledger(self.dispatch_cfg())
@@ -3919,6 +3924,11 @@ done('unknown command ' + command, 1)
                          ("alpha", "verify", "claude", "claude-opus-5-5", "high"),
                          "the requested model in the record gives way to the model the transcript says answered")
         self.assertEqual(p1["tokens_by_model"], {"claude-opus-5-5": 10})
+
+    def test_dispatches_a_main_first_officer_session_is_not_a_dispatch(self):
+        cfg = self.dispatch_cfg()
+        self.assertIn("fo-main-session.jsonl", [Path(f["path"]).name for f in self.metrics.main_fo_sessions(cfg, cfg["since"])])
+        self.assertNotIn("start", self.ledger(cfg), "the Paseo record of a session that is a main first officer is not a worker")
 
     def test_dispatches_a_codex_rollout_gives_its_model_effort_and_net_tokens(self):
         cfg = self.dispatch_cfg()

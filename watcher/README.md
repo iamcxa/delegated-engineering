@@ -186,8 +186,8 @@ state folder and the page is not registered, with one `PROGRESS-ERROR` line a da
   `PR <n>` in either; otherwise `null`. The stage is the description's first word (`build`, `verify`, `review`, `walk`, `try`, `learn`,
   `screenshot`, `plan`, `shape`, `triage`, `council`), else a `delegated-engineering:<skill>` in the prompt; otherwise `null`.
   The model is the one that spent most in the transcript (Codex: the last turn's), else the Paseo record's `config.model`, else
-  the subagent's `pickedEffortModel`/`model`. Effort comes from the Paseo record's `thinkingOptionId`, else the Codex turn's
-  `effort`; a Claude subagent's log has none, so it is `null`. `tokens` has the four kinds and `spent` (without cache
+  the subagent's meta `model`, else its `pickedEffortModel`. Effort comes from the subagent's meta `effort` when it has
+  one, else the Paseo record's `thinkingOptionId`, else the Codex turn's `effort` (the last turn's); otherwise `null`. `tokens` has the four kinds and `spent` (without cache
   reads); with no readable usage it is `null`, not 0. Each task in `metrics-latest.json` gains `tokens_by_model` (`spent` per
   model over its dispatches; `unknown` when a record names no model; `null` when it has none). It counts dispatched workers
   only, so it is not `tokens_agents` plus `tokens_fo`.

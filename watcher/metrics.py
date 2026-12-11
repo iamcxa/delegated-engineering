@@ -770,7 +770,7 @@ def dispatches(cfg, skip=()):
             continue
         tokens, models = claude_split(scan["usage"].values())
         entry(meta, "claude", scan["first"], str(info.get("description") or ""), scan["prompt"],
-              info.get("pickedEffortModel") or info.get("model"), None, tokens, models)
+              info.get("model") or info.get("pickedEffortModel"), info.get("effort"), tokens, models)
     for path in sorted(glob.glob(os.path.join(glob.escape(cfg["paseo_agents"]), "*", "*.json"))):
         try:
             with open(path) as f:
