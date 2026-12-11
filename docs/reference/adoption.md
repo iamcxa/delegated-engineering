@@ -83,7 +83,7 @@ This repository is public. A home-folder path or a full agent id is refused in t
 
 ## Extensions
 
-An extension is a folder with an `EXTENSION.md` that says what it joins and how. A project turns one on by listing it under `extensions:` in the frontmatter of the workflow pages it wants. For `roborev` the first officer must also read the page and add its joins to the dispatch, or nothing runs. `adr` needs no listing: its joins are in the core `plan` and `dev` pages.
+An extension is a folder with an `EXTENSION.md` that says what it joins and how. A project turns one on by listing it under the workflow in `.delegated-engineering.yaml` (for example `dev: [roborev]`); the rewritten page then carries it in its `extensions:` line. For `roborev` the first officer must also read the page and add its joins to the dispatch, or nothing runs. `adr` needs no listing: its joins are in the core `plan` and `dev` pages.
 
 | Extension | Joins | Needs |
 | --- | --- | --- |
