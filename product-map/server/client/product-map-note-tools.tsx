@@ -197,7 +197,7 @@ export const productMapToolOverrides: TLUiOverrides = {
  },
 }
 
-const statusColors = { 'not-started': '#eceef0', 'in-progress': '#bcc8e0', waiting: '#e0b56a', done: '#a6c4b7' } as const
+const statusColors = { 'not-started': 'var(--ia-st-todo)', 'in-progress': 'var(--ia-st-wip)', waiting: 'var(--ia-amber)', done: 'var(--ia-st-done)' } as const
 const statusKeys = { 'not-started': 'status.notStarted', 'in-progress': 'status.inProgress', waiting: 'status.waiting', done: 'status.done' } as const
 export function statusForId(graph: ReturnType<typeof readProjectedStoreGraph>, child: string, locale?: string | null) {
  const status = cardStatus(graph.cards, graph.children, child)
@@ -220,7 +220,7 @@ export function StatusBar({ segments }: { segments: { color: string; title: stri
 }
 export function StatusRing({ segments }: { segments: { color: string; title: string }[] }) {
  const length = 1000 / segments.length
- return <svg className="map-status-ring" viewBox="0 0 200 136" aria-label={segments.map(s => s.title).join(', ')}>{segments.map((segment, i) => <rect key={i} x="1" y="1" width="198" height="134" rx="10" fill="none" stroke={segment.color} strokeWidth="2" pathLength="1000" strokeDasharray={`${segments.length === 1 ? length : Math.max(0, length - 4.6)} 1000`} strokeDashoffset={-i * length}><title>{segment.title}</title></rect>)}</svg>
+ return <svg className="map-status-ring" viewBox="0 0 200 136" aria-label={segments.map(s => s.title).join(', ')}>{segments.map((segment, i) => <rect key={i} x="1" y="1" width="198" height="134" rx="10" fill="none" style={{ stroke: segment.color }} strokeWidth="2" pathLength="1000" strokeDasharray={`${segments.length === 1 ? length : Math.max(0, length - 4.6)} 1000`} strokeDashoffset={-i * length}><title>{segment.title}</title></rect>)}</svg>
 }
 
 export function parentNamesForCard(editor: Editor, cardId: string): string[] {

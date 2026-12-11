@@ -18,5 +18,6 @@ add('o0', 'Compost all year', 'star', 'outcome')
   add(`x${i}a`, `Build the ${text.toLowerCase()}`, `x${i}`, 'slice')
   add(`x${i}b`, `Try the ${text.toLowerCase()}`, `x${i}`, 'slice')
 })
+cards.find(card => card.id === 'x4b').state = 'waiting'
 for (const p of placements.filter(p => p.board === 'star')) p.rank = p.card === 'o0' ? 1 : p.rank + 1
 writeFileSync(process.argv[2], JSON.stringify({ title: 'Greenhouse', cards, placements }))
