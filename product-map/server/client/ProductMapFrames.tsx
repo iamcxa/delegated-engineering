@@ -223,10 +223,10 @@ export function ProductMapLegendBody({ tree = false }: { tree?: boolean }) {
    </div>
    <div className="ia-legend-row">
     <span className="ia-legend-heading">{mt('legend.states')}</span>
-    <span><i className="map-legend-status" style={{ background: '#eceef0' }} /> {mt('status.notStarted')}</span>
-    <span><i className="map-legend-status" style={{ background: '#bcc8e0' }} /> {mt('status.inProgress')}</span>
-    <span><i className="map-legend-status" style={{ background: '#e0b56a' }} /> {mt('status.waiting')}</span>
-    <span><i className="map-legend-status" style={{ background: '#a6c4b7' }} /> {mt('status.done')}</span>
+    <span><i className="map-legend-status" style={{ background: 'var(--ia-st-todo)' }} /> {mt('status.notStarted')}</span>
+    <span><i className="map-legend-status" style={{ background: 'var(--ia-st-wip)' }} /> {mt('status.inProgress')}</span>
+    <span><i className="map-legend-status" style={{ background: 'var(--ia-amber)' }} /> {mt('status.waiting')}</span>
+    <span><i className="map-legend-status" style={{ background: 'var(--ia-st-done)' }} /> {mt('status.done')}</span>
    </div>
   </>
  )
