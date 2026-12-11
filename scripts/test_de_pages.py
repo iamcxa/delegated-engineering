@@ -140,6 +140,20 @@ class PagesWrite(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stdout)
                 self.assertEqual(self.snapshot(), before)
 
+    def test_a_link_out_of_the_project_is_not_followed(self):
+        self.assert_ok(self.write())
+        outside = self.project.parent / "outside"
+        for path in (self.page("council"), self.project / SETTINGS):
+            with self.subTest(path.name):
+                kept = path.read_bytes()
+                path.unlink()
+                path.symlink_to(outside)
+                run = self.write("--force")
+                self.assertEqual(run.returncode, 2, run.stdout)
+                self.assertFalse(outside.exists())
+                path.unlink()
+                path.write_bytes(kept)
+
     @unittest.skipUnless(shutil.which("spacedock"), "spacedock is not installed")
     def test_spacedock_reads_each_generated_page(self):
         self.assert_ok(self.write())

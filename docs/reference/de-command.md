@@ -94,9 +94,9 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 
 ### `de pages write <project> [--force]`
 
-Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and `learn` whole from the plugin's `workflows/<w>/workflow/README.md`, filling in `state` and `extensions` from `<project>/.delegated-engineering.yaml` and a `generated-from: delegated-engineering@<version>` line. With no settings file it reads those two settings from the existing pages. It then writes the settings file: `version`, `state`, `extensions` per workflow and `pages`, a digest of each written page. A page may be replaced when it matches its recorded digest or, with none recorded, equals the plugin's page with the settings filled in; any other page is named with its first differing line and nothing is written, unless `--force`. Exit 0 written or already current; 2 when a page is refused, a page is missing and there is no settings file, the pages name different `state:` values, the settings file or a page's front matter cannot be read, or the arguments are wrong.
+Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and `learn` whole from the plugin's `workflows/<w>/workflow/README.md`, filling in `state` and `extensions` from `<project>/.delegated-engineering.yaml` and a `generated-from: delegated-engineering@<version>` line. With no settings file it reads those two settings from the existing pages. It then writes the settings file: `version`, `state`, `extensions` per workflow and `pages`, a digest of each written page. A page may be replaced when it matches its recorded digest or, with none recorded, equals the plugin's page with the settings filled in; any other page is named with its first differing line and nothing is written, unless `--force`. Exit 0 written or already current; 2 when a page is refused, a page is missing and there is no settings file, the pages name different `state:` values, the settings file or a page's front matter cannot be read, a page or the settings file links outside the project, or the arguments are wrong.
 
-Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit is refused and kept until `--force`, a changed key is named on a first run, a new release replaces a page and keeps the settings, unreadable input writes nothing, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
+Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit is refused and kept until `--force`, a changed key is named on a first run, a new release replaces a page and keeps the settings, unreadable input writes nothing, a link out of the project is not followed, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
 
 ## Checks
 
@@ -109,6 +109,6 @@ Run from the repository root. Each command runs a program or tests and passes on
 5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
 6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
 7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
-8. `python3 -B -m unittest scripts.test_de_pages` prints `Ran 8 tests`, `OK`.
+8. `python3 -B -m unittest scripts.test_de_pages` prints `Ran 9 tests`, `OK`.
 
 What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.

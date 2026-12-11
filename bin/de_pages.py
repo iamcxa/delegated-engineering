@@ -107,9 +107,12 @@ def pages_write(plugin_root, args):
     project = Path(rest[0]).resolve()
     version = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
     paths = {workflow: project / "docs" / workflow / "README.md" for workflow in WORKFLOWS}
+    settings_path = project / SETTINGS
+    for path in (settings_path, *paths.values()):
+        if not path.resolve().is_relative_to(project):
+            raise ValueError(f"{path.relative_to(project)}: links outside the project")
     current = {workflow: path.read_text(encoding="utf-8") if path.exists() else None
                for workflow, path in paths.items()}
-    settings_path = project / SETTINGS
     settings = read_settings(settings_path) if settings_path.exists() else settings_from(current)
 
     new, edited = {}, []
