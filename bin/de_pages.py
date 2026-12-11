@@ -142,12 +142,12 @@ def pages_write(plugin_root, args):
     changed = [workflow for workflow in WORKFLOWS if new[workflow] != current[workflow]]
     for workflow in changed:
         paths[workflow].parent.mkdir(parents=True, exist_ok=True)
-        paths[workflow].write_text(new[workflow], encoding="utf-8", newline="\n")
+        paths[workflow].write_bytes(new[workflow].encode())
         print(f"wrote docs/{workflow}/README.md")
     text = settings_text(version, settings["state"], settings["extensions"],
                          {workflow: digest(new[workflow]) for workflow in WORKFLOWS})
     if not settings_path.exists() or settings_path.read_text(encoding="utf-8") != text:
-        settings_path.write_text(text, encoding="utf-8", newline="\n")
+        settings_path.write_bytes(text.encode())
         print(f"wrote {SETTINGS}")
     elif not changed:
         print("pages are up to date")
