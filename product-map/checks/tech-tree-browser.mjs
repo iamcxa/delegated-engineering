@@ -170,10 +170,19 @@ try {
     const lowest = {}, seen = []
     const plain = await page.locator(`.tt-node[data-id="${slice.stores}"] .tt-cc`).evaluate(el => getComputedStyle(el).backgroundColor)
     const card = page.locator(`.tt-node[data-id="${slice.view}"]`)
+    // The path is measured with one prerequisite waiting for him, set and put back through the panel.
+    const setState = async (id, state) => {
+      await page.locator(`.tt-node[data-id="${id}"]`).click()
+      const select = page.locator('.product-map-detail label select')
+      await page.locator('.product-map-detail-title').filter({ hasText: model.cards.find(c => c.id === id).text }).waitFor()
+      await select.selectOption(state)
+      await page.locator(`.tt-node[data-id="${id}"] .map-tag[data-tone="${state === 'waiting' ? 'waiting' : 'wip'}"]`).waitFor()
+      await card.click()
+    }
     const reach = {
       selected: () => card.click(),
-      path: async () => { await page.keyboard.press('p'); await page.locator('.tt-now').first().waitFor() },
-      focus: async () => { await page.getByTestId('tech-tree.back').click(); await card.click(); await page.keyboard.press('f'); await page.locator('.tt-stage[data-view="focus"]').waitFor() },
+      path: async () => { await setState(slice.lays, 'waiting'); await page.keyboard.press('p'); await page.locator('.tt-now.yours').waitFor() },
+      focus: async () => { await page.getByTestId('tech-tree.back').click(); await setState(slice.lays, 'in-progress'); await page.keyboard.press('f'); await page.locator('.tt-stage[data-view="focus"]').waitFor() },
       board: async () => { await page.getByTestId('product-map.view-board').click(); await page.locator('.tt-stage').waitFor({ state: 'detached' }) },
       list: async () => { await page.getByTestId('product-map.outline').click(); await page.locator('.probe-outline:not([hidden])').waitFor() },
     }
@@ -198,7 +207,7 @@ try {
     check(`${scheme}: every kind of chip and a link were measured`, missing.length === 0, missing.join())
     const low = Object.entries(lowest).filter(([, m]) => m.ratio < 4.5)
     check(`${scheme}: every chip, link and text is at AA`, low.length === 0, low.map(([role, m]) => `${role} ${m.ratio.toFixed(2)} ${m.text}`).join(' | '))
-    check(`${scheme}: saturated pixels are blue, amber and red only`, seen.every(n => n.other === 0 && n.blue > 0) && ['amber', 'red'].every(hue => seen.some(n => n[hue] > 0)), JSON.stringify(seen))
+    check(`${scheme}: saturated pixels are blue, amber and red only`, seen.every(n => n.other === 0 && n.blue > 0) && ['amber', 'red'].every(hue => seen.some(n => n[hue] > 0)) && seen.find(n => n.state === 'path').amber > 0, JSON.stringify(seen))
   }
   check('the canvas is #191A22 in dark', measured.dark.canvas === 'rgb(25, 26, 34)', measured.dark.canvas)
   check('a card is #21222C in dark', measured.dark.card === 'rgb(33, 34, 44)', measured.dark.card)
@@ -583,6 +592,8 @@ try {
   await refusal(slice.agent, slice.lays, ['已經在等', '不能反過來'], 'a drag that would make a cycle is refused')
   await pause(400)
   await shot('drag-refused-cycle')
+  const noteHues = await hues(await note.screenshot())
+  check('a refused drag says so without red', noteHues.red === 0 && noteHues.other === 0, JSON.stringify(noteHues))
   await refusal(slice.lays, slice.lays, ['不能等自己'], 'a drag onto the same card is refused')
   await shot('drag-refused-same')
   await refusal(slice.lays, slice.view, ['本來就在等'], 'a drag over an existing link is refused')
@@ -616,6 +627,8 @@ try {
   await tab.getByTestId('product-map.depend-error').waitFor()
   check('the popover refuses a cycle with one line and no change', (await tab.getByTestId('product-map.depend-error').textContent()).includes('不能反過來') && bytes() === unchanged)
   await shot('dep-refused-cycle')
+  const errorHues = await hues(await tab.getByTestId('product-map.depend-error').screenshot())
+  check('the popover refusal is not red', errorHues.red === 0 && errorHues.other === 0, JSON.stringify(errorHues))
   await popover.locator('.tt-pop-picked .tt-link').click()
   await popover.locator('input').fill('zzz-no-such-card')
   check('a search with no match says 找不到這張卡', (await popover.textContent()).includes('找不到這張卡'))

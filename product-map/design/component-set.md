@@ -1,6 +1,6 @@
 # 藍圖共用元件
 
-從[桌面與手機實景](pictures.md)開始。排版沿用核准的 `product-map-visual-language.md`。桌面列 38px 起、手機觸控 44×44px 起，1px 細線、6px 控制圓角、11px 卡、13px 框，4/8/12/16/24px 間距，主文字 #22262B、輔助文字 #565F68、白面板及 #F4F5F4 畫布。綠色 #17685C 搭淡綠 #E6F3EF 表示操作及選取，深色使用核准對應色。使用同一套選取、一般、停用和焦點狀態。
+從[桌面與手機實景](pictures.md)開始。排版沿用核准的 `product-map-visual-language.md`。桌面列 38px 起、手機觸控 44×44px 起，1px 細線、6px 控制圓角、11px 卡、13px 框，4/8/12/16/24px 間距，文字、面板與畫布顏色依 `product-map.css` 的 `--ia-*`，淺色與深色各一組。藍色搭淡藍表示操作及選取；琥珀色只用於等你確認，紅色只用於受阻，其餘為灰。使用同一套選取、一般、停用和焦點狀態。
 
 ### 放在哪裡
 
@@ -8,17 +8,17 @@
 
 | 元件與現有外觀 | 滑入 | 鍵盤焦點 | 已選或目前 | 停用 | 手機 |
 | --- | --- | --- | --- | --- | --- |
-| `MapRow` · 4 · `probe-row`、`product-map-outline-row`、`product-map-detail-milestone-row`、`ia-parent-toggle` | 淡灰底，列操作顯現 | 綠框，Tab 可至次操作 | 淡綠與 aria-current 或選項語義 | 文字仍可讀，停用操作 | 44px 起，長名可到兩行，長按進既有列選單 |
+| `MapRow` · 4 · `probe-row`、`product-map-outline-row`、`product-map-detail-milestone-row`、`ia-parent-toggle` | 淡灰底，列操作顯現 | 藍框，Tab 可至次操作 | 淡藍與 aria-current 或選項語義 | 文字仍可讀，停用操作 | 44px 起，長名可到兩行，長按進既有列選單 |
 | `MapTypeIcon` · 5 · `probe-type`、`product-map-detail-type`、`ia-canvas-type`、`product-map-milestone-icon`、`ia-frame-icon` | 隨觸發元件 | 隨父控制，不加 tab stop | 對比不變，靠列底辨認 | 被動資訊仍可讀 | ◎ ▣ ◇ ○ ↳，提供可讀類型，圖例首見帶字 |
 | `MapTag` · 2 · `product-map-card-state`、`ia-legend-pill` | 靜態 | 不進 Tab | 同字同色，選取由所在卡片表示 | 靜態 | 內容可讀，狀態帶字 |
-| `MapPill` · 3 · `product-map-detail-pills`、`product-map-filter-chips`、`product-map-shared-trigger` | 有命令才變底 | 有命令才綠框 | 展開淡綠，篩選有移除名稱 | 不送出，高對比文字 | 有命令時 44px 高，適度換行 |
+| `MapPill` · 3 · `product-map-detail-pills`、`product-map-filter-chips`、`product-map-shared-trigger` | 有命令才變底 | 有命令才藍框 | 展開淡藍，篩選有移除名稱 | 不送出，高對比文字 | 有命令時 44px 高，適度換行 |
 | `MapCount` · 5 · `ia-row-count`、`product-map-card-children`、`product-map-badge`、`product-map-milestone-progress`、`ia-frame-count` | 靜態，隨觸發元件 | 隨觸發元件 | 不換色 | 被動資訊仍可讀 | 等寬數字，含可讀單位，列的零子卡數省略 |
 | `MapPopover` · 5 · `product-map-shared-popover`、`product-map-filter-fields`、`ia-sort-popover`、`ia-legend-body`、`journey-save-panel` | 共享父卡支援滑入與點開，滑入本體仍可閱讀 | 互動內容可進入，Esc 返還觸發，純說明無新增停駐點 | 觸發表示展開，內容用同一浮層 | 停用觸發不開 | 實底、細邊、輕影，翻轉及限位，長內容捲動 |
-| `MapMenu` · 3 · `product-map-menu`、`product-map-menu-away`、`journey-room-menu` | 行高亮 | ↑↓、Home/End、Esc，結束返還焦點 | 若適用，用文字或勾，再以淡綠標示 | 露出原因時保留文字，禁止執行 | 44px 選項，長按與「⋯」同內容，無橫向溢出 |
+| `MapMenu` · 3 · `product-map-menu`、`product-map-menu-away`、`journey-room-menu` | 行高亮 | ↑↓、Home/End、Esc，結束返還焦點 | 若適用，用文字或勾，再以淡藍標示 | 露出原因時保留文字，禁止執行 | 44px 選項，長按與「⋯」同內容，無橫向溢出 |
 | `MapPanel` · 3 · `probe-outline`、`product-map-detail`、`product-map-switch-guard` | 靜態，內部控制有回饋 | 焦點進入，關閉返還 | 區域語義維持 | 內部依操作停用 | 清單與詳情全頁，保留其返回點及捲動位置 |
-| `MapButton` · 8 · `product-map-row-action`、`probe-chevron`、`product-map-drag-grip`、`ia-btn-primary`、`product-map-board-action`、`product-map-add`、`product-map-open-list`、`ia-legend-toggle` | 邊界不移動，淡灰 | 綠框 | aria-pressed/expanded 加淡綠；主按鈕實綠 | 弱化、禁止執行 | 44×44px，收進選單的操作仍可點 |
-| `MapInput` · 3 · `ia-search-box`、`ia-search-clear`、`product-map-create-row input` | 邊線微深 | 綠框及可見標籤 | 選字用系統選取，觸發清除用通用按鈕 | 禁止輸入，保留內容 | 44px、文字欄 16px、支援中文輸入，行內錯誤 |
-| `MapSlider` · 5 · 工作量、胃口、批次設定三欄位 | 滑過加深滑桿拇指 | 綠框，方向鍵依步進調整，PageUp／PageDown ×5 | 並排可編輯數字輸入框（超出上限或非步進之既有值原樣呈現），開面板不寫檔 | 停用保持可讀，拖曳儲存中不鎖定滑桿 | 44px 觸控軌高與數字輸入 |
+| `MapButton` · 8 · `product-map-row-action`、`probe-chevron`、`product-map-drag-grip`、`ia-btn-primary`、`product-map-board-action`、`product-map-add`、`product-map-open-list`、`ia-legend-toggle` | 邊界不移動，淡灰 | 藍框 | aria-pressed/expanded 加淡藍；主按鈕實藍 | 弱化、禁止執行 | 44×44px，收進選單的操作仍可點 |
+| `MapInput` · 3 · `ia-search-box`、`ia-search-clear`、`product-map-create-row input` | 邊線微深 | 藍框及可見標籤 | 選字用系統選取，觸發清除用通用按鈕 | 禁止輸入，保留內容 | 44px、文字欄 16px、支援中文輸入，行內錯誤 |
+| `MapSlider` · 5 · 工作量、胃口、批次設定三欄位 | 滑過加深滑桿拇指 | 藍框，方向鍵依步進調整，PageUp／PageDown ×5 | 並排可編輯數字輸入框（超出上限或非步進之既有值原樣呈現），開面板不寫檔 | 停用保持可讀，拖曳儲存中不鎖定滑桿 | 44px 觸控軌高與數字輸入 |
 | `MapSelect` · 2 · `ia-select-trigger`、`ia-assignment-options` | 觸發／選項淡灰 | 同一選單鍵盤模式，Esc 返回 | 顯示目前值與勾選 | 不開啟或跳過停用項 | 44px 列與捲動，專案同名里程碑帶父名 |
 | `MapEmpty` · 1 · `product-map-outline-empty` | 僅操作有回饋 | 可聚焦重設、回上一層等實際操作 | 靜態 | 靜態 | 可換行，保留明確離開入口 |
 | `MapLoading` · 1 · `product-map-loading` | 靜態 | 原焦點保留 | 靜態，role=status 且按情境 aria-busy | 寫入操作依現有狀態停用 | 同容器短句，保留可用返回鍵 |
@@ -61,4 +61,4 @@
 次要選單與工具項目（`detail`、`zoom`、`style`、`unlinked`、`room`、`export`、`download`、`account`、`edit-notes`、`prefs`、`shortcuts`、`undo`、`redo`、`lock`、`cut`、`copy`、`paste`、`duplicate`、`delete`、`arrange`、`layers`、`move-page`、`select-all`、`shapes`、`media`、`filter`、`sort`、`check`、`close`）亦由 `product-map-labels.mjs` 提供中英文雙語標籤並由同一份 `MAP_ICONS` 對應表提供圖示。
 
 ### Status ring
-A 2 px outer ring uses rank-ordered child segments with 3 px gaps; a childless card has one full ring. Not started: `#eceef0`; in progress: `#bcc8e0`; waiting: `#e0b56a`; done: `#a6c4b7`. Selection uses a shadow.
+A 2 px outer ring uses rank-ordered child segments with 3 px gaps; a childless card has one full ring. Not started, in progress and done are greys of different lightness (`--ia-st-*`); waiting is amber (`--ia-amber`). Selection uses a shadow.
