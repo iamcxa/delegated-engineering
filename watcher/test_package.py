@@ -3852,7 +3852,7 @@ done('unknown command ' + command, 1)
                 {"description": description, "model": "opus", "pickedEffortModel": "claude-meta-model"}))
             jsonl(sessions / (name + ".jsonl"), [{"type": "user", "timestamp": at, "cwd": cwd or str(repo), "message": {"role": "user", "content": order}}, *rows])
         opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
-        sub("agent-s1", "verify: PR 6 handoff", "ORDER-S1 you check it.", iso_at(13, 5), [
+        sub("agent-s1", "verify: PR 6 handoff", "ORDER-S1 you check it. card /s/alpha.md", iso_at(13, 5), [
             msg(iso_at(13, 6), "m1", opus, 1, 1, 1, 1), msg(iso_at(13, 7), "m1", opus, 10, 5, 100, 20),
             msg(iso_at(13, 8), "m2", sonnet, 4, 6, 0, 0), msg(iso_at(13, 9), "m3", "<synthetic>", 900, 900, 0, 0)])
         sub("agent-s2", "build: alpha", "ORDER-S2 card /s/beta.md delegated-engineering:verify", iso_at(10, 20))
@@ -3890,7 +3890,7 @@ done('unknown command ' + command, 1)
     def test_dispatches_a_claude_subagent_gives_one_line_with_slug_stage_model_and_tokens_by_model(self):
         s1 = self.ledger(self.dispatch_cfg())["ORDER-S1"]
         self.assertEqual((s1["slug"], s1["stage"], s1["provider"], s1["at"]), ("beta", "verify", "claude", "2026-12-08T13:05:00+00:00"),
-                         "'PR 6' in the description names the card whose pr: is 6; the verify prefix names the stage")
+                         "'PR 6' in the description names the card whose pr: is 6, though the prompt cites another card's path; the verify prefix names the stage")
         self.assertEqual(s1["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10},
                          "usage counts once per message id, the last row wins, and a synthetic row is no spend")
         self.assertEqual((s1["model"], s1["tokens"]["spent"], s1["tokens"]["cache_read"]), ("claude-opus-5-5", 45, 100),
@@ -3948,7 +3948,7 @@ done('unknown command ' + command, 1)
         self.assertEqual([x["at"] for x in lines], sorted(x["at"] for x in lines), "oldest first")
         s1 = next(x for x in lines if x["slug"] == "beta" and x["stage"] == "verify")
         self.assertNotIn("order", s1, "the work order is in its own file, not in the line")
-        given = "ORDER-S1 you check it."
+        given = "ORDER-S1 you check it. card /s/alpha.md"
         self.assertEqual((out / s1["order_path"]).read_text(), given)
         latest = json.loads((out / "metrics-latest.json").read_text())
         beta = next(t for t in latest["tasks"] if t["slug"] == "beta")

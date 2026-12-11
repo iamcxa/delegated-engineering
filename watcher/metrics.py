@@ -653,22 +653,19 @@ def stage_of(label, prompt):
 
 
 def slug_for(label, prompt, cards):
-    """The card a dispatch is about: a slug in its description, else a card path or any slug in its prompt, else
-    a pull request number that a card's `pr:` names, else None."""
+    """The card a dispatch is about, first hit of: a slug in its description, a `PR <n>` in it that a card's `pr:`
+    names, a card path in its prompt, a slug in it, a `PR <n>` in it; else None."""
     def first(patterns, text):
         hits = [(m.start(), -len(s), s) for s, p in patterns.items() for m in [p.search(text)] if m]
         return min(hits)[2] if hits else None
     plain = {s: slug_pattern(s) for s in cards}
     paths = {s: re.compile(r"/" + re.escape(s) + r"(?:\.md|/index\.md)(?![A-Za-z0-9_-])") for s in cards}
-    found = first(plain, label or "") or first(paths, prompt or "") or first(plain, prompt or "")
-    if found:
-        return found
     by_pr = {pr: s for s, pr in cards.items() if pr}
-    for text in (label or "", prompt or ""):
-        for n in PR_RE.findall(text):
-            if int(n) in by_pr:
-                return by_pr[int(n)]
-    return None
+
+    def by_number(text):
+        return next((by_pr[int(n)] for n in PR_RE.findall(text) if int(n) in by_pr), None)
+    return (first(plain, label or "") or by_number(label or "") or first(paths, prompt or "")
+            or first(plain, prompt or "") or by_number(prompt or ""))
 
 
 def dispatch_id(provider, native):
