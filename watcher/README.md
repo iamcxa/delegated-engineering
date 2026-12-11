@@ -175,6 +175,22 @@ state folder and the page is not registered, with one `PROGRESS-ERROR` line a da
   `token_count`, Antigravity from per-step tokens; an agent belongs to a task when its title, else its first prompt,
   names the slug. The main first officer's turns count for a task only when they name that one task; the rest is a
   shared line per day. Figures leave out cache reads. A number that cannot be computed is shown as 缺, never 0.
+- **The dispatch ledger**: beside `metrics-latest.json` the run writes `dispatches.jsonl` (one line per dispatched worker that
+  began on or after `WATCHER_METRICS_SINCE`, oldest first, rewritten whole each run) and `work-orders/<id>.txt`, the prompt
+  the worker was given. A line is `{id, at, slug, stage, provider, model, effort, order_path, tokens, tokens_by_model}`;
+  `id` is the provider and a hash of the native id. Both stay in the state folder, never in the repository. Workers are Claude
+  subagents (`<session>/subagents/*.meta.json` and `.jsonl`, kept when the transcript's own `cwd` is inside the project)
+  and Paseo agents of any provider whose `cwd` names the project, a main first officer session excepted. Codex counts through
+  its Paseo agent and rollout; a rollout no Paseo record points to is not listed. The slug is a card name in the
+  description (the Paseo title), else a card path, else a card name in the prompt, else the card whose `pr:` equals a
+  `PR <n>` in either; otherwise `null`. The stage is the description's first word (`build`, `verify`, `review`, `walk`, `try`, `learn`,
+  `screenshot`, `plan`, `shape`, `triage`, `council`), else a `delegated-engineering:<skill>` in the prompt; otherwise `null`.
+  The model is the one that spent most in the transcript (Codex: the last turn's), else the Paseo record's `config.model`, else
+  the subagent's `pickedEffortModel`/`model`. Effort comes from the Paseo record's `thinkingOptionId`, else the Codex turn's
+  `effort`; a Claude subagent's log has none, so it is `null`. `tokens` has the four kinds and `spent` (without cache
+  reads); with no readable usage it is `null`, not 0. Each task in `metrics-latest.json` gains `tokens_by_model` (`spent` per
+  model over its dispatches; `unknown` when a record names no model; `null` when it has none). It counts dispatched workers
+  only, so it is not `tokens_agents` plus `tokens_fo`.
 
 Sources move with `WATCHER_PASEO_RECORDS`, `WATCHER_CLAUDE_PROJECTS`, `WATCHER_CODEX_SESSIONS`,
 `WATCHER_CODEX_ARCHIVED`, `WATCHER_ANTIGRAVITY_BRAIN`, `WATCHER_METRICS_PROGRESS_LOGS` and `WATCHER_GH`. Without `WATCHER_GH` the run uses the

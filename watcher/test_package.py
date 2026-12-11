@@ -3827,6 +3827,126 @@ done('unknown command ' + command, 1)
         row = next(r for r in self.metrics.compute(cfg)["tasks"] if r["slug"] == "alpha")
         self.assertEqual(row["total_min"], 120.0)
 
+    def dispatch_cfg(self):
+        """The metrics fixture plus cards with a `pr:` and the three kinds of dispatch the ledger reads."""
+        scratch = {"HOME": str(self.root / "scratch-home"), "XDG_STATE_HOME": str(self.root / "scratch-home" / "state"),
+                   "PASEO_HOME": str(self.root / "paseo-home")}
+        patcher = patch.dict(os.environ, scratch)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cfg = self.metrics_cfg()
+        repo, state = Path(cfg["repo_root"]), Path(cfg["state_dir"])
+        for name, pr in (("alpha.md", 5), ("beta.md", 6), ("_archive/gamma.md", 7)):
+            (state / name).parent.mkdir(exist_ok=True)
+            (state / name).write_text("---\nid: x\npr: %d\n---\n" % pr)
+        sessions = self.root / "claude" / "-metricsrepo" / "fo-1" / "subagents"
+
+        def msg(at, ident, model, i, o, cr, cc):
+            return {"type": "assistant", "timestamp": at, "cwd": str(repo), "uuid": "u-" + ident + at, "message": {
+                "role": "assistant", "id": ident, "model": model, "content": [],
+                "usage": {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cc}}}
+
+        def sub(name, description, order, at, rows=(), cwd=None, meta=None):
+            (sessions).mkdir(parents=True, exist_ok=True)
+            (sessions / (name + ".meta.json")).write_text(meta if meta is not None else json.dumps(
+                {"description": description, "model": "opus", "pickedEffortModel": "claude-meta-model"}))
+            jsonl(sessions / (name + ".jsonl"), [{"type": "user", "timestamp": at, "cwd": cwd or str(repo), "message": {"role": "user", "content": order}}, *rows])
+        opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
+        sub("agent-s1", "verify: PR 6 handoff", "ORDER-S1 you check it.", iso_at(13, 5), [
+            msg(iso_at(13, 6), "m1", opus, 1, 1, 1, 1), msg(iso_at(13, 7), "m1", opus, 10, 5, 100, 20),
+            msg(iso_at(13, 8), "m2", sonnet, 4, 6, 0, 0), msg(iso_at(13, 9), "m3", "<synthetic>", 900, 900, 0, 0)])
+        sub("agent-s2", "build: alpha", "ORDER-S2 card /s/beta.md delegated-engineering:verify", iso_at(10, 20))
+        sub("agent-s3", "Quick check", "ORDER-S3 delegated-engineering:review-diff of /s/gamma.md and alpha", iso_at(14, 10),
+            [msg(iso_at(14, 11), "g1", opus, 3, 2, 0, 5)])
+        sub("agent-s4", "Stage 2 feasibility evaluation", "ORDER-S4 alphabet and alpha-two only", iso_at(15))
+        sub("agent-s5", "build: alpha", "ORDER-S5 elsewhere", iso_at(10, 30), cwd="/elsewhere/other")
+        sub("agent-s6", "build: alpha", "ORDER-S6 too early", iso_at(9, day=5))
+        sub("agent-s7", None, "ORDER-S7", iso_at(10, 40), meta="{not json")
+
+        def agent(ident, provider, title, at, sid, model, effort):
+            (self.root / "agents" / "p").mkdir(parents=True, exist_ok=True)
+            (self.root / "agents" / "p" / (ident + ".json")).write_text(json.dumps({
+                "id": ident, "provider": provider, "title": title, "createdAt": at, "cwd": str(repo / ".worktrees" / "w"),
+                "config": {"model": model, "thinkingOptionId": effort}, "persistence": {"provider": provider, "sessionId": sid}}))
+        agent("p1", "claude", "verify: PR 5", iso_at(12, 30), "claude-session-p1", "claude-requested", "high")
+        jsonl(self.root / "claude" / "p" / "claude-session-p1.jsonl", [
+            {"type": "user", "timestamp": iso_at(12, 30), "message": {"role": "user", "content": "ORDER-P1"}},
+            msg(iso_at(12, 31), "p1", opus, 7, 3, 0, 0)])
+        agent("c1", "codex", "Review gamma", iso_at(14, 20), "codex-session-c1", "gpt-requested", None)
+        jsonl(self.root / "codex" / "2026" / "12" / "08" / "rollout-x-codex-session-c1.jsonl", [
+            {"type": "turn_context", "payload": {"model": "gpt-6.2-astra", "effort": "high"}},
+            {"type": "event_msg", "payload": {"type": "user_message", "message": "ORDER-C1"}},
+            {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50}}}}])
+        return cfg
+
+    def ledger(self, cfg):
+        return {e["order"].split()[0] if e["order"] else "-": e for e in self.metrics.compute(cfg)["dispatches"]}
+
+    def test_dispatches_a_claude_subagent_gives_one_line_with_slug_stage_model_and_tokens_by_model(self):
+        s1 = self.ledger(self.dispatch_cfg())["ORDER-S1"]
+        self.assertEqual((s1["slug"], s1["stage"], s1["provider"], s1["at"]), ("beta", "verify", "claude", "2026-12-08T13:05:00+00:00"),
+                         "'PR 6' in the description names the card whose pr: is 6; the verify prefix names the stage")
+        self.assertEqual(s1["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10},
+                         "usage counts once per message id, the last row wins, and a synthetic row is no spend")
+        self.assertEqual((s1["model"], s1["tokens"]["spent"], s1["tokens"]["cache_read"]), ("claude-opus-5-5", 45, 100),
+                         "the model is the one that spent most, not the alias in the meta file")
+        self.assertEqual(s1["order_path"], "work-orders/%s.txt" % s1["id"])
+
+    def test_dispatches_the_description_beats_the_prompt_and_a_card_path_beats_a_bare_name(self):
+        ledger = self.ledger(self.dispatch_cfg())
+        s2, s3 = ledger["ORDER-S2"], ledger["ORDER-S3"]
+        self.assertEqual((s2["slug"], s2["stage"]), ("alpha", "build"), "the slug in the description wins over the card path in the prompt")
+        self.assertEqual((s3["slug"], s3["stage"]), ("gamma", "review"),
+                         "a card path in the prompt beats an earlier-or-later bare slug, and a skill named in the prompt gives the stage")
+        self.assertEqual((s2["model"], s2["tokens"], s2["tokens_by_model"]), ("claude-meta-model", None, None),
+                         "a dispatch with no usage keeps the meta file's model and shows tokens as missing, not 0")
+
+    def test_dispatches_one_that_names_nothing_has_no_slug_and_no_stage_and_foreign_ones_are_left_out(self):
+        ledger = self.ledger(self.dispatch_cfg())
+        s4 = ledger["ORDER-S4"]
+        self.assertEqual((s4["slug"], s4["stage"]), (None, None), "'alpha-two' and 'alphabet' are not the card 'alpha'")
+        for gone in ("ORDER-S5", "ORDER-S6", "ORDER-S7"):
+            self.assertNotIn(gone, ledger, "another folder's agent, one before the start date and one with a damaged meta file are not listed")
+
+    def test_dispatches_a_paseo_agent_takes_model_from_its_transcript_and_effort_from_its_record(self):
+        p1 = self.ledger(self.dispatch_cfg())["ORDER-P1"]
+        self.assertEqual((p1["slug"], p1["stage"], p1["provider"], p1["model"], p1["effort"]),
+                         ("alpha", "verify", "claude", "claude-opus-5-5", "high"),
+                         "the requested model in the record gives way to the model the transcript says answered")
+        self.assertEqual(p1["tokens_by_model"], {"claude-opus-5-5": 10})
+
+    def test_dispatches_a_codex_rollout_gives_its_model_effort_and_net_tokens(self):
+        c1 = self.ledger(self.dispatch_cfg())["ORDER-C1"]
+        self.assertEqual((c1["slug"], c1["stage"], c1["provider"], c1["model"], c1["effort"]),
+                         ("gamma", "review", "codex", "gpt-6.2-astra", "high"))
+        self.assertEqual((c1["tokens"]["spent"], c1["tokens"]["cache_read"], c1["tokens_by_model"]), (650, 400, {"gpt-6.2-astra": 650}),
+                         "cached input is not spend")
+
+    def test_dispatches_each_task_gains_tokens_by_model_over_all_its_dispatches(self):
+        cfg = self.dispatch_cfg()
+        rows = {r["slug"]: r for r in self.metrics.compute(cfg)["tasks"]}
+        self.assertEqual(rows["beta"]["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10})
+        self.assertEqual(rows["gamma"]["tokens_by_model"], {"claude-opus-5-5": 10, "gpt-6.2-astra": 650, "unknown": 10},
+                         "a record that names no model is kept under 'unknown', not dropped")
+        self.assertEqual(rows["alpha"]["tokens_by_model"]["claude-opus-5-5"], 10)
+
+    def test_dispatches_the_run_writes_the_ledger_and_the_work_orders_beside_the_metrics(self):
+        cfg = self.dispatch_cfg()
+        out = self.root / "out"
+        result = self.metrics.write_outputs(cfg, str(out))
+        lines = [json.loads(x) for x in (out / "dispatches.jsonl").read_text().splitlines()]
+        self.assertEqual(len(lines), len(result["dispatches"]))
+        self.assertEqual([x["at"] for x in lines], sorted(x["at"] for x in lines), "oldest first")
+        s1 = next(x for x in lines if x["slug"] == "beta" and x["stage"] == "verify")
+        self.assertNotIn("order", s1, "the work order is in its own file, not in the line")
+        self.assertEqual((out / s1["order_path"]).read_text(), "ORDER-S1 you check it.")
+        latest = json.loads((out / "metrics-latest.json").read_text())
+        beta = next(t for t in latest["tasks"] if t["slug"] == "beta")
+        self.assertEqual(beta["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10})
+        self.assertNotIn("dispatches", latest)
+        self.metrics.write_outputs(cfg, str(out))
+        self.assertEqual(len((out / "dispatches.jsonl").read_text().splitlines()), len(lines), "a second run rewrites, it does not append")
+
     def test_metrics_a_shared_wait_is_cut_at_local_midnight(self):
         cfg = self.metrics_cfg()
         zone = timezone(timedelta(hours=8))
