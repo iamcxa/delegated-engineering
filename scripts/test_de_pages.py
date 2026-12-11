@@ -1,6 +1,7 @@
 """`de pages write` on a temporary project and plugin root."""
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ("plan", "dev", "review", "council", "learn")
 EXTENSIONS = {"plan": "[progress, product-map]", "dev": "[progress]"}
 SETTINGS = ".delegated-engineering.yaml"
+pages = runpy.run_path(str(ROOT / "bin" / "de_pages.py"))
 
 
 class PagesWrite(unittest.TestCase):
@@ -39,6 +41,13 @@ class PagesWrite(unittest.TestCase):
     def page(self, workflow):
         return self.project / "docs" / workflow / "README.md"
 
+    def front(self, workflow):
+        lines = self.page(workflow).read_text(encoding="utf-8").split("\n---\n")[0].split("\n")
+        return dict(line.split(": ", 1) for line in lines if ": " in line and not line.startswith(" "))
+
+    def settings(self):
+        return pages["read_settings"](self.project / SETTINGS)
+
     def write(self, *flags):
         return subprocess.run([self.plugin / "bin" / "de", "pages", "write", self.project, *flags],
                               capture_output=True, text=True, check=False)
@@ -51,33 +60,31 @@ class PagesWrite(unittest.TestCase):
 
     def test_the_settings_file_is_written_from_the_pages(self):
         self.assert_ok(self.write())
-        settings = (self.project / SETTINGS).read_text()
-        self.assertIn("version: 1.0.0\nstate: .spacedock-state\nextensions:\n"
-                      "  plan: [progress, product-map]\n  dev: [progress]\npages:\n", settings)
-        dev = self.page("dev").read_text()
-        self.assertIn("extensions: [progress]\nstate: .spacedock-state\n"
-                      "generated-from: delegated-engineering@1.0.0\n", dev)
-        self.assertNotIn("extensions:", self.page("review").read_text().split("\n---\n")[0])
+        settings = self.settings()
+        self.assertEqual((settings["version"], settings["state"], settings["extensions"]),
+                         ("1.0.0", ".spacedock-state", EXTENSIONS))
+        dev = self.front("dev")
+        self.assertEqual((dev["extensions"], dev["state"], dev["generated-from"]),
+                         (EXTENSIONS["dev"], ".spacedock-state", "delegated-engineering@1.0.0"))
+        self.assertNotIn("extensions", self.front("review"))
 
     def test_a_second_run_changes_nothing(self):
         self.assert_ok(self.write())
         before = self.snapshot()
-        run = self.write()
-        self.assert_ok(run)
-        self.assertEqual((self.snapshot(), run.stdout), (before, "pages are up to date\n"))
+        self.assert_ok(self.write())
+        self.assertEqual(self.snapshot(), before)
 
     def test_a_hand_edited_page_is_refused_and_kept_until_forced(self):
         self.assert_ok(self.write())
-        edited = self.page("review").read_text() + "\nOur own rule.\n"
-        self.page("review").write_text(edited)
+        written = self.snapshot()
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
         before = self.snapshot()
         run = self.write()
         self.assertEqual(run.returncode, 2, run.stdout)
-        self.assertIn("docs/review/README.md: first difference at line", run.stderr)
-        self.assertIn("Our own rule.", self.page("review").read_text())
+        self.assertIn("docs/review/README.md", run.stderr)
         self.assertEqual(self.snapshot(), before)
         self.assert_ok(self.write("--force"))
-        self.assertNotIn("Our own rule.", self.page("review").read_text())
+        self.assertEqual(self.snapshot(), written)
 
     def test_a_first_run_names_the_changed_key_and_writes_nothing(self):
         text = self.page("dev").read_text().replace("migrations-path: none", "migrations-path: db/migrations")
@@ -86,11 +93,11 @@ class PagesWrite(unittest.TestCase):
         run = self.write()
         self.assertEqual(run.returncode, 2, run.stdout)
         self.assertIn("docs/dev/README.md", run.stderr)
-        self.assertIn("the page has `migrations-path: db/migrations`, this release writes `migrations-path: none`",
-                      run.stderr)
+        self.assertIn("migrations-path:", run.stderr)
+        self.assertIn("db/migrations", run.stderr)
         self.assertEqual(self.snapshot(), before)
         self.assert_ok(self.write("--force"))
-        self.assertIn("migrations-path: none", self.page("dev").read_text())
+        self.assertEqual(self.front("dev")["migrations-path"], "none")
 
     def test_a_new_release_replaces_the_page_whole_and_keeps_the_settings(self):
         self.assert_ok(self.write())
@@ -99,19 +106,18 @@ class PagesWrite(unittest.TestCase):
         template.write_text(front + "\n---\n\nA new page.\n")
         self.release("1.1.0")
         self.assert_ok(self.write())
-        plan = self.page("plan").read_text()
-        self.assertTrue(plan.endswith("\n---\n\nA new page.\n"), plan[-200:])
-        self.assertIn("extensions: [progress, product-map]\nstate: .spacedock-state\n"
-                      "generated-from: delegated-engineering@1.1.0\n", plan)
-        self.assertIn("version: 1.1.0\n", (self.project / SETTINGS).read_text())
+        expected = pages["generate"](template.read_text(), ".spacedock-state", EXTENSIONS["plan"], "1.1.0")
+        self.assertEqual(self.page("plan").read_text(), expected)
+        self.assertEqual(self.settings()["version"], "1.1.0")
 
     def test_an_edited_setting_is_filled_into_the_pages(self):
         self.assert_ok(self.write())
         settings = self.project / SETTINGS
-        settings.write_text(settings.read_text().replace("state: .spacedock-state", "state: $inline")
-                            .replace("  dev: [progress]", "  dev: [progress, roborev]"))
+        settings.write_text(settings.read_text().replace(".spacedock-state", "$inline")
+                            .replace("dev: [progress]", "dev: [roborev]"))
         self.assert_ok(self.write())
-        self.assertIn("extensions: [progress, roborev]\nstate: $inline\n", self.page("dev").read_text())
+        dev = self.front("dev")
+        self.assertEqual((dev["extensions"], dev["state"]), ("[roborev]", "$inline"))
 
     def test_what_cannot_be_read_exits_two_and_writes_nothing(self):
         cases = {

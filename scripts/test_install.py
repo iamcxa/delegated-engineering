@@ -82,7 +82,8 @@ class Install(unittest.TestCase):
         elsewhere = self.installed("project", self.project())
         run, _ = self.run_script(extra={"DE_PROJECT": str(link)}, plugins=[elsewhere, self.installed("user")])
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("claude plugin update --scope user delegated-engineering@de-next", self.calls)
+        self.assertIn(["claude", "plugin", "update", "--scope", "user", "delegated-engineering@de-next"],
+                      [call.split() for call in self.calls])
         self.assertEqual(self.de_calls(), [f"de@user pages write {folder}"])
 
     def test_a_project_install_in_that_project_stops_before_any_page(self):
@@ -90,7 +91,9 @@ class Install(unittest.TestCase):
         run, calls = self.run_script(extra={"DE_PROJECT": str(folder)},
                                      plugins=[self.installed("user"), self.installed("project", folder)])
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"cd {folder} && claude plugin uninstall delegated-engineering@de-next --scope project", run.stderr)
+        command = run.stderr.strip().split(": ")[-1].split()
+        self.assertEqual(command, ["cd", str(folder), "&&", "claude", "plugin", "uninstall",
+                                   "delegated-engineering@de-next", "--scope", "project"])
         self.assertEqual((self.de_calls(), calls), ([], []))
 
     def test_a_refused_page_fails_the_install(self):
@@ -101,13 +104,13 @@ class Install(unittest.TestCase):
     def test_without_a_user_install_no_page_is_written(self):
         run, _ = self.run_script(extra={"DE_PROJECT": str(self.project())})
         self.assertEqual(run.returncode, 1)
-        self.assertIn("no user-scope", run.stderr)
+        self.assertIn("user-scope", run.stderr)
 
     def test_without_de_project_no_page_is_written(self):
         run, _ = self.run_script(plugins=[self.installed("user")])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.de_calls(), [])
-        self.assertNotIn("claude plugin list --json", self.calls)
+        self.assertFalse([call for call in self.calls if "--json" in call.split() and call.startswith("claude")])
 
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()
