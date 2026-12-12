@@ -1,0 +1,172 @@
+name: release-install
+
+# A release is installed over its predecessor on a clean runner, as an adopter would take it.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to install and upgrade to
+        required: true
+        type: string
+      expected_version:
+        description: Plugin version the install must give (default - the tag's own)
+        required: false
+        type: string
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - .github/workflows/release-install.yml
+      - install.sh
+      - bin/de_pages.py
+
+concurrency:
+  group: release-install-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install previous release, upgrade to the target
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLAUDE_CODE_VERSION: 2.1.341
+      SPACEDOCK_VERSION: 0.28.1
+      SPACEDOCK_SHA256: 720987a6d5a77d658167f0069071c989e1120c9e835c8b5ee3af7a0b3d310377
+      EVENT_NAME: ${{ github.event_name }}
+      PR_HEAD_REF: ${{ github.head_ref }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      EXPECTED_VERSION: ${{ inputs.expected_version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.event.release.tag_name || inputs.tag }}
+
+      - name: Install the Claude Code CLI and Spacedock
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          tarball="spacedock_${SPACEDOCK_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/spacedock-dev/spacedock/releases/download/v${SPACEDOCK_VERSION}/$tarball"
+          echo "$SPACEDOCK_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" spacedock
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/claude-config" >> "$GITHUB_ENV"
+          claude --version
+          "$RUNNER_TEMP/bin/spacedock" --version
+
+      - name: Pick the target and the previous release
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open(".claude-plugin/plugin.json"))["version"])')
+          if [ "$EVENT_NAME" = pull_request ]; then
+            target_ref=$PR_HEAD_REF
+          else
+            target_ref=$RELEASE_TAG
+            [ "${target_ref#v}" = "$version" ] || { echo "Tag $target_ref holds plugin version $version" >&2; exit 1; }
+          fi
+          previous=$(git tag --list 'v[0-9]*' | python3 -c 'import sys; k = lambda v: tuple(map(int, v.lstrip("v").split("."))); b = sorted((t.strip() for t in sys.stdin if k(t.strip()) < k(sys.argv[1])), key=k); print(b[-1] if b else "")' "$version")
+          [ -n "$previous" ] || { echo "No release below $version to upgrade from" >&2; exit 1; }
+          echo "Upgrading from $previous to $target_ref (plugin version $version)"
+          {
+            echo "TARGET_REF=$target_ref"
+            echo "PREVIOUS_TAG=$previous"
+            echo "TARGET_VERSION=${EXPECTED_VERSION:-$version}"
+          } >> "$GITHUB_ENV"
+
+      - name: Install the previous release
+        run: |
+          DE_REF="$PREVIOUS_TAG" bash install.sh
+          claude plugin list --json > "$RUNNER_TEMP/previous.json"
+
+      - name: Adopt a sample project as the previous release did
+        run: |
+          install_path=$(python3 -c 'import json,sys; print([e["installPath"] for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next" and e["scope"] == "user"][0])' "$RUNNER_TEMP/previous.json")
+          sample="$RUNNER_TEMP/sample"
+          mkdir -p "$sample"
+          if [ -f "$install_path/bin/de_pages.py" ]; then
+            "$install_path/bin/de" pages write "$sample"
+          else
+            for w in plan dev review council learn; do
+              mkdir -p "$sample/docs/$w"
+              cp "$install_path/workflows/$w/workflow/README.md" "$sample/docs/$w/README.md"
+              echo ".spacedock-state/" > "$sample/docs/$w/.gitignore"
+            done
+            cp "$install_path/workflows/learn/LEARNING.template.md" "$sample/LEARNING.md"
+          fi
+          git -C "$sample" init -q -b main
+          git -C "$sample" add -A
+          git -C "$sample" -c user.name=ci -c user.email=ci@example.com commit -qm "adopt $PREVIOUS_TAG"
+          echo "SAMPLE=$sample" >> "$GITHUB_ENV"
+
+      - name: Upgrade to the target with the target's installer
+        run: DE_REF="$TARGET_REF" DE_PROJECT="$SAMPLE" bash install.sh
+
+      - name: Check one plugin entry at the target's version
+        run: |
+          claude plugin list --json > "$RUNNER_TEMP/target.json"
+          python3 - "$RUNNER_TEMP/target.json" "$TARGET_VERSION" <<'PY'
+          import json, sys
+          entries = [e for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next"]
+          print([(e["scope"], e["version"]) for e in entries])
+          if len(entries) != 1 or entries[0]["version"] != sys.argv[2]:
+              sys.exit(f"expected one delegated-engineering@de-next entry at {sys.argv[2]}")
+          PY
+          python3 -c 'import json,sys; print("INSTALL_PATH=" + [e["installPath"] for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next"][0])' "$RUNNER_TEMP/target.json" >> "$GITHUB_ENV"
+
+      - name: Check the installed plugin is the target's tree
+        run: |
+          diff -r "$INSTALL_PATH/bin" bin
+          diff -r "$INSTALL_PATH/workflows" workflows
+          echo "installed bin/ and workflows/ equal the target's"
+
+      - name: Check each page equals what the target generates
+        run: |
+          reference="$RUNNER_TEMP/reference"
+          mkdir -p "$reference"
+          cp "$SAMPLE/.delegated-engineering.yaml" "$reference/"
+          bin/de pages write "$reference"
+          for w in plan dev review council learn; do
+            cmp "$SAMPLE/docs/$w/README.md" "$reference/docs/$w/README.md"
+            echo "docs/$w/README.md equals the target's page"
+          done
+          cmp "$SAMPLE/.delegated-engineering.yaml" "$reference/.delegated-engineering.yaml"
+          echo ".delegated-engineering.yaml equals the target's"
+
+      - name: Check Spacedock reads each workflow
+        run: |
+          cd "$SAMPLE"
+          for w in plan dev review council learn; do
+            spacedock state new --workflow-dir "docs/$w"
+            spacedock status --workflow-dir "docs/$w" > /dev/null
+            echo "docs/$w: spacedock state new and status exit 0"
+          done
+
+  report:
+    name: Open an issue for a failed release install
+    needs: install
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open one issue naming the tag and the failed step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          step=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs \
+            --jq '[.jobs[] | select(.conclusion == "failure") | .steps[] | select(.conclusion == "failure") | .name][0] // "unknown"')
+          title="Release install failed for $TAG"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+            --body "The install-and-upgrade check of $TAG failed at the step: $step. Run: $RUN_URL"

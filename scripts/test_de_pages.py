@@ -74,30 +74,43 @@ class PagesWrite(unittest.TestCase):
         self.assert_ok(self.write())
         self.assertEqual(self.snapshot(), before)
 
-    def test_a_hand_edited_page_is_refused_and_kept_until_forced(self):
+    def backups(self):
+        return sorted((self.project / ".delegated-engineering-backup").glob("*/docs/*/README.md"))
+
+    def test_a_hand_edited_page_is_overwritten_and_backed_up(self):
         self.assert_ok(self.write())
         written = self.snapshot()
-        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
-        before = self.snapshot()
+        edited = (self.page("review").read_text() + "\nOurs.\n").encode()
+        self.page("review").write_bytes(edited)
         run = self.write()
-        self.assertEqual(run.returncode, 2, run.stdout)
-        self.assertIn("docs/review/README.md", run.stderr)
-        self.assertEqual(self.snapshot(), before)
-        self.assert_ok(self.write("--force"))
-        self.assertEqual(self.snapshot(), written)
+        self.assert_ok(run)
+        self.assertEqual(self.page("review").read_bytes(), written["docs/review/README.md"])
+        (saved,) = self.backups()
+        self.assertEqual(saved.read_bytes(), edited)
+        self.assertRegex(saved.parent.parent.parent.name, r"^\d{8}T\d{6}Z$")
+        self.assertIn(str(saved.relative_to(self.project)), run.stdout)
+        self.assertIn("docs/review/README.md", run.stdout)
+        self.assertIn("first difference at line", run.stdout)
+        self.assertEqual(self.write("--force").returncode, 0)
 
-    def test_a_first_run_names_the_changed_key_and_writes_nothing(self):
-        text = self.page("dev").read_text().replace("migrations-path: none", "migrations-path: db/migrations")
-        self.page("dev").write_text(text)
+    def test_an_older_releases_page_is_overwritten_and_backed_up(self):
+        old = self.page("dev").read_bytes().replace(b"migrations-path: none", b"migrations-path: db/migrations")
+        self.page("dev").write_bytes(old)
+        run = self.write()
+        self.assert_ok(run)
+        self.assertEqual(self.front("dev")["migrations-path"], "none")
+        (saved,) = self.backups()
+        self.assertEqual(saved.read_bytes(), old)
+        self.assertIn("migrations-path:", run.stdout)
+        self.assertIn("db/migrations", run.stdout)
+
+    def test_an_unchanged_page_makes_no_backup_and_a_second_run_changes_nothing(self):
+        self.assert_ok(self.write())
         before = self.snapshot()
         run = self.write()
-        self.assertEqual(run.returncode, 2, run.stdout)
-        self.assertIn("docs/dev/README.md", run.stderr)
-        self.assertIn("migrations-path:", run.stderr)
-        self.assertIn("db/migrations", run.stderr)
+        self.assert_ok(run)
         self.assertEqual(self.snapshot(), before)
-        self.assert_ok(self.write("--force"))
-        self.assertEqual(self.front("dev")["migrations-path"], "none")
+        self.assertEqual(self.backups(), [])
 
     def test_a_new_release_replaces_the_page_whole_and_keeps_the_settings(self):
         self.assert_ok(self.write())
