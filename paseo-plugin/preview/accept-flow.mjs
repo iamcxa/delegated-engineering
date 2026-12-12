@@ -143,6 +143,8 @@ try {
       assert.equal(await focused(), 'flow-stage-name');
       await shot('stage-name-refused');
       await enter('flow-stage-name', 'check');
+      await node('flow-stage-check').waitFor();
+      await shot('stages-and-nothing-picked');
       await node('flow-stage-check').click();
       await node('flow-draw-start').waitFor();
       await shot('no-return-line-yet');
@@ -167,11 +169,15 @@ try {
       await page.getByText('告訴工作者：把沒過的檢查修好再送回來').waitFor();
       await written();
       await shot('message-written');
+      const toldState = await node('flow-tell-state').innerText();
       await node('flow-tell').fill('先把 lint 跟 unit test 沒過的地方修好，再補上 release note 裡缺的 breaking change 說明，然後整包送回 check 重新檢查一次');
+      assert.notEqual(await node('flow-tell-state').innerText(), toldState);
+      assert.equal(await node('flow-tell-how').count(), 1);
       const tell = await node('flow-tell').evaluate(field => [field.scrollHeight <= field.clientHeight, field.scrollWidth <= field.clientWidth, field.getBoundingClientRect().right <= window.innerWidth]);
       assert.deepEqual(tell, [true, true, true], `a long message is cut in its field at ${width}`);
       if (out && theme === 'light' && width === 1280) await page.screenshot({ path: join(out, 'light-1280-long-message-in-the-field.png'), fullPage: true });
       await node('flow-tell').fill('把沒過的檢查修好再送回來');
+      assert.equal(await node('flow-tell-state').innerText(), toldState);
       const file = join(project, 'docs', 'release', 'README.md');
       const whole = await readFile(file, 'utf8');
       assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');
@@ -205,10 +211,10 @@ try {
       await node('flow-unreadable-learn').waitFor();
       assert.equal(await node('flow-card-dev').count(), 1);
       await shot('page-cannot-be-read');
-      assert.equal(step, 15);
+      assert.equal(step, 16);
       assert.equal(errors.length, 0, errors.join('\n'));
       await page.close();
-      console.log(`PASS ${theme} ${width}: 15 states walked by clicking, no command text, no card, form or message cut by the window, release passes the check`);
+      console.log(`PASS ${theme} ${width}: 16 states walked by clicking, no command text, no card, form or message cut by the window, release passes the check`);
     }
   }
 } finally {

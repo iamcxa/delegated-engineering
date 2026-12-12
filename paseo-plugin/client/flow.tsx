@@ -82,7 +82,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
                 placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus blurOnSubmit={false} submitBehavior="submit"
                 onSubmitEditing={() => session.submitName()} onKeyPress={escape} style={{ ...input, flex: 1, minWidth: 0 }} />
             </View>
-            <Text style={{ ...muted, marginTop: 4 }}>小寫英文字母、數字、連字號。按 Enter 確認{pages.length ? '，Esc 取消' : ''}。</Text>
+            <Text style={{ ...muted, marginTop: 4 }}>小寫英文字母、數字、連字號。按 Enter 確認。</Text>
             {!!ui.nameError && problem('flow-name-error', ui.nameError)}
             {pages.length > 0 && link('flow-new-cancel', '取消', () => session.cancel())}
           </View>
@@ -149,6 +149,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
                   <Pressable testID={`flow-line-hit-${loop.from}`} accessibilityRole="button" accessibilityLabel={`${loop.from} 不過就退回 ${loop.to}`} onPress={() => session.pickLoop(loop.from)}
                     style={{ position: 'absolute', left: to - stroke / 2, top: under + 12, width: from - to + stroke, height: depth(rank) - 12,
                       borderLeftWidth: stroke, borderRightWidth: stroke, borderBottomWidth: stroke, borderColor: colour, borderBottomLeftRadius: 16, borderBottomRightRadius: 16 }} />
+                  <View pointerEvents="none" style={{ position: 'absolute', left: from - stroke / 2, top: under - 2, width: stroke, height: 14, backgroundColor: colour }} />
                   <View pointerEvents="none" style={{ position: 'absolute', left: to - 9, top: under, width: 0, height: 0, borderLeftWidth: 9, borderRightWidth: 9, borderBottomWidth: 14,
                     borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: colour }} />
                   <View pointerEvents="box-none" style={{ position: 'absolute', left: Math.max(0, (from + to) / 2 - 220), width: 440, top: under + depth(rank) - 16, alignItems: 'center' }}>
@@ -220,6 +221,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const tellShown = ui.tell ?? loop.tell ?? '例：把沒過的檢查修好再送回來';
     const tellWide = [...tellShown].reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2e80 ? 8 : 13.5), 0) * 1.15;
     const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
+    const unsaved = ui.tell !== null && ui.tell.trim() !== (loop.tell ?? '');
     const held = ui.note?.kind === 'refused' ? '原本的值' : '✓ 已寫入';
     const answered = (yes: boolean) => (yes ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
@@ -253,7 +255,8 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             ))}
           </View>
         ), answered(loop.limit !== undefined), 'flow-limit-state')}
-        {row('告訴工作者', null, loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
+        {row('告訴工作者', unsaved ? <Text testID="flow-tell-how" style={muted}>按 Enter 或點別的地方就寫入</Text> : null,
+          unsaved ? '還沒寫入' : loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
         <TextInput testID="flow-tell" value={ui.tell ?? loop.tell ?? ''} onChangeText={value => session.setTell(value)} placeholder="例：把沒過的檢查修好再送回來"
           placeholderTextColor={colors.foregroundMuted} editable={session.usable} multiline blurOnSubmit submitBehavior="blurAndSubmit"
           onSubmitEditing={() => session.commitTell()} onBlur={() => session.commitTell()}

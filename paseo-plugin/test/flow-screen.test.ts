@@ -113,6 +113,12 @@ test('the form shows the message the page holds, and a new one replaces it', asy
   await press('flow-card-release');
   await press('flow-line-label-check');
   assert.equal(field('flow-tell'), first);
+  const told = readable(byId(draw(), 'flow-tell-state'));
+  (byId(draw(), 'flow-tell')[0].props.onChangeText as (value: string) => void)(first + ' and more');
+  assert.notEqual(readable(byId(draw(), 'flow-tell-state')), told);
+  assert.equal(byId(draw(), 'flow-tell-how').length, 1);
+  (byId(draw(), 'flow-tell')[0].props.onChangeText as (value: string) => void)(first);
+  assert.deepEqual([readable(byId(draw(), 'flow-tell-state')), byId(draw(), 'flow-tell-how').length], [told, 0]);
   const before = await tree(root);
   await type('flow-tell', '', 'onBlur');
   assert.equal(byId(draw(), 'flow-tell-error').length, 1);
@@ -120,6 +126,34 @@ test('the form shows the message the page holds, and a new one replaces it', asy
   await type('flow-tell', 'ask the builder first', 'onBlur');
   assert.equal(field('flow-tell'), 'ask the builder first');
   assert.equal(JSON.parse(de(root, 'show', '--json')).workflows[0].stages[1].tell, 'ask the builder first');
+});
+
+test('a tell field stored on a stage is not a written message, whatever its type, and hides no card', async t => {
+  const stored = async (root: string, name: string, value: string) => {
+    de(root, 'add', name);
+    de(root, 'stage', 'add', name, 'check');
+    de(root, 'loop', name, 'check', '--back-to', 'start');
+    const page = join(root, 'docs', name, 'README.md');
+    const text = await readFile(page, 'utf8');
+    const field = '      feedback-to: start\n';
+    assert.ok(text.includes(field));
+    await writeFile(page, text.replace(field, field + value));
+  };
+  const { draw, press, field, session } = await opened(t, async root => {
+    await stored(root, 'plain', '');
+    await stored(root, 'text', '      tell: original\n');
+    await stored(root, 'number', '      tell: 2\n');
+  });
+  assert.deepEqual(ids(draw(), 'flow-card-').filter(id => !id.includes('-open-')), ['number', 'plain', 'text'].map(name => `flow-card-${name}`));
+  const seen: Record<string, unknown[]> = {};
+  for (const name of ['plain', 'text', 'number']) {
+    await press(`flow-card-${name}`);
+    await press('flow-line-label-check');
+    seen[name] = [field('flow-tell'), readable(byId(draw(), 'flow-tell-state'))];
+    await session.back();
+  }
+  assert.equal(seen.plain[0], '');
+  assert.deepEqual([seen.text, seen.number], [seen.plain, seen.plain]);
 });
 
 test('a line with no limit is marked on the canvas and on its card, with the check\'s lines on the line they name', async t => {
@@ -291,6 +325,8 @@ test('no state of the acceptance list shows a command', async t => {
   await type('flow-stage-name', 'Bad Name');
   look('stage name refused');
   await type('flow-stage-name', 'check');
+  assert.equal(byId(draw(), 'flow-draw-start').length, 0);
+  look('stages and nothing picked');
   await press('flow-stage-check');
   assert.equal(byId(draw(), 'flow-draw-start').length, 1);
   look('a stage with no return line yet');
@@ -324,6 +360,6 @@ test('no state of the acceptance list shows a command', async t => {
   await session.back();
   assert.equal(byId(draw(), 'flow-unreadable-learn').length, 1);
   look('a page that cannot be read');
-  assert.equal(seen.length, 30);
+  assert.equal(seen.length, 32);
   assert.deepEqual(seen.filter(text => command.test(text)), []);
 });

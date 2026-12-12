@@ -7,10 +7,10 @@ const workspaceId = z.string().min(1).max(200);
 
 export const flowStage = z.looseObject({
   name: z.string(),
-  'feedback-to': z.string().optional(),
-  rounds: z.number().optional(),
-  'on-limit': z.string().optional(),
-  tell: z.string().optional(),
+  'feedback-to': z.string().optional().catch(undefined),
+  rounds: z.number().optional().catch(undefined),
+  'on-limit': z.string().optional().catch(undefined),
+  tell: z.string().optional().catch(undefined),
 });
 export type FlowStage = z.infer<typeof flowStage>;
 

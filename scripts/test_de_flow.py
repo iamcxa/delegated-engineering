@@ -183,6 +183,24 @@ class FlowShow(unittest.TestCase):
         shown = lambda where: json.loads(run(where, "flow", "show", "--json").stdout)["workflows"][0]["stages"][2]["tell"]
         self.assertEqual((shown(root), shown(plain)), ("written", "original"))
 
+    def test_keep_going_json_carries_tell_only_from_a_written_bullet(self):
+        section = "\n### `verify`\n\n- **feedback-to:** "
+        default = de_flow.clause_text("feedback-to", "build", "verify", None)[len("- **feedback-to:** "):]
+        for stored in ("original", "2"):
+            field = DEV.replace("      feedback-to: build\n", f"      feedback-to: build\n      tell: {stored}\n")
+            pages = {"none": field, "default": field + section + default + "\n", "written": field + section + "`build`: written\n"}
+            root = self.project(review=REVIEW, **pages)
+            kept = run(root, "flow", "show", "--json", "--keep-going")
+            self.assertEqual((kept.returncode, kept.stderr), (0, ""))
+            listed = json.loads(kept.stdout)
+            self.assertEqual([flow["name"] for flow in listed["workflows"]], ["default", "none", "review", "written"])
+            tells = {flow["name"]: flow["stages"][2].get("tell") for flow in listed["workflows"] if flow["name"] != "review"}
+            self.assertEqual(tells, {"none": None, "default": None, "written": "written"}, stored)
+            legacy = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
+            raw = int(stored) if stored.isdigit() else stored
+            self.assertEqual([flow["stages"][2]["tell"] for flow in legacy if flow["name"] != "review"], [raw, raw, "written"])
+            self.assertEqual(run(root, "flow", "show").stdout.count(f"tell={stored}"), 3)
+
     def test_unknown_line_refuses_without_partial_output(self):
         bad = DEV.replace("    - name: build\n", "    - name: build\n      note: {a: b}\n")
         root = self.project(dev=bad, review=REVIEW)

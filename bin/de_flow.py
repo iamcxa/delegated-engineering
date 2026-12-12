@@ -30,7 +30,8 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
            writes when no --tell was given
   --keep-going   a page the reader refuses, or cannot open or decode, does not stop the listing: the
            other workflows are printed, that page's line goes to stderr (with --json it is listed instead as
-           "unreadable": [{"path", "line"}]) and the exit code is 0
+           "unreadable": [{"path", "line"}]) and the exit code is 0; with --json a stage's
+           "tell" is then only that sentence, never a `tell:` field the stage stores itself
 
 Unquoted values: true, false, integers, decimals, or text of letters, digits, spaces and _ . / -
 starting with a letter (label: the head is pinned); other words such as null, yes, no, on and off,
@@ -285,9 +286,14 @@ def cannot_read(error):
     return f"cannot read a workflow page: {error}"
 
 
-def with_tells(flow):
-    stages = [dict(stage, tell=flow["tells"][stage["name"]]) if stage["name"] in flow["tells"] else stage
-              for stage in flow["stages"]]
+def with_tells(flow, only_written):
+    stages = []
+    for stage in flow["stages"]:
+        if only_written:
+            stage = {key: value for key, value in stage.items() if key != "tell"}
+        if stage["name"] in flow["tells"]:
+            stage = dict(stage, tell=flow["tells"][stage["name"]])
+        stages.append(stage)
     return {"name": flow["name"], "path": flow["path"], "stages": stages, "lines": flow["lines"]}
 
 
@@ -349,7 +355,7 @@ def flow_show(plugin_root, args):
         print(cannot_read(error), file=sys.stderr)
         return 2
     if as_json:
-        listed = {"workflows": [with_tells(flow) for flow in flows]}
+        listed = {"workflows": [with_tells(flow, refused is not None) for flow in flows]}
         if refused is not None:
             listed["unreadable"] = refused
         print(json.dumps(listed, ensure_ascii=False, allow_nan=False))
