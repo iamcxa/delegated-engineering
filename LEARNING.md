@@ -881,7 +881,7 @@ Numbers against the records: `returns=0`: one commit entered build and the scrip
 ## docs/dev/merge-warning-own-status 2026-12-13T01:03+08:00 minutes=unknown returns=unknown gate_attempts=0 findings=unknown fixed=unknown declined=unknown pr=none merge=unknown
 
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
-Hurt: nothing. The card was dropped before it was scoped; the records show no build, verify or review stage and no pull request (task card, `## Scope` and `### Summary`: "Dropped; nothing built, no pull request").
+Hurt: nothing. The card was dropped before it was scoped; the card records nothing built and no pull request (task card, `## Scope` and `### Summary`: "Dropped; nothing built, no pull request").
 Skipped: nothing
 
 Numbers against the records: every `unknown` and `pr=none` above agrees with the card: it has no `pr` field, no build commit and no review card, and `gate_attempts=0` agrees with it (no scope gate was held). The card records why it was dropped: the word-matching assertion it was filed for was removed by pull request 231 (merged as 7cb7d9d, `docs(review): rule 1 says when a test that cannot guard is kept (#231)`, agrees with `git show -s 7cb7d9d`), which pins exit 2 and one line on stderr, and the one reader of the merge command's exit status, the review workflow page, reads every exit 2 the same way (task card, `## Scope`). Not checked: whether that reading of the page still holds on trunk today.
