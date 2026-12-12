@@ -1,3 +1,4 @@
+import decimal
 import json
 import math
 import re
@@ -65,7 +66,7 @@ def scalar(text, nested=True):
         return int(text)
     if re.fullmatch(r"-?(0|[1-9][0-9]*)\.[0-9]+", text):
         number = float(text)
-        if math.isinf(number):
+        if math.isinf(number) or decimal.Decimal(text) != decimal.Decimal(repr(number)):
             raise ValueError(text)
         return number
     match = QUOTED.fullmatch(text)
@@ -136,10 +137,10 @@ def read_stages(lines, first_line):
                 item = None
                 continue
             if section == "defaults" and indent == 4:
-                key, sep, value = body.partition(":")
-                if not sep or not re.fullmatch(r"[\w-]+", key) or key in out[section]:
+                pair = re.fullmatch(r"([\w-]+):(?: (.*))?", body)
+                if not pair or pair[1] in out[section]:
                     raise ValueError(line)
-                out[section][key] = scalar(value)
+                out[section][pair[1]] = scalar(pair[2] or "")
                 continue
             if section in ("states", "transitions") and indent in (4, 6) and not section_line[section][2]:
                 if indent == 4:
@@ -151,10 +152,10 @@ def read_stages(lines, first_line):
                     body = body[2:]
                 elif item is None or body.startswith("- "):
                     raise ValueError(line)
-                key, sep, value = body.partition(":")
-                if not sep or not re.fullmatch(r"[\w-]+", key.strip()) or key.strip() in item:
+                pair = re.fullmatch(r"([\w-]+):(?: (.*))?", body)
+                if not pair or pair[1] in item:
                     raise ValueError(line)
-                item[key.strip()] = scalar(value)
+                item[pair[1]] = scalar(pair[2] or "")
                 continue
             raise ValueError(line)
         except (ValueError, IndexError):

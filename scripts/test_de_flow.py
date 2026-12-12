@@ -229,7 +229,7 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(len([l for l in out.splitlines() if l.startswith("    aa  ")]), 1)
 
     def test_json_is_strict(self):
-        text = self.project(p=self.page("    - name: aa\n      k: 1.5\n")) 
+        text = self.project(p=self.page("    - name: aa\n      k: 1.5\n"))
         out = run(text, "flow", "show", "--json").stdout
         json.loads(out, parse_constant=lambda c: self.fail(c))
 
@@ -245,6 +245,17 @@ class FlowShow(unittest.TestCase):
         self.refused("---\ntitle: x\nstages:\n  defaults:\n    concurrency: 1\n---\n", 3)
         result = run(self.project(p="---\ntitle: x\nstages:\n  defaults:\n    concurrency: 1\n---\n"), "flow", "show")
         self.assertEqual(result.stderr, "docs/p/README.md:3: stages:\n")
+
+    def test_decimal_that_changes_value_is_refused(self):
+        for value in ("9007199254740993.0", "0." + "0" * 400 + "1", "0.1000000000000000055511151231257827"):
+            with self.subTest(value=value):
+                self.refused(self.page(f"    - name: aa\n      k: {value}\n"), 7)
+        self.assertEqual(self.only(self.page("    - name: aa\n      k: 0.1\n"))[0]["stages"][0]["k"], 0.1)
+
+    def test_key_needs_a_space_after_the_colon(self):
+        self.refused(self.page("    - name:aa\n"), 6)
+        self.refused(self.page("    - name: aa\n      initial:true\n"), 7)
+        self.refused("---\nstages:\n  defaults:\n    concurrency:1\n  states:\n    - name: aa\n---\n", 4)
 
 
 if __name__ == "__main__":
