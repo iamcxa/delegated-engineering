@@ -18,6 +18,7 @@ from de_progress import progress
 from de_docs import check_docs
 from de_tests import check_tests
 from de_pages import pages_write
+from de_behind import check_behind
 
 
 SUBCOMMANDS = {
@@ -30,6 +31,7 @@ SUBCOMMANDS = {
     ("check", "map"): check_map,
     ("check", "docs"): check_docs,
     ("check", "tests"): check_tests,
+    ("check", "behind"): check_behind,
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("pages", "write"): pages_write,

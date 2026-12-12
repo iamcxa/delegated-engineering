@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,12 @@ class Fixture(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = Path(self.tmp).resolve()
+        (self.root.parent / (self.root.name + "-state") / "delegated-engineering").mkdir(parents=True)
+        (self.root.parent / (self.root.name + "-state") / "delegated-engineering" / "latest-release").write_text(f"{time.time()}\n\n")
+        patched = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / (self.root.name + "-state"))})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.addCleanup(shutil.rmtree, self.root.parent / (self.root.name + "-state"), True)
         for name in ("dev", "review", "plan"):
             page = (ROOT / "workflows" / name / "workflow" / "README.md").read_text()
             (self.root / "docs" / name).mkdir(parents=True)
@@ -880,7 +887,7 @@ class WaitingChanges(Fixture):
 
     def hook(self):
         code, out = self.learn("check", "--hook", ".", env=self.env)
-        return code, out.replace("no remote; using local main\n", "")
+        return code, re.sub(r"workflow pages rewritten [^\n]*\n", "", out.replace("no remote; using local main\n", ""))
 
     def test_a_proposed_change_no_council_card_names_is_told(self):
         self.change("a")

@@ -52,6 +52,7 @@ def git(where, *args):
 
 
 RULINGS_TIMEOUT = 20
+BEHIND_TIMEOUT = 60
 
 
 def main_root(start):
@@ -758,6 +759,11 @@ def main(argv):
                 for slug in waiting_changes(project):
                     print(f"First officer: put learn/{slug} to the council.")
             except SystemExit:
+                pass
+            try:
+                print(subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "behind", str(project)],
+                                     capture_output=True, text=True, timeout=BEHIND_TIMEOUT).stdout, end="")
+            except (OSError, subprocess.SubprocessError):
                 pass
         return 0 if hook or not found else 1
     elif argv[1:3] == ["guard", "--after"]:
