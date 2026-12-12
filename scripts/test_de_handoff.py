@@ -55,6 +55,11 @@ class HandoffTests(unittest.TestCase):
     def test_ran_line_naming_the_builder_is_refused(self):
         self.assertEqual(self.run_card(OWED, '## Notes\nRan: outcome | Build-Agent-1 | p\n'), (1, 'Handoff: outcome -> last-task\n'))
 
+    def test_builder_spelled_with_spaces_or_quotes_is_refused(self):
+        for who in ('build-agent-1  ', '"build-agent-1"', " 'Build-Agent-1' "):
+            with self.subTest(who=who):
+                self.assertEqual(self.run_card(OWED, '## Notes\nRan: outcome | %s | p\n' % who), (1, 'Handoff: outcome -> last-task\n'))
+
     def test_card_without_a_builder_cannot_be_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = Path(tmp) / 'card.md'

@@ -57,7 +57,7 @@ Holds: a criterion that itself contains `|` is always held (`test_pipe_criterion
 
 Reads the task card's `## Scope` for `Handoff: <direction|outcome> -> <task slug>` lines. Each, bare or as a `- ` bullet or `1. ` item, is answered by its own line outside `## Scope`: `Ran: <direction|outcome> | <who ran it> | <walk report path>`, the first field matching the `Handoff:` line's kind and the second not the card's frontmatter `builder:` (a card with no `builder:` answers nothing). Prints `ok` and exits 0 when every `Handoff:` line is answered or the scope has none. Otherwise prints each `Handoff:` line, exit 1. No argument, more than one argument or an unreadable card: exit 2.
 
-Holds: `test_no_handoff_owed`, `test_owed_and_missing`, `test_owed_and_answered`, `test_handed_line_needs_ticket_and_path`, `test_handed_line_in_scope_does_not_answer`, `test_one_handed_line_does_not_answer_two_handoffs`, `test_bullet_and_numbered_handoff_lines_are_owed`, `test_unreadable_card`.
+Holds: `test_no_handoff_owed`, `test_owed_and_missing`, `test_owed_and_answered`, `test_ran_line_needs_who_and_path`, `test_ran_line_in_scope_does_not_answer`, `test_one_ran_line_does_not_answer_two_handoffs`, `test_ran_line_naming_the_builder_is_refused`, `test_builder_spelled_with_spaces_or_quotes_is_refused`, `test_card_without_a_builder_cannot_be_checked`, `test_bullet_and_numbered_handoff_lines_are_owed`, `test_unreadable_card`.
 
 ### `de check rulings`
 
