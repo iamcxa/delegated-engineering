@@ -60,6 +60,11 @@ class HandoffTests(unittest.TestCase):
             with self.subTest(who=who):
                 self.assertEqual(self.run_card(OWED, '## Notes\nRan: outcome | %s | p\n' % who), (1, 'Handoff: outcome -> last-task\n'))
 
+    def test_blank_who_does_not_answer(self):
+        for who in ('""', "''", '" "'):
+            with self.subTest(who=who):
+                self.assertEqual(self.run_card(OWED, '## Notes\nRan: outcome | %s | p\n' % who)[0], 1)
+
     def test_card_without_a_builder_cannot_be_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = Path(tmp) / 'card.md'

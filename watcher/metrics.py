@@ -105,8 +105,9 @@ def card_pr(cfg, slug):
 def card_tried(cfg, slug):
     """The card's `captain_tried` field: True, False, or None when the card or the field is missing."""
     head = card_head(cfg, slug)
-    m = re.search(r"(?m)^captain_tried:\s*[\"']?(yes|no)[\"']?\s*$", head) if head is not None else None
-    return None if m is None else m[1] == "yes"
+    m = re.search(r"(?m)^captain_tried:(.*)$", head) if head is not None else None
+    value = m[1].strip().strip("\"'").strip().lower() if m else None
+    return {"yes": True, "no": False}.get(value)
 
 
 def learning_entries(cfg):

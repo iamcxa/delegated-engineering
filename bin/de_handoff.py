@@ -28,7 +28,7 @@ def check_handoff(plugin_root, rest_args):
     ran = set()
     for line in rest:
         if m := re.fullmatch(r'(?:[-*] )?Ran: (direction|outcome) \| (\S.*?) \| (\S.*)', line.strip()):
-            if builder is not None and norm(m[2]) != builder:
+            if builder is not None and norm(m[2]) not in ('', builder):
                 ran.add(m[1])
     missing = [line for line in owed
                if not (m := re.fullmatch(r'Handoff: (direction|outcome) ->.*', line)) or m[1] not in ran]

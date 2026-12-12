@@ -3840,8 +3840,11 @@ done('unknown command ' + command, 1)
         (state / "alpha.md").write_text("---\nid: x\ncaptain_tried: yes\n---\n")
         (state / "_archive" / "beta.md").write_text("---\nid: x\ncaptain_tried: no\n---\n")
         (state / "gamma.md").write_text("---\nid: x\n---\n")
+        (state / "delta.md").write_text("---\nid: x\ncaptain_tried: ' Yes '\n---\n")
+        (state / "epsilon.md").write_text("---\nid: x\ncaptain_tried: maybe\n---\n")
         tasks = {r["slug"]: r["captain_tried"] for r in self.metrics.compute(cfg)["tasks"]}
         self.assertEqual((tasks["alpha"], tasks["beta"], tasks["gamma"]), (True, False, None))
+        self.assertEqual([self.metrics.card_tried(cfg, s) for s in ("delta", "epsilon")], [True, None])
 
     def dispatch_cfg(self):
         """The metrics fixture plus cards with a `pr:` and the three kinds of dispatch the ledger reads."""
