@@ -76,7 +76,7 @@ class PagesWrite(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def backups(self):
-        return sorted((self.project / ".delegated-engineering-backup").glob("*/docs/*/README.md"))
+        return sorted((self.project / ".delegated-engineering-backup").glob("*/*.README.md"))
 
     def test_a_hand_edited_page_is_overwritten_and_backed_up(self):
         self.assert_ok(self.write())
@@ -88,7 +88,7 @@ class PagesWrite(unittest.TestCase):
         self.assertEqual(self.page("review").read_bytes(), written["docs/review/README.md"])
         (saved,) = self.backups()
         self.assertEqual(saved.read_bytes(), edited)
-        self.assertRegex(saved.parent.parent.parent.name, r"^\d{8}T\d{6}Z$")
+        self.assertRegex(saved.parent.name, r"^\d{8}T\d{6}Z$")
         self.assertIn(str(saved.relative_to(self.project)), run.stdout)
         self.assertIn("docs/review/README.md", run.stdout)
         reported = re.search(r"line (\d+)", run.stdout)

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,12 @@ class Fixture(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = Path(self.tmp).resolve()
+        (self.root.parent / (self.root.name + "-state") / "delegated-engineering").mkdir(parents=True)
+        (self.root.parent / (self.root.name + "-state") / "delegated-engineering" / "latest-release").write_text(f"{time.time()}\n\n")
+        patched = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / (self.root.name + "-state"))})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.addCleanup(shutil.rmtree, self.root.parent / (self.root.name + "-state"), True)
         for name in ("dev", "review", "plan"):
             page = (ROOT / "workflows" / name / "workflow" / "README.md").read_text()
             (self.root / "docs" / name).mkdir(parents=True)
@@ -880,7 +887,7 @@ class WaitingChanges(Fixture):
 
     def hook(self):
         code, out = self.learn("check", "--hook", ".", env=self.env)
-        return code, out.replace("no remote; using local main\n", "")
+        return code, re.sub(r"workflow pages rewritten [^\n]*\n", "", out.replace("no remote; using local main\n", ""))
 
     def test_a_proposed_change_no_council_card_names_is_told(self):
         self.change("a")
@@ -957,6 +964,33 @@ class Check(Fixture):
         self.learned()
         self.book(ROW.format(slug="add-item", m=75))
         self.assertEqual(self.learn("check", ".")[0], 0)
+
+
+class SessionInWorktree(unittest.TestCase):
+    def test_a_worktree_session_rewrites_its_own_pages_not_the_main_checkouts(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        main, wt, state = base / "main", base / "wt", base / "state"
+        main.mkdir()
+        run = lambda where, *args: subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True, text=True)
+        run(main, "init", "-q", "-b", "work")
+        run(main, "config", "user.email", "t@example.com")
+        run(main, "config", "user.name", "t")
+        for name in ("plan", "dev", "review", "council", "learn"):
+            page = (ROOT / "workflows" / name / "workflow" / "README.md").read_text()
+            (main / "docs" / name).mkdir(parents=True)
+            (main / "docs" / name / "README.md").write_text(page.replace("state: .spacedock-state", "state: $inline"))
+        run(main, "add", ".")
+        run(main, "commit", "-q", "-m", "pages")
+        run(main, "worktree", "add", "-q", "-b", "wtb", str(wt))
+        (state / "delegated-engineering").mkdir(parents=True)
+        (state / "delegated-engineering" / "latest-release").write_text(f"{time.time()}\nv0.0.1\n")
+        done = subprocess.run([sys.executable, "-B", str(LEARN), "check", "--hook", str(wt)], cwd=base, capture_output=True,
+                              text=True, env={**os.environ, "XDG_STATE_HOME": str(state)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(run(main, "status", "--porcelain").stdout, "")
+        self.assertTrue(run(wt, "status", "--porcelain").stdout.strip())
 
 
 if __name__ == "__main__":
