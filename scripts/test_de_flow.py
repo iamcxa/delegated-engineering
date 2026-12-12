@@ -480,7 +480,9 @@ class FlowWrite(unittest.TestCase):
 
         self.assertEqual(set(tells().values()), {None})
         first, second = 'fix what "check" found: all of it', "ask the builder first"
-        self.ok(root, "flow", "loop", "release", "check", "--back-to", "build", "--tell", first)
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "build")
+        self.assertEqual(set(tells().values()), {None})
+        self.ok(root, "flow", "loop", "release", "check", "--tell", first)
         self.assertEqual(tells(), {"start": None, "build": None, "check": first, "done": None})
         text = run_bare(root, "flow", "show").stdout
         self.ok(root, "flow", "loop", "release", "check", "--tell", second)

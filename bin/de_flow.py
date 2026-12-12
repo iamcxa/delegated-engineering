@@ -26,7 +26,8 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
 
   --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}; a stage
            with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
-           "tell", the sentence of that bullet
+           "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`
+           writes when no --tell was given
   --keep-going   a page the reader refuses does not stop the listing: the other workflows are
            printed, the refused page's line goes to stderr (with --json it is listed instead as
            "unreadable": [{"path", "line"}]) and the exit code is 0
@@ -219,7 +220,7 @@ def parse_page(text, relative, entries=None):
 def tells_of(text, found, states):
     lines = re.findall(r"[^\n]*\n|[^\n]+", text)
     inside, heads = fenced_lines(lines, text[:found.end(1)].count("\n"))
-    wanted = {state["name"] for state in states if "feedback-to" in state}
+    wanted = {state["name"]: state["feedback-to"] for state in states if "feedback-to" in state}
     tells = {}
     for k, i in enumerate(heads):
         head = STAGE_HEADING.fullmatch(lines[i].rstrip("\n"))
@@ -229,6 +230,8 @@ def tells_of(text, found, states):
         for j in range(i + 1, (heads + [len(lines)])[k + 1]):
             clause = None if inside[j] else CLAUSE.fullmatch(lines[j].rstrip("\n"))
             if clause and clause[1] == "feedback-to":
+                if lines[j].rstrip("\n") == clause_text("feedback-to", wanted[head[1]], head[1], None):
+                    break
                 lead = re.match(r"`[^`]*`:?[ \t]*", clause[2])
                 tells[head[1]] = clause[2][lead.end():] if lead else clause[2]
                 break

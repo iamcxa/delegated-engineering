@@ -17,7 +17,7 @@ function run(file: string, args: string[], cwd?: string) {
   });
 }
 
-const listed = z.array(z.looseObject({ path: z.string() }));
+const listed = z.array(z.looseObject({ path: z.string().optional(), enabled: z.boolean().optional() }));
 const manifestId = 'watcher-activity';
 
 // The server bundle is evaluated from a string with the daemon's working folder, so it cannot
@@ -26,7 +26,8 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
   const { exit, stdout } = await run(cli, ['plugin', 'ls', '--json']);
   if (exit !== 0) throw new Error('the plugin list could not be read');
   const folders = new Set<string>();
-  for (const { path } of listed.parse(JSON.parse(stdout))) {
+  for (const { path, enabled } of listed.parse(JSON.parse(stdout))) {
+    if (!path || enabled === false) continue;
     const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(JSON.parse, () => undefined);
     if (manifest?.id === manifestId) folders.add(await realpath(path));
   }

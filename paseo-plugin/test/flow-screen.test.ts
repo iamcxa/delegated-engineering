@@ -142,6 +142,20 @@ test('a refusal shows the tool\'s line with a next step, changes no file, and th
   assert.equal(field('flow-rounds'), '2');
 });
 
+test('with no de beside the plugin the screen names the missing file and has nothing to press', async t => {
+  const folder = await scratch(t);
+  const [root, plugin] = [join(folder, 'project'), join(folder, 'package', 'paseo-plugin')];
+  await mkdir(root);
+  await mkdir(plugin, { recursive: true });
+  await writeFile(join(plugin, 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  await installedAt(t, folder, plugin);
+  const session = new FlowSession(panelServer(root));
+  await session.load();
+  const drawn = (await loadView())(session);
+  assert.ok(readable(byId(drawn, 'flow-no-tool')).includes(join(plugin, '..', 'bin', 'de')));
+  assert.deepEqual(all(drawn, element => typeof element.props.onPress === 'function' || element.type === 'TextInput'), []);
+});
+
 test('what the screen checks itself never reaches the tool', async t => {
   const { draw, root, session, press, type } = await opened(t, lineUnder);
   const before = await tree(root);
@@ -164,6 +178,10 @@ test('what the screen checks itself never reaches the tool', async t => {
   await press('flow-line-label-check');
   await type('flow-rounds', '0');
   assert.equal(byId(draw(), 'flow-rounds-error').length, 1);
+  for (const broken of ['two\u2028lines', 'two\flines', 'two\nlines']) {
+    await type('flow-tell', broken);
+    assert.equal(byId(draw(), 'flow-tell-error').length, 1, JSON.stringify(broken));
+  }
   assert.equal(session.ui.note, null);
   assert.deepEqual(await tree(root), before);
 });

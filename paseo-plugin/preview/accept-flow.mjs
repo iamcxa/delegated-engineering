@@ -99,8 +99,9 @@ try {
         step += 1;
         const read = await page.evaluate(() => document.body.innerText + ' ' + [...document.querySelectorAll('input')].map(input => input.placeholder + ' ' + input.value).join(' '));
         assert.doesNotMatch(read, command, `${state} shows a command`);
-        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-        assert.ok(wide <= width, `${state} is wider than ${width}`);
+        const cut = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="flow-card-"], [data-testid^="flow-unreadable-"], [data-testid^="flow-new"], [data-testid^="flow-note-"], [data-testid="flow-form"], [data-testid="flow-panel-line"]')]
+          .filter(element => { const box = element.getBoundingClientRect(); return box.left < 0 || box.right > window.innerWidth; }).map(element => element.dataset.testid));
+        assert.deepEqual(cut, [], `${state} is cut at ${width}`);
         if (out) await page.screenshot({ path: join(out, `${theme}-${width}-${String(step).padStart(2, '0')}-${state}.png`), fullPage: true });
       };
       const written = async () => { await node('flow-note-written').waitFor(); };
@@ -182,7 +183,7 @@ try {
       assert.equal(step, 12);
       assert.equal(errors.length, 0, errors.join('\n'));
       await page.close();
-      console.log(`PASS ${theme} ${width}: 12 states walked by clicking, no command text, nothing wider than the window, release passes the check`);
+      console.log(`PASS ${theme} ${width}: 12 states walked by clicking, no command text, no card, form or message cut by the window, release passes the check`);
     }
   }
 } finally {

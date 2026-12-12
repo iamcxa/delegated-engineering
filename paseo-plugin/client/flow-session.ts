@@ -208,7 +208,7 @@ export class FlowSession {
     const text = this.ui.tell.trim();
     if (text === (loop.tell ?? '')) return this.set({ tell: null, rowError: {} });
     if (text === '') return this.set({ tell: null, note: null, rowError: { tell: `這裡還不能清空。檔案裡還是「${loop.tell}」` } });
-    if (/[\r\n]/.test(text)) return this.set({ note: null, rowError: { tell: '只能寫一行' } });
+    if (/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/.test(text)) return this.set({ note: null, rowError: { tell: '只能寫一行' } });
     await this.act({ kind: 'tell', workflow: flow.name, stage: loop.from, text }, `告訴工作者：${text}`);
   }
 }
