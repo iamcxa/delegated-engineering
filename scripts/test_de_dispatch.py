@@ -15,8 +15,8 @@ spec.loader.exec_module(module)
 class DispatchTest(unittest.TestCase):
     def test_seats(self):
         for level, role, family, model, reasoning, mode in [
-            ('medium', 'build', 'codex', 'codex/gpt-6.1-terra', 'medium', 'auto-review'),
-            ('medium', 'verify', 'codex', 'codex/gpt-6.2-sol', 'high', 'auto-review'),
+            ('medium', 'build', 'codex', 'codex/gpt-6.1-terra', 'medium', 'auto'),
+            ('medium', 'verify', 'codex', 'codex/gpt-6.2-sol', 'high', 'auto'),
             ('complex', 'build', 'claude', 'claude/claude-fable-5-2', 'medium', 'auto'),
         ]:
             with self.subTest(role=role, family=family), contextlib.redirect_stdout(io.StringIO()) as output:
