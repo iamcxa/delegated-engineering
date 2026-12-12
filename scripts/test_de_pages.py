@@ -115,7 +115,7 @@ class PagesWrite(unittest.TestCase):
         self.assertEqual((self.project / ".delegated-engineering-backup" / ".gitignore").read_text(), "*\n")
         status = self.git("status", "--porcelain").splitlines()
         self.assertEqual([line for line in status if ".delegated-engineering-backup" in line], [])
-        self.assertIn(" M docs/review/README.md", status)
+        self.assertIn(f" M {self.page('review').relative_to(self.project)}", status)
         self.git("add", "-A")
         self.assertEqual(self.git("ls-files", ".delegated-engineering-backup"), "")
 
