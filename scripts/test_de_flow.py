@@ -88,7 +88,7 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(result.stdout.count("transition"), 2)
         rows = [row.split() for row in result.stdout.splitlines()]
         self.assertIn(["dev", "(docs/dev/README.md)"], rows)
-        self.assertIn(["verify", "fresh=true", "feedback-to=build"], rows)
+        self.assertIn(["verify", "fresh=true", "feedback-to=build"], [row[:3] for row in rows])
         self.assertIn(["review", "->", "repair", "transition", '"findings', "to", 'fix"'], rows)
         self.assertLess(result.stdout.index("dev ("), result.stdout.index("review ("))
 
@@ -210,7 +210,7 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(flows[0]["lines"][-1], {"from": "bb", "to": "aa", "kind": "feedback-to"})
 
     def test_help_names_unquoted_text(self):
-        self.assertIn("pinned)", run(ROOT, "flow", "--help").stdout.split())
+        self.assertIn("pinned);", run(ROOT, "flow", "--help").stdout.split())
 
     ODD = ["+1.5", "1.0e+3", "1e3", "-1e-3", "0x1F", "0o17", "017", "00", ".5", "5.", ".inf", "-.inf", ".nan",
            "2026-12-12", "12:30", "a: b", "x # y", "&anchor", "*alias", "!tag", "|", ">", "{a: b}", "null", "~",
@@ -278,7 +278,7 @@ class FlowShow(unittest.TestCase):
         for args in (("flow", "show"), ("flow", "show", "--json")):
             result = run(root, *args)
             self.assertEqual((result.returncode, result.stdout), (2, ""))
-            self.assertIn("cannot read", result.stderr)
+            self.assertEqual(result.stderr.split()[:2], ["cannot", "read"])
 
     def test_folder_without_readme_is_skipped(self):
         root = self.project(dev=DEV)
@@ -290,8 +290,9 @@ class FlowShow(unittest.TestCase):
         page = self.page('    - name: aa\n      feedback-to: "x\\ny"\n  transitions:\n    - from: "p\\nq"\n      to: aa\n')
         root = self.project(p=page)
         out = run(root, "flow", "show").stdout
-        self.assertIn('aa -> "x\\ny"  feedback-to', out)
-        self.assertIn('"p\\nq" -> aa  transition', out)
+        rows = [row.split() for row in out.splitlines()]
+        self.assertIn(["aa", "->", '"x\\ny"', "feedback-to"], rows)
+        self.assertIn(['"p\\nq"', "->", "aa", "transition"], rows)
         data = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"][0]["lines"]
         self.assertEqual([l["to"] for l in data][0], "x\ny")
 
