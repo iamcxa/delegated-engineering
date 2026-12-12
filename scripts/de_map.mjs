@@ -165,7 +165,23 @@ out the state of each linked Blueprint leaf card from the task's records:
                                               -> in-progress, listed under 缺走查 with walk progress
   pr: pr-merge:N, every Walk line run         -> agent-observed
   captain_tried: yes                          -> person-observed
+A merged task needs at least one "Walk run:" line and every "Walk:" line run for agent-observed; with none
+it is in-progress and listed under 缺走查 (walks 0/0 included).
 A card linked by several tasks takes the least advanced of them.
+
+What it reads from each task card (the frontmatter is the YAML block between the first two --- lines):
+  map: [card-id, ...]    flow list of Blueprint card IDs; a card without map: is ignored
+  status: build          the stage: scope, build, verify, review, learn or done (not "stage:")
+  pr: pr-merge:12        merged when it reads pr-merge:<number>
+  captain_tried: yes     the Captain tried it
+  Walk lines, each alone on a line, in the "## Scope" section (a leading "- " or "* " is allowed):
+    Walk: agent | an agent can preview and apply the changes
+    Walk: user | the Captain sees the 完成 state on the map
+  Walk run lines, in the last "## Stage Report: verify" section (an optional "- DONE: " style prefix is allowed):
+    Walk run: agent | v1.2 | the second run printed nothing to change | an agent can preview and apply the changes
+A task whose status: is missing or not one of those stages, or a line that says Walk: or Walk run: in some other
+shape, is listed under skipped, not dropped.
+
 Without --apply it prints each planned change and writes nothing. With --apply it sets each through
 \`blueprint edit --state\` and prints what it changed. Running it again changes nothing.
 It never lowers a card that is done or person-observed. It skips and lists a parent card (its status rolls up
@@ -181,16 +197,25 @@ function sectionOf(text, heading) {
   return found
 }
 
+const STAGES = ['scope', 'build', 'verify', 'review', 'learn', 'done']
+const WALK_LINE = /^(?:[-*] )?Walk: (?:user|agent) \| ./
+const RUN_LINE = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: ./
+
 function taskRecord(slug, path) {
   const yaml = taskDocument(path, true)
   if (!yaml?.has('map')) return null
   const ids = mapIds(yaml)
   const text = readFileSync(path, 'utf8')
-  const walks = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
-    .filter(line => /^(?:[-*] )?Walk: (?:user|agent) \| ./.test(line.trim())).length
+  const scopeLines = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
+  const walks = scopeLines.filter(line => WALK_LINE.test(line.trim())).length
   const report = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
-  const ran = report.split(/\r?\n/).filter(line => /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: ./.test(line)).length
-  const stage = String(yaml.get('status') ?? '')
+  const reportLines = report.split(/\r?\n/)
+  const ran = reportLines.filter(line => RUN_LINE.test(line)).length
+  const unread = []
+  const stage = String(yaml.get('status') ?? '').trim()
+  if (!STAGES.includes(stage)) unread.push(stage ? `status: ${stage} is not a stage it knows` : 'no status: in the frontmatter')
+  for (const line of scopeLines) if (/\bWalk:/.test(line) && !WALK_LINE.test(line.trim()) && !/^(?:[-*] )?Walk: none \(/.test(line.trim())) unread.push(`scope line not read as a Walk: line: ${line.trim()}`)
+  for (const line of reportLines) if (/\bWalk run:/.test(line) && !RUN_LINE.test(line)) unread.push(`report line not read as a Walk run: line: ${line.trim()}`)
   const merged = /^pr-merge:\d+$/.test(String(yaml.get('pr') ?? '').trim())
   const tried = String(yaml.get('captain_tried') ?? '').trim() === 'yes'
   let state = null
@@ -198,12 +223,12 @@ function taskRecord(slug, path) {
   let missingWalk = false
   if (tried) { state = 'person-observed'; why = 'captain_tried: yes' }
   else if (merged) {
-    missingWalk = ran < walks
+    missingWalk = ran === 0 || ran < walks
     state = missingWalk ? 'in-progress' : 'agent-observed'
     why = `merged, walks ${Math.min(ran, walks)}/${walks}`
   } else if (['build', 'verify', 'review'].includes(stage)) state = 'in-progress'
   else if (stage === 'scope') state = 'not-started'
-  return { slug, ids, state, why, missingWalk, ran: Math.min(ran, walks), walks }
+  return { slug, ids, state, why, missingWalk, ran: Math.min(ran, walks), walks, unread }
 }
 
 async function sync(args) {
@@ -235,6 +260,7 @@ async function sync(args) {
       continue
     }
     if (!task) continue
+    for (const reason of task.unread) unreadable.push(`  ${task.slug}: ${reason}`)
     if (task.missingWalk) lacking.push(`  ${task.slug} -> ${task.ids.join(', ')}: walks ${task.ran}/${task.walks}`)
     if (!task.state) continue
     for (const id of task.ids) {
@@ -284,7 +310,7 @@ async function sync(args) {
   console.log(changes.length ? `${apply ? 'changed' : 'planned (nothing written; add --apply)'}\n${changes.join('\n')}` : 'nothing to change')
   if (lacking.length) console.log(`\n缺走查\n${lacking.join('\n')}`)
   if (skipped.length) console.log(`\nskipped\n${skipped.join('\n')}`)
-  if (unreadable.length) console.log(`\ncards whose map: cannot be read\n${unreadable.join('\n')}`)
+  if (unreadable.length) console.log(`\nskipped: cannot be read\n${unreadable.join('\n')}`)
   if (failed.length) {
     console.error(`\nnot written\n${failed.join('\n')}`)
     return 1

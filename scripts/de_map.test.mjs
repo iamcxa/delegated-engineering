@@ -147,7 +147,7 @@ test('progress reports unreadable card links and still prints valid tasks', t =>
   assert.match(unreadable, /b-malformed\.md: Flow sequence/)
 })
 
-const SYNC_CARDS = ['s-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-done', 's-person', 's-waiting', 's-high', 's-scope', 's-idle']
+const SYNC_CARDS = ['s-nowalk', 's-nowalk-run', 's-badstage', 's-badwalk', 's-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-done', 's-person', 's-waiting', 's-high', 's-scope', 's-idle']
 
 async function syncScratch(t, states = {}) {
   const base = scratch(t)
@@ -260,7 +260,31 @@ test('sync --help names the rules and a missing flag exits 2', async t => {
   assert.equal(help.status, 0)
   assert.match(help.stdout, /--apply/)
   assert.match(help.stdout, /缺走查/)
+  for (const name of ['status:', 'pr:', 'captain_tried:', 'map:', 'Walk:', 'Walk run:']) assert.ok(help.stdout.includes(name), name)
   const bad = f.run(de, 'map', 'sync', '--map', f.map)
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /--cards/)
+})
+
+test('sync lists a merged task with no Walk run line as missing a walk, whatever its Walk line count', async t => {
+  const f = await syncScratch(t)
+  f.task('older.md', 'status: done\nmap: [s-nowalk]\npr: pr-merge:3', 'Just a scope with no walk lines.\n')
+  f.task('unwalked.md', 'status: done\nmap: [s-nowalk-run]\npr: pr-merge:4', f.scope('a') + '## Stage Report: verify\n\nnothing run\n')
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run'].map(f.state), ['in-progress', 'in-progress'])
+  const lacking = result.stdout.split('缺走查\n')[1]
+  assert.match(lacking, /^ {2}older -> s-nowalk: /m)
+  assert.match(lacking, /^ {2}unwalked -> s-nowalk-run: /m)
+})
+
+test('sync lists a task whose stage or walk lines it cannot read instead of dropping it', async t => {
+  const f = await syncScratch(t)
+  f.task('wrong-key.md', 'stage: build\nmap: [s-badstage]')
+  f.task('bold-walk.md', 'status: done\nmap: [s-badwalk]\npr: pr-merge:5', '## Scope\n\n**Walk:** agent | a\n\n## Stage Report: verify\n\n**Walk run:** agent | v1 | proof | a\n')
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /^ {2}wrong-key: /m)
+  assert.match(result.stdout, /^ {2}bold-walk: /m)
+  assert.equal(f.state('s-badstage'), null)
 })
