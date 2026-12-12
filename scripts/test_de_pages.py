@@ -96,6 +96,35 @@ class PagesWrite(unittest.TestCase):
         self.assertIn("`Ours.`", run.stdout)
         self.assertEqual(self.write("--force").returncode, 0)
 
+    def git(self, *args):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        return subprocess.run(["git", *args], cwd=self.project, env=env, capture_output=True, text=True, check=True).stdout
+
+    def test_a_backup_stays_out_of_git_and_the_pages_show_as_modified(self):
+        self.assert_ok(self.write())
+        for command in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-qm", "pages")):
+            self.git(*command)
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "edit")
+        self.release("1.1.0")
+        run = self.write()
+        self.assert_ok(run)
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual((self.project / ".delegated-engineering-backup" / ".gitignore").read_text(), "*\n")
+        status = self.git("status", "--porcelain").splitlines()
+        self.assertEqual([line for line in status if ".delegated-engineering-backup" in line], [])
+        self.assertIn(f" M {self.page('review').relative_to(self.project)}", status)
+        self.git("add", "-A")
+        self.assertEqual(self.git("ls-files", ".delegated-engineering-backup"), "")
+
+    def test_a_run_that_wrote_pages_ends_with_the_commit_line_and_a_current_run_does_not(self):
+        line = "commit the workflow pages and .delegated-engineering.yaml on their own, before other work"
+        # reader: bin/de_pages.py
+        self.assertEqual(self.write().stdout.splitlines()[-1], line)
+        self.assertNotIn(line, self.write().stdout)
+
     def test_a_backup_folder_linked_out_of_the_project_is_not_followed(self):
         self.assert_ok(self.write())
         outside = self.project.parent / "outside"
@@ -106,6 +135,42 @@ class PagesWrite(unittest.TestCase):
         run = self.write()
         self.assertEqual(run.returncode, 2, run.stdout)
         self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_gitignore_linked_out_of_the_project_is_not_followed(self):
+        self.assert_ok(self.write())
+        outside = self.project.parent / "outside.txt"
+        outside.write_text("keep")
+        (self.project / ".delegated-engineering-backup").mkdir()
+        (self.project / ".delegated-engineering-backup" / ".gitignore").symlink_to(outside)
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual(outside.read_text(), "keep")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_gitignore_linked_to_the_projects_own_gitignore_is_not_followed(self):
+        self.assert_ok(self.write())
+        (self.project / ".gitignore").write_text("node_modules\n")
+        (self.project / ".delegated-engineering-backup").mkdir()
+        (self.project / ".delegated-engineering-backup" / ".gitignore").symlink_to("../.gitignore")
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual((self.project / ".gitignore").read_text(), "node_modules\n")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_backup_folder_linked_to_the_project_root_is_not_followed(self):
+        self.assert_ok(self.write())
+        (self.project / ".gitignore").write_text("node_modules\n")
+        (self.project / ".delegated-engineering-backup").symlink_to(".")
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual((self.project / ".gitignore").read_text(), "node_modules\n")
         self.assertEqual(self.snapshot(), before)
 
     def test_an_older_releases_page_is_overwritten_and_backed_up(self):
