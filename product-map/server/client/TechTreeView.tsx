@@ -21,6 +21,8 @@ export type TreeModel = {
 
 export type TreeViewHandle = { fit: () => void; reveal: (card: string, instant?: boolean) => void }
 
+export const MIN_ZOOM = 1
+export const MAX_ZOOM = 1.6
 const LANE_W = 200
 const LANE_GAP = 96
 const LANE_CARD_H = 64
@@ -38,6 +40,7 @@ type Props = {
  selected: string | null
  focus: string | null
  zoom: number
+ onZoom: (next: number) => void
  onSelect: (card: string | null) => void
  onFocus: (card: string) => void
  onBack: () => void
@@ -64,9 +67,14 @@ const coverOf = (room: Element | null) => leftCover(room) + panelWidth(room, '.p
 const behavior = (instant?: boolean): ScrollBehavior => instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 
 export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeView(props, ref) {
- const { target, model, types, ranks, locale, selected, focus, zoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink, hand, pick, onPick, onTogglePick, onCancelPick } = props
+ const { target, model, types, ranks, locale, selected, focus, zoom, onZoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink, hand, pick, onPick, onTogglePick, onCancelPick } = props
  const mt = (key: string, values?: Record<string, string | number | undefined>) => t(key, values, locale)
  const stageRef = useRef<HTMLDivElement>(null)
+ const zoomRef = useRef(zoom)
+ const onZoomRef = useRef(onZoom)
+ onZoomRef.current = onZoom
+ const anchor = useRef<{ x: number; y: number } | null>(null)
+ const drawnZoom = useRef(zoom)
  const [hover, setHover] = useState<string | null>(null)
  const [fit, setFit] = useState<{ width: number; ox: number } | null>(null)
  const savedScroll = useRef<{ left: number; top: number; pushed: number } | null>(null)
@@ -204,6 +212,55 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   moving.current = { to: base - need, until: Date.now() + 500 }
   stage.scrollTo({ left: base - need, behavior: behavior(instant) })
  }
+ // A trackpad pinch zooms the drawing, never the browser page: Chrome and Firefox send wheel events with ctrlKey, Safari sends gesture events.
+ useEffect(() => {
+  const stage = stageRef.current
+  if (!stage) return
+  const pinch = (factor: number, x: number, y: number, from = zoomRef.current) => {
+   const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, from * factor))
+   const box = stage.getBoundingClientRect()
+   anchor.current = { x: x - box.left, y: y - box.top }
+   zoomRef.current = next
+   onZoomRef.current(next)
+  }
+  const onWheel = (event: WheelEvent) => {
+   if (!event.ctrlKey) return
+   event.preventDefault()
+   pinch(Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY)
+  }
+  let start = 1
+  const onStart = (event: Event) => { event.preventDefault(); start = zoomRef.current }
+  const onChange = (event: Event) => {
+   event.preventDefault()
+   const { scale, clientX, clientY } = event as Event & { scale: number; clientX: number; clientY: number }
+   pinch(scale, clientX, clientY, start)
+  }
+  stage.addEventListener('wheel', onWheel, { passive: false })
+  stage.addEventListener('gesturestart', onStart)
+  stage.addEventListener('gesturechange', onChange)
+  stage.addEventListener('gestureend', onStart)
+  return () => {
+   stage.removeEventListener('wheel', onWheel)
+   stage.removeEventListener('gesturestart', onStart)
+   stage.removeEventListener('gesturechange', onChange)
+   stage.removeEventListener('gestureend', onStart)
+  }
+ }, [])
+ // The point under the fingers stays put while the drawing scales around it.
+ useLayoutEffect(() => {
+  zoomRef.current = zoom
+  const stage = stageRef.current
+  const at = anchor.current
+  anchor.current = null
+  const before = drawnZoom.current
+  drawnZoom.current = zoom
+  if (!stage || !at || before === zoom) return
+  const ratio = zoom / before
+  // The spare room is not scaled, so only the drawing's own distance from the pointer is.
+  const edge = getComputedStyle(stage)
+  stage.scrollLeft += (stage.scrollLeft + at.x - spare.current.x - parseFloat(edge.paddingLeft)) * (ratio - 1)
+  stage.scrollTop += (stage.scrollTop + at.y - spare.current.y - parseFloat(edge.paddingTop)) * (ratio - 1)
+ }, [zoom])
  const goHome = () => {
   pushed.current = 0
   moving.current.until = 0
