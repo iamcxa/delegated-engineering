@@ -1,6 +1,7 @@
 import decimal
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -177,12 +178,15 @@ def read_stages(lines, first_line):
 
 def read_workflows(root):
     flows = []
-    docs = root / "docs"
-    folders = sorted(docs.iterdir()) if docs.is_dir() else []
-    for page in (folder / "README.md" for folder in folders if folder.is_dir()):
+    try:
+        with os.scandir(root / "docs") as scan:
+            folders = sorted(scan, key=lambda entry: entry.name)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    for page in (Path(folder.path) / "README.md" for folder in folders):
         try:
             text = page.read_text(encoding="utf-8").replace("\r\n", "\n")
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
         found = re.match(r"---\n((?:.*?\n)??)---[ \t]*(?:\n|\Z)", text, re.S)
         if found is None or not re.search(r"^stages:", found[1], re.M):

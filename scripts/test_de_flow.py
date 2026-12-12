@@ -1,3 +1,6 @@
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -5,9 +8,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DE = ROOT / "bin" / "de"
+spec = importlib.util.spec_from_file_location("de_flow", ROOT / "bin" / "de_flow.py")
+de_flow = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(de_flow)
 
 DEV = """---
 entity-type: task
@@ -122,9 +129,10 @@ class FlowShow(unittest.TestCase):
         for args in (("flow", "show"), ("flow", "show", "--json")):
             result = run(root, *args)
             self.assertEqual((result.returncode, result.stdout), (2, ""))
-            location, number, text = result.stderr.split(":", 2)
+            self.assertEqual(len(result.stderr.splitlines()), 1)
+            location, number, text = result.stderr.rstrip("\n").split(":", 2)
             self.assertEqual((location, number), ("docs/dev/README.md", "12"))
-            self.assertEqual(text.split(), ["note:", "{a:", "b}"])
+            self.assertEqual(text.strip(), " ".join(["note:", "{a:", "b}"]))
 
     def test_structure_errors_refuse(self):
         for old, new in (("  states:\n", "  stats:\n"),
@@ -210,7 +218,9 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(flows[0]["lines"][-1], {"from": "bb", "to": "aa", "kind": "feedback-to"})
 
     def test_help_names_unquoted_text(self):
-        self.assertIn("pinned);", run(ROOT, "flow", "--help").stdout.split())
+        words = run(ROOT, "flow", "--help").stdout.split()
+        phrase = ["(label:", "the", "head", "is", "pinned);"]
+        self.assertIn(phrase, [words[i:i + len(phrase)] for i in range(len(words))])
 
     ODD = ["+1.5", "1.0e+3", "1e3", "-1e-3", "0x1F", "0o17", "017", "00", ".5", "5.", ".inf", "-.inf", ".nan",
            "2026-12-12", "12:30", "a: b", "x # y", "&anchor", "*alias", "!tag", "|", ">", "{a: b}", "null", "~",
@@ -298,6 +308,30 @@ class FlowShow(unittest.TestCase):
 
     def test_line_number_ignores_unicode_line_separators(self):
         self.refused(self.page("    - name: aa\n      note: \"a\u2028b\"\n    - name: bb\n      k: +1\n"), 9)
+
+    def refuses_in_process(self, root):
+        for args in ([str(root)], ["--json", str(root)]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = de_flow.flow_show(ROOT, args)
+            self.assertEqual((code, out.getvalue()), (2, ""))
+
+    def test_unreadable_docs_refuses_whatever_the_python_version(self):
+        root = self.project(dev=DEV)
+        with patch("os.scandir", side_effect=PermissionError("denied")):
+            self.refuses_in_process(root)
+
+    def test_unreadable_readme_refuses_whatever_the_python_version(self):
+        root = self.project(dev=DEV, review=REVIEW)
+        real = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path.parent.name == "review":
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read_text):
+            self.refuses_in_process(root)
 
 
 if __name__ == "__main__":
