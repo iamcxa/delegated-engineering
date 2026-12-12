@@ -849,7 +849,9 @@ def load_prices(path):
             table = json.load(f).get("prices")
     except (OSError, ValueError, AttributeError):
         return {}
-    return {m: p for m, p in (table or {}).items()
+    if not isinstance(table, dict):
+        return {}
+    return {m: p for m, p in table.items()
             if isinstance(p, dict) and all(isinstance(p.get(k), (int, float)) for k in PRICE_KEYS)}
 
 
@@ -870,7 +872,7 @@ def review_rounds(cfg):
             except OSError:
                 continue
             fields = dict(re.findall(r"(?m)^(task|pr|round):[ \t]*(.*?)[ \t]*$", head.split("\n---", 1)[0]))
-            if fields.get("pr", "").isdigit() and fields.get("round", "").isdigit():
+            if re.fullmatch(r"[0-9]+", fields.get("pr", "")) and re.fullmatch(r"[0-9]+", fields.get("round", "")):
                 found.setdefault(int(fields["pr"]), []).append((task_name(fields.get("task", "")), int(fields["round"])))
     return found
 
@@ -913,7 +915,7 @@ def use_rate(mine):
         n = sum((d["tokens_by_model"] or {}).values())
         if not n:
             continue
-        if d["stage"] is None:
+        if not isinstance(d["stage"], str):
             return None
         kept += n
         if d["stage"] not in seen:
@@ -931,9 +933,13 @@ def spent(usage):
 
 
 def coverage(rows, dispatched):
-    """Shares of `rows` with a token figure in the ledger and of `dispatched` carrying a task slug."""
-    return {"tasks_with_tokens": share(sum(1 for r in rows if r["tokens_by_model"]), len(rows)),
-            "dispatches_with_slug": share(sum(1 for d in dispatched if d["slug"]), len(dispatched))}
+    """Shares of `rows` with a token figure in the ledger and with each outcome field non-null, and of `dispatched`
+    carrying a task slug; None when there is nothing to share over."""
+    out = {"tasks_with_tokens": share(sum(1 for r in rows if r["tokens_by_model"]), len(rows))}
+    for key in ("review_round", "cost_usd", "use_rate"):
+        out[key] = share(sum(1 for r in rows if r.get(key) is not None), len(rows))
+    out["dispatches_with_slug"] = share(sum(1 for d in dispatched if d["slug"]), len(dispatched))
+    return out
 
 
 def compute(cfg):
