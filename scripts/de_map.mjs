@@ -218,7 +218,7 @@ function taskRecord(slug, path) {
   for (const line of reportLines) {
     const m = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: (.+)$/.exec(line)
     const fields = m?.[1].split(' | ').map(norm)
-    if (fields && fields.length >= 4 && ['agent', 'user'].includes(fields[0]) && criteria.has(fields.slice(3).join(' | '))) walked.add(fields.slice(3).join(' | '))
+    if (fields && fields.length === 4 && ['agent', 'user'].includes(fields[0]) && fields.every(Boolean) && criteria.has(fields[3])) walked.add(fields[3])
   }
   const ran = walked.size
   const unread = []

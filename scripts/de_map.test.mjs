@@ -182,6 +182,23 @@ async function syncScratch(t, states = {}) {
   return fixture
 }
 
+function sections(stdout) {
+  const parsed = {}
+  let rows
+  for (const line of stdout.split('\n')) {
+    if (!line.trim()) continue
+    if (!line.startsWith(' ')) {
+      const key = line.split(/[:\s]/)[0]
+      rows = parsed[key] ??= []
+    } else {
+      const progress = /walks (\d+)\/(\d+)/.exec(line)
+      rows.push({ id: line.trim().split(/[:\s]/)[0], ran: progress && Number(progress[1]), walks: progress && Number(progress[2]) })
+    }
+  }
+  return parsed
+}
+const ids = rows => [...new Set((rows ?? []).map(row => row.id))].sort()
+
 function fillTasks({ task, scope, report }) {
   task('t1.md', "status: build\nmap: [s-build]\npr:")
   task('t2.md', 'status: done\nmap: [s-merged-walked]\npr: pr-merge:5', scope('a', 'b') + report(2))
@@ -201,8 +218,7 @@ test('sync gives each linked leaf card the state its task records say, and lists
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-scope'].map(f.state),
     ['in-progress', 'agent-observed', 'in-progress', 'person-observed', 'in-progress', null])
-  assert.match(result.stdout, /缺走查\n  t3 -> s-merged-unwalked: walks 1\/2/)
-  assert.doesNotMatch(result.stdout, /缺走查[\s\S]*t2/)
+  assert.deepEqual(sections(result.stdout)['缺走查'], [{ id: 't3', ran: 1, walks: 2 }])
 })
 
 test('sync run twice changes nothing the second time', async t => {
@@ -212,7 +228,7 @@ test('sync run twice changes nothing the second time', async t => {
   const written = readFileSync(f.map, 'utf8')
   const again = f.sync('--apply')
   assert.equal(again.status, 0, again.stderr)
-  assert.match(again.stdout, /^nothing to change\n/)
+  assert.deepEqual([sections(again.stdout).nothing, sections(again.stdout).changed], [[], undefined])
   assert.equal(readFileSync(f.map, 'utf8'), written)
 })
 
@@ -222,8 +238,10 @@ test('sync without --apply prints the plan and leaves the map file byte for byte
   const before = readFileSync(f.map)
   const result = f.sync()
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /^planned \(nothing written; add --apply\)\n  s-build: unset -> in-progress \(t1: stage build\)/)
-  assert.match(result.stdout, /s-merged-walked: unset -> agent-observed/)
+  const planned = ids(sections(result.stdout).planned)
+  assert.ok(planned.includes('s-build'))
+  assert.ok(planned.includes('s-merged-walked'))
+  assert.equal(sections(result.stdout).changed, undefined)
   assert.deepEqual(readFileSync(f.map), before)
 })
 
@@ -245,12 +263,7 @@ test('sync never lowers done or person-observed, and lists a parent, a missing c
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-done', 's-person', 's-waiting', 's-high'].map(f.state), ['done', 'person-observed', 'waiting', 'agent-observed'])
-  const skipped = result.stdout.split('\nskipped\n')[1]
-  assert.match(skipped, /bet-a: parent card/)
-  assert.match(skipped, /no-such-card: not on the map/)
-  assert.match(skipped, /s-waiting: state waiting was set by hand/)
-  assert.match(skipped, /s-high: state agent-observed was set by hand/)
-  assert.doesNotMatch(skipped, /s-done|s-person/)
+  assert.deepEqual(ids(sections(result.stdout).skipped), ['bet-a', 'no-such-card', 's-high', 's-waiting'])
   assert.notEqual(readFileSync(f.map, 'utf8'), before)
 })
 
@@ -270,9 +283,7 @@ test('sync lists a merged task with no Walk run line as missing a walk, whatever
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-nowalk', 's-nowalk-run'].map(f.state), ['in-progress', 'in-progress'])
-  const lacking = result.stdout.split('缺走查\n')[1]
-  assert.match(lacking, /^ {2}older -> s-nowalk: /m)
-  assert.match(lacking, /^ {2}unwalked -> s-nowalk-run: /m)
+  assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['older', 'unwalked'])
 })
 
 test('sync lists a task whose stage or walk lines it cannot read instead of dropping it', async t => {
@@ -281,8 +292,7 @@ test('sync lists a task whose stage or walk lines it cannot read instead of drop
   f.task('bold-walk.md', 'status: done\nmap: [s-badwalk]\npr: pr-merge:5', '## Scope\n\n**Walk:** agent | a\n\n## Stage Report: verify\n\n**Walk run:** agent | v1 | proof | a\n')
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /^ {2}wrong-key: /m)
-  assert.match(result.stdout, /^ {2}bold-walk: /m)
+  assert.deepEqual(ids(sections(result.stdout).skipped), ['bold-walk', 'wrong-key'])
   assert.equal(f.state('s-badstage'), null)
 })
 
@@ -295,8 +305,20 @@ test('sync does not count a none run, a run of another criterion, or a repeated 
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
-  const lacking = result.stdout.split('缺走查\n')[1]
-  assert.match(lacking, /^ {2}none-run -> s-nowalk: /m)
-  assert.match(lacking, /^ {2}other -> s-nowalk-run: /m)
-  assert.doesNotMatch(lacking, /^ {2}real -> /m)
+  assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['none-run', 'other'])
+})
+
+test('sync counts a Walk run line exactly as de check walk does, so a blank version or evidence is no walk', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: done\npr: pr-merge:9\nmap: '
+  const verify = lines => '## Stage Report: verify\n\n' + lines + '\n'
+  f.task('blank.md', merged + '[s-nowalk]', f.scope('preview') + verify('Walk run: agent |   |   | preview'))
+  f.task('half.md', merged + '[s-nowalk-run]', f.scope('preview') + verify('Walk run: agent | v2 |   | preview'))
+  f.task('full.md', merged + '[s-badwalk]', f.scope('preview') + verify('Walk run: agent | v2 | proof | preview'))
+  const checked = ['blank', 'half', 'full'].map(name => f.run(de, 'check', 'walk', join(f.cards, name + '.md')).status)
+  assert.deepEqual(checked, [1, 1, 0])
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
+  assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['blank', 'half'])
 })
