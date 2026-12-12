@@ -167,6 +167,11 @@ try {
       await page.getByText('告訴工作者：把沒過的檢查修好再送回來').waitFor();
       await written();
       await shot('message-written');
+      await node('flow-tell').fill('先把 lint 跟 unit test 沒過的地方修好，再補上 release note 裡缺的 breaking change 說明，然後整包送回 check 重新檢查一次');
+      const tell = await node('flow-tell').evaluate(field => [field.scrollHeight <= field.clientHeight, field.scrollWidth <= field.clientWidth, field.getBoundingClientRect().right <= window.innerWidth]);
+      assert.deepEqual(tell, [true, true, true], `a long message is cut in its field at ${width}`);
+      if (out && theme === 'light' && width === 1280) await page.screenshot({ path: join(out, 'light-1280-long-message-in-the-field.png'), fullPage: true });
+      await node('flow-tell').fill('把沒過的檢查修好再送回來');
       const file = join(project, 'docs', 'release', 'README.md');
       const whole = await readFile(file, 'utf8');
       assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');

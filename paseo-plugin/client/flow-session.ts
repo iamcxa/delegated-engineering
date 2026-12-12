@@ -43,10 +43,11 @@ export function screenLine(line: string) {
 function nextStep(line: string | undefined, workflow: string) {
   if (line === undefined) return '再做一次；還是不行，就關掉這個分頁再開一次。';
   if (line.includes(' has no feedback-to')) return '這條退回線已經不在檔案裡了：選那個階段，按「拉退回線」重新拉一次。';
-  if (/ exists( in |$)/.test(line)) return '換一個名字再試一次。';
+  if (/ exists( in |$)| does not match | is not text the reader takes unquoted/.test(line)) return '換一個名字再試一次。';
   if (/^no (stage|workflow) /.test(line)) return '檔案已經和剛才不一樣了，畫面現在顯示的是檔案最新的內容：照現在的畫面再做一次。';
   if (line.includes(' is not earlier than ')) return '退回線只能指向前面的階段：重新拉一次，選前面的階段。';
-  return `docs/${workflow}/README.md 要先修好，這個畫面才能再寫入：自己打開檔案改，或請 agent 改，然後再做一次。`;
+  if (line.includes('README.md')) return `docs/${workflow}/README.md 要先修好，這個畫面才能再寫入：自己打開檔案改，或請 agent 改，然後再做一次。`;
+  return '再做一次；還是不行，就把上面這一行交給 agent 看。';
 }
 
 export type FlowNote = { kind: 'written' | 'refused'; text: string; line?: string };
@@ -99,7 +100,10 @@ export class FlowSession {
 
   panelLine() {
     const { ui, flow } = this;
-    if (!flow) return ui.naming || !(this.workflows.length + this.unreadable.length) ? '先新增一個流程：取個名字，按 Enter 確認' : '點一個流程，打開它';
+    if (!flow) {
+      if (!(this.workflows.length + this.unreadable.length)) return '先新增一個流程：取個名字，按 Enter 確認';
+      return ui.naming ? '替新流程取個名字，按 Enter 確認' : '點一個流程，打開它';
+    }
     if (ui.slot) return '替新階段取個名字，按 Enter 確認';
     if (ui.selStage) return '按「拉退回線」，再點前面的一個階段';
     const loops = loopsOf(flow);

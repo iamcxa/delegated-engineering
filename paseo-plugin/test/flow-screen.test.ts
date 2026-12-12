@@ -40,8 +40,8 @@ def text(node):
 for node in ast.walk(ast.parse(open(sys.argv[1], encoding="utf-8").read())):
     if isinstance(node, ast.Call) and getattr(node.func, "id", None) in ("Refuse", "PageError"):
         out += [found for found in map(text, node.args) if found]
-    if isinstance(node, ast.Assign) and any(getattr(target, "id", None) == "USAGE" for target in node.targets):
-        out += [value.value for value in node.value.values]
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("usage: "):
+        out.append(node.value)
 print(json.dumps(out))
 `;
 const withoutSection = async (root: string) => {
@@ -216,6 +216,12 @@ test('no line the tool can refuse with puts a command on the screen', async t =>
     await session.pickLimit('ask');
     assert.equal(session.ui.note?.kind, 'refused');
     for (const width of [1280, 900]) shown.push(readable(view(session, width)));
+  }
+  for (line of lines) {
+    const listing = new FlowSession({ read: async () => ({ state: 'refused' as const, project: 'project', line }), check: real.check, act: real.act });
+    await listing.load();
+    assert.equal(byId(view(listing), 'flow-refused-line').length, 1);
+    shown.push(readable(view(listing)));
   }
   assert.deepEqual(shown.filter(text => command.test(text)), []);
   const plain = lines.find(text => !command.test(text) && !text.startsWith('usage'))!;

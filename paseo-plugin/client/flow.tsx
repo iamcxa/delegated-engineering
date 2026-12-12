@@ -307,7 +307,7 @@ export function ListingRefused({ theme, line }: { theme: PluginTheme; line: stri
   return (
     <View testID="flow-refused" style={{ padding: 24, gap: 6 }}>
       <Text style={{ ...text, fontWeight: '600' }}>！ 現在列不出這個專案的流程。</Text>
-      <Text testID="flow-refused-line" style={text}>{line}</Text>
+      <Text testID="flow-refused-line" style={text}>{screenLine(line)}</Text>
       <Text style={text}>下一步：把這一行說的地方改好，再打開這個分頁。</Text>
     </View>
   );
