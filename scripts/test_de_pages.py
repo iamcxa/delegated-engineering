@@ -1,6 +1,7 @@
 """`de pages write` on a temporary project and plugin root."""
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -90,7 +91,9 @@ class PagesWrite(unittest.TestCase):
         self.assertRegex(saved.parent.parent.parent.name, r"^\d{8}T\d{6}Z$")
         self.assertIn(str(saved.relative_to(self.project)), run.stdout)
         self.assertIn("docs/review/README.md", run.stdout)
-        self.assertIn("first difference at line", run.stdout)
+        reported = re.search(r"line (\d+)", run.stdout)
+        self.assertIsNotNone(reported)
+        self.assertIn("`Ours.`", run.stdout)
         self.assertEqual(self.write("--force").returncode, 0)
 
     def test_a_backup_folder_linked_out_of_the_project_is_not_followed(self):

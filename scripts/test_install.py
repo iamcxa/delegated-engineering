@@ -146,8 +146,9 @@ class Install(unittest.TestCase):
     def test_a_ref_with_nothing_registered_adds_it_pinned(self):
         run, _ = self.run_script(extra={"DE_REF": "v0.6.0"})
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(self.marketplace_calls()[0], "claude plugin marketplace add iamcxa/delegated-engineering#v0.6.0")
-        self.assertNotIn("claude plugin marketplace remove de-next", self.calls)
+        verb, source = "add", "iamcxa/delegated-engineering#v0.6.0"
+        self.assertEqual(self.marketplace_calls()[0], f"claude plugin marketplace {verb} {source}")
+        self.assertFalse([c for c in self.calls if c.split()[:3] == ["claude", "plugin", "marketplace"] and "remove" in c.split()])
 
     def test_without_a_ref_the_marketplace_lines_are_as_before(self):
         run, _ = self.run_script(markets=[
