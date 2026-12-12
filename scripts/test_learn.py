@@ -1207,8 +1207,63 @@ class ReturnRounds(Fixture):
         self.addCleanup(os.chmod, path, 0o600)
         self.assertEqual(self.result(), "unknown")
 
+    def make_unreadable(self, path):
+        path.chmod(0)
+        self.addCleanup(os.chmod, path, 0o600)
+
+    def test_f1_short_inner_fence_does_not_close_outer_fence(self):
+        self.one_build()
+        tick = chr(96)
+        self.dev("\n## Stage Report: verify\n\nVerdict: PASSED\n\n"
+                 f"{tick * 4}markdown\n{tick * 3}\nVerdict: REJECTED\n{tick * 4}\n")
+        self.assertEqual(self.result(), "0")
+
+    def test_f2_verify_heading_with_verdict_on_card(self):
+        self.one_build()
+        self.dev("\n## Verify round 1 (head abc1234): REJECTED\n\nF1 blocks.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_f3_one_round_when_only_one_record_names_the_head(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify (round 1)\n\nVerdict: REJECTED\nHead: abc1234\n")
+        self.report(1, "Verdict: REJECTED\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_f3_separately_numbered_rounds_on_same_head(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify (round 1)\n\nVerdict: REJECTED\nHead: abc1234\n"
+                 "\n## Stage Report: verify (round 2)\n\nVerdict: REJECTED\nHead: abc1234\n")
+        self.assertEqual(self.result(), "2")
+
+    def test_f4_cross_repository_card_with_local_pr_number(self):
+        self.one_build()
+        self.git("remote", "add", "origin", "https://github.com/fixture/add-item.git")
+        self.dev(pr="pr-merge:17")
+        self.review("## Review round 1\n\nREJECTED\n", name="pr-17", task="",
+                    repository="fixture/another-repo", pr="17")
+        self.assertEqual(self.result(), "0")
+
+    def test_f4_archive_repository_label_with_public_suffix(self):
+        self.one_build()
+        self.dev(pr="fixture/add-item#17")
+        self.review("## Review round 1\n\nREJECTED\n", name="public-pr-17", task="",
+                    repository="fixture/add-item (public)", pr="17")
+        self.assertEqual(self.result(), "1")
+
+    def test_f5_unreadable_review_returns_unknown(self):
+        self.one_build()
+        self.review("## Review round 1\n\nREJECTED\n")
+        self.make_unreadable(self.root / "docs/review/pr-1.md")
+        self.assertEqual(self.result(), "unknown")
+
+    def test_f5_unreadable_nonreport_does_not_hide_known_rejection(self):
+        self.one_build()
+        self.report(1, "Verdict: REJECTED\n")
+        notes = self.root / "docs/dev/add-item/verify-notes.md"
+        notes.write_text("Notes for the first officer.\n")
+        self.make_unreadable(notes)
+        self.assertEqual(self.result(), "1")
+
 
 if __name__ == "__main__":
     unittest.main()
-
-

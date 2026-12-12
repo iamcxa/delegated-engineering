@@ -150,9 +150,9 @@ def prose_lines(text):
     """The lines of a report outside fenced blocks and block quotes: what the writer asserts, not what is quoted."""
     out, fence = [], None
     for line in text.splitlines():
-        mark = re.match(r"^\s*(```|~~~)", line)
-        if fence:
-            fence = None if mark and mark.group(1) == fence else fence
+        mark = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if fence:  # closed by a bare fence of the same character, at least as long
+            fence = None if mark and not mark.group(2).strip() and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) else fence
         elif mark:
             fence = mark.group(1)
         elif not line.lstrip().startswith(">"):
@@ -172,31 +172,39 @@ def sections(lines):
     return found
 
 
-def round_key(title, body, number=None):
-    """What names one round, so a round written twice counts once: its head, else its number."""
-    head = HEAD_SHA.search("\n".join([title, *body]))
-    if head:
-        return ("head", head.group(1)[:7].lower())
-    return ("n", number) if number else None
+def same_round(one, two):
+    """Two records of a verify round are one round: the same head unless their numbers differ; with a head missing, the same number."""
+    (n1, h1), (n2, h2) = one, two
+    if h1 and h2:
+        return h1 == h2 and not (n1 and n2 and n1 != n2)
+    return bool(n1) and n1 == n2
 
 
 def verify_rejections(card):
     """Rejected verify rounds, by verdict lines of the card's `Stage Report: verify` and `Verify` sections and of its
     verify-<N>.md files; one per round. Raises OSError when a report cannot be read."""
-    keys, plain = set(), 0
-    for i, (title, body) in enumerate(sections(prose_lines(card.read_text(errors="replace")))):
-        if re.match(r"(?:Stage Report: verify|Verify)\b", title, re.I) and any(
-                VERDICT_LINE.match(x) or VERIFIER_LINE.match(x) for x in body):
+    rounds, plain = [], 0
+
+    def add(number, text):
+        head = HEAD_SHA.search(text)
+        record = (number, head.group(1)[:7].lower() if head else "")
+        if not any(same_round(record, seen) for seen in rounds):
+            rounds.append(record)
+    for title, body in sections(prose_lines(card.read_text(errors="replace"))):
+        if re.match(r"(?:Stage Report: verify|Verify)\b", title, re.I) and (re.search(rf":\s*{REJ}", title) or any(
+                VERDICT_LINE.match(x) or VERIFIER_LINE.match(x) for x in body)):
             number = re.search(r"\b(?:round|cycle) (\d+)", title, re.I)
             plain += not number
-            keys.add(round_key(title, body, int(number.group(1)) if number else 1 if plain == 1 else None) or ("section", i))
+            add(int(number.group(1)) if number else 1 if plain == 1 else None, "\n".join([title, *body]))
     base = card.parent if card.name == "index.md" else card.parent / card.stem
     for report in sorted(base.glob("verify-*.md")):
         number = re.fullmatch(r"verify-(\d+)\.md", report.name)
+        if not number:
+            continue
         lines = prose_lines(report.read_text(errors="replace"))
-        if number and any(VERDICT_LINE.match(x) or re.match(rf"^#{{1,3}} .*:\s*{REJ}", x) for x in lines):
-            keys.add(round_key("", lines, int(number.group(1))))
-    return len(keys)
+        if any(VERDICT_LINE.match(x) or re.match(rf"^#{{1,3}} .*:\s*{REJ}", x) for x in lines):
+            add(int(number.group(1)), "\n".join(lines))
+    return len(rounds)
 
 
 def review_rejections(card):
@@ -224,6 +232,9 @@ def evidence(folder, slug):
     out, src = {}, {}
     builds, learns = enterings(folder, slug, "build"), enterings(folder, slug, "learn", "dispatch")
     number, repository = pr_ref(field(front(card), "pr"))
+    named_repo = lambda text: re.sub(r"\s*\(.*\)\s*$", "", text).strip()
+    origin = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git(folder, "remote", "get-url", "origin"))
+    repository = repository or (origin.group(1) if origin else "")
     verify, review, unreadable = 0, 0, False
     try:
         verify = verify_rejections(card)
@@ -236,7 +247,7 @@ def evidence(folder, slug):
                 head, task = front(found), field(front(found), "task")
                 other = field(head, "repository")
                 if task == slug or (not task and number and re.fullmatch(rf"(?:public-)?pr-{number}", found.stem)
-                                    and (not other or not repository or other == repository)):
+                                    and (not other or not repository or named_repo(other) == repository)):
                     review += review_rejections(found)
     except OSError:
         unreadable = True
@@ -274,10 +285,14 @@ def evidence(folder, slug):
             continue
         last = (stages(page) or ["closed"])[-1]
         for review in [*cards_folder(page.parent).rglob("*.md")]:
-            if review.name == "README.md" or field(front(review), "task") != slug:
+            try:
+                if review.name == "README.md" or field(front(review), "task") != slug:
+                    continue
+                named, head = True, front(review)
+                mine = re.findall(r"^F\d+ \|.*$", review.read_text(errors="replace"), re.M)
+            except OSError:
+                named, doubt = True, doubt or f"review {review.stem} could not be read"
                 continue
-            named, head = True, front(review)
-            mine = re.findall(r"^F\d+ \|.*$", review.read_text(errors="replace"), re.M)
             declared = field(head, "findings")
             if field(head, "status") != last and "_archive" not in review.parts:
                 doubt = doubt or f"review {review.stem} is not {last}"
