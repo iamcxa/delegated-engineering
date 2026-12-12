@@ -39,6 +39,6 @@ def command(plugin_root, args):
     if not match:
         raise ValueError(f'MODELS.md: missing or invalid {options.level} {options.family} cell: {cell!r}')
     provider = {'claude': 'claude', 'codex': 'codex', 'gemini': 'antigravity'}[options.family]
-    mode = {'claude': 'auto', 'codex': 'auto-review', 'gemini': 'auto'}[options.family]
+    mode = {'claude': 'auto', 'codex': 'auto', 'gemini': 'auto'}[options.family]
     print(json.dumps({'provider': f'{provider}/{match.group(1)}', 'settings': {'thinkingOptionId': match.group(2), 'modeId': mode}}))
     return 0
