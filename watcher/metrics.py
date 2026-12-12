@@ -372,7 +372,7 @@ def first_prompt(cfg, provider, sid):
 
 
 def session_of(rec):
-    p = rec.get("persistence") or {}
+    p = rec.get("persistence") if isinstance(rec.get("persistence"), dict) else {}
     sid = p.get("sessionId")
     if rec.get("provider") == "antigravity" and isinstance(sid, str) and sid.startswith("plugin:"):
         try:
@@ -805,7 +805,7 @@ def dispatches(cfg, skip=()):
         if not isinstance(info, dict) or scan["first"] is None or scan["first"] < cfg["since"] or not (cwd == root or cwd.startswith(root + "/")):
             continue
         tokens, models = claude_split(scan["usage"].values())
-        entry(meta, "claude", scan["first"], str(info.get("description") or ""), scan["prompt"],
+        entry(os.path.relpath(meta, cfg["claude_projects"]), "claude", scan["first"], str(info.get("description") or ""), scan["prompt"],
               info.get("model") or info.get("pickedEffortModel"), info.get("effort"), tokens, models)
     for path in sorted(glob.glob(os.path.join(glob.escape(cfg["paseo_agents"]), "*", "*.json"))):
         try:

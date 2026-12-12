@@ -4007,6 +4007,25 @@ done('unknown command ' + command, 1)
                          "a line with missing keys, an unreadable time or a wrong shape is not kept")
         self.assertNotIn("claude-gggggggggggg", ids, "a kept line older than the start date is dropped")
 
+    def test_dispatches_the_same_records_reached_by_another_path_give_the_same_ids(self):
+        cfg = self.dispatch_cfg()
+        out = self.root / "out"
+        self.metrics.write_outputs(cfg, str(out))
+        read = lambda: [json.loads(line) for line in (out / "dispatches.jsonl").read_text().splitlines()]
+        before = read()
+        (self.root / "claude-link").symlink_to(self.root / "claude", target_is_directory=True)
+        self.metrics.write_outputs(dict(cfg, claude_projects=str(self.root / "claude-link")), str(out))
+        after = read()
+        self.assertEqual([x["id"] for x in after], [x["id"] for x in before], "no line is listed twice, none is new")
+        beta = next(t for t in json.loads((out / "metrics-latest.json").read_text())["tasks"] if t["slug"] == "beta")
+        self.assertEqual(beta["tokens_by_model"], {"claude-opus-5-5": 35, "claude-sonnet-5-5": 10, "gpt-6.2-sol": 15})
+
+    def test_dispatches_a_paseo_record_whose_persistence_is_not_an_object_is_skipped(self):
+        cfg = self.dispatch_cfg()
+        (self.root / "agents" / "p" / "bad.json").write_text(json.dumps({
+            "id": "bad", "provider": "claude", "title": "x", "createdAt": iso_at(15, 50), "cwd": str(Path(cfg["repo_root"]) / "w"), "persistence": "text"}))
+        self.assertIn("ORDER-S1", self.ledger(cfg))
+
     def test_dispatches_a_main_first_officer_session_is_not_a_dispatch(self):
         cfg = self.dispatch_cfg()
         self.assertIn("fo-main-session.jsonl", [Path(f["path"]).name for f in self.metrics.main_fo_sessions(cfg, cfg["since"])])
