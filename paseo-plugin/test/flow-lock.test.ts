@@ -13,7 +13,8 @@ async function locked(t: TestContext, seconds: number, prepare: (root: string) =
   await mkdir(root);
   await prepare(root);
   const calls = await slowTool(t, folder, seconds);
-  const session = new FlowSession(panelServer(root));
+  const server = panelServer(root);
+  const session = new FlowSession(server);
   await session.load();
   const view = await loadView();
   const draw = () => view(session);
@@ -26,7 +27,7 @@ async function locked(t: TestContext, seconds: number, prepare: (root: string) =
   const settled = async () => { for (let waited = 0; session.locked && waited < 30000; waited += 50) await pause(50); };
   const stage = (workflow: string, name: string) => (JSON.parse(de(root, 'show', '--json', '--keep-going')).workflows as { name: string; stages: Record<string, unknown>[] }[])
     .find(flow => flow.name === workflow)!.stages.find(item => item.name === name)!;
-  return { root, session, draw, press, field, type, settled, stage, calls };
+  return { root, server, session, draw, press, field, type, settled, stage, calls };
 }
 
 const line = (root: string, workflow: string, stage: string) => {
@@ -207,4 +208,102 @@ test('a click on another control while a typed value is being written is not tak
   await press('flow-limit-close-rejected');
   await settled();
   assert.equal(stage('release', 'check')['on-limit'], 'close-rejected');
+});
+
+test('when the file cannot be read again after a write, nothing can be written until a reading succeeds', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  line(root, 'release', 'check');
+  const calls = await slowTool(t, folder, 0);
+  const real = panelServer(root);
+  let failing = 0;
+  let renamed = false;
+  const page = join(root, 'docs', 'release', 'README.md');
+  const session = new FlowSession({ ...real,
+    read: async () => { if (failing > 0) { failing -= 1; throw new Error('no reading'); } return real.read(); },
+    act: async action => {
+      const done = await real.act(action);
+      if (renamed) await writeFile(page, (await readFile(page, 'utf8')).replaceAll('check', 'verify'));
+      failing = 1;
+      return done;
+    } });
+  await session.load();
+  const view = await loadView();
+  const draw = () => view(session);
+  const press = (id: string) => (byId(draw(), id)[0].props.onPress as () => unknown)();
+  const settled = async () => { await pause(700); for (let waited = 0; session.ui.busy && waited < 20000; waited += 50) await pause(50); };
+  await press('flow-card-release');
+  await press('flow-stage-check');
+  await press('flow-rounds-more');
+  await settled();
+  assert.deepEqual(lastArguments(await calls(), 9), ['--rounds 1']);
+  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds-more')[0].props.disabled, byId(draw(), 'flow-reread')[0].props.disabled], [1, true, undefined]);
+  await press('flow-rounds-more');
+  await press('flow-limit-ask');
+  await settled();
+  assert.equal((await calls()).length, 1);
+  await press('flow-reread');
+  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds')[0].props.value, byId(draw(), 'flow-rounds-more')[0].props.disabled], [0, '1', false]);
+  await press('flow-rounds-more');
+  renamed = true;
+  await press('flow-limit-ask');
+  await settled();
+  assert.deepEqual(lastArguments(await calls(), 9), ['--rounds 1', '--rounds 2']);
+  assert.equal(byId(draw(), 'flow-stale').length, 1);
+  await press('flow-reread');
+  await settled();
+  assert.equal((await calls()).length, 2);
+  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-stage-verify').length, byId(draw(), 'flow-form').length], [0, 1, 0]);
+});
+
+test('the redraw button pressed inside the rounds wait opens nothing when its stage is gone from the file read back', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  de(root, 'add', 'release');
+  for (const name of ['build', 'check']) de(root, 'stage', 'add', 'release', name);
+  de(root, 'loop', 'release', 'check', '--back-to', 'build');
+  const calls = await slowTool(t, folder, 0);
+  const real = panelServer(root);
+  const page = join(root, 'docs', 'release', 'README.md');
+  const session = new FlowSession({ ...real, act: async action => {
+    const done = await real.act(action);
+    await writeFile(page, (await readFile(page, 'utf8')).replaceAll('check', 'verify'));
+    return done;
+  } });
+  await session.load();
+  const view = await loadView();
+  const draw = () => view(session);
+  const press = (id: string) => (byId(draw(), id)[0].props.onPress as () => unknown)();
+  await press('flow-card-release');
+  await press('flow-stage-check');
+  await press('flow-rounds-more');
+  await press('flow-draw-start');
+  assert.deepEqual(lastArguments(await calls(), 9), ['--rounds 1']);
+  assert.deepEqual([session.ui.draw, byId(draw(), 'flow-draw').length, byId(draw(), 'flow-stage-verify').length, byId(draw(), 'flow-stage-check').length], [null, 0, 1, 0]);
+});
+
+test('a listing asked for while a write is running is taken after it, so a panel opened then starts from the written value', async t => {
+  const { server, session, press, settled, stage, calls } = await locked(t, 2, root => line(root, 'release', 'check'));
+  await press('flow-card-release');
+  await press('flow-stage-check');
+  await press('flow-rounds-more');
+  await pause(900);
+  assert.equal((await calls()).length, 1);
+  const again = new FlowSession(server);
+  const asked = Date.now();
+  await again.load();
+  assert.equal(again.workflows[0].stages[1].rounds, 1);
+  assert.ok(Date.now() - asked < 20000);
+  await settled();
+  const view = await loadView();
+  const pressAgain = (id: string) => (byId(view(again), id)[0].props.onPress as () => unknown)();
+  await pressAgain('flow-card-release');
+  await pressAgain('flow-stage-check');
+  await pressAgain('flow-rounds-more');
+  await pause(700);
+  for (let waited = 0; again.locked && waited < 20000; waited += 50) await pause(50);
+  assert.deepEqual(lastArguments(await calls(), 9), ['--rounds 1', '--rounds 2']);
+  assert.deepEqual([stage('release', 'check').rounds, session.ui.view], [2, 'release']);
 });

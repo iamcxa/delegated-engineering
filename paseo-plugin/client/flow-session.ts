@@ -60,7 +60,7 @@ export type FlowUi = {
   rounds: string | null; tell: string | null;
   rowError: { rounds?: string; tell?: string };
   note: FlowNote | null;
-  busy: boolean; writing: string | null;
+  busy: boolean; writing: string | null; stale: boolean;
 };
 
 const closed = {
@@ -69,13 +69,14 @@ const closed = {
 } satisfies Partial<FlowUi>;
 
 export class FlowSession {
-  ui: FlowUi = { view: null, ...closed, note: null, busy: false, writing: null };
+  ui: FlowUi = { view: null, ...closed, note: null, busy: false, writing: null, stale: false };
   read: FlowReadResult | undefined;
   failed = false;
   problems: string[] = [];
   private rpc: FlowRpc;
   private changed: () => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private reading = false;
 
   constructor(rpc: FlowRpc, changed: () => void = () => {}) {
     this.rpc = rpc;
@@ -92,7 +93,7 @@ export class FlowSession {
   get flow() { return this.workflows.find(flow => flow.name === this.ui.view); }
   get loop() { return this.flow && loopsOf(this.flow).find(loop => loop.from === this.ui.selLoop); }
   get ready() { return this.read?.state === 'shown'; }
-  get locked() { return this.ui.busy; }
+  get locked() { return this.ui.busy || this.ui.stale; }
 
   undo(workflow: string) {
     return this.read?.state === 'shown' && this.read.committed.includes(workflow)
@@ -113,22 +114,34 @@ export class FlowSession {
     return flow.stages.length > 2 ? '選一個階段，按「拉退回線」' : '先加一個階段';
   }
 
+  // False when the file could not be read again: what is on the screen is then an old reading,
+  // and nothing may be written from it until a reading succeeds.
   async load() {
     try {
-      this.read = await this.rpc.read();
+      const read = await this.rpc.read();
+      const flow = read.state === 'shown' ? read.workflows.find(item => item.name === this.ui.view) : undefined;
+      const problems = flow ? (await this.rpc.check(flow.name)).lines : [];
+      this.read = read;
+      this.problems = problems;
       this.failed = false;
-      const flow = this.flow;
-      if (this.ui.view && !flow) this.ui = { ...this.ui, view: null, ...closed };
-      this.problems = flow ? (await this.rpc.check(flow.name)).lines : [];
+      this.ui = { ...this.ui, stale: false, ...(this.ui.view && !flow ? { view: null, ...closed } : {}) };
     } catch {
       this.failed = true;
+      if (this.read) this.ui = { ...this.ui, stale: true };
     }
     this.changed();
+    return !this.failed;
+  }
+
+  async reread() {
+    if (this.ui.busy || this.reading) return;
+    this.reading = true;
+    try { await this.load(); } finally { this.reading = false; }
   }
 
   // While a write runs nothing else is accepted: the screen is locked until the file is read again.
   private async act(action: FlowAction, what: string | (() => string)): Promise<boolean> {
-    if (!this.ready || this.ui.busy) return false;
+    if (!this.ready || this.locked) return false;
     this.set({ busy: true, note: null, writing: action.kind });
     let done: { exit: number; line: string } | undefined;
     try {
@@ -136,10 +149,11 @@ export class FlowSession {
     } catch {
       done = undefined;
     }
-    await this.load();
+    const fresh = await this.load();
     const line = done && screenLine(done.line || '工具沒有說原因');
     const note: FlowNote = done?.exit === 0
-      ? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}` }
+      ? { kind: 'written', text: fresh ? `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}`
+        : `✓ 已寫入 docs/${action.workflow}/README.md` }
       : { kind: 'refused', line, text: `這次修改沒有寫進去：${line ?? '這個動作沒有送到'}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done?.line, action.workflow)}` };
     this.set({ busy: false, writing: null, note, rowError: {},
       ...(action.kind === 'rounds' ? { rounds: null } : {}), ...(action.kind === 'tell' ? { tell: null } : {}) });
@@ -149,13 +163,14 @@ export class FlowSession {
   // Every control but the round steppers goes through here. A rounds value still inside its wait
   // is written first, and the control's own action follows once that write has been read back.
   private through<T>(run: () => T): T | undefined | Promise<T | undefined> {
-    if (!this.ready || this.ui.busy) return undefined;
+    if (!this.ready || this.locked) return undefined;
     if (this.timer === undefined) return run();
-    return this.commitRounds().then(written => (written ? run() : undefined));
+    const view = this.ui.view;
+    return this.commitRounds().then(written => (written && !this.locked && this.ui.view === view ? run() : undefined));
   }
 
   openNaming() { return this.through(() => this.set({ naming: true, name: '', nameError: '', note: null })); }
-  setName(name: string) { if (!this.ui.busy) this.set({ name }); }
+  setName(name: string) { if (!this.locked) this.set({ name }); }
   submitName() {
     return this.through(async () => {
       const name = this.ui.name.trim();
@@ -167,6 +182,7 @@ export class FlowSession {
 
   open(name: string) {
     return this.through(async () => {
+      if (!this.workflows.some(flow => flow.name === name)) return;
       this.set({ view: name, ...closed, note: null });
       await this.load();
     });
@@ -178,8 +194,8 @@ export class FlowSession {
     });
   }
 
-  openSlot() { return this.through(() => this.set({ ...closed, slot: true, note: null })); }
-  setStageName(stageName: string) { if (!this.ui.busy) this.set({ stageName }); }
+  openSlot() { return this.through(() => { if (this.flow) this.set({ ...closed, slot: true, note: null }); }); }
+  setStageName(stageName: string) { if (!this.locked) this.set({ stageName }); }
   submitStage() {
     return this.through(async () => {
       const flow = this.flow;
@@ -217,7 +233,15 @@ export class FlowSession {
       this.set({ ...closed, selStage: name, note: null });
     });
   }
-  startDraw(from: string) { return this.through(() => this.set({ ...closed, draw: from, note: null })); }
+  startDraw(from: string) {
+    const lined = (flow: FlowWorkflow | undefined) => flow?.stages.find(stage => stage.name === from)?.['feedback-to'] !== undefined;
+    const had = lined(this.flow);
+    return this.through(() => {
+      const names = this.flow?.stages.map(stage => stage.name) ?? [];
+      if (names.indexOf(from) <= 0 || names.indexOf(from) === names.length - 1 || lined(this.flow) !== had) return;
+      this.set({ ...closed, draw: from, note: null });
+    });
+  }
   pickLoop(from: string) {
     return this.through(() => { if (this.flow && loopsOf(this.flow).some(loop => loop.from === from)) this.set({ ...closed, selLoop: from }); });
   }
@@ -227,14 +251,14 @@ export class FlowSession {
   }
 
   setRounds(rounds: string) {
-    if (this.ui.busy) return;
+    if (this.locked) return;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.set({ rounds });
   }
   nudgeRounds(by: number) {
     const loop = this.loop;
-    if (!loop || !this.ready || this.ui.busy) return;
+    if (!loop || !this.ready || this.locked) return;
     const typed = this.ui.rounds?.trim() ?? '';
     const next = (/^[0-9]+$/.test(typed) ? Number(typed) : loop.rounds ?? 0) + by;
     if (next < 1) return;
@@ -244,7 +268,7 @@ export class FlowSession {
   }
   // True when the rounds field now agrees with the file: written, or nothing to write.
   async commitRounds(): Promise<boolean> {
-    if (this.ui.busy) return false;
+    if (this.locked) return false;
     clearTimeout(this.timer);
     this.timer = undefined;
     const { flow, loop } = this;
@@ -268,7 +292,7 @@ export class FlowSession {
     });
   }
 
-  setTell(tell: string) { if (!this.ui.busy) this.set({ tell }); }
+  setTell(tell: string) { if (!this.locked) this.set({ tell }); }
   commitTell() {
     return this.through(async () => {
       const { flow, loop } = this;

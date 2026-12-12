@@ -47,8 +47,10 @@ try {
   factory(localRequire).default({ handle: (contract, run) => handlers.set(contract.name, { contract, run }) });
   const calls = [];
   let slow = 0;
+  let failRead = false;
   const invoke = async ({ name, input }) => {
     const { contract, run } = handlers.get(name);
+    if (name === 'flow.read' && failRead) { failRead = false; throw new Error('no reading'); }
     if (name === 'flow.act') {
       calls.push(input.action.kind + (input.action.rounds ? ` ${input.action.rounds}` : ''));
       if (slow) await new Promise(resolve => setTimeout(resolve, slow));
@@ -189,6 +191,17 @@ try {
       await node('flow-rounds-less').click();
       await node('flow-rounds-less').click();
       await page.getByText('最多修 2 輪').waitFor();
+      await node('flow-rounds-more').click();
+      failRead = true;
+      await node('flow-stale').waitFor();
+      assert.equal(await node('flow-rounds-more').getAttribute('aria-disabled'), 'true');
+      assert.match(await readFile(join(project, 'docs', 'release', 'README.md'), 'utf8'), /rounds: 3\n/);
+      if (out && theme === 'light' && width === 1280) await page.screenshot({ path: join(out, 'light-1280-not-read-again-after-a-write.png'), fullPage: true });
+      await node('flow-reread').click();
+      await node('flow-stale').waitFor({ state: 'detached' });
+      assert.equal(await node('flow-rounds').inputValue(), '3');
+      await node('flow-rounds-less').click();
+      await page.getByText('最多修 2 輪').waitFor();
       slow = 1500;
       await node('flow-rounds').fill('3');
       const other = await node('flow-limit-close-rejected').boundingBox();
@@ -226,7 +239,7 @@ try {
       const file = join(project, 'docs', 'release', 'README.md');
       const whole = await readFile(file, 'utf8');
       assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');
-      assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds 2', 'on-limit', 'rounds 3', 'rounds 4', 'rounds 2', 'rounds 3', 'rounds 2', 'tell']);
+      assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds 2', 'on-limit', 'rounds 3', 'rounds 4', 'rounds 2', 'rounds 3', 'rounds 2', 'rounds 3', 'rounds 2', 'tell']);
       const held = await node('flow-rounds-state').innerText();
       await writeFile(file, whole.replace('### `check`', '### `checked`'));
       await enter('flow-rounds', '3');

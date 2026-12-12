@@ -49,6 +49,7 @@ const said = (text: string) => text.split('\n').map(line => line.trim()).filter(
 export class FlowTool {
   private pluginFolder: () => Promise<string>;
   private folder: Promise<string> | undefined;
+  private last = new Map<string, Promise<unknown>>();
 
   constructor(pluginFolder: () => Promise<string> = installedPluginFolder) {
     this.pluginFolder = pluginFolder;
@@ -66,13 +67,25 @@ export class FlowTool {
     return access(de, constants.X_OK).then(() => ({ de }), () => ({ missing: de }));
   }
 
+  // Calls for one project run one at a time, in the order they arrive, so a listing asked for
+  // while a write is running is taken after that write and never shows the file from before it.
+  private inTurn<T>(root: string, call: () => Promise<T>): Promise<T> {
+    const turn = (this.last.get(root) ?? Promise.resolve()).then(call, call);
+    const settled = turn.catch(() => undefined);
+    this.last.set(root, settled);
+    void settled.then(() => { if (this.last.get(root) === settled) this.last.delete(root); });
+    return turn;
+  }
+
   private async de(root: string, args: string[]) {
     const tool = await this.tool();
     if ('missing' in tool) throw new Error(`missing ${tool.missing}`);
     return run(tool.de, args, root);
   }
 
-  async read(root: string): Promise<FlowReadResult> {
+  read(root: string) { return this.inTurn(root, () => this.listing(root)); }
+
+  private async listing(root: string): Promise<FlowReadResult> {
     const tool = await this.tool();
     if ('missing' in tool) return { state: 'no-tool', missing: tool.missing };
     const project = basename(root);
@@ -85,13 +98,17 @@ export class FlowTool {
     return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name) };
   }
 
-  async check(root: string, workflow: string) {
-    const { exit, stdout, stderr } = await this.de(root, ['flow', 'check', workflow]);
-    return { exit, lines: said(exit === 0 ? '' : stdout + '\n' + stderr) };
+  check(root: string, workflow: string) {
+    return this.inTurn(root, async () => {
+      const { exit, stdout, stderr } = await this.de(root, ['flow', 'check', workflow]);
+      return { exit, lines: said(exit === 0 ? '' : stdout + '\n' + stderr) };
+    });
   }
 
-  async act(root: string, action: FlowAction) {
-    const { exit, stderr } = await this.de(root, flowArguments(action));
-    return { exit, line: said(stderr).join(' ') };
+  act(root: string, action: FlowAction) {
+    return this.inTurn(root, async () => {
+      const { exit, stderr } = await this.de(root, flowArguments(action));
+      return { exit, line: said(stderr).join(' ') };
+    });
   }
 }

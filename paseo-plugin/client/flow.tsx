@@ -286,6 +286,14 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     <View testID="flow-canvas" style={{ flex: wide ? 7 : undefined, minHeight: wide ? 0 : 430, backgroundColor: colors.surface1 }}>
       <View testID="flow-lockable" pointerEvents={dimmed.pointerEvents} style={{ ...dimmed.style, flex: 1, minHeight: 0 }}>{body}</View>
       {shown && noteLine}
+      {shown && ui.stale && !ui.busy && (
+        <View testID="flow-stale" style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginHorizontal: 24, marginBottom: 16 }}>
+          <Text style={strong}>！ 畫面沒有重新讀到檔案，現在顯示的可能是舊的，所以先不能改。</Text>
+          <Pressable testID="flow-reread" accessibilityRole="button" onPress={() => session.reread()} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 6 }}>
+            <Text style={{ ...text, textDecorationLine: 'underline' }}>重新讀取</Text>
+          </Pressable>
+        </View>
+      )}
       {shown && ui.busy && <Text testID="flow-busy" style={{ ...muted, marginHorizontal: 24, marginBottom: 16 }}>寫入中…</Text>}
     </View>
   );
