@@ -27,7 +27,8 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
   --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}; a stage
            with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
            "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`
-           writes when no --tell was given
+           writes when no --tell was given or the stage stores a `tell:` field of its own, which
+           is then printed as it is
   --keep-going   a page the reader refuses, or cannot open or decode, does not stop the listing: the
            other workflows are printed, that page's line goes to stderr (with --json it is listed instead as
            "unreadable": [{"path", "line"}]) and the exit code is 0; with --json a stage's
@@ -291,7 +292,7 @@ def with_tells(flow, only_written):
     for stage in flow["stages"]:
         if only_written:
             stage = {key: value for key, value in stage.items() if key != "tell"}
-        if stage["name"] in flow["tells"]:
+        if stage["name"] in flow["tells"] and "tell" not in stage:
             stage = dict(stage, tell=flow["tells"][stage["name"]])
         stages.append(stage)
     return {"name": flow["name"], "path": flow["path"], "stages": stages, "lines": flow["lines"]}

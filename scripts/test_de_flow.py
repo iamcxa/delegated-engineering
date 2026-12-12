@@ -180,8 +180,9 @@ class FlowShow(unittest.TestCase):
         rows = [row.split() for row in run(root, "flow", "show").stdout.splitlines()]
         self.assertIn("tell=original", next(row for row in rows if row[:1] == ["verify"]))
         self.assertEqual(run(root, "flow", "show").stdout, run(plain, "flow", "show").stdout)
-        shown = lambda where: json.loads(run(where, "flow", "show", "--json").stdout)["workflows"][0]["stages"][2]["tell"]
-        self.assertEqual((shown(root), shown(plain)), ("written", "original"))
+        shown = lambda where, *flag: json.loads(run(where, "flow", "show", "--json", *flag).stdout)["workflows"][0]["stages"][2].get("tell")
+        self.assertEqual((shown(root), shown(plain)), ("original", "original"))
+        self.assertEqual((shown(root, "--keep-going"), shown(plain, "--keep-going")), ("written", None))
 
     def test_keep_going_json_carries_tell_only_from_a_written_bullet(self):
         section = "\n### `verify`\n\n- **feedback-to:** "
@@ -198,7 +199,7 @@ class FlowShow(unittest.TestCase):
             self.assertEqual(tells, {"none": None, "default": None, "written": "written"}, stored)
             legacy = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
             raw = int(stored) if stored.isdigit() else stored
-            self.assertEqual([flow["stages"][2]["tell"] for flow in legacy if flow["name"] != "review"], [raw, raw, "written"])
+            self.assertEqual([flow["stages"][2]["tell"] for flow in legacy if flow["name"] != "review"], [raw, raw, raw])
             self.assertEqual(run(root, "flow", "show").stdout.count(f"tell={stored}"), 3)
 
     def test_unknown_line_refuses_without_partial_output(self):
