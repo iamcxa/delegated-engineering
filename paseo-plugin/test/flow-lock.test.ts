@@ -238,11 +238,12 @@ test('when the file cannot be read again after a write, nothing can be written u
   await press('flow-rounds-more');
   await settled();
   assert.deepEqual(lastArguments(await calls(), 9), ['--rounds 1']);
-  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds-more')[0].props.disabled, byId(draw(), 'flow-reread')[0].props.disabled], [1, true, undefined]);
   await press('flow-rounds-more');
   await press('flow-limit-ask');
   await settled();
   assert.equal((await calls()).length, 1);
+  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds-more')[0].props.disabled, byId(draw(), 'flow-reread').length], [1, true, 1]);
+  assert.equal(byId(draw(), 'flow-reread')[0].props.disabled, undefined);
   await press('flow-reread');
   assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds')[0].props.value, byId(draw(), 'flow-rounds-more')[0].props.disabled], [0, '1', false]);
   await press('flow-rounds-more');
