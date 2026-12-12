@@ -8,6 +8,7 @@ sys.dont_write_bytecode = True
 from de_version import check_version
 from de_dispatch import command as dispatch_model
 from de_walk import check_walk
+from de_handoff import check_handoff
 from de_title import check_title
 from de_merge import merge
 from de_rulings import check_rulings
@@ -25,6 +26,7 @@ SUBCOMMANDS = {
     ("check", "title"): check_title,
     ("check", "version"): check_version,
     ("check", "walk"): check_walk,
+    ("check", "handoff"): check_handoff,
     ("check", "map"): check_map,
     ("check", "docs"): check_docs,
     ("check", "tests"): check_tests,
