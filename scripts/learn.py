@@ -755,13 +755,15 @@ def main(argv):
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
         if hook:
+            where = rest[0] if rest else "."
+            session = Path(git(where, "rev-parse", "--show-toplevel") or where).resolve()
             try:
                 for slug in waiting_changes(project):
                     print(f"First officer: put learn/{slug} to the council.")
             except SystemExit:
                 pass
             try:
-                print(subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "behind", str(project)],
+                print(subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "behind", str(session)],
                                      capture_output=True, text=True, timeout=BEHIND_TIMEOUT).stdout, end="")
             except (OSError, subprocess.SubprocessError):
                 pass
