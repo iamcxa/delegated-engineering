@@ -79,12 +79,12 @@ Holds (Node tests in `scripts/de_map.test.mjs`, not run by CI): `progress joins 
 
 ### `de merge <owner/repo> <number> <head>`
 
-Reads the pull request with `gh api`, then squash-merges it with `gh api -X PUT .../merge`, sending the head sha as the guard, the pull request title plus ` (#<number>)` as the commit title and an empty commit message. It prints the merge commit id.
+Reads the pull request with `gh api`, reads GitHub's comparison of its base branch with the head, then squash-merges it with `gh api -X PUT .../merge`, sending the head sha as the guard, the pull request title plus ` (#<number>)` as the commit title and an empty commit message. It prints the merge commit id.
 - Exit 0: merged.
-- Exit 1 with one line: the title fails the title check or has leading or trailing whitespace; the pull request head is not the given head; GitHub refuses with a message; or `merged` is false.
-- Exit 2: wrong argument count or shape (the repository, a positive number, a 40-hex head), `gh` missing or timing out, or an answer that cannot be read. After a failed merge call it says the merge may have happened and the state must be read before a second try.
+- Exit 1 with one line: the title fails the title check or has leading or trailing whitespace; the pull request head is not the given head; the head is behind its base branch by one commit or more (the branch must be brought up to date with its base and the checks run again on the new head); GitHub refuses with a message; or `merged` is false.
+- Exit 2: wrong argument count or shape (the repository, a positive number, a 40-hex head), `gh` missing or timing out, or an answer that cannot be read, the base branch name or the comparison included. After a failed merge call it says the merge may have happened and the state must be read before a second try.
 
-Holds: a title is passed to `gh` as one literal argument, never through a shell (`test_shell_metacharacters_are_single_literal_arguments`, `test_special_prefixes_are_one_literal_argument`); a refused title or a moved head sends no PUT (`test_invalid_title_is_refused_without_put`, `test_moved_head_is_refused_without_put`, `test_leading_space_title_is_refused`); bad arguments exit 2 without running `gh` (`test_wrong_arguments_exit_two_without_gh`); a refusal exits 1 (`test_merge_refusal_exits_one`); an unreadable answer after a PUT exits 2 with the warning (`test_unreadable_successful_merge_warns_before_retry`).
+Holds: a title is passed to `gh` as one literal argument, never through a shell (`test_shell_metacharacters_are_single_literal_arguments`, `test_special_prefixes_are_one_literal_argument`); a refused title, a moved head, a head behind its base or an unreadable comparison sends no PUT (`test_invalid_title_is_refused_without_put`, `test_moved_head_is_refused_without_put`, `test_leading_space_title_is_refused`, `test_head_behind_base_is_refused_without_put`, `test_unreadable_comparison_exits_two_without_put`); bad arguments exit 2 without running `gh` (`test_wrong_arguments_exit_two_without_gh`); a refusal exits 1 (`test_merge_refusal_exits_one`); an unreadable answer after a PUT exits 2 with the warning (`test_unreadable_successful_merge_warns_before_retry`).
 
 ### `de dispatch model --level <simple|medium|complex> --role <build|test|verify|review> --family <claude|codex|gemini>`
 
