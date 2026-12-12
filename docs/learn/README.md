@@ -53,6 +53,13 @@ The change is approved and, once built, in force; tasks run under it. One trial 
 
 Terminal. `verdict: PASSED` when the expected number moved, none got worse and no task came back: the change stays. `verdict: REJECTED` otherwise: the change is reverted by a development task and the numbers are written here. Either way one line goes under `## Kept` or `## Reverted` of `LEARNING.md`.
 
+## Where a change lands
+
+In this plugin's own repository (its root has `.claude-plugin/plugin.json` named `delegated-engineering`) a change is made where it is written, and nothing in this section applies. In any other project a change at `proposed` lands in one of two places.
+
+- **The project's own way of working.** A line added, changed or removed in its root `AGENTS.md` or `CLAUDE.md`, built as a development task there; the council or the Captain rules it as above.
+- **A plugin path** (a skill, a workflow page, `PROTOCOL.md`, a script, a hook). It is never changed in the project, whose pages are rewritten at upgrade. It goes to the Captain as one Question (PROTOCOL 6), because opening anything upstream is an outward action (H2). On his yes the project's agent opens a pull request on `iamcxa/delegated-engineering` from a fork, after `python3 -B -m unittest discover -s scripts -p 'test_*.py'` passed on it. The pull request carries no name, machine path, tracker id or record of the project; the `Hurt:` lines it answers are quoted without them. When it cannot open one (no fork, the tests fail, the change is more than one line), it opens an issue there with the same evidence.
+
 ## The nightly pass
 
 Run by a fresh worker who did none of the work it reads, on a timer, or by hand.
