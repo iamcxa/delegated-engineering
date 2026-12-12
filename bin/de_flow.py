@@ -309,7 +309,7 @@ class Refuse(Exception):
 LOOP_KEYS = ("feedback-to", "rounds", "on-limit")
 ON_LIMIT = ("ask", "close-rejected")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
-STAGE_HEADING = re.compile(r" {0,3}### `([^`]+)`[ \t]*")
+STAGE_HEADING = re.compile(r" {0,3}###[ \t]+`([^`]+)`[ \t]*")
 START_DONE = [{"name": "start", "initial": True}, {"name": "done", "terminal": True}]
 USAGE = {
     "add": "usage: de flow add <name> [root]",
@@ -390,7 +390,7 @@ def fenced_lines(lines, fence):
         if marker:
             inside[i] = True
             opened = (marker[1][0], len(marker[1]))
-        elif re.match(r" {0,3}#{1,3} ", text):
+        elif re.match(r" {0,3}#{1,3}[ \t]", text):
             heads.append(i)
     return inside, heads
 
@@ -647,7 +647,7 @@ def clause_holds(text, value):
     return lead[1] == str(value) if lead else holds(text, value)
 
 
-def clause_text(key, value, stage, target, tell):
+def clause_text(key, value, stage, tell):
     if key == "feedback-to":
         sentence = tell or f"work rejected at `{stage}` goes back here."
     elif key == "rounds":
@@ -728,7 +728,7 @@ def flow_loop(args):
             continue
         if len(found.get(key, [])) > 1:
             raise Refuse(f"{page.relative}: stage {stage} has two clauses for {key}")
-        text = clause_text(key, shown[key], stage, target, tell if key == "feedback-to" else None)
+        text = clause_text(key, shown[key], stage, tell if key == "feedback-to" else None)
         if key not in found:
             new_clauses.append(page.line(text))
             written[key] = text
@@ -756,12 +756,14 @@ def problems_of(root, name):
     except (FileNotFoundError, NotADirectoryError):
         raise Refuse(f"no workflow {name} under docs/")
     except UnicodeError:
-        return [f"{relative}: the page is not UTF-8 text"], False
+        return [f"{relative}: the page is not UTF-8 text"]
+    except OSError as error:
+        return [f"{relative}: the page cannot be read: {error.strerror or error}"]
     entries = {}
     try:
         parsed = parse_page(normal, relative, entries)
     except PageError as error:
-        return [str(error)], False
+        return [str(error)]
     if parsed is None:
         raise Refuse(f"{relative} is not a workflow page: no stages block")
     found, data = parsed
@@ -808,7 +810,13 @@ def problems_of(root, name):
                 out.append(f"{relative}: stage {stage}: clause {key} has no field")
             elif clauses and not clause_holds(clauses[0], state[key]):
                 out.append(f"{relative}: stage {stage}: clause {key} does not hold the value {quote(state[key])}")
-    return out, True
+    for heading, spans in sections.items():
+        for span in ([] if heading in names else spans):
+            for i in range(span[0] + 1, span[1]):
+                match = None if inside[i] else CLAUSE.fullmatch(lines[i].rstrip("\n"))
+                if match and match[1] in LOOP_KEYS:
+                    out.append(f"{relative}: section {heading}: clause {match[1]} has no stage")
+    return out
 
 
 @guarded
@@ -817,7 +825,7 @@ def flow_check(args):
     name = positional[0]
     check_name(name, "workflow name")
     root = root_folder(positional[1] if len(positional) > 1 else ".")
-    out, _ = problems_of(root, name)
+    out = problems_of(root, name)
     try:
         done = subprocess.run(["spacedock", "status", "--validate", "--workflow-dir", f"docs/{name}"],
                               cwd=root, capture_output=True, text=True, timeout=60)

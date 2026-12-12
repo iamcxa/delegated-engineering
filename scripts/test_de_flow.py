@@ -765,13 +765,18 @@ class FlowWrite(unittest.TestCase):
             self.assertEqual(len([r for r in rows if r[:len(command)] == command]), 1, command)
         self.assertIn(["[root]", "is"], [row[:2] for row in rows])
 
+    def rounds_line(self, text):
+        return next(i for i, line in enumerate(text.split("\n")) if line.startswith("- **rounds:**"))
+
     def test_a_clause_leading_with_another_value_is_a_problem_and_is_replaced(self):
         root = self.built()
         page = self.page(root)
         good = page.read_text()
-        wrong = good.replace("`2`: at most 2 returns", "`9`: at most 9 (old limit was 2); allow 9 returns")
-        self.assertNotEqual(wrong, good)
-        page.write_text(wrong)
+        lines = good.split("\n")
+        at = self.rounds_line(good)
+        lines[at] = lines[at].replace("`2`", "`9`", 1)
+        page.write_text("\n".join(lines))
+        self.assertNotEqual(page.read_text(), good)
         result = run_bare(root, "flow", "check", "release")
         self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
         self.ok(root, "flow", "loop", "release", "check", "--rounds", "2")
@@ -781,11 +786,45 @@ class FlowWrite(unittest.TestCase):
     def test_a_hand_written_clause_without_a_leading_value_still_passes(self):
         root = self.built()
         page = self.page(root)
-        text = page.read_text().replace("`2`: at most 2 returns; after that `on-limit` applies.", "at most 2 returns")
+        lines = page.read_text().split("\n")
+        lines[self.rounds_line("\n".join(lines))] = "- **rounds:** at most 2 returns"
+        text = "\n".join(lines)
         page.write_text(text)
         self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
         self.ok(root, "flow", "loop", "release", "check", "--rounds", "2")
         self.assertEqual(page.read_text(), text)
+
+    def test_a_heading_followed_by_a_tab_ends_the_section(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "last")
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `done`", b"###\t`done`"))
+        self.ok(root, "flow", "loop", "release", "last", "--back-to", "start", "--rounds", "1", "--on-limit", "ask")
+        lines = self.lines(root)
+        last = lines.index("### `last`")
+        done = lines.index("###\t`done`")
+        clauses = [i for i, line in enumerate(lines) if line.startswith("- **") and i > last]
+        self.assertEqual(len(clauses), 3)
+        self.assertTrue(all(last < i < done for i in clauses))
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_check_reports_loop_clauses_under_a_heading_with_no_stage(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes() + b"\n### `ghost`\n\n- **rounds:** `2`: at most 2 returns.\n")
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertIn("ghost", result.stdout)
+
+    @unittest.skipIf(IS_ROOT, "root reads everything")
+    def test_check_reports_an_unreadable_page_as_a_problem(self):
+        root = self.built()
+        page = self.page(root)
+        page.chmod(0)
+        self.addCleanup(page.chmod, 0o644)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertEqual(run_bare(root, "flow", "check", "nope").returncode, 2)
 
     def test_a_stage_name_the_reader_cannot_take_is_refused_with_a_reason(self):
         root = self.built()
