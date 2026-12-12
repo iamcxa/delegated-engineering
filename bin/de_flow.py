@@ -309,7 +309,7 @@ class Refuse(Exception):
 LOOP_KEYS = ("feedback-to", "rounds", "on-limit")
 ON_LIMIT = ("ask", "close-rejected")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
-STAGE_HEADING = re.compile(r" {0,3}###[ \t]+`([^`]+)`[ \t]*")
+STAGE_HEADING = re.compile(r"### `([^`]+)`[ \t]*")
 START_DONE = [{"name": "start", "initial": True}, {"name": "done", "terminal": True}]
 USAGE = {
     "add": "usage: de flow add <name> [root]",
@@ -787,6 +787,8 @@ def problems_of(root, name):
                 match = None if inside[i] else CLAUSE.fullmatch(lines[i].rstrip("\n"))
                 if match and match[1] in LOOP_KEYS:
                     found_clauses.setdefault(match[1], []).append(match[2])
+        if not sections.get(stage) and any(key in state for key in LOOP_KEYS):
+            out.append(f"{relative}: stage {stage} has no ### section")
         if "feedback-to" in state:
             target = state["feedback-to"]
             if target not in names:
@@ -804,7 +806,7 @@ def problems_of(root, name):
             clauses = found_clauses.get(key, [])
             if len(clauses) > 1:
                 out.append(f"{relative}: stage {stage}: two clauses for {key}")
-            elif key in state and not clauses:
+            elif key in state and not clauses and sections.get(stage):
                 out.append(f"{relative}: stage {stage}: field {key} has no clause")
             elif key not in state and clauses:
                 out.append(f"{relative}: stage {stage}: clause {key} has no field")

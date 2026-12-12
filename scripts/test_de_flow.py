@@ -808,6 +808,16 @@ class FlowWrite(unittest.TestCase):
         self.assertTrue(all(last < i < done for i in clauses))
         self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
 
+    def test_a_stage_heading_with_a_tab_is_no_stage_section(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `check`", b"###\t`check`"))
+        for args in (("loop", "release", "check", "--rounds", "3"), ("stage", "add", "release", "check")):
+            self.refused(root, "flow", *args)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertIn("section", result.stdout)
+
     def test_check_reports_loop_clauses_under_a_heading_with_no_stage(self):
         root = self.built()
         page = self.page(root)
