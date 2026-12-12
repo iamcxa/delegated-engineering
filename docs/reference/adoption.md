@@ -12,7 +12,7 @@ claims:
   - CHANGELOG.md
   - .github/workflows/*.yml
   - .github/CODEOWNERS
-  - LEARNING.md
+  - workflows/learn/LEARNING.template.md
   - OUTCOMES.md
   - .delegated-engineering.yaml
 ---
@@ -97,7 +97,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 
 ## Versions and release
 
-One version, `0.4.0` at this writing, is held in four places: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the plugin entry of `.claude-plugin/marketplace.json`, and `.release-please-manifest.json`. release-please updates all four from conventional commit titles on `main`; `CHANGELOG.md` is its output. A squash-merge title that release-please cannot parse drops the change from the changelog, which is why `bin/de check title` runs in `.github/workflows/pr-title.yml`.
+One version is held in four places: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the plugin entry of `.claude-plugin/marketplace.json`, and `.release-please-manifest.json`. release-please updates all four from conventional commit titles on `main`; `CHANGELOG.md` is its output. A squash-merge title that release-please cannot parse drops the change from the changelog, which is why `bin/de check title` runs in `.github/workflows/pr-title.yml`.
 
 CI runs the unit tests under `scripts/` (`ci.yml`), the title check, and the private-marker scan on a pull request, plus the test-assertion check when test files change. `.github/workflows/release-install.yml` runs when a release is published, by hand with a tag, and on a pull request that changes it, `install.sh` or `bin/de_pages.py`: on a clean runner it installs the previous release, adopts a sample project, upgrades with the target's `install.sh`, and checks one plugin entry at the target's version, each page equal to what the target generates, and `spacedock state new` and `status` for all five workflows. On a release or a by-hand run a failure opens one issue naming the tag and the failed step. `bin/de check version` compares the running plugin with the installed one. A release, and any change to `PROTOCOL.md`, `hooks/`, `scripts/learn.py` or `workflows/learn/`, needs the Captain's first-hand word before merge (PROTOCOL 11; `.github/CODEOWNERS`). A version release does not when the project's root `AGENTS.md` names a scheduled release job, as this repository's names `.github/workflows/release-merge.yml`: once a day, or on a manual run, it merges the release pull request if every check on it passed.
 

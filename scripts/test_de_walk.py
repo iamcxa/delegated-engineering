@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -39,6 +40,47 @@ class WalkTests(unittest.TestCase):
             with self.subTest(report=report, scope=s):
                 self.assertEqual(self.run_card(s, report), expected)
         self.assertEqual(self.run_card(scope, '', '## Stage Report: verify\nWalk run: user | v1 | proof | see it'), (1, 'see it\n'))
+
+    def listing(self, scope, report):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / 'card.md'
+            card.write_text('## Scope\n' + scope + '\n## Stage Report: verify\n' + report, encoding='utf-8')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = walk.check_walk(Path('.'), ['--json', str(card)])
+            return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_listing_marks_each_owed_criterion(self):
+        scope = 'Walk: agent | one\nWalk: user | two\nWalk: agent | three\nWalk: agent | four'
+        report = '\n'.join([
+            'Walk run: agent | v1 | proof | one',
+            'Walk run: agent | v1 | proof | two',
+            'Walk run: none | unavailable | three',
+            'Walk run: none | | four',
+        ])
+        code, rows = self.listing(scope, report)
+        self.assertEqual(code, 0)
+        self.assertEqual([(r['reader'], r['criterion'], r['status']) for r in rows], [
+            ('agent', 'one', 'walked'), ('user', 'two', 'outstanding'),
+            ('agent', 'three', 'declined'), ('agent', 'four', 'outstanding')])
+        self.assertEqual(self.listing('Proof: command', ''), (0, []))
+
+    def test_listing_agrees_with_the_verdict(self):
+        scope = 'Walk: agent | a\nWalk: user | b\nWalk: agent | c | d'
+        for report in ('', 'Walk run: agent | v | e | a', 'Walk run: agent | v | e | a\nWalk run: user | v | e | b',
+                       'Walk run: none | why | a\nWalk run: none | why | b'):
+            with self.subTest(report=report):
+                _, rows = self.listing(scope, report)
+                code, printed = self.run_card(scope, report)
+                self.assertEqual(code == 0, all(r['status'] != 'outstanding' for r in rows))
+                if code:
+                    self.assertEqual(len(printed.splitlines()), sum(r['status'] == 'outstanding' for r in rows))
+
+    def test_listing_needs_one_card(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(walk.check_walk(Path('.'), ['--json']), 2)
+            self.assertEqual(walk.check_walk(Path('.'), ['--json', '/no/such/card']), 2)
 
     def test_errors(self):
         for args in ([], ['/no/such/card']):

@@ -37,7 +37,7 @@ def merge(plugin_root, args):
         if (not isinstance(base, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*', base)
                 or '..' in base or any(part == '.' for part in base.split('/'))):
             raise ValueError('cannot read base branch')
-        # GitHub answers a tag of the same name when the branch is gone; the full ref makes that a 404. Not tested against GitHub.
+        # GitHub answers a tag of the same name when the branch is gone; the full ref makes that a 404. Not tested in the suite: the stand-in answers the same whatever ref is asked.
         # An answer nested too deep to parse is left untested; it returns 2 before the merge call.
         result = subprocess.run(['gh', 'api', f'repos/{repo}/compare/refs/heads/{base}...{head}'],
                                 capture_output=True, text=True, timeout=60)

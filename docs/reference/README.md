@@ -11,9 +11,9 @@ The detail behind the [architecture pictures](../architecture.md). Each page bel
 
 ## How this baseline is kept
 
-These are the owner's rules. The [documentation workflow](../docs/README.md) carries them out, one card per page and merged change; nothing yet matches a change to a reference page by machine.
+These are the owner's rules. The [documentation workflow](../docs/README.md) takes a stale page that reaches main anyway, one card per page and merged change; `de check docs` names the pages a change's claimed paths touch, and its verify reads them.
 
-- A reference page is updated after the change it describes is merged, by a worker that did not build the change.
+- A change's builder fixes, in the same pull request, each page its verify names (a sentence the change made false, or a fact it introduced that the page's own sections should state and do not). A page that is still stale when its change reaches main is updated by a worker that did not build the change.
 - A change that departs from what a page rules is decided first through a decision record in [`docs/adr/`](../adr/), then the page is updated.
 - Each page lists the paths it governs under `claims:` and ends with `## Checks`.
 
