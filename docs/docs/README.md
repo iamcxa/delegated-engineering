@@ -36,7 +36,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `page` (the refere
 
 ### `claim`
 
-The first officer opens the update when a merged change touches a path a page lists under `claims:`.
+The first officer opens the update when a reference page is found false or incomplete on main: at a release, or after a change whose verify did not catch it. A page its change's verify named is fixed by that change's builder in the same pull request and needs no card.
 
 - **Outputs:** `page` and `change` set; one line saying what the change did to what the page governs. When the change departs from what the page rules and no decision record covers it, the card stops here and the departure goes to him as a decision record; the update resumes when it is accepted.
 - **Good:** one page and one change on a card.
