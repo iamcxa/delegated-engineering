@@ -1,8 +1,13 @@
 import contextlib
+import difflib
+import hashlib
 import importlib.util
 import io
 import json
 import os
+import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -332,6 +337,529 @@ class FlowShow(unittest.TestCase):
 
         with patch.object(Path, "read_text", read_text):
             self.refuses_in_process(root)
+
+
+NO_SPACEDOCK = {**os.environ, "PATH": "/nonexistent"}
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def run_bare(cwd, *args):
+    return subprocess.run([sys.executable, "-B", str(DE), *args], cwd=cwd, env=NO_SPACEDOCK,
+                          capture_output=True, text=True, timeout=30)
+
+
+def tree(root):
+    out = []
+    for folder, dirs, files in os.walk(root):
+        for name in sorted(dirs + files):
+            path = os.path.join(folder, name)
+            info = os.lstat(path)
+            digest = None
+            if stat.S_ISREG(info.st_mode):
+                try:
+                    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+                except OSError:
+                    digest = "unreadable"
+            out.append((os.path.relpath(path, root), info.st_mode, digest))
+    return sorted(out)
+
+
+def stages(root, name="release"):
+    flows = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
+    return next(flow for flow in flows if flow["name"] == name)
+
+
+class FlowWrite(unittest.TestCase):
+    def scratch(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
+    def ok(self, root, *args, runner=run_bare):
+        result = runner(root, *args)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), args)
+        return result
+
+    def built(self, runner=run_bare):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release", runner=runner)
+        self.ok(root, "flow", "stage", "add", "release", "check", runner=runner)
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "start", "--rounds", "2",
+                "--on-limit", "ask", "--tell", "fix the failed checks and send it back", runner=runner)
+        return root
+
+    def page(self, root, name="release"):
+        return root / "docs" / name / "README.md"
+
+    def refused(self, root, *args):
+        before = tree(root)
+        result = run_bare(root, *args)
+        self.assertEqual((result.returncode, result.stdout), (2, ""), args)
+        self.assertEqual(len(result.stderr.splitlines()), 1, args)
+        self.assertEqual(tree(root), before, args)
+
+    def test_build_by_commands_alone(self):
+        root = self.built()
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
+        flow = stages(root)
+        self.assertEqual([s["name"] for s in flow["stages"]], ["start", "check", "done"])
+        self.assertEqual(flow["stages"][1], {"name": "check", "feedback-to": "start", "rounds": 2, "on-limit": "ask"})
+        self.assertEqual([l for l in flow["lines"] if l["kind"] == "feedback-to"],
+                         [{"from": "check", "to": "start", "kind": "feedback-to"}])
+
+    @unittest.skipUnless(shutil.which("spacedock"), "spacedock is not installed")
+    def test_spacedock_validates_the_built_page(self):
+        root = self.built()
+        done = subprocess.run(["spacedock", "status", "--validate", "--workflow-dir", "docs/release"],
+                              cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "VALID"))
+        self.assertEqual(run(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_two_projects_give_the_same_bytes_and_a_rerun_changes_nothing(self):
+        first, second = self.built(), self.built()
+        self.assertEqual(self.page(first).read_bytes(), self.page(second).read_bytes())
+        before = tree(first)
+        again = ["flow", "loop", "release", "check", "--back-to", "start", "--rounds", "2",
+                 "--on-limit", "ask", "--tell", "fix the failed checks and send it back"]
+        self.ok(first, *again)
+        self.ok(first, "flow", "loop", "release", "check", "--rounds", "2")
+        self.assertEqual(tree(first), before)
+        for args in (("flow", "add", "release"), ("flow", "stage", "add", "release", "check")):
+            self.refused(first, *args)
+
+    def test_loop_changes_a_value_and_keeps_a_hand_written_clause(self):
+        root = self.built()
+        page = self.page(root)
+        text = page.read_text().replace("`ask`: when the returns are used up, stop and ask before any further return.",
+                                        "`ask`: hand written")
+        page.write_text(text)
+        self.ok(root, "flow", "loop", "release", "check", "--on-limit", "ask")
+        self.assertEqual(page.read_text(), text)
+        self.ok(root, "flow", "loop", "release", "check", "--rounds", "3", "--on-limit", "close-rejected")
+        self.assertEqual(stages(root)["stages"][1]["rounds"], 3)
+        self.assertEqual(stages(root)["stages"][1]["on-limit"], "close-rejected")
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+        self.assertEqual(len(page.read_text().splitlines()), len(text.splitlines()))
+
+    def test_tell_rewrites_only_the_feedback_clause(self):
+        root = self.built()
+        before = self.page(root).read_text().splitlines()
+        self.ok(root, "flow", "loop", "release", "check", "--tell", "send it back")
+        after = self.page(root).read_text().splitlines()
+        changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        self.assertEqual((len(before), len(changed)), (len(after), 1))
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_stage_add_places_stage_and_section(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "ship", "--after", "start")
+        self.ok(root, "flow", "stage", "add", "release", "last")
+        flow = stages(root)
+        self.assertEqual([s["name"] for s in flow["stages"]], ["start", "ship", "check", "last", "done"])
+        lines = self.page(root).read_text().splitlines()
+        heads = [l for l in lines if l.startswith("### ")]
+        self.assertEqual([h.strip("#` ") for h in heads], ["start", "ship", "check", "last", "done"])
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_patch_on_a_copy_of_the_adopted_page_adds_lines_inside_one_stage(self):
+        root = self.scratch()
+        (root / "docs" / "dev").mkdir(parents=True)
+        original = (ROOT / "docs" / "dev" / "README.md").read_bytes()
+        self.page(root, "dev").write_bytes(original)
+        self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "ask")
+        old = original.decode().split("\n")
+        new = self.page(root, "dev").read_bytes().decode().split("\n")
+        ops = [op for op in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if op[0] != "equal"]
+        self.assertTrue(ops)
+        self.assertEqual({op[0] for op in ops}, {"insert"})
+        entry = next(i for i, l in enumerate(new) if l == "    - name: verify")
+        entry_end = next(i for i in range(entry + 1, len(new)) if new[i].startswith("    - "))
+        head = next(i for i, l in enumerate(new) if l == "### `verify`")
+        head_end = next(i for i in range(head + 1, len(new)) if new[i].startswith("### "))
+        for _, _, _, start, end in ops:
+            self.assertTrue(entry < start and end <= entry_end or head < start and end <= head_end, (start, end))
+        fields = stages(root, "dev")["stages"][2]
+        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("build", 2, "ask"))
+        self.assertEqual(len(run_bare(root, "flow", "check", "dev").stdout.splitlines()), 1)
+
+    @unittest.skipUnless(shutil.which("spacedock") and shutil.which("git"), "spacedock or git is absent")
+    def test_spacedock_validates_the_patched_adopted_page(self):
+        root = self.scratch()
+        (root / "docs" / "dev").mkdir(parents=True)
+        self.page(root, "dev").write_bytes((ROOT / "docs" / "dev" / "README.md").read_bytes())
+        subprocess.run(["git", "init", "-q", "-b", "spacedock-state/dev", "docs/dev/.spacedock-state"],
+                       cwd=root, check=True)
+        self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "ask")
+        done = subprocess.run(["spacedock", "status", "--validate", "--workflow-dir", "docs/dev"],
+                              cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "VALID"))
+
+    def test_crlf_page_keeps_its_line_ends(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"\n", b"\r\n"))
+        self.ok(root, "flow", "stage", "add", "release", "ship", "--after", "start")
+        self.ok(root, "flow", "loop", "release", "ship", "--back-to", "start", "--rounds", "1")
+        raw = page.read_bytes()
+        self.assertEqual((raw.count(b"\n"), raw.count(b"\r")), (raw.count(b"\r\n"), raw.count(b"\r\n")))
+        self.assertEqual([s["name"] for s in stages(root)["stages"]], ["start", "ship", "check", "done"])
+
+    def test_mixed_line_ends_are_refused(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"\n", b"\r\n", 3))
+        self.refused(root, "flow", "stage", "add", "release", "ship")
+
+    def test_headings_inside_a_code_fence_are_not_sections(self):
+        root = self.built()
+        page = self.page(root)
+        raw = page.read_bytes().decode()
+        page.write_bytes(raw.replace("### `check`", "```\n### `check`\n```\n\n### `check`", 1).encode())
+        self.ok(root, "flow", "loop", "release", "check", "--rounds", "5")
+        self.assertEqual(stages(root)["stages"][1]["rounds"], 5)
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_last_section_without_a_final_line_end(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().rstrip(b"\n"))
+        self.ok(root, "flow", "stage", "add", "release", "ship")
+        self.assertEqual([s["name"] for s in stages(root)["stages"]], ["start", "check", "ship", "done"])
+
+    def test_refusals_write_nothing(self):
+        root = self.built()
+        cases = [("add", "Release"), ("add", "a"), ("add", "-x"), ("add", "a_b"), ("add", "release"),
+                 ("add", "x", str(root / "nope")), ("stage", "add", "release", "Bad"), ("stage", "add", "release", "check"),
+                 ("stage", "add", "release", "on"), ("stage", "add", "release", "1a"), ("stage", "add", "nope", "x"),
+                 ("stage", "add", "release", "x", "--after", "done"), ("stage", "add", "release", "x", "--after", "nope"),
+                 ("stage", "add", "release", "x", "--after"), ("stage", "add", "release", "x", "--bogus", "y"),
+                 ("stage", "add", "release", "x", "--after", "start", "--after", "start"),
+                 ("loop", "release", "check"), ("loop", "nope", "check", "--rounds", "1"),
+                 ("loop", "release", "nope", "--rounds", "1"),
+                 ("loop", "release", "check", "--back-to", "check"), ("loop", "release", "check", "--back-to", "done"),
+                 ("loop", "release", "check", "--back-to", "nope"), ("loop", "release", "start", "--rounds", "1"),
+                 ("loop", "release", "start", "--tell", "x"), ("loop", "release", "start", "--back-to", "start"),
+                 ("loop", "release", "check", "--tell", "two\nlines"), ("loop", "release", "check", "--tell", "a\u2028b"),
+                 ("loop", "release", "check", "--tell", "  "), ("loop", "release", "check", "--on-limit", "stop"),
+                 ("loop", "release", "check", "--on-limit", "Ask"), ("check", "nope"), ("check", "release", "a", "b")]
+        for rounds in ("0", "-1", "1.5", "x", "", "\u0663", "01", " 2", "2 "):
+            cases.append(("loop", "release", "check", "--rounds", rounds))
+        for args in cases:
+            with self.subTest(args=args):
+                self.refused(root, "flow", *args)
+
+    def test_refusals_on_a_page_that_does_not_fit(self):
+        root = self.built()
+        page = self.page(root)
+        good = page.read_bytes()
+        damaged = {
+            "unknown line": good.replace(b"  states:\n", b"  states:\n    - name: aa\n      note: {a: b}\n", 1),
+            "no section": good.replace(b"### `check`", b"### `chec`"),
+            "two sections": good + b"\n### `check`\n\nagain\n",
+        }
+        for label, data in damaged.items():
+            with self.subTest(label=label):
+                page.write_bytes(data)
+                self.refused(root, "flow", "loop", "release", "check", "--rounds", "9")
+        page.write_bytes(good.replace(b"### `check`", b"### `chec`").replace(b"### `done`", b"### `don`"))
+        self.refused(root, "flow", "stage", "add", "release", "ship")
+        page.write_bytes(good + b"\n### `done`\n\nagain\n")
+        self.refused(root, "flow", "stage", "add", "release", "ship")
+        page.write_bytes(b"\xff\xfe")
+        self.refused(root, "flow", "loop", "release", "check", "--rounds", "9")
+        page.write_bytes(b"---\ntitle: x\n---\n")
+        self.refused(root, "flow", "stage", "add", "release", "ship")
+        self.refused(root, "flow", "check", "release")
+
+    def test_stage_add_needs_a_neighbour_with_a_section(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().split(b"## Stages")[0])
+        self.refused(root, "flow", "stage", "add", "release", "ship")
+
+    @unittest.skipIf(IS_ROOT, "root reads and writes everything")
+    def test_unreadable_or_unwritable_pages_are_refused(self):
+        root = self.built()
+        page = self.page(root)
+        for mode in (0o444, 0):
+            with self.subTest(mode=mode):
+                page.chmod(mode)
+                self.addCleanup(page.chmod, 0o644)
+                self.refused(root, "flow", "loop", "release", "check", "--rounds", "9")
+                self.refused(root, "flow", "stage", "add", "release", "ship")
+                page.chmod(0o644)
+        folder = page.parent
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        self.refused(root, "flow", "loop", "release", "check", "--rounds", "9")
+        folder.chmod(0o755)
+        docs = root / "docs"
+        docs.chmod(0o555)
+        self.addCleanup(docs.chmod, 0o755)
+        self.refused(root, "flow", "add", "other")
+
+    def test_add_into_a_file_named_docs_is_refused_and_leaves_no_folder(self):
+        root = self.scratch()
+        (root / "docs").write_text("x")
+        self.refused(root, "flow", "add", "release")
+
+    def test_a_killed_write_leaves_the_old_page(self):
+        root = self.built()
+        before = tree(root)
+        code = ("import sys, os, importlib.util\n"
+                "spec = importlib.util.spec_from_file_location('de_flow', sys.argv[1])\n"
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                "os.replace = lambda *a: os.kill(os.getpid(), 9)\n"
+                "sys.exit(m.flow_loop(None, ['release', 'check', '--rounds', '7']))\n")
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(ROOT / "bin" / "de_flow.py")], cwd=root,
+                              capture_output=True, timeout=30)
+        self.assertEqual(done.returncode, -signal.SIGKILL)
+        after = tree(root)
+        page = os.path.join("docs", "release", "README.md")
+        self.assertEqual([r for r in after if r[0] == page], [r for r in before if r[0] == page])
+        self.assertEqual(stages(root)["stages"][1]["rounds"], 2)
+
+    def test_a_failed_write_cleans_up(self):
+        root = self.built()
+        before = tree(root)
+        with patch("os.replace", side_effect=OSError("boom")):
+            code = de_flow.flow_loop(ROOT, ["release", "check", "--rounds", "7", str(root)])
+        self.assertEqual(code, 2)
+        self.assertEqual(tree(root), before)
+        fresh = self.scratch()
+        before = tree(fresh)
+        with patch("os.replace", side_effect=OSError("boom")):
+            code = de_flow.flow_add(ROOT, ["release", str(fresh)])
+        self.assertEqual((code, tree(fresh)), (2, before))
+
+    def damaged(self, edit):
+        root = self.built()
+        page = self.page(root)
+        page.write_text(edit(page.read_text()))
+        return root
+
+    def test_check_prints_one_line_per_problem(self):
+        no_field = lambda t: t.replace("      on-limit: ask\n", "")
+        no_clause = lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("- **feedback-to:**"))
+        other_number = lambda t: t.replace("`2`: at most 2 returns", "`3`: at most 3 returns")
+        every = lambda t: other_number(no_clause(no_field(t)))
+        for edit, lines in ((no_field, 1), (no_clause, 1), (other_number, 1), (every, 3)):
+            with self.subTest(edit=edit):
+                root = self.damaged(edit)
+                result = run_bare(root, "flow", "check", "release")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual((len(result.stdout.splitlines()), result.stderr), (lines, ""))
+        root = self.damaged(no_field)
+        self.assertIn("on-limit", run_bare(root, "flow", "check", "release").stdout)
+
+    def test_check_finds_loop_that_does_not_hold(self):
+        page = lambda t: t.replace("feedback-to: start", "feedback-to: done")
+        later = run_bare(self.damaged(page), "flow", "check", "release")
+        self.assertEqual(later.returncode, 1)
+        self.assertIn("earlier", later.stdout)
+        missing = run_bare(self.damaged(lambda t: t.replace("feedback-to: start", "feedback-to: nope")), "flow", "check", "release")
+        self.assertEqual((missing.returncode, len(missing.stdout.splitlines())), (1, 2))
+        orphan = run_bare(self.damaged(lambda t: t.replace("      rounds: 2\n", "      rounds: 0\n")), "flow", "check", "release")
+        self.assertEqual(orphan.returncode, 1)
+        orphan = run_bare(self.damaged(lambda t: t.replace("on-limit: ask", "on-limit: stop")), "flow", "check", "release")
+        self.assertEqual(orphan.returncode, 1)
+
+    def test_check_reports_a_page_the_reader_refuses(self):
+        root = self.damaged(lambda t: t.replace("  states:\n", "  states:\n    - name: aa\n      note: {a: b}\n", 1))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertTrue(result.stdout.startswith("docs/release/README.md:"))
+
+    def test_check_asks_spacedock_when_it_is_on_the_path(self):
+        root = self.built()
+        fake = self.scratch()
+        tool = fake / "spacedock"
+        tool.write_text("#!/bin/sh\necho 'Error: it is wrong'\nexit 1\n")
+        tool.chmod(0o755)
+        env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
+        result = subprocess.run([sys.executable, "-B", str(DE), "flow", "check", "release"], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.assertTrue(result.stdout.startswith("spacedock:"))
+        tool.write_text("#!/bin/sh\necho VALID\n")
+        result = subprocess.run([sys.executable, "-B", str(DE), "flow", "check", "release"], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (0, "ok\n"))
+
+    def test_help_lists_the_commands_and_exit_codes(self):
+        flow = run(ROOT, "flow", "--help")
+        self.assertEqual(flow.returncode, 0)
+        rows = [row.split() for row in flow.stdout.splitlines()]
+        for command in (["add", "<name>"], ["stage", "add"], ["loop", "<workflow>"], ["check", "<workflow>"]):
+            self.assertIn(command, [row[:2] for row in rows])
+        self.assertIn("Exit", flow.stdout)
+        top = [row.split() for row in run(ROOT, "--help").stdout.splitlines()]
+        for command in (["flow", "add"], ["flow", "stage", "add"], ["flow", "loop"], ["flow", "check"]):
+            self.assertIn(command, top)
+
+    def test_usage_errors_exit_2(self):
+        for args in (("flow", "stage"), ("flow", "stage", "nope")):
+            self.assertEqual(run(ROOT, *args).returncode, 1)
+        for args in (("flow", "add"), ("flow", "add", "a", "b", "c"), ("flow", "loop", "x"), ("flow", "check")):
+            result = run(ROOT, *args)
+            self.assertEqual((result.returncode, len(result.stderr.splitlines())), (2, 1))
+
+    def lines(self, root):
+        return self.page(root).read_bytes().decode().split("\n")
+
+    def test_clauses_stay_before_an_indented_next_heading(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "last")
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `done`", b"  ### `done`"))
+        self.ok(root, "flow", "loop", "release", "last", "--back-to", "start", "--rounds", "1", "--on-limit", "ask")
+        lines = self.lines(root)
+        last = lines.index("### `last`")
+        done = lines.index("  ### `done`")
+        clauses = [i for i, line in enumerate(lines) if line.startswith("- **") and i > last]
+        self.assertEqual(len(clauses), 3)
+        self.assertTrue(all(last < i < done for i in clauses))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.assertIn("done", result.stdout)
+
+    def test_an_open_code_fence_in_the_section_refuses_the_write(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "ship", "--after", "start")
+        page = self.page(root)
+        text = page.read_bytes().decode()
+        head = "### `ship`\n\n"
+        page.write_bytes(text.replace(head, head + "```\nopen\n\n", 1).encode())
+        self.refused(root, "flow", "loop", "release", "ship", "--back-to", "start", "--rounds", "1")
+
+    def test_rounds_sentence_does_not_name_the_target(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "mid", "--after", "start")
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "mid")
+        rounds = [l for l in self.lines(root) if l.startswith("- **rounds:**")][0]
+        self.assertEqual([w for w in ("start", "mid") if w in rounds], [])
+        self.assertEqual(stages(root)["stages"][2]["feedback-to"], "mid")
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_tell_with_a_newline_at_either_end_is_refused(self):
+        root = self.built()
+        for tell in ("\nfix", "fix\n", "\n", "fix\r", "\rfix"):
+            with self.subTest(tell=tell):
+                self.refused(root, "flow", "loop", "release", "check", "--tell", tell)
+
+    def test_check_reads_the_page_as_the_reader_does(self):
+        root = self.built()
+        page = self.page(root)
+        good = page.read_bytes()
+        page.write_bytes(good.replace(b"\n", b"\r"))
+        self.assertEqual(run_bare(root, "flow", "show").returncode, 0)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout), (0, "ok\n"))
+        page.write_bytes(good + b"\xff\xfe")
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertEqual(run_bare(root, "flow", "show").returncode, 2)
+
+    def test_help_has_one_line_per_command_and_names_root(self):
+        rows = [row.split() for row in run(ROOT, "flow", "--help").stdout.splitlines()]
+        for command in (["show"], ["add"], ["stage", "add"], ["loop"], ["check"]):
+            self.assertEqual(len([r for r in rows if r[:len(command)] == command]), 1, command)
+        self.assertIn(["[root]", "is"], [row[:2] for row in rows])
+
+    def rounds_line(self, text):
+        return next(i for i, line in enumerate(text.split("\n")) if line.startswith("- **rounds:**"))
+
+    def test_a_clause_leading_with_another_value_is_a_problem_and_is_replaced(self):
+        root = self.built()
+        page = self.page(root)
+        good = page.read_text()
+        lines = good.split("\n")
+        at = self.rounds_line(good)
+        lines[at] = lines[at].replace("`2`", "`9`", 1)
+        page.write_text("\n".join(lines))
+        self.assertNotEqual(page.read_text(), good)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.ok(root, "flow", "loop", "release", "check", "--rounds", "2")
+        self.assertEqual(page.read_text(), good)
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_a_hand_written_clause_without_a_leading_value_still_passes(self):
+        root = self.built()
+        page = self.page(root)
+        lines = page.read_text().split("\n")
+        lines[self.rounds_line("\n".join(lines))] = "- **rounds:** at most 2 returns"
+        text = "\n".join(lines)
+        page.write_text(text)
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+        self.ok(root, "flow", "loop", "release", "check", "--rounds", "2")
+        self.assertEqual(page.read_text(), text)
+
+    def test_a_heading_followed_by_a_tab_ends_the_section(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "last")
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `done`", b"###\t`done`"))
+        self.ok(root, "flow", "loop", "release", "last", "--back-to", "start", "--rounds", "1", "--on-limit", "ask")
+        lines = self.lines(root)
+        last = lines.index("### `last`")
+        done = lines.index("###\t`done`")
+        clauses = [i for i, line in enumerate(lines) if line.startswith("- **") and i > last]
+        self.assertEqual(len(clauses), 3)
+        self.assertTrue(all(last < i < done for i in clauses))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.assertIn("done", result.stdout)
+
+    def test_a_stage_heading_with_a_tab_is_no_stage_section(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `check`", b"###\t`check`"))
+        for args in (("loop", "release", "check", "--rounds", "3"), ("stage", "add", "release", "check")):
+            self.refused(root, "flow", *args)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertIn("section", result.stdout)
+
+    def test_check_reports_any_stage_without_a_section_and_after_needs_one(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `check`", b"###\t`check`"))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertIn("section", result.stdout)
+        self.refused(root, "flow", "stage", "add", "release", "ship", "--after", "check")
+        self.ok(root, "flow", "stage", "add", "release", "ship", "--after", "start")
+
+    def test_check_reports_loop_clauses_under_a_heading_with_no_stage(self):
+        root = self.built()
+        page = self.page(root)
+        page.write_bytes(page.read_bytes() + b"\n### `ghost`\n\n- **rounds:** `2`: at most 2 returns.\n")
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertIn("ghost", result.stdout)
+
+    @unittest.skipIf(IS_ROOT, "root reads everything")
+    def test_check_reports_an_unreadable_page_as_a_problem(self):
+        root = self.built()
+        page = self.page(root)
+        page.chmod(0)
+        self.addCleanup(page.chmod, 0o644)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertEqual(run_bare(root, "flow", "check", "nope").returncode, 2)
+
+    def test_a_stage_name_the_reader_cannot_take_is_refused_with_a_reason(self):
+        root = self.built()
+        for name in ("true", "no", "off", "1a"):
+            with self.subTest(name=name):
+                before = tree(root)
+                result = run_bare(root, "flow", "stage", "add", "release", name)
+                self.assertEqual((result.returncode, len(result.stderr.splitlines()), tree(root)), (2, 1, before))
+                self.assertIn("unquoted", result.stderr)
 
 
 if __name__ == "__main__":
