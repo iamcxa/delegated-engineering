@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -49,6 +49,21 @@ export async function installedAt(t: TestContext, folder: string, plugin: string
   const before = process.env.PASEO_CLI;
   process.env.PASEO_CLI = cli;
   t.after(() => { if (before === undefined) delete process.env.PASEO_CLI; else process.env.PASEO_CLI = before; });
+}
+
+// The real tool behind a wrapper that records each writing command and holds it for a while.
+export async function slowTool(t: TestContext, folder: string, seconds: number) {
+  const plugin = join(folder, 'package', 'paseo-plugin');
+  await mkdir(join(folder, 'package', 'bin'), { recursive: true });
+  await mkdir(plugin);
+  await writeFile(join(plugin, 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  const log = join(folder, 'tool-calls');
+  await writeFile(log, '');
+  const tool = join(folder, 'package', 'bin', 'de');
+  await writeFile(tool, `#!/bin/sh\ncase "$2" in show|check) ;; *) echo "$*" >> '${log}'; sleep ${seconds} ;; esac\nexec '${realDe}' "$@"\n`);
+  await chmod(tool, 0o755);
+  await installedAt(t, folder, plugin);
+  return async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean);
 }
 
 export function panelServer(root: string | undefined) {

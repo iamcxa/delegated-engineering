@@ -50,8 +50,6 @@ function nextStep(line: string | undefined, workflow: string) {
   return '再做一次；還是不行，就把上面這一行交給 agent 看。';
 }
 
-const slot = (action: { kind: string; workflow: string; stage?: string | null }) => [action.kind, action.workflow, action.stage ?? ''].join(' ');
-
 export type FlowNote = { kind: 'written' | 'refused'; text: string; line?: string };
 export type FlowUi = {
   view: string | null;
@@ -62,7 +60,7 @@ export type FlowUi = {
   rounds: string | null; tell: string | null;
   rowError: { rounds?: string; tell?: string };
   note: FlowNote | null;
-  busy: boolean; writing: string[];
+  busy: boolean; writing: string | null;
 };
 
 const closed = {
@@ -71,15 +69,13 @@ const closed = {
 } satisfies Partial<FlowUi>;
 
 export class FlowSession {
-  ui: FlowUi = { view: null, ...closed, note: null, busy: false, writing: [] };
+  ui: FlowUi = { view: null, ...closed, note: null, busy: false, writing: null };
   read: FlowReadResult | undefined;
   failed = false;
   problems: string[] = [];
   private rpc: FlowRpc;
   private changed: () => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private running: FlowAction | undefined;
-  private waiting = new Map<string, { action: FlowAction; what: string | (() => string); done: (ok: boolean) => void }>();
 
   constructor(rpc: FlowRpc, changed: () => void = () => {}) {
     this.rpc = rpc;
@@ -96,6 +92,7 @@ export class FlowSession {
   get flow() { return this.workflows.find(flow => flow.name === this.ui.view); }
   get loop() { return this.flow && loopsOf(this.flow).find(loop => loop.from === this.ui.selLoop); }
   get ready() { return this.read?.state === 'shown'; }
+  get locked() { return this.ui.busy; }
 
   undo(workflow: string) {
     return this.read?.state === 'shown' && this.read.committed.includes(workflow)
@@ -129,24 +126,10 @@ export class FlowSession {
     this.changed();
   }
 
-  writes(kind: string, stage = this.ui.selLoop) { return this.ui.writing.includes(slot({ kind, workflow: this.ui.view ?? '', stage })); }
-
-  // One write runs at a time. An action asked for meanwhile waits its turn; only a later value for
-  // the same field of the same line replaces one that has not started, so no click is dropped.
-  private async act(action: FlowAction, what: string | (() => string), carried?: FlowNote): Promise<boolean> {
-    if (!this.ready) return false;
-    const key = slot(action);
-    if (this.ui.busy) {
-      const asked = JSON.stringify(action);
-      if (asked === JSON.stringify(this.waiting.get(key)?.action ?? this.running)) return false;
-      this.waiting.get(key)?.done(false);
-      return new Promise(done => {
-        this.waiting.set(key, { action, what, done });
-        this.set({ writing: [...new Set([...this.ui.writing, key])] });
-      });
-    }
-    this.running = action;
-    this.set({ busy: true, note: carried ?? null, writing: [key, ...this.waiting.keys()] });
+  // While a write runs nothing else is accepted: the screen is locked until the file is read again.
+  private async act(action: FlowAction, what: string | (() => string)): Promise<boolean> {
+    if (!this.ready || this.ui.busy) return false;
+    this.set({ busy: true, note: null, writing: action.kind });
     let done: { exit: number; line: string } | undefined;
     try {
       done = await this.rpc.act(action);
@@ -156,127 +139,140 @@ export class FlowSession {
     await this.load();
     const line = done && screenLine(done.line || '工具沒有說原因');
     const note: FlowNote = done?.exit === 0
-      ? carried ?? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}` }
+      ? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}` }
       : { kind: 'refused', line, text: `這次修改沒有寫進去：${line ?? '這個動作沒有送到'}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done?.line, action.workflow)}` };
-    const written = (draft: string | null, value: string | false) => (value !== false && draft?.trim() === value ? null : draft);
-    this.set({ busy: false, note, rowError: {}, writing: [...this.waiting.keys()],
-      rounds: written(this.ui.rounds, action.kind === 'rounds' && String(action.rounds)),
-      tell: written(this.ui.tell, action.kind === 'tell' && action.text) });
-    const next = this.waiting.values().next().value;
-    if (next) {
-      this.waiting.delete(slot(next.action));
-      void this.act(next.action, next.what, note.kind === 'refused' ? note : undefined).then(next.done);
-    }
+    this.set({ busy: false, writing: null, note, rowError: {},
+      ...(action.kind === 'rounds' ? { rounds: null } : {}), ...(action.kind === 'tell' ? { tell: null } : {}) });
     return done?.exit === 0;
   }
 
-  openNaming() { this.flush(); if (this.ready) this.set({ naming: true, name: '', nameError: '', note: null }); }
-  setName(name: string) { this.set({ name }); }
-  async submitName() {
-    const name = this.ui.name.trim();
-    const error = nameError(name, [...this.workflows, ...this.unreadable].map(page => page.path.split('/').at(-2) ?? ''), '流程');
-    if (error) return this.set({ nameError: error, note: null });
-    if (await this.act({ kind: 'add', workflow: name }, `新增了流程 ${name}`)) this.set({ naming: false, name: '', nameError: '' });
+  // Every control but the round steppers goes through here. A rounds value still inside its wait
+  // is written first, and the control's own action follows once that write has been read back.
+  private through<T>(run: () => T): T | undefined | Promise<T | undefined> {
+    if (!this.ready || this.ui.busy) return undefined;
+    if (this.timer === undefined) return run();
+    return this.commitRounds().then(written => (written ? run() : undefined));
   }
 
-  private flush() {
-    if (this.timer === undefined) return;
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    void this.commitRounds();
+  openNaming() { return this.through(() => this.set({ naming: true, name: '', nameError: '', note: null })); }
+  setName(name: string) { if (!this.ui.busy) this.set({ name }); }
+  submitName() {
+    return this.through(async () => {
+      const name = this.ui.name.trim();
+      const error = nameError(name, [...this.workflows, ...this.unreadable].map(page => page.path.split('/').at(-2) ?? ''), '流程');
+      if (error) return this.set({ nameError: error, note: null });
+      if (await this.act({ kind: 'add', workflow: name }, `新增了流程 ${name}`)) this.set({ naming: false, name: '', nameError: '' });
+    });
   }
 
-  async open(name: string) {
-    if (!this.ready) return;
-    this.set({ view: name, ...closed, note: null });
-    await this.load();
+  open(name: string) {
+    return this.through(async () => {
+      this.set({ view: name, ...closed, note: null });
+      await this.load();
+    });
   }
-  async back() {
-    this.flush();
-    this.set({ view: null, ...closed, note: null });
-    await this.load();
-  }
-
-  openSlot() { this.flush(); if (this.ready) this.set({ ...closed, slot: true, note: null }); }
-  setStageName(stageName: string) { this.set({ stageName }); }
-  async submitStage() {
-    const flow = this.flow;
-    if (!flow) return;
-    const name = this.ui.stageName.trim();
-    const error = nameError(name, flow.stages.map(stage => stage.name), '階段');
-    if (error) return this.set({ stageError: error, note: null });
-    if (await this.act({ kind: 'stage', workflow: flow.name, stage: name }, `加了階段 ${name}`)) this.set({ slot: false, stageName: '', stageError: '' });
+  back() {
+    return this.through(async () => {
+      this.set({ view: null, ...closed, note: null });
+      await this.load();
+    });
   }
 
-  async pickStage(name: string) {
-    const flow = this.flow;
-    if (!flow || !this.ready) return;
-    this.flush();
-    const names = flow.stages.map(stage => stage.name);
-    const at = names.indexOf(name);
-    const from = this.ui.draw;
-    if (from) {
-      if (at >= names.indexOf(from)) return this.set({ drawError: '退回線只能指向前面的階段', note: null });
-      const old = loopsOf(flow).find(loop => loop.from === from);
-      const what = () => (!old ? `拉了退回線 ${from} → ${name}` : `退回線改成 ${from} → ${name}`
-        + (old.tell !== undefined && loopsOf(this.flow ?? flow).find(loop => loop.from === from)?.tell === undefined ? '；「告訴工作者」那句被清掉了，要的話再填一次' : ''));
-      if (await this.act({ kind: 'back-to', workflow: flow.name, stage: from, to: name }, what)) this.pickLoop(from);
-      else this.set({ draw: null, drawError: '' });
-      return;
-    }
-    if (at <= 0 || at === names.length - 1) return;
-    if (flow.stages[at]['feedback-to'] !== undefined) return this.set({ ...closed, selLoop: name, note: null });
-    this.set({ ...closed, selStage: name, note: null });
+  openSlot() { return this.through(() => this.set({ ...closed, slot: true, note: null })); }
+  setStageName(stageName: string) { if (!this.ui.busy) this.set({ stageName }); }
+  submitStage() {
+    return this.through(async () => {
+      const flow = this.flow;
+      if (!flow) return;
+      const name = this.ui.stageName.trim();
+      const error = nameError(name, flow.stages.map(stage => stage.name), '階段');
+      if (error) return this.set({ stageError: error, note: null });
+      if (await this.act({ kind: 'stage', workflow: flow.name, stage: name }, `加了階段 ${name}`)) this.set({ slot: false, stageName: '', stageError: '' });
+    });
   }
-  startDraw(from: string) { this.flush(); if (this.ready) this.set({ ...closed, draw: from, note: null }); }
-  pickLoop(from: string) { if (from !== this.ui.selLoop) this.flush(); this.set({ ...closed, selLoop: from }); }
+
+  pickStage(name: string) {
+    return this.through(async () => {
+      const flow = this.flow;
+      if (!flow) return;
+      const names = flow.stages.map(stage => stage.name);
+      const at = names.indexOf(name);
+      const from = this.ui.draw;
+      if (from) {
+        if (at >= names.indexOf(from)) return this.set({ drawError: '退回線只能指向前面的階段', note: null });
+        const old = loopsOf(flow).find(loop => loop.from === from);
+        const cleared = () => {
+          const now = this.workflows.find(item => item.name === flow.name);
+          const line = now && loopsOf(now).find(loop => loop.from === from);
+          return old?.tell !== undefined && !!line && line.tell === undefined;
+        };
+        const what = () => (!old ? `拉了退回線 ${from} → ${name}` : `退回線改成 ${from} → ${name}`
+          + (cleared() ? '；「告訴工作者」那句被清掉了，要的話再填一次' : ''));
+        if (await this.act({ kind: 'back-to', workflow: flow.name, stage: from, to: name }, what)) this.set({ ...closed, selLoop: from });
+        else this.set({ draw: null, drawError: '' });
+        return;
+      }
+      if (at <= 0 || at === names.length - 1) return;
+      if (flow.stages[at]['feedback-to'] !== undefined) return this.set({ ...closed, selLoop: name, note: null });
+      this.set({ ...closed, selStage: name, note: null });
+    });
+  }
+  startDraw(from: string) { return this.through(() => this.set({ ...closed, draw: from, note: null })); }
+  pickLoop(from: string) {
+    return this.through(() => { if (this.flow && loopsOf(this.flow).some(loop => loop.from === from)) this.set({ ...closed, selLoop: from }); });
+  }
 
   cancel() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    this.set({ naming: false, name: '', nameError: '', slot: false, stageName: '', stageError: '', draw: null, drawError: '', rounds: null, rowError: {} });
+    return this.through(() => this.set({ naming: false, name: '', nameError: '', slot: false, stageName: '', stageError: '', draw: null, drawError: '', rounds: null, rowError: {} }));
   }
 
-  setRounds(rounds: string) { this.set({ rounds }); }
+  setRounds(rounds: string) { if (!this.ui.busy) this.set({ rounds }); }
   nudgeRounds(by: number) {
     const loop = this.loop;
-    if (!loop || !this.ready) return;
+    if (!loop || !this.ready || this.ui.busy) return;
     const typed = this.ui.rounds?.trim() ?? '';
     const next = (/^[0-9]+$/.test(typed) ? Number(typed) : loop.rounds ?? 0) + by;
     if (next < 1) return;
     this.set({ rounds: String(next), note: null, rowError: {} });
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = undefined; void this.commitRounds(); }, 600);
+    this.timer = setTimeout(() => void this.commitRounds(), 600);
   }
-  async commitRounds() {
+  // True when the rounds field now agrees with the file: written, or nothing to write.
+  async commitRounds(): Promise<boolean> {
+    if (this.ui.busy) return false;
     clearTimeout(this.timer);
     this.timer = undefined;
     const { flow, loop } = this;
-    if (!flow || !loop || this.ui.rounds === null) return;
+    if (!flow || !loop || this.ui.rounds === null) return true;
     const typed = this.ui.rounds.trim();
-    if (typed === '' && loop.rounds === undefined) return this.set({ rounds: null, rowError: {} });
+    if (typed === '' && loop.rounds === undefined) { this.set({ rounds: null, rowError: {} }); return true; }
     if (!/^[1-9][0-9]{0,5}$/.test(typed)) {
-      return this.set({ rounds: null, note: null,
+      this.set({ rounds: null, note: null,
         rowError: { rounds: '要 1 以上的整數。' + (loop.rounds === undefined ? '檔案裡還沒有輪數' : `檔案裡還是 ${loop.rounds}`) } });
+      return false;
     }
-    if (Number(typed) === loop.rounds && !this.writes('rounds')) return this.set({ rounds: null, rowError: {} });
-    await this.act({ kind: 'rounds', workflow: flow.name, stage: loop.from, rounds: Number(typed) }, `最多修 ${typed} 輪`);
+    if (Number(typed) === loop.rounds) { this.set({ rounds: null, rowError: {} }); return true; }
+    return this.act({ kind: 'rounds', workflow: flow.name, stage: loop.from, rounds: Number(typed) }, `最多修 ${typed} 輪`);
   }
 
-  async pickLimit(value: 'ask' | 'close-rejected') {
-    const { flow, loop } = this;
-    if (!flow || !loop || (loop.limit === value && !this.writes('on-limit'))) return;
-    await this.act({ kind: 'on-limit', workflow: flow.name, stage: loop.from, value }, `到上限：${limitWords[value]}`);
+  pickLimit(value: 'ask' | 'close-rejected') {
+    return this.through(async () => {
+      const { flow, loop } = this;
+      if (!flow || !loop || loop.limit === value) return;
+      await this.act({ kind: 'on-limit', workflow: flow.name, stage: loop.from, value }, `到上限：${limitWords[value]}`);
+    });
   }
 
-  setTell(tell: string) { this.set({ tell }); }
-  async commitTell() {
-    const { flow, loop } = this;
-    if (!flow || !loop || this.ui.tell === null) return;
-    const text = this.ui.tell.trim();
-    if (text === (loop.tell ?? '') && !this.writes('tell')) return this.set({ tell: null, rowError: {} });
-    if (text === '') return this.set({ tell: null, note: null, rowError: { tell: `這裡還不能清空。檔案裡還是「${loop.tell}」` } });
-    if (/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/.test(text)) return this.set({ note: null, rowError: { tell: '只能寫一行' } });
-    await this.act({ kind: 'tell', workflow: flow.name, stage: loop.from, text }, `告訴工作者：${text}`);
+  setTell(tell: string) { if (!this.ui.busy) this.set({ tell }); }
+  commitTell() {
+    return this.through(async () => {
+      const { flow, loop } = this;
+      if (!flow || !loop || this.ui.tell === null) return;
+      const text = this.ui.tell.trim();
+      if (text === (loop.tell ?? '')) return this.set({ tell: null, rowError: {} });
+      if (text === '') return this.set({ tell: null, note: null, rowError: { tell: `這裡還不能清空。檔案裡還是「${loop.tell}」` } });
+      if (/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/.test(text)) return this.set({ note: null, rowError: { tell: '只能寫一行' } });
+      await this.act({ kind: 'tell', workflow: flow.name, stage: loop.from, text }, `告訴工作者：${text}`);
+    });
   }
 }

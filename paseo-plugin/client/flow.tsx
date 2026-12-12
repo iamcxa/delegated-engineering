@@ -17,6 +17,8 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
   const colors = theme.colors;
   const { ui, read, flow } = session;
   const wide = width >= wideFrom;
+  const locked = session.locked;
+  const dimmed = { pointerEvents: locked ? 'none' : 'auto', style: { opacity: locked ? 0.5 : 1 } } as const;
   const font = Platform.OS === 'web' ? { fontFamily: 'system-ui' } : {};
   const text = { ...font, color: colors.foreground, fontSize: 13, lineHeight: 19 } as const;
   const muted = { ...text, color: colors.foregroundMuted, fontSize: 12 } as const;
@@ -25,7 +27,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
   const dashed = { ...solid, borderWidth: 2, borderStyle: 'dashed' } as const;
   const input = { ...text, ...solid, borderRadius: 4, minHeight: 32, paddingHorizontal: 8, paddingVertical: 3 } as const;
   const link = (id: string, label: string, onPress: () => void) => (
-    <Pressable testID={id} accessibilityRole="button" onPress={onPress} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 6 }}>
+    <Pressable disabled={locked} testID={id} accessibilityRole="button" onPress={onPress} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 6 }}>
       <Text style={{ ...text, textDecorationLine: 'underline' }}>{label}</Text>
     </Pressable>
   );
@@ -64,7 +66,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             }
             const open = incomplete(item);
             return (
-              <Pressable key={item.name} testID={`flow-card-${item.name}`} accessibilityRole="button" onPress={() => session.open(item.name)}
+              <Pressable disabled={locked} key={item.name} testID={`flow-card-${item.name}`} accessibilityRole="button" onPress={() => session.open(item.name)}
                 style={{ ...solid, ...(open ? { borderColor: colors.statusWarning, borderWidth: 2.5 } : {}), width: 150, minHeight: 92, paddingVertical: 9, paddingHorizontal: 12 }}>
                 <Text numberOfLines={1} style={{ ...strong, fontSize: 15 }}>{item.name}</Text>
                 <Text style={muted}>{item.stages.length} 個階段</Text>
@@ -79,7 +81,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
               <Text style={text}>流程名稱</Text>
               <TextInput testID="flow-name" value={ui.name} onChangeText={value => session.setName(value)} placeholder="例：release"
-                placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus blurOnSubmit={false} submitBehavior="submit"
+                placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus editable={!locked} blurOnSubmit={false} submitBehavior="submit"
                 onSubmitEditing={() => session.submitName()} onKeyPress={escape} style={{ ...input, flex: 1, minWidth: 0 }} />
             </View>
             <Text style={{ ...muted, marginTop: 4 }}>小寫英文字母、數字、連字號。按 Enter 確認。</Text>
@@ -87,7 +89,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             {pages.length > 0 && link('flow-new-cancel', '取消', () => session.cancel())}
           </View>
         ) : (
-          <Pressable testID="flow-new" accessibilityRole="button" onPress={() => session.openNaming()}
+          <Pressable disabled={locked} testID="flow-new" accessibilityRole="button" onPress={() => session.openNaming()}
             style={{ ...dashed, width: 190, minHeight: 56, paddingVertical: 10, paddingHorizontal: 14, marginTop: 36 }}>
             <Text style={strong}>＋ 新增流程</Text>
           </Pressable>
@@ -146,14 +148,14 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
               const said = named(loop.from);
               return (
                 <View key={loop.from} testID={`flow-line-${loop.from}`} pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, width: innerWide, height: innerHigh }}>
-                  <Pressable testID={`flow-line-hit-${loop.from}`} accessibilityRole="button" accessibilityLabel={`${loop.from} 不過就退回 ${loop.to}`} onPress={() => session.pickLoop(loop.from)}
+                  <Pressable disabled={locked} testID={`flow-line-hit-${loop.from}`} accessibilityRole="button" accessibilityLabel={`${loop.from} 不過就退回 ${loop.to}`} onPress={() => session.pickLoop(loop.from)}
                     style={{ position: 'absolute', left: to - stroke / 2, top: under + 12, width: from - to + stroke, height: depth(rank) - 12,
                       borderLeftWidth: stroke, borderRightWidth: stroke, borderBottomWidth: stroke, borderColor: colour, borderBottomLeftRadius: 16, borderBottomRightRadius: 16 }} />
                   <View pointerEvents="none" style={{ position: 'absolute', left: from - stroke / 2, top: under - 2, width: stroke, height: 14, backgroundColor: colour }} />
                   <View pointerEvents="none" style={{ position: 'absolute', left: to - 9, top: under, width: 0, height: 0, borderLeftWidth: 9, borderRightWidth: 9, borderBottomWidth: 14,
                     borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: colour }} />
                   <View pointerEvents="box-none" style={{ position: 'absolute', left: Math.max(0, (from + to) / 2 - 220), width: 440, top: under + depth(rank) - 16, alignItems: 'center' }}>
-                    <Pressable testID={`flow-line-label-${loop.from}`} accessibilityRole="button" onPress={() => session.pickLoop(loop.from)}
+                    <Pressable disabled={locked} testID={`flow-line-label-${loop.from}`} accessibilityRole="button" onPress={() => session.pickLoop(loop.from)}
                       style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 8, borderRadius: 3, borderWidth: selected ? 1.5 : 1,
                         borderColor: colour, backgroundColor: selected ? colors.foreground : colors.surface0 }}>
                       <Text numberOfLines={1} style={{ ...text, fontSize: 12, fontWeight: selected ? '600' : '400', color: selected ? colors.surface0 : colors.foreground }}>
@@ -168,12 +170,12 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             {ui.slot ? (
               <View testID="flow-slot-open" style={{ ...dashed, backgroundColor: colors.surface1, position: 'absolute', left: x(count - 1), top: rowTop, width: stageWide, height: stageHigh, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                 <TextInput testID="flow-stage-name" value={ui.stageName} onChangeText={value => session.setStageName(value)} placeholder="階段名稱"
-                  placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus blurOnSubmit={false} submitBehavior="submit"
+                  placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus editable={!locked} blurOnSubmit={false} submitBehavior="submit"
                   onSubmitEditing={() => session.submitStage()} onKeyPress={escape} style={{ ...input, width: '100%' }} />
                 <Text style={{ ...muted, fontSize: 11, textAlign: 'center', marginTop: 4 }}>Enter 確認{'\n'}Esc 取消</Text>
               </View>
             ) : (
-              <Pressable testID="flow-slot" accessibilityRole="button" onPress={() => session.openSlot()}
+              <Pressable disabled={locked} testID="flow-slot" accessibilityRole="button" onPress={() => session.openSlot()}
                 style={{ ...dashed, position: 'absolute', left: x(count - 1), top: rowTop, width: stageWide, height: stageHigh, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ ...strong, fontSize: 14 }}>＋ 階段</Text>
               </Pressable>
@@ -186,13 +188,13 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
               const selected = ui.selStage === stage.name || ui.draw === stage.name;
               const lined = stage['feedback-to'] !== undefined;
               return (
-                <Pressable key={stage.name} testID={`flow-stage-${stage.name}`} accessibilityRole="button" onPress={() => session.pickStage(stage.name)}
+                <Pressable disabled={locked} key={stage.name} testID={`flow-stage-${stage.name}`} accessibilityRole="button" onPress={() => session.pickStage(stage.name)}
                   style={{ ...solid, borderWidth: selected ? 4 : 1.5, borderRadius: last ? 30 : 6, position: 'absolute', left: x(place(index)), top: rowTop, width: stageWide, height: stageHigh,
                     paddingVertical: 9, paddingHorizontal: 12, alignItems: last ? 'center' : 'flex-start' }}>
                   <Text numberOfLines={1} accessibilityLabel={stage.name} style={{ ...strong, fontSize: 15, maxWidth: '100%' }}>{stage.name}</Text>
                   <Text style={muted}>{first ? '開始' : last ? '結束' : stage['feedback-to'] !== undefined ? '查核' : ''}</Text>
                   {(ui.selStage === stage.name || (lined && ui.selLoop === stage.name)) && !first && !last && !ui.draw && (
-                    <Pressable testID="flow-draw-start" accessibilityRole="button" onPress={() => session.startDraw(stage.name)}
+                    <Pressable disabled={locked} testID="flow-draw-start" accessibilityRole="button" onPress={() => session.startDraw(stage.name)}
                       style={{ ...solid, borderRadius: 99, minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, marginTop: 4 }}>
                       <Text style={text}>{lined ? '重拉退回線' : '拉退回線'}</Text>
                     </Pressable>
@@ -224,9 +226,9 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
     const unsaved = ui.tell !== null && ui.tell.trim() !== (loop.tell ?? '');
     const held = ui.note?.kind === 'refused' ? '原本的值' : '✓ 已寫入';
-    const answered = (yes: boolean, kind: string) => (session.writes(kind) ? '寫入中…' : yes ? held : '還沒答');
+    const answered = (yes: boolean, kind: string) => (ui.writing === kind ? '寫入中…' : yes ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
-      <Pressable testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
+      <Pressable disabled={locked} testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
         style={{ width: 32, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: colors.border }}>
         <Text style={text}>{label}</Text>
       </Pressable>
@@ -238,7 +240,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
         {row('最多修幾輪', (
           <View style={{ ...solid, borderRadius: 4, ...(loop.rounds === undefined ? unanswered : {}), flexDirection: 'row', minHeight: 32 }}>
             <TextInput testID="flow-rounds" value={ui.rounds ?? (loop.rounds === undefined ? '' : String(loop.rounds))} onChangeText={value => session.setRounds(value)}
-              placeholder="—" placeholderTextColor={colors.foregroundMuted} inputMode="numeric" editable={session.ready}
+              placeholder="—" placeholderTextColor={colors.foregroundMuted} inputMode="numeric" editable={!locked}
               onSubmitEditing={() => session.commitRounds()} onBlur={() => session.commitRounds()} style={{ ...text, flex: 1, minWidth: 0, paddingHorizontal: 8 }} />
             {step('flow-rounds-less', '−', -1)}
             {step('flow-rounds-more', '＋', 1)}
@@ -248,7 +250,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
         {row('到上限怎麼辦', (
           <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {(['ask', 'close-rejected'] as const).map(value => (
-              <Pressable key={value} testID={`flow-limit-${value}`} accessibilityRole="radio" aria-checked={loop.limit === value} onPress={() => session.pickLimit(value)}
+              <Pressable disabled={locked} key={value} testID={`flow-limit-${value}`} accessibilityRole="radio" aria-checked={loop.limit === value} onPress={() => session.pickLimit(value)}
                 style={{ ...solid, borderRadius: 99, ...(loop.limit === undefined ? unanswered : {}), minHeight: 32, justifyContent: 'center', paddingHorizontal: 9,
                   backgroundColor: loop.limit === value ? colors.foreground : colors.surface0 }}>
                 <Text style={{ ...text, color: loop.limit === value ? colors.surface0 : colors.foreground }}>{limitWords[value]}</Text>
@@ -257,9 +259,9 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
           </View>
         ), answered(loop.limit !== undefined, 'on-limit'), 'flow-limit-state')}
         {row('告訴工作者', unsaved ? <Text testID="flow-tell-how" style={muted}>按 Enter 或點別的地方就寫入</Text> : null,
-          session.writes('tell') ? '寫入中…' : unsaved ? '還沒寫入' : loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
+          ui.writing === 'tell' ? '寫入中…' : unsaved ? '還沒寫入' : loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
         <TextInput testID="flow-tell" value={ui.tell ?? loop.tell ?? ''} onChangeText={value => session.setTell(value)} placeholder="例：把沒過的檢查修好再送回來"
-          placeholderTextColor={colors.foregroundMuted} editable={session.ready} multiline blurOnSubmit submitBehavior="blurAndSubmit"
+          placeholderTextColor={colors.foregroundMuted} editable={!locked} multiline blurOnSubmit submitBehavior="blurAndSubmit"
           onSubmitEditing={() => session.commitTell()} onBlur={() => session.commitTell()}
           style={{ ...input, width: '100%', height: 8 + 19 * tellRows, marginBottom: 4 }} />
         {!!ui.rowError.tell && problem('flow-tell-error', ui.rowError.tell)}
@@ -282,14 +284,14 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
   const shown = read?.state === 'shown';
   const canvas = (
     <View testID="flow-canvas" style={{ flex: wide ? 7 : undefined, minHeight: wide ? 0 : 430, backgroundColor: colors.surface1 }}>
-      {body}
+      <View testID="flow-lockable" pointerEvents={dimmed.pointerEvents} style={{ ...dimmed.style, flex: 1, minHeight: 0 }}>{body}</View>
       {shown && noteLine}
       {shown && ui.busy && <Text testID="flow-busy" style={{ ...muted, marginHorizontal: 24, marginBottom: 16 }}>寫入中…</Text>}
     </View>
   );
   const side = shown && (
     <View testID="flow-side" style={{ ...line, flex: wide ? 3 : undefined, backgroundColor: colors.surface0, ...(wide ? { borderLeftWidth: 1 } : { borderTopWidth: 1 }) }}>
-      <View style={{ ...line, paddingTop: 14, paddingBottom: 10, paddingHorizontal: 18, borderBottomWidth: flow && ui.draw ? 0 : 1 }}>{form()}</View>
+      <View style={{ ...line, paddingTop: 14, paddingBottom: 10, paddingHorizontal: 18, borderBottomWidth: flow && ui.draw ? 0 : 1 }}><View {...dimmed}>{form()}</View></View>
     </View>
   );
   return (

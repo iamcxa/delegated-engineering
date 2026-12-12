@@ -169,16 +169,23 @@ try {
       await shot('complete');
       slow = 2500;
       await node('flow-rounds-more').click();
-      await page.waitForTimeout(1400);
+      await page.waitForTimeout(800);
       assert.equal(calls.at(-1), 'rounds 3');
       assert.equal(await node('flow-busy').isVisible(), true);
-      if (out && theme === 'light' && width === 1280) await page.screenshot({ path: join(out, 'light-1280-write-in-flight.png'), fullPage: true });
+      assert.equal(await node('flow-rounds-more').getAttribute('aria-disabled'), 'true');
+      assert.equal(await node('flow-rounds').isEditable(), false);
+      const place = await node('flow-rounds-more').boundingBox();
+      await page.mouse.click(place.x + place.width / 2, place.y + place.height / 2);
+      const label = await node('flow-line-label-check').boundingBox();
+      await page.mouse.click(label.x + label.width / 2, label.y + label.height / 2);
+      if (out && width === 1280) await page.screenshot({ path: join(out, `${theme}-1280-locked-during-a-write.png`), fullPage: true });
+      await node('flow-busy').waitFor({ state: 'detached' });
+      slow = 0;
+      assert.equal(await node('flow-rounds').inputValue(), '3');
+      assert.match(await readFile(join(project, 'docs', 'release', 'README.md'), 'utf8'), /rounds: 3\n/);
+      assert.equal(calls.at(-1), 'rounds 3');
       await node('flow-rounds-more').click();
       await page.getByText('最多修 4 輪').waitFor();
-      slow = 0;
-      await node('flow-busy').waitFor({ state: 'detached' });
-      assert.equal(await node('flow-rounds').inputValue(), '4');
-      assert.match(await readFile(join(project, 'docs', 'release', 'README.md'), 'utf8'), /rounds: 4\n/);
       await node('flow-rounds-less').click();
       await node('flow-rounds-less').click();
       await page.getByText('最多修 2 輪').waitFor();
@@ -240,7 +247,7 @@ try {
       assert.equal(step, 17);
       assert.equal(errors.length, 0, errors.join('\n'));
       await page.close();
-      console.log(`PASS ${theme} ${width}: 17 states walked by clicking, a click during a slow write kept, no command text, no card, form or message cut by the window, release passes the check`);
+      console.log(`PASS ${theme} ${width}: 17 states walked by clicking, a click during a slowed write met a locked screen, no command text, no card, form or message cut by the window, release passes the check`);
     }
   }
 } finally {
