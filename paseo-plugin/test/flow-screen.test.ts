@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { FlowSession } from '../client/flow-session.ts';
-import { all, byId, de, ids, installedAt, loadView, panelServer, pluginFolder, readable, realDe, scratch, tree } from './flow-harness.ts';
+import { all, byId, de, ids, installedAt, loadView, panelServer, pluginFolder, readable, realDe, scratch, toolAt, tree } from './flow-harness.ts';
 
 async function opened(t: TestContext, prepare?: (root: string) => void | Promise<void>) {
   const folder = await scratch(t);
@@ -91,7 +91,7 @@ test('nine stages with two lines to one target scroll sideways and neither stage
   assert.ok(outer.height > inner.height);
 });
 
-test('a page the tool cannot read is a card beside the others with the tool\'s line, and cannot be opened', async t => {
+test('a page the tool cannot read is a card beside the others naming the file, not the tool\'s line, and cannot be opened', async t => {
   const { draw, root } = await opened(t, async root => {
     for (const name of ['dev', 'learn', 'plan']) de(root, 'add', name);
     await undecodable(root, 'learn');
@@ -102,7 +102,8 @@ test('a page the tool cannot read is a card beside the others with the tool\'s l
   for (const width of [1280, 900]) {
     const cards = byId(draw(width), 'flow-cards')[0];
     assert.deepEqual(ids(cards, 'flow-').filter(id => id !== 'flow-cards' && !id.includes('-line-')), ['flow-card-dev', 'flow-unreadable-learn', 'flow-card-plan']);
-    assert.equal(readable(byId(cards, 'flow-unreadable-line-learn')).trim(), said.stderr.trim());
+    const told = readable(byId(cards, 'flow-unreadable-line-learn'));
+    assert.deepEqual([told.includes(join('docs', 'learn', 'README.md')), told.includes(said.stderr.trim().split(': ').slice(1).join(': '))], [true, false]);
     assert.deepEqual(all(byId(cards, 'flow-unreadable-learn'), element => typeof element.props.onPress === 'function'), []);
   }
 });
@@ -229,7 +230,7 @@ test('picking a stage that has a return line opens its form, and its button draw
   assert.doesNotMatch(readable(view(session)), command);
 });
 
-test('a refusal shows the tool\'s line with a next step, changes no file, and the form shows the file\'s value again', async t => {
+test('a refusal shows a note without the tool\'s line, changes no file, and the form shows the file\'s value again', async t => {
   const { draw, root, session, press, type, field } = await opened(t, root => {
     lineUnder(root);
     de(root, 'loop', 'release', 'check', '--rounds', '2', '--on-limit', 'ask');
@@ -243,14 +244,11 @@ test('a refusal shows the tool\'s line with a next step, changes no file, and th
   const said = refusal(root, 'loop', 'release', 'check', '--rounds', '3');
   assert.equal(said.status, 2);
   assert.equal(session.ui.note?.kind, 'refused');
-  const shown = readable(byId(draw(), 'flow-note-refused'));
-  const [toolLine, nextStep] = shown.split(said.stderr.trim());
-  assert.ok(nextStep !== undefined && toolLine.length > 0);
-  assert.ok(nextStep.trim().length > 0);
+  assert.ok(said.stderr.trim().length > 0);
   assert.deepEqual(await tree(root), before);
   assert.equal(field('flow-rounds'), '2');
   for (const width of [1280, 900]) {
-    assert.equal(readable(draw(width)).split(said.stderr.trim()).length, 2, `the tool's line is on the screen once at ${width}`);
+    assert.deepEqual([byId(draw(width), 'flow-note-refused').length, readable(byId(draw(width), 'flow-note-refused')).includes(said.stderr.trim())], [1, false]);
     for (const cell of ['flow-rounds-state', 'flow-limit-state']) assert.notEqual(readable(byId(draw(width), cell)), heldBefore);
   }
 });
@@ -285,42 +283,36 @@ test('a return line taken out of the file under its open form is refused with th
   assert.equal(JSON.parse(de(root, 'show', '--json')).workflows[0].stages[1]['feedback-to'], 'start');
 });
 
-test('no line the tool can refuse with puts a command on the screen', async t => {
+test('no line the tool can refuse with reaches the screen, as a command or as its own words', async t => {
   const lines: string[] = JSON.parse(execFileSync('python3', ['-B', '-c', everyRefusal, join(pluginFolder, '..', 'bin', 'de_flow.py')], { encoding: 'utf8' }));
   assert.ok(lines.length > 30 && lines.filter(line => command.test(line)).length >= 8, String(lines.length));
   const folder = await scratch(t);
   const root = join(folder, 'project');
   await mkdir(root);
   lineUnder(root);
-  await installedAt(t, folder, pluginFolder);
-  let line = '';
-  const real = panelServer(root);
-  const [read, checked] = [await real.read(), await real.check('release')];
-  const session = new FlowSession({ read: async () => read, check: async () => checked, act: async () => ({ exit: 2, line }) });
+  const fed = join(folder, 'fed');
+  await toolAt(t, folder, `#!/bin/sh\ncase "$2" in show|check) exec '${realDe}' "$@" ;; esac\ncat '${fed}' >&2\nexit 2\n`);
+  const session = new FlowSession(panelServer(root));
   await session.load();
   const view = await loadView();
   await session.open('release');
   session.pickLoop('check');
-  const shown: string[] = [];
-  for (line of lines) {
+  const kinds = new Set<string>();
+  for (const line of lines) {
+    await writeFile(fed, line + '\n');
     await session.pickLimit('ask');
     assert.equal(session.ui.note?.kind, 'refused');
-    for (const width of [1280, 900]) shown.push(readable(view(session, width)));
+    kinds.add(session.ui.note?.line ?? '');
+    for (const width of [1280, 900]) {
+      const shown = readable(view(session, width));
+      assert.doesNotMatch(shown, command);
+      assert.ok(line.length < 12 || !shown.includes(line), line);
+    }
   }
-  for (line of lines) {
-    const listing = new FlowSession({ read: async () => ({ state: 'refused' as const, project: 'project', line }), check: real.check, act: real.act });
-    await listing.load();
-    assert.equal(byId(view(listing), 'flow-refused-line').length, 1);
-    shown.push(readable(view(listing)));
-  }
-  assert.deepEqual(shown.filter(text => command.test(text)), []);
-  const plain = lines.find(text => !command.test(text) && !text.startsWith('usage'))!;
-  line = plain;
-  await session.pickLimit('ask');
-  assert.ok(readable(byId(view(session), 'flow-note-refused')).includes(plain));
+  assert.ok(kinds.size >= 5 && !kinds.has(''), [...kinds].join(' | '));
 });
 
-test('with no de beside the plugin the screen names the missing file and has nothing to press', async t => {
+test('with no de beside the plugin the screen says so without the folder\'s path and has nothing to press', async t => {
   const folder = await scratch(t);
   const [root, plugin] = [join(folder, 'project'), join(folder, 'package', 'paseo-plugin')];
   await mkdir(root);
@@ -330,7 +322,7 @@ test('with no de beside the plugin the screen names the missing file and has not
   const session = new FlowSession(panelServer(root));
   await session.load();
   const drawn = (await loadView())(session);
-  assert.ok(readable(byId(drawn, 'flow-no-tool')).includes(join(plugin, '..', 'bin', 'de')));
+  assert.deepEqual([byId(drawn, 'flow-no-tool').length, readable(drawn).includes(folder)], [1, false]);
   assert.deepEqual(all(drawn, element => typeof element.props.onPress === 'function' || element.type === 'TextInput'), []);
 });
 

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { FlowSession, type FlowRpc } from '../client/flow-session.ts';
 import { installedPluginFolder } from '../server/flow.ts';
-import { all, byId, de, installedAt, loadView, panelServer, pluginFolder, readable, scratch } from './flow-harness.ts';
+import { all, byId, de, installedAt, loadView, panelServer, pluginFolder, readable, realDe, scratch, toolAt } from './flow-harness.ts';
 
 const command = /\bde\s+flow\b|--[a-z]/;
 const pressable = (drawn: unknown) => all(drawn, element => typeof element.props.onPress === 'function' || element.type === 'TextInput');
@@ -35,7 +35,11 @@ test('a plugin list that cannot be read, or holds no single copy, draws a fixed 
   await mkdir(other);
   await writeFile(join(other, 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
   const drawn: string[] = [];
-  for (const [list, why] of [['#!/bin/sh\nkill -TERM $$\n', 'list'], ['#!/bin/sh\necho not-json\n', 'list'], [[], 'copies'], [[other, pluginFolder], 'copies']] as const) {
+  const torn = join(folder, 'torn');
+  await mkdir(torn);
+  await writeFile(join(torn, 'paseo-plugin.json'), '{');
+  for (const [list, why] of [['#!/bin/sh\nkill -TERM $$\n', 'list'], ['#!/bin/sh\necho not-json\n', 'list'], [[], 'copies'], [[other, pluginFolder], 'copies'],
+    [[torn], 'unsure'], [[torn, other, pluginFolder], 'copies']] as const) {
     if (typeof list === 'string') await writeFile(process.env.PASEO_CLI!, list);
     else await pluginList(list.map(path => ({ path, enabled: true })));
     assert.deepEqual(await real.read(), { state: 'no-tool', why });
@@ -48,7 +52,7 @@ test('a plugin list that cannot be read, or holds no single copy, draws a fixed 
     assert.deepEqual(pressable(screen), []);
     drawn.push(readable(screen));
   }
-  assert.deepEqual([drawn[0] === drawn[1], drawn[2] === drawn[3], drawn[0] === drawn[2]], [true, true, false]);
+  assert.deepEqual([drawn[0] === drawn[1], drawn[2] === drawn[3], drawn[3] === drawn[5], new Set(drawn).size], [true, true, true, 3]);
 });
 
 test('a manifest that does not parse beside the one copy of this plugin is passed over', async t => {
@@ -75,18 +79,48 @@ test('check lines that carry a command or a usage line are not drawn as the tool
   assert.doesNotMatch(screen, command);
 });
 
-test('a write whose answer is lost is reported by what the file read back holds', async t => {
+test('a tool file that is there but cannot be run is told apart from one that is not there', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  await toolAt(t, folder, '', 0o644);
+  const real = panelServer(root);
+  const view = await loadView();
+  const draw = async () => { const session = new FlowSession(real); await session.load(); return readable(view(session)); };
+  assert.deepEqual(await real.read(), { state: 'no-tool', why: 'unusable' });
+  const there = await draw();
+  await chmod(join(folder, 'package', 'bin', 'de'), 0o755);
+  await writeFile(join(folder, 'package', 'bin', 'de'), `#!/bin/sh\nexec '${realDe}' "$@"\n`);
+  assert.equal((await real.read()).state, 'shown');
+  const { rm } = await import('node:fs/promises');
+  await rm(join(folder, 'package', 'bin', 'de'));
+  assert.deepEqual(await real.read(), { state: 'no-tool', why: 'absent' });
+  assert.notEqual(await draw(), there);
+});
+
+test('a write whose answer is lost is never called written or refused, and the screen shows what was read back', async t => {
   const { root, real, view } = await project(t);
+  const notes = (session: FlowSession) => ['written', 'refused', 'unknown'].map(kind => byId(view(session), `flow-note-${kind}`).length);
   const lost = new FlowSession({ ...real, act: async action => { await real.act(action); throw new Error('reply lost'); } });
   await lost.load();
   lost.setName('release');
   await lost.submitName();
   assert.equal(JSON.parse(de(root, 'show', '--json')).workflows[0].name, 'release');
-  assert.deepEqual([byId(view(lost), 'flow-note-written').length, byId(view(lost), 'flow-note-refused').length, byId(view(lost), 'flow-note-unknown').length, lost.locked], [1, 0, 0, false]);
-  assert.equal(byId(view(lost), 'flow-card-release').length, 1);
+  assert.deepEqual([notes(lost), lost.locked, byId(view(lost), 'flow-card-release').length], [[0, 0, 1], false, 1]);
 
   de(root, 'stage', 'add', 'release', 'check');
-  de(root, 'loop', 'release', 'check', '--back-to', 'start', '--rounds', '2');
+  de(root, 'loop', 'release', 'check', '--back-to', 'start', '--rounds', '2', '--on-limit', 'ask');
+  const never = new FlowSession({ ...real, act: async () => { throw new Error('never sent'); } });
+  await never.load();
+  await never.open('release');
+  await never.pickLoop('check');
+  await never.startDraw('check');
+  await never.pickStage('start');
+  assert.deepEqual([notes(never), never.locked], [[0, 0, 1], false]);
+  never.nudgeRounds(1);
+  await never.pickLimit('close-rejected');
+  assert.deepEqual([notes(never), stored(root)['on-limit'], String(stored(root).rounds)], [[0, 0, 1], 'ask', '2']);
+
   let reads = 0;
   const blind = new FlowSession({ ...real,
     read: async () => { reads += 1; if (reads === 3) throw new Error('no reading'); return real.read(); },
@@ -94,20 +128,83 @@ test('a write whose answer is lost is reported by what the file read back holds'
   await blind.load();
   await blind.open('release');
   await blind.pickLoop('check');
-  await blind.pickLimit('ask');
-  assert.equal(stored(root)['on-limit'], 'ask');
-  assert.deepEqual([byId(view(blind), 'flow-note-unknown').length, byId(view(blind), 'flow-note-refused').length, byId(view(blind), 'flow-note-written').length, byId(view(blind), 'flow-stale').length, blind.locked],
-    [1, 0, 0, 1, true]);
+  const fresh = readable(byId(view(blind), 'flow-rounds-state'));
+  blind.setRounds('3');
+  await blind.commitRounds();
+  assert.equal(String(stored(root).rounds), '3');
+  assert.deepEqual([notes(blind), byId(view(blind), 'flow-stale').length, blind.locked, byId(view(blind), 'flow-rounds')[0].props.value], [[0, 0, 1], 1, true, '2']);
+  const old = readable(byId(view(blind), 'flow-rounds-state'));
+  assert.notEqual(old, fresh);
   await blind.reread();
-  assert.deepEqual([blind.locked, byId(view(blind), 'flow-limit-ask')[0].props['aria-checked']], [false, true]);
+  assert.deepEqual([notes(blind), blind.locked, byId(view(blind), 'flow-rounds')[0].props.value], [[0, 0, 0], false, '3']);
+  assert.notEqual(readable(byId(view(blind), 'flow-rounds-state')), old);
+});
 
-  const never = new FlowSession({ ...real, act: async () => { throw new Error('never sent'); } });
-  await never.load();
-  await never.open('release');
-  await never.pickLoop('check');
-  await never.pickLimit('close-rejected');
-  assert.equal(stored(root)['on-limit'], 'ask');
-  assert.deepEqual([byId(view(never), 'flow-note-unknown').length, byId(view(never), 'flow-note-refused').length, byId(view(never), 'flow-note-written').length, never.locked], [1, 0, 0, false]);
+test('nothing a tool, an error, the plugin list or a page\'s own line says is drawn; only the panel\'s sentences, names and values', async t => {
+  const marker = 'zz--hostile-zz';
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  lined(root);
+  de(root, 'add', 'broken');
+  const mode = join(folder, 'mode');
+  await writeFile(mode, 'write');
+  await toolAt(t, folder, `#!/bin/sh\nmode=$(cat '${mode}')\ncase "$mode:$2" in listing:show) ;; *:show|*:check) exec '${realDe}' "$@" ;; esac\necho '${marker}' >&2\nexit 2\n`);
+  const view = await loadView();
+  const real = panelServer(root);
+  const drawn: [string, string][] = [];
+  const keep = (what: string, session: FlowSession) => { for (const width of [1280, 900]) drawn.push([what, readable(view(session, width))]); };
+
+  const page = join(root, 'docs', 'broken', 'README.md');
+  await writeFile(page, (await readFile(page, 'utf8')).replace('    - name: start', `    ${marker}`));
+  const session = new FlowSession(real);
+  await session.load();
+  assert.deepEqual([session.unreadable.length, byId(view(session), 'flow-unreadable-line-broken').length], [1, 1]);
+  assert.match(readable(byId(view(session), 'flow-unreadable-line-broken')), /[0-9]/);
+  keep('a page with a line of its own that cannot be read', session);
+  await session.open('release');
+  await session.pickLoop('check');
+  await session.pickLimit('ask');
+  assert.equal(byId(view(session), 'flow-note-refused').length, 1);
+  keep('a write the tool refuses', session);
+
+  await writeFile(mode, 'listing');
+  const listing = new FlowSession(real);
+  await listing.load();
+  assert.equal(byId(view(listing), 'flow-refused').length, 1);
+  keep('a listing the tool refuses', listing);
+  await writeFile(mode, 'write');
+
+  const thrown = async () => { throw new Error(marker); };
+  for (const [what, rpc] of [['read', { ...real, read: thrown }], ['check', { ...real, check: thrown }], ['act', { ...real, act: thrown }]] as const) {
+    const rejected = new FlowSession(rpc);
+    await rejected.load();
+    keep(`a ${what} call rejected before a reading`, rejected);
+    await rejected.open('release');
+    await rejected.pickLoop('check');
+    await rejected.pickLimit('close-rejected');
+    keep(`a ${what} call rejected with a workflow open`, rejected);
+  }
+  const late = new FlowSession({ ...real, read: async () => { if (late.ui.busy) throw new Error(marker); return real.read(); } });
+  await late.load();
+  await late.open('release');
+  await late.pickLoop('check');
+  await late.pickLimit('close-rejected');
+  assert.equal(byId(view(late), 'flow-stale').length, 1);
+  keep('a reading rejected after a write', late);
+
+  const named = join(folder, marker, 'paseo-plugin');
+  await mkdir(named, { recursive: true });
+  await writeFile(join(named, 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  for (const list of [`cat <<'LIST'\n${JSON.stringify([{ path: named, enabled: true }])}\nLIST`, `echo '${marker}' >&2; exit 3`, `echo '${marker}'`]) {
+    await writeFile(process.env.PASEO_CLI!, `#!/bin/sh\n${list}\n`);
+    const absent = new FlowSession(panelServer(root));
+    await absent.load();
+    assert.equal(byId(view(absent), 'flow-no-tool').length, 1);
+    keep('a plugin lookup that ends without a tool', absent);
+  }
+  assert.ok(drawn.length >= 24);
+  assert.deepEqual(drawn.filter(([, text]) => text.includes(marker) || command.test(text)).map(([what]) => what), []);
 });
 
 test('a workflow name, a rounds value and a message the tool takes are taken by the screen too', async t => {

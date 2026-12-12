@@ -1,9 +1,9 @@
-import { flowNamePattern, roundsPattern, type FlowAction, type FlowReadResult, type FlowWorkflow } from '../shared/flow.ts';
+import { flowNamePattern, roundsPattern, type FlowAction, type FlowRefusal, type FlowReadResult, type FlowWorkflow } from '../shared/flow.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
   check: (workflow: string) => Promise<{ exit: number; lines: string[] }>;
-  act: (action: FlowAction) => Promise<{ exit: number; line: string }>;
+  act: (action: FlowAction) => Promise<{ exit: number; refusal?: FlowRefusal }>;
 };
 
 export type FlowLoop = { from: string; to: string; rounds?: string; limit?: string; tell?: string };
@@ -27,28 +27,24 @@ export function nameError(name: string, taken: string[], what: '流程' | '階�
   return taken.includes(name) ? `已經有叫 ${name} 的${what}` : '';
 }
 
-const fieldOf: Record<string, string> = {
-  '--back-to': '「退回哪裡」', '--rounds': '「最多修幾輪」', '--on-limit': '「到上限怎麼辦」', '--tell': '「告訴工作者」', '--after': '「階段的位置」',
-};
 const commandText = /\bde\s+flow\b|--[a-z]/;
 
-// The tool words its lines for someone typing commands. A person at the screen gets the same
-// reason with each option named as the field that sets it, and never a command to type.
+// For the tool's check lines only: a line that carries a command or an option is not shown.
 export function screenLine(line: string) {
   if (line.startsWith('usage:')) return '這個動作的內容不完整';
-  const lineless = /^stage (\S+) has no feedback-to(: give --back-to)?$/.exec(line);
-  if (lineless) return `階段 ${lineless[1]} 沒有退回線`;
-  const said = line.replace(/--[a-z][a-z-]*/g, option => fieldOf[option] ?? option);
-  return commandText.test(said) ? '工具回的這一行是給打指令的人看的，這裡不顯示' : said;
+  return commandText.test(line) ? '工具回的這一行是給打指令的人看的，這裡不顯示' : line;
 }
 
-function nextStep(line: string, workflow: string) {
-  if (line.includes(' has no feedback-to')) return '這條退回線已經不在檔案裡了：選那個階段，按「拉退回線」重新拉一次。';
-  if (/ exists( in |$)| does not match | is not text the reader takes unquoted/.test(line)) return '換一個名字再試一次。';
-  if (/^no (stage|workflow) /.test(line)) return '檔案已經和剛才不一樣了，畫面現在顯示的是檔案最新的內容：照現在的畫面再做一次。';
-  if (line.includes(' is not earlier than ')) return '退回線只能指向前面的階段：重新拉一次，選前面的階段。';
-  if (line.includes('README.md')) return `docs/${workflow}/README.md 要先修好，這個畫面才能再寫入：自己打開檔案改，或請 agent 改，然後再做一次。`;
-  return '再做一次；還是不行，就把上面這一行交給 agent 看。';
+function refusalWords(kind: FlowRefusal, action: FlowAction): [string, string] {
+  const page = `docs/${action.workflow}/README.md`;
+  const stage = 'stage' in action ? action.stage : undefined;
+  const repair = `${page} 要先修好，這個畫面才能再寫入：自己打開檔案改，或請 agent 改，然後再做一次。`;
+  if (kind === 'no-line') return [`階段 ${stage} 沒有退回線`, '這條退回線已經不在檔案裡了：選那個階段，按「拉退回線」重新拉一次。'];
+  if (kind === 'clauses') return [`階段 ${stage} 的退回線設定，在 ${page} 的說明裡重複了或放錯了位置`, repair];
+  if (kind === 'taken') return ['這個名字不能用，或已經有了', '換一個名字再試一次。'];
+  if (kind === 'gone') return ['檔案裡找不到這個流程或階段', '檔案已經和剛才不一樣了，畫面現在顯示的是檔案最新的內容：照現在的畫面再做一次。'];
+  if (kind === 'forward') return ['退回線只能指向前面的階段', '重新拉一次，選前面的階段。'];
+  return [`${page} 現在的內容讓工具改不了${stage ? `階段 ${stage}` : '它'}`, repair];
 }
 
 export type FlowNote = { kind: 'written' | 'refused' | 'unknown'; text: string; line?: string; cleared?: string };
@@ -131,7 +127,8 @@ export class FlowSession {
       this.problems = problems ?? [];
       this.unchecked = problems === undefined;
       this.failed = false;
-      this.ui = { ...this.ui, stale: false, ...(this.ui.view && !flow ? { view: null, ...closed } : {}) };
+      this.ui = { ...this.ui, stale: false, ...(this.ui.stale && this.ui.note?.kind === 'unknown' ? { note: null } : {}),
+        ...(this.ui.view && !flow ? { view: null, ...closed } : {}) };
     } catch {
       if (mine !== this.loads) return false;
       this.failed = true;
@@ -147,40 +144,26 @@ export class FlowSession {
     try { await this.load(); } finally { this.reading = false; }
   }
 
-  private holds(action: FlowAction) {
-    const flow = this.workflows.find(item => item.name === action.workflow);
-    if (action.kind === 'add') return !!flow;
-    const stage = flow?.stages.find(item => item.name === action.stage);
-    if (!stage || action.kind === 'stage') return !!stage;
-    return action.kind === 'back-to' ? stage['feedback-to'] === action.to
-      : action.kind === 'rounds' ? stage.rounds === action.rounds
-        : action.kind === 'on-limit' ? stage['on-limit'] === action.value : stage.tell === action.text;
-  }
-
-  // An answer that never arrives proves neither a write nor a refusal: the reading taken after it decides.
-  private async act(action: FlowAction, what: string | (() => string), cleared?: () => boolean): Promise<boolean> {
+  // Only an acknowledged success counts as written. An answer that never arrives proves neither
+  // a write nor a refusal, and a listing cannot settle it either way.
+  private async act(action: FlowAction, what: string, cleared?: () => boolean): Promise<boolean> {
     if (!this.ready || this.locked) return false;
     this.loads += 1;
     this.set({ busy: true, note: null, writing: action.kind });
-    let done: { exit: number; line: string } | undefined;
-    try {
-      done = await this.rpc.act(action);
-    } catch {
-      done = undefined;
-    }
+    const done = await this.rpc.act(action).catch(() => undefined);
     const fresh = await this.load();
-    const landed = done ? done.exit === 0 : fresh && this.holds(action);
-    const line = done && screenLine(done.line || '工具沒有說原因');
-    const note: FlowNote = landed
-      ? { kind: 'written', text: fresh ? `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}`
+    const written = done?.exit === 0;
+    const [reason, step] = done && !written ? refusalWords(done.refusal ?? 'other', action) : [];
+    const note: FlowNote = written
+      ? { kind: 'written', text: fresh ? `✓ 已寫入 docs/${action.workflow}/README.md：${what}　·　${this.undo(action.workflow)}`
         : `✓ 已寫入 docs/${action.workflow}/README.md`,
       ...(fresh && cleared?.() ? { cleared: '「告訴工作者」那句被清掉了，要的話再填一次' } : {}) }
-      : done ? { kind: 'refused', line, text: `這次修改沒有寫進去：${line}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done.line, action.workflow)}` }
-        : { kind: 'unknown', text: fresh ? '這次修改沒有收到回覆。重新讀了檔案，裡面沒有這次的修改；畫面上是檔案現在的值。'
-          : '這次修改沒有收到回覆，不確定有沒有寫進去。重新讀到檔案之後，畫面上才是檔案裡的值。' };
+      : done ? { kind: 'refused', line: reason, text: `這次修改沒有寫進去：${reason}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${step}` }
+        : { kind: 'unknown', text: fresh ? '這次修改沒有收到回覆，不確定有沒有寫進去。畫面上是剛才重新讀到的值。'
+          : '這次修改沒有收到回覆，不確定有沒有寫進去。也沒有重新讀到檔案，畫面上是上次讀到的值。' };
     this.set({ busy: false, writing: null, note, rowError: {},
       ...(action.kind === 'rounds' ? { rounds: null } : {}), ...(action.kind === 'tell' ? { tell: null } : {}) });
-    return landed;
+    return written;
   }
 
   // Every control but the round steppers goes through here. A rounds value still inside its wait

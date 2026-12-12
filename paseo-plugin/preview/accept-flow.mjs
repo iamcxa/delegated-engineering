@@ -262,7 +262,7 @@ try {
       assert.equal(await node('flow-rounds').inputValue(), '2');
       assert.notEqual(await node('flow-rounds-state').innerText(), held);
       const toolLine = spawnSync(de, ['flow', 'loop', 'release', 'check', '--rounds', '3'], { cwd: project, encoding: 'utf8' }).stderr.trim();
-      assert.equal((await page.evaluate(() => document.body.innerText)).split(toolLine).length, 2, 'the refusal line is on the screen once');
+      assert.equal((await node('flow-note-refused').innerText()).includes(toolLine), false, 'the note carries the tool\'s own refusal line');
       await shot('a-refusal');
       await writeFile(file, whole);
       await node('flow-back').click();

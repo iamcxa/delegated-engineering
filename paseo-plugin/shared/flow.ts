@@ -23,16 +23,18 @@ export const flowWorkflow = z.object({
 });
 export type FlowWorkflow = z.infer<typeof flowWorkflow>;
 
-export const flowUnreadable = z.object({ path: z.string(), line: z.string() });
-export const flowShown = z.object({ workflows: z.array(flowWorkflow), unreadable: z.array(flowUnreadable) });
+export const flowUnreadable = z.object({ path: z.string(), row: z.number().int().optional() });
+export const flowShown = z.object({ workflows: z.array(flowWorkflow), unreadable: z.array(z.object({ path: z.string(), line: z.string() })) });
+export const flowRefusal = z.enum(['no-line', 'clauses', 'taken', 'gone', 'forward', 'other']);
+export type FlowRefusal = z.infer<typeof flowRefusal>;
 
 export const flowRead = defineRpc({
   name: 'flow.read',
   input: z.strictObject({ workspaceId }),
   output: z.discriminatedUnion('state', [
     z.object({ state: z.literal('no-workspace') }),
-    z.object({ state: z.literal('no-tool'), why: z.enum(['file', 'list', 'copies']), missing: z.string().optional() }),
-    z.object({ state: z.literal('refused'), project: z.string(), line: z.string() }),
+    z.object({ state: z.literal('no-tool'), why: z.enum(['absent', 'unusable', 'list', 'copies', 'unsure']) }),
+    z.object({ state: z.literal('refused'), project: z.string() }),
     z.object({
       state: z.literal('shown'), project: z.string(), workflows: z.array(flowWorkflow), unreadable: z.array(flowUnreadable),
       committed: z.array(z.string()),
@@ -61,5 +63,5 @@ export type FlowAction = z.infer<typeof flowAction>;
 export const flowAct = defineRpc({
   name: 'flow.act',
   input: z.strictObject({ workspaceId, action: flowAction }),
-  output: z.object({ exit: z.number().int(), line: z.string() }),
+  output: z.object({ exit: z.number().int(), refusal: flowRefusal.optional() }),
 });

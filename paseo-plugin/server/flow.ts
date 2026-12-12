@@ -3,11 +3,11 @@ import { constants } from 'node:fs';
 import { access, readFile, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { flowShown, type FlowAction, type FlowReadResult } from '../shared/flow.ts';
+import { flowShown, type FlowAction, type FlowReadResult, type FlowRefusal } from '../shared/flow.ts';
 
 export class PluginLookup extends Error {
-  why: 'list' | 'copies';
-  constructor(why: 'list' | 'copies') { super(why); this.why = why; }
+  why: 'list' | 'copies' | 'unsure';
+  constructor(why: 'list' | 'copies' | 'unsure') { super(why); this.why = why; }
 }
 
 type Ran = { exit: number; stdout: string; stderr: string };
@@ -31,12 +31,13 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
   const { exit, stdout } = await run(cli, ['plugin', 'ls', '--json']);
   if (exit !== 0) throw new PluginLookup('list');
   const folders = new Set<string>();
+  let unread = 0;
   for (const { path, enabled } of listed.parse(JSON.parse(stdout))) {
     if (!path || enabled === false) continue;
-    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(text => JSON.parse(text)).catch(() => undefined);
+    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(text => JSON.parse(text)).catch(() => { unread += 1; });
     if (manifest?.id === manifestId) folders.add(await realpath(path));
   }
-  if (folders.size !== 1) throw new PluginLookup('copies');
+  if (folders.size !== 1) throw new PluginLookup(folders.size === 0 && unread > 0 ? 'unsure' : 'copies');
   return [...folders][0];
 }
 
@@ -55,6 +56,16 @@ function digits(this: unknown, key: string, value: unknown, context?: { source?:
   return typeof value === 'number' ? context?.source ?? String(value) : null;
 }
 
+// The tool's refusal sentence stays on the server: the screen gets only which kind it was.
+const refusals: [RegExp, FlowRefusal][] = [
+  [/ has no feedback-to/, 'no-line'],
+  [/ has two clauses for | clause for stage \S+ would not land /, 'clauses'],
+  [/ exists( in |$)| does not match | is not text the reader takes unquoted/, 'taken'],
+  [/^no (stage|workflow) /, 'gone'],
+  [/ is not earlier than /, 'forward'],
+];
+const refusalOf = (line: string): FlowRefusal => refusals.find(([shape]) => shape.test(line))?.[1] ?? 'other';
+
 const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
 
 export class FlowTool {
@@ -66,7 +77,7 @@ export class FlowTool {
     this.pluginFolder = pluginFolder;
   }
 
-  async tool(): Promise<{ de: string } | { why: 'file'; missing: string } | { why: 'list' | 'copies' }> {
+  async tool(): Promise<{ de: string } | { why: 'absent' | 'unusable' | 'list' | 'copies' | 'unsure' }> {
     let folder: string;
     try {
       folder = await (this.folder ??= this.pluginFolder());
@@ -75,7 +86,8 @@ export class FlowTool {
       return { why: error instanceof PluginLookup ? error.why : 'list' };
     }
     const de = join(folder, '..', 'bin', 'de');
-    return access(de, constants.X_OK).then(() => ({ de }), () => ({ why: 'file' as const, missing: de }));
+    return access(de, constants.X_OK).then(() => ({ de }),
+      (error: NodeJS.ErrnoException) => ({ why: error.code === 'ENOENT' ? 'absent' as const : 'unusable' as const }));
   }
 
   // Calls for one project run one at a time, in the order they arrive, so a listing asked for
@@ -101,8 +113,13 @@ export class FlowTool {
     if (!('de' in tool)) return { state: 'no-tool', ...tool };
     const project = basename(root);
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
-    if (shown.exit !== 0) return { state: 'refused', project, line: said(shown.stderr).join(' ') || `exit ${shown.exit}` };
-    const { workflows, unreadable } = flowShown.parse(JSON.parse(shown.stdout, digits));
+    if (shown.exit !== 0) return { state: 'refused', project };
+    const listed = flowShown.parse(JSON.parse(shown.stdout, digits));
+    const workflows = listed.workflows;
+    const unreadable = listed.unreadable.map(({ path, line }) => {
+      const row = line.startsWith(`${path}:`) ? /^[0-9]+(?=:)/.exec(line.slice(path.length + 1))?.[0] : undefined;
+      return { path, ...(row ? { row: Number(row) } : {}) };
+    });
     const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
       .catch(() => ({ exit: 1, stdout: '' }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
@@ -119,7 +136,7 @@ export class FlowTool {
   act(root: string, action: FlowAction) {
     return this.inTurn(root, async () => {
       const { exit, stderr } = await this.de(root, flowArguments(action));
-      return { exit, line: said(stderr).join(' ') };
+      return exit === 0 ? { exit } : { exit, refusal: refusalOf(said(stderr).join(' ')) };
     });
   }
 }

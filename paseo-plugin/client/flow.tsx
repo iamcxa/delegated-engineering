@@ -46,14 +46,14 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
 
   function projectCanvas() {
     const flows = session.workflows;
-    const pages = [...flows.map(item => ({ path: item.path, item, line: '' })), ...session.unreadable.map(page => ({ ...page, item: undefined }))]
+    const pages = [...flows.map(item => ({ path: item.path, item, row: undefined as number | undefined })), ...session.unreadable.map(page => ({ ...page, item: undefined }))]
       .sort((a, b) => (a.path < b.path ? -1 : 1));
     const naming = ui.naming || !pages.length;
     return (
       <ScrollView testID="flow-project" style={{ flex: 1 }} contentContainerStyle={{ padding: 24, paddingLeft: left }}>
         {!pages.length && <Text testID="flow-empty" style={{ ...text, color: colors.foregroundMuted, textAlign: 'center', marginBottom: 16 }}>這個專案還沒有流程</Text>}
         <View testID="flow-cards" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 36 }}>
-          {pages.map(({ path, item, line }) => {
+          {pages.map(({ path, item, row }) => {
             const folder = path.split('/').at(-2) ?? path;
             if (!item) {
               return (
@@ -62,7 +62,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
                     <Text numberOfLines={1} style={{ ...strong, fontSize: 15 }}>{folder}</Text>
                     <Text style={muted}>讀不了，不能編輯</Text>
                   </View>
-                  <Text testID={`flow-unreadable-line-${folder}`} style={{ ...strong, fontSize: 11, lineHeight: 14, marginTop: 4 }}>{screenLine(line)}</Text>
+                  <Text testID={`flow-unreadable-line-${folder}`} style={{ ...strong, fontSize: 11, lineHeight: 14, marginTop: 4 }}>{path}{row ? ` 第 ${row} 行讀不懂` : ' 打不開或讀不懂'}</Text>
                   <Text style={{ ...muted, fontSize: 11, lineHeight: 14, marginTop: 2 }}>要先修好這一頁：自己改，或請 agent 改。</Text>
                 </View>
               );
@@ -112,8 +112,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const named = (stage: string) => session.problems.filter(line => line.includes(`: stage ${stage}: `));
     const depths = loops.reduce<number[]>((all, loop, rank) => [...all, rank ? all[rank - 1] + 52 + 20 * named(loops[rank - 1].from).length : 44], []);
     const depth = (rank: number) => depths[rank];
-    const refusedLine = ui.note?.kind === 'refused' ? ui.note.line : undefined;
-    const general = session.problems.filter(line => !loops.some(loop => named(loop.from).includes(line)) && line !== refusedLine);
+    const general = session.problems.filter(line => !loops.some(loop => named(loop.from).includes(line)));
     const innerWide = left + (count + 1) * pitch + 20;
     const innerHigh = under + (loops.length ? depth(loops.length - 1) + 40 + 20 * named(loops[loops.length - 1].from).length : 30);
     const arrow = (index: number) => (
@@ -137,7 +136,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             {!!ui.drawError && problem('flow-draw-error', ui.drawError)}
           </View>
         )}
-        {session.unchecked && <Text testID="flow-unchecked" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>！ 這個流程這次沒有檢查到，所以這裡沒有列出它的問題。</Text>}
+        {session.unchecked && <Text testID="flow-unchecked" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>！ 這次沒有收到檢查結果，所以無法列出問題。</Text>}
         {general.map((line, index) => <Text key={index} testID="flow-problem" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>{'！ ' + screenLine(line)}</Text>)}
         <ScrollView horizontal testID="flow-stages" style={{ flex: 1 }} contentContainerStyle={{ minHeight: innerHigh }}>
           <View style={{ width: innerWide, height: innerHigh }}>
@@ -229,7 +228,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const tellWide = [...tellShown].reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2e80 ? 8 : 13.5), 0) * 1.15;
     const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
     const unsaved = ui.tell !== null && ui.tell.trim() !== (loop.tell ?? '');
-    const held = ui.note?.kind === 'refused' ? '原本的值' : ui.note?.kind === 'unknown' ? '檔案裡的值' : '✓ 已寫入';
+    const held = ui.stale ? '上次讀到的值' : ui.note?.kind === 'refused' ? '原本的值' : ui.note?.kind === 'unknown' ? '檔案裡的值' : '✓ 已寫入';
     const answered = (yes: boolean, kind: string) => (ui.writing === kind ? '寫入中…' : yes ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
       <Pressable disabled={locked} testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
@@ -280,12 +279,10 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
       : read.state === 'no-tool' ? (
         <View testID="flow-no-tool" style={{ padding: 24, gap: 6 }}>
           <Text style={strong}>！ 這個畫面現在不能用：找不到它要用的工具。</Text>
-          <Text style={text}>{read.why === 'file' ? `缺的是：${read.missing}`
-            : read.why === 'copies' ? 'Paseo 的外掛清單裡，這個外掛開著的不是剛好一份。' : 'Paseo 的外掛清單這次沒有讀到。'}</Text>
-          <Text style={text}>下一步：{read.why === 'file' ? '重新安裝這個外掛（整個 repo 一起裝，不能只複製外掛資料夾），再打開這個分頁。'
-            : read.why === 'copies' ? '在 Paseo 裡讓這個外掛只開著一份，再打開這個分頁。' : '關掉這個分頁再開一次；還是不行，就重新啟動 Paseo。'}</Text>
+          <Text style={text}>{noTool[read.why][0]}</Text>
+          <Text style={text}>下一步：{noTool[read.why][1]}</Text>
         </View>
-      ) : read.state === 'refused' ? ListingRefused({ theme, line: read.line })
+      ) : read.state === 'refused' ? ListingRefused({ theme })
         : flow ? workflowCanvas(flow) : projectCanvas();
   const shown = read?.state === 'shown';
   const canvas = (
@@ -322,14 +319,23 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
   );
 }
 
-export function ListingRefused({ theme, line }: { theme: PluginTheme; line: string }) {
+const reinstall = '重新安裝這個外掛（整個 repo 一起裝，不能只複製外掛資料夾），再打開這個分頁。';
+const noTool: Record<'absent' | 'unusable' | 'list' | 'copies' | 'unsure', [string, string]> = {
+  absent: ['缺的是：外掛安裝位置旁邊的 bin/de。', reinstall],
+  unusable: ['外掛安裝位置旁邊的 bin/de 在，但是不能執行。', reinstall],
+  list: ['Paseo 的外掛清單這次沒有讀到。', '關掉這個分頁再開一次；還是不行，就重新啟動 Paseo。'],
+  copies: ['Paseo 的外掛清單裡，這個外掛開著的不是剛好一份。', '在 Paseo 裡讓這個外掛只開著一份，再打開這個分頁。'],
+  unsure: ['Paseo 的外掛清單裡有讀不懂的外掛資料，所以認不出這個外掛裝在哪裡。', '修好或移除那個讀不懂的外掛，再打開這個分頁。'],
+};
+
+export function ListingRefused({ theme }: { theme: PluginTheme }) {
   const font = Platform.OS === 'web' ? { fontFamily: 'system-ui' } : {};
   const text = { ...font, color: theme.colors.foreground, fontSize: 13, lineHeight: 19 } as const;
   return (
     <View testID="flow-refused" style={{ padding: 24, gap: 6 }}>
       <Text style={{ ...text, fontWeight: '600' }}>！ 現在列不出這個專案的流程。</Text>
-      <Text testID="flow-refused-line" style={text}>{screenLine(line)}</Text>
-      <Text style={text}>下一步：把這一行說的地方改好，再打開這個分頁。</Text>
+      <Text testID="flow-refused-line" style={text}>工具讀這個專案的 docs/ 時停了下來，沒有列出任何流程。</Text>
+      <Text style={text}>下一步：關掉這個分頁再開一次；還是不行，就請 agent 檢查這個專案的 docs/ 資料夾。</Text>
     </View>
   );
 }

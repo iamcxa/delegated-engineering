@@ -50,17 +50,21 @@ export async function installedAt(t: TestContext, folder: string, plugin: string
   t.after(() => { if (before === undefined) delete process.env.PASEO_CLI; else process.env.PASEO_CLI = before; });
 }
 
-export async function slowTool(t: TestContext, folder: string, seconds: number) {
+export async function toolAt(t: TestContext, folder: string, script: string, mode = 0o755) {
   const plugin = join(folder, 'package', 'paseo-plugin');
   await mkdir(join(folder, 'package', 'bin'), { recursive: true });
   await mkdir(plugin);
   await writeFile(join(plugin, 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  const tool = join(folder, 'package', 'bin', 'de');
+  await writeFile(tool, script);
+  await chmod(tool, mode);
+  await installedAt(t, folder, plugin);
+}
+
+export async function slowTool(t: TestContext, folder: string, seconds: number) {
   const log = join(folder, 'tool-calls');
   await writeFile(log, '');
-  const tool = join(folder, 'package', 'bin', 'de');
-  await writeFile(tool, `#!/bin/sh\ncase "$2" in show|check) ;; *) echo "$*" >> '${log}'; sleep ${seconds} ;; esac\nexec '${realDe}' "$@"\n`);
-  await chmod(tool, 0o755);
-  await installedAt(t, folder, plugin);
+  await toolAt(t, folder, `#!/bin/sh\ncase "$2" in show|check) ;; *) echo "$*" >> '${log}'; sleep ${seconds} ;; esac\nexec '${realDe}' "$@"\n`);
   return async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean);
 }
 
