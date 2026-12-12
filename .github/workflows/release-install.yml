@@ -102,7 +102,9 @@ jobs:
           fi
           git -C "$sample" init -q -b main
           git -C "$sample" add -A
-          git -C "$sample" -c user.name=ci -c user.email=ci@example.com commit -qm "adopt $PREVIOUS_TAG"
+          git -C "$sample" config user.name ci
+          git -C "$sample" config user.email ci@example.com
+          git -C "$sample" commit -qm "adopt $PREVIOUS_TAG"
           echo "SAMPLE=$sample" >> "$GITHUB_ENV"
 
       - name: Upgrade to the target with the target's installer
