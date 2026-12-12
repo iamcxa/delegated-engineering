@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -16,6 +16,10 @@ const UNREACHABLE = 'unreachable'
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const freePort = () => new Promise((done, fail) => {
+  const probe = createServer().once('error', fail)
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => done(port)) })
+})
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
@@ -123,8 +127,8 @@ const COMMANDS = {
     returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card.',
   },
   edit: {
-    usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply]',
-    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A stale revision is refused.',
+    usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL]',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL a free port (nothing answers there, so the file is written directly), or the address of this map\'s own canvas. A stale revision is refused.',
   },
   export: {
     usage: 'export --out FILE.tldr',
@@ -375,7 +379,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { running: false, stopped: ended, next: cmd('start') } }
   }
 
-  async function connect(command, answered) {
+  async function connect(command, answered, rerun) {
     const { base, start } = serviceOf()
     const identity = answered ?? await call(base, 'identity', {})
     if (identity.down && !identity.refused) {
@@ -390,7 +394,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     let served
     try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
     if (served !== realpathSync(mapFile)) {
-      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
+      if (!rerun) throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
+      const other = `--service http://127.0.0.1:${await freePort()}`
+      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. A canvas of another map holds this address: run the command in next, which points --service at a free port (no canvas of this map runs there, so the map file is written directly), or give --service the address of this map's own canvas.`, `${rerun} ${other}`)
     }
     return base
   }
@@ -736,7 +742,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         throw error
       }
     }
-    const base = await connect(command, identity)
+    const base = await connect(command, identity, cmd(command, `${previewFlags}${command === 'edit' ? ` --revision ${revision}` : ''} --apply`).replace(serviceFlag, ''))
     const noService = (result) => result.refused
       ? new Refusal(`The Blueprint service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
       : unsure('did not answer')
@@ -792,7 +798,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'blueprint',
-          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
+          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service a free port. Every answer is JSON with a "next" field: the command to run next.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
