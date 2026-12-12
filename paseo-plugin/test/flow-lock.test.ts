@@ -258,6 +258,49 @@ test('when the file cannot be read again after a write, nothing can be written u
   assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-stage-verify').length, byId(draw(), 'flow-form').length], [0, 1, 0]);
 });
 
+test('a reading asked for before a write cannot unlock the screen after that write could not be read back', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  line(root, 'release', 'check');
+  const calls = await slowTool(t, folder, 0);
+  const real = panelServer(root);
+  let failing = 0;
+  let release = () => {};
+  let held: Promise<void> | undefined = new Promise(resolve => { release = resolve; });
+  const session = new FlowSession({ ...real,
+    read: async () => { if (failing > 0) { failing -= 1; throw new Error('no reading'); } return real.read(); },
+    check: async workflow => {
+      const waiting = held;
+      held = undefined;
+      const answer = await real.check(workflow);
+      await waiting;
+      return answer;
+    },
+    act: async action => { const done = await real.act(action); failing = 1; return done; } });
+  await session.load();
+  const view = await loadView();
+  const draw = () => view(session);
+  const press = (id: string) => (byId(draw(), id)[0].props.onPress as () => unknown)();
+  const settled = async () => { await pause(700); for (let waited = 0; session.ui.busy && waited < 20000; waited += 50) await pause(50); };
+  const opening = press('flow-card-release');
+  await press('flow-stage-check');
+  await press('flow-rounds-more');
+  await settled();
+  assert.deepEqual([lastArguments(await calls(), 9), byId(draw(), 'flow-stale').length], [['--rounds 1'], 1]);
+  release();
+  await opening;
+  await press('flow-rounds-more');
+  await settled();
+  assert.equal((await calls()).length, 1);
+  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds-more')[0].props.disabled], [1, true]);
+  await press('flow-reread');
+  assert.deepEqual([byId(draw(), 'flow-stale').length, byId(draw(), 'flow-rounds')[0].props.value], [0, '1']);
+  await press('flow-rounds-more');
+  await settled();
+  assert.deepEqual(lastArguments(await calls(), 9), ['--rounds 1', '--rounds 2']);
+});
+
 test('the redraw button pressed inside the rounds wait opens nothing when its stage is gone from the file read back', async t => {
   const folder = await scratch(t);
   const root = join(folder, 'project');

@@ -77,6 +77,7 @@ export class FlowSession {
   private changed: () => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private reading = false;
+  private loads = 0;
 
   constructor(rpc: FlowRpc, changed: () => void = () => {}) {
     this.rpc = rpc;
@@ -115,17 +116,21 @@ export class FlowSession {
   }
 
   // False when the file could not be read again: what is on the screen is then an old reading,
-  // and nothing may be written from it until a reading succeeds.
+  // and nothing may be written from it until a reading succeeds. A reading overtaken by a write or
+  // by a later reading changes nothing, since its answer may be older than what the file holds.
   async load() {
+    const mine = ++this.loads;
     try {
       const read = await this.rpc.read();
       const flow = read.state === 'shown' ? read.workflows.find(item => item.name === this.ui.view) : undefined;
       const problems = flow ? (await this.rpc.check(flow.name)).lines : [];
+      if (mine !== this.loads) return false;
       this.read = read;
       this.problems = problems;
       this.failed = false;
       this.ui = { ...this.ui, stale: false, ...(this.ui.view && !flow ? { view: null, ...closed } : {}) };
     } catch {
+      if (mine !== this.loads) return false;
       this.failed = true;
       if (this.read) this.ui = { ...this.ui, stale: true };
     }
@@ -142,6 +147,7 @@ export class FlowSession {
   // While a write runs nothing else is accepted: the screen is locked until the file is read again.
   private async act(action: FlowAction, what: string | (() => string)): Promise<boolean> {
     if (!this.ready || this.locked) return false;
+    this.loads += 1;
     this.set({ busy: true, note: null, writing: action.kind });
     let done: { exit: number; line: string } | undefined;
     try {
