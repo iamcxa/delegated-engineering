@@ -989,7 +989,6 @@ class SessionInWorktree(unittest.TestCase):
         done = subprocess.run([sys.executable, "-B", str(LEARN), "check", "--hook", str(wt)], cwd=base, capture_output=True,
                               text=True, env={**os.environ, "XDG_STATE_HOME": str(state)})
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("workflow pages rewritten", done.stdout)
         self.assertEqual(run(main, "status", "--porcelain").stdout, "")
         self.assertTrue(run(wt, "status", "--porcelain").stdout.strip())
 

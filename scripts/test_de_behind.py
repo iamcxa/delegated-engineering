@@ -118,6 +118,32 @@ class Behind(unittest.TestCase):
         self.assertEqual((run.returncode, run.stdout), (0, ""))
         self.assertEqual(before, {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()})
 
+    def snapshot(self):
+        return {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
+
+    def test_newer_pages_are_left_untouched_and_one_line_is_printed(self):
+        self.current_pages()
+        self.settings().write_text(self.settings().read_text().replace("version: 1.0.0", "version: 1.1.0"))
+        before = self.snapshot()
+        run = self.run_check()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(run.stdout.splitlines()), 1)
+        self.assertEqual(before, self.snapshot())
+
+    def test_a_two_digit_minor_compares_as_a_number(self):
+        self.current_pages()
+        self.release("0.9.0")
+        self.git_says("v0.9.0")
+        self.settings().write_text(self.settings().read_text().replace("version: 1.0.0", "version: 0.10.0"))
+        before = self.snapshot()
+        run = self.run_check()
+        self.assertEqual(len(run.stdout.splitlines()), 1)
+        self.assertEqual(before, self.snapshot())
+        self.release("0.10.0")
+        self.settings().write_text(self.settings().read_text().replace("version: 0.10.0", "version: 0.9.0"))
+        self.run_check()
+        self.assertEqual(read_settings(self.settings())["version"], "0.10.0")
+
     def test_no_pages_writes_nothing(self):
         self.project.mkdir()
         run = self.run_check()

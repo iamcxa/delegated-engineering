@@ -65,6 +65,9 @@ def rewrite_pages(plugin_root, project, running):
             return
         if recorded == running:
             return
+        if version_key(recorded) and version_key(running) and version_key(recorded) > version_key(running):
+            print(f"the workflow pages were written by {recorded}, newer than this plugin {running}; update the plugin")
+            return
     backups = project / BACKUP
     before = set(backups.iterdir()) if backups.is_dir() else set()
     try:
