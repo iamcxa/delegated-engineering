@@ -147,6 +147,26 @@ test('progress reports unreadable card links and still prints valid tasks', t =>
   assert.match(unreadable, /b-malformed\.md: Flow sequence/)
 })
 
+const INTERLEAVE = `
+const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
+const { syncBuiltinESMExports } = require('node:module')
+const read = fs.readFileSync
+let reads = 0
+fs.readFileSync = function (path, ...args) {
+  const result = read.call(this, path, ...args)
+  if (path === process.env.TEST_MAP && ++reads === 1) {
+    const env = { ...process.env }
+    delete env.NODE_OPTIONS
+    const edit = ['--map=' + process.env.TEST_MAP, '--service=' + process.env.TEST_SERVICE, 'edit', '--card=' + process.env.TEST_CARD, '--state=' + process.env.TEST_STATE]
+    const preview = JSON.parse(execFileSync(process.execPath, [process.env.TEST_BLUEPRINT, ...edit], { env, encoding: 'utf8' }))
+    execFileSync(process.execPath, [process.env.TEST_BLUEPRINT, ...edit, '--revision=' + preview.change.edit.revision, '--apply'], { env, encoding: 'utf8' })
+  }
+  return result
+}
+syncBuiltinESMExports()
+`
+
 const SYNC_CARDS = ['s-nowalk', 's-nowalk-run', 's-badstage', 's-badwalk', 's-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-done', 's-person', 's-waiting', 's-high', 's-scope', 's-idle']
 
 async function syncScratch(t, states = {}) {
@@ -176,8 +196,16 @@ async function syncScratch(t, states = {}) {
   const fixture = {
     ...base,
     sync: (...flags) => base.run(de, 'map', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, ...flags),
+    syncWithEditBetween: (state, id) => {
+      const hook = join(dir, 'interleave.cjs')
+      writeFileSync(hook, INTERLEAVE)
+      const env = { ...process.env, NODE_OPTIONS: `--require=${hook}`, TEST_BLUEPRINT: join(root, 'product-map/cli/blueprint.mjs'), TEST_MAP: base.map, TEST_SERVICE: `http://127.0.0.1:${port}`, TEST_CARD: id, TEST_STATE: state }
+      const result = spawnSync(de, ['map', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, '--apply'], { encoding: 'utf8', cwd: dir, env })
+      if (result.error) throw result.error
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr }
+    },
     state: id => JSON.parse(readFileSync(base.map, 'utf8')).cards.find(card => card.id === id).state,
-    scope, report, task, dir,
+    scope, report, task, dir, service: `http://127.0.0.1:${port}`,
   }
   return fixture
 }
@@ -351,4 +379,14 @@ test('sync progress is the count of criteria de check walk lists as walked', asy
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-nowalk', 's-nowalk-run'].map(f.state), ['in-progress', 'in-progress'])
   assert.deepEqual(sections(result.stdout)['缺走查'], [{ id: 'blank-decline', ran: 1, walks: 2 }, { id: 'wrong-reader', ran: 0, walks: 1 }])
+})
+
+test('sync decides from the snapshot its write uses, so another edit between its reads is not overwritten', async t => {
+  for (const other of ['done', 'person-observed', 'in-progress']) {
+    const f = await syncScratch(t)
+    f.task('build.md', 'status: build\nmap: [s-build]')
+    const result = f.syncWithEditBetween(other, 's-build')
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(f.state('s-build'), other)
+  }
 })

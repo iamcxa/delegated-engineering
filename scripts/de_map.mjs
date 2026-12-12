@@ -297,22 +297,31 @@ async function sync(args) {
       skipped.push(`  ${id}: parent card, its status rolls up from its children (${task.slug})`)
       continue
     }
-    const current = card.state ?? null
-    if (current === 'done' || current === 'person-observed' || current === task.state) continue
-    const before = RANK.indexOf(current ?? 'not-started')
-    if (before < 0 || before > RANK.indexOf(task.state)) {
-      skipped.push(`  ${id}: state ${current} was set by hand and the records do not explain it; they say ${task.state} (${task.slug}: ${task.why})`)
-      continue
+    const judge = current => {
+      if (current === 'done' || current === 'person-observed' || current === task.state) return null
+      const before = RANK.indexOf(current ?? 'not-started')
+      if (before < 0 || before > RANK.indexOf(task.state)) {
+        skipped.push(`  ${id}: state ${current} was set by hand and the records do not explain it; they say ${task.state} (${task.slug}: ${task.why})`)
+        return null
+      }
+      if (current === null && task.state === 'not-started') return null
+      return `  ${id}: ${current ?? 'unset'} -> ${task.state} (${task.slug}: ${task.why})`
     }
-    if (current === null && task.state === 'not-started') continue
-    const line = `  ${id}: ${current ?? 'unset'} -> ${task.state} (${task.slug}: ${task.why})`
     if (!apply) {
-      changes.push(line)
+      const line = judge(card.state ?? null)
+      if (line) changes.push(line)
       continue
     }
     const preview = await blueprint('edit', `--card=${id}`, `--state=${task.state}`)
-    const written = preview.code ? preview : await blueprint('edit', `--card=${id}`, `--state=${task.state}`,
-      `--revision=${preview.out.change.edit.revision}`, '--apply')
+    if (preview.code) {
+      failed.push(`  ${id}: ${preview.out.error}`)
+      continue
+    }
+    if (preview.out.unchanged) continue
+    const { revision, state } = preview.out.change.edit
+    const line = judge(state.from)
+    if (!line) continue
+    const written = await blueprint('edit', `--card=${id}`, `--state=${task.state}`, `--revision=${revision}`, '--apply')
     if (written.code) failed.push(`  ${id}: ${written.out.error}`)
     else changes.push(line)
   }
