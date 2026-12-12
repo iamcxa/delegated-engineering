@@ -11,6 +11,8 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
 
   --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}
 
+Unquoted text with spaces (label: the head is pinned) is read as a string.
+
 Exit codes: 0 printed (no workflow prints `no workflow under docs/`), 2 a page
 holds a line the reader does not know (file, line number and line go to stderr,
 nothing else is printed) or cannot be read.
@@ -23,76 +25,149 @@ class PageError(ValueError):
     pass
 
 
+QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"|\'((?:[^\']|\'\')*)\'')
+ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
+BARE = re.compile(r"[^\s'\"\[\]{}#,:|>&*!%@`-][^'\"\[\]{}#,:]*")
+TOP_KEY = re.compile(r"[A-Za-z_][\w-]*:(\s.*)?")
+
+
+def quoted(match):
+    if match[1] is not None:
+        out, text, i = [], match[1], 0
+        while i < len(text):
+            if text[i] == "\\":
+                if text[i + 1] not in ESCAPES:
+                    raise ValueError(text)
+                out.append(ESCAPES[text[i + 1]])
+                i += 2
+            else:
+                out.append(text[i])
+                i += 1
+        return "".join(out)
+    return match[2].replace("''", "'")
+
+
 def scalar(text):
     text = text.strip()
     if text.startswith("[") and text.endswith("]"):
-        return [scalar(part) for part in text[1:-1].split(",") if part.strip()]
+        return flow_list(text[1:-1])
     if text in ("true", "false"):
         return text == "true"
     if re.fullmatch(r"-?\d+", text):
         return int(text)
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
-        return text[1:-1]
-    if re.fullmatch(r"[^\s'\"\[\]{}#,:|>&*!%@`-][^'\"\[\]{}#,:]*", text):
+    if re.fullmatch(r"-?\d+\.\d+", text):
+        return float(text)
+    match = QUOTED.fullmatch(text)
+    if match:
+        return quoted(match)
+    if BARE.fullmatch(text):
         return text
     raise ValueError(text)
 
 
+def flow_list(inner):
+    if not inner.strip():
+        return []
+    items, pos = [], 0
+    while True:
+        while pos < len(inner) and inner[pos] == " ":
+            pos += 1
+        match = QUOTED.match(inner, pos)
+        if match:
+            items.append(quoted(match))
+            pos = match.end()
+        else:
+            end = inner.find(",", pos)
+            end = len(inner) if end < 0 else end
+            items.append(scalar(inner[pos:end]))
+            pos = end
+        while pos < len(inner) and inner[pos] == " ":
+            pos += 1
+        if pos == len(inner):
+            return items
+        if inner[pos] != ",":
+            raise ValueError(inner)
+        pos += 1
+
+
 def read_stages(lines, first_line):
-    out, section, item, inside = {}, None, None, False
+    out, section, item, inside, seen = {}, None, None, False, False
+    section_line, entry_lines = {}, {"states": [], "transitions": []}
     for number, line in enumerate(lines, first_line):
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if not line.startswith(" "):
-            inside = line.rstrip() == "stages:"
-            continue
-        if not inside:
-            continue
-        indent = len(line) - len(line.lstrip())
-        body = line.strip()
         try:
-            if indent == 2 and re.fullmatch(r"(defaults|states|transitions):", body):
-                section = body[:-1]
+            if not line.strip() or line.startswith(" ") and line.lstrip().startswith("#") or line.startswith("#"):
+                continue
+            if not line.startswith(" "):
+                if line.startswith("\t") or not TOP_KEY.fullmatch(line):
+                    if inside:
+                        raise ValueError(line)
+                    continue
+                inside = line.startswith("stages:")
+                if inside:
+                    if line.rstrip() != "stages:" or seen:
+                        raise ValueError(line)
+                    seen = True
+                continue
+            if not inside:
+                continue
+            body = line.strip()
+            if "\t" in line[:len(line) - len(line.lstrip())]:
+                raise ValueError(line)
+            indent = len(line) - len(line.lstrip(" "))
+            header = re.fullmatch(r"(defaults|states|transitions):(?: (\[\]))?", body)
+            if indent == 2 and header:
+                section = header[1]
+                if section in out or (header[2] and section == "defaults"):
+                    raise ValueError(line)
                 out[section] = {} if section == "defaults" else []
+                section_line[section] = (number, line, bool(header[2]))
                 item = None
                 continue
             if section == "defaults" and indent == 4:
                 key, sep, value = body.partition(":")
-                if not sep or not re.fullmatch(r"[\w-]+", key):
-                    raise ValueError(body)
+                if not sep or not re.fullmatch(r"[\w-]+", key) or key in out[section]:
+                    raise ValueError(line)
                 out[section][key] = scalar(value)
                 continue
-            if section in ("states", "transitions") and indent in (4, 6):
+            if section in ("states", "transitions") and indent in (4, 6) and not section_line[section][2]:
                 if indent == 4:
                     if not body.startswith("- "):
-                        raise ValueError(body)
+                        raise ValueError(line)
                     item = {}
                     out[section].append(item)
+                    entry_lines[section].append((number, line))
                     body = body[2:]
                 elif item is None or body.startswith("- "):
-                    raise ValueError(body)
+                    raise ValueError(line)
                 key, sep, value = body.partition(":")
                 if not sep or not re.fullmatch(r"[\w-]+", key.strip()) or key.strip() in item:
-                    raise ValueError(body)
+                    raise ValueError(line)
                 item[key.strip()] = scalar(value)
                 continue
-            raise ValueError(body)
-        except ValueError:
+            raise ValueError(line)
+        except (ValueError, IndexError):
             raise PageError((number, line))
-    for number, state in enumerate(out.get("states", [])):
+    if not seen:
+        raise PageError((first_line, "stages:"))
+    for name, (number, line, empty) in section_line.items():
+        if not empty and not out[name]:
+            raise PageError((number, line))
+    if "states" not in out:
+        raise PageError((first_line, "stages: has no states:"))
+    for state, (number, line) in zip(out["states"], entry_lines["states"]):
         if "name" not in state:
-            raise PageError((first_line, f"states entry {number + 1} has no name"))
-    for number, move in enumerate(out.get("transitions", [])):
+            raise PageError((number, line))
+    for move, (number, line) in zip(out.get("transitions", []), entry_lines["transitions"]):
         if "from" not in move or "to" not in move:
-            raise PageError((first_line, f"transitions entry {number + 1} has no from or to"))
+            raise PageError((number, line))
     return out
 
 
 def read_workflows(root):
     flows = []
     for page in sorted(root.glob("docs/*/README.md")):
-        text = page.read_text(encoding="utf-8")
-        found = re.match(r"---\n(.*?\n)---\n", text, re.S)
+        text = page.read_text(encoding="utf-8").replace("\r\n", "\n")
+        found = re.match(r"---\n(.*?\n)---[ \t]*(?:\n|\Z)", text, re.S)
         if found is None or not re.search(r"^stages:", found[1], re.M):
             continue
         relative = page.relative_to(root).as_posix()

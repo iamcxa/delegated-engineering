@@ -147,6 +147,63 @@ class FlowShow(unittest.TestCase):
     def test_unknown_flow_subcommand(self):
         self.assertEqual(run(ROOT, "flow", "nope").returncode, 1)
 
+    def refused(self, text, line, **kw):
+        root = self.project(p=text)
+        for args in (("flow", "show"), ("flow", "show", "--json")):
+            result = run(root, *args)
+            self.assertEqual((result.returncode, result.stdout), (2, ""), text)
+            self.assertTrue(result.stderr.startswith(f"docs/p/README.md:{line}:"), result.stderr)
+
+    def page(self, body, tail="---\n"):
+        return "---\nstages:\n  defaults:\n    concurrency: 1\n  states:\n" + body + tail
+
+    def only(self, text):
+        root = self.project(p=text)
+        result = run(root, "flow", "show", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)["workflows"]
+
+    def test_tab_before_entry_or_property_is_refused(self):
+        self.refused(self.page("    - name: a\n\t- name: b\n"), 7)
+        self.refused(self.page("    - name: a\n    - name: b\n\tfeedback-to: a\n"), 8)
+
+    def test_stray_unindented_line_in_block_is_refused(self):
+        self.refused(self.page("    - name: a\nstray\n    - name: b\n"), 7)
+
+    def test_block_ends_at_a_top_level_key(self):
+        flows = self.only(self.page("    - name: a\n", "other: 1\n---\n"))
+        self.assertEqual([s["name"] for s in flows[0]["stages"]], ["a"])
+
+    def test_stages_block_is_validated(self):
+        self.assertEqual(self.only(self.page("").replace("  states:\n", "  states: []\n"))[0]["stages"], [])
+        self.refused("---\nstages:\n  defaults:\n    concurrency: 1\n---\n", 2)
+        self.refused(self.page(""), 5)
+        self.refused("---\nstages: false\n---\n", 2)
+        self.refused(self.page("    - name: a\n", "  states:\n    - name: b\n---\n"), 7)
+        self.refused(self.page("    - name: a\n", "  defaults:\n    x: 1\n---\n"), 7)
+        self.refused(self.page("    - name: a\n      gate: true\n      gate: false\n"), 8)
+        self.refused(self.page("    - name: a\n    - gate: true\n"), 7)
+
+    def test_scalars_are_parsed_or_refused(self):
+        stage = self.only(self.page("    - name: a\n      n: 1.5\n      q: \"x\\\"y\\nz\"\n      r: 'it''s'\n"
+                                    "      l: [\"a,b\", c]\n"))[0]["stages"][0]
+        self.assertEqual((stage["n"], stage["q"], stage["r"], stage["l"]), (1.5, 'x"y\nz', "it's", ["a,b", "c"]))
+        for value in ("[a,, b]", "[a,]", '"bad\\q"', '"open'):
+            with self.subTest(value=value):
+                self.refused(self.page(f"    - name: a\n      k: {value}\n"), 7)
+
+    def test_closing_line_at_end_of_file_and_crlf(self):
+        flows = self.only(self.page("    - name: a\n", "---"))
+        self.assertEqual(len(flows), 1)
+        crlf = self.page("    - name: a\n    - name: b\n      feedback-to: a\n").replace("\n", "\r\n")
+        root = self.project(p=crlf)
+        (root / "docs/p/README.md").write_bytes(crlf.encode())
+        flows = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
+        self.assertEqual(flows[0]["lines"][-1], {"from": "b", "to": "a", "kind": "feedback-to"})
+
+    def test_help_names_unquoted_text(self):
+        self.assertIn("head is pinned", run(ROOT, "flow", "--help").stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
