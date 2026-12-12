@@ -56,7 +56,7 @@ test('with no de beside the plugin the screen is told what is missing and no act
   await installedAt(t, folder, plugin);
   const panel = panelServer(project);
   const before = await tree(project);
-  assert.deepEqual(await panel.read(), { state: 'no-tool', missing: join(plugin, '..', 'bin', 'de') });
+  assert.deepEqual(await panel.read(), { state: 'no-tool', why: 'file', missing: join(plugin, '..', 'bin', 'de') });
   await assert.rejects(panel.act(walk[0]));
   await assert.rejects(panel.check('release'));
   assert.deepEqual(await tree(project), before);

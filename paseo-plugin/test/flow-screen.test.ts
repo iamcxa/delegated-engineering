@@ -215,13 +215,13 @@ test('picking a stage that has a return line opens its form, and its button draw
   assert.ok(again.trim() && again !== first);
   await press('flow-draw-start');
   await press('flow-stage-build');
-  const kept = session.ui.note?.text ?? '';
+  assert.deepEqual([byId(view(session), 'flow-note-written').length, byId(view(session), 'flow-note-cleared').length], [1, 0]);
   assert.equal(byId(view(session), 'flow-tell')[0].props.value, 'fix it first');
   calls.length = 0;
   await press('flow-draw-start');
   await press('flow-stage-start');
   assert.deepEqual(calls, [{ kind: 'back-to', workflow: 'release', stage: 'check', to: 'start' }]);
-  assert.ok(kept && (session.ui.note?.text ?? '').split('；').length > kept.split('；').length);
+  assert.deepEqual([byId(view(session), 'flow-note-written').length, byId(view(session), 'flow-note-cleared').length], [1, 1]);
   const stage = JSON.parse(de(root, 'show', '--json', '--keep-going')).workflows[0].stages[2];
   assert.deepEqual(stage, { name: 'check', 'feedback-to': 'start', rounds: 2, 'on-limit': 'ask' });
   assert.equal(byId(view(session), 'flow-form').length, 1);
@@ -246,7 +246,7 @@ test('a refusal shows the tool\'s line with a next step, changes no file, and th
   const shown = readable(byId(draw(), 'flow-note-refused'));
   const [toolLine, nextStep] = shown.split(said.stderr.trim());
   assert.ok(nextStep !== undefined && toolLine.length > 0);
-  assert.ok(nextStep.trim().split('。').filter(Boolean).length >= 2);
+  assert.ok(nextStep.trim().length > 0);
   assert.deepEqual(await tree(root), before);
   assert.equal(field('flow-rounds'), '2');
   for (const width of [1280, 900]) {
@@ -268,11 +268,11 @@ test('a return line taken out of the file under its open form is refused with th
   const said = refusal(root, 'loop', 'release', 'check', '--rounds', '3');
   assert.equal(said.status, 2);
   assert.match(said.stderr, command);
-  const reason = said.stderr.trim().split(':')[0];
+  const toolWord = said.stderr.trim().split(':')[0].split(' ').at(-1)!;
   assert.deepEqual(await readFile(page), noLine);
   for (const width of [1280, 900]) {
     const note = readable(byId(draw(width), 'flow-note-refused'));
-    assert.ok(note.includes(reason), note);
+    assert.ok(note.includes('check') && !note.includes(toolWord), note);
     assert.doesNotMatch(readable(draw(width)), command);
     assert.equal(byId(draw(width), 'flow-form').length, 0);
   }

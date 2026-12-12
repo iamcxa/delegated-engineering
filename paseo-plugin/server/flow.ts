@@ -5,6 +5,11 @@ import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { flowShown, type FlowAction, type FlowReadResult } from '../shared/flow.ts';
 
+export class PluginLookup extends Error {
+  why: 'list' | 'copies';
+  constructor(why: 'list' | 'copies') { super(why); this.why = why; }
+}
+
 type Ran = { exit: number; stdout: string; stderr: string };
 
 function run(file: string, args: string[], cwd?: string) {
@@ -24,14 +29,14 @@ const manifestId = 'watcher-activity';
 // see its own path; the daemon's plugin list is the one place that records it.
 export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'paseo') {
   const { exit, stdout } = await run(cli, ['plugin', 'ls', '--json']);
-  if (exit !== 0) throw new Error('the plugin list could not be read');
+  if (exit !== 0) throw new PluginLookup('list');
   const folders = new Set<string>();
   for (const { path, enabled } of listed.parse(JSON.parse(stdout))) {
     if (!path || enabled === false) continue;
-    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(JSON.parse, () => undefined);
+    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(text => JSON.parse(text)).catch(() => undefined);
     if (manifest?.id === manifestId) folders.add(await realpath(path));
   }
-  if (folders.size !== 1) throw new Error(`${folders.size} installed copies of this plugin`);
+  if (folders.size !== 1) throw new PluginLookup('copies');
   return [...folders][0];
 }
 
@@ -39,9 +44,15 @@ export function flowArguments(action: FlowAction) {
   if (action.kind === 'add') return ['flow', 'add', action.workflow];
   if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage];
   const option = action.kind === 'back-to' ? ['--back-to', action.to]
-    : action.kind === 'rounds' ? ['--rounds', String(action.rounds)]
+    : action.kind === 'rounds' ? ['--rounds', action.rounds]
       : action.kind === 'on-limit' ? ['--on-limit', action.value] : ['--tell', action.text];
   return ['flow', 'loop', action.workflow, action.stage, ...option];
+}
+
+// A rounds value is carried as its digits: a JSON number loses them above 2^53.
+function digits(this: unknown, key: string, value: unknown, context?: { source?: string }) {
+  if (key !== 'rounds') return value;
+  return typeof value === 'number' ? context?.source ?? String(value) : null;
 }
 
 const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
@@ -55,16 +66,16 @@ export class FlowTool {
     this.pluginFolder = pluginFolder;
   }
 
-  async tool(): Promise<{ de: string } | { missing: string }> {
+  async tool(): Promise<{ de: string } | { why: 'file'; missing: string } | { why: 'list' | 'copies' }> {
     let folder: string;
     try {
       folder = await (this.folder ??= this.pluginFolder());
     } catch (error) {
       this.folder = undefined;
-      return { missing: `bin/de (${error instanceof Error ? error.message : String(error)})` };
+      return { why: error instanceof PluginLookup ? error.why : 'list' };
     }
     const de = join(folder, '..', 'bin', 'de');
-    return access(de, constants.X_OK).then(() => ({ de }), () => ({ missing: de }));
+    return access(de, constants.X_OK).then(() => ({ de }), () => ({ why: 'file' as const, missing: de }));
   }
 
   // Calls for one project run one at a time, in the order they arrive, so a listing asked for
@@ -79,7 +90,7 @@ export class FlowTool {
 
   private async de(root: string, args: string[]) {
     const tool = await this.tool();
-    if ('missing' in tool) throw new Error(`missing ${tool.missing}`);
+    if (!('de' in tool)) throw new Error('the tool is missing');
     return run(tool.de, args, root);
   }
 
@@ -87,11 +98,11 @@ export class FlowTool {
 
   private async listing(root: string): Promise<FlowReadResult> {
     const tool = await this.tool();
-    if ('missing' in tool) return { state: 'no-tool', missing: tool.missing };
+    if (!('de' in tool)) return { state: 'no-tool', ...tool };
     const project = basename(root);
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project, line: said(shown.stderr).join(' ') || `exit ${shown.exit}` };
-    const { workflows, unreadable } = flowShown.parse(JSON.parse(shown.stdout));
+    const { workflows, unreadable } = flowShown.parse(JSON.parse(shown.stdout, digits));
     const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
       .catch(() => ({ exit: 1, stdout: '' }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);

@@ -2,13 +2,14 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
 export const flowNamePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
-const name = z.string().max(100).regex(flowNamePattern);
+const name = z.string().regex(flowNamePattern);
+export const roundsPattern = /^[1-9][0-9]*$/;
 const workspaceId = z.string().min(1).max(200);
 
 export const flowStage = z.looseObject({
   name: z.string(),
   'feedback-to': z.string().optional().catch(undefined),
-  rounds: z.number().optional().catch(undefined),
+  rounds: z.string().regex(roundsPattern).optional().catch(undefined),
   'on-limit': z.string().optional().catch(undefined),
   tell: z.string().optional().catch(undefined),
 });
@@ -30,7 +31,7 @@ export const flowRead = defineRpc({
   input: z.strictObject({ workspaceId }),
   output: z.discriminatedUnion('state', [
     z.object({ state: z.literal('no-workspace') }),
-    z.object({ state: z.literal('no-tool'), missing: z.string() }),
+    z.object({ state: z.literal('no-tool'), why: z.enum(['file', 'list', 'copies']), missing: z.string().optional() }),
     z.object({ state: z.literal('refused'), project: z.string(), line: z.string() }),
     z.object({
       state: z.literal('shown'), project: z.string(), workflows: z.array(flowWorkflow), unreadable: z.array(flowUnreadable),
@@ -51,9 +52,9 @@ export const flowAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('add'), workflow: name }),
   z.strictObject({ kind: z.literal('stage'), ...loopTarget }),
   z.strictObject({ kind: z.literal('back-to'), ...loopTarget, to: name }),
-  z.strictObject({ kind: z.literal('rounds'), ...loopTarget, rounds: z.number().int().min(1).max(1_000_000) }),
+  z.strictObject({ kind: z.literal('rounds'), ...loopTarget, rounds: z.string().regex(roundsPattern) }),
   z.strictObject({ kind: z.literal('on-limit'), ...loopTarget, value: z.enum(['ask', 'close-rejected']) }),
-  z.strictObject({ kind: z.literal('tell'), ...loopTarget, text: z.string().min(1).max(2000) }),
+  z.strictObject({ kind: z.literal('tell'), ...loopTarget, text: z.string().min(1) }),
 ]);
 export type FlowAction = z.infer<typeof flowAction>;
 

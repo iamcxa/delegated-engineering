@@ -143,6 +143,14 @@ class FlowShow(unittest.TestCase):
         self.assertEqual((text.returncode, text.stdout, text.stderr), (0, run(clean, "flow", "show").stdout, stopped.stderr))
         self.assertEqual(json.loads(run(clean, "flow", "show", "--json", "--keep-going").stdout)["unreadable"], [])
 
+    def test_a_wrong_option_names_keep_going_only_when_it_was_given(self):
+        root = self.project(dev=DEV)
+        plain = run(root, "flow", "show", "--bad")
+        flagged = run(root, "flow", "show", "--keep-going", "--bad")
+        self.assertEqual((plain.returncode, plain.stdout, flagged.returncode, flagged.stdout), (2, "", 2, ""))
+        self.assertEqual(plain.stderr, flagged.stderr.replace("[--keep-going] ", ""))
+        self.assertEqual(["--keep-going" in text for text in (plain.stderr, flagged.stderr)], [False, True])
+
     def test_keep_going_lists_a_page_that_cannot_be_opened_or_decoded(self):
         clean = self.project(dev=DEV, review=REVIEW)
         wanted = json.loads(run(clean, "flow", "show", "--json").stdout)["workflows"]

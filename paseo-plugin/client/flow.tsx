@@ -35,9 +35,12 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
   const problem = (id: string, label: string) => <Text testID={id} style={{ ...strong, marginTop: 6 }}>{'！ ' + label}</Text>;
 
   const noteLine = ui.note && (
-    <View testID={`flow-note-${ui.note.kind}`} style={{ ...solid, borderWidth: ui.note.kind === 'refused' ? 2 : 1, alignSelf: 'flex-start',
+    <View testID={`flow-note-${ui.note.kind}`} style={{ ...solid, borderWidth: ui.note.kind === 'written' ? 1 : 2, alignSelf: 'flex-start',
       maxWidth: '100%', paddingVertical: 6, paddingHorizontal: 14, marginHorizontal: 24, marginBottom: 16, marginTop: 8 }}>
-      <Text style={ui.note.kind === 'refused' ? strong : text}>{(ui.note.kind === 'refused' ? '！ ' : '') + ui.note.text}</Text>
+      <Text style={ui.note.kind === 'written' ? text : strong}>
+        {(ui.note.kind === 'written' ? '' : '！ ') + ui.note.text}
+        {!!ui.note.cleared && <Text testID="flow-note-cleared">{'　' + ui.note.cleared}</Text>}
+      </Text>
     </View>
   );
 
@@ -134,6 +137,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             {!!ui.drawError && problem('flow-draw-error', ui.drawError)}
           </View>
         )}
+        {session.unchecked && <Text testID="flow-unchecked" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>！ 這個流程這次沒有檢查到，所以這裡沒有列出它的問題。</Text>}
         {general.map((line, index) => <Text key={index} testID="flow-problem" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>{'！ ' + screenLine(line)}</Text>)}
         <ScrollView horizontal testID="flow-stages" style={{ flex: 1 }} contentContainerStyle={{ minHeight: innerHigh }}>
           <View style={{ width: innerWide, height: innerHigh }}>
@@ -225,7 +229,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const tellWide = [...tellShown].reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2e80 ? 8 : 13.5), 0) * 1.15;
     const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
     const unsaved = ui.tell !== null && ui.tell.trim() !== (loop.tell ?? '');
-    const held = ui.note?.kind === 'refused' ? '原本的值' : '✓ 已寫入';
+    const held = ui.note?.kind === 'refused' ? '原本的值' : ui.note?.kind === 'unknown' ? '檔案裡的值' : '✓ 已寫入';
     const answered = (yes: boolean, kind: string) => (ui.writing === kind ? '寫入中…' : yes ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
       <Pressable disabled={locked} testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
@@ -276,8 +280,10 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
       : read.state === 'no-tool' ? (
         <View testID="flow-no-tool" style={{ padding: 24, gap: 6 }}>
           <Text style={strong}>！ 這個畫面現在不能用：找不到它要用的工具。</Text>
-          <Text style={text}>缺的是：{read.missing}</Text>
-          <Text style={text}>下一步：重新安裝這個外掛（整個 repo 一起裝，不能只複製外掛資料夾），再打開這個分頁。</Text>
+          <Text style={text}>{read.why === 'file' ? `缺的是：${read.missing}`
+            : read.why === 'copies' ? 'Paseo 的外掛清單裡，這個外掛開著的不是剛好一份。' : 'Paseo 的外掛清單這次沒有讀到。'}</Text>
+          <Text style={text}>下一步：{read.why === 'file' ? '重新安裝這個外掛（整個 repo 一起裝，不能只複製外掛資料夾），再打開這個分頁。'
+            : read.why === 'copies' ? '在 Paseo 裡讓這個外掛只開著一份，再打開這個分頁。' : '關掉這個分頁再開一次；還是不行，就重新啟動 Paseo。'}</Text>
         </View>
       ) : read.state === 'refused' ? ListingRefused({ theme, line: read.line })
         : flow ? workflowCanvas(flow) : projectCanvas();

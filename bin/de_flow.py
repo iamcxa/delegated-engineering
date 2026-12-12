@@ -344,7 +344,7 @@ def flow_show(plugin_root, args):
     refused = [] if "--keep-going" in args else None
     rest = [a for a in args if a not in ("--json", "--keep-going")]
     if len(rest) > 1 or any(a.startswith("-") for a in rest):
-        print("usage: de flow show [--json] [--keep-going] [root]", file=sys.stderr)
+        print(f"usage: de flow show [--json] {'[--keep-going] ' if refused is not None else ''}[root]", file=sys.stderr)
         return 2
     root = Path(rest[0] if rest else ".")
     try:

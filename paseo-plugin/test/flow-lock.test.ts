@@ -139,8 +139,7 @@ test('while a write runs no other workflow can be opened, so its note and its dr
   await session.open('other');
   assert.equal(session.ui.view, 'release');
   await redraw;
-  const note = readable(byId(draw(), 'flow-note-written'));
-  assert.ok(note && note.split('；').length === 1, note);
+  assert.deepEqual([byId(draw(), 'flow-note-written').length, byId(draw(), 'flow-note-cleared').length], [1, 0]);
   assert.deepEqual([stage('release', 'check').tell, field('flow-tell')], [kept, kept]);
 
   const said = 'check this';
@@ -180,7 +179,7 @@ test('a write that fails to return an answer lifts the lock and says so', async 
   await pause(50);
   assert.equal(session.locked, true);
   await asked;
-  assert.deepEqual([session.locked, byId(view(session), 'flow-note-refused').length, byId(view(session), 'flow-busy').length], [false, 1, 0]);
+  assert.deepEqual([session.locked, byId(view(session), 'flow-note-unknown').length, byId(view(session), 'flow-note-refused').length, byId(view(session), 'flow-busy').length], [false, 1, 0, 0]);
 });
 
 test('a click on another control while a typed value is being written is not taken, and the value is written once', async t => {
@@ -338,7 +337,7 @@ test('a listing asked for while a write is running is taken after it, so a panel
   const again = new FlowSession(server);
   const asked = Date.now();
   await again.load();
-  assert.equal(again.workflows[0].stages[1].rounds, 1);
+  assert.equal(again.workflows[0].stages[1].rounds, '1');
   assert.ok(Date.now() - asked < 20000);
   await settled();
   const view = await loadView();

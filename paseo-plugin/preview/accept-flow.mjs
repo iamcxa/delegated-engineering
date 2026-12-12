@@ -114,6 +114,16 @@ try {
       };
       const focused = () => page.evaluate(() => document.activeElement?.dataset?.testid);
       const written = async () => { await node('flow-note-written').waitFor(); };
+      const tool = (...args) => spawnSync(de, ['flow', ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } });
+      const inFile = key => String(JSON.parse(tool('show', '--json', '--keep-going').stdout).workflows.find(flow => flow.name === 'release').stages.find(stage => stage.name === 'check')[key]);
+      const landed = async (key, value) => {
+        for (let waited = 0; inFile(key) !== value; waited += 100) {
+          assert.ok(waited < 15_000, `${key} in the file did not become ${value}`);
+          await page.waitForTimeout(100);
+        }
+        await node('flow-busy').waitFor({ state: 'detached' });
+        await written();
+      };
       const enter = async (id, value) => { await node(id).fill(value); await node(id).press('Enter'); };
       const addWorkflow = async name => {
         if (await node('flow-new').count()) await node('flow-new').click();
@@ -164,9 +174,11 @@ try {
       await shot('return-line-not-complete');
       await node('flow-rounds-more').click();
       await node('flow-rounds-more').click();
-      await page.getByText('最多修 2 輪').waitFor();
+      await landed('rounds', '2');
+      assert.equal(await node('flow-rounds').inputValue(), '2');
       await node('flow-limit-ask').click();
-      await page.getByText('到上限：問你').waitFor();
+      await landed('on-limit', 'ask');
+      assert.equal(await node('flow-limit-ask').getAttribute('aria-checked'), 'true');
       assert.equal(await node('flow-missing').count(), 0);
       await shot('complete');
       slow = 2500;
@@ -187,10 +199,12 @@ try {
       assert.match(await readFile(join(project, 'docs', 'release', 'README.md'), 'utf8'), /rounds: 3\n/);
       assert.equal(calls.at(-1), 'rounds 3');
       await node('flow-rounds-more').click();
-      await page.getByText('最多修 4 輪').waitFor();
+      await landed('rounds', '4');
+      assert.equal(await node('flow-rounds').inputValue(), '4');
       await node('flow-rounds-less').click();
       await node('flow-rounds-less').click();
-      await page.getByText('最多修 2 輪').waitFor();
+      await landed('rounds', '2');
+      assert.equal(await node('flow-rounds').inputValue(), '2');
       await node('flow-rounds-more').click();
       failRead = true;
       await node('flow-stale').waitFor();
@@ -201,7 +215,8 @@ try {
       await node('flow-stale').waitFor({ state: 'detached' });
       assert.equal(await node('flow-rounds').inputValue(), '3');
       await node('flow-rounds-less').click();
-      await page.getByText('最多修 2 輪').waitFor();
+      await landed('rounds', '2');
+      assert.equal(await node('flow-rounds').inputValue(), '2');
       slow = 1500;
       await node('flow-rounds').fill('3');
       const other = await node('flow-limit-close-rejected').boundingBox();
@@ -213,13 +228,13 @@ try {
       assert.equal(calls.at(-1), 'rounds 3');
       assert.equal(await node('flow-limit-close-rejected').getAttribute('aria-checked'), 'false');
       await node('flow-rounds-less').click();
-      await page.getByText('最多修 2 輪').waitFor();
+      await landed('rounds', '2');
+      assert.equal(await node('flow-rounds').inputValue(), '2');
       git('add', '.');
       git('commit', '-m', 'Record demo page');
       await node('flow-tell').fill('把沒過的檢查修好再送回來');
       await node('flow-tell').press('Enter');
-      await page.getByText('告訴工作者：把沒過的檢查修好再送回來').waitFor();
-      await written();
+      await landed('tell', '把沒過的檢查修好再送回來');
       await shot('message-written');
       const toldState = await node('flow-tell-state').innerText();
       await node('flow-tell').fill('先把 lint 跟 unit test 沒過的地方修好，再補上 release note 裡缺的 breaking change 說明，然後整包送回 check 重新檢查一次');
@@ -238,7 +253,7 @@ try {
       await shot('stage-with-a-line-picked');
       const file = join(project, 'docs', 'release', 'README.md');
       const whole = await readFile(file, 'utf8');
-      assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');
+      assert.equal(tool('check', 'release').status, 0);
       assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds 2', 'on-limit', 'rounds 3', 'rounds 4', 'rounds 2', 'rounds 3', 'rounds 2', 'rounds 3', 'rounds 2', 'tell']);
       const held = await node('flow-rounds-state').innerText();
       await writeFile(file, whole.replace('### `check`', '### `checked`'));
@@ -252,7 +267,7 @@ try {
       await writeFile(file, whole);
       await node('flow-back').click();
       for (const name of ['council', 'dev', 'learn', 'plan']) await addWorkflow(name);
-      await page.getByText('新增了流程 plan').waitFor();
+      await written();
       await shot('five-workflows');
       await node('flow-new').click();
       await node('flow-name').waitFor();

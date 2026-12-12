@@ -22,7 +22,7 @@ export const walk: FlowAction[] = [
   { kind: 'add', workflow: 'release' },
   { kind: 'stage', workflow: 'release', stage: 'check' },
   { kind: 'back-to', workflow: 'release', stage: 'check', to: 'start' },
-  { kind: 'rounds', workflow: 'release', stage: 'check', rounds: 2 },
+  { kind: 'rounds', workflow: 'release', stage: 'check', rounds: '2' },
   { kind: 'on-limit', workflow: 'release', stage: 'check', value: 'ask' },
   { kind: 'tell', workflow: 'release', stage: 'check', text: 'fix what "check" found, then send it back' },
 ];
@@ -41,7 +41,6 @@ export async function scratch(t: TestContext) {
   return folder;
 }
 
-// A stand-in for the daemon's command line: it answers the plugin list with one installed copy.
 export async function installedAt(t: TestContext, folder: string, plugin: string) {
   const cli = join(folder, 'paseo-stand-in');
   await writeFile(cli, `#!/bin/sh\ncat <<'LIST'\n${JSON.stringify([{ id: 'demo', path: plugin }])}\nLIST\n`);
@@ -51,7 +50,6 @@ export async function installedAt(t: TestContext, folder: string, plugin: string
   t.after(() => { if (before === undefined) delete process.env.PASEO_CLI; else process.env.PASEO_CLI = before; });
 }
 
-// The real tool behind a wrapper that records each writing command and holds it for a while.
 export async function slowTool(t: TestContext, folder: string, seconds: number) {
   const plugin = join(folder, 'package', 'paseo-plugin');
   await mkdir(join(folder, 'package', 'bin'), { recursive: true });
@@ -123,7 +121,6 @@ export function all(node: unknown, matches: (element: Element) => boolean): Elem
 export const byId = (node: unknown, id: string) => all(node, element => element.props.testID === id);
 export const ids = (node: unknown, prefix: string) => all(node, element => String(element.props.testID ?? '').startsWith(prefix)).map(element => String(element.props.testID));
 
-// Everything a person can read: text, field placeholders and field values, and spoken labels.
 export function readable(node: unknown): string {
   if (Array.isArray(node)) return node.map(readable).join(' ');
   if (typeof node === 'string' || typeof node === 'number') return String(node);

@@ -1,4 +1,4 @@
-import { flowNamePattern, type FlowAction, type FlowReadResult, type FlowWorkflow } from '../shared/flow.ts';
+import { flowNamePattern, roundsPattern, type FlowAction, type FlowReadResult, type FlowWorkflow } from '../shared/flow.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
@@ -6,7 +6,7 @@ export type FlowRpc = {
   act: (action: FlowAction) => Promise<{ exit: number; line: string }>;
 };
 
-export type FlowLoop = { from: string; to: string; rounds?: number; limit?: string; tell?: string };
+export type FlowLoop = { from: string; to: string; rounds?: string; limit?: string; tell?: string };
 export const limitWords: Record<string, string> = { ask: '問你', 'close-rejected': '直接結束為失敗' };
 
 export function loopsOf(flow: FlowWorkflow): FlowLoop[] {
@@ -36,12 +36,13 @@ const commandText = /\bde\s+flow\b|--[a-z]/;
 // reason with each option named as the field that sets it, and never a command to type.
 export function screenLine(line: string) {
   if (line.startsWith('usage:')) return '這個動作的內容不完整';
-  const said = line.replace(/: give --back-to$/, '').replace(/--[a-z][a-z-]*/g, option => fieldOf[option] ?? option);
+  const lineless = /^stage (\S+) has no feedback-to(: give --back-to)?$/.exec(line);
+  if (lineless) return `階段 ${lineless[1]} 沒有退回線`;
+  const said = line.replace(/--[a-z][a-z-]*/g, option => fieldOf[option] ?? option);
   return commandText.test(said) ? '工具回的這一行是給打指令的人看的，這裡不顯示' : said;
 }
 
-function nextStep(line: string | undefined, workflow: string) {
-  if (line === undefined) return '再做一次；還是不行，就關掉這個分頁再開一次。';
+function nextStep(line: string, workflow: string) {
   if (line.includes(' has no feedback-to')) return '這條退回線已經不在檔案裡了：選那個階段，按「拉退回線」重新拉一次。';
   if (/ exists( in |$)| does not match | is not text the reader takes unquoted/.test(line)) return '換一個名字再試一次。';
   if (/^no (stage|workflow) /.test(line)) return '檔案已經和剛才不一樣了，畫面現在顯示的是檔案最新的內容：照現在的畫面再做一次。';
@@ -50,7 +51,7 @@ function nextStep(line: string | undefined, workflow: string) {
   return '再做一次；還是不行，就把上面這一行交給 agent 看。';
 }
 
-export type FlowNote = { kind: 'written' | 'refused'; text: string; line?: string };
+export type FlowNote = { kind: 'written' | 'refused' | 'unknown'; text: string; line?: string; cleared?: string };
 export type FlowUi = {
   view: string | null;
   naming: boolean; name: string; nameError: string;
@@ -73,6 +74,7 @@ export class FlowSession {
   read: FlowReadResult | undefined;
   failed = false;
   problems: string[] = [];
+  unchecked = false;
   private rpc: FlowRpc;
   private changed: () => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -123,10 +125,11 @@ export class FlowSession {
     try {
       const read = await this.rpc.read();
       const flow = read.state === 'shown' ? read.workflows.find(item => item.name === this.ui.view) : undefined;
-      const problems = flow ? (await this.rpc.check(flow.name)).lines : [];
+      const problems = flow ? await this.rpc.check(flow.name).then(answer => answer.lines, () => undefined) : [];
       if (mine !== this.loads) return false;
       this.read = read;
-      this.problems = problems;
+      this.problems = problems ?? [];
+      this.unchecked = problems === undefined;
       this.failed = false;
       this.ui = { ...this.ui, stale: false, ...(this.ui.view && !flow ? { view: null, ...closed } : {}) };
     } catch {
@@ -144,8 +147,18 @@ export class FlowSession {
     try { await this.load(); } finally { this.reading = false; }
   }
 
-  // While a write runs nothing else is accepted: the screen is locked until the file is read again.
-  private async act(action: FlowAction, what: string | (() => string)): Promise<boolean> {
+  private holds(action: FlowAction) {
+    const flow = this.workflows.find(item => item.name === action.workflow);
+    if (action.kind === 'add') return !!flow;
+    const stage = flow?.stages.find(item => item.name === action.stage);
+    if (!stage || action.kind === 'stage') return !!stage;
+    return action.kind === 'back-to' ? stage['feedback-to'] === action.to
+      : action.kind === 'rounds' ? stage.rounds === action.rounds
+        : action.kind === 'on-limit' ? stage['on-limit'] === action.value : stage.tell === action.text;
+  }
+
+  // An answer that never arrives proves neither a write nor a refusal: the reading taken after it decides.
+  private async act(action: FlowAction, what: string | (() => string), cleared?: () => boolean): Promise<boolean> {
     if (!this.ready || this.locked) return false;
     this.loads += 1;
     this.set({ busy: true, note: null, writing: action.kind });
@@ -156,14 +169,18 @@ export class FlowSession {
       done = undefined;
     }
     const fresh = await this.load();
+    const landed = done ? done.exit === 0 : fresh && this.holds(action);
     const line = done && screenLine(done.line || '工具沒有說原因');
-    const note: FlowNote = done?.exit === 0
+    const note: FlowNote = landed
       ? { kind: 'written', text: fresh ? `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}`
-        : `✓ 已寫入 docs/${action.workflow}/README.md` }
-      : { kind: 'refused', line, text: `這次修改沒有寫進去：${line ?? '這個動作沒有送到'}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done?.line, action.workflow)}` };
+        : `✓ 已寫入 docs/${action.workflow}/README.md`,
+      ...(fresh && cleared?.() ? { cleared: '「告訴工作者」那句被清掉了，要的話再填一次' } : {}) }
+      : done ? { kind: 'refused', line, text: `這次修改沒有寫進去：${line}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done.line, action.workflow)}` }
+        : { kind: 'unknown', text: fresh ? '這次修改沒有收到回覆。重新讀了檔案，裡面沒有這次的修改；畫面上是檔案現在的值。'
+          : '這次修改沒有收到回覆，不確定有沒有寫進去。重新讀到檔案之後，畫面上才是檔案裡的值。' };
     this.set({ busy: false, writing: null, note, rowError: {},
       ...(action.kind === 'rounds' ? { rounds: null } : {}), ...(action.kind === 'tell' ? { tell: null } : {}) });
-    return done?.exit === 0;
+    return landed;
   }
 
   // Every control but the round steppers goes through here. A rounds value still inside its wait
@@ -228,9 +245,8 @@ export class FlowSession {
           const line = now && loopsOf(now).find(loop => loop.from === from);
           return old?.tell !== undefined && !!line && line.tell === undefined;
         };
-        const what = () => (!old ? `拉了退回線 ${from} → ${name}` : `退回線改成 ${from} → ${name}`
-          + (cleared() ? '；「告訴工作者」那句被清掉了，要的話再填一次' : ''));
-        if (await this.act({ kind: 'back-to', workflow: flow.name, stage: from, to: name }, what)) this.set({ ...closed, selLoop: from });
+        const what = !old ? `拉了退回線 ${from} → ${name}` : `退回線改成 ${from} → ${name}`;
+        if (await this.act({ kind: 'back-to', workflow: flow.name, stage: from, to: name }, what, cleared)) this.set({ ...closed, selLoop: from });
         else this.set({ draw: null, drawError: '' });
         return;
       }
@@ -266,8 +282,8 @@ export class FlowSession {
     const loop = this.loop;
     if (!loop || !this.ready || this.locked) return;
     const typed = this.ui.rounds?.trim() ?? '';
-    const next = (/^[0-9]+$/.test(typed) ? Number(typed) : loop.rounds ?? 0) + by;
-    if (next < 1) return;
+    const next = BigInt(/^[0-9]+$/.test(typed) ? typed : loop.rounds ?? '0') + BigInt(by);
+    if (next < BigInt(1)) return;
     this.set({ rounds: String(next), note: null, rowError: {} });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.commitRounds(), 600);
@@ -281,13 +297,13 @@ export class FlowSession {
     if (!flow || !loop || this.ui.rounds === null) return true;
     const typed = this.ui.rounds.trim();
     if (typed === '' && loop.rounds === undefined) { this.set({ rounds: null, rowError: {} }); return true; }
-    if (!/^[1-9][0-9]{0,5}$/.test(typed)) {
+    if (!roundsPattern.test(typed)) {
       this.set({ rounds: null, note: null,
         rowError: { rounds: '要 1 以上的整數。' + (loop.rounds === undefined ? '檔案裡還沒有輪數' : `檔案裡還是 ${loop.rounds}`) } });
       return false;
     }
-    if (Number(typed) === loop.rounds) { this.set({ rounds: null, rowError: {} }); return true; }
-    return this.act({ kind: 'rounds', workflow: flow.name, stage: loop.from, rounds: Number(typed) }, `最多修 ${typed} 輪`);
+    if (typed === loop.rounds) { this.set({ rounds: null, rowError: {} }); return true; }
+    return this.act({ kind: 'rounds', workflow: flow.name, stage: loop.from, rounds: typed }, `最多修 ${typed} 輪`);
   }
 
   pickLimit(value: 'ask' | 'close-rejected') {
