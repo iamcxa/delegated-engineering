@@ -7,7 +7,7 @@ entity-label-plural: changes
 trunk: main
 extensions: [progress]
 state: .spacedock-state
-generated-from: delegated-engineering@0.7.0
+generated-from: delegated-engineering@0.6.0
 stages:
   defaults:
     concurrency: 1
