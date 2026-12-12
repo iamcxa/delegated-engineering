@@ -488,8 +488,9 @@ class FlowWrite(unittest.TestCase):
         self.assertEqual(run_bare(root, "flow", "show").stdout, text)
         page = self.page(root)
         whole = page.read_text()
-        page.write_text(whole.replace("- **feedback-to:** `build`: " + second, "- **feedback-to:** by hand, no value"))
-        self.assertEqual(tells()["check"], "by hand, no value")
+        damaged = "by hand, no value"
+        page.write_text(whole.replace("- **feedback-to:** `build`: " + second, "- **feedback-to:** " + damaged))
+        self.assertEqual(tells()["check"], damaged)
         page.write_text(whole.replace("- **feedback-to:** `build`: " + second + "\n", ""))
         self.assertEqual(tells()["check"], None)
 
