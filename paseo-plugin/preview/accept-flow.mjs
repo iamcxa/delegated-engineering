@@ -46,9 +46,13 @@ try {
     ${server.outputFiles[0].text}\nreturn module.exports; })`);
   factory(localRequire).default({ handle: (contract, run) => handlers.set(contract.name, { contract, run }) });
   const calls = [];
+  let slow = 0;
   const invoke = async ({ name, input }) => {
     const { contract, run } = handlers.get(name);
-    if (name === 'flow.act') calls.push(input.action.kind);
+    if (name === 'flow.act') {
+      calls.push(input.action.kind + (input.action.rounds ? ` ${input.action.rounds}` : ''));
+      if (slow) await new Promise(resolve => setTimeout(resolve, slow));
+    }
     return contract.output.parse(await run(contract.input.parse(input), context));
   };
   const client = await build({ absWorkingDir: root, stdin: { resolveDir: root, loader: 'tsx', contents: `
@@ -147,6 +151,7 @@ try {
       await shot('stages-and-nothing-picked');
       await node('flow-stage-check').click();
       await node('flow-draw-start').waitFor();
+      const firstDraw = await node('flow-draw-start').innerText();
       await shot('no-return-line-yet');
       await node('flow-draw-start').click();
       await node('flow-draw').waitFor();
@@ -162,6 +167,20 @@ try {
       await page.getByText('到上限：問你').waitFor();
       assert.equal(await node('flow-missing').count(), 0);
       await shot('complete');
+      slow = 2500;
+      await node('flow-rounds-more').click();
+      await page.waitForTimeout(1400);
+      assert.equal(calls.at(-1), 'rounds 3');
+      assert.equal(await node('flow-busy').isVisible(), true);
+      await node('flow-rounds-more').click();
+      await page.getByText('最多修 4 輪').waitFor();
+      slow = 0;
+      await node('flow-busy').waitFor({ state: 'detached' });
+      assert.equal(await node('flow-rounds').inputValue(), '4');
+      assert.match(await readFile(join(project, 'docs', 'release', 'README.md'), 'utf8'), /rounds: 4\n/);
+      await node('flow-rounds-less').click();
+      await node('flow-rounds-less').click();
+      await page.getByText('最多修 2 輪').waitFor();
       git('add', '.');
       git('commit', '-m', 'Record demo page');
       await node('flow-tell').fill('把沒過的檢查修好再送回來');
@@ -178,10 +197,16 @@ try {
       if (out && theme === 'light' && width === 1280) await page.screenshot({ path: join(out, 'light-1280-long-message-in-the-field.png'), fullPage: true });
       await node('flow-tell').fill('把沒過的檢查修好再送回來');
       assert.equal(await node('flow-tell-state').innerText(), toldState);
+      await node('flow-back').click();
+      await node('flow-card-release').click();
+      await node('flow-stage-check').click();
+      await node('flow-form').waitFor();
+      assert.notEqual(await node('flow-draw-start').innerText(), firstDraw);
+      await shot('stage-with-a-line-picked');
       const file = join(project, 'docs', 'release', 'README.md');
       const whole = await readFile(file, 'utf8');
       assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');
-      assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds', 'on-limit', 'tell']);
+      assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds 2', 'on-limit', 'rounds 3', 'rounds 4', 'rounds 2', 'tell']);
       const held = await node('flow-rounds-state').innerText();
       await writeFile(file, whole.replace('### `check`', '### `checked`'));
       await enter('flow-rounds', '3');
@@ -211,10 +236,10 @@ try {
       await node('flow-unreadable-learn').waitFor();
       assert.equal(await node('flow-card-dev').count(), 1);
       await shot('page-cannot-be-read');
-      assert.equal(step, 16);
+      assert.equal(step, 17);
       assert.equal(errors.length, 0, errors.join('\n'));
       await page.close();
-      console.log(`PASS ${theme} ${width}: 16 states walked by clicking, no command text, no card, form or message cut by the window, release passes the check`);
+      console.log(`PASS ${theme} ${width}: 17 states walked by clicking, a click during a slow write kept, no command text, no card, form or message cut by the window, release passes the check`);
     }
   }
 } finally {

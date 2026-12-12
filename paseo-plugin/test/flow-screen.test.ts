@@ -191,6 +191,70 @@ test('a line with no limit is marked on the canvas and on its card, with the che
   assert.equal(byId(draw(), 'flow-card-open-release').length, 0);
 });
 
+test('a click that lands while a write is still running is written after it, not lost', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  lineUnder(root);
+  await installedAt(t, folder, pluginFolder);
+  const real = panelServer(root);
+  const calls: unknown[] = [];
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const session = new FlowSession({ ...real, act: async action => { calls.push(action); await pause(1500); return real.act(action); } });
+  await session.load();
+  const view = await loadView();
+  const press = (id: string) => (byId(view(session), id)[0].props.onPress as () => unknown)();
+  await session.open('release');
+  await press('flow-stage-check');
+  const idle = readable(byId(view(session), 'flow-rounds-state'));
+  await press('flow-rounds-more');
+  await pause(800);
+  assert.equal(calls.length, 1);
+  await press('flow-rounds-more');
+  await press('flow-limit-ask');
+  assert.notEqual(readable(byId(view(session), 'flow-rounds-state')), idle);
+  assert.equal(byId(view(session), 'flow-busy').length, 1);
+  for (let waited = 0; (session.ui.busy || calls.length < 3) && waited < 15000; waited += 100) await pause(100);
+  await pause(700);
+  const stage = JSON.parse(de(root, 'show', '--json')).workflows[0].stages[1];
+  assert.deepEqual([stage.rounds, stage['on-limit']], [2, 'ask']);
+  assert.deepEqual(calls.map(call => (call as { kind: string; rounds?: number }).rounds ?? (call as { kind: string }).kind).sort(), [1, 2, 'on-limit']);
+  assert.equal(byId(view(session), 'flow-rounds')[0].props.value, '2');
+  assert.equal(byId(view(session), 'flow-busy').length, 0);
+});
+
+test('picking a stage that has a return line opens its form, and its button draws the line again to another stage', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  de(root, 'add', 'release');
+  for (const stage of ['build', 'check']) de(root, 'stage', 'add', 'release', stage);
+  de(root, 'loop', 'release', 'check', '--back-to', 'build', '--rounds', '2', '--on-limit', 'ask', '--tell', 'fix it first');
+  await installedAt(t, folder, pluginFolder);
+  const real = panelServer(root);
+  const calls: unknown[] = [];
+  const session = new FlowSession({ ...real, act: action => { calls.push(action); return real.act(action); } });
+  await session.load();
+  const view = await loadView();
+  const press = (id: string) => (byId(view(session), id)[0].props.onPress as () => unknown)();
+  await session.open('release');
+  await press('flow-stage-build');
+  const first = readable(byId(view(session), 'flow-draw-start'));
+  assert.equal(byId(view(session), 'flow-form').length, 0);
+  await press('flow-stage-check');
+  assert.deepEqual([byId(view(session), 'flow-form').length, byId(view(session), 'flow-panel-line').length], [1, 0]);
+  const again = readable(byId(view(session), 'flow-draw-start'));
+  assert.ok(again.trim() && again !== first);
+  await press('flow-draw-start');
+  await press('flow-stage-start');
+  assert.deepEqual(calls, [{ kind: 'back-to', workflow: 'release', stage: 'check', to: 'start' }]);
+  const stage = JSON.parse(de(root, 'show', '--json', '--keep-going')).workflows[0].stages[2];
+  assert.deepEqual(stage, { name: 'check', 'feedback-to': 'start', rounds: 2, 'on-limit': 'ask' });
+  assert.equal(byId(view(session), 'flow-form').length, 1);
+  assert.deepEqual([byId(view(session), 'flow-rounds')[0].props.value, byId(view(session), 'flow-tell')[0].props.value], ['2', '']);
+  assert.doesNotMatch(readable(view(session)), command);
+});
+
 test('a refusal shows the tool\'s line with a next step, changes no file, and the form shows the file\'s value again', async t => {
   const { draw, root, session, press, type, field } = await opened(t, root => {
     lineUnder(root);
@@ -359,6 +423,11 @@ test('no state of the acceptance list shows a command', async t => {
   await type('flow-tell', 'fix what the check found, then send it back', 'onBlur');
   assert.equal(session.ui.note?.kind, 'written');
   look('message written');
+  await session.back();
+  await press('flow-card-release');
+  await press('flow-stage-check');
+  assert.equal(byId(draw(), 'flow-form').length, 1);
+  look('a stage with a line picked');
   await withoutSection(root);
   await type('flow-rounds', '3');
   assert.equal(session.ui.note?.kind, 'refused');
@@ -378,6 +447,6 @@ test('no state of the acceptance list shows a command', async t => {
   await session.back();
   assert.equal(byId(draw(), 'flow-unreadable-learn').length, 1);
   look('a page that cannot be read');
-  assert.equal(seen.length, 32);
+  assert.equal(seen.length, 34);
   assert.deepEqual(seen.filter(text => command.test(text)), []);
 });
