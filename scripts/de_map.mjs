@@ -226,8 +226,17 @@ function taskRecord(slug, path) {
     const verdict = spawnSync(DE, ['check', 'walk', path], { encoding: 'utf8' })
     if (verdict.error || verdict.status === null || verdict.status > 1) unread.push(`de check walk could not read the card (exit ${verdict.status ?? 'none'})`)
     const outstanding = verdict.status === 1 ? verdict.stdout.split('\n').filter(Boolean).length : 0
-    ran = Math.max(0, walks - outstanding)
-    const declined = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: none\b/m.test(sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? '')
+    const report = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
+    const declined = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: none\b/m.test(report)
+    const norm = value => value.split(/\s+/).filter(Boolean).join(' ')
+    const owed = new Set(scopeLines.map(line => /^(?:[-*] )?Walk: (?:user|agent) \| (.+)$/.exec(line.trim())?.[1]).filter(Boolean).map(norm))
+    const answered = { none: new Set(), real: new Set() }
+    for (const line of report.split(/\r?\n/)) {
+      const fields = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: (.+)$/.exec(line)?.[1].split(' | ').map(norm)
+      if (fields?.length >= 3) answered[fields[0] === 'none' ? 'none' : 'real'].add(fields.at(-1))
+    }
+    const noneOnly = [...answered.none].filter(criterion => owed.has(criterion) && !answered.real.has(criterion)).length
+    ran = Math.max(0, walks - outstanding - noneOnly)
     missingWalk = verdict.status !== 0 || walks === 0 || declined
     state = missingWalk ? 'in-progress' : 'agent-observed'
     why = `merged, walks ${ran}/${walks}`
