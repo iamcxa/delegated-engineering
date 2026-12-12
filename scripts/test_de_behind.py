@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ("plan", "dev", "review", "council", "learn")
 sys.path.insert(0, str(ROOT / "bin"))
+from de_pages import generate, read_settings  # noqa: E402
 
 
 class Behind(unittest.TestCase):
@@ -74,21 +75,37 @@ class Behind(unittest.TestCase):
         self.settings().write_text(text)
         run = self.run_check()
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("workflow pages rewritten from 0.9.0 to 1.1.0", run.stdout)
-        self.assertIn("version: 1.1.0", self.settings().read_text())
-        self.assertIn("generated-from: delegated-engineering@1.1.0",
-                      (self.project / "docs" / "dev" / "README.md").read_text())
+        self.assertEqual(len(run.stdout.splitlines()), 1)
+        self.assertEqual(read_settings(self.settings())["version"], "1.1.0")
+        for workflow in WORKFLOWS:
+            template = (self.plugin / "workflows" / workflow / "workflow" / "README.md").read_text(encoding="utf-8")
+            page = (self.project / "docs" / workflow / "README.md").read_text(encoding="utf-8")
+            self.assertEqual(page, generate(template, "$inline", None, "1.1.0"))
 
     def test_no_settings_with_five_pages_generates_them_and_names_the_backup(self):
         self.pages()
         edited = self.project / "docs" / "dev" / "README.md"
         edited.write_text(edited.read_text() + "\nmy edit\n")
+        hand_edited = edited.read_bytes()
         run = self.run_check()
-        self.assertIn('workflow pages rewritten from copied pages to 1.0.0; old pages in .delegated-engineering-backup/', run.stdout)
-        backup = next((self.project / ".delegated-engineering-backup").iterdir())
-        self.assertIn("my edit", (backup / "docs" / "dev" / "README.md").read_text())
-        self.assertNotIn("my edit", edited.read_text())
+        self.assertEqual(len(run.stdout.splitlines()), 1)
+        (backup_dir,) = (self.project / ".delegated-engineering-backup").iterdir()
+        self.assertTrue(run.stdout.rstrip().endswith(str(backup_dir.relative_to(self.project))))
+        self.assertEqual([p.name for p in backup_dir.iterdir()], ["dev.README.md"])
+        self.assertEqual((backup_dir / "dev.README.md").read_bytes(), hand_edited)
+        self.assertNotEqual(edited.read_bytes(), hand_edited)
         self.assertTrue(self.settings().is_file())
+
+    def test_the_backup_is_not_read_as_a_second_workflow_at_session_start(self):
+        self.pages()
+        edited = self.project / "docs" / "dev" / "README.md"
+        edited.write_text(edited.read_text() + "\nmy edit\n")
+        run = self.run_check()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        hook = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "learn.py"), "check", "--hook", str(self.project)],
+                              capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}", "XDG_STATE_HOME": str(self.state)})
+        self.assertNotIn(".delegated-engineering-backup", hook.stdout + hook.stderr)
 
     def test_current_settings_write_nothing_and_print_nothing(self):
         self.current_pages()
@@ -136,7 +153,8 @@ class Behind(unittest.TestCase):
         second = self.run_check()
         self.assertEqual(self.git_calls(), 1)
         self.assertEqual(first.stdout, second.stdout)
-        self.assertIn("behind v1.5.0", second.stdout)
+        self.assertEqual(len(second.stdout.splitlines()), 1)
+        self.assertTrue(second.stdout.startswith("Tell the Captain once:"))
 
     def test_a_cache_older_than_a_day_runs_git_again(self):
         self.project.mkdir()
