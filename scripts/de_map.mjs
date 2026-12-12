@@ -165,7 +165,9 @@ out the state of each linked Blueprint leaf card from the task's records:
                                               -> in-progress, listed under 缺走查 with walk progress
   pr: pr-merge:N, every Walk line run         -> agent-observed
   captain_tried: yes                          -> person-observed
-A merged task needs at least one "Walk run:" line and every "Walk:" line run for agent-observed; with none
+A merged task needs at least one "Walk run:" line and every "Walk:" criterion run for agent-observed. A run
+line counts when it starts with agent or user and its last field is the text of one "Walk:" criterion; "none"
+lines and other text do not count, and a criterion counts once. Otherwise
 it is in-progress and listed under 缺走查 (walks 0/0 included).
 A card linked by several tasks takes the least advanced of them.
 
@@ -207,10 +209,18 @@ function taskRecord(slug, path) {
   const ids = mapIds(yaml)
   const text = readFileSync(path, 'utf8')
   const scopeLines = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
-  const walks = scopeLines.filter(line => WALK_LINE.test(line.trim())).length
+  const norm = value => value.split(/\s+/).filter(Boolean).join(' ')
+  const criteria = new Set(scopeLines.map(line => /^(?:[-*] )?Walk: (?:user|agent) \| (.+)$/.exec(line.trim())).filter(Boolean).map(m => norm(m[1])))
+  const walks = criteria.size
   const report = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
   const reportLines = report.split(/\r?\n/)
-  const ran = reportLines.filter(line => RUN_LINE.test(line)).length
+  const walked = new Set()
+  for (const line of reportLines) {
+    const m = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: (.+)$/.exec(line)
+    const fields = m?.[1].split(' | ').map(norm)
+    if (fields && fields.length >= 4 && ['agent', 'user'].includes(fields[0]) && criteria.has(fields.slice(3).join(' | '))) walked.add(fields.slice(3).join(' | '))
+  }
+  const ran = walked.size
   const unread = []
   const stage = String(yaml.get('status') ?? '').trim()
   if (!STAGES.includes(stage)) unread.push(stage ? `status: ${stage} is not a stage it knows` : 'no status: in the frontmatter')
@@ -225,10 +235,10 @@ function taskRecord(slug, path) {
   else if (merged) {
     missingWalk = ran === 0 || ran < walks
     state = missingWalk ? 'in-progress' : 'agent-observed'
-    why = `merged, walks ${Math.min(ran, walks)}/${walks}`
+    why = `merged, walks ${ran}/${walks}`
   } else if (['build', 'verify', 'review'].includes(stage)) state = 'in-progress'
   else if (stage === 'scope') state = 'not-started'
-  return { slug, ids, state, why, missingWalk, ran: Math.min(ran, walks), walks, unread }
+  return { slug, ids, state, why, missingWalk, ran, walks, unread }
 }
 
 async function sync(args) {

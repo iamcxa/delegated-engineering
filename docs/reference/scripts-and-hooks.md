@@ -18,7 +18,7 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 
 ## What they need from the machine
 
-- Python 3, standard library only, for every `.py` file. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check map` and `de progress`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
+- Python 3, standard library only, for every `.py` file. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check map`, `de progress` and `de map sync`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
 - `git` for nearly all of them; `gh` for `pr_comments.py`, `repo_settings.py`, `de merge`, and (optionally, for the merge time) `learn.py`.
 - The `spacedock` command (or the path in `SPACEDOCK_BIN`) for everything that calls `state_root.resolve`: `learn.py`, `scope_check.py`, `close_cleanup.py` and `deferred.py` (when a folder holds a `README.md`), and `extensions/progress/sync.py`. `state_root.py` exits 2 when it is missing. CI installs Spacedock before it runs the tests (`.github/workflows/ci.yml`).
 - `bin/de check rulings` (see [de-command.md](de-command.md)) is run by `learn.py check`; it needs `paseo-progress` on PATH and, in the main checkout, `docs/plan/.spacedock-state/rulings.md`.
@@ -119,7 +119,7 @@ Holds: exactly one read call and no writing command (`test_only_one_read_call_no
 `[<root>]` prints `ok` or one problem per line, exit 0 or 1. For every `workflows/<name>/` it needs: the page, `skills/<name>/SKILL.md`, a `First officer:` line handing `docs/<name>` to `spacedock:first-officer`, a `Stage skills:` line naming a skill for each dispatched stage (`fresh: true` or `worktree: true`, with the page defaults applied) that exists in a skills folder listed in `.claude-plugin/plugin.json`, and `workflows/<name>/skills` in that manifest. Holds: this repository passes (`test_this_repository_passes`); each missing piece is reported (`test_engage_skill_without_handoff`, `test_dispatched_stage_not_mapped`, `test_skills_folder_not_in_manifest`, `test_named_skill_missing`). `council.py` imports its `frontmatter` reader.
 
 ### `de_map.mjs` and `map_check.mjs`: Blueprint ids on task cards
-`de_map.mjs check|progress ...` is run by `bin/de` as `de check map` and `de progress`; what they print and return is in [de-command.md](de-command.md). `map_check.mjs --map <map-file> <task-card> ...` is the older entry point: it runs `de_map.mjs check` and returns its exit code, and nothing in a workflow page calls it now. Holds: the two entry points agree (`preserve map-check results` in `scripts/de_map.test.mjs`, a Node test CI does not run).
+`de_map.mjs check|progress|sync ...` is run by `bin/de` as `de check map`, `de progress` and `de map sync`; what they print and return is in [de-command.md](de-command.md). `map_check.mjs --map <map-file> <task-card> ...` is the older entry point: it runs `de_map.mjs check` and returns its exit code, and nothing in a workflow page calls it now. Holds: the two entry points agree (`preserve map-check results` in `scripts/de_map.test.mjs`, a Node test CI does not run).
 
 ### `private-markers.sh`: no home path or full agent id
 Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a scan error; with a commit argument it scans that commit. Called by `.githooks/pre-push`. CI does not call it: `.github/workflows/private-markers.yml` holds its own copy of the pattern and scans the checked-out tree. A change to the pattern goes in both places. No test.
@@ -148,7 +148,7 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 - Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py` (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn`; `council.py` imports `workflow_check`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py`, call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`) and run `bin/de check rulings` (`learn.py`).
 - `sync.py` also runs `paseo-progress`.
-- `bin/de` calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check map`, `progress`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.
+- `bin/de` calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check map`, `progress`, `map sync`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.
 - CI runs the tests (`unittest discover`), checks changed test assertions, installs Spacedock, and the title workflow runs `bin/de check title`.
 
 ## Checks

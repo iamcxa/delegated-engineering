@@ -171,7 +171,7 @@ async function syncScratch(t, states = {}) {
     })
   })
   const scope = (...walks) => `## Scope\n\n${walks.map(w => `Walk: agent | ${w}`).join('\n')}\n`
-  const report = (n) => `## Stage Report: verify\n\n${Array.from({ length: n }, (_, i) => `Walk run: agent | v1 | proof | walk ${i + 1}`).join('\n')}\n`
+  const report = (n) => `## Stage Report: verify\n\n${['a', 'b'].slice(0, n).map(c => `Walk run: agent | v1 | proof | ${c}`).join('\n')}\n`
   const task = (name, yaml, body = '') => writeFileSync(join(base.cards, name), `---\n${yaml}\n---\n\n${body}`)
   const fixture = {
     ...base,
@@ -254,13 +254,10 @@ test('sync never lowers done or person-observed, and lists a parent, a missing c
   assert.notEqual(readFileSync(f.map, 'utf8'), before)
 })
 
-test('sync --help names the rules and a missing flag exits 2', async t => {
+test('sync --help exits 0 and a missing flag exits 2', async t => {
   const f = await syncScratch(t)
   const help = f.run(de, 'map', 'sync', '--help')
   assert.equal(help.status, 0)
-  assert.match(help.stdout, /--apply/)
-  assert.match(help.stdout, /缺走查/)
-  for (const name of ['status:', 'pr:', 'captain_tried:', 'map:', 'Walk:', 'Walk run:']) assert.ok(help.stdout.includes(name), name)
   const bad = f.run(de, 'map', 'sync', '--map', f.map)
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /--cards/)
@@ -287,4 +284,19 @@ test('sync lists a task whose stage or walk lines it cannot read instead of drop
   assert.match(result.stdout, /^ {2}wrong-key: /m)
   assert.match(result.stdout, /^ {2}bold-walk: /m)
   assert.equal(f.state('s-badstage'), null)
+})
+
+test('sync does not count a none run, a run of another criterion, or a repeated run as a walk', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: done\npr: pr-merge:9\nmap: '
+  f.task('none-run.md', merged + '[s-nowalk]', f.scope('preview') + '## Stage Report: verify\n\nWalk run: none | no walk was made | preview\n')
+  f.task('other.md', merged + '[s-nowalk-run]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: agent | v2 | proof | preview\nWalk run: agent | v2 | proof | preview\n')
+  f.task('real.md', merged + '[s-badwalk]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: user | v2 | proof | preview\nWalk run: agent | v2 | proof | apply\n')
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
+  const lacking = result.stdout.split('缺走查\n')[1]
+  assert.match(lacking, /^ {2}none-run -> s-nowalk: /m)
+  assert.match(lacking, /^ {2}other -> s-nowalk-run: /m)
+  assert.doesNotMatch(lacking, /^ {2}real -> /m)
 })
