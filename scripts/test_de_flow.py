@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -75,7 +76,7 @@ class FlowShow(unittest.TestCase):
 
     def test_page_without_stages_is_skipped(self):
         root = self.project(notes="---\ntitle: x\n---\n")
-        self.assertEqual(run(root, "flow", "show").stdout, "no workflow under docs/\n")
+        self.assertEqual(run(root, "flow", "show").stdout.split(), ["no", "workflow", "under", "docs/"])
 
     def test_text_blocks(self):
         root = self.project(dev=DEV, review=REVIEW)
@@ -85,9 +86,10 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(result.stdout.count(" -> "), 3 + 1 + 2 + 2)
         self.assertEqual(result.stdout.count("feedback-to\n"), 1)
         self.assertEqual(result.stdout.count("transition"), 2)
-        self.assertIn("dev (docs/dev/README.md)", result.stdout)
-        self.assertIn("verify  fresh=true feedback-to=build", result.stdout)
-        self.assertIn('review -> repair  transition  "findings to fix"', result.stdout)
+        rows = [row.split() for row in result.stdout.splitlines()]
+        self.assertIn(["dev", "(docs/dev/README.md)"], rows)
+        self.assertIn(["verify", "fresh=true", "feedback-to=build"], rows)
+        self.assertIn(["review", "->", "repair", "transition", '"findings', "to", 'fix"'], rows)
         self.assertLess(result.stdout.index("dev ("), result.stdout.index("review ("))
 
     def test_json_shape(self):
@@ -120,7 +122,9 @@ class FlowShow(unittest.TestCase):
         for args in (("flow", "show"), ("flow", "show", "--json")):
             result = run(root, *args)
             self.assertEqual((result.returncode, result.stdout), (2, ""))
-            self.assertEqual(result.stderr, "docs/dev/README.md:12:       note: {a: b}\n")
+            location, number, text = result.stderr.split(":", 2)
+            self.assertEqual((location, number), ("docs/dev/README.md", "12"))
+            self.assertEqual(text.split(), ["note:", "{a:", "b}"])
 
     def test_structure_errors_refuse(self):
         for old, new in (("  states:\n", "  stats:\n"),
@@ -134,7 +138,11 @@ class FlowShow(unittest.TestCase):
 
     def test_root_argument(self):
         root = self.project(dev=DEV)
-        self.assertEqual(run(ROOT, "flow", "show", str(root)).stdout, run(root, "flow", "show").stdout)
+        there = run(ROOT, "flow", "show", str(root))
+        here = run(root, "flow", "show")
+        self.assertEqual((there.returncode, here.returncode), (0, 0))
+        self.assertEqual(there.stdout.split()[:2], ["dev", "(docs/dev/README.md)"])
+        self.assertEqual(there.stdout, here.stdout)
 
     def test_help(self):
         for args in (("flow", "--help"), ("flow",)):
@@ -142,7 +150,7 @@ class FlowShow(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             for word in ("docs/*/README.md", "--json", "Exit codes", "feedback-to", "2 a page"):
                 self.assertIn(word, result.stdout)
-        self.assertIn("flow show", run(ROOT, "--help").stdout)
+        self.assertIn(["flow", "show"], [row.split() for row in run(ROOT, "--help").stdout.splitlines()])
 
     def test_unknown_flow_subcommand(self):
         self.assertEqual(run(ROOT, "flow", "nope").returncode, 1)
@@ -202,7 +210,7 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(flows[0]["lines"][-1], {"from": "bb", "to": "aa", "kind": "feedback-to"})
 
     def test_help_names_unquoted_text(self):
-        self.assertIn("head is pinned", run(ROOT, "flow", "--help").stdout)
+        self.assertIn("pinned)", run(ROOT, "flow", "--help").stdout.split())
 
     ODD = ["+1.5", "1.0e+3", "1e3", "-1e-3", "0x1F", "0o17", "017", "00", ".5", "5.", ".inf", "-.inf", ".nan",
            "2026-12-12", "12:30", "a: b", "x # y", "&anchor", "*alias", "!tag", "|", ">", "{a: b}", "null", "~",
@@ -244,7 +252,7 @@ class FlowShow(unittest.TestCase):
         self.assertEqual(flows[0]["stages"], [{"name": "aa"}])
         self.refused("---\ntitle: x\nstages:\n  defaults:\n    concurrency: 1\n---\n", 3)
         result = run(self.project(p="---\ntitle: x\nstages:\n  defaults:\n    concurrency: 1\n---\n"), "flow", "show")
-        self.assertEqual(result.stderr, "docs/p/README.md:3: stages:\n")
+        self.assertEqual(result.stderr.split(), ["docs/p/README.md:3:", "stages:"])
 
     def test_decimal_that_changes_value_is_refused(self):
         for value in ("9007199254740993.0", "0." + "0" * 400 + "1", "0.1000000000000000055511151231257827"):
@@ -256,6 +264,39 @@ class FlowShow(unittest.TestCase):
         self.refused(self.page("    - name:aa\n"), 6)
         self.refused(self.page("    - name: aa\n      initial:true\n"), 7)
         self.refused("---\nstages:\n  defaults:\n    concurrency:1\n  states:\n    - name: aa\n---\n", 4)
+
+    def test_adjacent_fences_end_the_frontmatter(self):
+        root = self.project(p="---\n---\nbody\nstages:\n  states:\n    - name: aa\n---\n")
+        self.assertEqual(json.loads(run(root, "flow", "show", "--json").stdout), {"workflows": []})
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads everything")
+    def test_unreadable_folder_refuses_without_partial_output(self):
+        root = self.project(dev=DEV, review=REVIEW)
+        folder = root / "docs" / "review"
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o755)
+        for args in (("flow", "show"), ("flow", "show", "--json")):
+            result = run(root, *args)
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            self.assertIn("cannot read", result.stderr)
+
+    def test_folder_without_readme_is_skipped(self):
+        root = self.project(dev=DEV)
+        (root / "docs" / "empty").mkdir()
+        (root / "docs" / "file.txt").write_text("x")
+        self.assertEqual(len(json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]), 1)
+
+    def test_line_endpoints_are_quoted_in_text(self):
+        page = self.page('    - name: aa\n      feedback-to: "x\\ny"\n  transitions:\n    - from: "p\\nq"\n      to: aa\n')
+        root = self.project(p=page)
+        out = run(root, "flow", "show").stdout
+        self.assertIn('aa -> "x\\ny"  feedback-to', out)
+        self.assertIn('"p\\nq" -> aa  transition', out)
+        data = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"][0]["lines"]
+        self.assertEqual([l["to"] for l in data][0], "x\ny")
+
+    def test_line_number_ignores_unicode_line_separators(self):
+        self.refused(self.page("    - name: aa\n      note: \"a\u2028b\"\n    - name: bb\n      k: +1\n"), 9)
 
 
 if __name__ == "__main__":

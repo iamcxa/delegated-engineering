@@ -31,7 +31,6 @@ class PageError(ValueError):
 
 QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"|\'((?:[^\']|\'\')*)\'')
 ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
-BARE = re.compile(r"[^\s'\"\[\]{}#,:|>&*!%@`-][^'\"\[\]{}#,:]*")
 TOP_KEY = re.compile(r"[A-Za-z_][\w-]*:(\s.*)?")
 
 
@@ -178,14 +177,19 @@ def read_stages(lines, first_line):
 
 def read_workflows(root):
     flows = []
-    for page in sorted(root.glob("docs/*/README.md")):
-        text = page.read_text(encoding="utf-8").replace("\r\n", "\n")
-        found = re.match(r"---\n(.*?\n)---[ \t]*(?:\n|\Z)", text, re.S)
+    docs = root / "docs"
+    folders = sorted(docs.iterdir()) if docs.is_dir() else []
+    for page in (folder / "README.md" for folder in folders if folder.is_dir()):
+        try:
+            text = page.read_text(encoding="utf-8").replace("\r\n", "\n")
+        except FileNotFoundError:
+            continue
+        found = re.match(r"---\n((?:.*?\n)??)---[ \t]*(?:\n|\Z)", text, re.S)
         if found is None or not re.search(r"^stages:", found[1], re.M):
             continue
         relative = page.relative_to(root).as_posix()
         try:
-            data = read_stages(found[1].splitlines(), 2)
+            data = read_stages(found[1].split("\n"), 2)
         except PageError as error:
             number, line = error.args[0]
             raise PageError(f"{relative}:{number}: {line}")
@@ -231,7 +235,7 @@ def render(flows):
         out.append("  lines:")
         for line in flow["lines"]:
             label = f"  {show(line['label'])}" if "label" in line else ""
-            out.append(f"    {line['from']} -> {line['to']}  {line['kind']}{label}")
+            out.append(f"    {show(line['from'])} -> {show(line['to'])}  {line['kind']}{label}")
         blocks.append("\n".join(out))
     return "\n\n".join(blocks)
 
