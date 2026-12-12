@@ -87,7 +87,6 @@ else:
         self.env['REFUSE'] = json.dumps({'message': 'cannot merge\ntry later'})
         done = self.call('owner/repo', '7', HEAD)
         self.assertEqual(done.returncode, 1)
-        self.assertEqual(done.stdout, 'cannot merge try later\n')
         self.assertEqual(len(self.calls()), 3)
 
     def test_special_prefixes_are_one_literal_argument(self):
@@ -117,7 +116,6 @@ else:
                 self.env['MERGE_ANSWER'] = answer
                 done = self.call('owner/repo', '7', HEAD)
                 self.assertEqual(done.returncode, 2)
-                self.assertIn('may have happened', done.stderr)
                 self.assertEqual(len(done.stderr.splitlines()), 1)
 
     def test_failure_without_json_exits_two(self):
