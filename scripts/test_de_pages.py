@@ -150,6 +150,29 @@ class PagesWrite(unittest.TestCase):
         self.assertEqual(outside.read_text(), "keep")
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_gitignore_linked_to_the_projects_own_gitignore_is_not_followed(self):
+        self.assert_ok(self.write())
+        (self.project / ".gitignore").write_text("node_modules\n")
+        (self.project / ".delegated-engineering-backup").mkdir()
+        (self.project / ".delegated-engineering-backup" / ".gitignore").symlink_to("../.gitignore")
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual((self.project / ".gitignore").read_text(), "node_modules\n")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_backup_folder_linked_to_the_project_root_is_not_followed(self):
+        self.assert_ok(self.write())
+        (self.project / ".gitignore").write_text("node_modules\n")
+        (self.project / ".delegated-engineering-backup").symlink_to(".")
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual((self.project / ".gitignore").read_text(), "node_modules\n")
+        self.assertEqual(self.snapshot(), before)
+
     def test_an_older_releases_page_is_overwritten_and_backed_up(self):
         old = self.page("dev").read_bytes().replace(b"migrations-path: none", b"migrations-path: db/migrations")
         self.page("dev").write_bytes(old)
