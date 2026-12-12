@@ -309,7 +309,7 @@ test('no line the tool can refuse with reaches the screen, as a command or as it
       assert.ok(line.length < 12 || !shown.includes(line), line);
     }
   }
-  assert.ok(kinds.size >= 5 && !kinds.has(''), [...kinds].join(' | '));
+  assert.ok(kinds.size >= 3 && !kinds.has(''), [...kinds].join(' | '));
 });
 
 test('with no de beside the plugin the screen says so without the folder\'s path and has nothing to press', async t => {

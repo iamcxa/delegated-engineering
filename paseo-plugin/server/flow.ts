@@ -57,14 +57,26 @@ function digits(this: unknown, key: string, value: unknown, context?: { source?:
 }
 
 // The tool's refusal sentence stays on the server: the screen gets only which kind it was.
-const refusals: [RegExp, FlowRefusal][] = [
-  [/ has no feedback-to/, 'no-line'],
-  [/ has two clauses for | clause for stage \S+ would not land /, 'clauses'],
-  [/ exists( in |$)| does not match | is not text the reader takes unquoted/, 'taken'],
-  [/^no (stage|workflow) /, 'gone'],
-  [/ is not earlier than /, 'forward'],
+// Each row is one whole refusal line of the tool and the actions that can draw it.
+const page = 'docs/[a-z0-9-]+/README\\.md';
+const loop = ['back-to', 'rounds', 'on-limit', 'tell'];
+const refusals: [FlowRefusal, string[], string][] = [
+  ['locked', ['add', 'stage', ...loop], 'cannot do it: \\[Errno (1|13|30)\\] .*'],
+  ['no-line', loop, 'stage \\S+ has no feedback-to: give --back-to'],
+  ['clauses', loop, `${page}: stage \\S+ has two clauses for \\S+`],
+  ['clauses', loop, `${page}: the \\S+ clause for stage \\S+ would not land in its own section`],
+  ['taken', ['add'], `${page} exists`],
+  ['taken', ['stage'], `stage \\S+ exists in ${page}`],
+  ['taken', ['add', 'stage'], '(workflow|stage) name .+ does not match \\S+'],
+  ['taken', ['stage'], 'stage name \\S+ is not text the reader takes unquoted: .*'],
+  ['gone', ['stage', ...loop], 'no workflow \\S+ under docs/'],
+  ['gone', loop, `no stage \\S+ in ${page}`],
+  ['forward', ['back-to'], '--back-to \\S+ is not earlier than \\S+'],
 ];
-const refusalOf = (line: string): FlowRefusal => refusals.find(([shape]) => shape.test(line))?.[1] ?? 'other';
+function refusalOf(line: string, action: FlowAction): FlowRefusal {
+  if (/README\.md:[0-9]+:/.test(line)) return 'other';
+  return refusals.find(([, kinds, shape]) => kinds.includes(action.kind) && new RegExp(`^${shape}$`).test(line))?.[0] ?? 'other';
+}
 
 const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
 
@@ -115,8 +127,9 @@ export class FlowTool {
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project };
     const listed = flowShown.parse(JSON.parse(shown.stdout, digits));
-    const workflows = listed.workflows;
-    const unreadable = listed.unreadable.map(({ path, line }) => {
+    const underDocs = ({ path }: { path: string }) => /^docs\/[^/]+\/README\.md$/.test(path) && !path.startsWith('docs/../');
+    const workflows = listed.workflows.filter(underDocs);
+    const unreadable = listed.unreadable.filter(underDocs).map(({ path, line }) => {
       const row = line.startsWith(`${path}:`) ? /^[0-9]+(?=:)/.exec(line.slice(path.length + 1))?.[0] : undefined;
       return { path, ...(row ? { row: Number(row) } : {}) };
     });
@@ -128,15 +141,15 @@ export class FlowTool {
 
   check(root: string, workflow: string) {
     return this.inTurn(root, async () => {
-      const { exit, stdout, stderr } = await this.de(root, ['flow', 'check', workflow]);
-      return { exit, lines: said(exit === 0 ? '' : stdout + '\n' + stderr) };
+      const { exit, stdout } = await this.de(root, ['flow', 'check', workflow]);
+      return { exit, lines: exit === 1 ? said(stdout) : [] };
     });
   }
 
   act(root: string, action: FlowAction) {
     return this.inTurn(root, async () => {
       const { exit, stderr } = await this.de(root, flowArguments(action));
-      return exit === 0 ? { exit } : { exit, refusal: refusalOf(said(stderr).join(' ')) };
+      return exit === 2 ? { exit, refusal: refusalOf(said(stderr).join(' '), action) } : { exit };
     });
   }
 }

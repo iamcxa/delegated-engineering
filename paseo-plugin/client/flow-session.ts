@@ -49,7 +49,8 @@ function refusalWords(kind: FlowRefusal, action: FlowAction): [string, string] {
   if (kind === 'taken') return ['這個名字不能用，或已經有了', '換一個名字再試一次。'];
   if (kind === 'gone') return ['檔案裡找不到這個流程或階段', '檔案已經和剛才不一樣了，畫面現在顯示的是檔案最新的內容：照現在的畫面再做一次。'];
   if (kind === 'forward') return ['退回線只能指向前面的階段', '重新拉一次，選前面的階段。'];
-  return [`${page} 現在的內容讓工具改不了${stage ? `階段 ${stage}` : '它'}`, repair];
+  if (kind === 'locked') return ['docs/ 底下現在不能寫入', '檢查 docs/ 和裡面檔案的寫入權限，或請 agent 處理，然後再做一次。'];
+  return ['工具拒絕了這次修改，這個畫面分不出原因', '再做一次；還是不行，就請 agent 在這個專案裡做同一個修改，看工具怎麼說。'];
 }
 
 export type FlowNote = { kind: 'written' | 'refused' | 'unknown'; text: string; line?: string; cleared?: string };
@@ -118,15 +119,17 @@ export class FlowSession {
     return flow.stages.length > 2 ? '選一個階段，按「拉退回線」' : '先加一個階段';
   }
 
-  // False when the file could not be read again: what is on the screen is then an old reading,
-  // and nothing may be written from it until a reading succeeds. A reading overtaken by a write or
+  // False when the file could not be read again, or the listing came back refused where one was
+  // shown before: what is on the screen is then an old reading, and nothing may be written from it
+  // until a reading succeeds. A reading overtaken by a write or
   // by a later reading changes nothing, since its answer may be older than what the file holds.
   async load() {
     const mine = ++this.loads;
     try {
       const read = await this.rpc.read();
+      if (this.read?.state === 'shown' && read.state !== 'shown') throw new Error('no listing');
       const flow = read.state === 'shown' ? read.workflows.find(item => item.name === this.ui.view) : undefined;
-      const problems = flow ? await this.rpc.check(flow.name).then(answer => answer.lines, () => undefined) : [];
+      const problems = flow ? await this.rpc.check(flow.name).then(answer => (answer.exit === 0 || answer.exit === 1 ? answer.lines : undefined), () => undefined) : [];
       if (mine !== this.loads) return false;
       this.read = read;
       this.problems = problems ?? [];
@@ -149,8 +152,8 @@ export class FlowSession {
     try { await this.load(); } finally { this.reading = false; }
   }
 
-  // Only an acknowledged success counts as written. An answer that never arrives proves neither
-  // a write nor a refusal, and a listing cannot settle it either way.
+  // The tool's documented exits are the only ones read: 0 is written and 2 is refused. Any other
+  // exit, like an answer that never arrives, proves neither, and a listing cannot settle it.
   private async act(action: FlowAction, what: string, cleared?: () => boolean): Promise<boolean> {
     if (!this.ready || this.locked) return false;
     this.loads += 1;
@@ -158,12 +161,13 @@ export class FlowSession {
     const done = await this.rpc.act(action).catch(() => undefined);
     const fresh = await this.load();
     const written = done?.exit === 0;
-    const [reason, step] = done && !written ? refusalWords(done.refusal ?? 'other', action) : [];
+    const refused = done?.exit === 2 ? done : undefined;
+    const [reason, step] = refused ? refusalWords(refused.refusal ?? 'other', action) : [];
     const note: FlowNote = written
       ? { kind: 'written', text: fresh ? `✓ 已寫入 docs/${action.workflow}/README.md：${what}　·　${this.undo(action.workflow)}`
         : `✓ 已寫入 docs/${action.workflow}/README.md`,
       ...(fresh && cleared?.() ? { cleared: '「告訴工作者」那句被清掉了，要的話再填一次' } : {}) }
-      : done ? { kind: 'refused', line: reason, text: `這次修改沒有寫進去：${reason}　` + (fresh ? `檔案沒有變，畫面上是檔案裡原本的值。下一步：${step}`
+      : refused ? { kind: 'refused', line: reason, text: `這次修改沒有寫進去：${reason}　` + (fresh ? `檔案沒有變，畫面上是檔案裡原本的值。下一步：${step}`
         : '也沒有重新讀到檔案，畫面上是上次讀到的值。下一步：先重新讀取。') }
         : { kind: 'unknown', text: fresh ? '這次修改沒有收到回覆，不確定有沒有寫進去。畫面上是剛才重新讀到的值。'
           : '這次修改沒有收到回覆，不確定有沒有寫進去。也沒有重新讀到檔案，畫面上是上次讀到的值。' };

@@ -229,7 +229,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
     const unsaved = ui.tell !== null && ui.tell.trim() !== (loop.tell ?? '');
     const held = ui.stale ? '上次讀到的值' : ui.note?.kind === 'refused' ? '原本的值' : ui.note?.kind === 'unknown' ? '檔案裡的值' : '✓ 已寫入';
-    const answered = (yes: boolean, kind: string) => (ui.writing === kind ? '寫入中…' : yes ? held : '還沒答');
+    const answered = (yes: boolean, kind: string) => (ui.writing === kind ? '寫入中…' : yes || ui.stale ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
       <Pressable disabled={locked} testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
         style={{ width: 32, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: colors.border }}>
@@ -262,7 +262,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
           </View>
         ), answered(loop.limit !== undefined, 'on-limit'), 'flow-limit-state')}
         {row('告訴工作者', unsaved ? <Text testID="flow-tell-how" style={muted}>按 Enter 或點別的地方就寫入</Text> : null,
-          ui.writing === 'tell' ? '寫入中…' : unsaved ? '還沒寫入' : loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
+          ui.writing === 'tell' ? '寫入中…' : unsaved ? '還沒寫入' : loop.tell !== undefined || ui.stale ? held : '可以不填', 'flow-tell-state')}
         <TextInput testID="flow-tell" value={ui.tell ?? loop.tell ?? ''} onChangeText={value => session.setTell(value)} placeholder="例：把沒過的檢查修好再送回來"
           placeholderTextColor={colors.foregroundMuted} editable={!locked} multiline blurOnSubmit submitBehavior="blurAndSubmit"
           onSubmitEditing={() => session.commitTell()} onBlur={() => session.commitTell()}
@@ -322,7 +322,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
 const reinstall = '重新安裝這個外掛（整個 repo 一起裝，不能只複製外掛資料夾），再打開這個分頁。';
 const noTool: Record<'absent' | 'unusable' | 'list' | 'copies' | 'unsure', [string, string]> = {
   absent: ['缺的是：外掛安裝位置旁邊的 bin/de。', reinstall],
-  unusable: ['外掛安裝位置旁邊的 bin/de 在，但是不能執行。', reinstall],
+  unusable: ['無法使用外掛安裝位置旁邊的 bin/de。', reinstall],
   list: ['Paseo 的外掛清單這次沒有讀到。', '關掉這個分頁再開一次；還是不行，就重新啟動 Paseo。'],
   copies: ['Paseo 的外掛清單裡，這個外掛開著的不是剛好一份。', '在 Paseo 裡讓這個外掛只開著一份，再打開這個分頁。'],
   unsure: ['Paseo 的外掛清單裡有讀不懂的外掛資料，所以認不出這個外掛裝在哪裡。', '修好或移除那個讀不懂的外掛，再打開這個分頁。'],
@@ -334,7 +334,7 @@ export function ListingRefused({ theme }: { theme: PluginTheme }) {
   return (
     <View testID="flow-refused" style={{ padding: 24, gap: 6 }}>
       <Text style={{ ...text, fontWeight: '600' }}>！ 現在列不出這個專案的流程。</Text>
-      <Text testID="flow-refused-line" style={text}>工具讀這個專案的 docs/ 時停了下來，沒有列出任何流程。</Text>
+      <Text testID="flow-refused-line" style={text}>這次沒有拿到這個專案的流程清單。</Text>
       <Text style={text}>下一步：關掉這個分頁再開一次；還是不行，就請 agent 檢查這個專案的 docs/ 資料夾。</Text>
     </View>
   );

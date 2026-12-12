@@ -25,7 +25,7 @@ export type FlowWorkflow = z.infer<typeof flowWorkflow>;
 
 export const flowUnreadable = z.object({ path: z.string(), row: z.number().int().optional() });
 export const flowShown = z.object({ workflows: z.array(flowWorkflow), unreadable: z.array(z.object({ path: z.string(), line: z.string() })) });
-export const flowRefusal = z.enum(['no-line', 'clauses', 'taken', 'gone', 'forward', 'other']);
+export const flowRefusal = z.enum(['no-line', 'clauses', 'taken', 'gone', 'forward', 'locked', 'other']);
 export type FlowRefusal = z.infer<typeof flowRefusal>;
 
 export const flowRead = defineRpc({

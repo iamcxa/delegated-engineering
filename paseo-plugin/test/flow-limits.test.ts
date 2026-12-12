@@ -71,7 +71,7 @@ test('check lines that carry a command or a usage line are not drawn as the tool
   const { real, view } = await project(t, lined);
   const usage = `usage: de flow check <workflow> [root]`;
   const optioned = `docs/release/README.md: stage check: give --rounds`;
-  const session = new FlowSession({ ...real, check: async () => ({ exit: 2, lines: [usage, optioned] }) });
+  const session = new FlowSession({ ...real, check: async () => ({ exit: 1, lines: [usage, optioned] }) });
   await session.load();
   await session.open('release');
   const screen = readable(view(session));
@@ -161,6 +161,112 @@ test('a refusal whose reading back fails says nothing about what the file holds 
   assert.ok(read !== unread && !unread.includes(read.trim().slice(-12)), unread);
 });
 
+test('only the tool\'s documented exits are read: another exit after a write is not a refusal, and a check that never ran lists nothing', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  lined(root);
+  de(root, 'loop', 'release', 'check', '--rounds', '2');
+  await toolAt(t, folder, `#!/bin/sh\ncase "$2" in show) exec '${realDe}' "$@" ;; check) echo said-by-nobody; echo said-by-nobody >&2; exit 127 ;; esac\n'${realDe}' "$@" || exit $?\nexit 70\n`);
+  const real = panelServer(root);
+  const view = await loadView();
+  assert.deepEqual(await real.check('release'), { exit: 127, lines: [] });
+  const session = await atLine(real);
+  assert.deepEqual([byId(view(session), 'flow-unchecked').length, byId(view(session), 'flow-problem').length, session.locked], [1, 0, false]);
+  session.nudgeRounds(1);
+  await session.pickLimit('ask');
+  assert.deepEqual([await digits(root), stored(root)['on-limit'], byId(view(session), 'flow-rounds')[0].props.value], ['3', undefined, '3']);
+  assert.deepEqual(['written', 'refused', 'unknown'].map(kind => byId(view(session), `flow-note-${kind}`).length), [0, 0, 1]);
+});
+
+test('a refusal is told by its whole line and its action: a page that cannot be written, a page that cannot be read, and the rest', async t => {
+  const { root, real, view } = await project(t, lined);
+  const page = join(root, 'docs', 'release', 'README.md');
+  const sound = await readFile(page, 'utf8');
+  const rounds = { kind: 'rounds', workflow: 'release', stage: 'check', rounds: '3' } as const;
+  await chmod(page, 0o444);
+  const session = await atLine(real);
+  session.setRounds('3');
+  await session.commitRounds();
+  const locked = readable(byId(view(session), 'flow-note-refused'));
+  assert.deepEqual([await real.act(rounds), await readFile(page, 'utf8') === sound], [{ exit: 2, refusal: 'locked' }, true]);
+  await chmod(page, 0o644);
+  await writeFile(page, sound.replace('    - name: start', '    someone has no feedback-to'));
+  assert.deepEqual(await real.act(rounds), { exit: 2, refusal: 'other' });
+  await writeFile(page, sound.replace('### `check`', '### `checked`'));
+  assert.deepEqual(await real.act(rounds), { exit: 2, refusal: 'other' });
+  session.setRounds('4');
+  await session.commitRounds();
+  const other = readable(byId(view(session), 'flow-note-refused'));
+  assert.ok(locked !== other && !other.includes(join('docs', 'release')), other);
+  await writeFile(page, sound);
+  assert.deepEqual([await real.act({ kind: 'stage', workflow: 'release', stage: 'check' }), await real.act({ kind: 'back-to', workflow: 'release', stage: 'check', to: 'done' }),
+    await real.act({ kind: 'tell', workflow: 'release', stage: 'start', text: 'x' })].map(answer => answer.refusal), ['taken', 'forward', 'no-line']);
+});
+
+test('with docs closed to writing or to reading, a refused write names the access to docs and keeps the last reading on the screen', async t => {
+  const { root, real, view } = await project(t, lined);
+  de(root, 'loop', 'release', 'check', '--rounds', '2');
+  const docs = join(root, 'docs');
+  const notes = (session: FlowSession) => ['written', 'refused', 'unknown'].map(kind => byId(view(session), `flow-note-${kind}`).length);
+  try {
+    await chmod(docs, 0o555);
+    const adding = new FlowSession(real);
+    await adding.load();
+    adding.openNaming();
+    adding.setName('other');
+    await adding.submitName();
+    assert.deepEqual([notes(adding), await real.act({ kind: 'add', workflow: 'other' })], [[0, 1, 0], { exit: 2, refusal: 'locked' }]);
+    assert.equal(readable(byId(view(adding), 'flow-note-refused')).includes('README'), false);
+    await chmod(docs, 0o755);
+
+    const session = await atLine(real);
+    await chmod(docs, 0);
+    assert.notEqual((await real.read()).state, 'shown');
+    session.nudgeRounds(1);
+    await session.commitRounds();
+    assert.deepEqual([notes(session), session.ui.view, byId(view(session), 'flow-stale').length, byId(view(session), 'flow-reread').length, byId(view(session), 'flow-rounds')[0].props.value, session.locked],
+      [[0, 1, 0], 'release', 1, 1, '2', true]);
+    await session.reread();
+    assert.deepEqual([session.locked, byId(view(session), 'flow-form').length], [true, 1]);
+    await chmod(docs, 0o755);
+    await session.reread();
+    assert.deepEqual([session.locked, byId(view(session), 'flow-stale').length, byId(view(session), 'flow-rounds')[0].props.value], [false, 0, '2']);
+  } finally {
+    await chmod(docs, 0o755);
+  }
+});
+
+test('a listing keeps only pages under docs, and a listing that was not obtained says only that', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  const away = join(folder, 'elsewhere', 'README.md');
+  const listed = { workflows: [{ name: 'release', path: away, stages: [], lines: [] }, { name: 'dev', path: 'docs/dev/README.md', stages: [], lines: [] }],
+    unreadable: [{ path: away, line: 'x' }, { path: 'docs/../README.md', line: 'x' }, { path: 'docs/learn/README.md', line: 'docs/learn/README.md:7: x' }] };
+  await toolAt(t, folder, `#!/bin/sh\ncase "$2" in show) cat <<'LIST'\n${JSON.stringify(listed)}\nLIST\n;; esac\n`);
+  const real = panelServer(root);
+  const read = await real.read();
+  assert.ok(read.state === 'shown');
+  assert.deepEqual([read.workflows.map(flow => flow.path), read.unreadable], [['docs/dev/README.md'], [{ path: 'docs/learn/README.md', row: 7 }]]);
+  await writeFile(join(folder, 'package', 'bin', 'de'), `#!/bin/sh\nPATH=/nonexistent exec '${realDe}' "$@"\n`);
+  assert.deepEqual(await real.read(), { state: 'refused', project: 'project' });
+});
+
+test('a tool file whose folder cannot be looked into is not said to be there', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  await toolAt(t, folder, '');
+  const bin = join(folder, 'package', 'bin');
+  const { rm } = await import('node:fs/promises');
+  await rm(join(bin, 'de'));
+  await chmod(bin, 0);
+  const read = await panelServer(root).read();
+  await chmod(bin, 0o755);
+  assert.deepEqual(read, { state: 'no-tool', why: 'unusable' });
+});
+
 test('nothing a tool, an error, the plugin list or a page\'s own line says is drawn; only the panel\'s sentences, names and values', async t => {
   const marker = 'zz--hostile-zz';
   const folder = await scratch(t);
@@ -224,7 +330,18 @@ test('nothing a tool, an error, the plugin list or a page\'s own line says is dr
     assert.equal(byId(view(absent), 'flow-no-tool').length, 1);
     keep('a plugin lookup that ends without a tool', absent);
   }
-  assert.ok(drawn.length >= 24);
+  for (const failing of ['show', 'check', 'loop']) {
+    await toolAt(t, join(folder, failing), `#!/bin/sh\nif [ "$2" = ${failing} ]; then echo '${marker}'; echo '${marker}' >&2; exit 127; fi\nexec '${realDe}' "$@"\n`);
+    const launcher = new FlowSession(panelServer(root));
+    await launcher.load();
+    keep(`a ${failing} that never started, before a workflow is open`, launcher);
+    await launcher.open('release');
+    await launcher.pickLoop('check');
+    await launcher.pickLimit('close-rejected');
+    assert.equal(byId(view(launcher), 'flow-note-refused').length, 0);
+    keep(`a ${failing} that never started`, launcher);
+  }
+  assert.ok(drawn.length >= 36);
   assert.deepEqual(drawn.filter(([, text]) => text.includes(marker) || command.test(text)).map(([what]) => what), []);
 });
 
