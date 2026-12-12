@@ -14,8 +14,10 @@
 
 Numbers and where they come from, reading only commits that touch the task's workflow folder. minutes: from the
 first commit `dispatch|advance: <slug> entering build` to the pull request's merge time (`gh`), else to the first
-`dispatch: <slug> entering learn` commit. returns: entries into build after the first; a reused worker's `advance`
-counts, as a fresh one's `dispatch` does. gate_attempts: gate attempts recorded on the card by the engine. findings,
+`dispatch: <slug> entering learn` commit. returns: the rejected rounds the records show (a `Verdict: REJECTED` line in a verify stage
+report or verify-<N>.md, a `- Verifier REJECTED` line in a `## Verify` section, a REJECTED round of the task's review
+card, found by `task:` or by its pull request's number); where they show none, entries into build after the first (a
+reused worker's `advance` counts, as a fresh one's `dispatch` does). gate_attempts: gate attempts recorded on the card by the engine. findings,
 fixed, declined: the `F<n> |` lines of the closed review cards whose `task:` is this slug, `unknown` when a card is
 open or its `findings:` disagrees with its lines; 0 only from a card with no line, `verdict: PASSED` and `findings: 0`.
 A number that cannot be read is `unknown`, never 0. Questions put to him in chat are in no record and are not counted.
@@ -136,6 +138,31 @@ def pr_ref(text):
     return (found.group(2), found.group(1) or "") if found else ("", "")
 
 
+VERIFY_VERDICT = re.compile(r"^Verdict: REJECTED[ \t]*$", re.M)
+VERIFY_SECTION_LINE = re.compile(r"^[-*] Verifier(?: \([^)]*\))? REJECTED\b", re.M)
+REVIEW_VERDICT = re.compile(
+    r"^(?:#{2,3} .*\b[Rr]ound \d+.*: REJECTED[ \t]*"  # `## Round 1 (...): REJECTED`
+    r"|Round \d+,[^|\n]*: REJECTED\b.*"  # `Round 1, <date>, <who>: REJECTED, ...`
+    r"|(?:Verdict: )?REJECTED\b.*)$", re.M)  # a verdict line opening a round or a stage report
+
+
+def verify_rejections(card):
+    """Rejected verify rounds the card and its verify-<N>.md files record, by verdict lines only; the larger of the two forms, so a round written both ways counts once."""
+    text = card.read_text(errors="replace")
+    sections = re.split(r"^(?=## )", text, flags=re.M)
+    in_card = len(VERIFY_VERDICT.findall(text)) + sum(
+        len(VERIFY_SECTION_LINE.findall(part)) for part in sections if re.match(r"## Verify\b", part))
+    base = card.parent if card.name == "index.md" else card.parent / card.stem
+    in_files = sum(bool(VERIFY_VERDICT.search(f.read_text(errors="replace")))
+                   for f in base.glob("verify-*.md") if re.fullmatch(r"verify-\d+\.md", f.name))
+    return max(in_card, in_files)
+
+
+def review_rejections(card):
+    """Rejected rounds of one review card, by verdict lines only: a finding line (`F<n> |`) or any line not opening with the verdict is not one."""
+    return len(REVIEW_VERDICT.findall(card.read_text(errors="replace")))
+
+
 def evidence(folder, slug):
     folder = in_trunk(folder)[0]
     card = find_card(folder, slug)
@@ -144,9 +171,20 @@ def evidence(folder, slug):
     body = card.read_text(errors="replace")
     out, src = {}, {}
     builds, learns = enterings(folder, slug, "build"), enterings(folder, slug, "learn", "dispatch")
-    out["returns"] = str(len(builds) - 1) if builds else "unknown"
-    src["returns"] = f"{len(builds)} commit(s) entering build" if builds else "no commit entering build"
     number, repository = pr_ref(field(front(card), "pr"))
+    verify, review = verify_rejections(card), 0
+    for page in sorted(folder.parent.glob("*/README.md")):
+        if field(front(page), "entity-type") == "review":
+            for found in cards_folder(page.parent).rglob("*.md"):
+                if found.name != "README.md" and (field(front(found), "task") == slug or
+                                                  (number and re.fullmatch(rf"(?:public-)?pr-{number}", found.stem))):
+                    review += review_rejections(found)
+    if verify + review:
+        out["returns"] = str(verify + review)
+        src["returns"] = f"{verify} rejected verify round(s) on the card, {review} rejected review round(s) on its review card(s)"
+    else:
+        out["returns"] = str(len(builds) - 1) if builds else "unknown"
+        src["returns"] = f"{len(builds)} commit(s) entering build" if builds else "no commit entering build"
     pr = f"{repository}#{number}" if repository else number
     merged, sha = None, "unknown"
     if number:

@@ -752,6 +752,80 @@ class Numbers(Fixture):
             for want in ("findings=unknown", "fixed=unknown", "declined=unknown", why):
                 self.assertIn(want, out, card)
 
+    def card_with(self, body, pr=""):
+        (self.root / "docs/dev/add-item.md").write_text(CARD.replace("pr:\n", f"pr: {pr}\n") + body)
+
+    def returns(self):
+        out = self.learn("evidence", "docs/dev", "add-item")[1]
+        return re.search(r"returns=(\S+)", out).group(1), out
+
+    def test_each_rejected_verify_stage_report_is_a_return(self):
+        self.card_with("\n## Stage Report: verify\n\nVerdict: REJECTED\n\n## Stage Report: verify (round 2)\n\nVerdict: PASSED\n"
+                       "\n## Stage Report: verify (round 3)\n\nVerdict: REJECTED\n")
+        got, out = self.returns()
+        self.assertEqual(got, "2", out)
+        self.assertIn("2 rejected verify round(s)", out)
+
+    def test_a_rejected_verify_report_file_beside_the_card_is_a_return(self):
+        self.card_with("\n## Stage Report: verify\n\nverify-2.md decides.\n")
+        folder = self.root / "docs/dev/add-item"
+        folder.mkdir()
+        (folder / "verify-1.md").write_text("---\ntitle: v\n---\n\nVerdict: REJECTED\n")
+        (folder / "verify-2.md").write_text("---\ntitle: v\n---\n\nVerdict: PASSED\n")
+        (folder / "verify-notes.md").write_text("Verdict: REJECTED\n")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_a_round_written_as_a_stage_report_and_as_a_file_counts_once(self):
+        self.card_with("\n## Stage Report: verify\n\nVerdict: REJECTED\n")
+        folder = self.root / "docs/dev/add-item"
+        folder.mkdir()
+        (folder / "verify-1.md").write_text("Verdict: REJECTED\n")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_a_verifier_line_in_a_verify_section_is_a_return_and_other_lines_are_not(self):
+        self.card_with("\n## Verify round 1 (first officer's record)\n\n- Verifier (codex, did not build) REJECTED at abc1234: F1.\n"
+                       "\n## Verify round 2\n\n- Verifier PASSED at def5678.\n- Tester REJECTED its half.\n"
+                       "\n## Council on the walk\n\n- Verifier REJECTED at 1111111 in a section that is not a verify round.\n")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_each_rejected_round_of_a_review_card_is_a_return_in_each_form_in_use(self):
+        forms = {
+            "heading": "## Round 1 (2026-12-13, a fresh worker, head `abc1234`): REJECTED\n\nF1 | blocks | x\n\n## Round 2 (same reviewer): PASSED\n",
+            "dated line": "Round 1, 2026-12-12, a fresh reviewer at head abc1234: REJECTED, one blocking.\n\nRound 2, 2026-12-13, the same reviewer: PASSED.\n",
+            "round section": "## Review round 1\n\nREJECTED (head abc1234). F1 blocks.\n\n## Review round 2\n\nPASSES (head def5678).\n",
+            "verdict line": "## Review round 1\n\nVerdict: REJECTED\nHead: abc1234\n\n## Review round 2\n\nVerdict: PASSES\n",
+        }
+        for name, body in forms.items():
+            (self.root / "docs/review/pr-1.md").write_text(REVIEW.split("## Findings")[0] + body)
+            got, out = self.returns()
+            self.assertEqual(got, "1", (name, out))
+            self.assertIn("1 rejected review round(s)", out)
+
+    def test_a_review_card_found_by_its_pull_request_number_counts_when_it_names_no_task(self):
+        (self.root / "docs/review/pr-1.md").unlink()
+        (self.root / "docs/review/public-pr-17.md").write_text("---\ntitle: r\nstatus: closed\n---\n\n## Review round 1\n\nREJECTED (head abc1234).\n")
+        (self.root / "docs/review/public-pr-18.md").write_text("---\ntitle: r\nstatus: closed\n---\n\n## Review round 1\n\nREJECTED (head abc1234).\n")
+        self.card_with("", pr="pr-merge:17")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_quoted_or_narrated_rejections_are_not_verdicts(self):
+        (self.root / "docs/review/pr-1.md").write_text(
+            REVIEW.split("## Findings")[0] + "## Findings\n\nF1 | reviewer | bug | a.py:3 | \"REJECTED\" | fix\n"
+            "The first verify REJECTED this head, then Verdict: REJECTED was written in a quote.\n> REJECTED\n- REJECTED in a list\nrejected earlier\n")
+        self.card_with("\n## Stage Report: verify\n\nThe earlier round was marked `Verdict: REJECTED` and verify-1.md rejected it.\n"
+                       "Verdict: REJECTED by the reader was the old wording.\n")
+        self.built()
+        got, out = self.returns()
+        self.assertEqual(got, "1", out)  # the entries into build, since no verdict line is a rejection
+        self.assertIn("commit(s) entering build", out)
+
+    def test_where_the_records_show_no_rejection_the_entries_into_build_still_count(self):
+        self.card_with("\n## Stage Report: verify\n\nVerdict: PASSED\n")
+        self.built()
+        got, out = self.returns()
+        self.assertEqual(got, "1", out)
+        self.assertIn("2 commit(s) entering build", out)
+
     def test_what_cannot_be_read_is_unknown(self):
         out = self.learn("evidence", "docs/dev", "add-item")[1]
         self.assertIn("minutes=unknown", out)
