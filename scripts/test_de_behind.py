@@ -134,6 +134,7 @@ class Behind(unittest.TestCase):
         self.current_pages()
         self.release("0.9.0")
         self.git_says("v0.9.0")
+        shutil.rmtree(self.state, True)
         self.settings().write_text(self.settings().read_text().replace("version: 1.0.0", "version: 0.10.0"))
         before = self.snapshot()
         run = self.run_check()
