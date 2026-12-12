@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { flowAct, flowCheck, flowRead, type FlowWorkflow } from '../shared/flow.ts';
-import { FlowSession, incomplete, limitWords, loopsOf, missingOf } from './flow-session.ts';
+import { FlowSession, incomplete, limitWords, loopsOf, missingOf, screenLine } from './flow-session.ts';
 
 export const wideFrom = 1100;
 const pitch = 160, stageWide = 120, stageHigh = 104, rowTop = 28, left = 40;
@@ -47,17 +47,18 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     return (
       <ScrollView testID="flow-project" style={{ flex: 1 }} contentContainerStyle={{ padding: 24, paddingLeft: left }}>
         {!pages.length && <Text testID="flow-empty" style={{ ...text, color: colors.foregroundMuted, textAlign: 'center', marginBottom: 16 }}>這個專案還沒有流程</Text>}
-        <View testID="flow-cards" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 36 }}>
+        <View testID="flow-cards" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 36 }}>
           {pages.map(({ path, item, line }) => {
             const folder = path.split('/').at(-2) ?? path;
             if (!item) {
               return (
-                <View key={path} testID={`flow-unreadable-${folder}`} style={{ width: 150 }}>
+                <View key={path} testID={`flow-unreadable-${folder}`} style={{ width: 190 }}>
                   <View style={{ ...solid, borderStyle: 'dotted', backgroundColor: colors.surface2, minHeight: 92, paddingVertical: 9, paddingHorizontal: 12 }}>
                     <Text numberOfLines={1} style={{ ...strong, fontSize: 15 }}>{folder}</Text>
                     <Text style={muted}>讀不了，不能編輯</Text>
                   </View>
-                  <Text testID={`flow-unreadable-line-${folder}`} style={{ ...strong, fontSize: 11, lineHeight: 14, marginTop: 4 }}>{line}</Text>
+                  <Text testID={`flow-unreadable-line-${folder}`} style={{ ...strong, fontSize: 11, lineHeight: 14, marginTop: 4 }}>{screenLine(line)}</Text>
+                  <Text style={{ ...muted, fontSize: 11, lineHeight: 14, marginTop: 2 }}>要先修好這一頁：自己改，或請 agent 改。</Text>
                 </View>
               );
             }
@@ -78,7 +79,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
               <Text style={text}>流程名稱</Text>
               <TextInput testID="flow-name" value={ui.name} onChangeText={value => session.setName(value)} placeholder="例：release"
-                placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={ui.naming} editable={session.usable}
+                placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus blurOnSubmit={false} submitBehavior="submit"
                 onSubmitEditing={() => session.submitName()} onKeyPress={escape} style={{ ...input, flex: 1, minWidth: 0 }} />
             </View>
             <Text style={{ ...muted, marginTop: 4 }}>小寫英文字母、數字、連字號。按 Enter 確認{pages.length ? '，Esc 取消' : ''}。</Text>
@@ -106,7 +107,8 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const named = (stage: string) => session.problems.filter(line => line.includes(`: stage ${stage}: `));
     const depths = loops.reduce<number[]>((all, loop, rank) => [...all, rank ? all[rank - 1] + 52 + 20 * named(loops[rank - 1].from).length : 44], []);
     const depth = (rank: number) => depths[rank];
-    const general = session.problems.filter(line => !loops.some(loop => named(loop.from).includes(line)));
+    const refusedLine = ui.note?.kind === 'refused' ? ui.note.line : undefined;
+    const general = session.problems.filter(line => !loops.some(loop => named(loop.from).includes(line)) && line !== refusedLine);
     const innerWide = left + (count + 1) * pitch + 20;
     const innerHigh = under + (loops.length ? depth(loops.length - 1) + 40 + 20 * named(loops[loops.length - 1].from).length : 30);
     const arrow = (index: number) => (
@@ -130,7 +132,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             {!!ui.drawError && problem('flow-draw-error', ui.drawError)}
           </View>
         )}
-        {general.map((line, index) => <Text key={index} testID="flow-problem" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>{'！ ' + line}</Text>)}
+        {general.map((line, index) => <Text key={index} testID="flow-problem" style={{ ...strong, color: colors.statusWarning, paddingHorizontal: 24 }}>{'！ ' + screenLine(line)}</Text>)}
         <ScrollView horizontal testID="flow-stages" style={{ flex: 1 }} contentContainerStyle={{ minHeight: innerHigh }}>
           <View style={{ width: innerWide, height: innerHigh }}>
             {names.map((_, index) => arrow(index))}
@@ -157,7 +159,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
                         {(open ? '！ ' : '') + loop.from + ' 不過就退回' + (open ? '（還沒答完）' : '')}
                       </Text>
                     </Pressable>
-                    {said.map((line, index) => <Text key={index} testID={`flow-line-problem-${loop.from}`} numberOfLines={1} style={{ ...muted, color: colors.statusWarning, backgroundColor: colors.surface1, lineHeight: 20 }}>{line}</Text>)}
+                    {said.map((line, index) => <Text key={index} testID={`flow-line-problem-${loop.from}`} numberOfLines={1} style={{ ...muted, color: colors.statusWarning, backgroundColor: colors.surface1, lineHeight: 20 }}>{screenLine(line)}</Text>)}
                   </View>
                 </View>
               );
@@ -165,7 +167,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             {ui.slot ? (
               <View testID="flow-slot-open" style={{ ...dashed, backgroundColor: colors.surface1, position: 'absolute', left: x(count - 1), top: rowTop, width: stageWide, height: stageHigh, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                 <TextInput testID="flow-stage-name" value={ui.stageName} onChangeText={value => session.setStageName(value)} placeholder="階段名稱"
-                  placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus editable={session.usable}
+                  placeholderTextColor={colors.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus blurOnSubmit={false} submitBehavior="submit"
                   onSubmitEditing={() => session.submitStage()} onKeyPress={escape} style={{ ...input, width: '100%' }} />
                 <Text style={{ ...muted, fontSize: 11, textAlign: 'center', marginTop: 4 }}>Enter 確認{'\n'}Esc 取消</Text>
               </View>
@@ -215,7 +217,11 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
         <Text testID={id} style={{ ...text, width: 74 }}>{state}</Text>
       </View>
     );
-    const answered = (yes: boolean) => (yes ? '✓ 已寫入' : '還沒答');
+    const tellShown = ui.tell ?? loop.tell ?? '例：把沒過的檢查修好再送回來';
+    const tellWide = [...tellShown].reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2e80 ? 8 : 13.5), 0) * 1.15;
+    const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
+    const held = ui.note?.kind === 'refused' ? '原本的值' : '✓ 已寫入';
+    const answered = (yes: boolean) => (yes ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
       <Pressable testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
         style={{ width: 32, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: colors.border }}>
@@ -247,11 +253,11 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
             ))}
           </View>
         ), answered(loop.limit !== undefined), 'flow-limit-state')}
-        {row('告訴工作者', (
-          <TextInput testID="flow-tell" value={ui.tell ?? loop.tell ?? ''} onChangeText={value => session.setTell(value)} placeholder="例：把沒過的檢查修好再送回來"
-            placeholderTextColor={colors.foregroundMuted} editable={session.usable}
-            onSubmitEditing={() => session.commitTell()} onBlur={() => session.commitTell()} style={{ ...input, width: '100%' }} />
-        ), loop.tell !== undefined ? '✓ 已寫入' : '可以不填', 'flow-tell-state')}
+        {row('告訴工作者', null, loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
+        <TextInput testID="flow-tell" value={ui.tell ?? loop.tell ?? ''} onChangeText={value => session.setTell(value)} placeholder="例：把沒過的檢查修好再送回來"
+          placeholderTextColor={colors.foregroundMuted} editable={session.usable} multiline blurOnSubmit submitBehavior="blurAndSubmit"
+          onSubmitEditing={() => session.commitTell()} onBlur={() => session.commitTell()}
+          style={{ ...input, width: '100%', height: 8 + 19 * tellRows, marginBottom: 4 }} />
         {!!ui.rowError.tell && problem('flow-tell-error', ui.rowError.tell)}
         {missing.length > 0 && problem('flow-missing', `這條退回線還缺：${missing.join('、')}。缺的時候這個流程還不能用。`)}
       </View>
@@ -286,8 +292,8 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
       <View style={{ ...line, minHeight: 48, flexDirection: 'row', alignItems: 'center', alignContent: 'center', flexWrap: 'wrap', columnGap: 16, paddingHorizontal: 20, borderBottomWidth: 1 }}>
         <Text accessibilityRole="header" style={strong}>流程編輯器</Text>
         {read && 'project' in read && <Text testID="flow-crumb" style={{ ...text, color: colors.foregroundMuted }}>專案：{read.project} · docs/</Text>}
-        <View style={{ flex: 1 }} />
-        {wide && shown && <Text testID="flow-hint" style={muted}>每個動作當下就寫進檔案，沒有草稿、沒有儲存鍵{flow ? `；要退回：${session.undo(flow.name)}` : ''}</Text>}
+        {wide && <View style={{ flex: 1 }} />}
+        {shown && <Text testID="flow-hint" style={{ ...muted, maxWidth: '100%', paddingVertical: wide ? 0 : 4 }}>每個動作當下就寫進檔案，沒有草稿、沒有儲存鍵{flow ? `；要退回：${session.undo(flow.name)}` : ''}</Text>}
       </View>
       {wide ? <View style={{ flex: 1, minHeight: 0, flexDirection: 'row' }}>{canvas}{side}</View>
         : <ScrollView testID="flow-narrow" style={{ flex: 1 }}>{canvas}{side}</ScrollView>}

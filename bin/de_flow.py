@@ -28,8 +28,8 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
            with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
            "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`
            writes when no --tell was given
-  --keep-going   a page the reader refuses does not stop the listing: the other workflows are
-           printed, the refused page's line goes to stderr (with --json it is listed instead as
+  --keep-going   a page the reader refuses, or cannot open or decode, does not stop the listing: the
+           other workflows are printed, that page's line goes to stderr (with --json it is listed instead as
            "unreadable": [{"path", "line"}]) and the exit code is 0
 
 Unquoted values: true, false, integers, decimals, or text of letters, digits, spaces and _ . / -
@@ -246,11 +246,16 @@ def read_workflows(root, refused=None):
     except (FileNotFoundError, NotADirectoryError):
         return []
     for page in (Path(folder.path) / "README.md" for folder in folders):
+        relative = page.relative_to(root).as_posix()
         try:
             text = page.read_text(encoding="utf-8").replace("\r\n", "\n")
         except (FileNotFoundError, NotADirectoryError):
             continue
-        relative = page.relative_to(root).as_posix()
+        except (OSError, UnicodeError) as error:
+            if refused is None:
+                raise
+            refused.append({"path": relative, "line": cannot_read(error)})
+            continue
         try:
             parsed = parse_page(text, relative)
         except PageError as error:
@@ -261,9 +266,7 @@ def read_workflows(root, refused=None):
         if parsed is None:
             continue
         data = parsed[1]
-        tells = tells_of(text, parsed[0], data.get("states", []))
-        states = [dict(state, tell=tells[state["name"]]) if state["name"] in tells else state
-                  for state in data.get("states", [])]
+        states = data.get("states", [])
         names = [state["name"] for state in states]
         lines = [{"from": a, "to": b, "kind": "order"} for a, b in zip(names, names[1:])]
         lines += [{"from": s["name"], "to": s["feedback-to"], "kind": "feedback-to"}
@@ -273,8 +276,19 @@ def read_workflows(root, refused=None):
             if "label" in move:
                 entry["label"] = move["label"]
             lines.append(entry)
-        flows.append({"name": page.parent.name, "path": relative, "stages": states, "lines": lines})
+        flows.append({"name": page.parent.name, "path": relative, "stages": states, "lines": lines,
+                      "tells": tells_of(text, parsed[0], states)})
     return flows
+
+
+def cannot_read(error):
+    return f"cannot read a workflow page: {error}"
+
+
+def with_tells(flow):
+    stages = [dict(stage, tell=flow["tells"][stage["name"]]) if stage["name"] in flow["tells"] else stage
+              for stage in flow["stages"]]
+    return {"name": flow["name"], "path": flow["path"], "stages": stages, "lines": flow["lines"]}
 
 
 def show(value):
@@ -300,7 +314,7 @@ def render(flows):
     for flow in flows:
         out = [f"{flow['name']} ({flow['path']})", "  stages:"]
         for state in flow["stages"]:
-            fields = " ".join(f"{k}={show(v)}" for k, v in state.items() if k not in ("name", "tell"))
+            fields = " ".join(f"{k}={show(v)}" for k, v in state.items() if k != "name")
             out.append(f"    {state['name']}" + (f"  {fields}" if fields else ""))
         out.append("  lines:")
         for line in flow["lines"]:
@@ -332,10 +346,12 @@ def flow_show(plugin_root, args):
         print(error, file=sys.stderr)
         return 2
     except (OSError, UnicodeError) as error:
-        print(f"cannot read a workflow page: {error}", file=sys.stderr)
+        print(cannot_read(error), file=sys.stderr)
         return 2
     if as_json:
-        listed = {"workflows": flows} if refused is None else {"workflows": flows, "unreadable": refused}
+        listed = {"workflows": [with_tells(flow) for flow in flows]}
+        if refused is not None:
+            listed["unreadable"] = refused
         print(json.dumps(listed, ensure_ascii=False, allow_nan=False))
     else:
         print(render(flows))

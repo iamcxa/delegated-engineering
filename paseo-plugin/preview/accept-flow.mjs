@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -99,11 +99,14 @@ try {
         step += 1;
         const read = await page.evaluate(() => document.body.innerText + ' ' + [...document.querySelectorAll('input')].map(input => input.placeholder + ' ' + input.value).join(' '));
         assert.doesNotMatch(read, command, `${state} shows a command`);
-        const cut = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="flow-card-"], [data-testid^="flow-unreadable-"], [data-testid^="flow-new"], [data-testid^="flow-note-"], [data-testid="flow-form"], [data-testid="flow-panel-line"]')]
-          .filter(element => { const box = element.getBoundingClientRect(); return box.left < 0 || box.right > window.innerWidth; }).map(element => element.dataset.testid));
+        const cut = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="flow-card-"], [data-testid^="flow-unreadable-"], [data-testid^="flow-new"], [data-testid^="flow-note-"], [data-testid="flow-form"], [data-testid="flow-panel-line"], [data-testid="flow-hint"], [data-testid="flow-tell"]')]
+          .filter(element => { const box = element.getBoundingClientRect(); return box.left < 0 || box.right > window.innerWidth || element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight; })
+          .map(element => element.dataset.testid));
         assert.deepEqual(cut, [], `${state} is cut at ${width}`);
+        assert.equal(await node('flow-hint').isVisible(), true, `${state} has no hint at ${width}`);
         if (out) await page.screenshot({ path: join(out, `${theme}-${width}-${String(step).padStart(2, '0')}-${state}.png`), fullPage: true });
       };
+      const focused = () => page.evaluate(() => document.activeElement?.dataset?.testid);
       const written = async () => { await node('flow-note-written').waitFor(); };
       const enter = async (id, value) => { await node(id).fill(value); await node(id).press('Enter'); };
       const addWorkflow = async name => {
@@ -124,6 +127,7 @@ try {
       };
 
       await node('flow-empty').waitFor();
+      assert.equal(await focused(), 'flow-name');
       await shot('empty-project');
       await node('flow-name').fill('release');
       await shot('name-field');
@@ -136,10 +140,17 @@ try {
       await shot('stage-slot-open');
       await enter('flow-stage-name', 'Bad Name');
       await node('flow-stage-error').waitFor();
+      assert.equal(await focused(), 'flow-stage-name');
       await shot('stage-name-refused');
       await enter('flow-stage-name', 'check');
-      await node('flow-stage-check').waitFor();
-      await drawLine('check', 'start');
+      await node('flow-stage-check').click();
+      await node('flow-draw-start').waitFor();
+      await shot('no-return-line-yet');
+      await node('flow-draw-start').click();
+      await node('flow-draw').waitFor();
+      await shot('choosing-where-it-goes-back');
+      await node('flow-stage-start').click();
+      await node('flow-line-label-check').waitFor();
       await node('flow-missing').waitFor();
       await shot('return-line-not-complete');
       await node('flow-rounds-more').click();
@@ -160,30 +171,39 @@ try {
       const whole = await readFile(file, 'utf8');
       assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');
       assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds', 'on-limit', 'tell']);
+      const held = await node('flow-rounds-state').innerText();
       await writeFile(file, whole.replace('### `check`', '### `checked`'));
       await enter('flow-rounds', '3');
       await node('flow-note-refused').waitFor();
       assert.equal(await node('flow-rounds').inputValue(), '2');
+      assert.notEqual(await node('flow-rounds-state').innerText(), held);
+      const toolLine = spawnSync(de, ['flow', 'loop', 'release', 'check', '--rounds', '3'], { cwd: project, encoding: 'utf8' }).stderr.trim();
+      assert.equal((await page.evaluate(() => document.body.innerText)).split(toolLine).length, 2, 'the refusal line is on the screen once');
       await shot('a-refusal');
       await writeFile(file, whole);
       await node('flow-back').click();
       for (const name of ['council', 'dev', 'learn', 'plan']) await addWorkflow(name);
       await page.getByText('新增了流程 plan').waitFor();
       await shot('five-workflows');
+      await node('flow-new').click();
+      await node('flow-name').waitFor();
+      assert.equal(await focused(), 'flow-name');
+      await shot('new-workflow-among-others');
+      await node('flow-new-cancel').click();
       await node('flow-card-dev').click();
       for (const name of ['prepare', 'build', 'test', 'lint', 'verify', 'publish', 'announce']) await addStage(name);
       await drawLine('lint', 'prepare');
       await drawLine('verify', 'prepare');
       await shot('nine-stages');
-      await writeFile(join(project, 'docs', 'learn', 'README.md'), '---\nstages:\n\tstates:\n---\n');
+      await writeFile(join(project, 'docs', 'learn', 'README.md'), Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0x0a]));
       await node('flow-back').click();
       await node('flow-unreadable-learn').waitFor();
       assert.equal(await node('flow-card-dev').count(), 1);
       await shot('page-cannot-be-read');
-      assert.equal(step, 12);
+      assert.equal(step, 15);
       assert.equal(errors.length, 0, errors.join('\n'));
       await page.close();
-      console.log(`PASS ${theme} ${width}: 12 states walked by clicking, no command text, no card, form or message cut by the window, release passes the check`);
+      console.log(`PASS ${theme} ${width}: 15 states walked by clicking, no command text, no card, form or message cut by the window, release passes the check`);
     }
   }
 } finally {

@@ -27,7 +27,29 @@ export function nameError(name: string, taken: string[], what: '流程' | '階�
   return taken.includes(name) ? `已經有叫 ${name} 的${what}` : '';
 }
 
-export type FlowNote = { kind: 'written' | 'refused'; text: string };
+const fieldOf: Record<string, string> = {
+  '--back-to': '「退回哪裡」', '--rounds': '「最多修幾輪」', '--on-limit': '「到上限怎麼辦」', '--tell': '「告訴工作者」', '--after': '「階段的位置」',
+};
+const commandText = /\bde\s+flow\b|--[a-z]/;
+
+// The tool words its lines for someone typing commands. A person at the screen gets the same
+// reason with each option named as the field that sets it, and never a command to type.
+export function screenLine(line: string) {
+  if (line.startsWith('usage:')) return '這個動作的內容不完整';
+  const said = line.replace(/: give --back-to$/, '').replace(/--[a-z][a-z-]*/g, option => fieldOf[option] ?? option);
+  return commandText.test(said) ? '工具回的這一行是給打指令的人看的，這裡不顯示' : said;
+}
+
+function nextStep(line: string | undefined, workflow: string) {
+  if (line === undefined) return '再做一次；還是不行，就關掉這個分頁再開一次。';
+  if (line.includes(' has no feedback-to')) return '這條退回線已經不在檔案裡了：選那個階段，按「拉退回線」重新拉一次。';
+  if (/ exists( in |$)/.test(line)) return '換一個名字再試一次。';
+  if (/^no (stage|workflow) /.test(line)) return '檔案已經和剛才不一樣了，畫面現在顯示的是檔案最新的內容：照現在的畫面再做一次。';
+  if (line.includes(' is not earlier than ')) return '退回線只能指向前面的階段：重新拉一次，選前面的階段。';
+  return `docs/${workflow}/README.md 要先修好，這個畫面才能再寫入：自己打開檔案改，或請 agent 改，然後再做一次。`;
+}
+
+export type FlowNote = { kind: 'written' | 'refused'; text: string; line?: string };
 export type FlowUi = {
   view: string | null;
   naming: boolean; name: string; nameError: string;
@@ -110,9 +132,10 @@ export class FlowSession {
       done = undefined;
     }
     await this.load();
+    const line = done && screenLine(done.line || '工具沒有說原因');
     const note: FlowNote = done?.exit === 0
       ? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${what}　·　${this.undo(action.workflow)}` }
-      : { kind: 'refused', text: `這次修改沒有寫進去：${done ? done.line || `exit ${done.exit}` : '這個動作沒有送到'}　檔案沒有變，欄位還是原本的值。下一步：先處理這一行說的問題，再做一次。` };
+      : { kind: 'refused', line, text: `這次修改沒有寫進去：${line ?? '這個動作沒有送到'}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done?.line, action.workflow)}` };
     this.set({ busy: false, note, rounds: null, tell: null, rowError: {} });
     return done?.exit === 0;
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -27,6 +27,23 @@ async function opened(t: TestContext, prepare?: (root: string) => void | Promise
 
 const lineUnder = (root: string) => { de(root, 'add', 'release'); de(root, 'stage', 'add', 'release', 'check'); de(root, 'loop', 'release', 'check', '--back-to', 'start'); };
 const refusal = (root: string, ...args: string[]) => spawnSync(realDe, ['flow', ...args], { cwd: root, encoding: 'utf8' });
+const undecodable = (root: string, name: string) => writeFile(join(root, 'docs', name, 'README.md'), Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0x0a]));
+const command = /\bde\s+flow\b|--[a-z]/;
+const everyRefusal = `
+import ast, json, sys
+out = ["cannot do it: x"]
+def text(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(part.value if isinstance(part, ast.Constant) else "x" for part in node.values)
+for node in ast.walk(ast.parse(open(sys.argv[1], encoding="utf-8").read())):
+    if isinstance(node, ast.Call) and getattr(node.func, "id", None) in ("Refuse", "PageError"):
+        out += [found for found in map(text, node.args) if found]
+    if isinstance(node, ast.Assign) and any(getattr(target, "id", None) == "USAGE" for target in node.targets):
+        out += [value.value for value in node.value.values]
+print(json.dumps(out))
+`;
 const withoutSection = async (root: string) => {
   const page = join(root, 'docs', 'release', 'README.md');
   await writeFile(page, (await readFile(page, 'utf8')).replace('### `check`', '### `checked`'));
@@ -77,10 +94,11 @@ test('nine stages with two lines to one target scroll sideways and neither stage
 test('a page the tool cannot read is a card beside the others with the tool\'s line, and cannot be opened', async t => {
   const { draw, root } = await opened(t, async root => {
     for (const name of ['dev', 'learn', 'plan']) de(root, 'add', name);
-    await writeFile(join(root, 'docs', 'learn', 'README.md'), '---\nstages:\n\tstates:\n---\n');
+    await undecodable(root, 'learn');
   });
   const said = refusal(root, 'show', '--json');
   assert.equal(said.status, 2);
+  assert.ok(said.stderr.trim().split(': ').length >= 2);
   for (const width of [1280, 900]) {
     const cards = byId(draw(width), 'flow-cards')[0];
     assert.deepEqual(ids(cards, 'flow-').filter(id => id !== 'flow-cards' && !id.includes('-line-')), ['flow-card-dev', 'flow-unreadable-learn', 'flow-card-plan']);
@@ -128,6 +146,7 @@ test('a refusal shows the tool\'s line with a next step, changes no file, and th
   });
   await press('flow-card-release');
   await press('flow-line-label-check');
+  const heldBefore = readable(byId(draw(), 'flow-rounds-state'));
   await withoutSection(root);
   const before = await tree(root);
   await type('flow-rounds', '3');
@@ -140,6 +159,69 @@ test('a refusal shows the tool\'s line with a next step, changes no file, and th
   assert.ok(nextStep.trim().split('。').filter(Boolean).length >= 2);
   assert.deepEqual(await tree(root), before);
   assert.equal(field('flow-rounds'), '2');
+  for (const width of [1280, 900]) {
+    assert.equal(readable(draw(width)).split(said.stderr.trim()).length, 2, `the tool's line is on the screen once at ${width}`);
+    for (const cell of ['flow-rounds-state', 'flow-limit-state']) assert.notEqual(readable(byId(draw(width), cell)), heldBefore);
+  }
+});
+
+test('a return line taken out of the file under its open form is refused with the reason and a step on the screen', async t => {
+  const { draw, root, session, press, type } = await opened(t, root => { de(root, 'add', 'release'); de(root, 'stage', 'add', 'release', 'check'); });
+  const page = join(root, 'docs', 'release', 'README.md');
+  const noLine = await readFile(page);
+  de(root, 'loop', 'release', 'check', '--back-to', 'start', '--rounds', '2', '--on-limit', 'ask');
+  await session.load();
+  await press('flow-card-release');
+  await press('flow-line-label-check');
+  await writeFile(page, noLine);
+  await type('flow-rounds', '3');
+  const said = refusal(root, 'loop', 'release', 'check', '--rounds', '3');
+  assert.equal(said.status, 2);
+  assert.match(said.stderr, command);
+  const reason = said.stderr.trim().split(':')[0];
+  assert.deepEqual(await readFile(page), noLine);
+  for (const width of [1280, 900]) {
+    const note = readable(byId(draw(width), 'flow-note-refused'));
+    assert.ok(note.includes(reason), note);
+    assert.doesNotMatch(readable(draw(width)), command);
+    assert.equal(byId(draw(width), 'flow-form').length, 0);
+  }
+  const note = readable(byId(draw(), 'flow-note-refused'));
+  await press('flow-stage-check');
+  const control = readable(byId(draw(), 'flow-draw-start')).trim();
+  assert.ok(control && note.includes(control), note);
+  await press('flow-draw-start');
+  await press('flow-stage-start');
+  assert.equal(JSON.parse(de(root, 'show', '--json')).workflows[0].stages[1]['feedback-to'], 'start');
+});
+
+test('no line the tool can refuse with puts a command on the screen', async t => {
+  const lines: string[] = JSON.parse(execFileSync('python3', ['-B', '-c', everyRefusal, join(pluginFolder, '..', 'bin', 'de_flow.py')], { encoding: 'utf8' }));
+  assert.ok(lines.length > 30 && lines.filter(line => command.test(line)).length >= 8, String(lines.length));
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  lineUnder(root);
+  await installedAt(t, folder, pluginFolder);
+  let line = '';
+  const real = panelServer(root);
+  const [read, checked] = [await real.read(), await real.check('release')];
+  const session = new FlowSession({ read: async () => read, check: async () => checked, act: async () => ({ exit: 2, line }) });
+  await session.load();
+  const view = await loadView();
+  await session.open('release');
+  session.pickLoop('check');
+  const shown: string[] = [];
+  for (line of lines) {
+    await session.pickLimit('ask');
+    assert.equal(session.ui.note?.kind, 'refused');
+    for (const width of [1280, 900]) shown.push(readable(view(session, width)));
+  }
+  assert.deepEqual(shown.filter(text => command.test(text)), []);
+  const plain = lines.find(text => !command.test(text) && !text.startsWith('usage'))!;
+  line = plain;
+  await session.pickLimit('ask');
+  assert.ok(readable(byId(view(session), 'flow-note-refused')).includes(plain));
 });
 
 test('with no de beside the plugin the screen names the missing file and has nothing to press', async t => {
@@ -204,7 +286,11 @@ test('no state of the acceptance list shows a command', async t => {
   look('stage name refused');
   await type('flow-stage-name', 'check');
   await press('flow-stage-check');
+  assert.equal(byId(draw(), 'flow-draw-start').length, 1);
+  look('a stage with no return line yet');
   await press('flow-draw-start');
+  assert.equal(byId(draw(), 'flow-draw').length, 1);
+  look('choosing where the line goes back to');
   await press('flow-stage-start');
   look('return line drawn and not complete');
   await type('flow-rounds', '2');
@@ -221,14 +307,17 @@ test('no state of the acceptance list shows a command', async t => {
   for (const name of ['council', 'dev', 'learn', 'plan']) de(root, 'add', name);
   await session.load();
   look('five workflows');
+  await press('flow-new');
+  assert.equal(byId(draw(), 'flow-name').length, 1);
+  look('new workflow among the others');
+  session.cancel();
   for (const stage of ['prepare', 'build', 'test', 'lint', 'verify', 'publish', 'announce']) de(root, 'stage', 'add', 'dev', stage);
   await session.open('dev');
   look('nine stages');
-  await writeFile(join(root, 'docs', 'learn', 'README.md'), '---\nstages:\n\tstates:\n---\n');
+  await undecodable(root, 'learn');
   await session.back();
   assert.equal(byId(draw(), 'flow-unreadable-learn').length, 1);
   look('a page that cannot be read');
-  assert.equal(seen.length, 24);
-  const command = /\bde\s+flow\b|--[a-z]/;
+  assert.equal(seen.length, 30);
   assert.deepEqual(seen.filter(text => command.test(text)), []);
 });
