@@ -154,9 +154,148 @@ async function progress(args) {
   return 0
 }
 
+const RANK = ['not-started', 'in-progress', 'agent-observed', 'person-observed']
+const SYNC_USAGE = `Usage: de map sync --map <map-file> --cards <task-card-dir> [--apply] [--service <url>]
+
+Reads every task card in the folder (and its _archive) whose frontmatter has map: [card-id, ...] and works
+out the state of each linked Blueprint leaf card from the task's records:
+  stage scope                                 -> not-started
+  stage build, verify or review               -> in-progress
+  pr: pr-merge:N, fewer "Walk run:" lines in the last verify report than "Walk:" lines in the scope
+                                              -> in-progress, listed under 缺走查 with walk progress
+  pr: pr-merge:N, every Walk line run         -> agent-observed
+  captain_tried: yes                          -> person-observed
+A card linked by several tasks takes the least advanced of them.
+Without --apply it prints each planned change and writes nothing. With --apply it sets each through
+\`blueprint edit --state\` and prints what it changed. Running it again changes nothing.
+It never lowers a card that is done or person-observed. It skips and lists a parent card (its status rolls up
+from its children), a card that is not on the map, and a card whose state was set by hand to something the
+records do not explain (waiting, or higher than the records say).
+--service gives the address of the canvas of this map, as for blueprint edit.
+Exit 0 when it ran (even with nothing to change); 1 when the map cannot be read or a write failed; 2 on bad usage.`
+
+function sectionOf(text, heading) {
+  const parts = text.split(/^## (.+?)[ \t]*$/m)
+  const found = []
+  for (let i = 1; i < parts.length - 1; i += 2) if (heading.test(parts[i])) found.push(parts[i + 1])
+  return found
+}
+
+function taskRecord(slug, path) {
+  const yaml = taskDocument(path, true)
+  if (!yaml?.has('map')) return null
+  const ids = mapIds(yaml)
+  const text = readFileSync(path, 'utf8')
+  const walks = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
+    .filter(line => /^(?:[-*] )?Walk: (?:user|agent) \| ./.test(line.trim())).length
+  const report = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
+  const ran = report.split(/\r?\n/).filter(line => /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: ./.test(line)).length
+  const stage = String(yaml.get('status') ?? '')
+  const merged = /^pr-merge:\d+$/.test(String(yaml.get('pr') ?? '').trim())
+  const tried = String(yaml.get('captain_tried') ?? '').trim() === 'yes'
+  let state = null
+  let why = `stage ${stage || 'unset'}`
+  let missingWalk = false
+  if (tried) { state = 'person-observed'; why = 'captain_tried: yes' }
+  else if (merged) {
+    missingWalk = ran < walks
+    state = missingWalk ? 'in-progress' : 'agent-observed'
+    why = `merged, walks ${Math.min(ran, walks)}/${walks}`
+  } else if (['build', 'verify', 'review'].includes(stage)) state = 'in-progress'
+  else if (stage === 'scope') state = 'not-started'
+  return { slug, ids, state, why, missingWalk, ran: Math.min(ran, walks), walks }
+}
+
+async function sync(args) {
+  const { values } = parseArgs({ args, options: {
+    map: { type: 'string' }, cards: { type: 'string' }, service: { type: 'string' },
+    apply: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  } })
+  if (values.help) {
+    console.log(SYNC_USAGE)
+    return 0
+  }
+  const { map, cards, apply, service } = values
+  if (!map || !cards) {
+    console.error('--map and --cards are required (see de map sync --help)')
+    return 2
+  }
+  const { run } = await import('../product-map/cli/blueprint.mjs')
+  const blueprint = (...rest) => run([`--map=${map}`, ...(service ? [`--service=${service}`] : []), ...rest])
+
+  const wanted = new Map()
+  const unreadable = []
+  const lacking = []
+  for (const [slug, path] of cardPaths(cards)) {
+    let task
+    try {
+      task = taskRecord(slug, path)
+    } catch (error) {
+      unreadable.push(`  ${relative(cards, path)}: ${error.message.split('\n', 1)[0]}`)
+      continue
+    }
+    if (!task) continue
+    if (task.missingWalk) lacking.push(`  ${task.slug} -> ${task.ids.join(', ')}: walks ${task.ran}/${task.walks}`)
+    if (!task.state) continue
+    for (const id of task.ids) {
+      const held = wanted.get(id)
+      if (!held || RANK.indexOf(task.state) < RANK.indexOf(held.state)) wanted.set(id, task)
+    }
+  }
+
+  const changes = []
+  const skipped = []
+  const failed = []
+  for (const [id, task] of [...wanted].sort(([a], [b]) => a.localeCompare(b))) {
+    const found = await blueprint('show', `--card=${id}`)
+    if (found.code) {
+      if (found.out.error.startsWith('Cannot read the map ')) {
+        console.error(found.out.error)
+        return 1
+      }
+      skipped.push(`  ${id}: not on the map (${task.slug})`)
+      continue
+    }
+    const card = found.out.card
+    if (card.children) {
+      skipped.push(`  ${id}: parent card, its status rolls up from its children (${task.slug})`)
+      continue
+    }
+    const current = card.state ?? null
+    if (current === 'done' || current === 'person-observed' || current === task.state) continue
+    const before = RANK.indexOf(current ?? 'not-started')
+    if (before < 0 || before > RANK.indexOf(task.state)) {
+      skipped.push(`  ${id}: state ${current} was set by hand and the records do not explain it; they say ${task.state} (${task.slug}: ${task.why})`)
+      continue
+    }
+    if (current === null && task.state === 'not-started') continue
+    const line = `  ${id}: ${current ?? 'unset'} -> ${task.state} (${task.slug}: ${task.why})`
+    if (!apply) {
+      changes.push(line)
+      continue
+    }
+    const preview = await blueprint('edit', `--card=${id}`, `--state=${task.state}`)
+    const written = preview.code ? preview : await blueprint('edit', `--card=${id}`, `--state=${task.state}`,
+      `--revision=${preview.out.change.edit.revision}`, '--apply')
+    if (written.code) failed.push(`  ${id}: ${written.out.error}`)
+    else changes.push(line)
+  }
+
+  console.log(changes.length ? `${apply ? 'changed' : 'planned (nothing written; add --apply)'}\n${changes.join('\n')}` : 'nothing to change')
+  if (lacking.length) console.log(`\n缺走查\n${lacking.join('\n')}`)
+  if (skipped.length) console.log(`\nskipped\n${skipped.join('\n')}`)
+  if (unreadable.length) console.log(`\ncards whose map: cannot be read\n${unreadable.join('\n')}`)
+  if (failed.length) {
+    console.error(`\nnot written\n${failed.join('\n')}`)
+    return 1
+  }
+  return 0
+}
+
 const [mode, ...args] = process.argv.slice(2)
+const modes = { check, progress, sync }
 try {
-  process.exitCode = await (mode === 'check' ? check : progress)(args)
+  process.exitCode = await (modes[mode] ?? progress)(args)
 } catch (error) {
   console.error(error.message)
   process.exitCode = mode === 'check' ? 2 : 1

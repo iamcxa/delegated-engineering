@@ -8,13 +8,13 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress` and `de dispatch model`; `install.sh` calls `de pages write`; `scripts/learn.py check` runs `de check rulings`, and with `--hook` `de check behind`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress`, `de map sync` and `de dispatch model`; `install.sh` calls `de pages write`; `scripts/learn.py check` runs `de check rulings`, and with `--hook` `de check behind`. `de bp` is called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
 - No arguments, `--help` or `-h`: prints the usage and the four exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge` or `pages`, and 1 for any other subcommand (`bp` and `progress`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge` or `pages`, and 1 for any other subcommand (`bp`, `progress` and `map`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -77,6 +77,12 @@ Runs `scripts/de_map.mjs progress` with Node. Prints the Blueprint card tree und
 
 Holds (Node tests in `scripts/de_map.test.mjs`, not run by CI): `progress joins active and archived tasks under ranked slices and keeps Blueprint rollups`; `progress exits 1 and names an unknown requested card`; `progress lists missing links, not valid links outside the requested subtree`; `progress reports unreadable card links and still prints valid tasks`.
 
+### `de map sync --map <map-file> --cards <task-card-dir> [--apply] [--service <url>]`
+
+Runs `scripts/de_map.mjs sync` with Node. Reads every task card in the folder and its `_archive` whose frontmatter has `map: [card-id, ...]` and works out the state of each linked Blueprint leaf card: stage `build`, `verify` or `review` is `in-progress`; stage `scope` is `not-started`; `pr: pr-merge:N` with fewer `Walk run:` lines in the last verify stage report than `Walk: user|agent` lines in the scope is `in-progress` and listed under `缺走查` with walk progress (`1/2`); `pr: pr-merge:N` with every walk run is `agent-observed`; `captain_tried: yes` is `person-observed`. A card linked by several tasks takes the least advanced of them. Without `--apply` it prints the planned changes and writes nothing. With `--apply` it sets each state through `blueprint edit --state ... --revision N --apply` (the revision comes from the edit preview) and prints what it changed. It never lowers a card that is `done` or `person-observed`; it skips and lists a parent card, a card not on the map, and a card whose state is `waiting` or higher than the records say. `--service` is passed on to `blueprint edit` (the address of the map's canvas). Exit 0 when it ran, including with nothing to change; 1 when the map cannot be read or a write failed; 2 on missing `--map` or `--cards`. Needs Node and `npm ci` in `product-map/`. Run it against a real map only with Blueprint's canvas for that map in view: with no `--service` and a canvas running, writes go through it.
+
+Holds (Node tests in `scripts/de_map.test.mjs`): each rule yields its state and the 缺走查 list (`sync gives each linked leaf card the state its task records say`); a second `--apply` writes nothing (`sync run twice changes nothing the second time`); no `--apply` leaves the map bytes unchanged (`sync without --apply prints the plan`); least advanced wins (`sync takes the least advanced state`); `done` and `person-observed` stay, and a parent, a missing id and a hand-set `waiting` or too-high state are listed (`sync never lowers done or person-observed`); help and usage (`sync --help names the rules`).
+
 ### `de merge <owner/repo> <number> <head>`
 
 Reads the pull request with `gh api`, reads GitHub's comparison of its base branch with the head, then squash-merges it with `gh api -X PUT .../merge`, sending the head sha as the guard, the pull request title plus ` (#<number>)` as the commit title and an empty commit message. It prints the merge commit id.
@@ -120,7 +126,7 @@ Run from the repository root. Each command runs a program or tests and passes on
 4. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_help_lists_check_exit_convention -k test_help_lists_check_version -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install` prints `Ran 6 tests`, `OK`.
 5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
 6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
-7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 6`, `pass 6`, `fail 0` (needs `npm ci` in `product-map/`).
+7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 12`, `pass 12`, `fail 0` (needs `npm ci` in `product-map/`).
 8. `python3 -B -m unittest scripts.test_de_pages` prints `Ran 9 tests`, `OK`.
 
-What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
+What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress`, `map sync` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -144,4 +145,122 @@ test('progress reports unreadable card links and still prints valid tasks', t =>
   assert.doesNotMatch(tree, /a-block|b-malformed/)
   assert.match(unreadable, /a-block\.md: map: must be a nonempty flow list/)
   assert.match(unreadable, /b-malformed\.md: Flow sequence/)
+})
+
+const SYNC_CARDS = ['s-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-done', 's-person', 's-waiting', 's-high', 's-scope', 's-idle']
+
+async function syncScratch(t, states = {}) {
+  const base = scratch(t)
+  const dir = join(base.cards, '..')
+  const cards = [
+    { id: 'outcome-a', text: 'Outcome', state: null },
+    { id: 'bet-a', text: 'Bet', state: null },
+    ...SYNC_CARDS.map(id => ({ id, text: id, state: states[id] ?? null })),
+  ]
+  writeFileSync(base.map, JSON.stringify({
+    schema_version: 2, title: 'Demo', cards,
+    placements: [
+      { board: 'star', card: 'outcome-a' }, { board: 'outcome-a', card: 'bet-a' },
+      ...SYNC_CARDS.map(card => ({ board: 'bet-a', card })),
+    ],
+  }))
+  const port = await new Promise(resolve => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+  const scope = (...walks) => `## Scope\n\n${walks.map(w => `Walk: agent | ${w}`).join('\n')}\n`
+  const report = (n) => `## Stage Report: verify\n\n${Array.from({ length: n }, (_, i) => `Walk run: agent | v1 | proof | walk ${i + 1}`).join('\n')}\n`
+  const task = (name, yaml, body = '') => writeFileSync(join(base.cards, name), `---\n${yaml}\n---\n\n${body}`)
+  const fixture = {
+    ...base,
+    sync: (...flags) => base.run(de, 'map', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, ...flags),
+    state: id => JSON.parse(readFileSync(base.map, 'utf8')).cards.find(card => card.id === id).state,
+    scope, report, task, dir,
+  }
+  return fixture
+}
+
+function fillTasks({ task, scope, report }) {
+  task('t1.md', "status: build\nmap: [s-build]\npr:")
+  task('t2.md', 'status: done\nmap: [s-merged-walked]\npr: pr-merge:5', scope('a', 'b') + report(2))
+  task('t3.md', 'status: learn\nmap: [s-merged-unwalked]\npr: pr-merge:6', scope('a', 'b') + report(1))
+  task('t4.md', 'status: done\nmap: [s-tried]\npr: pr-merge:7\ncaptain_tried: yes', scope('a') + report(1))
+  task('t5.md', 'status: done\nmap: [s-two]\npr: pr-merge:8', scope('a') + report(1))
+  task('t6.md', 'status: build\nmap: [s-two]')
+  task('t7.md', 'status: build\nmap: [s-done, s-person, s-high, s-waiting]')
+  task('t8.md', 'status: scope\nmap: [s-scope]')
+}
+
+test('sync gives each linked leaf card the state its task records say, and lists what walks are missing', async t => {
+  const f = await syncScratch(t)
+  fillTasks(f)
+  const result = f.sync('--apply')
+  console.log('de map sync --apply (exit %d)\n%s', result.status, result.stdout)
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-scope'].map(f.state),
+    ['in-progress', 'agent-observed', 'in-progress', 'person-observed', 'in-progress', null])
+  assert.match(result.stdout, /缺走查\n  t3 -> s-merged-unwalked: walks 1\/2/)
+  assert.doesNotMatch(result.stdout, /缺走查[\s\S]*t2/)
+})
+
+test('sync run twice changes nothing the second time', async t => {
+  const f = await syncScratch(t)
+  fillTasks(f)
+  assert.equal(f.sync('--apply').status, 0)
+  const written = readFileSync(f.map, 'utf8')
+  const again = f.sync('--apply')
+  assert.equal(again.status, 0, again.stderr)
+  assert.match(again.stdout, /^nothing to change\n/)
+  assert.equal(readFileSync(f.map, 'utf8'), written)
+})
+
+test('sync without --apply prints the plan and leaves the map file byte for byte as it was', async t => {
+  const f = await syncScratch(t)
+  fillTasks(f)
+  const before = readFileSync(f.map)
+  const result = f.sync()
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /^planned \(nothing written; add --apply\)\n  s-build: unset -> in-progress \(t1: stage build\)/)
+  assert.match(result.stdout, /s-merged-walked: unset -> agent-observed/)
+  assert.deepEqual(readFileSync(f.map), before)
+})
+
+test('sync takes the least advanced state of the tasks that share a card', async t => {
+  const f = await syncScratch(t)
+  fillTasks(f)
+  f.sync('--apply')
+  assert.equal(f.state('s-two'), 'in-progress')
+  f.task('t6.md', 'status: done\nmap: [s-two]\npr: pr-merge:9', f.scope('a') + f.report(1))
+  assert.equal(f.sync('--apply').status, 0)
+  assert.equal(f.state('s-two'), 'agent-observed')
+})
+
+test('sync never lowers done or person-observed, and lists a parent, a missing card and an unexplained hand-set state', async t => {
+  const f = await syncScratch(t, { 's-done': 'done', 's-person': 'person-observed', 's-waiting': 'waiting', 's-high': 'agent-observed' })
+  fillTasks(f)
+  f.task('t9.md', 'status: build\nmap: [bet-a, no-such-card]')
+  const before = readFileSync(f.map, 'utf8')
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-done', 's-person', 's-waiting', 's-high'].map(f.state), ['done', 'person-observed', 'waiting', 'agent-observed'])
+  const skipped = result.stdout.split('\nskipped\n')[1]
+  assert.match(skipped, /bet-a: parent card/)
+  assert.match(skipped, /no-such-card: not on the map/)
+  assert.match(skipped, /s-waiting: state waiting was set by hand/)
+  assert.match(skipped, /s-high: state agent-observed was set by hand/)
+  assert.doesNotMatch(skipped, /s-done|s-person/)
+  assert.notEqual(readFileSync(f.map, 'utf8'), before)
+})
+
+test('sync --help names the rules and a missing flag exits 2', async t => {
+  const f = await syncScratch(t)
+  const help = f.run(de, 'map', 'sync', '--help')
+  assert.equal(help.status, 0)
+  assert.match(help.stdout, /--apply/)
+  assert.match(help.stdout, /缺走查/)
+  const bad = f.run(de, 'map', 'sync', '--map', f.map)
+  assert.equal(bad.status, 2)
+  assert.match(bad.stderr, /--cards/)
 })
