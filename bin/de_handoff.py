@@ -20,10 +20,18 @@ def check_handoff(plugin_root, rest_args):
     scope = sections(card).get('Scope', '')
     owed = [m[1] for line in scope.splitlines()
             if (m := re.fullmatch(r'(?:(?:[-*]|\d+\.) )?(Handoff: .+)', line.strip()))]
-    handed = {m[1] for line in card.replace(scope, '', 1).splitlines()
-              if (m := re.fullmatch(r'(?:[-*] )?Handed: (direction|outcome) \| \S.*? \| \S.*', line.strip()))}
+    def norm(name):
+        return name.strip().strip('"\'').strip().casefold()
+    builder = re.search(r'(?m)^builder:(.*)$', card.split('\n## ', 1)[0])
+    builder = norm(builder[1]) if builder and norm(builder[1]) else None
+    rest = card.replace(scope, '', 1).splitlines()
+    ran = set()
+    for line in rest:
+        if m := re.fullmatch(r'(?:[-*] )?Ran: (direction|outcome) \| (\S.*?) \| (\S.*)', line.strip()):
+            if builder is not None and norm(m[2]) not in ('', builder):
+                ran.add(m[1])
     missing = [line for line in owed
-               if not (m := re.fullmatch(r'Handoff: (direction|outcome) ->.*', line)) or m[1] not in handed]
+               if not (m := re.fullmatch(r'Handoff: (direction|outcome) ->.*', line)) or m[1] not in ran]
     if missing:
         print('\n'.join(missing))
         return 1

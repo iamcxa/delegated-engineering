@@ -11,7 +11,7 @@ import {
 import {
  cardTypeLabel, formatWarningInfo, LANGUAGE_OPTIONS, normalizeLocale, t,
 } from '../../lib/product-map-labels.mjs'
-import { TechTreeView, type TreeViewHandle } from './TechTreeView'
+import { MAX_ZOOM, MIN_ZOOM, TechTreeView, type TreeViewHandle } from './TechTreeView'
 import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
@@ -1059,7 +1059,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    setMenu({ id: shapeId(placement) as TLShapeId, x, y: at.top, boards: pageTrailForBoard(info.board), trigger })
   }, 80)
  }
- const setZoomStep = (delta: number) => setTreeZoom(zoom => Math.max(1, Math.min(1.6, Math.round((zoom + delta) * 10) / 10)))
+ const setZoomStep = (delta: number) => setTreeZoom(zoom => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round((zoom + delta) * 10) / 10)))
  const agentView = useValue('product map agent view', () => editor.getDocumentSettings().meta.blueprintView as AgentView | undefined, [editor])
  // Seeded with what the room already holds, so opening the page does not replay an earlier switch.
  const appliedAtRef = useRef(agentView?.at ?? '')
@@ -1132,7 +1132,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   zoom: {
    percent: treeZoom * 100,
    floor: treeZoom <= 1,
-   ceiling: treeZoom >= 1.6,
+   ceiling: treeZoom >= MAX_ZOOM,
    zoomIn: () => setZoomStep(0.1),
    zoomOut: () => setZoomStep(-0.1),
    fit: () => { setTreeZoom(1); treeRef.current?.fit() },
@@ -1651,7 +1651,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   </MapLocaleProvider>, roomRoot)}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
-   locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom}
+   locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}
    onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu}
    targets={targets} onToggleTarget={toggleTarget} readonly={locked}
    onLink={link => editDependency('depend', link)} onUnlink={link => editDependency('undepend', link)}

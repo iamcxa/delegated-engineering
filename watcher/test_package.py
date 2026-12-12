@@ -3828,6 +3828,24 @@ done('unknown command ' + command, 1)
         row = next(r for r in self.metrics.compute(cfg)["tasks"] if r["slug"] == "alpha")
         self.assertEqual(row["total_min"], 120.0)
 
+    def test_metrics_captain_tried_is_read_from_the_card_and_missing_is_null(self):
+        scratch = {"HOME": str(self.root / "scratch-home"), "XDG_STATE_HOME": str(self.root / "scratch-home" / "state"),
+                   "PASEO_HOME": str(self.root / "paseo-home")}
+        patcher = patch.dict(os.environ, scratch)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cfg = self.metrics_cfg()
+        state = Path(cfg["state_dir"])
+        (state / "_archive").mkdir(exist_ok=True)
+        (state / "alpha.md").write_text("---\nid: x\ncaptain_tried: yes\n---\n")
+        (state / "_archive" / "beta.md").write_text("---\nid: x\ncaptain_tried: no\n---\n")
+        (state / "gamma.md").write_text("---\nid: x\n---\n")
+        (state / "delta.md").write_text("---\nid: x\ncaptain_tried: ' Yes '\n---\n")
+        (state / "epsilon.md").write_text("---\nid: x\ncaptain_tried: maybe\n---\n")
+        tasks = {r["slug"]: r["captain_tried"] for r in self.metrics.compute(cfg)["tasks"]}
+        self.assertEqual((tasks["alpha"], tasks["beta"], tasks["gamma"]), (True, False, None))
+        self.assertEqual([self.metrics.card_tried(cfg, s) for s in ("delta", "epsilon")], [True, None])
+
     def dispatch_cfg(self):
         """The metrics fixture plus cards with a `pr:` and the three kinds of dispatch the ledger reads."""
         scratch = {"HOME": str(self.root / "scratch-home"), "XDG_STATE_HOME": str(self.root / "scratch-home" / "state"),
