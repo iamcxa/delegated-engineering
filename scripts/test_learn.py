@@ -724,7 +724,7 @@ class Numbers(Fixture):
         self.assertEqual(code, 0, out)
         self.assertEqual(calls.split(), ["pr", "view", "17", "--json", "mergedAt,mergeCommit"])
         self.assertIn("minutes=60", out)
-        self.assertIn("pr=17 merge=abc1234", out)
+        self.assertEqual(re.search(r"\bpr=(\S+) merge=(\S+)", out).groups(), ("17", "abc1234"))
         code, out, calls = self.fake_gh("")
         self.assertEqual((code, calls), (0, ""), out)
         self.assertIn("pr=none", out)
