@@ -1,0 +1,97 @@
+import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
+import { access, readFile, realpath } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { z } from 'zod';
+import { flowShown, type FlowAction, type FlowReadResult } from '../shared/flow.ts';
+
+type Ran = { exit: number; stdout: string; stderr: string };
+
+function run(file: string, args: string[], cwd?: string) {
+  return new Promise<Ran>((resolve, reject) => {
+    execFile(file, args, { cwd, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (!error) return resolve({ exit: 0, stdout, stderr });
+      if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });
+      reject(error);
+    });
+  });
+}
+
+const listed = z.array(z.looseObject({ path: z.string().optional(), enabled: z.boolean().optional() }));
+const manifestId = 'watcher-activity';
+
+// The server bundle is evaluated from a string with the daemon's working folder, so it cannot
+// see its own path; the daemon's plugin list is the one place that records it.
+export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'paseo') {
+  const { exit, stdout } = await run(cli, ['plugin', 'ls', '--json']);
+  if (exit !== 0) throw new Error('the plugin list could not be read');
+  const folders = new Set<string>();
+  for (const { path, enabled } of listed.parse(JSON.parse(stdout))) {
+    if (!path || enabled === false) continue;
+    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(JSON.parse, () => undefined);
+    if (manifest?.id === manifestId) folders.add(await realpath(path));
+  }
+  if (folders.size !== 1) throw new Error(`${folders.size} installed copies of this plugin`);
+  return [...folders][0];
+}
+
+export function flowArguments(action: FlowAction) {
+  if (action.kind === 'add') return ['flow', 'add', action.workflow];
+  if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage];
+  const option = action.kind === 'back-to' ? ['--back-to', action.to]
+    : action.kind === 'rounds' ? ['--rounds', String(action.rounds)]
+      : action.kind === 'on-limit' ? ['--on-limit', action.value] : ['--tell', action.text];
+  return ['flow', 'loop', action.workflow, action.stage, ...option];
+}
+
+const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
+
+export class FlowTool {
+  private pluginFolder: () => Promise<string>;
+  private folder: Promise<string> | undefined;
+
+  constructor(pluginFolder: () => Promise<string> = installedPluginFolder) {
+    this.pluginFolder = pluginFolder;
+  }
+
+  async tool(): Promise<{ de: string } | { missing: string }> {
+    let folder: string;
+    try {
+      folder = await (this.folder ??= this.pluginFolder());
+    } catch (error) {
+      this.folder = undefined;
+      return { missing: `bin/de (${error instanceof Error ? error.message : String(error)})` };
+    }
+    const de = join(folder, '..', 'bin', 'de');
+    return access(de, constants.X_OK).then(() => ({ de }), () => ({ missing: de }));
+  }
+
+  private async de(root: string, args: string[]) {
+    const tool = await this.tool();
+    if ('missing' in tool) throw new Error(`missing ${tool.missing}`);
+    return run(tool.de, args, root);
+  }
+
+  async read(root: string): Promise<FlowReadResult> {
+    const tool = await this.tool();
+    if ('missing' in tool) return { state: 'no-tool', missing: tool.missing };
+    const project = basename(root);
+    const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
+    if (shown.exit !== 0) return { state: 'refused', project, line: said(shown.stderr).join(' ') || `exit ${shown.exit}` };
+    const { workflows, unreadable } = flowShown.parse(JSON.parse(shown.stdout));
+    const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
+      .catch(() => ({ exit: 1, stdout: '' }));
+    const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
+    return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name) };
+  }
+
+  async check(root: string, workflow: string) {
+    const { exit, stdout, stderr } = await this.de(root, ['flow', 'check', workflow]);
+    return { exit, lines: said(exit === 0 ? '' : stdout + '\n' + stderr) };
+  }
+
+  async act(root: string, action: FlowAction) {
+    const { exit, stderr } = await this.de(root, flowArguments(action));
+    return { exit, line: said(stderr).join(' ') };
+  }
+}

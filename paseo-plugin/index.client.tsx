@@ -2,6 +2,7 @@ import type { PluginButtonRegistration, PluginClientContext } from '@getpaseo/pl
 import type { PluginText } from '@getpaseo/plugin/client';
 import { messages } from './client/messages';
 import { WatcherPanel } from './client/panel';
+import { FlowPanel } from './client/flow.tsx';
 
 export default function contribute(client: PluginClientContext) {
   const panelId = 'activity';
@@ -12,6 +13,12 @@ export default function contribute(client: PluginClientContext) {
     context: 'workspace',
     locations: ['explorer'],
     Component: WatcherPanel,
+  });
+  const flowPanelId = 'flow';
+  const removeFlow = client.addWorkspacePanel({ id: flowPanelId, title: '流程編輯器', icon: 'Workflow', Component: FlowPanel });
+  const removeFlowCommand = client.addCommandCenterItem({
+    id: 'open-flow', title: '開啟流程編輯器', icon: 'Workflow', context: 'workspace', keywords: ['workflow', 'flow', '流程'],
+    onSelect: ({ openPanel }) => openPanel(flowPanelId),
   });
   const buttons = new Map<string, PluginButtonRegistration<PluginText>>();
   let generation = 0;
@@ -57,5 +64,7 @@ export default function contribute(client: PluginClientContext) {
     unsubscribe();
     for (const button of buttons.values()) button.remove();
     removePanel();
+    removeFlowCommand();
+    removeFlow();
   };
 }

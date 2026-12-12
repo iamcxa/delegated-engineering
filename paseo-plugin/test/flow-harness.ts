@@ -1,0 +1,133 @@
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { compileFunction } from 'node:vm';
+import type { ReactElement } from 'react';
+import * as jsx from 'react/jsx-runtime';
+import ts from 'typescript';
+import type { PluginServerContext } from '@getpaseo/plugin/server';
+import type { z } from 'zod';
+import contribute from '../index.server.ts';
+import * as session from '../client/flow-session.ts';
+import * as shared from '../shared/flow.ts';
+import { flowAct, flowCheck, flowRead, type FlowAction } from '../shared/flow.ts';
+
+export const pluginFolder = fileURLToPath(new URL('..', import.meta.url));
+export const realDe = join(pluginFolder, '..', 'bin', 'de');
+
+export const walk: FlowAction[] = [
+  { kind: 'add', workflow: 'release' },
+  { kind: 'stage', workflow: 'release', stage: 'check' },
+  { kind: 'back-to', workflow: 'release', stage: 'check', to: 'start' },
+  { kind: 'rounds', workflow: 'release', stage: 'check', rounds: 2 },
+  { kind: 'on-limit', workflow: 'release', stage: 'check', value: 'ask' },
+  { kind: 'tell', workflow: 'release', stage: 'check', text: 'fix what "check" found, then send it back' },
+];
+export const byHand = [
+  ['flow', 'add', 'release'],
+  ['flow', 'stage', 'add', 'release', 'check'],
+  ['flow', 'loop', 'release', 'check', '--back-to', 'start'],
+  ['flow', 'loop', 'release', 'check', '--rounds', '2'],
+  ['flow', 'loop', 'release', 'check', '--on-limit', 'ask'],
+  ['flow', 'loop', 'release', 'check', '--tell', 'fix what "check" found, then send it back'],
+];
+
+export async function scratch(t: TestContext) {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'flow-demo-')));
+  t.after(() => rm(folder, { force: true, recursive: true }));
+  return folder;
+}
+
+// A stand-in for the daemon's command line: it answers the plugin list with one installed copy.
+export async function installedAt(t: TestContext, folder: string, plugin: string) {
+  const cli = join(folder, 'paseo-stand-in');
+  await writeFile(cli, `#!/bin/sh\ncat <<'LIST'\n${JSON.stringify([{ id: 'demo', path: plugin }])}\nLIST\n`);
+  await chmod(cli, 0o755);
+  const before = process.env.PASEO_CLI;
+  process.env.PASEO_CLI = cli;
+  t.after(() => { if (before === undefined) delete process.env.PASEO_CLI; else process.env.PASEO_CLI = before; });
+}
+
+// The real tool behind a wrapper that records each writing command and holds it for a while.
+export async function slowTool(t: TestContext, folder: string, seconds: number) {
+  const plugin = join(folder, 'package', 'paseo-plugin');
+  await mkdir(join(folder, 'package', 'bin'), { recursive: true });
+  await mkdir(plugin);
+  await writeFile(join(plugin, 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  const log = join(folder, 'tool-calls');
+  await writeFile(log, '');
+  const tool = join(folder, 'package', 'bin', 'de');
+  await writeFile(tool, `#!/bin/sh\ncase "$2" in show|check) ;; *) echo "$*" >> '${log}'; sleep ${seconds} ;; esac\nexec '${realDe}' "$@"\n`);
+  await chmod(tool, 0o755);
+  await installedAt(t, folder, plugin);
+  return async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean);
+}
+
+export function panelServer(root: string | undefined) {
+  const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
+  contribute({ handle: (contract: { name: string }, run: never) => handlers.set(contract.name, run) } as unknown as PluginServerContext);
+  const context = { paseo: { workspaces: { list: async () => ({
+    entries: root ? [{ id: 'demo', projectRootPath: root }] : [], pageInfo: { hasMore: false },
+  }) } } };
+  const call = <C extends { name: string; input: z.ZodType; output: z.ZodType }>(contract: C, input: object) =>
+    handlers.get(contract.name)!(contract.input.parse({ workspaceId: 'demo', ...input }), context)
+      .then(output => contract.output.parse(output) as z.infer<C['output']>);
+  return {
+    read: () => call(flowRead, {}),
+    check: (workflow: string) => call(flowCheck, { workflow }),
+    act: (action: FlowAction) => call(flowAct, { action }),
+  };
+}
+
+export async function tree(folder: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    out[path] = entry.isFile() ? (await readFile(path)).toString('base64') : 'folder';
+  }
+  return out;
+}
+
+
+export const de = (root: string, ...args: string[]) => execFileSync(realDe, ['flow', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+
+type Element = ReactElement<Record<string, unknown>>;
+export type View = (props: { theme: { colors: Record<string, string> }; width: number; session: session.FlowSession }) => unknown;
+
+export async function loadView() {
+  const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
+  const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const modules: Record<string, unknown> = {
+    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '../shared/flow.ts': shared, './flow-session.ts': session,
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
+  };
+  const output = {} as { FlowView: View };
+  compileFunction(code, ['exports', 'require'])(output, (key: string) => {
+    if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
+    return modules[key];
+  });
+  const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
+    'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
+  return (current: session.FlowSession, width = 1280) => output.FlowView({ theme: { colors }, width, session: current });
+}
+
+export function all(node: unknown, matches: (element: Element) => boolean): Element[] {
+  if (Array.isArray(node)) return node.flatMap(child => all(child, matches));
+  if (!node || typeof node !== 'object' || !('props' in node)) return [];
+  const element = node as Element;
+  return [...(matches(element) ? [element] : []), ...all(element.props.children, matches)];
+}
+export const byId = (node: unknown, id: string) => all(node, element => element.props.testID === id);
+export const ids = (node: unknown, prefix: string) => all(node, element => String(element.props.testID ?? '').startsWith(prefix)).map(element => String(element.props.testID));
+
+// Everything a person can read: text, field placeholders and field values, and spoken labels.
+export function readable(node: unknown): string {
+  if (Array.isArray(node)) return node.map(readable).join(' ');
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (!node || typeof node !== 'object' || !('props' in node)) return '';
+  const { children, placeholder, value, accessibilityLabel } = (node as Element).props;
+  return [placeholder, value, accessibilityLabel].filter(part => typeof part === 'string').join(' ') + ' ' + readable(children);
+}

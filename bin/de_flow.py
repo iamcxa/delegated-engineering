@@ -11,7 +11,7 @@ from pathlib import Path
 
 HELP = """Usage: de flow <command>
 
-  show [--json] [root]  print every workflow's stages and lines
+  show [--json] [--keep-going] [root]  print every workflow's stages and lines
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
   loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
@@ -24,7 +24,15 @@ The show command reads docs/*/README.md under root and prints every
 workflow that has a `stages:` block: its name and path, its stages in order with
 their fields, and its lines (order, feedback-to, transition). It writes nothing.
 
-  --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}
+  --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}; a stage
+           with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
+           "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`
+           writes when no --tell was given or the stage stores a `tell:` field of its own, which
+           is then printed as it is
+  --keep-going   a page the reader refuses, or cannot open or decode, does not stop the listing: the
+           other workflows are printed, that page's line goes to stderr (with --json it is listed instead as
+           "unreadable": [{"path", "line"}]) and the exit code is 0; with --json a stage's
+           "tell" is then only that sentence, never a `tell:` field the stage stores itself
 
 Unquoted values: true, false, integers, decimals, or text of letters, digits, spaces and _ . / -
 starting with a letter (label: the head is pinned); other words such as null, yes, no, on and off,
@@ -211,7 +219,28 @@ def parse_page(text, relative, entries=None):
         raise PageError(f"{relative}:{number}: {line}")
 
 
-def read_workflows(root):
+def tells_of(text, found, states):
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
+    inside, heads = fenced_lines(lines, text[:found.end(1)].count("\n"))
+    wanted = {state["name"]: state["feedback-to"] for state in states if "feedback-to" in state}
+    tells = {}
+    for k, i in enumerate(heads):
+        head = STAGE_HEADING.fullmatch(lines[i].rstrip("\n"))
+        if not head or head[1] not in wanted or head[1] in tells:
+            continue
+        tells[head[1]] = None
+        for j in range(i + 1, (heads + [len(lines)])[k + 1]):
+            clause = None if inside[j] else CLAUSE.fullmatch(lines[j].rstrip("\n"))
+            if clause and clause[1] == "feedback-to":
+                if lines[j].rstrip("\n") == clause_text("feedback-to", wanted[head[1]], head[1], None):
+                    break
+                lead = re.match(r"`[^`]*`:?[ \t]*", clause[2])
+                tells[head[1]] = clause[2][lead.end():] if lead else clause[2]
+                break
+    return {name: tell for name, tell in tells.items() if tell is not None}
+
+
+def read_workflows(root, refused=None):
     flows = []
     try:
         with os.scandir(root / "docs") as scan:
@@ -219,12 +248,23 @@ def read_workflows(root):
     except (FileNotFoundError, NotADirectoryError):
         return []
     for page in (Path(folder.path) / "README.md" for folder in folders):
+        relative = page.relative_to(root).as_posix()
         try:
             text = page.read_text(encoding="utf-8").replace("\r\n", "\n")
         except (FileNotFoundError, NotADirectoryError):
             continue
-        relative = page.relative_to(root).as_posix()
-        parsed = parse_page(text, relative)
+        except (OSError, UnicodeError) as error:
+            if refused is None:
+                raise
+            refused.append({"path": relative, "line": cannot_read(error)})
+            continue
+        try:
+            parsed = parse_page(text, relative)
+        except PageError as error:
+            if refused is None:
+                raise
+            refused.append({"path": relative, "line": str(error)})
+            continue
         if parsed is None:
             continue
         data = parsed[1]
@@ -238,8 +278,24 @@ def read_workflows(root):
             if "label" in move:
                 entry["label"] = move["label"]
             lines.append(entry)
-        flows.append({"name": page.parent.name, "path": relative, "stages": states, "lines": lines})
+        flows.append({"name": page.parent.name, "path": relative, "stages": states, "lines": lines,
+                      "tells": tells_of(text, parsed[0], states)})
     return flows
+
+
+def cannot_read(error):
+    return f"cannot read a workflow page: {error}"
+
+
+def with_tells(flow, only_written):
+    stages = []
+    for stage in flow["stages"]:
+        if only_written:
+            stage = {key: value for key, value in stage.items() if key != "tell"}
+        if stage["name"] in flow["tells"] and "tell" not in stage:
+            stage = dict(stage, tell=flow["tells"][stage["name"]])
+        stages.append(stage)
+    return {"name": flow["name"], "path": flow["path"], "stages": stages, "lines": flow["lines"]}
 
 
 def show(value):
@@ -285,20 +341,29 @@ def flow_help(plugin_root, args):
 
 def flow_show(plugin_root, args):
     as_json = "--json" in args
-    rest = [a for a in args if a != "--json"]
+    refused = [] if "--keep-going" in args else None
+    rest = [a for a in args if a not in ("--json", "--keep-going")]
     if len(rest) > 1 or any(a.startswith("-") for a in rest):
-        print("usage: de flow show [--json] [root]", file=sys.stderr)
+        print("usage: de flow show [--json] [--keep-going] [root]", file=sys.stderr)
         return 2
     root = Path(rest[0] if rest else ".")
     try:
-        flows = read_workflows(root)
+        flows = read_workflows(root, refused)
     except PageError as error:
         print(error, file=sys.stderr)
         return 2
     except (OSError, UnicodeError) as error:
-        print(f"cannot read a workflow page: {error}", file=sys.stderr)
+        print(cannot_read(error), file=sys.stderr)
         return 2
-    print(json.dumps({"workflows": flows}, ensure_ascii=False, allow_nan=False) if as_json else render(flows))
+    if as_json:
+        listed = {"workflows": [with_tells(flow, refused is not None) for flow in flows]}
+        if refused is not None:
+            listed["unreadable"] = refused
+        print(json.dumps(listed, ensure_ascii=False, allow_nan=False))
+    else:
+        print(render(flows))
+        for page in refused or []:
+            print(page["line"], file=sys.stderr)
     return 0
 
 

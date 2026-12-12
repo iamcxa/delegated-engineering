@@ -128,6 +128,80 @@ class FlowShow(unittest.TestCase):
         self.assertIn("rounds=2", text)
         self.assertIn("on-limit=ask", text)
 
+    def test_keep_going_lists_the_readable_pages_and_names_the_refused_one(self):
+        bad = DEV.replace("    - name: build\n", "    - name: build\n      note: {a: b}\n")
+        root = self.project(dev=DEV, learn=bad, review=REVIEW)
+        clean = self.project(dev=DEV, review=REVIEW)
+        stopped = run(root, "flow", "show", "--json")
+        self.assertEqual((stopped.returncode, stopped.stdout), (2, ""))
+        kept = run(root, "flow", "show", "--json", "--keep-going")
+        self.assertEqual((kept.returncode, kept.stderr), (0, ""))
+        listed = json.loads(kept.stdout)
+        self.assertEqual(json.dumps(listed["workflows"]), json.dumps(json.loads(run(clean, "flow", "show", "--json").stdout)["workflows"]))
+        self.assertEqual(listed["unreadable"], [{"path": "docs/learn/README.md", "line": stopped.stderr.rstrip("\n")}])
+        text = run(root, "flow", "show", "--keep-going")
+        self.assertEqual((text.returncode, text.stdout, text.stderr), (0, run(clean, "flow", "show").stdout, stopped.stderr))
+        self.assertEqual(json.loads(run(clean, "flow", "show", "--json", "--keep-going").stdout)["unreadable"], [])
+
+    def test_keep_going_lists_a_page_that_cannot_be_opened_or_decoded(self):
+        clean = self.project(dev=DEV, review=REVIEW)
+        wanted = json.loads(run(clean, "flow", "show", "--json").stdout)["workflows"]
+
+        def locked(page):
+            page.chmod(0)
+            self.addCleanup(page.chmod, 0o644)
+
+        def undecodable(page):
+            page.write_bytes(b"---\nstages:\n  states:\n    - name: \xff\n---\n")
+
+        for label, spoil in (("locked", locked), ("undecodable", undecodable)):
+            with self.subTest(label):
+                root = self.project(dev=DEV, learn=DEV, review=REVIEW)
+                spoil(root / "docs" / "learn" / "README.md")
+                if label == "locked" and os.access(root / "docs" / "learn" / "README.md", os.R_OK):
+                    self.skipTest("this user reads a page with no permission bits")
+                stopped = run(root, "flow", "show", "--json")
+                self.assertEqual((stopped.returncode, stopped.stdout), (2, ""))
+                reason = stopped.stderr.rstrip("\n")
+                self.assertTrue(reason)
+                kept = run(root, "flow", "show", "--json", "--keep-going")
+                self.assertEqual((kept.returncode, kept.stderr), (0, ""))
+                listed = json.loads(kept.stdout)
+                self.assertEqual(listed["workflows"], wanted)
+                self.assertEqual(listed["unreadable"], [{"path": "docs/learn/README.md", "line": reason}])
+                text = run(root, "flow", "show", "--keep-going")
+                self.assertEqual((text.returncode, text.stdout, text.stderr),
+                                 (0, run(clean, "flow", "show").stdout, stopped.stderr))
+
+    def test_text_keeps_a_stored_tell_field_and_json_carries_the_message(self):
+        stored = DEV.replace("      feedback-to: build\n", "      feedback-to: build\n      tell: original\n")
+        root = self.project(dev=stored + "\n### `verify`\n\n- **feedback-to:** `build`: written\n")
+        plain = self.project(dev=stored)
+        rows = [row.split() for row in run(root, "flow", "show").stdout.splitlines()]
+        self.assertIn("tell=original", next(row for row in rows if row[:1] == ["verify"]))
+        self.assertEqual(run(root, "flow", "show").stdout, run(plain, "flow", "show").stdout)
+        shown = lambda where, *flag: json.loads(run(where, "flow", "show", "--json", *flag).stdout)["workflows"][0]["stages"][2].get("tell")
+        self.assertEqual((shown(root), shown(plain)), ("original", "original"))
+        self.assertEqual((shown(root, "--keep-going"), shown(plain, "--keep-going")), ("written", None))
+
+    def test_keep_going_json_carries_tell_only_from_a_written_bullet(self):
+        section = "\n### `verify`\n\n- **feedback-to:** "
+        default = de_flow.clause_text("feedback-to", "build", "verify", None)[len("- **feedback-to:** "):]
+        for stored in ("original", "2"):
+            field = DEV.replace("      feedback-to: build\n", f"      feedback-to: build\n      tell: {stored}\n")
+            pages = {"none": field, "default": field + section + default + "\n", "written": field + section + "`build`: written\n"}
+            root = self.project(review=REVIEW, **pages)
+            kept = run(root, "flow", "show", "--json", "--keep-going")
+            self.assertEqual((kept.returncode, kept.stderr), (0, ""))
+            listed = json.loads(kept.stdout)
+            self.assertEqual([flow["name"] for flow in listed["workflows"]], ["default", "none", "review", "written"])
+            tells = {flow["name"]: flow["stages"][2].get("tell") for flow in listed["workflows"] if flow["name"] != "review"}
+            self.assertEqual(tells, {"none": None, "default": None, "written": "written"}, stored)
+            legacy = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
+            raw = int(stored) if stored.isdigit() else stored
+            self.assertEqual([flow["stages"][2]["tell"] for flow in legacy if flow["name"] != "review"], [raw, raw, raw])
+            self.assertEqual(run(root, "flow", "show").stdout.count(f"tell={stored}"), 3)
+
     def test_unknown_line_refuses_without_partial_output(self):
         bad = DEV.replace("    - name: build\n", "    - name: build\n      note: {a: b}\n")
         root = self.project(dev=bad, review=REVIEW)
@@ -404,7 +478,8 @@ class FlowWrite(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
         flow = stages(root)
         self.assertEqual([s["name"] for s in flow["stages"]], ["start", "check", "done"])
-        self.assertEqual(flow["stages"][1], {"name": "check", "feedback-to": "start", "rounds": 2, "on-limit": "ask"})
+        self.assertEqual(flow["stages"][1], {"name": "check", "feedback-to": "start", "rounds": 2, "on-limit": "ask",
+                                             "tell": "fix the failed checks and send it back"})
         self.assertEqual([l for l in flow["lines"] if l["kind"] == "feedback-to"],
                          [{"from": "check", "to": "start", "kind": "feedback-to"}])
 
@@ -450,6 +525,35 @@ class FlowWrite(unittest.TestCase):
         changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
         self.assertEqual((len(before), len(changed)), (len(after), 1))
         self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_show_carries_the_message_of_the_feedback_clause(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        for stage in ("build", "check"):
+            self.ok(root, "flow", "stage", "add", "release", stage)
+
+        def tells():
+            shown = run_bare(root, "flow", "show", "--json")
+            self.assertEqual((shown.returncode, shown.stderr), (0, ""))
+            return {s["name"]: s.get("tell") for s in json.loads(shown.stdout)["workflows"][0]["stages"]}
+
+        self.assertEqual(set(tells().values()), {None})
+        first, second = 'fix what "check" found: all of it', "ask the builder first"
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "build")
+        self.assertEqual(set(tells().values()), {None})
+        self.ok(root, "flow", "loop", "release", "check", "--tell", first)
+        self.assertEqual(tells(), {"start": None, "build": None, "check": first, "done": None})
+        text = run_bare(root, "flow", "show").stdout
+        self.ok(root, "flow", "loop", "release", "check", "--tell", second)
+        self.assertEqual(tells()["check"], second)
+        self.assertEqual(run_bare(root, "flow", "show").stdout, text)
+        page = self.page(root)
+        whole = page.read_text()
+        damaged = "by hand, no value"
+        page.write_text(whole.replace("- **feedback-to:** `build`: " + second, "- **feedback-to:** " + damaged))
+        self.assertEqual(tells()["check"], damaged)
+        page.write_text(whole.replace("- **feedback-to:** `build`: " + second + "\n", ""))
+        self.assertEqual(tells()["check"], None)
 
     def test_stage_add_places_stage_and_section(self):
         root = self.built()

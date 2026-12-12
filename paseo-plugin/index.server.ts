@@ -1,4 +1,4 @@
-import type { PluginServerContext } from '@getpaseo/plugin/server';
+import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { catalog, recent } from './shared/recent.ts';
@@ -10,6 +10,8 @@ import { BridgeReader, buildBridge, prNumber, isOpenCard, prFingerprint, readQui
 import { CardReader } from './server/council.ts';
 import { councilCards } from './shared/council.ts';
 import { bridgeCards } from './shared/bridge.ts';
+import { FlowTool } from './server/flow.ts';
+import { flowAct, flowCheck, flowRead } from './shared/flow.ts';
 
 export default function contribute(server: PluginServerContext) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
@@ -110,6 +112,23 @@ export default function contribute(server: PluginServerContext) {
       quietMinutes: [...quiet.values()][0] ?? defaultQuietMinutes,
       missing: { agents: 'failed' in agentRead ? agentRead.failed : undefined, journal: 'failed' in noticeRead ? noticeRead.failed : undefined, waiting: 'failed' in waitingRead ? { cause: waitingRead.failed } : undefined },
     };
+  });
+  const flow = new FlowTool();
+  const flowRoot = async (workspaceId: string, paseo: PluginHandlerContext['paseo']) =>
+    (await (membership ??= new Membership(paseo)).projectRoots(workspaceId))[0]?.root;
+  server.handle(flowRead, async ({ workspaceId }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    return root ? flow.read(root) : { state: 'no-workspace' as const };
+  });
+  server.handle(flowCheck, async ({ workspaceId, workflow }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    if (!root) throw new Error('No project for this workspace');
+    return flow.check(root, workflow);
+  });
+  server.handle(flowAct, async ({ workspaceId, action }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    if (!root) throw new Error('No project for this workspace');
+    return flow.act(root, action);
   });
   return () => {};
 }
