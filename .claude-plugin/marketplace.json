@@ -8,7 +8,7 @@
       "name": "delegated-engineering",
       "source": "./",
       "description": "Delegated engineering, minimal: plan, build and learn with a first officer, run by Spacedock.",
-      "version": "0.6.0"
+      "version": "0.7.0"
     }
   ]
 }
