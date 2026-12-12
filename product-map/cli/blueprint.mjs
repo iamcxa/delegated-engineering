@@ -10,6 +10,7 @@ import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
+const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed']
 const UNREACHABLE = 'unreachable'
 
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
@@ -122,8 +123,8 @@ const COMMANDS = {
     returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card.',
   },
   edit: {
-    usage: 'edit --card CARD_ID --text TEXT [--revision N --apply]',
-    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A stale revision is refused.',
+    usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply]',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A stale revision is refused.',
   },
   export: {
     usage: 'export --out FILE.tldr',
@@ -149,6 +150,8 @@ const unswitched = (record) => {
   return { ...record, meta }
 }
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+const PARENT_STATE = 'invalid-state: a card with children has no state of its own; its status rolls up from them. Set the state on a card without children.'
 
 class Refusal extends Error {
   constructor(error, next) {
@@ -557,7 +560,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return stores
   }
 
-  async function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
+  async function writeOffline(target, command, { id, board, text, state, revision, previewFlags }) {
     const again = await call(serviceOf().base, 'identity', {})
     if (!(again.down && again.refused)) throw new Refusal('A canvas started while this command waited for the map file. Nothing was written; run this command again.', cmd(command, previewFlags))
     const model = readProductMap(target)
@@ -585,12 +588,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} is no longer under ${board}. Nothing was written.`, show)
     const current = card.revision ?? 0
     if (current !== revision) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
+    if (state !== undefined && validateProductMap(model, { allowBroken: true }).children.get(id)?.size) throw new Refusal(`${PARENT_STATE} Nothing was written.`, show)
     card.text = text
+    if (state !== undefined) card.state = state
     card.revision = revision + 1
     model.schema_version = schemaVersion
     validateProductMap(model)
     writeProductMap(target, model)
-    return { code: 0, out: { applied: true, canvas, card: { id, text, revision: card.revision }, next: show } }
+    return { code: 0, out: { applied: true, canvas, card: { id, text, ...(state === undefined ? {} : { state }), revision: card.revision }, next: show } }
   }
 
   async function link(command, ids) {
@@ -672,8 +677,11 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   async function write(command) {
     const apply = flags.get('apply') === true
     const raw = flags.get('text')
-    if (!raw?.trim()) throw new Refusal('--text is required.', cmd('levels'))
-    const text = command === 'add' ? raw.trim() : raw
+    const state = flags.get('state')
+    if (state !== undefined && command !== 'edit') throw new Refusal('--state belongs to edit.', cmd('levels'))
+    if (state !== undefined && !STATES.includes(state)) throw new Refusal(`--state must be one of ${STATES.join(', ')}.`, cmd('levels'))
+    if (!raw?.trim() && !(command === 'edit' && state !== undefined && raw === undefined)) throw new Refusal(command === 'edit' ? '--text or --state is required.' : '--text is required.', cmd('levels'))
+    let text = command === 'add' ? raw.trim() : raw
     let id
     let board
     let key
@@ -698,13 +706,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       board = map.parents.get(id)[0]
       if (!board) throw new Refusal(`No board holds the card ${id}, so the screen cannot edit it.`, cmd('show', `${flag('card', id)}`))
       revision = map.cards.get(id).revision ?? 0
-      previewFlags = `${flag('card', id)} ${flag('text', text)}`
+      if (text === undefined) text = map.cards.get(id).text
+      if (state !== undefined && map.children.get(id).size) throw new Refusal(PARENT_STATE, cmd('show', `${flag('card', id)}`))
+      previewFlags = `${flag('card', id)}${raw === undefined ? '' : ` ${flag('text', text)}`}${state === undefined ? '' : ` ${flag('state', state)}`}`
       if (flags.has('revision')) {
         const given = Number(flags.get('revision'))
         if (!Number.isSafeInteger(given) || given < 0) throw new Refusal('--revision must be a whole number from 0.', cmd('edit', previewFlags))
         revision = given
       } else if (apply) throw new Refusal('--apply needs --revision: the revision of the card the preview showed.', cmd('edit', previewFlags))
-      if (map.cards.get(id).text === text) {
+      if (map.cards.get(id).text === text && (state === undefined || (map.cards.get(id).state ?? null) === state)) {
         const current = map.cards.get(id).revision ?? 0
         if (revision !== current) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
         return { code: 0, out: { applied: false, unchanged: true, card: { id, text, revision: map.cards.get(id).revision ?? 0 }, next: cmd('show', `${flag('card', id)}`) } }
@@ -712,7 +722,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
     const change = command === 'add'
       ? { add: { id, parent: board, text, key }, already: map.cards.has(id) }
-      : { edit: { id, from: map.cards.get(id).text, to: text, revision } }
+      : { edit: { id, from: map.cards.get(id).text, to: text, revision, ...(state === undefined ? {} : { state: { from: map.cards.get(id).state ?? null, to: state } }) } }
     if (!apply) {
       const withRevision = command === 'edit' ? `${previewFlags} --revision ${revision}` : previewFlags
       return { code: 0, out: { applied: false, change, next: cmd(command, `${withRevision} --apply`) } }
@@ -720,7 +730,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
     const identity = await call(serviceOf().base, 'identity', {})
     if (identity.down && identity.refused) {
-      try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, revision, previewFlags })) } catch (error) {
+      try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, state, revision, previewFlags })) } catch (error) {
         if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, cmd(command, previewFlags))
         if (error.code === 'capacity') throw new Refusal(`${error.message} Nothing was written.`, cmd('levels'))
         throw error
@@ -751,7 +761,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`) } }
     }
     const saved = await send('save', {
-      id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true,
+      id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true, ...(state === undefined ? {} : { state }),
     }, 'missing-placement')
     if (!saved.ok && !refusedBeforeWrite(saved)) throw unsure(`answered ${saved.status} without naming a refusal`)
     if (!saved.ok) {
@@ -763,7 +773,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (published.down || !published.ok) {
       throw new Refusal(`The file holds the edit (revision ${saved.body.revision}) but the screen was not updated: ${published.body?.error ?? 'the service stopped answering'}. Reload the screen.`, cmd('show', `${flag('card', id)}`))
     }
-    return { code: 0, out: { applied: true, card: { id, text: saved.body.text, revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
+    return { code: 0, out: { applied: true, card: { id, text: saved.body.text, ...(state === undefined ? {} : { state }), revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
   }
 
   try {

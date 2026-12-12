@@ -773,7 +773,7 @@ export function readEdit(model, records, input) {
   const cardType = types.get(cardId)
   const proposed = form && plan !== undefined ? mergePlan(card.plan, plan, cardType) : card.plan
   if (form && plan !== undefined && proposed !== undefined) validatePlan(proposed, cardType)
-  if (state !== undefined && (!['not-started', 'in-progress', 'waiting', 'done'].includes(state) || (validateProductMap(model, { allowBroken: true }).children.get(cardId)?.size ?? 0) > 0)) throw new ProductMapError('invalid-state', 'Invalid status', 422)
+  if (state !== undefined && (!['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed'].includes(state) || (validateProductMap(model, { allowBroken: true }).children.get(cardId)?.size ?? 0) > 0)) throw new ProductMapError('invalid-state', 'Invalid status', 422)
   const stateChanged = state !== undefined && state !== card.state
   const planChanged = !samePlan(card.plan, proposed)
   const milestonesChanged = milestones !== undefined && JSON.stringify(milestones) !== JSON.stringify(card.milestones)
