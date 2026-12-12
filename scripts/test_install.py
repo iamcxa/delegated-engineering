@@ -30,20 +30,23 @@ def listing(identity, path):
 
 
 class Install(unittest.TestCase):
-    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None, inspect=None, plugins=None):
+    def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None, inspect=None, plugins=None,
+                   markets=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
         bin_dir.mkdir()
         (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
-                                        '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\nexit 0\n')
+                                        '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\n'
+                                        '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\nexit 0\n')
         (work / "plugins.json").write_text(json.dumps(plugins or []))
+        (work / "markets.json").write_text(json.dumps(markets or []))
         if paseo:
             (bin_dir / "paseo").write_text(FAKE_PASEO)
         for tool in bin_dir.iterdir():
             tool.chmod(0o755)
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(work),
-               "PLUGINS": str(work / "plugins.json")}
+               "PLUGINS": str(work / "plugins.json"), "MARKETS": str(work / "markets.json")}
         if ls is not None:
             (work / "ls.json").write_text(ls + "\n")
         env.update(extra or {})
@@ -111,6 +114,50 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.de_calls(), [])
         self.assertFalse([call for call in self.calls if "--json" in call.split() and call.startswith("claude")])
+
+    def marketplace_calls(self):
+        return [c for c in self.calls if c.startswith("claude plugin marketplace") and " list" not in c]
+
+    def test_a_ref_registered_at_another_source_is_removed_and_added_at_the_ref(self):
+        run, _ = self.run_script(extra={"DE_REF": "v0.6.0"}, markets=[
+            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering", "ref": "v0.5.0"}])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.marketplace_calls(), [
+            "claude plugin marketplace remove de-next",
+            "claude plugin marketplace add iamcxa/delegated-engineering#v0.6.0",
+            "claude plugin marketplace update de-next"])
+
+    def test_an_unpinned_registration_is_replaced_by_the_ref(self):
+        run, _ = self.run_script(extra={"DE_REF": "v0.6.0"}, markets=[
+            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering"}])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.marketplace_calls()[:2], [
+            "claude plugin marketplace remove de-next",
+            "claude plugin marketplace add iamcxa/delegated-engineering#v0.6.0"])
+
+    def test_the_same_source_removes_nothing(self):
+        run, _ = self.run_script(extra={"DE_REF": "v0.6.0"}, markets=[
+            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering", "ref": "v0.6.0"}])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.marketplace_calls(), [
+            "claude plugin marketplace add iamcxa/delegated-engineering#v0.6.0",
+            "claude plugin marketplace update de-next"])
+
+    def test_a_ref_with_nothing_registered_adds_it_pinned(self):
+        run, _ = self.run_script(extra={"DE_REF": "v0.6.0"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        verb, source = "add", "iamcxa/delegated-engineering#v0.6.0"
+        self.assertEqual(self.marketplace_calls()[0], f"claude plugin marketplace {verb} {source}")
+        self.assertFalse([c for c in self.calls if c.split()[:3] == ["claude", "plugin", "marketplace"] and "remove" in c.split()])
+
+    def test_without_a_ref_the_marketplace_lines_are_as_before(self):
+        run, _ = self.run_script(markets=[
+            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering", "ref": "v0.5.0"}])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.marketplace_calls(), [
+            "claude plugin marketplace add iamcxa/delegated-engineering",
+            "claude plugin marketplace update de-next"])
+        self.assertFalse([c for c in self.calls if c.startswith("claude plugin marketplace list")])
 
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
-# Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
+# Running it again updates what is installed. DE_REF=<tag or branch> pins the plugin and the panel to that revision (a commit is not accepted by the plugin's marketplace); a plugin registered at another source is removed and added again.
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 # DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> the run's model, default claude/claude-sonnet-5-5).
 set -euo pipefail
@@ -13,7 +13,19 @@ if ! command -v claude >/dev/null 2>&1; then
   echo "Claude Code (claude) is not on PATH; install it first: https://claude.com/claude-code" >&2
   exit 1
 fi
-claude plugin marketplace add "$repo"
+source_ref=
+if [ -n "${DE_REF:-}" ]; then
+  source_ref="#$DE_REF"
+  registered=$(claude plugin marketplace list --json | python3 -c '
+import json, sys
+entry = next((e for e in json.load(sys.stdin) if e.get("name") == "de-next"), None)
+print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("ref") or ""))
+')
+  if [ -n "$registered" ] && [ "$registered" != "$repo#$DE_REF" ]; then
+    claude plugin marketplace remove de-next
+  fi
+fi
+claude plugin marketplace add "$repo$source_ref"
 claude plugin marketplace update de-next
 claude plugin install delegated-engineering@de-next
 claude plugin update --scope user delegated-engineering@de-next

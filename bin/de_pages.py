@@ -2,12 +2,13 @@
 import hashlib
 import json
 import re
-import shlex
 import sys
+import time
 from pathlib import Path
 
 WORKFLOWS = ("plan", "dev", "review", "council", "learn")
 SETTINGS = ".delegated-engineering.yaml"
+BACKUP = ".delegated-engineering-backup"
 HEADER = "# Written by `de pages write`. `state` and `extensions` are yours to edit; `version` and `pages` are not.\n"
 
 
@@ -100,10 +101,9 @@ def settings_text(version, state, extensions, pages):
 
 
 def pages_write(plugin_root, args):
-    force = "--force" in args
     rest = [arg for arg in args if arg != "--force"]
     if len(rest) != 1 or rest[0].startswith("-"):
-        raise ValueError("usage: de pages write <project> [--force]")
+        raise ValueError("usage: de pages write <project>")
     project = Path(rest[0]).resolve()
     version = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
     paths = {workflow: project / "docs" / workflow / "README.md" for workflow in WORKFLOWS}
@@ -129,15 +129,17 @@ def pages_write(plugin_root, args):
         else:
             kept = without_stamp(page) == generate(*values, None)
         if not kept:
-            edited.append(f"docs/{workflow}/README.md: {first_difference(page, new[workflow])}")
+            edited.append((workflow, first_difference(page, new[workflow])))
 
-    if edited and not force:
-        for found in edited:
-            print(f"de: {found}", file=sys.stderr)
-        command = shlex.join([str(plugin_root / "bin" / "de"), "pages", "write", str(project), "--force"])
-        print("de: nothing was written. Each page above was edited by hand, or written by a release this project "
-              f"never recorded. Move what you need out of it, then run: {command}", file=sys.stderr)
-        return 2
+    backup = None
+    for workflow, found in edited:
+        backup = backup or project / BACKUP / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        saved = backup / "docs" / workflow / "README.md"
+        if not saved.resolve().is_relative_to(project):
+            raise ValueError(f"{BACKUP}: links outside the project; no page was written")
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_bytes(paths[workflow].read_bytes())
+        print(f"replaced docs/{workflow}/README.md; the old page is {saved.relative_to(project)}; {found}")
 
     changed = [workflow for workflow in WORKFLOWS if new[workflow] != current[workflow]]
     for workflow in changed:
