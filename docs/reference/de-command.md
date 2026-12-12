@@ -100,10 +100,10 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 
 ### `de flow`
 
-No workflow page, extension or skill calls it; it is a command for a person or agent to run by hand.
+No workflow page, extension or skill calls it; a person or agent runs it by hand, and the Paseo plugin's workflow editor panel runs it for each action on the screen.
 
 ```
-de flow show [--json] [root]
+de flow show [--json] [--keep-going] [root]
 de flow add <name> [root]
 de flow stage add <workflow> <stage> [--after <stage>] [root]
 de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]
@@ -111,6 +111,10 @@ de flow check <workflow> [root]
 ```
 
 Exit codes: 0 done, 1 `check` found a problem, 2 refused, cannot read or write, or wrong arguments. Run `de flow --help` for command usage.
+
+`show --json` prints `{"workflows": [{"name", "path", "stages", "lines"}]}`. A stage with `feedback-to` whose section holds a `- **feedback-to:**` bullet also carries `"tell"`, the sentence of that bullet after its leading value (the whole bullet text when it leads with no value); a stage without the bullet carries no `tell`. With `--keep-going`, a page the reader refuses does not stop the listing: the other workflows are printed as without the flag, the exit code is 0, and the refused page is named with the line `show` prints for it without the flag, in `--json` as a top-level `"unreadable": [{"path", "line"}]` (empty when every page reads) and in text on stderr. Without `--keep-going` a refused page still exits 2 with nothing on stdout. The Paseo plugin's workflow editor panel calls `de flow show --json --keep-going`, `de flow check` and the three write commands, one command per action.
+
+Holds (`scripts.test_de_flow`): with one refused page among three, `--keep-going` lists the other two as a project without that page lists them and names the refused page with its line; a `--tell` text is carried as `tell`, a second one replaces it, a bullet edited by hand is carried as found, and a stage with no bullet has none.
 
 ### `de check behind <project>`
 

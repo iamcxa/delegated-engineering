@@ -1,0 +1,214 @@
+import { flowNamePattern, type FlowAction, type FlowReadResult, type FlowWorkflow } from '../shared/flow.ts';
+
+export type FlowRpc = {
+  read: () => Promise<FlowReadResult>;
+  check: (workflow: string) => Promise<{ exit: number; lines: string[] }>;
+  act: (action: FlowAction) => Promise<{ exit: number; line: string }>;
+};
+
+export type FlowLoop = { from: string; to: string; rounds?: number; limit?: string; tell?: string };
+export const limitWords: Record<string, string> = { ask: '問你', 'close-rejected': '直接結束為失敗' };
+
+export function loopsOf(flow: FlowWorkflow): FlowLoop[] {
+  return flow.stages.flatMap(stage => stage['feedback-to'] === undefined ? []
+    : [{ from: stage.name, to: stage['feedback-to'], rounds: stage.rounds, limit: stage['on-limit'], tell: stage.tell }]);
+}
+
+export function missingOf(loop: FlowLoop) {
+  return [...(loop.rounds === undefined ? ['最多修幾輪'] : []), ...(loop.limit === undefined ? ['到上限怎麼辦'] : [])];
+}
+
+export const incomplete = (flow: FlowWorkflow) => loopsOf(flow).some(loop => missingOf(loop).length > 0);
+
+export function nameError(name: string, taken: string[], what: '流程' | '階段') {
+  if (!name) return `${what}名稱不能空白`;
+  if (!/^[a-z0-9-]+$/.test(name)) return '名稱只能用小寫英文字母、數字和連字號（-）';
+  if (!flowNamePattern.test(name)) return '名稱至少兩個字，開頭和結尾不能是連字號';
+  return taken.includes(name) ? `已經有叫 ${name} 的${what}` : '';
+}
+
+export type FlowNote = { kind: 'written' | 'refused'; text: string };
+export type FlowUi = {
+  view: string | null;
+  naming: boolean; name: string; nameError: string;
+  slot: boolean; stageName: string; stageError: string;
+  draw: string | null; drawError: string;
+  selStage: string | null; selLoop: string | null;
+  rounds: string | null; tell: string | null;
+  rowError: { rounds?: string; tell?: string };
+  note: FlowNote | null;
+  busy: boolean;
+};
+
+const closed = {
+  naming: false, name: '', nameError: '', slot: false, stageName: '', stageError: '', draw: null, drawError: '',
+  selStage: null, selLoop: null, rounds: null, tell: null, rowError: {},
+} satisfies Partial<FlowUi>;
+
+export class FlowSession {
+  ui: FlowUi = { view: null, ...closed, note: null, busy: false };
+  read: FlowReadResult | undefined;
+  failed = false;
+  problems: string[] = [];
+  private rpc: FlowRpc;
+  private changed: () => void;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(rpc: FlowRpc, changed: () => void = () => {}) {
+    this.rpc = rpc;
+    this.changed = changed;
+  }
+
+  private set(patch: Partial<FlowUi>) {
+    this.ui = { ...this.ui, ...patch };
+    this.changed();
+  }
+
+  get workflows() { return this.read?.state === 'shown' ? this.read.workflows : []; }
+  get unreadable() { return this.read?.state === 'shown' ? this.read.unreadable : []; }
+  get flow() { return this.workflows.find(flow => flow.name === this.ui.view); }
+  get loop() { return this.flow && loopsOf(this.flow).find(loop => loop.from === this.ui.selLoop); }
+  get usable() { return this.read?.state === 'shown' && !this.ui.busy; }
+
+  undo(workflow: string) {
+    return this.read?.state === 'shown' && this.read.committed.includes(workflow)
+      ? '用 git 還原' : `這是新檔案，不要的話刪掉 docs/${workflow}/`;
+  }
+
+  panelLine() {
+    const { ui, flow } = this;
+    if (!flow) return ui.naming || !(this.workflows.length + this.unreadable.length) ? '先新增一個流程：取個名字，按 Enter 確認' : '點一個流程，打開它';
+    if (ui.slot) return '替新階段取個名字，按 Enter 確認';
+    if (ui.selStage) return '按「拉退回線」，再點前面的一個階段';
+    const loops = loopsOf(flow);
+    if (loops.some(loop => missingOf(loop).length)) return '點圖上標「！」的退回線，把還缺的答完';
+    if (loops.length) return '退回線都答完了；要改就點那條線';
+    return flow.stages.length > 2 ? '選一個階段，按「拉退回線」' : '先加一個階段';
+  }
+
+  async load() {
+    try {
+      this.read = await this.rpc.read();
+      this.failed = false;
+      const flow = this.flow;
+      if (this.ui.view && !flow) this.ui = { ...this.ui, view: null, ...closed };
+      this.problems = flow ? (await this.rpc.check(flow.name)).lines : [];
+    } catch {
+      this.failed = true;
+    }
+    this.changed();
+  }
+
+  private async act(action: FlowAction, what: string) {
+    if (!this.usable) return false;
+    clearTimeout(this.timer);
+    this.set({ busy: true, note: null });
+    let done: { exit: number; line: string } | undefined;
+    try {
+      done = await this.rpc.act(action);
+    } catch {
+      done = undefined;
+    }
+    await this.load();
+    const note: FlowNote = done?.exit === 0
+      ? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${what}　·　${this.undo(action.workflow)}` }
+      : { kind: 'refused', text: `這次修改沒有寫進去：${done ? done.line || `exit ${done.exit}` : '這個動作沒有送到'}　檔案沒有變，欄位還是原本的值。下一步：先處理這一行說的問題，再做一次。` };
+    this.set({ busy: false, note, rounds: null, tell: null, rowError: {} });
+    return done?.exit === 0;
+  }
+
+  openNaming() { if (this.usable) this.set({ naming: true, name: '', nameError: '', note: null }); }
+  setName(name: string) { this.set({ name }); }
+  async submitName() {
+    const name = this.ui.name.trim();
+    const error = nameError(name, [...this.workflows, ...this.unreadable].map(page => page.path.split('/').at(-2) ?? ''), '流程');
+    if (error) return this.set({ nameError: error, note: null });
+    if (await this.act({ kind: 'add', workflow: name }, `新增了流程 ${name}`)) this.set({ naming: false, name: '', nameError: '' });
+  }
+
+  async open(name: string) {
+    if (!this.usable) return;
+    this.set({ view: name, ...closed, note: null });
+    await this.load();
+  }
+  async back() {
+    this.set({ view: null, ...closed, note: null });
+    await this.load();
+  }
+
+  openSlot() { if (this.usable) this.set({ ...closed, slot: true, note: null }); }
+  setStageName(stageName: string) { this.set({ stageName }); }
+  async submitStage() {
+    const flow = this.flow;
+    if (!flow) return;
+    const name = this.ui.stageName.trim();
+    const error = nameError(name, flow.stages.map(stage => stage.name), '階段');
+    if (error) return this.set({ stageError: error, note: null });
+    if (await this.act({ kind: 'stage', workflow: flow.name, stage: name }, `加了階段 ${name}`)) this.set({ slot: false, stageName: '', stageError: '' });
+  }
+
+  async pickStage(name: string) {
+    const flow = this.flow;
+    if (!flow || !this.usable) return;
+    const names = flow.stages.map(stage => stage.name);
+    const at = names.indexOf(name);
+    const from = this.ui.draw;
+    if (from) {
+      if (at >= names.indexOf(from)) return this.set({ drawError: '退回線只能指向前面的階段', note: null });
+      if (await this.act({ kind: 'back-to', workflow: flow.name, stage: from, to: name }, `拉了退回線 ${from} → ${name}`)) this.pickLoop(from);
+      else this.set({ draw: null, drawError: '' });
+      return;
+    }
+    if (at <= 0 || at === names.length - 1) return;
+    this.set({ ...closed, selStage: name, note: null });
+  }
+  startDraw(from: string) { if (this.usable) this.set({ ...closed, draw: from, note: null }); }
+  pickLoop(from: string) { this.set({ ...closed, selLoop: from }); }
+
+  cancel() {
+    clearTimeout(this.timer);
+    this.set({ naming: false, name: '', nameError: '', slot: false, stageName: '', stageError: '', draw: null, drawError: '', rounds: null, rowError: {} });
+  }
+
+  setRounds(rounds: string) { this.set({ rounds }); }
+  nudgeRounds(by: number) {
+    const loop = this.loop;
+    if (!loop || !this.usable) return;
+    const typed = this.ui.rounds?.trim() ?? '';
+    const next = (/^[0-9]+$/.test(typed) ? Number(typed) : loop.rounds ?? 0) + by;
+    if (next < 1) return;
+    this.set({ rounds: String(next), note: null, rowError: {} });
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.commitRounds(), 600);
+  }
+  async commitRounds() {
+    clearTimeout(this.timer);
+    const { flow, loop } = this;
+    if (!flow || !loop || this.ui.rounds === null) return;
+    const typed = this.ui.rounds.trim();
+    if (typed === '' && loop.rounds === undefined) return this.set({ rounds: null, rowError: {} });
+    if (!/^[1-9][0-9]{0,5}$/.test(typed)) {
+      return this.set({ rounds: null, note: null,
+        rowError: { rounds: '要 1 以上的整數。' + (loop.rounds === undefined ? '檔案裡還沒有輪數' : `檔案裡還是 ${loop.rounds}`) } });
+    }
+    if (Number(typed) === loop.rounds) return this.set({ rounds: null, rowError: {} });
+    await this.act({ kind: 'rounds', workflow: flow.name, stage: loop.from, rounds: Number(typed) }, `最多修 ${typed} 輪`);
+  }
+
+  async pickLimit(value: 'ask' | 'close-rejected') {
+    const { flow, loop } = this;
+    if (!flow || !loop || loop.limit === value) return;
+    await this.act({ kind: 'on-limit', workflow: flow.name, stage: loop.from, value }, `到上限：${limitWords[value]}`);
+  }
+
+  setTell(tell: string) { this.set({ tell }); }
+  async commitTell() {
+    const { flow, loop } = this;
+    if (!flow || !loop || this.ui.tell === null) return;
+    const text = this.ui.tell.trim();
+    if (text === (loop.tell ?? '')) return this.set({ tell: null, rowError: {} });
+    if (text === '') return this.set({ tell: null, note: null, rowError: { tell: `這裡還不能清空。檔案裡還是「${loop.tell}」` } });
+    if (/[\r\n]/.test(text)) return this.set({ note: null, rowError: { tell: '只能寫一行' } });
+    await this.act({ kind: 'tell', workflow: flow.name, stage: loop.from, text }, `告訴工作者：${text}`);
+  }
+}

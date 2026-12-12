@@ -128,6 +128,21 @@ class FlowShow(unittest.TestCase):
         self.assertIn("rounds=2", text)
         self.assertIn("on-limit=ask", text)
 
+    def test_keep_going_lists_the_readable_pages_and_names_the_refused_one(self):
+        bad = DEV.replace("    - name: build\n", "    - name: build\n      note: {a: b}\n")
+        root = self.project(dev=DEV, learn=bad, review=REVIEW)
+        clean = self.project(dev=DEV, review=REVIEW)
+        stopped = run(root, "flow", "show", "--json")
+        self.assertEqual((stopped.returncode, stopped.stdout), (2, ""))
+        kept = run(root, "flow", "show", "--json", "--keep-going")
+        self.assertEqual((kept.returncode, kept.stderr), (0, ""))
+        listed = json.loads(kept.stdout)
+        self.assertEqual(json.dumps(listed["workflows"]), json.dumps(json.loads(run(clean, "flow", "show", "--json").stdout)["workflows"]))
+        self.assertEqual(listed["unreadable"], [{"path": "docs/learn/README.md", "line": stopped.stderr.rstrip("\n")}])
+        text = run(root, "flow", "show", "--keep-going")
+        self.assertEqual((text.returncode, text.stdout, text.stderr), (0, run(clean, "flow", "show").stdout, stopped.stderr))
+        self.assertEqual(json.loads(run(clean, "flow", "show", "--json", "--keep-going").stdout)["unreadable"], [])
+
     def test_unknown_line_refuses_without_partial_output(self):
         bad = DEV.replace("    - name: build\n", "    - name: build\n      note: {a: b}\n")
         root = self.project(dev=bad, review=REVIEW)
@@ -404,7 +419,8 @@ class FlowWrite(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
         flow = stages(root)
         self.assertEqual([s["name"] for s in flow["stages"]], ["start", "check", "done"])
-        self.assertEqual(flow["stages"][1], {"name": "check", "feedback-to": "start", "rounds": 2, "on-limit": "ask"})
+        self.assertEqual(flow["stages"][1], {"name": "check", "feedback-to": "start", "rounds": 2, "on-limit": "ask",
+                                             "tell": "fix the failed checks and send it back"})
         self.assertEqual([l for l in flow["lines"] if l["kind"] == "feedback-to"],
                          [{"from": "check", "to": "start", "kind": "feedback-to"}])
 
@@ -450,6 +466,32 @@ class FlowWrite(unittest.TestCase):
         changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
         self.assertEqual((len(before), len(changed)), (len(after), 1))
         self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_show_carries_the_message_of_the_feedback_clause(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        for stage in ("build", "check"):
+            self.ok(root, "flow", "stage", "add", "release", stage)
+
+        def tells():
+            shown = run_bare(root, "flow", "show", "--json")
+            self.assertEqual((shown.returncode, shown.stderr), (0, ""))
+            return {s["name"]: s.get("tell") for s in json.loads(shown.stdout)["workflows"][0]["stages"]}
+
+        self.assertEqual(set(tells().values()), {None})
+        first, second = 'fix what "check" found: all of it', "ask the builder first"
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "build", "--tell", first)
+        self.assertEqual(tells(), {"start": None, "build": None, "check": first, "done": None})
+        text = run_bare(root, "flow", "show").stdout
+        self.ok(root, "flow", "loop", "release", "check", "--tell", second)
+        self.assertEqual(tells()["check"], second)
+        self.assertEqual(run_bare(root, "flow", "show").stdout, text)
+        page = self.page(root)
+        whole = page.read_text()
+        page.write_text(whole.replace("- **feedback-to:** `build`: " + second, "- **feedback-to:** by hand, no value"))
+        self.assertEqual(tells()["check"], "by hand, no value")
+        page.write_text(whole.replace("- **feedback-to:** `build`: " + second + "\n", ""))
+        self.assertEqual(tells()["check"], None)
 
     def test_stage_add_places_stage_and_section(self):
         root = self.built()
