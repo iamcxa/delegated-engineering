@@ -111,7 +111,7 @@ else:
         self.assertEqual(done.returncode, 1)
         self.assertEqual(len(done.stdout.splitlines()), 1)
 
-    def test_unreadable_successful_merge_warns_before_retry(self):
+    def test_unreadable_successful_merge_exits_two_with_one_line(self):
         for answer in ('not json', '{}', json.dumps({'merged': True})):
             with self.subTest(answer=answer):
                 self.env['MERGE_ANSWER'] = answer
