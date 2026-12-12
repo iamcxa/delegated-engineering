@@ -13,7 +13,7 @@ const { importBoard, noteText, outcomeId, pageId, pageLimit, placementId, room, 
   await import(pathToFileURL(resolve('lib/product-map.mjs')).href)
 const { writeProductMap } = await import(pathToFileURL(resolve('lib/product-map-file.mjs')).href)
 
-const [source, runDir, size = "200", lane = "capacity"] = process.argv.slice(2)
+const [source, runDir, size = String(pageLimit), lane = "capacity"] = process.argv.slice(2)
 if (!source || !runDir) throw new Error('Usage: node checks/browser.mjs BOARD_JSON|synthetic NEW_RUN_DIR SIZE [capacity|ac1|ac2|preview|serve]')
 const runtime = resolve(runDir)
 await mkdir(runtime)
@@ -268,10 +268,10 @@ try {
     assert.deepEqual(result.map(response => response.status).sort(), [200, 422])
     const winner = result[0].ok ? firstAdd : secondAdd
     const loser = result[0].ok ? secondAdd : firstAdd
-    await ui.visible('已達 200 頁上限（含星）')
+    await ui.visible(`已達 ${pageLimit} 頁上限（含星）`)
     const before = await readFile(canonicalFile)
     const roomBefore = await records()
-    assert.equal(roomBefore.filter(record => record.typeName === 'page').length, 200)
+    assert.equal(roomBefore.filter(record => record.typeName === 'page').length, pageLimit)
     assert(roomBefore.some(record => record.id === pageId(winner.id)))
     assert(!roomBefore.some(record => record.id === pageId(loser.id)))
     const persisted = await readModel()
@@ -282,8 +282,8 @@ try {
     const bounds = await add.boundingBox()
     assert(bounds)
     await tab.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
-    await ui.visible('已達 200 頁上限（含星）')
-    assert.equal(await ui.dock.getByText('已達 200 頁上限（含星）', { exact: true }).count(), 1)
+    await ui.visible(`已達 ${pageLimit} 頁上限（含星）`)
+    assert.equal(await ui.dock.getByText(`已達 ${pageLimit} 頁上限（含星）`, { exact: true }).count(), 1)
     assert.equal(await ui.dock.getByLabel('卡片文字', { exact: true }).count(), 0)
     assert.deepEqual(await readFile(canonicalFile), before)
     assert.deepEqual(await records(), roomBefore)
@@ -292,7 +292,7 @@ try {
     assert.deepEqual(await readFile(canonicalFile), before)
     assert.deepEqual(await records(), roomBefore)
     checkFile()
-    console.log('PASS AC-2: one of two concurrent additions fills slot 200; next click and success replay change neither file nor room')
+    console.log(`PASS AC-2: one of two concurrent additions fills slot ${pageLimit}; next click and success replay change neither file nor room`)
     await tab.close()
   }
 
