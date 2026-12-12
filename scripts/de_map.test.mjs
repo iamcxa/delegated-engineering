@@ -340,3 +340,15 @@ test('sync counts a criterion answered only by a none run as not walked in the w
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(sections(result.stdout)['缺走查'], [{ id: 'declined', ran: 0, walks: 1 }, { id: 'mixed', ran: 1, walks: 2 }])
 })
+
+test('sync progress is the count of criteria de check walk lists as walked', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: done\npr: pr-merge:9\nmap: '
+  const verify = lines => '## Stage Report: verify\n\n' + lines + '\n'
+  f.task('wrong-reader.md', merged + '[s-nowalk]', f.scope('preview') + verify('Walk run: none | no walk was made | preview\nWalk run: user | v2 | proof | preview'))
+  f.task('blank-decline.md', merged + '[s-nowalk-run]', f.scope('preview', 'apply') + verify('Walk run: none |   | preview\nWalk run: agent | v2 | proof | apply'))
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run'].map(f.state), ['in-progress', 'in-progress'])
+  assert.deepEqual(sections(result.stdout)['缺走查'], [{ id: 'blank-decline', ran: 1, walks: 2 }, { id: 'wrong-reader', ran: 0, walks: 1 }])
+})

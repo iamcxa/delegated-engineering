@@ -163,13 +163,13 @@ Reads every task card in the folder (and its _archive) whose frontmatter has map
 out the state of each linked Blueprint leaf card from the task's records:
   stage scope                                 -> not-started
   stage build, verify or review               -> in-progress
-  pr: pr-merge:N, "de check walk" reports a "Walk:" line of the scope outstanding, or there is none
+  pr: pr-merge:N, a "Walk:" criterion is not walked, or the scope has none
                                               -> in-progress, listed under 缺走查 with walk progress
   pr: pr-merge:N, every Walk line run         -> agent-observed
   captain_tried: yes                          -> person-observed
-A merged task is judged by "de check walk <task card>": agent-observed only when that command reports
-every "Walk:" line of the scope run, the scope has at least one and the report has no "Walk run: none" line; otherwise it is in-progress and listed
-under 缺走查 (walks 0/0 included).
+A merged task is judged by "de check walk --json <task card>", the one walk rule: each owed "Walk:" criterion
+comes back walked, declined or outstanding. agent-observed only when every owed criterion is walked and at least
+one is owed; otherwise in-progress and listed under 缺走查 with walked/owed (0/0 included). Declined is not walked.
 A card linked by several tasks takes the least advanced of them.
 
 What it reads from each task card (the frontmatter is the YAML block between the first two --- lines):
@@ -210,7 +210,6 @@ function taskRecord(slug, path) {
   const ids = mapIds(yaml)
   const text = readFileSync(path, 'utf8')
   const scopeLines = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
-  const walks = scopeLines.filter(line => WALK_LINE.test(line.trim())).length
   const unread = []
   const stage = String(yaml.get('status') ?? '').trim()
   if (!STAGES.includes(stage)) unread.push(stage ? `status: ${stage} is not a stage it knows` : 'no status: in the frontmatter')
@@ -221,23 +220,20 @@ function taskRecord(slug, path) {
   let why = `stage ${stage || 'unset'}`
   let missingWalk = false
   let ran = 0
+  let walks = 0
   if (tried) { state = 'person-observed'; why = 'captain_tried: yes' }
   else if (merged) {
-    const verdict = spawnSync(DE, ['check', 'walk', path], { encoding: 'utf8' })
-    if (verdict.error || verdict.status === null || verdict.status > 1) unread.push(`de check walk could not read the card (exit ${verdict.status ?? 'none'})`)
-    const outstanding = verdict.status === 1 ? verdict.stdout.split('\n').filter(Boolean).length : 0
-    const report = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
-    const declined = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: none\b/m.test(report)
-    const norm = value => value.split(/\s+/).filter(Boolean).join(' ')
-    const owed = new Set(scopeLines.map(line => /^(?:[-*] )?Walk: (?:user|agent) \| (.+)$/.exec(line.trim())?.[1]).filter(Boolean).map(norm))
-    const answered = { none: new Set(), real: new Set() }
-    for (const line of report.split(/\r?\n/)) {
-      const fields = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: (.+)$/.exec(line)?.[1].split(' | ').map(norm)
-      if (fields?.length >= 3) answered[fields[0] === 'none' ? 'none' : 'real'].add(fields.at(-1))
+    const listing = spawnSync(DE, ['check', 'walk', '--json', path], { encoding: 'utf8' })
+    let rows = []
+    try {
+      if (listing.status !== 0) throw new Error(`exit ${listing.status ?? 'none'}`)
+      rows = JSON.parse(listing.stdout)
+    } catch (error) {
+      unread.push(`de check walk --json could not read the card (${error.message})`)
     }
-    const noneOnly = [...answered.none].filter(criterion => owed.has(criterion) && !answered.real.has(criterion)).length
-    ran = Math.max(0, walks - outstanding - noneOnly)
-    missingWalk = verdict.status !== 0 || walks === 0 || declined
+    walks = rows.length
+    ran = rows.filter(row => row.status === 'walked').length
+    missingWalk = ran < walks || walks === 0
     state = missingWalk ? 'in-progress' : 'agent-observed'
     why = `merged, walks ${ran}/${walks}`
   } else if (['build', 'verify', 'review'].includes(stage)) state = 'in-progress'
