@@ -27,12 +27,17 @@ export function nameError(name: string, taken: string[], what: '流程' | '階�
   return taken.includes(name) ? `已經有叫 ${name} 的${what}` : '';
 }
 
+const fieldOf: Record<string, string> = {
+  '--back-to': '「退回哪裡」', '--rounds': '「最多修幾輪」', '--on-limit': '「到上限怎麼辦」', '--tell': '「告訴工作者」', '--after': '「階段的位置」',
+};
 const commandText = /\bde\s+flow\b|--[a-z]/;
 
-// For the tool's check lines only: a line that carries a command or an option is not shown.
+// Used for the tool's check lines only. Each option is named as the field that sets it, and a
+// line that still carries a command is not shown.
 export function screenLine(line: string) {
   if (line.startsWith('usage:')) return '這個動作的內容不完整';
-  return commandText.test(line) ? '工具回的這一行是給打指令的人看的，這裡不顯示' : line;
+  const said = line.replace(/--[a-z][a-z-]*/g, option => fieldOf[option] ?? option);
+  return commandText.test(said) ? '工具回的這一行是給打指令的人看的，這裡不顯示' : said;
 }
 
 function refusalWords(kind: FlowRefusal, action: FlowAction): [string, string] {
@@ -158,7 +163,8 @@ export class FlowSession {
       ? { kind: 'written', text: fresh ? `✓ 已寫入 docs/${action.workflow}/README.md：${what}　·　${this.undo(action.workflow)}`
         : `✓ 已寫入 docs/${action.workflow}/README.md`,
       ...(fresh && cleared?.() ? { cleared: '「告訴工作者」那句被清掉了，要的話再填一次' } : {}) }
-      : done ? { kind: 'refused', line: reason, text: `這次修改沒有寫進去：${reason}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${step}` }
+      : done ? { kind: 'refused', line: reason, text: `這次修改沒有寫進去：${reason}　` + (fresh ? `檔案沒有變，畫面上是檔案裡原本的值。下一步：${step}`
+        : '也沒有重新讀到檔案，畫面上是上次讀到的值。下一步：先重新讀取。') }
         : { kind: 'unknown', text: fresh ? '這次修改沒有收到回覆，不確定有沒有寫進去。畫面上是剛才重新讀到的值。'
           : '這次修改沒有收到回覆，不確定有沒有寫進去。也沒有重新讀到檔案，畫面上是上次讀到的值。' };
     this.set({ busy: false, writing: null, note, rowError: {},

@@ -140,6 +140,27 @@ test('a write whose answer is lost is never called written or refused, and the s
   assert.notEqual(readable(byId(view(blind), 'flow-rounds-state')), old);
 });
 
+test('a refusal whose reading back fails says nothing about what the file holds now', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  lined(root);
+  await toolAt(t, folder, `#!/bin/sh\ncase "$2" in show|check) exec '${realDe}' "$@" ;; esac\nexit 2\n`);
+  const real = panelServer(root);
+  const view = await loadView();
+  const refused = async (fail: boolean) => {
+    const session: FlowSession = new FlowSession({ ...real, read: async () => { if (fail && session.ui.busy) throw new Error('no reading'); return real.read(); } });
+    await session.load();
+    await session.open('release');
+    await session.pickLoop('check');
+    await session.pickLimit('ask');
+    assert.deepEqual([byId(view(session), 'flow-note-refused').length, byId(view(session), 'flow-stale').length], [1, fail ? 1 : 0]);
+    return readable(byId(view(session), 'flow-note-refused'));
+  };
+  const [read, unread] = [await refused(false), await refused(true)];
+  assert.ok(read !== unread && !unread.includes(read.trim().slice(-12)), unread);
+});
+
 test('nothing a tool, an error, the plugin list or a page\'s own line says is drawn; only the panel\'s sentences, names and values', async t => {
   const marker = 'zz--hostile-zz';
   const folder = await scratch(t);
