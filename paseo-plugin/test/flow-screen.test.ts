@@ -129,31 +129,49 @@ test('the form shows the message the page holds, and a new one replaces it', asy
 });
 
 test('a tell field stored on a stage is not a written message, whatever its type, and hides no card', async t => {
-  const stored = async (root: string, name: string, value: string) => {
+  const stored = async (root: string, name: string, value: string, bullet?: (line: string) => string) => {
     de(root, 'add', name);
     de(root, 'stage', 'add', name, 'check');
     de(root, 'loop', name, 'check', '--back-to', 'start');
     const page = join(root, 'docs', name, 'README.md');
     const text = await readFile(page, 'utf8');
     const field = '      feedback-to: start\n';
-    assert.ok(text.includes(field));
-    await writeFile(page, text.replace(field, field + value));
+    const written = text.split('\n').find(line => line.startsWith('- **feedback-to:**'));
+    assert.ok(text.includes(field) && written);
+    await writeFile(page, text.replace(field, field + value).replace(written + '\n', bullet ? bullet(written) : written + '\n'));
   };
+  const custom = 'send it back with the log';
   const { draw, press, field, session } = await opened(t, async root => {
     await stored(root, 'plain', '');
     await stored(root, 'text', '      tell: original\n');
     await stored(root, 'number', '      tell: 2\n');
+    await stored(root, 'bare', '      tell: original\n', () => '');
+    await stored(root, 'both', '      tell: original\n', () => '- **feedback-to:** `start`: ' + custom + '\n');
+    await stored(root, 'odd', '      rounds: two\n      on-limit: 3\n');
+    await stored(root, 'aimless', '', () => '');
+    const aimless = join(root, 'docs', 'aimless', 'README.md');
+    await writeFile(aimless, (await readFile(aimless, 'utf8')).replace('feedback-to: start', 'feedback-to: 2'));
   });
-  assert.deepEqual(ids(draw(), 'flow-card-').filter(id => !id.includes('-open-')), ['number', 'plain', 'text'].map(name => `flow-card-${name}`));
+  const names = ['aimless', 'bare', 'both', 'number', 'odd', 'plain', 'text'];
+  assert.deepEqual(session.unreadable, []);
+  assert.deepEqual(ids(draw(), 'flow-card-').filter(id => !id.includes('-open-')), names.map(name => `flow-card-${name}`));
   const seen: Record<string, unknown[]> = {};
-  for (const name of ['plain', 'text', 'number']) {
+  for (const name of ['plain', 'text', 'number', 'bare', 'both', 'odd']) {
     await press(`flow-card-${name}`);
     await press('flow-line-label-check');
     seen[name] = [field('flow-tell'), readable(byId(draw(), 'flow-tell-state'))];
     await session.back();
   }
   assert.equal(seen.plain[0], '');
-  assert.deepEqual([seen.text, seen.number], [seen.plain, seen.plain]);
+  assert.deepEqual([seen.text, seen.number, seen.bare, seen.odd], [seen.plain, seen.plain, seen.plain, seen.plain]);
+  assert.equal(seen.both[0], custom);
+  assert.notEqual(seen.both[1], seen.plain[1]);
+  await press('flow-card-odd');
+  await press('flow-line-label-check');
+  assert.equal(byId(draw(), 'flow-missing').length, 1);
+  await session.back();
+  await press('flow-card-aimless');
+  assert.deepEqual(ids(draw(), 'flow-line-hit-'), []);
 });
 
 test('a line with no limit is marked on the canvas and on its card, with the check\'s lines on the line they name', async t => {

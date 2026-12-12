@@ -18,7 +18,7 @@ export const flowWorkflow = z.object({
   name: z.string(),
   path: z.string(),
   stages: z.array(flowStage),
-  lines: z.array(z.looseObject({ from: z.string(), to: z.string(), kind: z.string() })),
+  lines: z.array(z.unknown()),
 });
 export type FlowWorkflow = z.infer<typeof flowWorkflow>;
 
