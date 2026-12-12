@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const require = createRequire(new URL('../product-map/package.json', import.meta.url))
@@ -161,14 +163,13 @@ Reads every task card in the folder (and its _archive) whose frontmatter has map
 out the state of each linked Blueprint leaf card from the task's records:
   stage scope                                 -> not-started
   stage build, verify or review               -> in-progress
-  pr: pr-merge:N, fewer "Walk run:" lines in the last verify report than "Walk:" lines in the scope
+  pr: pr-merge:N, "de check walk" reports a "Walk:" line of the scope outstanding, or there is none
                                               -> in-progress, listed under 缺走查 with walk progress
   pr: pr-merge:N, every Walk line run         -> agent-observed
   captain_tried: yes                          -> person-observed
-A merged task needs at least one "Walk run:" line and every "Walk:" criterion run for agent-observed. A run
-line counts when it starts with agent or user and its last field is the text of one "Walk:" criterion; "none"
-lines and other text do not count, and a criterion counts once. Otherwise
-it is in-progress and listed under 缺走查 (walks 0/0 included).
+A merged task is judged by "de check walk <task card>": agent-observed only when that command reports
+every "Walk:" line of the scope run, the scope has at least one and the report has no "Walk run: none" line; otherwise it is in-progress and listed
+under 缺走查 (walks 0/0 included).
 A card linked by several tasks takes the least advanced of them.
 
 What it reads from each task card (the frontmatter is the YAML block between the first two --- lines):
@@ -181,7 +182,7 @@ What it reads from each task card (the frontmatter is the YAML block between the
     Walk: user | the Captain sees the 完成 state on the map
   Walk run lines, in the last "## Stage Report: verify" section (an optional "- DONE: " style prefix is allowed):
     Walk run: agent | v1.2 | the second run printed nothing to change | an agent can preview and apply the changes
-A task whose status: is missing or not one of those stages, or a line that says Walk: or Walk run: in some other
+A task whose status: is missing or not one of those stages, or a line that says Walk: in some other
 shape, is listed under skipped, not dropped.
 
 Without --apply it prints each planned change and writes nothing. With --apply it sets each through
@@ -199,9 +200,9 @@ function sectionOf(text, heading) {
   return found
 }
 
+const DE = fileURLToPath(new URL('../bin/de', import.meta.url))
 const STAGES = ['scope', 'build', 'verify', 'review', 'learn', 'done']
 const WALK_LINE = /^(?:[-*] )?Walk: (?:user|agent) \| ./
-const RUN_LINE = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: ./
 
 function taskRecord(slug, path) {
   const yaml = taskDocument(path, true)
@@ -209,31 +210,25 @@ function taskRecord(slug, path) {
   const ids = mapIds(yaml)
   const text = readFileSync(path, 'utf8')
   const scopeLines = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
-  const norm = value => value.split(/\s+/).filter(Boolean).join(' ')
-  const criteria = new Set(scopeLines.map(line => /^(?:[-*] )?Walk: (?:user|agent) \| (.+)$/.exec(line.trim())).filter(Boolean).map(m => norm(m[1])))
-  const walks = criteria.size
-  const report = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
-  const reportLines = report.split(/\r?\n/)
-  const walked = new Set()
-  for (const line of reportLines) {
-    const m = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: (.+)$/.exec(line)
-    const fields = m?.[1].split(' | ').map(norm)
-    if (fields && fields.length === 4 && ['agent', 'user'].includes(fields[0]) && fields.every(Boolean) && criteria.has(fields[3])) walked.add(fields[3])
-  }
-  const ran = walked.size
+  const walks = scopeLines.filter(line => WALK_LINE.test(line.trim())).length
   const unread = []
   const stage = String(yaml.get('status') ?? '').trim()
   if (!STAGES.includes(stage)) unread.push(stage ? `status: ${stage} is not a stage it knows` : 'no status: in the frontmatter')
   for (const line of scopeLines) if (/\bWalk:/.test(line) && !WALK_LINE.test(line.trim()) && !/^(?:[-*] )?Walk: none \(/.test(line.trim())) unread.push(`scope line not read as a Walk: line: ${line.trim()}`)
-  for (const line of reportLines) if (/\bWalk run:/.test(line) && !RUN_LINE.test(line)) unread.push(`report line not read as a Walk run: line: ${line.trim()}`)
   const merged = /^pr-merge:\d+$/.test(String(yaml.get('pr') ?? '').trim())
   const tried = String(yaml.get('captain_tried') ?? '').trim() === 'yes'
   let state = null
   let why = `stage ${stage || 'unset'}`
   let missingWalk = false
+  let ran = 0
   if (tried) { state = 'person-observed'; why = 'captain_tried: yes' }
   else if (merged) {
-    missingWalk = ran === 0 || ran < walks
+    const verdict = spawnSync(DE, ['check', 'walk', path], { encoding: 'utf8' })
+    if (verdict.error || verdict.status === null || verdict.status > 1) unread.push(`de check walk could not read the card (exit ${verdict.status ?? 'none'})`)
+    const outstanding = verdict.status === 1 ? verdict.stdout.split('\n').filter(Boolean).length : 0
+    ran = Math.max(0, walks - outstanding)
+    const declined = /^\s*(?:[-*] )?(?:[A-Z]+: )?Walk run: none\b/m.test(sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? '')
+    missingWalk = verdict.status !== 0 || walks === 0 || declined
     state = missingWalk ? 'in-progress' : 'agent-observed'
     why = `merged, walks ${ran}/${walks}`
   } else if (['build', 'verify', 'review'].includes(stage)) state = 'in-progress'

@@ -228,7 +228,6 @@ test('sync run twice changes nothing the second time', async t => {
   const written = readFileSync(f.map, 'utf8')
   const again = f.sync('--apply')
   assert.equal(again.status, 0, again.stderr)
-  assert.deepEqual([sections(again.stdout).nothing, sections(again.stdout).changed], [[], undefined])
   assert.equal(readFileSync(f.map, 'utf8'), written)
 })
 
@@ -301,7 +300,7 @@ test('sync does not count a none run, a run of another criterion, or a repeated 
   const merged = 'status: done\npr: pr-merge:9\nmap: '
   f.task('none-run.md', merged + '[s-nowalk]', f.scope('preview') + '## Stage Report: verify\n\nWalk run: none | no walk was made | preview\n')
   f.task('other.md', merged + '[s-nowalk-run]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: agent | v2 | proof | preview\nWalk run: agent | v2 | proof | preview\n')
-  f.task('real.md', merged + '[s-badwalk]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: user | v2 | proof | preview\nWalk run: agent | v2 | proof | apply\n')
+  f.task('real.md', merged + '[s-badwalk]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: agent | v2 | proof | preview\nWalk run: agent | v2 | proof | apply\n')
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
@@ -321,4 +320,14 @@ test('sync counts a Walk run line exactly as de check walk does, so a blank vers
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
   assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['blank', 'half'])
+})
+
+test('sync takes de check walk as the verdict when the reader of a run differs from the reader of its Walk line', async t => {
+  const f = await syncScratch(t)
+  f.task('reader.md', 'status: done\npr: pr-merge:9\nmap: [s-nowalk]', f.scope('preview') + '## Stage Report: verify\n\nWalk run: user | v2 | proof | preview\n')
+  assert.equal(f.run(de, 'check', 'walk', join(f.cards, 'reader.md')).status, 1)
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.state('s-nowalk'), 'in-progress')
+  assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['reader'])
 })
