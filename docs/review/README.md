@@ -7,7 +7,7 @@ entity-label-plural: reviews
 trunk: main
 extensions: [progress]
 state: .spacedock-state
-generated-from: delegated-engineering@0.6.0
+generated-from: delegated-engineering@0.7.0
 stages:
   defaults:
     concurrency: 2
@@ -70,14 +70,14 @@ The first officer pins what is reviewed.
 A fresh worker on a model of another family than the builder reads the change at `head`. Choose the model and reasoning from the scope's `Models:` level in `MODELS.md` at the plugin root, or `medium` when there is no level. For a colleague's pull request any family may sit.
 
 - **Outputs:** its findings added to the list; then every finding given a class and a disposition by the first officer. For a small change that opened no task, also `## Proof`: the smallest behavioural check that can fail, run by the reviewer on `head`, with what was run and what it did; and the reviewer's word on whether the change is small. A check that failed, or a change that is not small, is a finding. When the change is not small, the card is not closed: it waits at `repair`, a development task is opened that starts from what was done, and the card starts again at `intake` when that task reaches its `review` stage, on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9).
-- **Good:** each finding quotes the line; the reviewer read the change, not the author's account of it.
+- **Good:** each finding quotes the line; the reviewer read the change, not the author's account of it. A finding disposed `fix` carries `Cases: <test file or patch> | <command and its failing output>`, tests that fail on `head` and cover what a fix must hold (for a design choice, what the design must hold, not one patch); the reviewer pushes nothing, and its next round runs those cases and attacks the new code too.
 - **Bad:** a finding that restates a preference; a disposition of `fix` for something outside the pull request's purpose.
 
 No finding disposed `fix` or `his`: the review goes to `closed`. For a change that opened no task, a failed check or a not-small ruling is never declined. Otherwise to `repair`.
 
 ### `repair`
 
-The findings disposed `fix` go back to whoever builds: the development task's `build` stage, whoever made a small change that opened no task, or for a colleague's pull request a written reply he approves before it is posted (H2).
+The findings disposed `fix` go back to whoever builds, each with its `Cases:` line: the development task's `build` stage, whoever made a small change that opened no task, or for a colleague's pull request a written reply he approves before it is posted (H2).
 
 - **Outputs:** a new head, or for a colleague the draft reply; `round` plus one.
 
