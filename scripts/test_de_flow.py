@@ -720,7 +720,9 @@ class FlowWrite(unittest.TestCase):
         clauses = [i for i, line in enumerate(lines) if line.startswith("- **") and i > last]
         self.assertEqual(len(clauses), 3)
         self.assertTrue(all(last < i < done for i in clauses))
-        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.assertIn("done", result.stdout)
 
     def test_an_open_code_fence_in_the_section_refuses_the_write(self):
         root = self.built()
@@ -806,7 +808,9 @@ class FlowWrite(unittest.TestCase):
         clauses = [i for i, line in enumerate(lines) if line.startswith("- **") and i > last]
         self.assertEqual(len(clauses), 3)
         self.assertTrue(all(last < i < done for i in clauses))
-        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.assertIn("done", result.stdout)
 
     def test_a_stage_heading_with_a_tab_is_no_stage_section(self):
         root = self.built()
@@ -817,6 +821,18 @@ class FlowWrite(unittest.TestCase):
         result = run_bare(root, "flow", "check", "release")
         self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
         self.assertIn("section", result.stdout)
+
+    def test_check_reports_any_stage_without_a_section_and_after_needs_one(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `check`", b"###\t`check`"))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertIn("section", result.stdout)
+        self.refused(root, "flow", "stage", "add", "release", "ship", "--after", "check")
+        self.ok(root, "flow", "stage", "add", "release", "ship", "--after", "start")
 
     def test_check_reports_loop_clauses_under_a_heading_with_no_stage(self):
         root = self.built()

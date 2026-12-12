@@ -614,6 +614,8 @@ def flow_stage_add(args):
     if after is None:
         position = len(names) if terminal is None else terminal
     else:
+        if after in names:
+            page.section(after)
         if after not in names:
             raise Refuse(f"no stage {after} in {page.relative}")
         if names.index(after) == terminal:
@@ -787,7 +789,7 @@ def problems_of(root, name):
                 match = None if inside[i] else CLAUSE.fullmatch(lines[i].rstrip("\n"))
                 if match and match[1] in LOOP_KEYS:
                     found_clauses.setdefault(match[1], []).append(match[2])
-        if not sections.get(stage) and any(key in state for key in LOOP_KEYS):
+        if not sections.get(stage):
             out.append(f"{relative}: stage {stage} has no ### section")
         if "feedback-to" in state:
             target = state["feedback-to"]
