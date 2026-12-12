@@ -33,6 +33,24 @@ def merge(plugin_root, args):
         print('pull request head differs from reviewed head')
         return 1
     try:
+        base = data['base']['ref']
+        if (not isinstance(base, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*', base)
+                or '..' in base or any(part == '.' for part in base.split('/'))):
+            raise ValueError('cannot read base branch')
+        result = subprocess.run(['gh', 'api', f'repos/{repo}/compare/{base}...{head}'],
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise ValueError('cannot compare with base')
+        behind = json.loads(result.stdout)['behind_by']
+        if isinstance(behind, bool) or not isinstance(behind, int) or behind < 0:
+            raise ValueError('cannot read comparison')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        print('cannot run gh or read its answer', file=sys.stderr)
+        return 2
+    if behind:
+        print('head is behind its base: merge the base into the branch and run the checks again')
+        return 1
+    try:
         result = subprocess.run(['gh', 'api', '-X', 'PUT', path + '/merge', '-f', 'merge_method=squash',
                                  '-f', 'sha=' + head, '-f', 'commit_title=' + title + f' (#{number})',
                                  '-f', 'commit_message='], capture_output=True, text=True, timeout=60)

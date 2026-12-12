@@ -34,13 +34,17 @@ if '-X' in sys.argv:
         print(os.environ['REFUSE'])
         sys.exit(1)
     print(os.environ.get('MERGE_ANSWER', json.dumps({'sha': os.environ['MERGED'], 'merged': True})))
+elif '/compare/' in sys.argv[2]:
+    print(os.environ['COMPARE_ANSWER'])
+    sys.exit(int(os.environ.get('COMPARE_EXIT', '0')))
 else:
     print(os.environ['ANSWER'])
 ''')
         gh.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.directory) + os.pathsep + os.environ.get('PATH', ''),
                         CALL_LOG=str(self.log), MERGED=MERGED,
-                        ANSWER=json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}}))
+                        COMPARE_ANSWER=json.dumps({'behind_by': 0}),
+                        ANSWER=json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}, 'base': {'ref': 'main'}}))
 
     def call(self, *args):
         return subprocess.run([sys.executable, str(DE), 'merge', *args], env=self.env,
@@ -55,17 +59,18 @@ else:
                 self.log.unlink(missing_ok=True)
                 marker = self.directory / 'marker'
                 value = template.format(marker)
-                self.env['ANSWER'] = json.dumps({'title': value, 'head': {'sha': HEAD}})
+                self.env['ANSWER'] = json.dumps({'title': value, 'head': {'sha': HEAD}, 'base': {'ref': 'main'}})
                 done = self.call('owner/repo', '7', HEAD)
                 self.assertEqual((done.returncode, done.stdout, done.stderr), (0, MERGED + '\n', ''))
                 self.assertFalse(marker.exists())
                 self.assertEqual(self.calls(), [
                     ['api', 'repos/owner/repo/pulls/7'],
+                    ['api', 'repos/owner/repo/compare/main...' + HEAD],
                     ['api', '-X', 'PUT', 'repos/owner/repo/pulls/7/merge', '-f', 'merge_method=squash',
                      '-f', 'sha=' + HEAD, '-f', 'commit_title=' + value + ' (#7)', '-f', 'commit_message=']])
 
     def test_invalid_title_is_refused_without_put(self):
-        self.env['ANSWER'] = json.dumps({'title': 'invalid', 'head': {'sha': HEAD}})
+        self.env['ANSWER'] = json.dumps({'title': 'invalid', 'head': {'sha': HEAD}, 'base': {'ref': 'main'}})
         done = self.call('owner/repo', '7', HEAD)
         self.assertEqual(done.returncode, 1)
         self.assertEqual(len(done.stdout.splitlines()), 1)
@@ -83,19 +88,19 @@ else:
         done = self.call('owner/repo', '7', HEAD)
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, 'cannot merge try later\n')
-        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(len(self.calls()), 3)
 
     def test_special_prefixes_are_one_literal_argument(self):
         for value in ('@fix: example', '-fix: example'):
             with self.subTest(value=value):
                 self.log.unlink(missing_ok=True)
-                self.env['ANSWER'] = json.dumps({'title': value, 'head': {'sha': HEAD}})
+                self.env['ANSWER'] = json.dumps({'title': value, 'head': {'sha': HEAD}, 'base': {'ref': 'main'}})
                 done = self.call('owner/repo', '7', HEAD)
                 self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertIn('commit_title=' + value + ' (#7)', self.calls()[1])
+                self.assertIn('commit_title=' + value + ' (#7)', self.calls()[2])
 
     def test_leading_space_title_is_refused(self):
-        self.env['ANSWER'] = json.dumps({'title': ' fix: example', 'head': {'sha': HEAD}})
+        self.env['ANSWER'] = json.dumps({'title': ' fix: example', 'head': {'sha': HEAD}, 'base': {'ref': 'main'}})
         done = self.call('owner/repo', '7', HEAD)
         self.assertEqual(done.returncode, 1)
         self.assertEqual(len(self.calls()), 1)
@@ -126,15 +131,54 @@ else:
         module = importlib.util.module_from_spec(spec)
         with patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             spec.loader.exec_module(module)
-        initial = subprocess.CompletedProcess([], 0, json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}}), '')
-        for calls in ([subprocess.TimeoutExpired('gh', 60)], [initial, subprocess.TimeoutExpired('gh', 60)]):
+        initial = subprocess.CompletedProcess([], 0, json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}, 'base': {'ref': 'main'}}), '')
+        compared = subprocess.CompletedProcess([], 0, json.dumps({'behind_by': 0}), '')
+        for calls in ([subprocess.TimeoutExpired('gh', 60)], [initial, subprocess.TimeoutExpired('gh', 60)],
+                      [initial, compared, subprocess.TimeoutExpired('gh', 60)]):
             with self.subTest(count=len(calls)), patch.object(module.subprocess, 'run', side_effect=calls) as run, \
                     contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(module.merge(ROOT, ['owner/repo', '7', HEAD]), 2)
                 self.assertEqual(len(err.getvalue().splitlines()), 1)
                 self.assertTrue(all(call.kwargs['timeout'] == 60 for call in run.call_args_list))
-                if len(calls) == 2:
+                if len(calls) == 3:
                     self.assertIn('may have happened', err.getvalue())
+
+    def merge_calls(self):
+        return [call for call in self.calls() if '-X' in call]
+
+    def test_head_behind_base_is_refused_without_put(self):
+        self.env['COMPARE_ANSWER'] = json.dumps({'behind_by': 1})
+        done = self.call('owner/repo', '7', HEAD)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_head_not_behind_base_merges(self):
+        self.env['COMPARE_ANSWER'] = json.dumps({'behind_by': 0, 'ahead_by': 3})
+        done = self.call('owner/repo', '7', HEAD)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.merge_calls()), 1)
+
+    def test_unreadable_comparison_exits_two_without_put(self):
+        cases = (('not json', '0'), ('{}', '0'), (json.dumps({'behind_by': 'x'}), '0'),
+                 (json.dumps({'behind_by': True}), '0'), (json.dumps({'behind_by': 0}), '1'))
+        for answer, code in cases:
+            with self.subTest(answer=answer, code=code):
+                self.log.unlink(missing_ok=True)
+                self.env['COMPARE_ANSWER'] = answer
+                self.env['COMPARE_EXIT'] = code
+                done = self.call('owner/repo', '7', HEAD)
+                self.assertEqual(done.returncode, 2)
+                self.assertEqual(len(done.stderr.splitlines()), 1)
+                self.assertEqual(self.merge_calls(), [])
+
+    def test_unsafe_base_name_exits_two_without_compare_or_put(self):
+        for ref in ('', '..', 'a/../b', 'a b', 'a/', '/a', 'a//b', 'a$b', 5, None):
+            with self.subTest(ref=ref):
+                self.log.unlink(missing_ok=True)
+                self.env['ANSWER'] = json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}, 'base': {'ref': ref}})
+                done = self.call('owner/repo', '7', HEAD)
+                self.assertEqual(done.returncode, 2)
+                self.assertEqual(len(self.calls()), 1)
 
     def test_missing_gh_exits_two(self):
         self.env['PATH'] = str(self.directory / 'empty')
