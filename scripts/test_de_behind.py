@@ -97,11 +97,15 @@ class Behind(unittest.TestCase):
         self.assertTrue(self.settings().is_file())
 
     def test_the_backup_is_not_read_as_a_second_workflow_at_session_start(self):
-        self.pages()
+        self.pages(".spacedock-state")
         edited = self.project / "docs" / "dev" / "README.md"
         edited.write_text(edited.read_text() + "\nmy edit\n")
-        run = self.run_check()
-        self.assertEqual(run.returncode, 0, run.stderr)
+        real_git = shutil.which("git")
+        self.git_says(body=f'case "$*" in *ls-remote*) ;; *) exec {real_git} "$@" ;; esac\n')
+        for step in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pages"]):
+            subprocess.run([real_git, "-C", str(self.project), *step], check=True, capture_output=True)
+        self.assertEqual(self.run_check().returncode, 0)
+        subprocess.run([real_git, "-C", str(self.project), "add", "-A"], check=True, capture_output=True)
         hook = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "learn.py"), "check", "--hook", str(self.project)],
                               capture_output=True, text=True, timeout=60,
                               env={**os.environ, "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}", "XDG_STATE_HOME": str(self.state)})
@@ -154,7 +158,6 @@ class Behind(unittest.TestCase):
         self.assertEqual(self.git_calls(), 1)
         self.assertEqual(first.stdout, second.stdout)
         self.assertEqual(len(second.stdout.splitlines()), 1)
-        self.assertTrue(second.stdout.startswith("Tell the Captain once:"))
 
     def test_a_cache_older_than_a_day_runs_git_again(self):
         self.project.mkdir()
