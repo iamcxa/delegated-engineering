@@ -86,16 +86,27 @@ def state_commits(cfg):
     return found
 
 
-def card_pr(cfg, slug):
+def card_head(cfg, slug):
     base = cfg["state_dir"]
     for rel in ("%s.md", "_archive/%s.md", "%s/index.md", "_archive/%s/index.md"):
         path = os.path.join(base, rel % slug)
         if os.path.isfile(path):
             with open(path, errors="replace") as f:
-                head = f.read(6000)
-            m = re.search(r"(?m)^pr:\s*[^\d\n]*(\d+)\s*$", head)
-            return int(m.group(1)) if m else None
+                return f.read(6000)
     return None
+
+
+def card_pr(cfg, slug):
+    head = card_head(cfg, slug)
+    m = re.search(r"(?m)^pr:\s*[^\d\n]*(\d+)\s*$", head) if head is not None else None
+    return int(m.group(1)) if m else None
+
+
+def card_tried(cfg, slug):
+    """The card's `captain_tried` field: True, False, or None when the card or the field is missing."""
+    head = card_head(cfg, slug)
+    m = re.search(r"(?m)^captain_tried:\s*[\"']?(yes|no)[\"']?\s*$", head) if head is not None else None
+    return None if m is None else m[1] == "yes"
 
 
 def learning_entries(cfg):
@@ -870,7 +881,8 @@ def compute(cfg):
         row = {"slug": slug, "day": day_of(start, zone), "build_start": start.isoformat(), "end": end.isoformat() if end else None,
                "end_source": source, "total_min": None, "wait_min": None, "wait_chat_min": None, "active_min": None,
                "q_before": sum(1 for q in qs[slug] if q["at"] < start), "q_after": None,
-               "tokens_agents": None, "tokens_fo": spent(fo["tokens"].get(slug)), "tokens_by_model": None, "notes": []}
+               "tokens_agents": None, "tokens_fo": spent(fo["tokens"].get(slug)), "tokens_by_model": None,
+               "captain_tried": card_tried(cfg, slug), "notes": []}
         for d in ledger:
             for model, n in (d["tokens_by_model"] or {}).items():
                 if d["slug"] == slug:
