@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.8.0](https://github.com/iamcxa/delegated-engineering/compare/v0.7.0...v0.8.0) (2026-12-12)
+
+
+### Features
+
+* **blueprint:** edit --state sets a leaf card state from the CLI ([#214](https://github.com/iamcxa/delegated-engineering/issues/214)) ([999df65](https://github.com/iamcxa/delegated-engineering/commit/999df6570c217853470d110a53b61bfade38d874))
+* **flow:** de flow add, stage add, loop and check edit a workflow page in place ([#209](https://github.com/iamcxa/delegated-engineering/issues/209)) ([59b3fc0](https://github.com/iamcxa/delegated-engineering/commit/59b3fc0f9a6a965c86110129df28baff06e7ec9e))
+* **flow:** de flow show prints a project's workflows as text and as data ([#204](https://github.com/iamcxa/delegated-engineering/issues/204)) ([6094b85](https://github.com/iamcxa/delegated-engineering/commit/6094b85c8b84bb0b011aa9395ed9249c5acc9b40))
+* **learn:** a change in an adopting project lands in its own files or upstream ([#215](https://github.com/iamcxa/delegated-engineering/issues/215)) ([f68ba13](https://github.com/iamcxa/delegated-engineering/commit/f68ba132c4496aa6b794a53322914239b5bc24ec))
+* **map:** de map sync reconciles Blueprint card states from task records ([#222](https://github.com/iamcxa/delegated-engineering/issues/222)) ([8017aca](https://github.com/iamcxa/delegated-engineering/commit/8017acae0c755437913e191f2740b9437de38ccf))
+* **merge:** de merge refuses a head that is behind its base ([#213](https://github.com/iamcxa/delegated-engineering/issues/213)) ([e2de0ae](https://github.com/iamcxa/delegated-engineering/commit/e2de0ae6ed5688c0a081ceb2ec2a56c305f1d1da))
+* plan marks the tasks that hand him the result; de check handoff ([#185](https://github.com/iamcxa/delegated-engineering/issues/185)) ([d8fc3db](https://github.com/iamcxa/delegated-engineering/commit/d8fc3db300c9289d871c8e4aead7fb2aab4a8e35))
+* **product-map:** a trackpad pinch on 全圖 zooms the drawing, not the page ([#205](https://github.com/iamcxa/delegated-engineering/issues/205)) ([7e2e107](https://github.com/iamcxa/delegated-engineering/commit/7e2e1075f05d1ccdf3d223b64abe4d75dbab573d))
+* session start rewrites stale workflow pages and says when the plugin is behind ([#206](https://github.com/iamcxa/delegated-engineering/issues/206)) ([5f2cc74](https://github.com/iamcxa/delegated-engineering/commit/5f2cc74b37aa13bb7387f5538d90551954ddff2d))
+* **watcher:** metrics run writes a dispatch ledger ([#189](https://github.com/iamcxa/delegated-engineering/issues/189)) ([b78faf6](https://github.com/iamcxa/delegated-engineering/commit/b78faf62c0014f3347561b9465bc35d7f8a8a691))
+* **watcher:** task metrics carry review rounds, cost, token use rate and coverage ([#195](https://github.com/iamcxa/delegated-engineering/issues/195)) ([7f5c3ba](https://github.com/iamcxa/delegated-engineering/commit/7f5c3bad4f3082bd1b1369a8f501d0eb121acebb))
+
+
+### Bug Fixes
+
+* **pages:** keep page backups out of git and commit pages on their own ([#218](https://github.com/iamcxa/delegated-engineering/issues/218)) ([27b3298](https://github.com/iamcxa/delegated-engineering/commit/27b3298d4757bd9f2531969f81d1c562fe934be1))
+* **pages:** record the digests of the changed dev and review pages ([#211](https://github.com/iamcxa/delegated-engineering/issues/211)) ([454bcdc](https://github.com/iamcxa/delegated-engineering/commit/454bcdca629480d88ed763b5ee187b572e3c1d21))
+
 ## [0.7.0](https://github.com/iamcxa/delegated-engineering/compare/v0.6.0...v0.7.0) (2026-12-11)
 
 
