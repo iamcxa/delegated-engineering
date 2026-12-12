@@ -370,6 +370,29 @@ test('a write refused because another map holds the address names a free --servi
   assert.equal(cardOf(mapFile, 's1').state, 'agent-observed')
 })
 
+test('a write refused at another map\'s address goes to this map\'s own running canvas, not straight to the file', async () => {
+  const own = await startService('own-canvas')
+  const bystander = await startService('bystander')
+  assert.equal((await post(own.service, 'load')).ok, true)
+  const { mapHome } = await import('../lib/product-map-file.mjs')
+  const home = mapHome(own.mapFile)
+  const tag = home.split('/').pop()
+  mkdirSync(home, { recursive: true })
+  const stand = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', 'server/map-canvas.mjs', tag], { stdio: 'ignore' })
+  writeFileSync(join(home, 'canvas.pid'), JSON.stringify({ pid: stand.pid, service: own.service, page: `http://127.0.0.1:${own.port + 1}/` }))
+  try {
+    const refused = await apply(bystander.service, own.mapFile, 'edit', '--card', 's1', '--state', 'agent-observed', '--revision', '0', '--apply')
+    assert.equal(refused.code, 1)
+    assert.ok(refused.out.next.includes(`--service ${own.service}`), refused.out.next)
+    const followed = runPrinted(refused.out.next)
+    assert.equal(followed.code, 0, JSON.stringify(followed.out))
+    assert.equal(cardOf(own.mapFile, 's1').state, 'agent-observed')
+    const canvas = (await (await fetch(`${own.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state)
+    const note = canvas.find(({ meta }) => meta?.productMap?.card === 's1')
+    assert.equal(note?.meta.productMap.state, 'agent-observed')
+  } finally { stand.kill('SIGTERM'); rmSync(home, { recursive: true, force: true }) }
+})
+
 test('the help lists the --service and --state flags in the usage', () => {
   const global = starmap('--help').out
   assert.match(global.about, /--service URL/)

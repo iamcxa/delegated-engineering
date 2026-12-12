@@ -395,7 +395,13 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
     if (served !== realpathSync(mapFile)) {
       if (!rerun) throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
-      const other = `--service http://127.0.0.1:${await freePort()}`
+      let own
+      try {
+        const recorded = canvasFiles(mapFile).running()?.service
+        const theirs = recorded && recorded !== base ? await call(recorded, 'identity', {}) : undefined
+        if (theirs?.ok && typeof theirs.body?.file === 'string' && realpathSync(theirs.body.file) === realpathSync(mapFile)) own = recorded
+      } catch {}
+      const other = `--service ${own ?? `http://127.0.0.1:${await freePort()}`}`
       throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. A canvas of another map holds this address: run the command in next, which points --service at a free port (no canvas of this map runs there, so the map file is written directly), or give --service the address of this map's own canvas.`, `${rerun} ${other}`)
     }
     return base
