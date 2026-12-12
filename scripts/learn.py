@@ -138,9 +138,10 @@ def pr_ref(text):
     return (found.group(2), found.group(1) or "") if found else ("", "")
 
 
-REJ = r"REJECTED(?=\s*$|\s*[,.;:(\u2014\u2013-]|\s+(?:at|head)\b)"  # the verdict word, not the word in a sentence
+REJ = r"REJECTED(?=\s*$|\s*[,.;:(\u2014\u2013-]|\s+(?:at|on|head)\b)"  # the verdict word, not the word in a sentence
 VERDICT_LINE = re.compile(rf"^(?:Verdict:\s*)?{REJ}")
 VERIFIER_LINE = re.compile(rf"^[-*] Verifier(?: \([^)]*\))? {REJ}")
+VERDICT_ROUND = re.compile(rf"^Verdict:\s*{REJ}.*?\bround (\d+)\b", re.I)  # `Verdict: REJECTED on head <sha>, round 1`
 ROUND_LINE = re.compile(rf"^(?:[-*]\s+)?Round (\d+)\b[^.\n]*?[:,]\s*{REJ}")
 HEADING = re.compile(r"^(#{1,6}) +(.*?)\s*$")
 HEAD_SHA = re.compile(r"(?:\bhead:?\s+|\bat\s+|^Head:\s*)`?([0-9a-f]{7,40})\b", re.I | re.M)
@@ -212,12 +213,14 @@ def review_rejections(card):
     verdict line under a round heading. Verdicts in findings, quotes, fences or prose about a verifier are not rounds."""
     lines, keys = prose_lines(card.read_text(errors="replace")), set()
     for line in lines:
-        found = ROUND_LINE.match(line)
+        found = ROUND_LINE.match(line) or VERDICT_ROUND.match(line)
         if found:
             keys.add(("n", int(found.group(1))))
     for title, body in sections(lines):
         number = re.search(r"\b(?:round|cycle) (\d+)", title, re.I)
         key = ("n", int(number.group(1))) if number else ("t", title.lower()) if re.match(r"(?:Closing read|Stage Report: review)", title, re.I) else None
+        if key == ("t", "stage report: review"):
+            key = ("n", 1)  # the first unnumbered review report is round 1
         if key and (re.search(rf":\s*{REJ}", title) or any(VERDICT_LINE.match(x) for x in body)):
             keys.add(key)
     return len(keys)
@@ -234,7 +237,7 @@ def evidence(folder, slug):
     number, repository = pr_ref(field(front(card), "pr"))
     named_repo = lambda text: re.sub(r"\s*\(.*\)\s*$", "", text).strip()
     origin = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git(folder, "remote", "get-url", "origin"))
-    repository = repository or (origin.group(1) if origin else "")
+    linked_repo = repository or (origin.group(1) if origin else "")  # only to link review cards, never for the pull request lookup
     verify, review, unreadable = 0, 0, False
     try:
         verify = verify_rejections(card)
@@ -244,10 +247,16 @@ def evidence(folder, slug):
             for found in cards_folder(page.parent).rglob("*.md"):
                 if found.name == "README.md":
                     continue
-                head, task = front(found), field(front(found), "task")
-                other = field(head, "repository")
-                if task == slug or (not task and number and re.fullmatch(rf"(?:public-)?pr-{number}", found.stem)
-                                    and (not other or not repository or named_repo(other) == repository)):
+                head = front(found)
+                task, other = field(head, "task"), named_repo(field(head, "repository"))
+                card_number = pr_ref(field(head, "pr"))[0]
+                if task:
+                    mine = task == slug
+                else:  # no task: its pull request (fields, or the filename for a legacy card with none) in the same repository
+                    mine = bool(number) and (card_number == number if card_number else
+                                             bool(re.fullmatch(rf"(?:public-)?pr-{number}", found.stem)))
+                    mine = mine and (not other or not linked_repo or other == linked_repo)
+                if mine:
                     review += review_rejections(found)
     except OSError:
         unreadable = True

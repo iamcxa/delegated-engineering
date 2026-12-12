@@ -45,7 +45,7 @@ Before convening anything the first officer compares the change's paths with wha
 
 The change is approved and, once built, in force; tasks run under it. One trial at a time per project. The approval already sets `status: trial`, but the trial has not begun while `task` and `baseline` are empty: the change is approved and not yet built. When its development task is done, `task` and `baseline` are written and the trial begins; `after` counts from there.
 
-- **Outputs:** `task` and `baseline` recorded when the development task is done; after `after` closed tasks, `learn.py numbers --since <baseline>` beside what the change expected.
+- **Outputs:** `task` and `baseline` recorded when the development task is done; after `after` closed tasks, `learn.py numbers --since <baseline>` beside what the change expected. Entries written before `returns` counted rejected rounds keep the old count (entries into build after the first), so a trial that spans that change compares the median on a common basis, not across the two.
 
 ### `closed`
 

@@ -718,6 +718,17 @@ class Numbers(Fixture):
         self.assertIn("minutes=60", out)
         self.assertIn("pr=example/service-v2#17 merge=abc1234", out)
 
+    def test_an_inferred_repository_links_review_cards_and_never_changes_the_pull_request_lookup(self):
+        self.git("remote", "add", "origin", "https://github.com/fixture/fork.git")
+        code, out, calls = self.fake_gh("17")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls.split(), ["pr", "view", "17", "--json", "mergedAt,mergeCommit"])
+        self.assertIn("minutes=60", out)
+        self.assertIn("pr=17 merge=abc1234", out)
+        code, out, calls = self.fake_gh("")
+        self.assertEqual((code, calls), (0, ""), out)
+        self.assertIn("pr=none", out)
+
     def test_a_local_merge_names_no_pull_request(self):
         code, out, calls = self.fake_gh("local-merge:abc1234")
         self.assertEqual((code, calls), (0, ""), out)
@@ -812,9 +823,9 @@ class Numbers(Fixture):
             "The first verify REJECTED this head, then Verdict: REJECTED was written in a quote.\n> REJECTED\n- REJECTED in a list\nrejected earlier\n")
         self.card_with("\n## Stage Report: verify\n\nThe earlier round was marked `Verdict: REJECTED` and verify-1.md rejected it.\n"
                        "Verdict: REJECTED by the reader was the old wording.\n")
-        self.built()
+        self.step("dispatch: add-item entering build", "2026-12-06T10:00:00+08:00")
         got, out = self.returns()
-        self.assertEqual(got, "1", out)  # the entries into build, since no verdict line is a rejection
+        self.assertEqual(got, "0", out)  # one entry into build is the fallback, 0; any narrated line read as a verdict adds one
 
     def test_where_the_records_show_no_rejection_the_entries_into_build_still_count(self):
         self.card_with("\n## Stage Report: verify\n\nVerdict: PASSED\n")
@@ -1206,6 +1217,34 @@ class ReturnRounds(Fixture):
         os.chmod(path, 0)
         self.addCleanup(os.chmod, path, 0o600)
         self.assertEqual(self.result(), "unknown")
+
+    def test_a_verdict_on_a_head_counts_and_a_round_written_twice_counts_once(self):
+        self.one_build()
+        self.review("## Review round 1\n\nVerdict: REJECTED on head abc1234.\n")
+        self.assertEqual(self.result(), "1")
+        self.review("## Findings\n\nVerdict: REJECTED on head `abc1234`, round 1, 2026-12-09. One finding: F1.\n\n"
+                    "## Review round 1\n\nVerdict: REJECTED on head abc1234.\n")
+        self.assertEqual(self.result(), "1")
+        self.review("## Findings\n\nVerdict: REJECTED on head `abc1234`, round 1.\n\nVerdict: REJECTED on head `def5678`, round 2.\n")
+        self.assertEqual(self.result(), "2")
+
+    def test_the_first_unnumbered_review_report_is_round_one(self):
+        self.one_build()
+        self.review("## Findings\n\nVerdict: REJECTED at `abc1234` (round 1).\n\n## Stage Report: review\n\nREJECTED. A fault remains.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_a_review_card_is_linked_by_its_pr_and_repository_fields_whatever_its_name(self):
+        self.one_build()
+        self.dev(pr="fixture/add-item#17")
+        self.review("## Review round 1\n\nVerdict: REJECTED\n", name="review-add-item", task="",
+                    repository="fixture/add-item", pr="17")
+        self.assertEqual(self.result(), "1")
+        self.review("## Review round 1\n\nVerdict: REJECTED\n", name="review-add-item", task="",
+                    repository="fixture/another-repo", pr="17")
+        self.assertEqual(self.result(), "0")
+        self.review("## Review round 1\n\nVerdict: REJECTED\n", name="review-add-item", task="",
+                    repository="fixture/add-item", pr="18")
+        self.assertEqual(self.result(), "0")
 
     def make_unreadable(self, path):
         path.chmod(0)
