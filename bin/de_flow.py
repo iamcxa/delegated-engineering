@@ -642,6 +642,11 @@ def holds(text, value):
     return re.search(r"(?<![\w-])" + re.escape(str(value)) + r"(?![\w-])", text) is not None
 
 
+def clause_holds(text, value):
+    lead = re.match(r"`([^`]*)`", text)
+    return lead[1] == str(value) if lead else holds(text, value)
+
+
 def clause_text(key, value, stage, target, tell):
     if key == "feedback-to":
         sentence = tell or f"work rejected at `{stage}` goes back here."
@@ -729,7 +734,7 @@ def flow_loop(args):
             written[key] = text
             continue
         index, old = found[key][0]
-        stays = holds(old, shown[key]) and (key != "feedback-to" or tell is None or f"- **{key}:** {old}" == text)
+        stays = clause_holds(old, shown[key]) and (key != "feedback-to" or tell is None or f"- **{key}:** {old}" == text)
         if not stays:
             line = page.lines[index]
             ops.append((index, 1, [text + line[len(line.rstrip("\r\n")):]]))
@@ -801,7 +806,7 @@ def problems_of(root, name):
                 out.append(f"{relative}: stage {stage}: field {key} has no clause")
             elif key not in state and clauses:
                 out.append(f"{relative}: stage {stage}: clause {key} has no field")
-            elif clauses and not holds(clauses[0], state[key]):
+            elif clauses and not clause_holds(clauses[0], state[key]):
                 out.append(f"{relative}: stage {stage}: clause {key} does not hold the value {quote(state[key])}")
     return out, True
 

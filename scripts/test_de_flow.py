@@ -765,6 +765,28 @@ class FlowWrite(unittest.TestCase):
             self.assertEqual(len([r for r in rows if r[:len(command)] == command]), 1, command)
         self.assertIn(["[root]", "is"], [row[:2] for row in rows])
 
+    def test_a_clause_leading_with_another_value_is_a_problem_and_is_replaced(self):
+        root = self.built()
+        page = self.page(root)
+        good = page.read_text()
+        wrong = good.replace("`2`: at most 2 returns", "`9`: at most 9 (old limit was 2); allow 9 returns")
+        self.assertNotEqual(wrong, good)
+        page.write_text(wrong)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines())), (1, 1))
+        self.ok(root, "flow", "loop", "release", "check", "--rounds", "2")
+        self.assertEqual(page.read_text(), good)
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_a_hand_written_clause_without_a_leading_value_still_passes(self):
+        root = self.built()
+        page = self.page(root)
+        text = page.read_text().replace("`2`: at most 2 returns; after that `on-limit` applies.", "at most 2 returns")
+        page.write_text(text)
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+        self.ok(root, "flow", "loop", "release", "check", "--rounds", "2")
+        self.assertEqual(page.read_text(), text)
+
     def test_a_stage_name_the_reader_cannot_take_is_refused_with_a_reason(self):
         root = self.built()
         for name in ("true", "no", "off", "1a"):
