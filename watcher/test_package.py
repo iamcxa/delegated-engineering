@@ -4142,7 +4142,7 @@ done('unknown command ' + command, 1)
         result = self.metrics.compute(cfg)
         self.assertIn("任務指標 12/08（", self.metrics.activity_line(result, "2026-12-08"))
         built = self.metrics.build_cfg(cfg["repo_root"], cfg["state_dir"], str(self.root / "o2"), env={})
-        self.assertEqual(Path(built["price_table"]), Path(self.metrics.__file__).resolve().parent / "model-prices.json")
+        self.assertEqual(Path(built["price_table"]).resolve(), Path(self.metrics.__file__).resolve().parent / "model-prices.json")
         self.assertEqual(Path(built["review_dir"]), Path(cfg["repo_root"]) / "docs" / "review" / ".spacedock-state")
         moved = self.metrics.build_cfg(cfg["repo_root"], cfg["state_dir"], str(self.root / "o2"),
                                        env={"WATCHER_METRICS_REVIEW_DIR": "/r", "WATCHER_METRICS_PRICES": "/p.json"})
