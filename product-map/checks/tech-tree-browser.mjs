@@ -353,6 +353,15 @@ try {
   await pinch(500, under)
   await pause(200)
   check('a pinch stops at 100%', (await zoomButton().textContent()).includes('100%'))
+  for (const [name, selector] of [['detail panel', '.product-map-detail'], ['shelf', '.map-tool-shelf'], ['header', '.map-header-zoom']]) {
+    const box = await tab.locator(selector).first().boundingBox()
+    const result = await pinch(-20, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    await pause(200)
+    const percent = parseInt(await zoomButton().textContent(), 10)
+    check(`a pinch over the ${name} zooms the drawing, not the page`, result.prevented && result.page === 1 && percent > 100, `${percent}%, default prevented ${result.prevented}, page scale ${result.page}`)
+    await pinch(500, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    await pause(200)
+  }
   const scrolled = () => tab.locator('.tt-stage').evaluate(el => [el.scrollLeft, el.scrollTop].join())
   const panFrom = await scrolled()
   await tab.mouse.move(under.x, under.y)

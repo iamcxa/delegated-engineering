@@ -212,38 +212,42 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
   moving.current = { to: base - need, until: Date.now() + 500 }
   stage.scrollTo({ left: base - need, behavior: behavior(instant) })
  }
- // A trackpad pinch zooms the drawing, never the browser page: Chrome and Firefox send wheel events with ctrlKey, Safari sends gesture events.
+ // A trackpad pinch zooms the drawing, never the browser page, wherever on the 全圖 screen it lands (stage, panels, shelf, header):
+ // Chrome and Firefox send wheel events with ctrlKey, Safari sends gesture events.
  useEffect(() => {
   const stage = stageRef.current
   if (!stage) return
-  const pinch = (factor: number, x: number, y: number, from = zoomRef.current) => {
+  const screen = stage.closest('.product-map-room') ?? stage
+  // Over the stage the pointer is the anchor; over anything else the stage centre is.
+  const pinch = (factor: number, x: number, y: number, over: EventTarget | null, from = zoomRef.current) => {
    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, from * factor))
    const box = stage.getBoundingClientRect()
-   anchor.current = { x: x - box.left, y: y - box.top }
+   const onStage = over instanceof Node && stage.contains(over)
+   anchor.current = onStage ? { x: x - box.left, y: y - box.top } : { x: box.width / 2, y: box.height / 2 }
    zoomRef.current = next
    onZoomRef.current(next)
   }
   const onWheel = (event: WheelEvent) => {
    if (!event.ctrlKey) return
    event.preventDefault()
-   pinch(Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY)
+   pinch(Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY, event.target)
   }
   let start = 1
   const onStart = (event: Event) => { event.preventDefault(); start = zoomRef.current }
   const onChange = (event: Event) => {
    event.preventDefault()
    const { scale, clientX, clientY } = event as Event & { scale: number; clientX: number; clientY: number }
-   pinch(scale, clientX, clientY, start)
+   pinch(scale, clientX, clientY, event.target, start)
   }
-  stage.addEventListener('wheel', onWheel, { passive: false })
-  stage.addEventListener('gesturestart', onStart)
-  stage.addEventListener('gesturechange', onChange)
-  stage.addEventListener('gestureend', onStart)
+  screen.addEventListener('wheel', onWheel as EventListener, { passive: false })
+  screen.addEventListener('gesturestart', onStart)
+  screen.addEventListener('gesturechange', onChange)
+  screen.addEventListener('gestureend', onStart)
   return () => {
-   stage.removeEventListener('wheel', onWheel)
-   stage.removeEventListener('gesturestart', onStart)
-   stage.removeEventListener('gesturechange', onChange)
-   stage.removeEventListener('gestureend', onStart)
+   screen.removeEventListener('wheel', onWheel as EventListener)
+   screen.removeEventListener('gesturestart', onStart)
+   screen.removeEventListener('gesturechange', onChange)
+   screen.removeEventListener('gestureend', onStart)
   }
  }, [])
  // The point under the fingers stays put while the drawing scales around it.
