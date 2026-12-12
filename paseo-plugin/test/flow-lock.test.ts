@@ -163,3 +163,48 @@ test('while a write runs no other workflow can be opened, so its note and its dr
   assert.equal((await calls()).length, sofar + 1);
   assert.deepEqual([stage('other', 'review').tell, stage('release', 'check').tell], [said, said]);
 });
+
+test('a write that fails to return an answer lifts the lock and says so', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  line(root, 'release', 'check');
+  await slowTool(t, folder, 0);
+  const session = new FlowSession({ ...panelServer(root), act: async () => { await pause(200); throw new Error('no answer'); } });
+  await session.load();
+  const view = await loadView();
+  await session.open('release');
+  await session.pickLoop('check');
+  const asked = session.pickLimit('ask');
+  await pause(50);
+  assert.equal(session.locked, true);
+  await asked;
+  assert.deepEqual([session.locked, byId(view(session), 'flow-note-refused').length, byId(view(session), 'flow-busy').length], [false, 1, 0]);
+});
+
+test('a click on another control while a typed value is being written is not taken, and the value is written once', async t => {
+  const { session, draw, press, settled, stage, calls } = await locked(t, 0.6, root => {
+    line(root, 'release', 'check');
+    de(root, 'loop', 'release', 'check', '--on-limit', 'ask');
+  });
+  await press('flow-card-release');
+  await press('flow-stage-check');
+  const leave = async (id: string, value: string) => {
+    (byId(draw(), id)[0].props.onChangeText as (value: string) => void)(value);
+    const written = (byId(draw(), id)[0].props.onBlur as () => unknown)();
+    await press('flow-limit-close-rejected');
+    assert.deepEqual([session.locked, byId(draw(), 'flow-busy').length, byId(draw(), 'flow-limit-close-rejected')[0].props.disabled], [true, 1, true]);
+    await written;
+    await settled();
+  };
+  const said = 'send the log too';
+  await leave('flow-tell', said);
+  assert.deepEqual(lastArguments(await calls(), 9), [`--tell ${said}`]);
+  await leave('flow-rounds', '7');
+  assert.deepEqual(lastArguments(await calls(), 9), [`--tell ${said}`, '--rounds 7']);
+  const now = stage('release', 'check');
+  assert.deepEqual([now.tell, now.rounds, now['on-limit']], [said, 7, 'ask']);
+  await press('flow-limit-close-rejected');
+  await settled();
+  assert.equal(stage('release', 'check')['on-limit'], 'close-rejected');
+});

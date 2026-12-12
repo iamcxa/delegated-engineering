@@ -85,7 +85,7 @@ test('nine stages with two lines to one target scroll sideways and neither stage
   const sorted = lefts.map(style => style.left).sort((a, b) => a - b);
   assert.ok(sorted.every((left, index) => index === 0 || left - sorted[index - 1] >= lefts[0].width));
   assert.equal(byId(drawn, 'flow-stages')[0].props.horizontal, true);
-  assert.deepEqual(ids(drawn, 'flow-line-hit-'), ['flow-line-hit-lint', 'flow-line-hit-check']);
+  assert.deepEqual(ids(drawn, 'flow-line-hit-'), ['flow-line-hit-check', 'flow-line-hit-lint']);
   const [inner, outer] = ['lint', 'check'].map(name => byId(drawn, `flow-line-hit-${name}`)[0].props.style as { left: number; height: number });
   assert.notEqual(inner.left, outer.left);
   assert.ok(outer.height > inner.height);

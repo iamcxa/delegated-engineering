@@ -189,6 +189,18 @@ try {
       await node('flow-rounds-less').click();
       await node('flow-rounds-less').click();
       await page.getByText('最多修 2 輪').waitFor();
+      slow = 1500;
+      await node('flow-rounds').fill('3');
+      const other = await node('flow-limit-close-rejected').boundingBox();
+      await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2);
+      await node('flow-busy').waitFor();
+      assert.equal(await node('flow-limit-close-rejected').getAttribute('aria-disabled'), 'true');
+      await node('flow-busy').waitFor({ state: 'detached' });
+      slow = 0;
+      assert.equal(calls.at(-1), 'rounds 3');
+      assert.equal(await node('flow-limit-close-rejected').getAttribute('aria-checked'), 'false');
+      await node('flow-rounds-less').click();
+      await page.getByText('最多修 2 輪').waitFor();
       git('add', '.');
       git('commit', '-m', 'Record demo page');
       await node('flow-tell').fill('把沒過的檢查修好再送回來');
@@ -214,7 +226,7 @@ try {
       const file = join(project, 'docs', 'release', 'README.md');
       const whole = await readFile(file, 'utf8');
       assert.equal(execFileSync(de, ['flow', 'check', 'release'], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }), 'ok\n');
-      assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds 2', 'on-limit', 'rounds 3', 'rounds 4', 'rounds 2', 'tell']);
+      assert.deepEqual(calls, ['add', 'stage', 'back-to', 'rounds 2', 'on-limit', 'rounds 3', 'rounds 4', 'rounds 2', 'rounds 3', 'rounds 2', 'tell']);
       const held = await node('flow-rounds-state').innerText();
       await writeFile(file, whole.replace('### `check`', '### `checked`'));
       await enter('flow-rounds', '3');
@@ -238,6 +250,11 @@ try {
       for (const name of ['prepare', 'build', 'test', 'lint', 'verify', 'publish', 'announce']) await addStage(name);
       await drawLine('lint', 'prepare');
       await drawLine('verify', 'prepare');
+      const covered = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="flow-line-label-"]')].filter(label => {
+        const box = label.getBoundingClientRect();
+        return !label.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }).map(label => label.dataset.testid));
+      assert.deepEqual(covered, [], 'a line label lies under something else');
       await shot('nine-stages');
       await writeFile(join(project, 'docs', 'learn', 'README.md'), Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0x0a]));
       await node('flow-back').click();

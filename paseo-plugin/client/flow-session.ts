@@ -226,7 +226,12 @@ export class FlowSession {
     return this.through(() => this.set({ naming: false, name: '', nameError: '', slot: false, stageName: '', stageError: '', draw: null, drawError: '', rounds: null, rowError: {} }));
   }
 
-  setRounds(rounds: string) { if (!this.ui.busy) this.set({ rounds }); }
+  setRounds(rounds: string) {
+    if (this.ui.busy) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.set({ rounds });
+  }
   nudgeRounds(by: number) {
     const loop = this.loop;
     if (!loop || !this.ready || this.ui.busy) return;

@@ -166,7 +166,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
                   </View>
                 </View>
               );
-            })}
+            }).reverse()}
             {ui.slot ? (
               <View testID="flow-slot-open" style={{ ...dashed, backgroundColor: colors.surface1, position: 'absolute', left: x(count - 1), top: rowTop, width: stageWide, height: stageHigh, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                 <TextInput testID="flow-stage-name" value={ui.stageName} onChangeText={value => session.setStageName(value)} placeholder="階段名稱"
