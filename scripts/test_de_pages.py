@@ -93,6 +93,18 @@ class PagesWrite(unittest.TestCase):
         self.assertIn("first difference at line", run.stdout)
         self.assertEqual(self.write("--force").returncode, 0)
 
+    def test_a_backup_folder_linked_out_of_the_project_is_not_followed(self):
+        self.assert_ok(self.write())
+        outside = self.project.parent / "outside"
+        outside.mkdir()
+        (self.project / ".delegated-engineering-backup").symlink_to(outside)
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(self.snapshot(), before)
+
     def test_an_older_releases_page_is_overwritten_and_backed_up(self):
         old = self.page("dev").read_bytes().replace(b"migrations-path: none", b"migrations-path: db/migrations")
         self.page("dev").write_bytes(old)
