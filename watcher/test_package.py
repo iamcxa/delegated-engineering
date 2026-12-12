@@ -2283,12 +2283,13 @@ else:
 
     def test_clean_install_and_update(self):
         first = self.install()
+        self.assertTrue((self.prefix / "current" / "model-prices.json").is_file(), "the program's price table travels with it")
         self.assertIn("watcher last ran: NEVER", self.cli("list"))
         self.assertFalse((self.instance / "state").exists())
         self.assertEqual(first, self.install())
         source = self.root / "updated source"
         source.mkdir()
-        for path in ("watcher", "seat_directory.py", "metrics.py", "install.py"):
+        for path in ("watcher", "seat_directory.py", "metrics.py", "model-prices.json", "install.py"):
             (source / path).write_bytes((PACKAGE / path).read_bytes())
         with (source / "watcher").open("a") as changed:
             changed.write("\n# update fixture\n")
@@ -4049,6 +4050,96 @@ done('unknown command ' + command, 1)
         self.assertEqual(rows["gamma"]["tokens_by_model"], {"claude-opus-5-5": 10, "gpt-6.2-astra": 650, "unknown": 10},
                          "a record that names no model is kept under 'unknown', not dropped")
         self.assertEqual(rows["alpha"]["tokens_by_model"]["claude-opus-5-5"], 10)
+
+    def outcome_cfg(self):
+        cfg = self.dispatch_cfg()
+        reviews = self.root / "review-cards"
+        (reviews / "_archive").mkdir(parents=True)
+        for name, task, pr, rnd in (("pr-5.md", "alpha", "5", "4"), ("_archive/pr-5b.md", "alpha", "5", "2"),
+                                    ("public-pr-5.md", "beta", "5", "8"), ("small-pr-5.md", "", "5", "9"), ("public-pr-6.md", "", "6", "3"),
+                                    ("pr-6.md", "alpha", "6", "9"), ("pr-7.md", "gamma", "7", "")):
+            (reviews / name).write_text("---\ntitle: Review\ntask: %s\npr: %s\nround: %s\n---\nround: 7\n" % (task, pr, rnd))
+        prices = self.root / "prices.json"
+        full = lambda i, o, r, w: {"input": i, "output": o, "cache_read": r, "cache_write_5m": w}
+        prices.write_text(json.dumps({"prices": {"unknown": full(1000, 10000, 100, 2000), "claude-opus-5-5": full(1000, 10000, 100, 2000),
+                                                 "bad": {"input": 1}}}))
+        cfg.update(review_dir=str(reviews), price_table=str(prices))
+        return cfg
+
+    def compute_outcome(self):
+        cfg = self.outcome_cfg()
+        return self.metrics.compute(cfg)
+
+    def test_outcome_review_round_is_the_round_of_the_review_card_with_the_same_pr_that_names_the_task(self):
+        rows = {r["slug"]: r for r in self.compute_outcome()["tasks"]}
+        self.assertEqual(rows["alpha"]["review_round"], 4, "the highest round among its own cards, archived included; beta's card of PR 5 is not its")
+        self.assertEqual(rows["beta"]["review_round"], 3, "PR 6: alpha's card is another task's; the card naming no task is the one left")
+        self.assertIsNone(rows["gamma"]["review_round"], "a card with no round says nothing")
+
+    def test_outcome_review_round_is_null_without_a_review_folder(self):
+        cfg = self.outcome_cfg()
+        cfg["review_dir"] = None
+        self.assertTrue(all(r["review_round"] is None for r in self.metrics.compute(cfg)["tasks"]))
+
+    def test_outcome_cost_prices_the_four_token_kinds_of_each_dispatch_and_is_null_when_any_model_has_no_price(self):
+        cfg = self.outcome_cfg()
+        rows = {r["slug"]: r for r in self.metrics.compute(cfg)["tasks"]}
+        self.assertEqual(rows["alpha"]["cost_usd"], 13.028)
+        self.assertIsNone(rows["beta"]["cost_usd"], "one dispatch spans two models and another is unpriced")
+        self.assertIsNone(rows["gamma"]["cost_usd"], "gpt-6.2-astra has no price")
+        cfg["price_table"] = str(self.root / "no-such-prices.json")
+        self.assertTrue(all(r["cost_usd"] is None for r in self.metrics.compute(cfg)["tasks"]))
+
+    def test_outcome_cost_ignores_a_price_entry_with_a_number_missing(self):
+        cfg = self.outcome_cfg()
+        dispatch = {"tokens_by_model": {"bad": 1}, "tokens": {"input": 1, "output": 0, "cache_read": 0, "cache_creation": 0}}
+        prices = self.metrics.load_prices(cfg["price_table"])
+        self.assertNotIn("bad", prices)
+        self.assertIsNone(self.metrics.task_cost([dispatch], prices))
+
+    def test_outcome_cost_of_the_shipped_price_table_has_a_dated_cited_entry_for_each_price(self):
+        self.metrics_cfg()
+        table = json.loads((PACKAGE / "model-prices.json").read_text())
+        priced = self.metrics.load_prices(str(PACKAGE / "model-prices.json"))
+        self.assertTrue(priced)
+        for model in priced:
+            self.assertRegex(table["prices"][model]["as_of"], r"^\d{4}-\d{2}-\d{2}$")
+            self.assertTrue(table["prices"][model]["source"])
+
+    def test_outcome_use_rate_counts_tokens_of_dispatches_whose_stage_is_new_to_the_task(self):
+        self.metrics_cfg()
+
+        def d(at, stage, n):
+            return {"at": at, "stage": stage, "tokens_by_model": {"m": n} if n else None}
+        mine = [d("2026-12-08T13:00", "build", 30), d("2026-12-08T10:00", "build", 100), d("2026-12-08T11:00", "verify", 50),
+                d("2026-12-08T12:00", "review", 20), d("2026-12-08T14:00", "verify", 0)]
+        self.assertEqual(self.metrics.use_rate(mine), 0.85, "170 of 200: the later build is a repeat, in time order not list order")
+        self.assertIsNone(self.metrics.use_rate(mine + [d("2026-12-08T15:00", None, 5)]), "a dispatch with tokens and no stage")
+        self.assertEqual(self.metrics.use_rate(mine + [d("2026-12-08T15:00", None, 0)]), 0.85, "no tokens, nothing unknown")
+        self.assertIsNone(self.metrics.use_rate([]))
+        self.assertIsNone(self.metrics.use_rate([d("2026-12-08T10:00", "build", 0)]))
+
+    def test_outcome_use_rate_reaches_the_task_rows(self):
+        rows = {r["slug"]: r for r in self.compute_outcome()["tasks"]}
+        self.assertEqual(rows["beta"]["use_rate"], 0.75)
+        self.assertIsNone(rows["alpha"]["use_rate"], "one of its dispatches with tokens has no stage")
+
+    def test_outcome_coverage_is_shares_per_day_and_overall(self):
+        result = self.compute_outcome()
+        self.assertEqual(result["all"]["coverage"], {"tasks_with_tokens": 1.0, "dispatches_with_slug": 0.75})
+        self.assertEqual([d["coverage"] for d in result["days"]], [result["all"]["coverage"]])
+        rows = [{"tokens_by_model": {"m": 1}}, {"tokens_by_model": None}, {"tokens_by_model": {"m": 2}}]
+        self.assertEqual(self.metrics.coverage(rows, [{"slug": "a"}, {"slug": None}, {"slug": None}, {"slug": None}]),
+                         {"tasks_with_tokens": 0.667, "dispatches_with_slug": 0.25})
+        self.assertEqual(self.metrics.coverage([], []), {"tasks_with_tokens": None, "dispatches_with_slug": None})
+
+    def test_outcome_the_activity_line_is_unchanged_and_the_default_sources_sit_beside_the_program(self):
+        cfg = self.outcome_cfg()
+        result = self.metrics.compute(cfg)
+        self.assertIn("任務指標 12/08（", self.metrics.activity_line(result, "2026-12-08"))
+        built = self.metrics.build_cfg(cfg["repo_root"], cfg["state_dir"], str(self.root / "o2"), env={})
+        self.assertEqual(Path(built["price_table"]), PACKAGE / "model-prices.json")
+        self.assertEqual(Path(built["review_dir"]), Path(cfg["repo_root"]) / "docs" / "review" / ".spacedock-state")
 
     def test_dispatches_the_run_writes_the_ledger_and_the_work_orders_beside_the_metrics(self):
         cfg = self.dispatch_cfg()
