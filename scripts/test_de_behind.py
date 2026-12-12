@@ -89,8 +89,9 @@ class Behind(unittest.TestCase):
         hand_edited = edited.read_bytes()
         run = self.run_check()
         self.assertEqual(len(run.stdout.splitlines()), 1)
-        (backup_dir,) = (self.project / ".delegated-engineering-backup").iterdir()
-        self.assertTrue(run.stdout.rstrip().endswith(str(backup_dir.relative_to(self.project))))
+        (backup_dir,) = [p for p in (self.project / ".delegated-engineering-backup").iterdir() if p.is_dir()]
+        # reader: bin/de_behind.py
+        self.assertTrue(run.stdout.rstrip().endswith(f"{backup_dir.relative_to(self.project)}; commit them on their own, before other work"))
         self.assertEqual([p.name for p in backup_dir.iterdir()], ["dev.README.md"])
         self.assertEqual((backup_dir / "dev.README.md").read_bytes(), hand_edited)
         self.assertNotEqual(edited.read_bytes(), hand_edited)
