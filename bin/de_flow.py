@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -11,7 +12,9 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
 
   --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}
 
-Unquoted text with spaces (label: the head is pinned) is read as a string.
+Unquoted values: true, false, integers, decimals, or text of letters, digits, spaces and _ . / -
+starting with a letter (label: the head is pinned); other words such as null, yes, no, on and off,
+signs, exponents, dates and symbols must be quoted. Anything else is refused.
 
 Exit codes: 0 printed (no workflow prints `no workflow under docs/`), 2 a page
 holds a line the reader does not know (file, line number and line go to stderr,
@@ -47,20 +50,28 @@ def quoted(match):
     return match[2].replace("''", "'")
 
 
-def scalar(text):
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*[a-z0-9]")
+SPECIAL = {"null", "~", "yes", "no", "on", "off", "y", "n", "true", "false", "nan", "inf"}
+PLAIN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 _./-]*")
+
+
+def scalar(text, nested=True):
     text = text.strip()
-    if text.startswith("[") and text.endswith("]"):
+    if nested and text.startswith("[") and text.endswith("]"):
         return flow_list(text[1:-1])
     if text in ("true", "false"):
         return text == "true"
-    if re.fullmatch(r"-?\d+", text):
+    if re.fullmatch(r"-?(0|[1-9][0-9]*)", text):
         return int(text)
-    if re.fullmatch(r"-?\d+\.\d+", text):
-        return float(text)
+    if re.fullmatch(r"-?(0|[1-9][0-9]*)\.[0-9]+", text):
+        number = float(text)
+        if math.isinf(number):
+            raise ValueError(text)
+        return number
     match = QUOTED.fullmatch(text)
     if match:
         return quoted(match)
-    if BARE.fullmatch(text):
+    if PLAIN_TEXT.fullmatch(text) and text.lower() not in SPECIAL:
         return text
     raise ValueError(text)
 
@@ -79,7 +90,7 @@ def flow_list(inner):
         else:
             end = inner.find(",", pos)
             end = len(inner) if end < 0 else end
-            items.append(scalar(inner[pos:end]))
+            items.append(scalar(inner[pos:end], nested=False))
             pos = end
         while pos < len(inner) and inner[pos] == " ":
             pos += 1
@@ -91,7 +102,7 @@ def flow_list(inner):
 
 
 def read_stages(lines, first_line):
-    out, section, item, inside, seen = {}, None, None, False, False
+    out, section, item, inside, seen, stages_line = {}, None, None, False, False, None
     section_line, entry_lines = {}, {"states": [], "transitions": []}
     for number, line in enumerate(lines, first_line):
         try:
@@ -107,6 +118,7 @@ def read_stages(lines, first_line):
                     if line.rstrip() != "stages:" or seen:
                         raise ValueError(line)
                     seen = True
+                    stages_line = (number, line)
                 continue
             if not inside:
                 continue
@@ -153,9 +165,9 @@ def read_stages(lines, first_line):
         if not empty and not out[name]:
             raise PageError((number, line))
     if "states" not in out:
-        raise PageError((first_line, "stages: has no states:"))
+        raise PageError(stages_line)
     for state, (number, line) in zip(out["states"], entry_lines["states"]):
-        if "name" not in state:
+        if not (isinstance(state.get("name"), str) and NAME.fullmatch(state["name"])):
             raise PageError((number, line))
     for move, (number, line) in zip(out.get("transitions", []), entry_lines["transitions"]):
         if "from" not in move or "to" not in move:
@@ -190,12 +202,20 @@ def read_workflows(root):
     return flows
 
 
-def show(flow):
-    if isinstance(flow, bool):
-        return "true" if flow else "false"
-    if isinstance(flow, list):
-        return "[" + ", ".join(show(part) for part in flow) + "]"
-    return str(flow)
+def show(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", value) and not isinstance(
+            scalar_or_text(value), (bool, int, float)):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def scalar_or_text(value):
+    try:
+        return scalar(value, nested=False)
+    except ValueError:
+        return value
 
 
 def render(flows):
@@ -209,7 +229,7 @@ def render(flows):
             out.append(f"    {state['name']}" + (f"  {fields}" if fields else ""))
         out.append("  lines:")
         for line in flow["lines"]:
-            label = f"  \"{line['label']}\"" if "label" in line else ""
+            label = f"  {show(line['label'])}" if "label" in line else ""
             out.append(f"    {line['from']} -> {line['to']}  {line['kind']}{label}")
         blocks.append("\n".join(out))
     return "\n\n".join(blocks)
@@ -238,5 +258,5 @@ def flow_show(plugin_root, args):
     except (OSError, UnicodeError) as error:
         print(f"cannot read a workflow page: {error}", file=sys.stderr)
         return 2
-    print(json.dumps({"workflows": flows}, ensure_ascii=False) if as_json else render(flows))
+    print(json.dumps({"workflows": flows}, ensure_ascii=False, allow_nan=False) if as_json else render(flows))
     return 0

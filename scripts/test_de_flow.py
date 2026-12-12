@@ -164,45 +164,87 @@ class FlowShow(unittest.TestCase):
         return json.loads(result.stdout)["workflows"]
 
     def test_tab_before_entry_or_property_is_refused(self):
-        self.refused(self.page("    - name: a\n\t- name: b\n"), 7)
-        self.refused(self.page("    - name: a\n    - name: b\n\tfeedback-to: a\n"), 8)
+        self.refused(self.page("    - name: aa\n\t- name: bb\n"), 7)
+        self.refused(self.page("    - name: aa\n    - name: bb\n\tfeedback-to: aa\n"), 8)
 
     def test_stray_unindented_line_in_block_is_refused(self):
-        self.refused(self.page("    - name: a\nstray\n    - name: b\n"), 7)
+        self.refused(self.page("    - name: aa\nstray\n    - name: bb\n"), 7)
 
     def test_block_ends_at_a_top_level_key(self):
-        flows = self.only(self.page("    - name: a\n", "other: 1\n---\n"))
-        self.assertEqual([s["name"] for s in flows[0]["stages"]], ["a"])
+        flows = self.only(self.page("    - name: aa\n", "other: 1\n---\n"))
+        self.assertEqual([s["name"] for s in flows[0]["stages"]], ["aa"])
 
     def test_stages_block_is_validated(self):
         self.assertEqual(self.only(self.page("").replace("  states:\n", "  states: []\n"))[0]["stages"], [])
         self.refused("---\nstages:\n  defaults:\n    concurrency: 1\n---\n", 2)
         self.refused(self.page(""), 5)
         self.refused("---\nstages: false\n---\n", 2)
-        self.refused(self.page("    - name: a\n", "  states:\n    - name: b\n---\n"), 7)
-        self.refused(self.page("    - name: a\n", "  defaults:\n    x: 1\n---\n"), 7)
-        self.refused(self.page("    - name: a\n      gate: true\n      gate: false\n"), 8)
-        self.refused(self.page("    - name: a\n    - gate: true\n"), 7)
+        self.refused(self.page("    - name: aa\n", "  states:\n    - name: bb\n---\n"), 7)
+        self.refused(self.page("    - name: aa\n", "  defaults:\n    x: 1\n---\n"), 7)
+        self.refused(self.page("    - name: aa\n      gate: true\n      gate: false\n"), 8)
+        self.refused(self.page("    - name: aa\n    - gate: true\n"), 7)
 
     def test_scalars_are_parsed_or_refused(self):
-        stage = self.only(self.page("    - name: a\n      n: 1.5\n      q: \"x\\\"y\\nz\"\n      r: 'it''s'\n"
+        stage = self.only(self.page("    - name: aa\n      n: 1.5\n      q: \"x\\\"y\\nz\"\n      r: 'it''s'\n"
                                     "      l: [\"a,b\", c]\n"))[0]["stages"][0]
         self.assertEqual((stage["n"], stage["q"], stage["r"], stage["l"]), (1.5, 'x"y\nz', "it's", ["a,b", "c"]))
         for value in ("[a,, b]", "[a,]", '"bad\\q"', '"open'):
             with self.subTest(value=value):
-                self.refused(self.page(f"    - name: a\n      k: {value}\n"), 7)
+                self.refused(self.page(f"    - name: aa\n      k: {value}\n"), 7)
 
     def test_closing_line_at_end_of_file_and_crlf(self):
-        flows = self.only(self.page("    - name: a\n", "---"))
+        flows = self.only(self.page("    - name: aa\n", "---"))
         self.assertEqual(len(flows), 1)
-        crlf = self.page("    - name: a\n    - name: b\n      feedback-to: a\n").replace("\n", "\r\n")
+        crlf = self.page("    - name: aa\n    - name: bb\n      feedback-to: aa\n").replace("\n", "\r\n")
         root = self.project(p=crlf)
         (root / "docs/p/README.md").write_bytes(crlf.encode())
         flows = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
-        self.assertEqual(flows[0]["lines"][-1], {"from": "b", "to": "a", "kind": "feedback-to"})
+        self.assertEqual(flows[0]["lines"][-1], {"from": "bb", "to": "aa", "kind": "feedback-to"})
 
     def test_help_names_unquoted_text(self):
         self.assertIn("head is pinned", run(ROOT, "flow", "--help").stdout)
+
+    ODD = ["+1.5", "1.0e+3", "1e3", "-1e-3", "0x1F", "0o17", "017", "00", ".5", "5.", ".inf", "-.inf", ".nan",
+           "2026-12-12", "12:30", "a: b", "x # y", "&anchor", "*alias", "!tag", "|", ">", "{a: b}", "null", "~",
+           "Yes", "NO", "on", "Off", "y", "N", "True", "NaN", "inf", "1" + "0" * 400 + ".5", "-", "1_000", "a,b",
+           "[a, [b]]", "[a, ]", "9x", "é"]
+
+    def test_odd_scalars_are_refused(self):
+        for value in self.ODD:
+            with self.subTest(value=value):
+                self.refused(self.page(f"    - name: aa\n      k: {value}\n"), 7)
+
+    def test_accepted_unquoted_values(self):
+        stage = self.only(self.page("    - name: aa\n      a: 0\n      b: -12\n      c: 0.5\n      d: -3.25\n"
+                                    "      e: the head is pinned\n      f: x_1.y/z-w\n      g: [a b, 2, 'q']\n"))[0]["stages"][0]
+        self.assertEqual([stage[k] for k in "abcdefg"], [0, -12, 0.5, -3.25, "the head is pinned", "x_1.y/z-w", ["a b", 2, "q"]])
+
+    def test_text_form_is_unambiguous(self):
+        page = self.page('    - name: aa\n      k: ["a, b"]\n      m: [a, b]\n      n: "x\\ny"\n      t: "true"\n      u: "12"\n'
+                         '      v: the head\n  transitions:\n    - from: aa\n      to: aa\n      label: "two\\nlines"\n')
+        out = run(self.project(p=page), "flow", "show").stdout
+        for expect in ('k=["a, b"]', 'm=["a", "b"]', 'n="x\\ny"', 't="true"', 'u="12"', 'v="the head"',
+                       'transition  "two\\nlines"'):
+            self.assertIn(expect, out)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("    aa  ")]), 1)
+
+    def test_json_is_strict(self):
+        text = self.project(p=self.page("    - name: aa\n      k: 1.5\n")) 
+        out = run(text, "flow", "show", "--json").stdout
+        json.loads(out, parse_constant=lambda c: self.fail(c))
+
+    def test_stage_names_are_constrained(self):
+        for name in ("A", "a", "-a", "a-", "a b", "1.5", "a_b", "true"):
+            with self.subTest(name=name):
+                self.refused(self.page(f"    - name: {name}\n"), 6)
+        self.assertTrue(self.only(self.page("    - name: a1-b2\n")))
+
+    def test_defaults_are_optional_and_missing_states_is_reported_at_stages(self):
+        flows = self.only("---\nstages:\n  states:\n    - name: aa\n---\n")
+        self.assertEqual(flows[0]["stages"], [{"name": "aa"}])
+        self.refused("---\ntitle: x\nstages:\n  defaults:\n    concurrency: 1\n---\n", 3)
+        result = run(self.project(p="---\ntitle: x\nstages:\n  defaults:\n    concurrency: 1\n---\n"), "flow", "show")
+        self.assertEqual(result.stderr, "docs/p/README.md:3: stages:\n")
 
 
 if __name__ == "__main__":
