@@ -135,11 +135,12 @@ def pages_write(plugin_root, args):
     for workflow, found in edited:
         backup = backup or project / BACKUP / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         saved = backup / f"{workflow}.README.md"
-        if not saved.resolve().is_relative_to(project):
+        ignore = project / BACKUP / ".gitignore"
+        if not saved.resolve().is_relative_to(project) or not ignore.resolve().is_relative_to(project):
             raise ValueError(f"{BACKUP}: links outside the project; no page was written")
         saved.parent.mkdir(parents=True, exist_ok=True)
         saved.write_bytes(paths[workflow].read_bytes())
-        (project / BACKUP / ".gitignore").write_text("*\n", encoding="utf-8")
+        ignore.write_text("*\n", encoding="utf-8")
         print(f"replaced docs/{workflow}/README.md; the old page is {saved.relative_to(project)}; {found}")
 
     changed = [workflow for workflow in WORKFLOWS if new[workflow] != current[workflow]]

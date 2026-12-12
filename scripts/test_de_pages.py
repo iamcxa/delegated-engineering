@@ -137,6 +137,19 @@ class PagesWrite(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_gitignore_linked_out_of_the_project_is_not_followed(self):
+        self.assert_ok(self.write())
+        outside = self.project.parent / "outside.txt"
+        outside.write_text("keep")
+        (self.project / ".delegated-engineering-backup").mkdir()
+        (self.project / ".delegated-engineering-backup" / ".gitignore").symlink_to(outside)
+        self.page("review").write_text(self.page("review").read_text() + "\nOurs.\n")
+        before = self.snapshot()
+        run = self.write()
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertEqual(outside.read_text(), "keep")
+        self.assertEqual(self.snapshot(), before)
+
     def test_an_older_releases_page_is_overwritten_and_backed_up(self):
         old = self.page("dev").read_bytes().replace(b"migrations-path: none", b"migrations-path: db/migrations")
         self.page("dev").write_bytes(old)
