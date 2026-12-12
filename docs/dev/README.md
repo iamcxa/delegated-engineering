@@ -39,7 +39,7 @@ A repository adopts this file as `docs/dev/README.md`. One task is one outcome h
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minutes, set at `scope`). Nothing on the card counts anything: the task's numbers are derived at `learn` from commits, gate records, the pull request and the review card (`scripts/learn.py evidence`).
+Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minutes, set at `scope`), `builder` (the worker that built it, written at build dispatch) and `captain_tried` (`yes|no`, `no` until the Captain says he tried it). Nothing on the card counts anything: the task's numbers are derived at `learn` from commits, gate records, the pull request and the review card (`scripts/learn.py evidence`).
 
 ## Stages
 
@@ -56,7 +56,7 @@ The first officer states the task and he confirms it (PROTOCOL 4), unless he alr
 
 ### `build`
 
-When the task adds a migration or an architecture decision record (ADR), the first officer follows `delegated-engineering:number-guards` at build dispatch and records the printed `Migration: NNNN` or `ADR: NNNN` under the card's `## Number guards`. For a binding ruling, follow `delegated-engineering:decision-records`. Set `migrations-path:` to the project's migration directory when it has one.
+When the build is dispatched, the first officer writes `builder: <the dispatched worker's name>` and `captain_tried: no` in the card's frontmatter; if a later round is built by a different worker, it updates `builder:` to that worker. When the task adds a migration or an architecture decision record (ADR), the first officer follows `delegated-engineering:number-guards` at build dispatch and records the printed `Migration: NNNN` or `ADR: NNNN` under the card's `## Number guards`. For a binding ruling, follow `delegated-engineering:decision-records`. Set `migrations-path:` to the project's migration directory when it has one.
 
 A worker writes an owed ADR with its reserved number following `delegated-engineering:read-adr` `writing.md`, and reports `ADR: <number>` and its path or `ADR: none owed`. The worker builds the outcome in its own worktree and opens a Draft pull request.
 
@@ -100,7 +100,7 @@ After the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh w
 
 Terminal, reached with `spacedock merge guard <slug> --verdict passed --workflow-dir docs/dev`, which sets `completed` and archives the card. Before the close, the first officer runs `python3 scripts/close_cleanup.py <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` for the task's pull request) and pastes its output into the task's card, never into a pull request. It removes what is pushed and clean and names what it keeps and why; the first officer archives the Paseo agents it prints.
 
-A task whose scope has a `Handoff:` line is handed on after `learn` and before `merge guard`: the first officer adds a Progress ticket titled 「待你試玩：<plan>（方向）」 for a `Handoff: direction` line and 「待你試玩：<plan>（成果）」 for a `Handoff: outcome` line, that holds the start command, how to try each `Walk: user` line and the known limits, then records `Handed: direction|outcome | <ticket> | <walk report path>` on the card, one line for each `Handoff:` line. Before `done` the first officer runs `${CLAUDE_PLUGIN_ROOT}/bin/de check handoff <card>`; anything but `ok` holds it. Nothing waits for the Captain.
+A task whose scope has a `Handoff:` line is handed on after `learn` and before `merge guard`: the first officer records `Ran: direction|outcome | <who ran it end to end, not its builder> | <walk report path>` on the card outside `## Scope`, one line for each `Handoff:` line, and dispatches a stand-in to run it when no one else has. The card's frontmatter names its builder as `builder:`, written when the build is dispatched, and carries `captain_tried: yes|no`, `no` by default and `yes` only on the Captain's word that he tried it. No separate ticket is opened; the task's own Progress ticket shows both marks. At close the first officer also updates the task's Progress ticket note with the `Ran:` who-field and `captain_tried`. Before `done` the first officer runs `${CLAUDE_PLUGIN_ROOT}/bin/de check handoff <card>`; anything but `ok` holds it, and a `Ran:` line naming the builder or a card with no `builder:` is refused. Nothing waits for the Captain.
 
 ## Small changes
 
