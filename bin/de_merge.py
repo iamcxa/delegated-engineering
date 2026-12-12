@@ -38,6 +38,7 @@ def merge(plugin_root, args):
                 or '..' in base or any(part == '.' for part in base.split('/'))):
             raise ValueError('cannot read base branch')
         # GitHub answers a tag of the same name when the branch is gone; the full ref makes that a 404. Not tested against GitHub.
+        # An answer nested too deep to parse is left untested; it returns 2 before the merge call.
         result = subprocess.run(['gh', 'api', f'repos/{repo}/compare/refs/heads/{base}...{head}'],
                                 capture_output=True, text=True, timeout=60)
         if result.returncode:
@@ -45,7 +46,7 @@ def merge(plugin_root, args):
         behind = json.loads(result.stdout)['behind_by']
         if isinstance(behind, bool) or not isinstance(behind, int) or behind < 0:
             raise ValueError('cannot read comparison')
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, subprocess.TimeoutExpired):
         print('cannot run gh or read its answer', file=sys.stderr)
         return 2
     if behind:
