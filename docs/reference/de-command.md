@@ -110,7 +110,7 @@ de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit a
 de flow check <workflow> [root]
 ```
 
-Exit codes: 0 done, 1 `check` found a problem, 2 refused, cannot read or write, or wrong arguments. `de flow --help` gives the values and rules of each command.
+Exit codes: 0 done, 1 `check` found a problem, 2 refused, cannot read or write, or wrong arguments. Run `de flow --help` for command usage.
 
 ### `de check behind <project>`
 
