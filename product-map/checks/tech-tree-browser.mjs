@@ -323,6 +323,51 @@ try {
   await shot('tree-zoom-130')
   await tab.getByTestId('tech-tree.zoom-fit').click()
   check('縮放至全部 goes back to 100%', (await zoomButton().textContent()).includes('100%'))
+  // A trackpad pinch reaches the page as wheel events with ctrlKey; it must scale the drawing, never the browser page.
+  const pinch = (deltaY, at) => tab.evaluate(({ deltaY, at }) => {
+    const stage = document.querySelector('.tt-stage')
+    const event = new WheelEvent('wheel', { deltaY, ctrlKey: true, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y })
+    const hit = document.elementFromPoint(at.x, at.y)
+    ;(hit ?? stage).dispatchEvent(event)
+    return { prevented: event.defaultPrevented, page: window.visualViewport.scale }
+  }, { deltaY, at })
+  const middle = async id => { const b = await node(id).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  // A card whose middle is painted by the stage itself, not by the detail panel floating over it.
+  let free = null
+  for (const id of ids) {
+    if (!await node(id).count()) continue
+    const at = await middle(id)
+    if (await tab.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.tt-stage'), at)) { free = id; break }
+  }
+  assert(free, 'no card is clear of the detail panel')
+  const under = await middle(free)
+  const pinched = await pinch(-20, under)
+  await pause(200)
+  const pinchedPercent = parseInt(await zoomButton().textContent(), 10)
+  check('a ctrl+wheel pinch on 全圖 zooms the drawing, not the page', pinched.prevented && pinched.page === 1 && pinchedPercent > 100 && pinchedPercent <= 160, `${pinchedPercent}%, default prevented ${pinched.prevented}, page scale ${pinched.page}`)
+  const kept = await middle(free)
+  check('the card under the fingers stays under them', Math.abs(kept.x - under.x) < 4 && Math.abs(kept.y - under.y) < 4, `${Math.round(kept.x - under.x)},${Math.round(kept.y - under.y)}`)
+  await pinch(-500, under)
+  await pause(200)
+  check('a pinch stops at 160%', (await zoomButton().textContent()).includes('160%'))
+  await pinch(500, under)
+  await pause(200)
+  check('a pinch stops at 100%', (await zoomButton().textContent()).includes('100%'))
+  for (const [name, selector] of [['detail panel', '.product-map-detail'], ['shelf', '.map-tool-shelf'], ['header', '.map-header-zoom']]) {
+    const box = await tab.locator(selector).first().boundingBox()
+    const result = await pinch(-20, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    await pause(200)
+    const percent = parseInt(await zoomButton().textContent(), 10)
+    check(`a pinch over the ${name} zooms the drawing, not the page`, result.prevented && result.page === 1 && percent > 100, `${percent}%, default prevented ${result.prevented}, page scale ${result.page}`)
+    await pinch(500, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    await pause(200)
+  }
+  const scrolled = () => tab.locator('.tt-stage').evaluate(el => [el.scrollLeft, el.scrollTop].join())
+  const panFrom = await scrolled()
+  await tab.mouse.move(under.x, under.y)
+  await tab.mouse.wheel(30, 30)
+  await pause(300)
+  check('a plain two-finger scroll still pans the drawing', await scrolled() !== panFrom && (await zoomButton().textContent()).includes('100%'))
   await node(slice.view).click()
   await tab.getByTestId('product-map.shelf-focus').hover()
   await pause(300)
