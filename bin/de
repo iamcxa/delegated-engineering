@@ -18,6 +18,7 @@ from de_progress import progress
 from de_docs import check_docs
 from de_tests import check_tests
 from de_pages import pages_write
+from de_flow import flow_help, flow_show
 
 
 SUBCOMMANDS = {
@@ -34,6 +35,7 @@ SUBCOMMANDS = {
     ("progress",): progress,
     ("pages", "write"): pages_write,
     ("dispatch", "model"): dispatch_model,
+    ("flow", "show"): flow_show,
 }
 
 
@@ -43,6 +45,7 @@ def print_help(stream):
         print("  " + " ".join(command), file=stream)
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
+    print("de flow show exit codes: 0 printed, 2 a page holds a line it cannot read (de flow --help)", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
     print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
 
@@ -51,6 +54,8 @@ def main(args, plugin_root):
     if args in ([], ["--help"], ["-h"]):
         print_help(sys.stdout)
         return 0
+    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in ("show",)):
+        return flow_help(plugin_root, args[1:])
     prefix = max((key for key in SUBCOMMANDS if tuple(args[:len(key)]) == key),
                  key=len, default=None)
     if prefix is None:
@@ -62,7 +67,7 @@ def main(args, plugin_root):
         return command(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 2 if args[0] in ("check", "dispatch", "merge", "pages") else 1
+        return 2 if args[0] in ("check", "dispatch", "merge", "pages", "flow") else 1
 
 
 if __name__ == "__main__":
