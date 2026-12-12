@@ -222,7 +222,7 @@ test('with docs closed to writing or to reading, a refused write names the acces
 
     const session = await atLine(real);
     await chmod(docs, 0);
-    assert.notEqual((await real.read()).state, 'shown');
+    assert.deepEqual([(await real.read()).state, await real.act({ kind: 'rounds', workflow: 'release', stage: 'check', rounds: '3' })], ['refused', { exit: 2, refusal: 'locked' }]);
     session.nudgeRounds(1);
     await session.commitRounds();
     assert.deepEqual([notes(session), session.ui.view, byId(view(session), 'flow-stale').length, byId(view(session), 'flow-reread').length, byId(view(session), 'flow-rounds')[0].props.value, session.locked],
@@ -330,19 +330,21 @@ test('nothing a tool, an error, the plugin list or a page\'s own line says is dr
     assert.equal(byId(view(absent), 'flow-no-tool').length, 1);
     keep('a plugin lookup that ends without a tool', absent);
   }
-  for (const failing of ['show', 'check', 'loop']) {
-    await toolAt(t, join(folder, failing), `#!/bin/sh\nif [ "$2" = ${failing} ]; then echo '${marker}'; echo '${marker}' >&2; exit 127; fi\nexec '${realDe}' "$@"\n`);
+  const plain = 'zzneverstartedzz';
+  for (const [failing, mark] of [['show', 'flow-refused'], ['check', 'flow-unchecked'], ['loop', 'flow-note-unknown']]) {
+    await toolAt(t, join(folder, failing), `#!/bin/sh\nif [ "$2" = ${failing} ]; then echo '${plain}'; echo '${plain}' >&2; exit 127; fi\nexec '${realDe}' "$@"\n`);
     const launcher = new FlowSession(panelServer(root));
     await launcher.load();
     keep(`a ${failing} that never started, before a workflow is open`, launcher);
     await launcher.open('release');
     await launcher.pickLoop('check');
-    await launcher.pickLimit('close-rejected');
-    assert.equal(byId(view(launcher), 'flow-note-refused').length, 0);
+    launcher.setTell(`told when ${failing} fails`);
+    await launcher.commitTell();
+    assert.deepEqual([byId(view(launcher), mark).length, byId(view(launcher), 'flow-note-refused').length], [1, 0]);
     keep(`a ${failing} that never started`, launcher);
   }
   assert.ok(drawn.length >= 36);
-  assert.deepEqual(drawn.filter(([, text]) => text.includes(marker) || command.test(text)).map(([what]) => what), []);
+  assert.deepEqual(drawn.filter(([, text]) => text.includes(marker) || text.includes(plain) || command.test(text)).map(([what]) => what), []);
 });
 
 test('a workflow name, a rounds value and a message the tool takes are taken by the screen too', async t => {

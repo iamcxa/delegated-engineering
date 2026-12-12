@@ -335,7 +335,7 @@ export function ListingRefused({ theme }: { theme: PluginTheme }) {
     <View testID="flow-refused" style={{ padding: 24, gap: 6 }}>
       <Text style={{ ...text, fontWeight: '600' }}>！ 現在列不出這個專案的流程。</Text>
       <Text testID="flow-refused-line" style={text}>這次沒有拿到這個專案的流程清單。</Text>
-      <Text style={text}>下一步：關掉這個分頁再開一次；還是不行，就請 agent 檢查這個專案的 docs/ 資料夾。</Text>
+      <Text style={text}>下一步：關掉這個分頁再開一次；還是不行，就請 agent 查這個專案的流程清單為什麼拿不到。</Text>
     </View>
   );
 }
