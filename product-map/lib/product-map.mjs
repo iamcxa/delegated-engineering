@@ -129,7 +129,7 @@ function samePlan(a, b) {
 
 export const star = 'star'
 export const room = 'product-map'
-export const pageLimit = 200
+export const pageLimit = 500
 export const pageId = (card) => card === star ? 'page:page' : `page:product-${card}`
 export const outcomeId = (sourceId) => `outcome-${Buffer.from(sourceId, 'utf8').toString('hex')}`
 export const placementId = (board, card) => `${board}--${card}`

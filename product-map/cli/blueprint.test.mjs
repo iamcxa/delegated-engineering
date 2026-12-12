@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mapLockPath, withMapLock } from '../lib/product-map-file.mjs'
-import { pageId } from '../lib/product-map.mjs'
+import { pageId, pageLimit } from '../lib/product-map.mjs'
 import { cardChips } from '../lib/tech-tree.mjs'
 
 const script = fileURLToPath(new URL('./blueprint.mjs', import.meta.url))
@@ -458,7 +458,7 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   assert.match(unsupported.out.error, /does not carry: probe\.png/)
 
   const full = JSON.parse(readFileSync(target.mapFile, 'utf8'))
-  const cards = Array.from({ length: 199 - full.cards.length }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
+  const cards = Array.from({ length: pageLimit - 1 - full.cards.length }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
   writeFileSync(target.mapFile, JSON.stringify({ ...full, cards: [...full.cards, ...cards] }, null, 2))
   assert.equal((await post(target.service, 'load')).ok, true)
   const before = await doc(target.service)
@@ -850,7 +850,7 @@ test('what was drawn comes back the same on a fresh canvas, and reopening the sc
 
 test('an offline add counts the pages of a canvas that kept its room store elsewhere', async () => {
   const mapFile = join(dir, 'far.json')
-  const cards = Array.from({ length: 197 }, (_, i) => ({ id: `f${i}`, text: `Far ${i}`, state: null }))
+  const cards = Array.from({ length: pageLimit - 3 }, (_, i) => ({ id: `f${i}`, text: `Far ${i}`, state: null }))
   writeFileSync(mapFile, JSON.stringify({ title: 'Far', cards, placements: cards.map(({ id }, i) => ({ board: 'star', card: id, rank: i + 1 })) }, null, 2))
   const port = await freePort()
   const child = spawnService('far', mapFile, port)
@@ -874,7 +874,7 @@ test('an offline add counts the pages of a canvas that kept its room store elsew
     cli.on('close', (status) => done(parsed({ status, stdout, stderr: '' })))
   })
   assert.equal(result.code, 1, JSON.stringify(result.out))
-  assert.match(result.out.error, /limited to 200 pages.* Nothing was written/)
+  assert.match(result.out.error, new RegExp(`limited to ${pageLimit} pages.* Nothing was written`))
   assert.equal(bytes(mapFile), before)
 })
 
@@ -902,7 +902,7 @@ test('a canvas records its room store for each map its map path has pointed to',
 
 test('an offline add counts the default store of the map it locked, not of where its path points later', async () => {
   const held = join(dir, 'held.json')
-  const cards = Array.from({ length: 197 }, (_, i) => ({ id: `h${i}`, text: `Held ${i}`, state: null }))
+  const cards = Array.from({ length: pageLimit - 3 }, (_, i) => ({ id: `h${i}`, text: `Held ${i}`, state: null }))
   writeFileSync(held, JSON.stringify({ title: 'Held', cards, placements: cards.map(({ id }, i) => ({ board: 'star', card: id, rank: i + 1 })) }, null, 2))
   const other = join(dir, 'held-other.json')
   writeFileSync(other, JSON.stringify(svcModel, null, 2))
@@ -932,7 +932,7 @@ test('an offline add counts the default store of the map it locked, not of where
   })
   const result = await finished
   assert.equal(result.code, 1, JSON.stringify(result.out))
-  assert.match(result.out.error, /limited to 200 pages.* Nothing was written/)
+  assert.match(result.out.error, new RegExp(`limited to ${pageLimit} pages.* Nothing was written`))
   assert.equal(bytes(held), before)
 })
 
@@ -971,7 +971,7 @@ test('an offline add and edit save the same map the service saves', async () => 
 
 test('an offline add counts the drawing pages either room store saved, and refuses when a store cannot be read', async () => {
   const mapFile = join(dir, 'full.json')
-  const cards = Array.from({ length: 197 }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
+  const cards = Array.from({ length: pageLimit - 3 }, (_, i) => ({ id: `c${i}`, text: `Card ${i}`, state: null }))
   writeFileSync(mapFile, JSON.stringify({ title: 'Full', cards, placements: cards.map(({ id }, i) => ({ board: 'star', card: id, rank: i + 1 })) }, null, 2))
   const { DatabaseSync } = await import('node:sqlite')
   const store = (rooms, drawings = ['page:drawing-a', 'page:drawing-b']) => {
