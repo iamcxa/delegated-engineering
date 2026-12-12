@@ -211,16 +211,60 @@ test('a click that lands while a write is still running is written after it, not
   await pause(800);
   assert.equal(calls.length, 1);
   await press('flow-rounds-more');
-  await press('flow-limit-ask');
+  void press('flow-limit-ask');
+  const message = 'send it back with the log';
+  (byId(view(session), 'flow-tell')[0].props.onChangeText as (value: string) => void)(message);
+  void (byId(view(session), 'flow-tell')[0].props.onSubmitEditing as () => unknown)();
   assert.notEqual(readable(byId(view(session), 'flow-rounds-state')), idle);
   assert.equal(byId(view(session), 'flow-busy').length, 1);
-  for (let waited = 0; (session.ui.busy || calls.length < 3) && waited < 15000; waited += 100) await pause(100);
-  await pause(700);
+  const settle = async (count: number) => {
+    for (let waited = 0; (session.ui.busy || calls.length < count) && waited < 20000; waited += 100) await pause(100);
+    await pause(700);
+  };
+  await settle(4);
   const stage = JSON.parse(de(root, 'show', '--json')).workflows[0].stages[1];
-  assert.deepEqual([stage.rounds, stage['on-limit']], [2, 'ask']);
-  assert.deepEqual(calls.map(call => (call as { kind: string; rounds?: number }).rounds ?? (call as { kind: string }).kind).sort(), [1, 2, 'on-limit']);
-  assert.equal(byId(view(session), 'flow-rounds')[0].props.value, '2');
+  assert.deepEqual([stage.rounds, stage['on-limit'], stage.tell], [2, 'ask', message]);
+  assert.deepEqual(calls.map(call => (call as { kind: string; rounds?: number }).rounds ?? (call as { kind: string }).kind).sort(), [1, 2, 'on-limit', 'tell']);
+  assert.deepEqual([byId(view(session), 'flow-rounds')[0].props.value, byId(view(session), 'flow-tell')[0].props.value], ['2', message]);
   assert.equal(byId(view(session), 'flow-busy').length, 0);
+
+  const type = async (name: string) => {
+    if (byId(view(session), 'flow-slot').length) await press('flow-slot');
+    (byId(view(session), 'flow-stage-name')[0].props.onChangeText as (value: string) => void)(name);
+    return (byId(view(session), 'flow-stage-name')[0].props.onSubmitEditing as () => Promise<unknown>)();
+  };
+  await press('flow-rounds-more');
+  await pause(800);
+  const both = [type('build'), type('lint')];
+  await Promise.all(both);
+  await settle(7);
+  assert.deepEqual(JSON.parse(de(root, 'show', '--json')).workflows[0].stages.map((item: { name: string }) => item.name).sort(), ['build', 'check', 'done', 'lint', 'start']);
+});
+
+test('a refusal stays on the screen when a waiting write follows it', async t => {
+  const folder = await scratch(t);
+  const root = join(folder, 'project');
+  await mkdir(root);
+  lineUnder(root);
+  await installedAt(t, folder, pluginFolder);
+  const real = panelServer(root);
+  const reason = 'docs/release/README.md: refused for this test';
+  let count = 0;
+  const session = new FlowSession({ ...real, act: async action => {
+    count += 1;
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return count === 1 ? { exit: 2, line: reason } : real.act(action);
+  } });
+  await session.load();
+  const view = await loadView();
+  await session.open('release');
+  session.pickLoop('check');
+  const first = session.pickLimit('ask');
+  session.setRounds('2');
+  await Promise.all([first, session.commitRounds()]);
+  assert.equal(count, 2);
+  assert.equal(JSON.parse(de(root, 'show', '--json')).workflows[0].stages[1].rounds, 2);
+  assert.ok(readable(byId(view(session), 'flow-note-refused')).includes(reason));
 });
 
 test('picking a stage that has a return line opens its form, and its button draws the line again to another stage', async t => {
@@ -246,8 +290,14 @@ test('picking a stage that has a return line opens its form, and its button draw
   const again = readable(byId(view(session), 'flow-draw-start'));
   assert.ok(again.trim() && again !== first);
   await press('flow-draw-start');
+  await press('flow-stage-build');
+  const kept = session.ui.note?.text ?? '';
+  assert.equal(byId(view(session), 'flow-tell')[0].props.value, 'fix it first');
+  calls.length = 0;
+  await press('flow-draw-start');
   await press('flow-stage-start');
   assert.deepEqual(calls, [{ kind: 'back-to', workflow: 'release', stage: 'check', to: 'start' }]);
+  assert.ok(kept && (session.ui.note?.text ?? '').split('；').length > kept.split('；').length);
   const stage = JSON.parse(de(root, 'show', '--json', '--keep-going')).workflows[0].stages[2];
   assert.deepEqual(stage, { name: 'check', 'feedback-to': 'start', rounds: 2, 'on-limit': 'ask' });
   assert.equal(byId(view(session), 'flow-form').length, 1);

@@ -224,7 +224,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
     const tellRows = Math.max(1, Math.ceil(tellWide / ((wide ? width * 0.3 : width) - 70)));
     const unsaved = ui.tell !== null && ui.tell.trim() !== (loop.tell ?? '');
     const held = ui.note?.kind === 'refused' ? '原本的值' : '✓ 已寫入';
-    const answered = (yes: boolean, kind: string) => (ui.writing.includes(kind) ? '寫入中…' : yes ? held : '還沒答');
+    const answered = (yes: boolean, kind: string) => (session.writes(kind) ? '寫入中…' : yes ? held : '還沒答');
     const step = (id: string, label: string, by: number) => (
       <Pressable testID={id} accessibilityRole="button" accessibilityLabel={by > 0 ? '多一輪' : '少一輪'} onPress={() => session.nudgeRounds(by)}
         style={{ width: 32, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: colors.border }}>
@@ -257,7 +257,7 @@ export function FlowView({ theme, width, session }: { theme: PluginTheme; width:
           </View>
         ), answered(loop.limit !== undefined, 'on-limit'), 'flow-limit-state')}
         {row('告訴工作者', unsaved ? <Text testID="flow-tell-how" style={muted}>按 Enter 或點別的地方就寫入</Text> : null,
-          ui.writing.includes('tell') ? '寫入中…' : unsaved ? '還沒寫入' : loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
+          session.writes('tell') ? '寫入中…' : unsaved ? '還沒寫入' : loop.tell !== undefined ? held : '可以不填', 'flow-tell-state')}
         <TextInput testID="flow-tell" value={ui.tell ?? loop.tell ?? ''} onChangeText={value => session.setTell(value)} placeholder="例：把沒過的檢查修好再送回來"
           placeholderTextColor={colors.foregroundMuted} editable={session.ready} multiline blurOnSubmit submitBehavior="blurAndSubmit"
           onSubmitEditing={() => session.commitTell()} onBlur={() => session.commitTell()}

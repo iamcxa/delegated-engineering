@@ -50,6 +50,8 @@ function nextStep(line: string | undefined, workflow: string) {
   return '再做一次；還是不行，就把上面這一行交給 agent 看。';
 }
 
+const slot = (action: { kind: string; workflow: string; stage?: string | null }) => [action.kind, action.workflow, action.stage ?? ''].join(' ');
+
 export type FlowNote = { kind: 'written' | 'refused'; text: string; line?: string };
 export type FlowUi = {
   view: string | null;
@@ -77,7 +79,7 @@ export class FlowSession {
   private changed: () => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: FlowAction | undefined;
-  private waiting = new Map<string, { action: FlowAction; what: string; done: (ok: boolean) => void }>();
+  private waiting = new Map<string, { action: FlowAction; what: string | (() => string); done: (ok: boolean) => void }>();
 
   constructor(rpc: FlowRpc, changed: () => void = () => {}) {
     this.rpc = rpc;
@@ -127,21 +129,24 @@ export class FlowSession {
     this.changed();
   }
 
-  // One write runs at a time. An action asked for meanwhile waits its turn, the latest of its kind
-  // replacing an earlier one that has not started, so no click is dropped and none is written twice.
-  private async act(action: FlowAction, what: string): Promise<boolean> {
+  writes(kind: string, stage = this.ui.selLoop) { return this.ui.writing.includes(slot({ kind, workflow: this.ui.view ?? '', stage })); }
+
+  // One write runs at a time. An action asked for meanwhile waits its turn; only a later value for
+  // the same field of the same line replaces one that has not started, so no click is dropped.
+  private async act(action: FlowAction, what: string | (() => string), carried?: FlowNote): Promise<boolean> {
     if (!this.ready) return false;
+    const key = slot(action);
     if (this.ui.busy) {
       const asked = JSON.stringify(action);
-      if (asked === JSON.stringify(this.waiting.get(action.kind)?.action ?? this.running)) return false;
-      this.waiting.get(action.kind)?.done(false);
+      if (asked === JSON.stringify(this.waiting.get(key)?.action ?? this.running)) return false;
+      this.waiting.get(key)?.done(false);
       return new Promise(done => {
-        this.waiting.set(action.kind, { action, what, done });
-        this.set({ writing: [...new Set([...this.ui.writing, action.kind])] });
+        this.waiting.set(key, { action, what, done });
+        this.set({ writing: [...new Set([...this.ui.writing, key])] });
       });
     }
     this.running = action;
-    this.set({ busy: true, note: null, writing: [action.kind, ...this.waiting.keys()] });
+    this.set({ busy: true, note: carried ?? null, writing: [key, ...this.waiting.keys()] });
     let done: { exit: number; line: string } | undefined;
     try {
       done = await this.rpc.act(action);
@@ -151,7 +156,7 @@ export class FlowSession {
     await this.load();
     const line = done && screenLine(done.line || '工具沒有說原因');
     const note: FlowNote = done?.exit === 0
-      ? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${what}　·　${this.undo(action.workflow)}` }
+      ? carried ?? { kind: 'written', text: `✓ 已寫入 docs/${action.workflow}/README.md：${typeof what === 'string' ? what : what()}　·　${this.undo(action.workflow)}` }
       : { kind: 'refused', line, text: `這次修改沒有寫進去：${line ?? '這個動作沒有送到'}　檔案沒有變，畫面上是檔案裡原本的值。下一步：${nextStep(done?.line, action.workflow)}` };
     const written = (draft: string | null, value: string | false) => (value !== false && draft?.trim() === value ? null : draft);
     this.set({ busy: false, note, rowError: {}, writing: [...this.waiting.keys()],
@@ -159,8 +164,8 @@ export class FlowSession {
       tell: written(this.ui.tell, action.kind === 'tell' && action.text) });
     const next = this.waiting.values().next().value;
     if (next) {
-      this.waiting.delete(next.action.kind);
-      void this.act(next.action, next.what).then(next.done);
+      this.waiting.delete(slot(next.action));
+      void this.act(next.action, next.what, note.kind === 'refused' ? note : undefined).then(next.done);
     }
     return done?.exit === 0;
   }
@@ -213,8 +218,8 @@ export class FlowSession {
     if (from) {
       if (at >= names.indexOf(from)) return this.set({ drawError: '退回線只能指向前面的階段', note: null });
       const old = loopsOf(flow).find(loop => loop.from === from);
-      const what = !old ? `拉了退回線 ${from} → ${name}`
-        : `退回線改成 ${from} → ${name}` + (old.tell === undefined ? '' : '；「告訴工作者」那句被清掉了，要的話再填一次');
+      const what = () => (!old ? `拉了退回線 ${from} → ${name}` : `退回線改成 ${from} → ${name}`
+        + (old.tell !== undefined && loopsOf(this.flow ?? flow).find(loop => loop.from === from)?.tell === undefined ? '；「告訴工作者」那句被清掉了，要的話再填一次' : ''));
       if (await this.act({ kind: 'back-to', workflow: flow.name, stage: from, to: name }, what)) this.pickLoop(from);
       else this.set({ draw: null, drawError: '' });
       return;
@@ -254,13 +259,13 @@ export class FlowSession {
       return this.set({ rounds: null, note: null,
         rowError: { rounds: '要 1 以上的整數。' + (loop.rounds === undefined ? '檔案裡還沒有輪數' : `檔案裡還是 ${loop.rounds}`) } });
     }
-    if (Number(typed) === loop.rounds && !this.ui.writing.includes('rounds')) return this.set({ rounds: null, rowError: {} });
+    if (Number(typed) === loop.rounds && !this.writes('rounds')) return this.set({ rounds: null, rowError: {} });
     await this.act({ kind: 'rounds', workflow: flow.name, stage: loop.from, rounds: Number(typed) }, `最多修 ${typed} 輪`);
   }
 
   async pickLimit(value: 'ask' | 'close-rejected') {
     const { flow, loop } = this;
-    if (!flow || !loop || (loop.limit === value && !this.ui.writing.includes('on-limit'))) return;
+    if (!flow || !loop || (loop.limit === value && !this.writes('on-limit'))) return;
     await this.act({ kind: 'on-limit', workflow: flow.name, stage: loop.from, value }, `到上限：${limitWords[value]}`);
   }
 
@@ -269,7 +274,7 @@ export class FlowSession {
     const { flow, loop } = this;
     if (!flow || !loop || this.ui.tell === null) return;
     const text = this.ui.tell.trim();
-    if (text === (loop.tell ?? '') && !this.ui.writing.includes('tell')) return this.set({ tell: null, rowError: {} });
+    if (text === (loop.tell ?? '') && !this.writes('tell')) return this.set({ tell: null, rowError: {} });
     if (text === '') return this.set({ tell: null, note: null, rowError: { tell: `這裡還不能清空。檔案裡還是「${loop.tell}」` } });
     if (/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/.test(text)) return this.set({ note: null, rowError: { tell: '只能寫一行' } });
     await this.act({ kind: 'tell', workflow: flow.name, stage: loop.from, text }, `告訴工作者：${text}`);

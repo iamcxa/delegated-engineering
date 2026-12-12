@@ -172,6 +172,7 @@ try {
       await page.waitForTimeout(1400);
       assert.equal(calls.at(-1), 'rounds 3');
       assert.equal(await node('flow-busy').isVisible(), true);
+      if (out && theme === 'light' && width === 1280) await page.screenshot({ path: join(out, 'light-1280-write-in-flight.png'), fullPage: true });
       await node('flow-rounds-more').click();
       await page.getByText('最多修 4 輪').waitFor();
       slow = 0;
