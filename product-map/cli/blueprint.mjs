@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { createConnection, createServer } from 'node:net'
+import { createConnection } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -16,10 +16,6 @@ const UNREACHABLE = 'unreachable'
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const freePort = () => new Promise((done, fail) => {
-  const probe = createServer().once('error', fail)
-  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => done(port)) })
-})
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
@@ -128,7 +124,7 @@ const COMMANDS = {
   },
   edit: {
     usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL]',
-    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL a free port (nothing answers there, so the file is written directly), or the address of this map\'s own canvas. A stale revision is refused.',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused.',
   },
   export: {
     usage: 'export --out FILE.tldr',
@@ -401,8 +397,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         const theirs = recorded && recorded !== base ? await call(recorded, 'identity', {}) : undefined
         if (theirs?.ok && typeof theirs.body?.file === 'string' && realpathSync(theirs.body.file) === realpathSync(mapFile)) own = recorded
       } catch {}
-      const other = `--service ${own ?? `http://127.0.0.1:${await freePort()}`}`
-      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. A canvas of another map holds this address: run the command in next, which points --service at a free port (no canvas of this map runs there, so the map file is written directly), or give --service the address of this map's own canvas.`, `${rerun} ${other}`)
+      if (own) throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. This map's own canvas answers at ${own}: run the command in next.`, `${rerun} --service ${own}`)
+      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. A canvas of another map holds this address, and this command cannot tell whether a canvas of this map runs elsewhere: find it with the command in next, then give --service its address. Only when you know no canvas of this map runs (a map you just made) is --service at a free port right, and the map file is then written directly.`, cmd('start'))
     }
     return base
   }
@@ -804,7 +800,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'blueprint',
-          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service a free port. Every answer is JSON with a "next" field: the command to run next.',
+          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service the address of this map\'s own canvas (start prints it), or a free port only when you know no canvas of this map runs. Every answer is JSON with a "next" field: the command to run next.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),

@@ -355,19 +355,19 @@ test('edit --state writes the map file directly when no canvas runs, and a paren
   assert.equal(chips.o1.status, 'done')
 })
 
-test('a write refused because another map holds the address names a free --service port, and that command writes', async () => {
-  const mapFile = join(dir, 'own-map.json')
-  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
-  const before = bytes(mapFile)
-  const refused = await apply(main.service, mapFile, 'edit', '--card', 's1', '--state', 'agent-observed', '--revision', '0', '--apply')
+test('a write refused at another map\'s address with no canvas of this map found leaves the file and its live canvas alone', async () => {
+  const own = await startService('foreground-canvas')
+  const bystander = await startService('foreground-bystander')
+  assert.equal((await post(own.service, 'load')).ok, true)
+  const noteState = async () => (await (await fetch(`${own.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state).find(({ meta }) => meta?.productMap?.card === 's1')?.meta.productMap.state
+  const before = bytes(own.mapFile)
+  const canvasBefore = await noteState()
+  const refused = await apply(bystander.service, own.mapFile, 'edit', '--card', 's1', '--state', 'agent-observed', '--revision', '0', '--apply')
   assert.equal(refused.code, 1)
-  assert.equal(bytes(mapFile), before)
-  const port = refused.out.next.match(/--service http:\/\/127\.0\.0\.1:(\d+)/)?.[1]
-  assert.ok(port && `http://127.0.0.1:${port}` !== main.service, refused.out.next)
-  assert.match(refused.out.next, /edit --card s1 --state agent-observed --revision 0 --apply/)
-  const followed = runPrinted(refused.out.next)
-  assert.equal(followed.code, 0, JSON.stringify(followed.out))
-  assert.equal(cardOf(mapFile, 's1').state, 'agent-observed')
+  runPrinted(refused.out.next)
+  assert.equal(bytes(own.mapFile), before)
+  assert.equal(await noteState(), canvasBefore)
+  assert.equal(cardOf(own.mapFile, 's1').state ?? null, canvasBefore ?? null)
 })
 
 test('a write refused at another map\'s address goes to this map\'s own running canvas, not straight to the file', async () => {
