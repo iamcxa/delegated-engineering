@@ -838,8 +838,108 @@ def dispatches(cfg, skip=()):
     return out
 
 
+PRICE_KEYS = ("input", "output", "cache_read", "cache_write_5m")
+
+
+def load_prices(path):
+    """{model: {input, output, cache_read, cache_write_5m}} in USD per million tokens; an entry missing a number, or a
+    file that cannot be read, prices nothing."""
+    try:
+        with open(path) as f:
+            table = json.load(f).get("prices")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(table, dict):
+        return {}
+    return {m: p for m, p in table.items()
+            if isinstance(p, dict) and all(isinstance(p.get(k), (int, float)) for k in PRICE_KEYS)}
+
+
+def task_name(text):
+    """The slug a review card's `task:` names: its first word without quotes or a leading folder (`docs/dev/<slug> (note)`)."""
+    words = text.strip("\"' ").split()
+    return os.path.basename(words[0]) if words else ""
+
+
+def review_rounds(cfg):
+    """{pr number: [(task, round)]} of the review cards, open and archived, that have a `pr:` and a numeric `round:`."""
+    base, found = cfg.get("review_dir"), {}
+    for pattern in ("*.md", "_archive/*.md"):
+        for path in sorted(glob.glob(os.path.join(glob.escape(base or "/nonexistent"), pattern))):
+            try:
+                with open(path, errors="replace") as f:
+                    head = f.read(3000)
+            except OSError:
+                continue
+            fields = dict(re.findall(r"(?m)^(task|pr|round):[ \t]*(.*?)[ \t]*$", head.split("\n---", 1)[0]))
+            if re.fullmatch(r"[0-9]+", fields.get("pr", "")) and re.fullmatch(r"[0-9]+", fields.get("round", "")):
+                found.setdefault(int(fields["pr"]), []).append((task_name(fields.get("task", "")), int(fields["round"])))
+    return found
+
+
+def review_round(cards, pr, slug):
+    """Highest `round:` among the cards of pull request `pr`. Review cards of two numberings share a number, so a card
+    that names the task wins, else one that names no task; a card naming another task is not this task's."""
+    mine = cards.get(pr, [])
+    for wanted in (slug, ""):
+        rounds = [n for task, n in mine if task == wanted]
+        if rounds:
+            return max(rounds)
+    return None
+
+
+def task_cost(mine, prices):
+    """USD of a task's dispatches that have tokens, or None when one of them spans several models (the ledger keeps the
+    four token kinds per dispatch, not per model), names a model without a price, or has an unreadable token split."""
+    total, seen = 0.0, False
+    for d in mine:
+        models = d["tokens_by_model"]
+        if not models:
+            continue
+        price = prices.get(next(iter(models))) if len(models) == 1 else None
+        try:
+            t = d["tokens"]
+            total += (t["input"] * price["input"] + t["output"] * price["output"] + t["cache_creation"] * price["cache_write_5m"]
+                      + t["cache_read"] * price["cache_read"]) / 1e6
+        except (KeyError, TypeError):
+            return None
+        seen = True
+    return round(total, 4) if seen else None
+
+
+def use_rate(mine):
+    """Share of a task's dispatched tokens on dispatches whose stage had not been seen earlier for the task; None when
+    no dispatch has tokens or one that has them has no stage."""
+    first, kept, seen = 0, 0, set()
+    for d in sorted(mine, key=lambda d: d["at"]):
+        n = sum((d["tokens_by_model"] or {}).values())
+        if not n:
+            continue
+        if not isinstance(d["stage"], str):
+            return None
+        kept += n
+        if d["stage"] not in seen:
+            first += n
+        seen.add(d["stage"])
+    return round(first / kept, 3) if kept else None
+
+
+def share(hits, of):
+    return round(hits / of, 3) if of else None
+
+
 def spent(usage):
     return None if usage is None else usage["input"] + usage["output"] + usage["cache_creation"]
+
+
+def coverage(rows, dispatched):
+    """Shares of `rows` with a token figure in the ledger and with each outcome field non-null, and of `dispatched`
+    carrying a task slug; None when there is nothing to share over."""
+    out = {"tasks_with_tokens": share(sum(1 for r in rows if r["tokens_by_model"]), len(rows))}
+    for key in ("review_round", "cost_usd", "use_rate"):
+        out[key] = share(sum(1 for r in rows if r.get(key) is not None), len(rows))
+    out["dispatches_with_slug"] = share(sum(1 for d in dispatched if d["slug"]), len(dispatched))
+    return out
 
 
 def compute(cfg):
@@ -863,6 +963,7 @@ def compute(cfg):
     unclaimed_waits = [(q["at"], q["answered"]) for q in unclaimed if q["answered"] and q["at"] >= since]
     skip = fo["session_ids"] if slugs else {os.path.basename(x["path"])[:-len(".jsonl")] for x in main_fo_sessions(cfg, since)}
     ledger = merge_ledger(cfg, dispatches(cfg, skip))
+    cards, prices = review_rounds(cfg), load_prices(cfg.get("price_table") or "")
     rows = []
     for slug in slugs:
         start = starts[slug]
@@ -876,6 +977,9 @@ def compute(cfg):
                 if d["slug"] == slug:
                     row["tokens_by_model"] = row["tokens_by_model"] or {}
                     row["tokens_by_model"][model] = row["tokens_by_model"].get(model, 0) + n
+        sent = [d for d in ledger if d["slug"] == slug]
+        pr = card_pr(cfg, slug)
+        row.update(review_round=review_round(cards, pr, slug) if pr else None, cost_usd=task_cost(sent, prices), use_rate=use_rate(sent))
         mine = [a for a in agents if a["slug"] == slug]
         window = [a for a in mine if a["created"] >= start - dt.timedelta(minutes=WINDOW_LEAD_MIN) and (end is None or a["created"] <= end)]
         row["tokens_agents"] = spent(token_sum(window))
@@ -911,14 +1015,15 @@ def compute(cfg):
             "tokens_agents": median([r["tokens_agents"] for r in done]),
             "tokens_covered": sum(1 for r in done if r["tokens_agents"] is not None),
             "shared_fo_tokens": spent(fo["tokens_shared"].get(day)) if day in fo["tokens_shared"] else None,
-            "shared_wait_min": round(shared_wait, 1) if day in shared_waits else None})
+            "shared_wait_min": round(shared_wait, 1) if day in shared_waits else None,
+            "coverage": coverage(rs, [d for d in ledger if day_of(parse_ts(d["at"]), zone) == day])})
     every = [r for r in rows if r["total_min"] is not None]
     total = {"day": "all", "tasks": len(rows), "with_end": len(every),
              "q_after": median([r["q_after"] for r in every]), "total_min": median([r["total_min"] for r in every]),
              "wait_min": median([r["wait_min"] for r in every]), "active_min": median([r["active_min"] for r in every]),
              "tokens_agents": median([r["tokens_agents"] for r in every]),
              "tokens_covered": sum(1 for r in every if r["tokens_agents"] is not None),
-             "shared_fo_tokens": None, "shared_wait_min": None}
+             "shared_fo_tokens": None, "shared_wait_min": None, "coverage": coverage(rows, ledger)}
     try:
         os.makedirs(os.path.dirname(cfg["pr_cache"]), exist_ok=True)
         with open(cfg["pr_cache"], "w") as f:
@@ -997,6 +1102,8 @@ def build_cfg(repo_root, state_dir, out_dir, env=None, home=None):
     return {
         "repo_root": repo_root, "state_dir": state_dir, "ledger_dir": out_dir, "repo_name": os.path.basename(repo_root.rstrip("/")),
         "repo": m.group(1) if m else "", "gh": [find_gh(env, home)],
+        "review_dir": env.get("WATCHER_METRICS_REVIEW_DIR", os.path.join(os.path.dirname(os.path.dirname(state_dir.rstrip("/"))), "review", ".spacedock-state")),
+        "price_table": env.get("WATCHER_METRICS_PRICES", os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-prices.json")),
         "repo_epoch": parse_ts(epoch) if epoch else None, "since": since,
         "zone": dt.datetime.now().astimezone().tzinfo, "pr_cache": os.path.join(out_dir, "pr-merge-cache.json"),
         "progress_logs": env.get("WATCHER_METRICS_PROGRESS_LOGS", os.path.join(home, ".local", "state", "paseo-progress", "*", "progress.jsonl")),
