@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mapLockPath, withMapLock } from '../lib/product-map-file.mjs'
 import { pageId } from '../lib/product-map.mjs'
+import { cardChips } from '../lib/tech-tree.mjs'
 
 const script = fileURLToPath(new URL('./blueprint.mjs', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'blueprint-test-'))
@@ -279,6 +280,129 @@ test('the same add twice leaves one card, and the same key with other text is re
   assert.equal(count(), total)
   const placed = JSON.parse(bytes(main.mapFile)).placements.filter(({ card }) => card === first.out.card.id)
   assert.equal(placed.length, 1)
+})
+
+const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed']
+const STATUS = { 'not-started': 'not-started', 'in-progress': 'in-progress', waiting: 'waiting', done: 'done', 'agent-observed': 'waiting', 'person-observed': 'done' }
+
+test('edit --state sets each of the six states on a leaf through the running service', async () => {
+  for (const state of STATES) {
+    const card = (await apply(main.service, main.mapFile, 'show', '--card', 's1')).out.card
+    const revision = cardOf(main.mapFile, 's1').revision ?? 0
+    const preview = await apply(main.service, main.mapFile, 'edit', '--card', 's1', '--state', state)
+    assert.equal(preview.code, 0, JSON.stringify(preview.out))
+    assert.equal(preview.out.applied, false)
+    assert.equal(preview.out.change.edit.state.to, state)
+    assert.equal(preview.out.change.edit.to, card.text)
+    assert.match(preview.out.next, new RegExp(`--state ${state} --revision ${revision} --apply$`))
+    const written = await apply(main.service, main.mapFile, 'edit', '--card', 's1', '--state', state, '--revision', String(revision), '--apply')
+    assert.equal(written.code, 0, JSON.stringify(written.out))
+    assert.equal(written.out.card.revision, revision + 1)
+    assert.equal(cardOf(main.mapFile, 's1').state, state)
+    assert.equal(cardOf(main.mapFile, 's1').text, card.text)
+    assert.equal((await apply(main.service, main.mapFile, 'show', '--card', 's1')).out.card.status, STATUS[state])
+  }
+})
+
+test('edit --state without --apply leaves the file untouched, and a stale revision is refused', async () => {
+  const before = bytes(main.mapFile)
+  const preview = await apply(main.service, main.mapFile, 'edit', '--card', 's2', '--state', 'done')
+  assert.equal(preview.code, 0, JSON.stringify(preview.out))
+  assert.equal(preview.out.applied, false)
+  assert.equal(bytes(main.mapFile), before)
+  const current = cardOf(main.mapFile, 's2').revision ?? 0
+  const stale = await apply(main.service, main.mapFile, 'edit', '--card', 's2', '--state', 'done', '--revision', String(current + 5), '--apply')
+  assert.equal(stale.code, 1)
+  assert.equal(bytes(main.mapFile), before)
+})
+
+test('edit --state on a card with children is refused with its code, and an unknown state is refused', async () => {
+  const before = bytes(main.mapFile)
+  const parent = await apply(main.service, main.mapFile, 'edit', '--card', 'b1', '--state', 'done', '--revision', '0', '--apply')
+  assert.equal(parent.code, 1)
+  assert.match(parent.out.error, /^invalid-state/)
+  const unknown = await apply(main.service, main.mapFile, 'edit', '--card', 's1', '--state', 'finished')
+  assert.equal(unknown.code, 1)
+  assert.equal(bytes(main.mapFile), before)
+})
+
+test('edit --state writes the map file directly when no canvas runs, and a parent then reads done', async () => {
+  const mapFile = join(dir, 'state-offline.json')
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const down = `http://127.0.0.1:${await freePort()}`
+  for (const state of STATES) {
+    const revision = cardOf(mapFile, 's1').revision ?? 0
+    const written = await apply(down, mapFile, 'edit', '--card', 's1', '--state', state, '--revision', String(revision), '--apply')
+    assert.equal(written.code, 0, JSON.stringify(written.out))
+    assert.equal(cardOf(mapFile, 's1').state, state)
+    assert.equal(cardOf(mapFile, 's1').revision, revision + 1)
+  }
+  const before = bytes(mapFile)
+  const parent = await apply(down, mapFile, 'edit', '--card', 'b1', '--state', 'done', '--revision', '0', '--apply')
+  assert.equal(parent.code, 1)
+  assert.match(parent.out.error, /^invalid-state/)
+  const stale = await apply(down, mapFile, 'edit', '--card', 's2', '--state', 'done', '--revision', '3', '--apply')
+  assert.equal(stale.code, 1)
+  assert.equal(bytes(mapFile), before)
+  for (const id of ['s1', 's2']) {
+    const revision = cardOf(mapFile, id).revision ?? 0
+    assert.equal((await apply(down, mapFile, 'edit', '--card', id, '--state', 'person-observed', '--revision', String(revision), '--apply')).code, 0)
+  }
+  const shown = await apply(down, mapFile, 'show', '--card', 'b1')
+  assert.equal(shown.out.card.status, 'done')
+  const chips = cardChips(JSON.parse(bytes(mapFile)))
+  assert.equal(chips.b1.status, 'done')
+  assert.equal(chips.o1.status, 'done')
+})
+
+test('a write refused at another map\'s address with no canvas of this map found leaves the file and its live canvas alone', async () => {
+  const own = await startService('foreground-canvas')
+  const bystander = await startService('foreground-bystander')
+  assert.equal((await post(own.service, 'load')).ok, true)
+  const noteState = async () => (await (await fetch(`${own.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state).find(({ meta }) => meta?.productMap?.card === 's1')?.meta.productMap.state
+  const before = bytes(own.mapFile)
+  const canvasBefore = await noteState()
+  const refused = await apply(bystander.service, own.mapFile, 'edit', '--card', 's1', '--state', 'agent-observed', '--revision', '0', '--apply')
+  assert.equal(refused.code, 1)
+  runPrinted(refused.out.next)
+  assert.equal(bytes(own.mapFile), before)
+  assert.equal(await noteState(), canvasBefore)
+  assert.equal(cardOf(own.mapFile, 's1').state ?? null, canvasBefore ?? null)
+})
+
+test('a write refused at another map\'s address goes to this map\'s own running canvas, not straight to the file', async () => {
+  const own = await startService('own-canvas')
+  const bystander = await startService('bystander')
+  assert.equal((await post(own.service, 'load')).ok, true)
+  const { mapHome } = await import('../lib/product-map-file.mjs')
+  const home = mapHome(own.mapFile)
+  const tag = home.split('/').pop()
+  mkdirSync(home, { recursive: true })
+  const stand = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', 'server/map-canvas.mjs', tag], { stdio: 'ignore' })
+  writeFileSync(join(home, 'canvas.pid'), JSON.stringify({ pid: stand.pid, service: own.service, page: `http://127.0.0.1:${own.port + 1}/` }))
+  try {
+    const refused = await apply(bystander.service, own.mapFile, 'edit', '--card', 's1', '--state', 'agent-observed', '--revision', '0', '--apply')
+    assert.equal(refused.code, 1)
+    assert.ok(refused.out.next.includes(`--service ${own.service}`), refused.out.next)
+    const followed = runPrinted(refused.out.next)
+    assert.equal(followed.code, 0, JSON.stringify(followed.out))
+    assert.equal(cardOf(own.mapFile, 's1').state, 'agent-observed')
+    const canvas = (await (await fetch(`${own.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state)
+    const note = canvas.find(({ meta }) => meta?.productMap?.card === 's1')
+    assert.equal(note?.meta.productMap.state, 'agent-observed')
+  } finally { stand.kill('SIGTERM'); rmSync(home, { recursive: true, force: true }) }
+})
+
+test('the help lists the --service and --state flags in the usage', () => {
+  const global = starmap('--help').out
+  assert.match(global.about, /--service URL/)
+  const edit = starmap('edit', '--help').out
+  assert.match(edit.usage, /--service URL/)
+})
+
+test('edit --help lists --state in its usage', () => {
+  const help = starmap('edit', '--help')
+  assert.match(help.out.usage, /--state STATE/)
 })
 
 test('an uploaded image travels in the export, and an import the canvas cannot lay out puts the canvas back', async () => {
