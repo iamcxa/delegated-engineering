@@ -705,6 +705,75 @@ class FlowWrite(unittest.TestCase):
             result = run(ROOT, *args)
             self.assertEqual((result.returncode, len(result.stderr.splitlines())), (2, 1))
 
+    def lines(self, root):
+        return self.page(root).read_bytes().decode().split("\n")
+
+    def test_clauses_stay_before_an_indented_next_heading(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "last")
+        page = self.page(root)
+        page.write_bytes(page.read_bytes().replace(b"### `done`", b"  ### `done`"))
+        self.ok(root, "flow", "loop", "release", "last", "--back-to", "start", "--rounds", "1", "--on-limit", "ask")
+        lines = self.lines(root)
+        last = lines.index("### `last`")
+        done = lines.index("  ### `done`")
+        clauses = [i for i, line in enumerate(lines) if line.startswith("- **") and i > last]
+        self.assertEqual(len(clauses), 3)
+        self.assertTrue(all(last < i < done for i in clauses))
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_an_open_code_fence_in_the_section_refuses_the_write(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "ship", "--after", "start")
+        page = self.page(root)
+        text = page.read_bytes().decode()
+        head = "### `ship`\n\n"
+        page.write_bytes(text.replace(head, head + "```\nopen\n\n", 1).encode())
+        self.refused(root, "flow", "loop", "release", "ship", "--back-to", "start", "--rounds", "1")
+
+    def test_rounds_sentence_does_not_name_the_target(self):
+        root = self.built()
+        self.ok(root, "flow", "stage", "add", "release", "mid", "--after", "start")
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "mid")
+        rounds = [l for l in self.lines(root) if l.startswith("- **rounds:**")][0]
+        self.assertEqual([w for w in ("start", "mid") if w in rounds], [])
+        self.assertEqual(stages(root)["stages"][2]["feedback-to"], "mid")
+        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+
+    def test_tell_with_a_newline_at_either_end_is_refused(self):
+        root = self.built()
+        for tell in ("\nfix", "fix\n", "\n", "fix\r", "\rfix"):
+            with self.subTest(tell=tell):
+                self.refused(root, "flow", "loop", "release", "check", "--tell", tell)
+
+    def test_check_reads_the_page_as_the_reader_does(self):
+        root = self.built()
+        page = self.page(root)
+        good = page.read_bytes()
+        page.write_bytes(good.replace(b"\n", b"\r"))
+        self.assertEqual(run_bare(root, "flow", "show").returncode, 0)
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout), (0, "ok\n"))
+        page.write_bytes(good + b"\xff\xfe")
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, len(result.stdout.splitlines()), result.stderr), (1, 1, ""))
+        self.assertEqual(run_bare(root, "flow", "show").returncode, 2)
+
+    def test_help_has_one_line_per_command_and_names_root(self):
+        rows = [row.split() for row in run(ROOT, "flow", "--help").stdout.splitlines()]
+        for command in (["show"], ["add"], ["stage", "add"], ["loop"], ["check"]):
+            self.assertEqual(len([r for r in rows if r[:len(command)] == command]), 1, command)
+        self.assertIn(["[root]", "is"], [row[:2] for row in rows])
+
+    def test_a_stage_name_the_reader_cannot_take_is_refused_with_a_reason(self):
+        root = self.built()
+        for name in ("true", "no", "off", "1a"):
+            with self.subTest(name=name):
+                before = tree(root)
+                result = run_bare(root, "flow", "stage", "add", "release", name)
+                self.assertEqual((result.returncode, len(result.stderr.splitlines()), tree(root)), (2, 1, before))
+                self.assertIn("unquoted", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

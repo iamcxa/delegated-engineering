@@ -11,15 +11,16 @@ from pathlib import Path
 
 HELP = """Usage: de flow <command>
 
-  show [--json] [root]      print every workflow's stages and lines
-  add <name> [root]         write docs/<name>/README.md with stages start and done
-  stage add <workflow> <stage> [--after <stage>] [root]
-                            add one stage and its ### section (default: before the terminal stage)
-  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]
-                            set feedback-to, rounds, on-limit on a stage, each with its clause
-  check <workflow> [root]   print one line per problem, or ok
+  show [--json] [root]  print every workflow's stages and lines
+  add <name> [root]  write docs/<name>/README.md with stages start and done
+  stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
+  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
+  check <workflow> [root]  print one line per problem, or ok
 
-de flow show reads docs/*/README.md under root (default: the current folder) and prints every
+[root] is the project folder that holds docs/ (default: the current folder). A workflow is the
+page docs/<workflow>/README.md under it.
+
+The show command reads docs/*/README.md under root and prints every
 workflow that has a `stages:` block: its name and path, its stages in order with
 their fields, and its lines (order, feedback-to, transition). It writes nothing.
 
@@ -29,21 +30,19 @@ Unquoted values: true, false, integers, decimals, or text of letters, digits, sp
 starting with a letter (label: the head is pinned); other words such as null, yes, no, on and off,
 signs, exponents, dates and symbols must be quoted. Anything else is refused.
 
-The other commands edit one page in place as a line patch, after reading it with the same reader,
+The commands that edit a page do it as a line patch, after reading it with the same reader,
 and write it whole (a temporary file renamed over it) or not at all. A rule a worker must follow is
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
 stage's section. Names are lower case letters, digits and hyphens. A command given the same
-arguments again changes nothing, except add and stage add, which refuse an existing name.
+arguments again changes nothing, except the two that create something, which refuse a name that exists.
 
 Exit codes:
-  show   0 printed (no workflow prints `no workflow under docs/`), 2 a page holds a line the
-         reader does not know (file, line number and line go to stderr, nothing else is
-         printed) or cannot be read.
-  add, stage add, loop   0 done (loop: 0 also when the page already holds it), 2 refused with
-         one line on stderr and nothing written: a bad name or option, an add or stage add of
-         a name that exists, a missing workflow or stage, a page the reader refuses, a stage
-         with no section, a page that cannot be read or written.
-  check  0 prints ok, 1 one line per problem, 2 no such workflow or cannot be read.
+  0  done: a listing printed, a page written or already holding it, or check printed ok
+  1  check found a problem: one line each, a page that does not read included
+  2 a page holds a line the reader does not know (file, line number and line go to stderr,
+    nothing else is printed) or cannot be read; also a bad name or option, a name that exists
+    or does not, a stage with no section, a page that cannot be written, check of no such
+    workflow: one line on stderr and nothing written.
 """
 
 SECTIONS = ("defaults", "states", "transitions")
@@ -310,7 +309,7 @@ class Refuse(Exception):
 LOOP_KEYS = ("feedback-to", "rounds", "on-limit")
 ON_LIMIT = ("ask", "close-rejected")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
-STAGE_HEADING = re.compile(r"### `([^`]+)`[ \t]*")
+STAGE_HEADING = re.compile(r" {0,3}### `([^`]+)`[ \t]*")
 START_DONE = [{"name": "start", "initial": True}, {"name": "done", "terminal": True}]
 USAGE = {
     "add": "usage: de flow add <name> [root]",
@@ -391,15 +390,16 @@ def fenced_lines(lines, fence):
         if marker:
             inside[i] = True
             opened = (marker[1][0], len(marker[1]))
-        elif re.match(r"#{1,3} ", text):
+        elif re.match(r" {0,3}#{1,3} ", text):
             heads.append(i)
     return inside, heads
 
 
 class Page:
-    def __init__(self, root, name, strict):
+    def __init__(self, root, name, strict, raw=None):
         self.root, self.name = root, name
-        self.relative, self.raw = read_raw(root, name)
+        self.relative = f"docs/{name}/README.md"
+        self.raw = read_raw(root, name)[1] if raw is None else raw
         self.path = root / self.relative
         normal = self.raw.replace("\r\n", "\n")
         crlf = "\r\n" in self.raw
@@ -463,7 +463,7 @@ class Page:
     def line(self, text):
         return text + self.eol
 
-    def save(self, ops, expected):
+    def save(self, ops, expected, stage=None, written=None):
         lines = list(self.lines)
         seen = set()
         for index, drop, new in sorted(ops, key=lambda op: op[0], reverse=True):
@@ -477,11 +477,16 @@ class Page:
         if text == self.raw:
             return
         try:
-            parsed = parse_page(text.replace("\r\n", "\n"), self.relative)
-        except PageError as error:
+            candidate = Page(self.root, self.name, False, raw=text)
+        except (PageError, Refuse) as error:
             raise Refuse(f"the edited page would not read: {error}")
-        if parsed is None or parsed[1] != expected:
+        if candidate.data != expected:
             raise Refuse(f"{self.relative}: the edited page would not read as the old page plus the change")
+        if stage is not None:
+            found = candidate.clauses(candidate.section(stage))
+            for key, clause in (written or {}).items():
+                if len(found.get(key, [])) != 1 or f"- **{key}:** {found[key][0][1]}" != clause:
+                    raise Refuse(f"{self.relative}: the {key} clause for stage {stage} would not land in its own section")
         write_whole(self.path, text.encode("utf-8"), replace_mode=True)
 
 
@@ -592,6 +597,13 @@ def flow_stage_add(args):
     after = options.get("--after")
     if after is not None:
         check_name(after, "stage name")
+    try:
+        reads_as_text = isinstance(scalar(stage, nested=False), str)
+    except ValueError:
+        reads_as_text = False
+    if not reads_as_text:
+        raise Refuse(f"stage name {stage} is not text the reader takes unquoted: start with a letter, "
+                     "and not true, false, yes, no, on, off, null")
     page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
     names = page.names()
     if not names:
@@ -622,7 +634,7 @@ def flow_stage_add(args):
     entry = position == 0 and page.spans[0][0] or page.spans[position - 1][1] + 1
     ops = [(entry, 0, [page.line(f"    - name: {stage}")]), (anchor, 0, block)]
     expected = dict(page.data, states=page.states[:position] + [{"name": stage}] + page.states[position:])
-    page.save(ops, expected)
+    page.save(ops, expected, stage)
     return 0
 
 
@@ -634,7 +646,7 @@ def clause_text(key, value, stage, target, tell):
     if key == "feedback-to":
         sentence = tell or f"work rejected at `{stage}` goes back here."
     elif key == "rounds":
-        sentence = f"at most {value} returns to `{target}`; after that `on-limit` applies."
+        sentence = f"at most {value} returns; after that `on-limit` applies."
     elif value == "ask":
         sentence = "when the returns are used up, stop and ask before any further return."
     else:
@@ -659,9 +671,9 @@ def flow_loop(args):
     if on_limit is not None and on_limit not in ON_LIMIT:
         raise Refuse(f"--on-limit {quote(on_limit)} is not ask or close-rejected")
     if tell is not None:
-        tell = tell.strip()
-        if not tell or tell.splitlines() != [tell]:
+        if tell.splitlines() != [tell] or not tell.strip():
             raise Refuse("--tell is empty or holds a line break")
+        tell = tell.strip()
     page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
     names = page.names()
     if stage not in names:
@@ -705,7 +717,7 @@ def flow_loop(args):
     wanted = {"feedback-to": back_to is not None or tell is not None}
     wanted["rounds"], wanted["on-limit"] = rounds is not None, on_limit is not None
     shown = {"feedback-to": target, "rounds": rounds, "on-limit": on_limit}
-    new_clauses = []
+    new_clauses, written = [], {}
     for key in LOOP_KEYS:
         if not wanted[key]:
             continue
@@ -714,25 +726,32 @@ def flow_loop(args):
         text = clause_text(key, shown[key], stage, target, tell if key == "feedback-to" else None)
         if key not in found:
             new_clauses.append(page.line(text))
+            written[key] = text
             continue
         index, old = found[key][0]
         stays = holds(old, shown[key]) and (key != "feedback-to" or tell is None or f"- **{key}:** {old}" == text)
         if not stays:
             line = page.lines[index]
             ops.append((index, 1, [text + line[len(line.rstrip("\r\n")):]]))
+            written[key] = text
     if new_clauses:
         end = page.content_end(span)
         if end > span[0] + 1 and not page.lines[end - 1].startswith("- ") or end == span[0] + 1:
             new_clauses.insert(0, page.line(""))
         ops.append((end, 0, new_clauses))
     expected = dict(page.data, states=page.states[:at] + [expected_state] + page.states[at + 1:])
-    page.save(ops, expected)
+    page.save(ops, expected, stage, written)
     return 0
 
 
 def problems_of(root, name):
-    relative, raw = read_raw(root, name)
-    normal = raw.replace("\r\n", "\n")
+    relative = f"docs/{name}/README.md"
+    try:
+        normal = (root / relative).read_text(encoding="utf-8").replace("\r\n", "\n")
+    except (FileNotFoundError, NotADirectoryError):
+        raise Refuse(f"no workflow {name} under docs/")
+    except UnicodeError:
+        return [f"{relative}: the page is not UTF-8 text"], False
     entries = {}
     try:
         parsed = parse_page(normal, relative, entries)
