@@ -37,7 +37,8 @@ def merge(plugin_root, args):
         if (not isinstance(base, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*', base)
                 or '..' in base or any(part == '.' for part in base.split('/'))):
             raise ValueError('cannot read base branch')
-        result = subprocess.run(['gh', 'api', f'repos/{repo}/compare/{base}...{head}'],
+        # GitHub answers a tag of the same name when the branch is gone; the full ref makes that a 404. Not tested against GitHub.
+        result = subprocess.run(['gh', 'api', f'repos/{repo}/compare/refs/heads/{base}...{head}'],
                                 capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise ValueError('cannot compare with base')
@@ -48,7 +49,7 @@ def merge(plugin_root, args):
         print('cannot run gh or read its answer', file=sys.stderr)
         return 2
     if behind:
-        print('head is behind its base: merge the base into the branch and run the checks again')
+        print('head is behind its base: bring the branch up to date with its base and run the checks again on the new head')
         return 1
     try:
         result = subprocess.run(['gh', 'api', '-X', 'PUT', path + '/merge', '-f', 'merge_method=squash',

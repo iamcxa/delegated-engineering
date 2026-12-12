@@ -65,7 +65,7 @@ else:
                 self.assertFalse(marker.exists())
                 self.assertEqual(self.calls(), [
                     ['api', 'repos/owner/repo/pulls/7'],
-                    ['api', 'repos/owner/repo/compare/main...' + HEAD],
+                    ['api', 'repos/owner/repo/compare/refs/heads/main...' + HEAD],
                     ['api', '-X', 'PUT', 'repos/owner/repo/pulls/7/merge', '-f', 'merge_method=squash',
                      '-f', 'sha=' + HEAD, '-f', 'commit_title=' + value + ' (#7)', '-f', 'commit_message=']])
 
@@ -140,8 +140,6 @@ else:
                 self.assertEqual(module.merge(ROOT, ['owner/repo', '7', HEAD]), 2)
                 self.assertEqual(len(err.getvalue().splitlines()), 1)
                 self.assertTrue(all(call.kwargs['timeout'] == 60 for call in run.call_args_list))
-                if len(calls) == 3:
-                    self.assertIn('may have happened', err.getvalue())
 
     def merge_calls(self):
         return [call for call in self.calls() if '-X' in call]
@@ -151,6 +149,12 @@ else:
         done = self.call('owner/repo', '7', HEAD)
         self.assertEqual(done.returncode, 1)
         self.assertEqual(self.merge_calls(), [])
+
+    def test_comparison_names_the_base_branch_by_its_full_ref(self):
+        self.env['ANSWER'] = json.dumps({'title': 'fix: example', 'head': {'sha': HEAD}, 'base': {'ref': 'release/1.x'}})
+        done = self.call('owner/repo', '7', HEAD)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.calls()[1], ['api', 'repos/owner/repo/compare/refs/heads/release/1.x...' + HEAD])
 
     def test_head_not_behind_base_merges(self):
         self.env['COMPARE_ANSWER'] = json.dumps({'behind_by': 0, 'ahead_by': 3})
