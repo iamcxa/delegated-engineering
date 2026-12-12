@@ -1,12 +1,65 @@
 {
   "unit": "USD per million tokens",
   "prices": {
-    "claude-fable-5-2": {"as_of": "2026-11-03", "source": "claude-api skill: Current Models table (input 8, output 40) and shared/models.md (cache read 0.20, 5-minute cache write 10)", "input": 8.0, "output": 40.0, "cache_read": 0.20, "cache_write_5m": 10.0},
-    "claude-opus-5-5": {"as_of": "2026-11-03", "source": "claude-api skill: Current Models table (input 4, output 20), shared/models.md (cache read 0.20) and shared/prompt-caching.md (5-minute cache write is 1.25x input)", "input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write_5m": 5.0},
-    "claude-sonnet-5-5": {"as_of": "2026-11-03", "source": "claude-api skill: Current Models table (input 2, output 10), shared/models.md (cache read 0.10) and shared/prompt-caching.md (5-minute cache write is 1.25x input)", "input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write_5m": 2.5}
+    "claude-fable-5-2": {
+      "as_of": "2026-11-03",
+      "source": "claude-api skill: Current Models table (input 8, output 40) and shared/models.md (cache read 0.20, 5-minute cache write 10)",
+      "input": 8.0,
+      "output": 40.0,
+      "cache_read": 0.2,
+      "cache_write_5m": 10.0
+    },
+    "claude-opus-5-5": {
+      "as_of": "2026-11-03",
+      "source": "claude-api skill: Current Models table (input 4, output 20), shared/models.md (cache read 0.20) and shared/prompt-caching.md (5-minute cache write is 1.25x input)",
+      "input": 4.0,
+      "output": 20.0,
+      "cache_read": 0.2,
+      "cache_write_5m": 5.0
+    },
+    "claude-sonnet-5-5": {
+      "as_of": "2026-11-03",
+      "source": "claude-api skill: Current Models table (input 2, output 10), shared/models.md (cache read 0.10) and shared/prompt-caching.md (5-minute cache write is 1.25x input)",
+      "input": 2.0,
+      "output": 10.0,
+      "cache_read": 0.1,
+      "cache_write_5m": 2.5
+    },
+    "gpt-6.2-sol": {
+      "as_of": "2026-12-12",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol (standard text tokens; cache write is the 30-minute price; requests over 272K input tokens cost more)",
+      "input": 2.0,
+      "output": 10.0,
+      "cache_read": 0.1,
+      "cache_write_5m": 2.5
+    },
+    "gpt-6.2-astra": {
+      "as_of": "2026-12-12",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra (standard text tokens; cache write is the 30-minute price; requests over 272K input tokens cost more)",
+      "input": 8.0,
+      "output": 40.0,
+      "cache_read": 0.4,
+      "cache_write_5m": 10.0
+    },
+    "gpt-6.1-terra": {
+      "as_of": "2026-12-12",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra (standard text tokens; cache write is the 30-minute price; requests over 272K input tokens cost more)",
+      "input": 1.0,
+      "output": 5.0,
+      "cache_read": 0.05,
+      "cache_write_5m": 1.25
+    },
+    "gpt-6-luna": {
+      "as_of": "2026-12-12",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6-luna (standard text tokens; cache write is the 30-minute price; requests over 272K input tokens cost more)",
+      "input": 0.1,
+      "output": 0.5,
+      "cache_read": 0.01,
+      "cache_write_5m": 0.125
+    }
   },
   "unpriced": {
-    "claude-haiku-5-5": "published price depends on prompt length (0.10/0.50 up to 100K tokens, 0.50/2.50 above) and the ledger keeps no per-request prompt length; no published cache prices found",
-    "gpt-*, gemini-*": "no published per-model price was found for these models"
+    "claude-haiku-5-5": "published price depends on prompt length (0.10/0.50 up to 100K tokens, 0.50/2.50 above) and the ledger keeps no per-request prompt length; no published cache prices in the source used",
+    "gemini-4-carbon, gemini-4-neon, gemini-4-hydrogen": "prices are published (https://aistudio.google.com/docs/pricing, 2026-12-12: input 4/3/1.5, cached 0.20/0.15/0.075, output 20/15/7.5) but it is not known whether the Antigravity log's input_tokens include its cache_read_tokens, so the ledger tokens cannot be priced without a possible double count"
   }
 }

@@ -4057,7 +4057,7 @@ done('unknown command ' + command, 1)
         (reviews / "_archive").mkdir(parents=True)
         for name, task, pr, rnd in (("pr-5.md", "alpha", "5", "4"), ("_archive/pr-5b.md", "alpha", "5", "2"),
                                     ("public-pr-5.md", "beta", "5", "8"), ("small-pr-5.md", "", "5", "9"), ("public-pr-6.md", "", "6", "3"),
-                                    ("pr-6.md", "alpha", "6", "9"), ("pr-7.md", "gamma", "7", "")):
+                                    ("pr-6.md", "alpha", "6", "9"), ("pr-6b.md", "docs/dev/beta (a note)", "6", "5"), ("pr-7.md", "gamma", "7", "")):
             (reviews / name).write_text("---\ntitle: Review\ntask: %s\npr: %s\nround: %s\n---\nround: 7\n" % (task, pr, rnd))
         prices = self.root / "prices.json"
         full = lambda i, o, r, w: {"input": i, "output": o, "cache_read": r, "cache_write_5m": w}
@@ -4073,7 +4073,7 @@ done('unknown command ' + command, 1)
     def test_outcome_review_round_is_the_round_of_the_review_card_with_the_same_pr_that_names_the_task(self):
         rows = {r["slug"]: r for r in self.compute_outcome()["tasks"]}
         self.assertEqual(rows["alpha"]["review_round"], 4, "the highest round among its own cards, archived included; beta's card of PR 5 is not its")
-        self.assertEqual(rows["beta"]["review_round"], 3, "PR 6: alpha's card is another task's; the card naming no task is the one left")
+        self.assertEqual(rows["beta"]["review_round"], 5, "PR 6: alpha's card is another task's, the card naming no task is the fallback, and a task written as a path with a note still names beta")
         self.assertIsNone(rows["gamma"]["review_round"], "a card with no round says nothing")
 
     def test_outcome_review_round_is_null_without_a_review_folder(self):
@@ -4096,6 +4096,10 @@ done('unknown command ' + command, 1)
         prices = self.metrics.load_prices(cfg["price_table"])
         self.assertNotIn("bad", prices)
         self.assertIsNone(self.metrics.task_cost([dispatch], prices))
+        priced = {"claude-opus-5-5": prices["claude-opus-5-5"]}
+        for tokens in (None, {"input": 1}):
+            self.assertIsNone(self.metrics.task_cost([dict(dispatch, tokens_by_model={"claude-opus-5-5": 1}, tokens=tokens)], priced),
+                              "a kept ledger line with an unreadable token split does not stop the run")
 
     def test_outcome_cost_of_the_shipped_price_table_has_a_dated_cited_entry_for_each_price(self):
         self.metrics_cfg()
@@ -4138,8 +4142,11 @@ done('unknown command ' + command, 1)
         result = self.metrics.compute(cfg)
         self.assertIn("任務指標 12/08（", self.metrics.activity_line(result, "2026-12-08"))
         built = self.metrics.build_cfg(cfg["repo_root"], cfg["state_dir"], str(self.root / "o2"), env={})
-        self.assertEqual(Path(built["price_table"]), PACKAGE / "model-prices.json")
+        self.assertEqual(Path(built["price_table"]), Path(self.metrics.__file__).resolve().parent / "model-prices.json")
         self.assertEqual(Path(built["review_dir"]), Path(cfg["repo_root"]) / "docs" / "review" / ".spacedock-state")
+        moved = self.metrics.build_cfg(cfg["repo_root"], cfg["state_dir"], str(self.root / "o2"),
+                                       env={"WATCHER_METRICS_REVIEW_DIR": "/r", "WATCHER_METRICS_PRICES": "/p.json"})
+        self.assertEqual((moved["review_dir"], moved["price_table"]), ("/r", "/p.json"))
 
     def test_dispatches_the_run_writes_the_ledger_and_the_work_orders_beside_the_metrics(self):
         cfg = self.dispatch_cfg()

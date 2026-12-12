@@ -853,6 +853,12 @@ def load_prices(path):
             if isinstance(p, dict) and all(isinstance(p.get(k), (int, float)) for k in PRICE_KEYS)}
 
 
+def task_name(text):
+    """The slug a review card's `task:` names: its first word without quotes or a leading folder (`docs/dev/<slug> (note)`)."""
+    words = text.strip("\"' ").split()
+    return os.path.basename(words[0]) if words else ""
+
+
 def review_rounds(cfg):
     """{pr number: [(task, round)]} of the review cards, open and archived, that have a `pr:` and a numeric `round:`."""
     base, found = cfg.get("review_dir"), {}
@@ -865,7 +871,7 @@ def review_rounds(cfg):
                 continue
             fields = dict(re.findall(r"(?m)^(task|pr|round):[ \t]*(.*?)[ \t]*$", head.split("\n---", 1)[0]))
             if fields.get("pr", "").isdigit() and fields.get("round", "").isdigit():
-                found.setdefault(int(fields["pr"]), []).append((fields.get("task", ""), int(fields["round"])))
+                found.setdefault(int(fields["pr"]), []).append((task_name(fields.get("task", "")), int(fields["round"])))
     return found
 
 
@@ -881,19 +887,20 @@ def review_round(cards, pr, slug):
 
 
 def task_cost(mine, prices):
-    """USD of a task's dispatches, or None when any of them has no readable tokens split, spans several models (the
-    ledger keeps the four token kinds per dispatch, not per model) or names a model without a price."""
+    """USD of a task's dispatches that have tokens, or None when one of them spans several models (the ledger keeps the
+    four token kinds per dispatch, not per model), names a model without a price, or has an unreadable token split."""
     total, seen = 0.0, False
     for d in mine:
         models = d["tokens_by_model"]
         if not models:
             continue
         price = prices.get(next(iter(models))) if len(models) == 1 else None
-        t = d["tokens"]
-        if price is None or not t:
+        try:
+            t = d["tokens"]
+            total += (t["input"] * price["input"] + t["output"] * price["output"] + t["cache_creation"] * price["cache_write_5m"]
+                      + t["cache_read"] * price["cache_read"]) / 1e6
+        except (KeyError, TypeError):
             return None
-        total += (t["input"] * price["input"] + t["output"] * price["output"] + t["cache_creation"] * price["cache_write_5m"]
-                  + t["cache_read"] * price["cache_read"]) / 1e6
         seen = True
     return round(total, 4) if seen else None
 
