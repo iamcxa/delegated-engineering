@@ -69,16 +69,16 @@ def rewrite_pages(plugin_root, project, running):
             print(f"the workflow pages were written by {recorded}, newer than this plugin {running}; update the plugin")
             return
     backups = project / BACKUP
-    before = set(backups.iterdir()) if backups.is_dir() else set()
+    before = {p for p in backups.iterdir() if p.is_dir()} if backups.is_dir() else set()
     try:
         with redirect_stdout(io.StringIO()):
             pages_write(plugin_root, [str(project)])
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"workflow pages not rewritten: {error}")
         return
-    made = sorted(set(backups.iterdir()) - before) if backups.is_dir() else []
+    made = sorted({p for p in backups.iterdir() if p.is_dir()} - before) if backups.is_dir() else []
     saved = f"; old pages in {made[-1].relative_to(project)}" if made else ""
-    print(f'workflow pages rewritten from {recorded or "copied pages"} to {running}{saved}')
+    print(f'workflow pages rewritten from {recorded or "copied pages"} to {running}{saved}; commit them on their own, before other work')
 
 
 def check_behind(plugin_root, args):
