@@ -4,14 +4,16 @@
 import argparse
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import tempfile
 
 
-PAYLOAD = ("watcher", "seat_directory.py")
+PAYLOAD = ("watcher", "seat_directory.py", "metrics.py", "model-prices.json")
 # An installation told no instance directory keeps no copy of the watcher: it runs the installed plugin's, found by launch.py.
 FIXED_PAYLOAD = ("launch.py",)
 SOURCE = Path(__file__).resolve().parent
@@ -69,7 +71,9 @@ def install(prefix, instance=None):
     prefix.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (prefix / ".install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return install_locked(prefix, instance, state)
+        release = install_locked(prefix, instance, state)
+    name_progress_workspace(instance)
+    return release
 
 
 def install_locked(prefix, instance, state):
@@ -125,6 +129,28 @@ def install_locked(prefix, instance, state):
          shlex.quote(str(prefix / "current" / names[0])))
     atomic_file(prefix / "watcher", launcher.encode(), 0o700)
     return release
+
+
+def name_progress_workspace(instance):
+    """Installed from inside a Paseo workspace, give each project in `projects.json` that names no `progress_workspace`
+    this one: the watcher writes to the Captain's Progress run only under a workspace a project names. A file that is
+    absent or unreadable, and a project that already names one, are left as they are."""
+    workspace = os.environ.get("PASEO_WORKSPACE_ID", "")
+    path = instance / "projects.json"
+    if not re.fullmatch(r"wks_[a-f0-9]{16}", workspace) or not path.is_file():
+        return
+    try:
+        projects = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(projects, list):
+        return
+    missing = [p for p in projects if isinstance(p, dict) and not p.get("progress_workspace")]
+    if not missing:
+        return
+    for project in missing:
+        project["progress_workspace"] = workspace
+    atomic_file(path, (json.dumps(projects, indent=2) + "\n").encode(), path.stat().st_mode & 0o777)
 
 
 def main():

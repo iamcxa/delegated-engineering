@@ -630,7 +630,7 @@ class ResolverAgrees(Fixture):
             if want == "state-checkout-missing":
                 with self.assertRaises(SystemExit) as raised:
                     state_root.resolve(self.root, "docs/dev", "test")
-                self.assertEqual(raised.exception.code, 2, line)
+                self.assertEqual(raised.exception.code, 3, line)
             else:
                 entity, backend = state_root.resolve(self.root, "docs/dev", "test")
                 self.assertEqual((str(entity), backend), (data["entity_dir"], want), line)
@@ -848,6 +848,95 @@ class LookupCount(Fixture):
         self.assertEqual(code, 0, out)
         counts = calls.read_text().splitlines()
         self.assertCountEqual(counts, ["docs/dev", "docs/dev2"], f"{len(counts)} calls: {counts}")
+
+
+class WaitingChanges(Fixture):
+    NEEDS_SPACEDOCK = False
+
+    def setUp(self):
+        super().setUp()
+        for name in ("learn", "council"):
+            page = (ROOT / "workflows" / name / "workflow" / "README.md").read_text()
+            (self.root / "docs" / name).mkdir(parents=True)
+            (self.root / "docs" / name / "README.md").write_text(page.replace("state: .spacedock-state", "state: $inline"))
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "spacedock"
+        stub.write_text(f"#!{sys.executable}\n"
+                        "import json, os, sys\n"
+                        "folder = sys.argv[sys.argv.index('--workflow-dir') + 1]\n"
+                        "open(os.environ['CALLS'], 'a').write(folder + '\\n')\n"
+                        "print(json.dumps({'entity_dir': os.path.abspath(folder), 'state_backend': 'single-root'}))\n")
+        stub.chmod(0o755)
+        self.calls = self.root / "calls"
+        self.env = {"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"], "SPACEDOCK_BIN": "", "CALLS": str(self.calls)}
+
+    def change(self, slug, status="proposed", where="docs/learn"):
+        (self.root / where / f"{slug}.md").write_text(f"---\ntitle: {slug}\nstatus: {status}\n---\n\n## Change\n")
+
+    def council(self, slug, asked_by, where="docs/council"):
+        (self.root / where).mkdir(parents=True, exist_ok=True)
+        (self.root / where / f"{slug}.md").write_text(f"---\ntitle: {slug}\nstatus: frame\nasked_by: {asked_by}\n---\n")
+
+    def hook(self):
+        code, out = self.learn("check", "--hook", ".", env=self.env)
+        return code, out.replace("no remote; using local main\n", "")
+
+    def test_a_proposed_change_no_council_card_names_is_told(self):
+        self.change("a")
+        self.change("b")
+        self.change("c", status="trial")
+        self.council("ask-b", "learn/b")
+        self.council("ask-other", "plan/a")
+        code, out = self.hook()
+        self.assertEqual((code, out), (0, "First officer: put learn/a to the council.\n"))
+
+    def test_a_trailing_comment_on_asked_by_still_names_the_change(self):
+        self.change("a")
+        self.council("ask-a", "learn/a # raised by the first officer")
+        self.assertEqual(self.hook(), (0, ""))
+
+    def test_a_quoted_asked_by_with_a_trailing_comment_still_names_the_change(self):
+        for text in ('"learn/a" # note', "'learn/a' # note"):
+            with self.subTest(text=text):
+                self.change("a")
+                self.council("ask-a", text)
+                self.assertEqual(self.hook(), (0, ""))
+
+    def test_a_commented_or_quoted_status_still_counts_as_proposed(self):
+        for text in ("proposed # awaits council", '"proposed"', "'proposed' # awaits council"):
+            with self.subTest(text=text):
+                self.change("a", status=text)
+                self.assertEqual(self.hook(), (0, "First officer: put learn/a to the council.\n"))
+
+    def test_an_archived_council_card_still_names_the_change(self):
+        self.change("a")
+        self.council("ask-a", "learn/a", where="docs/council/_archive")
+        self.assertEqual(self.hook(), (0, ""))
+
+    def test_an_archived_change_is_not_told(self):
+        (self.root / "docs/learn/_archive").mkdir()
+        self.change("a", where="docs/learn/_archive")
+        self.assertEqual(self.hook(), (0, ""))
+
+    def test_without_the_learning_workflow_it_prints_nothing(self):
+        shutil.rmtree(self.root / "docs/learn")
+        self.assertEqual(self.hook(), (0, ""))
+
+    def test_the_manual_check_does_not_print_it_or_change_its_exit_code(self):
+        self.change("a")
+        self.assertEqual(self.learn("check", ".", env=self.env)[0], 0)
+        self.assertNotIn("council", self.learn("check", ".", env=self.env)[1])
+
+    def test_each_workflow_is_looked_up_once_however_many_changes(self):
+        for n in range(12):
+            self.change(f"c{n}")
+            self.council(f"k{n}", f"learn/c{n}")
+        self.change("open")
+        code, out = self.hook()
+        self.assertEqual(out, "First officer: put learn/open to the council.\n")
+        looked = self.calls.read_text().splitlines()
+        self.assertCountEqual(looked, ["docs/dev", "docs/learn", "docs/council"], looked)
 
 
 class Check(Fixture):

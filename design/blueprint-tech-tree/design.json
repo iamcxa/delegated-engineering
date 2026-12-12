@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "title": "藍圖 全圖／聚焦／前置路徑",
+  "kind": "prototype",
+  "description": "Blueprint's new 全圖 view with 聚焦 and 前置路徑, drawn on the product's real chrome (product-map.css is a copy of the product's stylesheet; tech-tree.css holds only what is new). Round 3: 全圖 has one arrangement (精簡) and zoom changes size only; dependencies are drawn by dragging from a card's edge; a card is never listed above a card it waits for; fictional data. Clickable; the product frame is 1440x900 and the grey strip below it is a note, not product.",
+  "artboards": [
+    {
+      "id": "tree",
+      "title": "全圖：到達時（虛構的火箭範例）",
+      "file": "tree.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "path",
+      "title": "前置路徑：目標＝遠端切換顯示頁",
+      "file": "path.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "path-two",
+      "title": "前置路徑：兩個目標（儀表板＋遠端切換）",
+      "file": "path-two.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "focus",
+      "title": "聚焦：飛行狀態儀表板那張切片（兩側欄）",
+      "file": "focus.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "detail",
+      "title": "選取：清單＋詳情＋相依",
+      "file": "detail.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "board",
+      "title": "白板：加了切換之後的第一個畫面（卡片帶狀態字）",
+      "file": "board.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "scale-tree",
+      "title": "全圖：產生的 40 張卡",
+      "file": "scale-tree.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "scale-path",
+      "title": "前置路徑：產生的 40 張卡（等你確認在最上面）",
+      "file": "scale-path.html",
+      "width": 1440,
+      "height": 922
+    },
+    {
+      "id": "dark",
+      "title": "全圖（深色）",
+      "file": "dark.html",
+      "width": 1440,
+      "height": 922
+    }
+  ]
+}

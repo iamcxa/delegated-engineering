@@ -5,7 +5,7 @@ import { TLDOCUMENT_ID } from '@tldraw/tlschema'
 import { patchRoom, prepareDoc } from './host/core'
 import type { NodeHost } from './host/node'
 import {
- hierarchy, pageId, placementId, ProductMapError, project, readEdit,
+ addDependency, hierarchy, removeDependency, pageId, placementId, ProductMapError, project, readEdit,
  reorderPlacements, requireCapacity, revisionOf, room, schemaVersion,
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
@@ -17,6 +17,7 @@ type CanvasRoom = TLSocketRoom<any, any>
 type RequestFields = {
  id?: string; card?: string; board?: string; text?: string; revision?: number;
  ordered?: string[]; linked?: boolean; milestone_id?: string | null;
+ blocker?: string; blocked?: string;
  length_days?: number; working_days_per_week?: number; daily_minutes?: number;
 }
 const allRecords = (canvas: CanvasRoom) => new Map(canvas.getCurrentSnapshot().documents.map(
@@ -75,7 +76,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend'].includes(action)) {
    return response.code(404).send()
   }
   if (action === 'identity') return { file, page: host.origin }
@@ -108,6 +109,22 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
      return prepareDoc('PATCH', { put: docPut })
     })
     return { batch_settings: batchSettings }
+   }
+   if (action === 'depend' || action === 'undepend') {
+    const { blocker, blocked } = input
+    if (typeof blocker !== 'string' || typeof blocked !== 'string') {
+     throw new ProductMapError('invalid-dependency', t('error.invalid-dependencies'), 422, { messageCode: 'invalid-dependencies' })
+    }
+    if (action === 'depend') addDependency(model, blocker, blocked)
+    else removeDependency(model, blocker, blocked)
+    model.schema_version = schemaVersion
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     const docPut = project(model, records).filter((record: { id: string }) => record.id === TLDOCUMENT_ID)
+     writeProductMap(file, model)
+     return prepareDoc('PATCH', { put: docPut })
+    })
+    return { dependencies: model.dependencies ?? [] }
    }
    if (action === 'project-parent') {
     const { card, board, linked } = input

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -7,12 +8,16 @@ sys.dont_write_bytecode = True
 from de_version import check_version
 from de_dispatch import command as dispatch_model
 from de_walk import check_walk
+from de_handoff import check_handoff
 from de_title import check_title
 from de_merge import merge
 from de_rulings import check_rulings
 from de_bp import run_blueprint
 from de_check_map import check_map
 from de_progress import progress
+from de_docs import check_docs
+from de_tests import check_tests
+from de_pages import pages_write
 from de_flow import flow_help, flow_show
 
 
@@ -22,9 +27,13 @@ SUBCOMMANDS = {
     ("check", "title"): check_title,
     ("check", "version"): check_version,
     ("check", "walk"): check_walk,
+    ("check", "handoff"): check_handoff,
     ("check", "map"): check_map,
+    ("check", "docs"): check_docs,
+    ("check", "tests"): check_tests,
     ("bp",): run_blueprint,
     ("progress",): progress,
+    ("pages", "write"): pages_write,
     ("dispatch", "model"): dispatch_model,
     ("flow", "show"): flow_show,
 }
@@ -38,6 +47,7 @@ def print_help(stream):
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
     print("de flow show exit codes: 0 printed, 2 a page holds a line it cannot read (de flow --help)", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
+    print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
 
 
 def main(args, plugin_root):
@@ -55,9 +65,9 @@ def main(args, plugin_root):
     command = SUBCOMMANDS[prefix]
     try:
         return command(plugin_root, args[len(prefix):])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 2 if args[0] in ("check", "dispatch", "merge", "flow") else 1
+        return 2 if args[0] in ("check", "dispatch", "merge", "pages", "flow") else 1
 
 
 if __name__ == "__main__":

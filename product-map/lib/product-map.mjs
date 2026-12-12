@@ -240,6 +240,72 @@ export function cardWorkloadInfo(cards, children, types, cardId) {
   return { kind: 'leaf', workload: plan?.workload_minutes }
 }
 
+function dependencyCycle(pairs, blocker, blocked) {
+  const parent = new Map([[blocked, null]])
+  const queue = [blocked]
+  for (const id of queue) {
+    if (id === blocker) {
+      const path = [id]
+      for (let at = parent.get(id); at !== null; at = parent.get(at)) path.unshift(at)
+      return [...path, blocked]
+    }
+    for (const pair of pairs) {
+      if (pair.blocker === id && !parent.has(pair.blocked)) {
+        parent.set(pair.blocked, id)
+        queue.push(pair.blocked)
+      }
+    }
+  }
+  return undefined
+}
+
+function validateDependencies(dependencies, cards, invalid) {
+  if (!Array.isArray(dependencies)) invalid('invalid-dependencies')
+  const seen = new Set()
+  const accepted = []
+  for (const pair of dependencies) {
+    if (!pair || typeof pair.blocker !== 'string' || typeof pair.blocked !== 'string') invalid('invalid-dependencies')
+    for (const id of [pair.blocker, pair.blocked]) {
+      if (id === star || !cards.has(id)) invalid('dependency-unknown-card', { card: id })
+    }
+    if (pair.blocker === pair.blocked) invalid('dependency-self')
+    const key = JSON.stringify([pair.blocker, pair.blocked])
+    if (seen.has(key)) invalid('dependency-duplicate')
+    if (dependencyCycle(accepted, pair.blocker, pair.blocked)) invalid('dependency-cycle')
+    seen.add(key)
+    accepted.push(pair)
+  }
+}
+
+const dependencyError = (code, status, messageCode, params) =>
+  new ProductMapError(code, t(`error.${messageCode}`, params), status, { messageCode, params })
+
+export function addDependency(model, blocker, blocked) {
+  const known = (id) => id !== star && model.cards.some(card => card.id === id)
+  for (const id of [blocker, blocked]) {
+    if (!known(id)) throw dependencyError('unknown-card', 404, 'dependency-unknown-card', { card: id })
+  }
+  if (blocker === blocked) throw dependencyError('invalid-dependency', 422, 'dependency-self')
+  const pairs = model.dependencies ?? []
+  if (pairs.some(pair => pair.blocker === blocker && pair.blocked === blocked)) {
+    throw dependencyError('invalid-dependency', 409, 'dependency-duplicate')
+  }
+  const loop = dependencyCycle(pairs, blocker, blocked)
+  if (loop) {
+    const text = (id) => model.cards.find(card => card.id === id).text
+    throw dependencyError('cycle', 409, 'dependency-cycle-path', { cards: loop.map(id => `${text(id)} (${id})`).join(' -> ') })
+  }
+  model.dependencies = [...pairs, { blocker, blocked }]
+}
+
+export function removeDependency(model, blocker, blocked) {
+  const pairs = model.dependencies ?? []
+  if (!pairs.some(pair => pair.blocker === blocker && pair.blocked === blocked)) {
+    throw dependencyError('unknown-card', 404, 'dependency-missing', { blocker, blocked })
+  }
+  model.dependencies = pairs.filter(pair => !(pair.blocker === blocker && pair.blocked === blocked))
+}
+
 export function validateProductMap(model, { allowBroken = false } = {}) {
   const invalid = (messageCode, params) => {
     throw new ProductMapError('invalid-map', t(`error.${messageCode}`, params), 422, { messageCode, params })
@@ -294,6 +360,8 @@ export function validateProductMap(model, { allowBroken = false } = {}) {
     const targets = children.get(board)
     for (const { edge } of list) targets.add(edge.card)
   }
+
+  if (model.dependencies !== undefined) validateDependencies(model.dependencies, children, invalid)
 
   const visiting = new Set()
   const visited = new Set()
@@ -378,7 +446,12 @@ function migrateCardToV2(card, nextType) {
   }
 }
 
-export function withHierarchy(model) {
+export function withHierarchy(source) {
+  const ids = new Set(Array.isArray(source.cards) ? source.cards.map(card => card?.id) : [])
+  const wellFormed = (pair) => pair && typeof pair.blocker === 'string' && typeof pair.blocked === 'string'
+  const model = Array.isArray(source.dependencies) && Array.isArray(source.cards)
+    ? { ...source, dependencies: source.dependencies.filter(pair => !wellFormed(pair) || (ids.has(pair.blocker) && ids.has(pair.blocked))) }
+    : source
   const types = hierarchy(model)
   const { cycle_settings, ...restModel } = model
   const copy = {
@@ -516,10 +589,12 @@ export function project(model, existing, onlyCard) {
   const types = hierarchy(model, children)
   const boards = [{ id: star, text: model.title }, ...model.cards]
   const batchSettings = model.batch_settings ?? model.cycle_settings
+  // The view an agent asked for lives only in the room, so every re-projection of the document record carries it.
+  const blueprintView = existing.get(TLDOCUMENT_ID)?.meta?.blueprintView
   const docRecord = DocumentRecordType.create({
     id: TLDOCUMENT_ID,
     name: model.title,
-    meta: { productMap: { ...(batchSettings ? { batch_settings: batchSettings } : {}) } },
+    meta: { productMap: { ...(batchSettings ? { batch_settings: batchSettings } : {}), dependencies: model.dependencies ?? [] }, ...(blueprintView ? { blueprintView } : {}) },
   })
   const put = onlyCard ? [] : [docRecord]
 

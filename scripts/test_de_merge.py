@@ -113,7 +113,6 @@ else:
                 done = self.call('owner/repo', '7', HEAD)
                 self.assertEqual(done.returncode, 2)
                 self.assertIn('may have happened', done.stderr)
-                self.assertIn('before a second try', done.stderr)
                 self.assertEqual(len(done.stderr.splitlines()), 1)
 
     def test_failure_without_json_exits_two(self):

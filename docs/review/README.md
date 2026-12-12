@@ -7,6 +7,7 @@ entity-label-plural: reviews
 trunk: main
 extensions: [progress]
 state: .spacedock-state
+generated-from: delegated-engineering@0.6.0
 stages:
   defaults:
     concurrency: 2
@@ -68,15 +69,15 @@ The first officer pins what is reviewed.
 
 A fresh worker on a model of another family than the builder reads the change at `head`. Choose the model and reasoning from the scope's `Models:` level in `MODELS.md` at the plugin root, or `medium` when there is no level. For a colleague's pull request any family may sit.
 
-- **Outputs:** its findings added to the list; then every finding given a class and a disposition by the first officer. For a small change that opened no task, also `## Proof`: the smallest check that can fail, run by the reviewer on `head`, with the command and what it printed; and the reviewer's word on whether the change is small. A check that failed, or a change that is not small, is a finding. When the change is not small, the card is not closed: it waits at `repair`, a development task is opened that starts from what was done, and the card starts again at `intake` when that task reaches its `review` stage, on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9).
-- **Good:** each finding quotes the line; the reviewer read the change, not the author's account of it.
+- **Outputs:** its findings added to the list; then every finding given a class and a disposition by the first officer. For a small change that opened no task, also `## Proof`: the smallest behavioural check that can fail, run by the reviewer on `head`, with what was run and what it did; and the reviewer's word on whether the change is small. A check that failed, or a change that is not small, is a finding. When the change is not small, the card is not closed: it waits at `repair`, a development task is opened that starts from what was done, and the card starts again at `intake` when that task reaches its `review` stage, on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9).
+- **Good:** each finding quotes the line; the reviewer read the change, not the author's account of it. A finding carries `Cases: <test file or test patch> | <command and its failing output>`, tests that fail on `head` and cover what a fix must hold (for a design choice, what the design must hold, not one patch), or `Cases: none | <why>` when no test can show it, never a test that greps page words; the reviewer pushes nothing, and its next round runs those cases and attacks only the code the fix added.
 - **Bad:** a finding that restates a preference; a disposition of `fix` for something outside the pull request's purpose.
 
 No finding disposed `fix` or `his`: the review goes to `closed`. For a change that opened no task, a failed check or a not-small ruling is never declined. Otherwise to `repair`.
 
 ### `repair`
 
-The findings disposed `fix` go back to whoever builds: the development task's `build` stage, whoever made a small change that opened no task, or for a colleague's pull request a written reply he approves before it is posted (H2).
+The findings disposed `fix` go back to whoever builds, each with its `Cases:` line, a `Case declined:` ruled on by the first officer: the development task's `build` stage, whoever made a small change that opened no task, or for a colleague's pull request a written reply he approves before it is posted (H2).
 
 - **Outputs:** a new head, or for a colleague the draft reply; `round` plus one.
 
@@ -92,7 +93,7 @@ Before merging, read the project's root `AGENTS.md` and `CLAUDE.md` and its adop
 
 These three rules bind every verifier and every reviewer, and the first officer who runs their rounds. They are written here once; the development workflow's `verify` stage, `delegated-engineering:verify`, `delegated-engineering:review` and `delegated-engineering:review-diff` point here, and no dispatch pastes them.
 
-1. A finding blocks only if it breaks a criterion or a failure written in the task's `## Scope` before the build, and it comes with a failing test or a concrete reproduction. Every other finding is a note, proposed as a known limit or a new task; it does not send the work back.
+1. A finding blocks only if it breaks a criterion or failure written in the task's `## Scope` before the build, with a failing test or a concrete reproduction, or it quotes a test or proof this change adds or changes that matches words a person or an agent reads, even if the scope's proof command runs it. Printed text may be compared exactly when another program, not an agent or a person, really reads it; a program comparing a copy with its source for sameness is not a match on words. Every other finding is a note, proposed as a known limit or a new task; it does not send the work back.
 2. Two fix rounds at most. After round 2, the work merges if nothing blocks, except a pull request carrying a change of the method, which is left ready for his merge (see `closed`). If what blocks is findings that each name their own fix, the first officer runs one last round on exactly those findings and sends what is still left back to the same reviewer, each with a known-limit disposition; when the reviewer rules the verdict passed with those limits, the work merges and he is told in the impact statement, except a pull request carrying a change of the method, which is left ready for his merge with a recommendation. He is asked only when a finding that blocks needs a design change or a narrower scope, or the reviewer still rejects.
 3. The open-ended attack is round 1 only. A later round checks the criteria and the findings still open, and a new attack-style finding there is a note.
 

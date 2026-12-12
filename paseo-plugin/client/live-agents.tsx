@@ -1,11 +1,10 @@
 import { useEffect } from 'react';
 import { useAgents, useHosts } from '@getpaseo/plugin/client';
-import type { Identity } from '../shared/activity.ts';
-import { liveCatalog, type Catalog, type Event } from './events';
+import type { Identity } from '../shared/recent.ts';
+import { liveCatalog, type Catalog } from './catalog';
 
-export function LiveAgentNames({ hostId, events, targets, onCatalog }: {
+export function LiveAgentNames({ hostId, targets, onCatalog }: {
   hostId: string;
-  events: Event[];
   targets: Identity[];
   onCatalog: (catalog: Catalog) => void;
 }) {
@@ -15,7 +14,7 @@ export function LiveAgentNames({ hostId, events, targets, onCatalog }: {
     title: snapshot.title ?? undefined,
   }) });
   useEffect(() => {
-    onCatalog(liveCatalog([...events.flatMap(event => [event.subject, event.registrar, event.recipient]), ...targets], hostId, hosts, snapshots));
-  }, [events, targets, hostId, hosts, snapshots, onCatalog]);
+    onCatalog(liveCatalog(targets, hostId, hosts, snapshots));
+  }, [targets, hostId, hosts, snapshots, onCatalog]);
   return null;
 }

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
-# Running it again updates what is installed. DE_REF=<tag or commit> selects the panel's revision.
+# Running it again updates what is installed. DE_REF=<tag or branch> pins the plugin and the panel to that revision (a commit is not accepted by the plugin's marketplace); a plugin registered at another source is removed and added again.
+# DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
+# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> the run's model, default claude/claude-sonnet-5-5).
 set -euo pipefail
 
 repo=iamcxa/delegated-engineering
@@ -11,10 +13,43 @@ if ! command -v claude >/dev/null 2>&1; then
   echo "Claude Code (claude) is not on PATH; install it first: https://claude.com/claude-code" >&2
   exit 1
 fi
-claude plugin marketplace add "$repo"
+source_ref=
+if [ -n "${DE_REF:-}" ]; then
+  source_ref="#$DE_REF"
+  registered=$(claude plugin marketplace list --json | python3 -c '
+import json, sys
+entry = next((e for e in json.load(sys.stdin) if e.get("name") == "de-next"), None)
+print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("ref") or ""))
+')
+  if [ -n "$registered" ] && [ "$registered" != "$repo#$DE_REF" ]; then
+    claude plugin marketplace remove de-next
+  fi
+fi
+claude plugin marketplace add "$repo$source_ref"
 claude plugin marketplace update de-next
 claude plugin install delegated-engineering@de-next
-claude plugin update delegated-engineering@de-next
+claude plugin update --scope user delegated-engineering@de-next
+
+if [ -n "${DE_PROJECT:-}" ]; then
+  if ! target=$(cd "$DE_PROJECT" 2>/dev/null && pwd -P); then
+    echo "DE_PROJECT is not a folder: $DE_PROJECT" >&2
+    exit 1
+  fi
+  installed=$(claude plugin list --json | python3 -c '
+import json, os, shlex, sys
+target = sys.argv[1]
+entries = [e for e in json.load(sys.stdin) if e["id"] == "delegated-engineering@de-next"]
+if any(e["scope"] == "project" and os.path.realpath(e.get("projectPath", "")) == target for e in entries):
+    sys.exit("A project-scope install in this project takes precedence over the updated one; no page was written.\n"
+             "Remove it, then run this install again: cd " + shlex.quote(target)
+             + " && claude plugin uninstall delegated-engineering@de-next --scope project")
+paths = [e["installPath"] for e in entries if e["scope"] == "user"]
+if not paths:
+    sys.exit("claude plugin list shows no user-scope delegated-engineering@de-next; no page was written.")
+print(paths[0])
+' "$target")
+  "$installed/bin/de" pages write "$target"
+fi
 
 if ! curl -fsSL "https://raw.githubusercontent.com/$repo/${BLUEPRINT_REF:-main}/product-map/install.sh" | bash; then
   echo "Blueprint was not installed; the rest continues." >&2
@@ -22,7 +57,36 @@ fi
 
 if ! command -v paseo >/dev/null 2>&1; then
   echo "Paseo is not on PATH: the watcher panel was not installed."
+  [ -z "${DE_NIGHTLY_PROJECT:-}" ] || echo "Paseo is not on PATH: the nightly pass was not scheduled; run it by hand (docs/learn/README.md, \"The nightly pass\")."
   exit 0
+fi
+scheduled() {
+  local id seen
+  for id in $(paseo schedule ls --all --json 2>/dev/null | awk -v n="\"name\": \"$1\"," '/"id": "/ { id = $2; gsub(/[",]/, "", id) } index($0, n) { print id }'); do
+    seen=$(paseo schedule inspect "$id" --json 2>/dev/null) || continue
+    if printf '%s\n' "$seen" | grep -Eq '^  "status": "active",?$' && printf '%s\n' "$seen" | grep -Fq "\"cwd\": \"$2\""; then
+      if printf '%s\n' "$seen" | grep -Eq '"archiveOnFinish": false'; then return 2; fi
+      return 0
+    fi
+  done
+  return 1
+}
+if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
+  project=$(cd "$DE_NIGHTLY_PROJECT" 2>/dev/null && pwd) || project=
+  zone=${DE_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')}
+  name="de-nightly-pass-$(basename "${project:-none}")"
+  if [ -z "$project" ] || [ ! -f "$project/docs/learn/README.md" ]; then
+    echo "DE_NIGHTLY_PROJECT is not a project with docs/learn/README.md: the nightly pass was not scheduled." >&2
+  elif [ -z "$zone" ]; then
+    echo "The host's time zone could not be read; set DE_TIMEZONE=<iana> to schedule the nightly pass." >&2
+  elif scheduled "$name" "$project"; then
+    echo "The nightly pass is already scheduled ($name)."
+  elif [ $? -eq 2 ]; then
+    echo "The existing schedule $name keeps its runs' workspaces open; no schedule was made. Replace it: paseo schedule delete <id> and run this install again." >&2
+  elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
+      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "${DE_NIGHTLY_PROVIDER:-claude/claude-sonnet-5-5}" --thinking medium --archive-on-finish; then
+    echo "The nightly pass was not scheduled; the rest continues." >&2
+  fi
 fi
 source="git:$repo:paseo-plugin"
 ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")

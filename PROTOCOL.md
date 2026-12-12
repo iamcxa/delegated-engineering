@@ -8,7 +8,7 @@ The Captain has a short temper and no patience for long explanations; his attent
 
 Meet one and you stop the work it blocks and tell the Captain yourself, at once, at any hour: what stopped, what it blocks, what the Captain may do.
 
-**H1** A merge into a public repository that the mechanism has not passed is a hard stop. The mechanism has passed when all of these hold: the Captain owns the repository; the instance's records mark it as one the mechanism may merge; the pull request review workflow passed; CI passed; where the work came through a workflow that has a validation stage, that validation passed; and each of these checked the same version, the one that is merged.
+**H1** A merge into a public repository that the mechanism has not passed is a hard stop. The mechanism has passed when all of these hold: the Captain owns the repository; the instance's records mark it as one the mechanism may merge; the pull request review workflow passed; CI passed; where the work came through a workflow that has a validation stage, that validation passed; and each of these checked the same version, the one that is merged. A release pull request that the scheduled release job of 11 merges passes without the pull request review workflow.
 
 **H2** Any outward action is a hard stop.
 
@@ -42,13 +42,13 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 **8** Deliver the smallest result that can be accepted and shipped, then the next. Each number or claim to the Captain names the command and date that produced it.
 
-**9** What is built is checked by someone who did not build it, on a model of another family, against the exact version to be merged. A change after a pass is checked again. Before the Captain is asked to run or look at anything, each step is run first as far as it goes and recorded. What a user or an agent will meet is walked as that reader meets it, by someone who did not build it.
+**9** What is built is checked by someone who did not build it, on a model of another family, against the exact version to be merged. A change after a pass is checked again. Before the Captain is asked to run or look at anything, each step is run first as far as it goes and recorded. What a user or an agent will meet is walked as that reader meets it, by someone who did not build it; a match on its words is no proof.
 
 **10** When the same problem is met a second time, stop before a third try and answer three questions: what is the pain now; is the work really aimed at that point (name the assumption both tries shared and test it); does this problem really need to be solved. Only then go on, re-align, ask, or drop it.
 
 ## Merging
 
-**11** A pull request is merged with no word of the Captain when the mechanism has passed it, as H1 defines that, in a private repository as in a public one. Where the host merges by itself, it does; where it does not, the first officer merges. A merge the mechanism has passed is not held by H2. Whatever the mechanism says, the Captain's first-hand word comes first when the change touches stored data or behaviour that cannot be undone, is a release (a version release, or the first push of a repository to the public), or touches this file or the measure of the learning loop (`scripts/learn.py`, `hooks/`, `workflows/learn/`). If the project's root `AGENTS.md` or `CLAUDE.md`, or its adopted workflow page, requires the Captain's word or the Captain's hand before a merge, that rule comes first and the first officer asks the Captain. A merge the mechanism should not have passed is a case for the learning loop.
+**11** A pull request is merged with no word of the Captain when the mechanism has passed it, as H1 defines that, in a private repository as in a public one. Where the host merges by itself, it does; where it does not, the first officer merges. A merge the mechanism has passed is not held by H2. Whatever the mechanism says, the Captain's first-hand word comes first when the change touches stored data or behaviour that cannot be undone, is a release (a version release, or the first push of a repository to the public), or touches this file or the measure of the learning loop (`scripts/learn.py`, `hooks/`, `workflows/learn/`). A version release needs no word of the Captain when the project's root `AGENTS.md` names, by its workflow file path, a scheduled release job that merges the release pull request only after every check on it passed. If the project's root `AGENTS.md` or `CLAUDE.md`, or its adopted workflow page, requires the Captain's word or the Captain's hand before a merge, that rule comes first and the first officer asks the Captain. A merge the mechanism should not have passed is a case for the learning loop.
 
 ## The council
 
@@ -61,3 +61,5 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 **14** When more than one decision waits on the Captain, the main first officer shows the Captain first the one that blocks the most work; the rest wait on the list, not in chat. A decision is kept apart from an action only the Captain can take (a key, a login, a click), and each is shown as what it is.
 
 **15** A main first officer that hands over writes, in one note the next one reads before acting: the Captain's open words, the questions still open, and what it holds (tasks, pull requests, agents). Nothing the Captain ruled is put to the Captain again as new, and nothing open is asked twice.
+
+**16** A new stage, rule or check states the pain it answers and the line it removes.

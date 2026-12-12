@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import type { BridgeCard, BridgeNumbers } from '../shared/bridge.ts';
+import type { BridgeCard, WaitingUnknown } from '../shared/bridge.ts';
 import type { WorkflowCard } from './council.ts';
 import type { Notice } from './reader.ts';
 
@@ -76,10 +76,18 @@ function workersOf(card: WorkflowCard, stage: string | undefined, root: string, 
   return { worker: current[0], otherStage: related.length > 0 && current.length === 0 };
 }
 
-const finished = (status: string | undefined) => status === 'idle' || status === 'closed';
-const dispatchedStages = ['build', 'verify', 'learn'];
+export type WaitingProblem = { cause: 'noUntil' | 'noTime' | 'unparseable' | 'impossibleDate' | 'multiline' | 'notString'; value: string };
+export type WaitingDecision = { state: 'waiting' | 'malformed' | 'none' | 'unreadable'; reason?: string; until?: string; problem?: WaitingProblem; cause?: Exclude<WaitingUnknown['cause'], 'notWritten' | 'stale' | 'unreadableFile' | 'noFolder' | 'notListed' | 'absent' | 'noDecision'> };
 
-export type Unclassified = { workflow: string; slug: string; title?: string; reason: string };
+export function isOpenCard(card: WorkflowCard, states: Flags[]) {
+  if (card.archived || card.removed) return false;
+  if (states.find(state => state.name === card.status)?.terminal || (card.verdict && card.completed)) return false;
+  return true;
+}
+
+export function prFingerprint(card: WorkflowCard) {
+  return JSON.stringify([card.pr, card.status, card.updated, card.fileUpdated]);
+}
 
 export function buildBridge(input: {
   projectKey: string;
@@ -87,125 +95,85 @@ export function buildBridge(input: {
   cards: WorkflowCard[];
   workflows: Record<string, Flags[]>;
   agents: Agent[] | undefined;
-  notices: Notice[] | undefined;
   prs: Map<number, PullRequest | string>;
   now: number;
   quietMinutes?: number;
-}): { cards: BridgeCard[]; unclassified: Unclassified[]; firstOfficers: Map<string, Agent> } {
+  waitingDecisions?: Map<string, WaitingDecision>;
+  waitingUnknown?: WaitingUnknown;
+}): BridgeCard[] {
   const byId = new Map((input.agents ?? []).map(agent => [agent.id, agent]));
-  const idle = new Map<string, Agent>();
   const cards: BridgeCard[] = [];
-  const unclassified: Unclassified[] = [];
   for (const card of input.cards) {
-    if (card.archived || card.removed) continue;
     const states = input.workflows[card.workflow] ?? [];
+    if (!isOpenCard(card, states)) continue;
     const flags = states.find(state => state.name === card.status);
-    if (flags?.terminal || (card.verdict && card.completed)) continue;
     const uncommitted = card.committedStatus !== undefined && !!card.status && card.committedStatus !== card.status && !!card.fileUpdated;
     const steps = uncommitted
       ? [...card.steps, { id: `uncommitted-${card.slug}`, time: card.fileUpdated!, workflow: card.workflow, card: card.slug, event: 'stage' as const, from: card.committedStatus || undefined, to: card.status, detail: 'uncommitted' }]
       : card.steps;
     const lastStage = [...steps].reverse().find(step => step.event === 'opened' || step.event === 'stage');
-    if (card.status && !flags) {
-      unclassified.push({ workflow: card.workflow, slug: card.slug, title: card.title, reason: 'stageUndefined' });
-      continue;
-    }
+    if (card.status && !flags) continue;
     let stage = card.status;
     if (!stage) {
       const past = states.find(state => state.name === lastStage?.to);
-      if (!past || past.terminal) {
-        unclassified.push({ workflow: card.workflow, slug: card.slug, title: card.title, reason: 'noStatusNoOpenStage' });
-        continue;
-      }
+      if (!past || past.terminal) continue;
       stage = past.name;
     }
     const stageFlags = states.find(state => state.name === stage);
-    const missing: BridgeCard['missing'] = {};
     const stageSince = lastStage?.time;
-    if (!stageSince) missing.stageSince = 'noCommit';
     const lastActive = [card.updated, card.treeUpdated, ...steps.map(step => step.time)].filter((time): time is string => !!time)
       .reduce<string | undefined>((latest, time) => !latest || Date.parse(time) > Date.parse(latest) ? time : latest, undefined);
     const working = !!stageFlags && !stageFlags.initial && !stageFlags.gate;
     const quiet = lastActive ? Math.max(0, Math.floor((input.now - Date.parse(lastActive)) / 60_000)) : undefined;
-    const stalled = working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
+    const decision = input.waitingDecisions?.get(card.workflow + '/' + card.slug);
+    const until = decision?.until ? Date.parse(decision.until) : NaN;
+    const waiting = decision?.state === 'waiting' && decision.reason !== undefined && input.now < until
+      ? { reason: decision.reason, until: new Date(until).toISOString() } : undefined;
+    const waitingProblem = decision?.state === 'malformed' ? decision.problem : undefined;
+    const waitingUnknown: WaitingUnknown | undefined = card.hasWaiting && (decision === undefined || decision.state === 'unreadable')
+      ? decision ? { cause: decision.cause ?? 'read', ...(decision.reason ? { detail: decision.reason } : {}) } : input.waitingUnknown ?? { cause: 'noDecision' } : undefined;
+    const stalled = !waiting && waitingUnknown === undefined && working && lastActive !== undefined && (input.now - Date.parse(lastActive)) / 60_000 > (input.quietMinutes ?? defaultQuietMinutes);
 
     let worker: Agent | undefined;
-    if (!input.agents) missing.worker = 'agentsUnreadable';
-    else {
-      const found = workersOf(card, stage, input.root, input.agents);
-      worker = found.worker;
-      if (!worker) missing.worker = found.otherStage ? 'stageMismatch' : card.worktree ? 'noAgentInWorktree' : 'noWorktreeNoTask';
-    }
+    if (input.agents) worker = workersOf(card, stage, input.root, input.agents).worker;
     let firstOfficer: Agent | undefined;
-    let idleOfficer = false;
-    if (!worker) missing.firstOfficer = 'noWorker';
-    else if (!worker.parent) missing.firstOfficer = 'noParentLabel';
-    else {
-      firstOfficer = byId.get(worker.parent) ?? { id: worker.parent, status: '' };
-      if (!byId.has(worker.parent)) missing.firstOfficer = 'parentNotListed';
-      else if (firstOfficer.status === 'idle' && finished(worker.status)) {
-        idleOfficer = true;
-        idle.set(firstOfficer.id, firstOfficer);
-      }
-    }
+    if (worker?.parent) firstOfficer = byId.get(worker.parent) ?? { id: worker.parent, status: '' };
     const number = prNumber(card.pr);
     let pr: { number: number; state?: string; draft?: boolean } | undefined;
-    if (number === undefined) missing.pr = card.pr ? 'prNoNumber' : 'noPrField';
-    else {
+    let prMissing: string | undefined;
+    if (number !== undefined) {
       const read = input.prs.get(number);
       pr = { number };
-      if (typeof read === 'string') missing.pr = read;
+      if (typeof read === 'string') prMissing = read;
       else if (read) pr = read;
-      else missing.pr = 'prNotRun';
+      else prMissing = 'prNotRun';
     }
-    const notices = (input.notices ?? [])
-      .filter(notice => notice.kind === 'stopped-work' && notice.slug === card.slug && notice.root === input.root
-        && notice.workflow?.split('/').at(-1) === card.workflow)
-      .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt))
-      .map(({ id, queuedAt, notifiedAt, acknowledgedAt }) => ({ id, queuedAt, notifiedAt, acknowledgedAt }));
     const ref = (agent: Agent | undefined) => agent && { id: agent.id.slice(0, 8), name: agent.name, status: agent.status || undefined };
     cards.push({
       projectKey: input.projectKey, workflow: card.workflow, slug: card.slug, title: card.title, stage,
-      stageSince, updated: lastActive, quietMinutes: quiet, stalled, dispatched: card.workflow === 'dev' && dispatchedStages.includes(stage),
-      idleOfficer, undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt).length,
-      steps, worker: ref(worker), firstOfficer: ref(firstOfficer), pr, notices, missing,
+      stageSince, quietMinutes: quiet, stalled, waitingProblem, waitingUnknown,
+      worker: ref(worker), firstOfficer: ref(firstOfficer), pr, prMissing,
     });
   }
-  return { cards, unclassified, firstOfficers: idle };
+  return cards;
 }
 
-export function projectNotices(notices: Notice[], roots: Map<string, string>) {
-  const scoped: Notice[] = [];
-  const unrooted: Notice[] = [];
-  for (const notice of notices) {
-    const root = notice.root && roots.get(notice.root);
-    if (!notice.root) { if (notice.notifiedAt) unrooted.push(notice); }
-    else if (root) scoped.push({ ...notice, root });
-  }
-  return { scoped, unrooted };
+export function unrootedNotices(notices: Notice[]) {
+  return notices.filter(notice => !notice.root && notice.notifiedAt);
 }
 
-export function orphanNotices(notices: Notice[], cards: BridgeCard[]) {
-  const listed = new Set(cards.flatMap(card => card.notices.map(notice => notice.id)));
-  return notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt && !listed.has(notice.id))
-    .map(({ id, slug, workflow, stage, queuedAt, notifiedAt }) => ({ id, slug, workflow: workflow?.split('/').at(-1), stage, queuedAt, notifiedAt }));
-}
-
-export function bridgeNumbers(cards: BridgeCard[], idleFirstOfficers: number, notices: Notice[], now: number): BridgeNumbers {
-  const startOfDay = new Date(now);
-  startOfDay.setHours(0, 0, 0, 0);
-  return {
-    stalled: cards.filter(card => card.stalled).length,
-    undelivered: notices.filter(notice => notice.notifiedAt && !notice.acknowledgedAt).length,
-    idleFirstOfficers,
-    deliveredToday: notices.filter(notice => notice.notifiedAt && Date.parse(notice.notifiedAt) >= startOfDay.getTime()
-      && Date.parse(notice.notifiedAt) <= now).length,
-  };
-}
+type Gh = (args: string[], cwd: string) => Promise<{ stdout: string }>;
 
 export class BridgeReader {
   private agents: { until: number; read: Promise<Agent[]> } | undefined;
-  private prs = new Map<string, { until: number; read: Promise<PullRequest | string> }>();
+  private prs = new Map<string, { fingerprint: string; read: Promise<PullRequest | string> }>();
+  ghCalls = 0;
+
+  private gh: Gh;
+
+  constructor(gh: Gh = (args, cwd) => run('gh', args, { cwd, timeout: 15_000 })) {
+    this.gh = gh;
+  }
 
   listAgents() {
     if (this.agents && this.agents.until > Date.now()) return this.agents.read;
@@ -218,17 +186,19 @@ export class BridgeReader {
     return read;
   }
 
-  pullRequest(root: string, number: number) {
+  pullRequest(root: string, number: number, fingerprint: string) {
     const key = root + '#' + number;
     const cached = this.prs.get(key);
-    if (cached && cached.until > Date.now()) return cached.read;
-    const read = run('gh', ['pr', 'view', String(number), '--json', 'number,state,isDraft'], { cwd: root, timeout: 15_000 })
+    if (cached && cached.fingerprint === fingerprint) return cached.read;
+    this.ghCalls += 1;
+    const entry = { fingerprint, read: undefined as unknown as Promise<PullRequest | string> };
+    entry.read = this.gh(['pr', 'view', String(number), '--json', 'number,state,isDraft'], root)
       .then(({ stdout }): PullRequest | string => {
         const value = JSON.parse(stdout) as { number?: number; state?: string; isDraft?: boolean };
         return typeof value.number === 'number' && typeof value.state === 'string'
           ? { number: value.number, state: value.state.toLowerCase(), draft: value.isDraft === true } : 'prNoState';
       }).catch((): string => 'prReadFailed');
-    this.prs.set(key, { until: Date.now() + 60_000, read });
-    return read;
+    this.prs.set(key, entry);
+    return entry.read;
   }
 }

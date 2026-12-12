@@ -22,6 +22,7 @@ export function mapRequest(action: 'create', body: object): Promise<{ card: stri
 export function mapRequest(action: 'reorder', body: { board: string; ordered: string[] }): Promise<{ board: string }>
 export function mapRequest(action: 'project-parent', body: { card: string; board: string; linked: boolean }): Promise<{ card: string; board: string; linked: boolean }>
 export function mapRequest(action: 'batch-settings', body: BatchSettings): Promise<{ batch_settings: BatchSettings }>
+export function mapRequest(action: 'depend' | 'undepend', body: { blocker: string; blocked: string }): Promise<{ dependencies: { blocker: string; blocked: string }[] }>
 export function mapRequest(action: 'load' | 'save' | 'publish' | 'discard', body?: object): Promise<SavedRevision>
 export async function mapRequest(action: string, body?: object) {
  const response = await fetch('/product-map-api/' + action, {

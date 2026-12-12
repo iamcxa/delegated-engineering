@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.7.0](https://github.com/iamcxa/delegated-engineering/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **blueprint:** follow the system into a three-colour dark theme ([#186](https://github.com/iamcxa/delegated-engineering/issues/186)) ([1d63898](https://github.com/iamcxa/delegated-engineering/commit/1d638984ad7a5fddfd569e2481d720d2957773e6))
+* **blueprint:** pan the tree by hand and put its path on the shelf ([#181](https://github.com/iamcxa/delegated-engineering/issues/181)) ([614de15](https://github.com/iamcxa/delegated-engineering/commit/614de150f7c77b94d906bbf391c4f282cc75a3a2))
+* **pages:** rewrite the five workflow pages from the plugin on upgrade ([#190](https://github.com/iamcxa/delegated-engineering/issues/190)) ([e76dfb4](https://github.com/iamcxa/delegated-engineering/commit/e76dfb4c11092740394b6e6472aaff363d28c202))
+
+## [0.6.0](https://github.com/iamcxa/delegated-engineering/compare/v0.5.0...v0.6.0) (2026-12-10)
+
+
+### Features
+
+* **blueprint:** start runs the canvas in the background and add stop ([#179](https://github.com/iamcxa/delegated-engineering/issues/179)) ([b91146b](https://github.com/iamcxa/delegated-engineering/commit/b91146b88fbe5b0a1f23c1315c7bc58516bd40ad))
+* **watcher:** a daily task table of questions to the Captain, time without his waits, and tokens ([#164](https://github.com/iamcxa/delegated-engineering/issues/164)) ([ca9c388](https://github.com/iamcxa/delegated-engineering/commit/ca9c388c40c212092f64ca00709e3e57d9888367))
+
+
+### Bug Fixes
+
+* **blueprint:** read the canvas address through colour codes ([#178](https://github.com/iamcxa/delegated-engineering/issues/178)) ([e7f405a](https://github.com/iamcxa/delegated-engineering/commit/e7f405a608efd88701b8dd6ea8b8dbb4e7566584))
+* **product-map:** hold the cards under a blocked parent ([#175](https://github.com/iamcxa/delegated-engineering/issues/175)) ([d29627a](https://github.com/iamcxa/delegated-engineering/commit/d29627a40e63b8415512daedc4df960cab7c9602))
+
+## [0.5.0](https://github.com/iamcxa/delegated-engineering/compare/v0.4.0...v0.5.0) (2026-12-09)
+
+
+### Features
+
+* **blueprint:** card dependencies in the map file, set from the CLI ([#124](https://github.com/iamcxa/delegated-engineering/issues/124)) ([900540b](https://github.com/iamcxa/delegated-engineering/commit/900540b485fc62d1fd8a01fada2b2603168a6abb))
+* **check:** refuse brittle text assertions ([#136](https://github.com/iamcxa/delegated-engineering/issues/136)) ([ffe2ca3](https://github.com/iamcxa/delegated-engineering/commit/ffe2ca3d36f01a61e7488d1771182c4f730372e4))
+* **check:** the walk check holds a changed skill or workflow page with no walk owed ([#161](https://github.com/iamcxa/delegated-engineering/issues/161)) ([9f5ef99](https://github.com/iamcxa/delegated-engineering/commit/9f5ef99e90babc8b0a21a57633d1e7919b97d33e))
+* **cli:** report blueprint progress from task cards ([#104](https://github.com/iamcxa/delegated-engineering/issues/104)) ([acadee3](https://github.com/iamcxa/delegated-engineering/commit/acadee3ab7833d204b51a7532cbf8aea69c433c4))
+* **council:** hand back rulings on key seat dissent ([#115](https://github.com/iamcxa/delegated-engineering/issues/115)) ([84fc4ea](https://github.com/iamcxa/delegated-engineering/commit/84fc4ea9f652d966d0772b569f98a60ba45a7c01))
+* **learn:** nightly pass on a timer, window kept by revision ([#126](https://github.com/iamcxa/delegated-engineering/issues/126)) ([72579b7](https://github.com/iamcxa/delegated-engineering/commit/72579b7b5529567b40c46a1ef2fec2e05c41c8bc))
+* list documentation pages for changed paths ([#128](https://github.com/iamcxa/delegated-engineering/issues/128)) ([55dd9af](https://github.com/iamcxa/delegated-engineering/commit/55dd9af17f519bb7ec0c1726c9df4a73a1856f46))
+* **paseo-plugin:** panel opens on a traceable line per open card with four numbers ([#117](https://github.com/iamcxa/delegated-engineering/issues/117)) ([9c9fb25](https://github.com/iamcxa/delegated-engineering/commit/9c9fb256fe4acdb9ee775757d764002ae9417db7))
+* **paseo-plugin:** stopped cards first, Activity tab removed ([#145](https://github.com/iamcxa/delegated-engineering/issues/145)) ([9c59428](https://github.com/iamcxa/delegated-engineering/commit/9c5942872470a8681b00bcd4a3d5e9093e1ef16b))
+* **product-map:** light the prerequisite path and edit dependencies ([#163](https://github.com/iamcxa/delegated-engineering/issues/163)) ([d0cb6c5](https://github.com/iamcxa/delegated-engineering/commit/d0cb6c5dbcfcd7eb16a96e974198e6106d9ebb4c))
+* **product-map:** show the whole-tree view and focus a card ([#148](https://github.com/iamcxa/delegated-engineering/issues/148)) ([74eee6d](https://github.com/iamcxa/delegated-engineering/commit/74eee6d4c9be00891120aa7cb12d08bd482003fc))
+* **product-map:** switch the open Blueprint view from the CLI ([#172](https://github.com/iamcxa/delegated-engineering/issues/172)) ([1e8d4c9](https://github.com/iamcxa/delegated-engineering/commit/1e8d4c9b7598d579c42b4482ba69bad40685a6a7))
+* **product-map:** tech-tree layout, focus lanes and ranked prerequisites ([#137](https://github.com/iamcxa/delegated-engineering/issues/137)) ([55423e3](https://github.com/iamcxa/delegated-engineering/commit/55423e3a298205587167d7e8d53afd64d32474e8))
+* **release:** merge a green release pull request once a day ([#150](https://github.com/iamcxa/delegated-engineering/issues/150)) ([3760fea](https://github.com/iamcxa/delegated-engineering/commit/3760fea5417999b04a72e1bba886605047a4a3f2))
+* **scope:** refuse a proof line that names a search command ([#156](https://github.com/iamcxa/delegated-engineering/issues/156)) ([d4f94e5](https://github.com/iamcxa/delegated-engineering/commit/d4f94e5a359a96da4855880b5291bb89d6990c9b))
+* **skills:** add design-align and call it from plan and dev ([#149](https://github.com/iamcxa/delegated-engineering/issues/149)) ([cc1e724](https://github.com/iamcxa/delegated-engineering/commit/cc1e724c86b94f799c354727daf4ba02094b2b1f))
+* **skills:** design-align answers the first questions before any picture ([#168](https://github.com/iamcxa/delegated-engineering/issues/168)) ([1e8719e](https://github.com/iamcxa/delegated-engineering/commit/1e8719ef3ead5775a051c1d17a5885247f9b7ad3))
+* **watcher,paseo-plugin:** a card owner gets its notice, waiting cards stay quiet, acted notices are recorded ([#121](https://github.com/iamcxa/delegated-engineering/issues/121)) ([ae80131](https://github.com/iamcxa/delegated-engineering/commit/ae80131fc6be38906d2ee7fd0d0ba3775671adbc))
+* **watcher:** stopped cards, council rulings and failed schedules go into the Captain's Progress board ([#157](https://github.com/iamcxa/delegated-engineering/issues/157)) ([14ddf87](https://github.com/iamcxa/delegated-engineering/commit/14ddf8748dc12779802dca952e33b273a80d21be))
+
+
+### Bug Fixes
+
+* **check:** do not refuse a one-word regular-expression pattern ([#141](https://github.com/iamcxa/delegated-engineering/issues/141)) ([d2e653e](https://github.com/iamcxa/delegated-engineering/commit/d2e653e60878172035ad50e1b2cfaf96ce38e435))
+* **council:** fill an unavailable seat from another family ([#102](https://github.com/iamcxa/delegated-engineering/issues/102)) ([1b8211c](https://github.com/iamcxa/delegated-engineering/commit/1b8211ce67fca47f9f885f7cb3dc892d569e76f1))
+* **scripts:** a missing state checkout exits 3 ([#162](https://github.com/iamcxa/delegated-engineering/issues/162)) ([45e716e](https://github.com/iamcxa/delegated-engineering/commit/45e716e4ffdb2dd1970654f3aa133bb582432d76))
+* **watcher,paseo-plugin:** one YAML reader for waiting on both sides, and the notified boundary is taken under the journal lock ([#131](https://github.com/iamcxa/delegated-engineering/issues/131)) ([337ed96](https://github.com/iamcxa/delegated-engineering/commit/337ed96be3946a095962220072161374742ad44d))
+* **watcher:** wake the card first officer and retire a dead-seat gap alert ([#110](https://github.com/iamcxa/delegated-engineering/issues/110)) ([847130e](https://github.com/iamcxa/delegated-engineering/commit/847130ed284215c32b66da5c46fec26847df8f9f))
+* **watcher:** write Progress items under the run workspace id, never start a run beside another ([#170](https://github.com/iamcxa/delegated-engineering/issues/170)) ([fd1810a](https://github.com/iamcxa/delegated-engineering/commit/fd1810a26bde8f468ebd91bf8964319d0b0e6978))
+
 ## [0.4.0](https://github.com/iamcxa/delegated-engineering/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 

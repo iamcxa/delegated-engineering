@@ -62,9 +62,11 @@ export class ProductMapError extends Error {
  params?: Record<string, string | number>
 }
 type Card = { type?: string; id: string; text: string; state: string | null; revision?: number; plan?: CardPlan; milestones?: Milestone[]; milestone_id?: string }
-type ProductMap = { schema_version?: number; schema?: Record<string, string>; batch_settings?: BatchSettings; cycle_settings?: BatchSettings; title: string; cards: Card[]; placements: { board: string; card: string; rank?: number }[] }
+type ProductMap = { schema_version?: number; schema?: Record<string, string>; batch_settings?: BatchSettings; dependencies?: { blocker: string; blocked: string }[]; cycle_settings?: BatchSettings; title: string; cards: Card[]; placements: { board: string; card: string; rank?: number }[] }
 export function validateProductMap(model: any, options?: { allowBroken?: boolean }): any
 export function validateBatchSettings(settings: any): void
+export function addDependency(model: ProductMap, blocker: string, blocked: string): void
+export function removeDependency(model: ProductMap, blocker: string, blocked: string): void
 export function validateCycleSettings(settings: any): void
 export function requireCapacity(pages: number): void
 export function normalizeRanks(model: any): any

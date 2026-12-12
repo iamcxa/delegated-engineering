@@ -7,13 +7,16 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cardEventLabel } from '../client/council-rows.ts';
 import { CardReader } from '../server/council.ts';
+import type { CardEvent } from '../shared/timeline.ts';
 import { demoDay, seedLearningDemo, seedWorkflowDemo } from '../preview/council-fixture.ts';
 
 async function fixture(t: TestContext, merge = false) {
   const root = await mkdtemp(join(tmpdir(), 'demo-workflows-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const seed = await seedWorkflowDemo(root, merge);
-  const read = () => new CardReader().timeline(root, demoDay);
+  const cli = fileURLToPath(new URL('../scripts/timeline.py', import.meta.url));
+  const read = async () => JSON.parse(execFileSync('python3', [cli, root, '--day', demoDay, '--json'], { encoding: 'utf8' })) as
+    { events: CardEvent[]; unreadable: number };
   const types = () => JSON.parse(execFileSync('python3', [
     fileURLToPath(new URL('../scripts/timeline.py', import.meta.url)), root, 'types', '--json',
   ], { encoding: 'utf8' }));
@@ -73,7 +76,7 @@ test('dated workflow frontmatter with aliases contributes types and return marks
     [['verify', 'build']]);
 });
 
-test('a day batches workflow definitions and refreshes only changed blobs', async t => {
+test('card reads batch workflow definitions and refresh only changed blobs', async t => {
   const { root, commission } = await fixture(t);
   await commission();
   const ruby = execFileSync('/bin/sh', ['-c', 'command -v ruby'], { encoding: 'utf8' }).trim();
@@ -95,16 +98,16 @@ test('a day batches workflow definitions and refreshes only changed blobs', asyn
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const reader = new CardReader();
-  const cold = await reader.timeline(root, demoDay);
-  assert.equal(cold.events.filter(event => event.returned).length, 2);
+  const cards = await reader.cards(root);
+  assert.equal(cards.cards.flatMap(card => card.steps).filter(event => event.returned).length, 1);
   assert.equal(await readFile(calls, 'utf8'), 'called\n');
-  assert.deepEqual(await reader.timeline(root, demoDay), cold);
+  assert.deepEqual(await reader.cards(root), cards);
   now += 30_001;
-  assert.deepEqual(await reader.timeline(root, demoDay), cold);
+  assert.deepEqual(await reader.cards(root), cards);
   assert.equal(await readFile(calls, 'utf8'), 'called\n');
   await appendFile(join(root, 'docs/dev/README.md'), '\nNew synthetic definition bytes.\n');
   now += 30_001;
-  assert.deepEqual(await reader.timeline(root, demoDay), cold);
+  assert.deepEqual(await reader.cards(root), cards);
   assert.equal(await readFile(calls, 'utf8'), 'called\ncalled\n');
 });
 
@@ -123,4 +126,14 @@ test('learning history adds one digest event and labels closing verdicts once', 
   const closed = learn[1]!;
   assert.equal(cardEventLabel({ ...closed, workflow: 'dev' }, key => key), 'cardClosed');
   assert.equal(cardEventLabel({ ...closed, verdict: undefined }, key => key), 'cardClosed');
+});
+
+test('a damaged byte in a workflow page body keeps the workflow settings read from its frontmatter', async t => {
+  const { types, git, root } = await fixture(t);
+  const before = types();
+  assert.equal(before.length, 1);
+  await appendFile(join(root, 'docs/dev/README.md'), Buffer.from([0x0a, 0xff, 0xfe, 0x0a]));
+  git('add', '.');
+  git('commit', '-m', 'Damage the workflow page body');
+  assert.deepEqual(types(), before);
 });

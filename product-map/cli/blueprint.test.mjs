@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -62,7 +63,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'init', 'levels', 'cards', 'show', 'find', 'add', 'edit', 'export', 'import'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'export', 'import'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -367,20 +368,15 @@ test('init creates an empty map once, and its next adds an outcome', async () =>
   assert.match(made.out.next, /add --parent star --text 'First outcome' --key first-outcome$/)
 })
 
-test('start prints the command that starts the canvas and says whether one answers', async () => {
-  const dead = `http://127.0.0.1:${await freePort()}`
-  const off = await apply(dead, main.mapFile, 'start')
-  assert.equal(off.code, 0)
-  assert.equal(off.out.running, false)
-  assert.match(off.out.start, /server\/map-canvas\.mjs$/)
+test('start refuses a service port that serves another map and starts nothing', async () => {
   const other = join(dir, 'other.json')
   writeFileSync(other, readFileSync(main.mapFile))
-  const taken = await apply(main.service, other, 'start')
+  const taken = await timed(launchEnv(await freePort()), '--map', other, '--service', main.service, 'start')
   assert.equal(taken.code, 1)
   assert.match(taken.out.error, /already answers, but serves .*main\.json, not .*other\.json/)
 })
 
-const launchEnv = (pagePort) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_') && key !== 'PRODUCT_MAP_FILE')), HOME: join(dir, 'home'), JOURNEY_CANVAS_PORT: String(pagePort) })
+const launchEnv = (pagePort) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_') && key !== 'PRODUCT_MAP_FILE' && key !== 'FORCE_COLOR')), HOME: join(dir, 'home'), JOURNEY_CANVAS_PORT: String(pagePort) })
 const opened = (child) => new Promise((done, fail) => {
   let stdout = ''
   const timer = setTimeout(() => fail(new Error('the canvas did not open')), 90000)
@@ -389,35 +385,171 @@ const opened = (child) => new Promise((done, fail) => {
 })
 const closed = async (port) => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) }).then(() => 'open', () => 'closed')
 
-test('the command start prints opens the page and the service together, an edit on the page saves the map, and Ctrl+C closes both', async () => {
-  const mapFile = join(dir, 'opened.json')
+// A CLI that does not return within the limit is killed, so a canvas that held its output would fail here.
+const timed = (env, ...args) => new Promise((done, fail) => {
+  const child = spawn(process.execPath, [script, ...args], { env })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk })
+  const timer = setTimeout(() => { child.kill('SIGKILL'); fail(new Error(`${args.at(-1)} did not return within 90 seconds`)) }, 90000)
+  child.once('close', (status) => { clearTimeout(timer); done(parsed({ status, stdout, stderr: '' })) })
+})
+const launchers = (mapFile) => {
+  const tag = createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16)
+  return spawnSync('ps', ['-A', '-ww', '-o', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.includes(`server/map-canvas.mjs ${tag}`)).map((line) => Number.parseInt(line, 10))
+}
+async function background(name) {
+  const mapFile = join(dir, `${name}.json`)
   writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
   const apiPort = await freePort()
   const pagePort = await freePort()
   const env = launchEnv(pagePort)
-  const cli = (...args) => parsed(spawnSync(process.execPath, [script, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, ...args], { env, encoding: 'utf8' }))
-  const off = cli('start')
-  assert.equal(off.out.page, `http://127.0.0.1:${pagePort}/`)
-  const terminal = spawn('/bin/sh', ['-c', off.out.start], { env, detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
-  services.push(terminal)
-  assert.match(await opened(terminal), new RegExp(`is open at http://127\\.0\\.0\\.1:${pagePort}/ `))
+  const cli = (...args) => timed(env, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, ...args)
+  return { mapFile, apiPort, pagePort, env, cli }
+}
+
+test('start runs the page and the service in the background and returns, a second start starts nothing, and stop closes both', async () => {
+  const { mapFile, apiPort, pagePort, cli } = await background('background')
   try {
-    const { id } = cli('add', '--parent', 'b1', '--text', 'Added on the page', '--key', 'on-page').out.change.add
+    const first = await cli('start')
+    assert.equal(first.code, 0, JSON.stringify(first.out))
+    assert.deepEqual([first.out.running, first.out.started, first.out.page], [true, true, `http://127.0.0.1:${pagePort}/`])
+    assert.equal((await fetch(first.out.page)).status, 200)
+    const [pid, ...more] = launchers(mapFile)
+    assert.deepEqual(more, [])
+    const { id } = (await cli('add', '--parent', 'b1', '--text', 'Added on the page', '--key', 'on-page')).out.change.add
     await fetch(`http://127.0.0.1:${pagePort}/product-map-api/load`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` } })
     const created = await fetch(`http://127.0.0.1:${pagePort}/product-map-api/create`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}` }, body: JSON.stringify({ id, board: 'b1', text: 'Added on the page' }) })
     assert.equal(created.status, 200, await created.text())
     assert.ok(JSON.parse(readFileSync(mapFile, 'utf8')).cards.some((card) => card.id === id && card.text === 'Added on the page'))
-    const on = cli('start')
-    assert.equal(on.out.running, true, JSON.stringify(on.out))
-    assert.equal(on.out.page, `http://127.0.0.1:${pagePort}/`)
+    const second = await cli('start')
+    assert.deepEqual([second.out.running, second.out.started, second.out.page], [true, false, first.out.page])
+    assert.deepEqual(launchers(mapFile), [pid])
+    const stopped = await cli('stop')
+    assert.deepEqual([stopped.code, stopped.out.stopped], [0, true], JSON.stringify(stopped.out))
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+    assert.deepEqual(launchers(mapFile), [])
+    const again = await cli('stop')
+    assert.deepEqual([again.code, again.out.stopped], [0, false])
   } finally {
-    if (terminal.exitCode === null && terminal.signalCode === null) {
-      process.kill(-terminal.pid, 'SIGINT')
-      await new Promise((done) => terminal.once('exit', done))
-    }
-    await new Promise((done) => setTimeout(done, 1000))
+    await cli('stop')
   }
+})
+
+test('two starts at once leave one launcher', async () => {
+  const { mapFile, cli } = await background('twice')
+  try {
+    const both = await Promise.all([cli('start'), cli('start')])
+    assert.deepEqual(both.map(({ code }) => code), [0, 0], JSON.stringify(both.map(({ out }) => out)))
+    assert.equal(launchers(mapFile).length, 1)
+  } finally {
+    await cli('stop')
+  }
+})
+
+const group = (pgid) => spawnSync('ps', ['-A', '-o', 'pgid='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => Number(line) === pgid).length
+async function killLauncher(mapFile) {
+  const [pid] = launchers(mapFile)
+  process.kill(pid, 'SIGKILL')
+  for (let waited = 0; launchers(mapFile).length && waited < 100; waited++) await new Promise((done) => setTimeout(done, 100))
+  return pid
+}
+
+test('a canvas whose launcher died alone is still reported by start and ended by stop', async () => {
+  const { mapFile, apiPort, pagePort, cli } = await background('orphan')
+  let pid
+  try {
+    assert.equal((await cli('start')).code, 0)
+    pid = await killLauncher(mapFile)
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'open')
+    const again = await cli('start')
+    assert.deepEqual([again.code, again.out.started], [0, false], JSON.stringify(again.out))
+    const stopped = await cli('stop')
+    assert.deepEqual([stopped.code, stopped.out.stopped], [0, true], JSON.stringify(stopped.out))
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+  } finally {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    await cli('stop')
+  }
+})
+
+test('start on other ports ends the canvas whose launcher died before it takes over the record', async () => {
+  const { mapFile, apiPort, pagePort, env } = await background('moved')
+  const at = async (port, pageAt, command) => timed({ ...env, JOURNEY_CANVAS_PORT: String(pageAt) }, '--map', mapFile, '--service', `http://127.0.0.1:${port}`, command)
+  const [otherApi, otherPage] = [await freePort(), await freePort()]
+  let pid
+  try {
+    assert.equal((await at(apiPort, pagePort, 'start')).code, 0)
+    pid = await killLauncher(mapFile)
+    const moved = await at(otherApi, otherPage, 'start')
+    assert.deepEqual([moved.code, moved.out.started], [0, true], JSON.stringify(moved.out))
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+  } finally {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    await at(otherApi, otherPage, 'stop')
+  }
+})
+
+test('a launcher that dies while starting leaves nothing listening', async () => {
+  const { mapFile, apiPort, pagePort, cli } = await background('midstart')
+  let pid
+  try {
+    const starting = cli('start')
+    for (let waited = 0; !(launchers(mapFile).length && group(launchers(mapFile)[0]) >= 3) && waited < 2000; waited++) await new Promise((done) => setTimeout(done, 10))
+    pid = await killLauncher(mapFile)
+    const failed = await starting
+    assert.equal(failed.code, 1, JSON.stringify(failed.out))
+    assert.equal(group(pid), 0)
+    for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+  } finally {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    await cli('stop')
+  }
+})
+
+test('start refuses a port held by something else with one line and starts nothing', async () => {
+  const web = createServer((request, response) => response.end('someone else'))
+  const mute = createTcpServer((socket) => socket.destroy())
+  for (const holder of [web, mute]) await new Promise((done) => holder.listen(0, '127.0.0.1', done))
+  try {
+    const { mapFile, apiPort, env, cli } = await background('busy')
+    const page = await timed({ ...env, JOURNEY_CANVAS_PORT: String(web.address().port) }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
+    assert.equal(page.code, 1)
+    assert.ok(page.out.error.includes(String(web.address().port)))
+    assert.ok(!page.out.error.includes('\n'))
+    assert.match(page.out.next, /start$/)
+    for (const holder of [web, mute]) {
+      const service = await timed(env, '--map', mapFile, '--service', `http://127.0.0.1:${holder.address().port}`, 'start')
+      assert.equal(service.code, 1)
+      assert.ok(service.out.error.includes(String(holder.address().port)))
+      assert.ok(!service.out.error.includes('\n'))
+      assert.ok(service.out.next.includes('<port>'))
+    }
+    assert.deepEqual(launchers(mapFile), [])
+    assert.equal(await closed(apiPort), 'closed')
+  } finally {
+    web.close()
+    mute.close()
+  }
+})
+
+test('start says why in one line when the canvas cannot start', async () => {
+  const { mapFile, apiPort, pagePort, env } = await background('broken')
+  const notAFolder = join(dir, 'broken-rooms')
+  writeFileSync(notAFolder, 'a file where the room folder should be')
+  const failed = await timed({ ...env, JOURNEY_ROOMS_DIR: notAFolder }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
+  assert.equal(failed.code, 1)
+  assert.ok(failed.out.error.includes('canvas.log'))
+  assert.ok(failed.out.error.includes('service'))
+  assert.ok(!failed.out.error.includes('\n'))
+  assert.deepEqual(launchers(mapFile), [])
   for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
+})
+
+test('stop leaves a canvas that start did not start running', async () => {
+  const result = await timed(launchEnv(await freePort()), '--map', main.mapFile, '--service', main.service, 'stop')
+  assert.equal(result.code, 1)
+  assert.match(result.out.next, /levels$/)
+  assert.equal((await post(main.service, 'identity')).ok, true)
 })
 
 test('SIGTERM to the launcher alone closes the service and the page', async () => {
@@ -433,7 +565,7 @@ test('SIGTERM to the launcher alone closes the service and the page', async () =
   for (const port of [apiPort, pagePort]) assert.equal(await closed(port), 'closed')
 })
 
-test('a taken page port stops the service too and says which port to change', async () => {
+test('a taken page port stops the service too', async () => {
   const mapFile = join(dir, 'taken.json')
   writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
   const apiPort = await freePort()
@@ -443,15 +575,32 @@ test('a taken page port stops the service too and says which port to change', as
   const launcher = spawn(process.execPath, ['server/map-canvas.mjs'], { cwd: root, env: { ...launchEnv(pagePort), PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(apiPort), JOURNEY_ROOMS_DIR: join(dir, 'taken-rooms'), JOURNEY_ASSETS_DIR: join(dir, 'taken-assets') }, stdio: ['ignore', 'pipe', 'pipe'] })
   services.push(launcher)
   let stdout = ''
-  let stderr = ''
   launcher.stdout.on('data', (chunk) => { stdout += chunk })
-  launcher.stderr.on('data', (chunk) => { stderr += chunk })
   const code = await new Promise((done) => launcher.once('exit', done))
   holder.close()
   assert.equal(code, 1)
   assert.equal(stdout, '')
-  assert.match(stderr, /JOURNEY_CANVAS_PORT=<port>/)
   assert.equal(await closed(apiPort), 'closed')
+})
+
+test('the launcher finds an address its child prints with colour codes inside it', async () => {
+  const fake = join(dir, 'coloured')
+  for (const sub of ['server', 'node_modules/.bin']) mkdirSync(join(fake, sub), { recursive: true })
+  copyFileSync(join(root, 'server/map-canvas.mjs'), join(fake, 'server/map-canvas.mjs'))
+  symlinkSync(join(root, 'node_modules/tsx'), join(fake, 'node_modules/tsx'))
+  const answer = (port, line) => `require('node:http').createServer((q, r) => r.end(JSON.stringify({ file: process.env.PRODUCT_MAP_FILE }))).listen(Number(process.env.${port}), '127.0.0.1', () => console.log(${line}))\n`
+  writeFileSync(join(fake, 'server/canvas-server.ts'), answer('JOURNEY_API_PORT', "'service on 127.0.0.1:' + process.env.JOURNEY_API_PORT"))
+  // vite bolds the port inside the address, so the codes split the text the launcher looks for.
+  writeFileSync(join(fake, 'node_modules/.bin/vite'), `#!${process.execPath}\n` + answer('JOURNEY_CANVAS_PORT', "'http://127.0.0.1:\\x1b[1m' + process.env.JOURNEY_CANVAS_PORT + '\\x1b[22m/'"))
+  chmodSync(join(fake, 'node_modules/.bin/vite'), 0o755)
+  const mapFile = join(dir, 'coloured.json')
+  writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  const pagePort = await freePort()
+  const launcher = spawn(process.execPath, ['server/map-canvas.mjs'], { cwd: fake, env: { ...launchEnv(pagePort), PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(await freePort()) }, stdio: ['ignore', 'pipe', 'ignore'] })
+  services.push(launcher)
+  await opened(launcher)
+  launcher.kill('SIGTERM')
+  await new Promise((done) => launcher.once('exit', done))
 })
 
 test('start does not call a canvas running when only its service answers', async () => {
@@ -1331,4 +1480,97 @@ test('with no canvas running, add and edit write the map file directly under the
     assert.match(held.out.error, /Another writer has held .* for 10 seconds\. Nothing was written/)
   } finally { rmSync(mapLockPath(mapFile)) }
   assert.equal(cardOf(mapFile, id).text, 'Edited offline')
+})
+
+const depMap = () => {
+  const mapFile = join(dir, `dep-${Math.random().toString(36).slice(2)}.json`)
+  writeFileSync(mapFile, JSON.stringify({
+    title: 'Dep map',
+    cards: ['a', 'b', 'c'].map((id) => ({ id, text: `Card ${id}`, state: null })),
+    placements: ['a', 'b', 'c'].map((id, index) => ({ board: 'star', card: id, rank: index + 1 })),
+  }, null, 2))
+  return mapFile
+}
+let deadService
+before(async () => { deadService = `http://127.0.0.1:${await freePort()}` })
+const offline = (mapFile, ...args) => starmap('--map', mapFile, '--service', deadService, ...args)
+
+test('depend and undepend write the map file and show lists blocks and blockedBy', () => {
+  const mapFile = depMap()
+  const first = offline(mapFile, 'depend', 'a', 'b')
+  assert.equal(first.code, 0)
+  assert.deepEqual(first.out.dependencies, [{ blocker: 'a', blocked: 'b' }])
+  assert.deepEqual(JSON.parse(readFileSync(mapFile, 'utf8')).dependencies, [{ blocker: 'a', blocked: 'b' }])
+  const blocker = offline(mapFile, 'show', '--card', 'a').out
+  const blocked = offline(mapFile, 'show', '--card', 'b').out
+  assert.deepEqual(blocker.blocks, [{ id: 'b', text: 'Card b' }])
+  assert.deepEqual(blocker.blockedBy, [])
+  assert.deepEqual(blocked.blockedBy, [{ id: 'a', text: 'Card a' }])
+  const positional = offline(mapFile, 'show', 'b')
+  assert.equal(positional.code, 0)
+  assert.deepEqual(positional.out, blocked)
+  assert.equal(offline(mapFile, 'undepend', 'a', 'b').code, 0)
+  assert.deepEqual(offline(mapFile, 'show', '--card', 'b').out.blockedBy, [])
+})
+
+test('a refused depend exits 1, names the reason and leaves the file byte for byte unchanged', () => {
+  const mapFile = depMap()
+  assert.equal(offline(mapFile, 'depend', 'a', 'b').code, 0)
+  assert.equal(offline(mapFile, 'depend', 'b', 'c').code, 0)
+  const before = readFileSync(mapFile)
+  const cases = [
+    [['depend', 'c', 'a'], /cycle: Card a \(a\) -> Card b \(b\) -> Card c \(c\) -> Card a \(a\)/],
+    [['depend', 'a', 'a'], /block itself/],
+    [['depend', 'a', 'b'], /already exists/],
+    [['depend', 'a', 'nope'], /does not exist: nope/],
+    [['undepend', 'a', 'c'], /no dependency/],
+    [['depend', 'a'], /exactly two card ids/],
+  ]
+  for (const [args, message] of cases) {
+    const result = offline(mapFile, ...args)
+    assert.equal(result.code, 1, args.join(' '))
+    assert.match(result.out.error, message)
+    assert.match(result.out.error, /Nothing was written|exactly two/)
+    assert.deepEqual(readFileSync(mapFile), before, args.join(' '))
+  }
+})
+
+test('a view switch reaches the room document, survives load, and an unknown card changes nothing', async () => {
+  const svc = await startService('switch')
+  const held = async () => (await (await fetch(`${svc.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state).find(({ typeName }) => typeName === 'document')
+  const before = await held()
+  const unknown = await apply(svc.service, svc.mapFile, 'path', 's1', 'nope')
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.out.error, /No card with the id or text nope/)
+  assert.deepEqual(await held(), before)
+  assert.equal((await apply(svc.service, svc.mapFile, 'focus', 's1')).code, 0)
+  const switched = (await held()).meta.blueprintView
+  assert.equal(switched.view, 'tree')
+  assert.equal(switched.focus, 's1')
+  assert.deepEqual((await held()).meta.productMap, before.meta.productMap)
+  assert.equal((await fetch(`${svc.service}/product-map-api/load`, { method: 'POST', body: '{}' })).status, 200)
+  assert.deepEqual((await held()).meta.blueprintView, switched)
+  const out = join(dir, 'switch.tldr')
+  assert.equal((await apply(svc.service, svc.mapFile, 'export', '--out', out)).code, 0)
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).records.find(({ typeName }) => typeName === 'document').meta.blueprintView, undefined)
+  assert.deepEqual((await apply(svc.service, svc.mapFile, 'import', '--in', out)).out.change.change, [])
+})
+
+test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {
+  const svc = await startService('dep')
+  assert.equal((await apply(svc.service, svc.mapFile, 'depend', 's1', 's2')).code, 0)
+  assert.deepEqual(JSON.parse(bytes(svc.mapFile)).dependencies, [{ blocker: 's1', blocked: 's2' }])
+  const before = bytes(svc.mapFile)
+  const cycle = await apply(svc.service, svc.mapFile, 'depend', 's2', 's1')
+  assert.equal(cycle.code, 1)
+  assert.match(cycle.out.error, /close a cycle/)
+  assert.equal(bytes(svc.mapFile), before)
+  const raw = await fetch(`${svc.service}/product-map-api/depend`, { method: 'POST', body: JSON.stringify({ blocker: 's2', blocked: 's1' }) })
+  assert.equal(raw.status, 409)
+  assert.equal((await raw.json()).code, 'cycle')
+  const unknown = await fetch(`${svc.service}/product-map-api/depend`, { method: 'POST', body: JSON.stringify({ blocker: 's1', blocked: 'nope' }) })
+  assert.equal(unknown.status, 404)
+  assert.equal((await unknown.json()).code, 'unknown-card')
+  assert.equal((await apply(svc.service, svc.mapFile, 'undepend', 's1', 's2')).code, 0)
+  assert.equal(JSON.parse(bytes(svc.mapFile)).dependencies.length, 0)
 })

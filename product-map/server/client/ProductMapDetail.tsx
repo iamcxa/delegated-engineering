@@ -75,6 +75,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
  const mt = useMapT()
  return <MapMenu away x={x} y={y} aria-label={mt('outline.cardActions')} className="product-map-menu" onClose={close}>
   {actions.map((action, index) => <MapMenuItem autoFocus={index === 0} key={action.id}
+   data-action={action.id}
    icon={action.icon}
    disabled={action.disabled || !action.run}
    onClick={() => { close(false); action.run?.() }}>{action.label}</MapMenuItem>)}
@@ -84,7 +85,7 @@ export function ProductMapMenu({ x, y, actions, close }: {
 export function ProductMapDetail({
  item, parents, parentIds, allOutcomes, ownerMilestones, progress, statusSummary,
  workloadInfo, knownBatches, batchSettings, readonly, initialField, fieldNonce,
- saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose,
+ saveState, dirtyRef, onSave, onToggleParent, onRetryPublish, onRefresh, onOpenBatchSettings, onClearError, onClose, chips, relations, treeActions, backLink, onHold,
 }: {
  item: DetailItem
  parents: string[]
@@ -108,6 +109,11 @@ export function ProductMapDetail({
  onOpenBatchSettings?: () => void
  onClearError: () => void
  onClose: () => void
+ chips?: ReactNode
+ relations?: ReactNode
+ treeActions?: ReactNode
+ backLink?: ReactNode
+ onHold?: (held: boolean) => void
 }) {
  const mt = useMapT()
  const locale = useMapLocale()
@@ -241,6 +247,10 @@ export function ProductMapDetail({
   (field === 'text' && text !== item.text) ||
   hasMilestoneChanges,
  )
+ // An open title edit counts before anything is typed: switching the view would close it under the cursor.
+ const held = field === 'text' || dirtyRef.current
+ useEffect(() => { onHold?.(held) }, [held])
+ useEffect(() => () => onHold?.(false), [])
 
  const commitChange = async (targetField: string, change: DetailChange, closeOnOk = false): Promise<boolean> => {
   setLocalError('')
@@ -458,6 +468,7 @@ export function ProductMapDetail({
     <div className="product-map-detail-meta">
      <MapTypeIcon type={cardType} label={cardTypeLabel(cardType, locale)} showLabel className="product-map-detail-type" />
      <SharedParentsBadge parents={parents} />
+     {chips}
     </div>
    }
    actions={
@@ -466,6 +477,8 @@ export function ProductMapDetail({
      onClick={onClose} />
    }
   />
+
+  {backLink}
 
   {warningText && <p role="alert" className="product-map-warning">⚠ {warningText}</p>}
 
@@ -845,6 +858,10 @@ export function ProductMapDetail({
     <p role="alert" className="product-map-warning ia-appetite-warning">⚠ {workloadSummary.full}</p>
    )}
   </section>
+
+  {relations}
+
+  {treeActions}
 
   {isBet && <section aria-label={mt('detail.milestonesSection')}>
    <div className="product-map-detail-section-title">

@@ -93,8 +93,112 @@ card, target and activity per window, however many notices queued meanwhile. The
 then 120, then 240 minutes; a new commit starts the count again. Cards come
 from `spacedock status`; nothing registers a card.
 
+A card may carry three more frontmatter fields. `owner: <seat name>` sends its notice to each live agent labelled
+`seat=<seat name>` whose working directory is inside the project root, ahead of the worker-parent rule and the `notify`
+fallback; an owner that is not `[a-z0-9][a-z0-9-]{0,63}` is ignored and logged once. `waiting: <reason> until <ISO time>`
+(a full date-time such as `2026-12-10T08:00:00Z`, on one line; the key is read with a YAML parser, so quoted keys and comments are fine, while a block scalar, a value with any line break (Python's `splitlines` set, however escaped), a value continued on another line, a list, a mapping or an empty block is malformed and ignored; every pass reads each card's file itself, decoding only its frontmatter (found as Spacedock finds it: after an optional byte-order mark and empty lines a line of exactly `---` opens it, and the first later line starting with `---` or `...` followed by a space, a tab or the line end closes it; at most 64 KiB counted in bytes before decoding, for every reader of frontmatter, and any error reading or parsing one card makes only that card `unreadable`) and refusing a file that resolves outside the workflow's state folder (such a card, or a damaged one, gets an `unreadable` entry carrying a `cause` category of `read`, `containment`, `size`, `parse` or `missing`, and the rest of the pass goes on; the Spacedock listing drops list and mapping values and fields no other card carries) and writes its decision for each card with a `waiting` key to `waiting-decisions.json` in the state folder, with whether each project was listed this pass, and the panel only shows that file; it says the state is unknown, never stopped, for a card with a `waiting` key when the file is older than two intervals or its project was not listed). A delivered notice is confirmed only when the card revision read before and after the stamp agrees within 5 tries and both reads return a revision; otherwise it is retried on the next pass (a failed Git history read is never a revision, and `card_rev` is never null; a successful read of a card with no commits is recorded as an empty `card_rev`, and the card's first commit then counts as acted). A notice whose card file is archived or removed before confirmation, or whose 24-hour readback window passes, gets a terminal `closed` row (`why` of `card-gone` or `readback-expired`) and is never sent again; the card file path is recorded with the notice so archive and removal are seen for folder cards (`<slug>/index.md`) as for flat ones holds
+the card back from stopped-work notices until that time (and drops one already queued). A `worktree:` that is
+absolute, contains `..`, leaves the project root or is not in `git worktree list --porcelain` is refused and logged as
+`STOPPED-WORK-ERROR`. When a commit of a delivered notice's card file, later than the delivery, leaves it at another stage than at the delivery, with a new `waiting`, or otherwise changed (or when a later commit archived or removed the card), the pass appends an `acted` row (`id`, `slug`, `how` of `status`, `waiting` or `commit`, `time`) to the journal,
+once per notice. The watcher makes no GitHub call.
+
 A failing `spacedock` or `paseo ls` is logged in `alerts.log` and the rest of
 the pass runs. `alerts.log` is opened without following a link.
+
+## Into the Captain's Progress board
+
+The same pass files what needs the Captain with the `paseo-progress` command (`WATCHER_PROGRESS` names another), run
+inside the main checkout of the project (the checkout holding the repository's own `.git`, found with
+`git rev-parse --git-common-dir`), with `PASEO_AGENT_ID` and `PASEO_AGENT_CWD` removed from its environment and `PASEO_WORKSPACE_ID` set to the
+project's `progress_workspace` (a `wks_` id, a key of the project's entry in `projects.json`; the command shows a run only
+to a caller carrying the id it was written under), so the item lands in the Captain's run and no agent's. Set the key by
+hand in `projects.json` in the settings folder (`~/.config/delegated-engineering/watcher/projects.json` for the fixed
+install), for example `{"root": "/path/to/project", "notify": "<agent id>", "progress_workspace": "wks_0123456789abcdef"}`;
+an install run from inside a Paseo workspace fills it from `PASEO_WORKSPACE_ID` for each project that has none. A project
+with no key gets nothing written, and `alerts.log` says so once a day:
+
+- a stopped card whose owner cannot be found (the card names an `owner` and no live agent is labelled `seat=<owner>`
+  inside the project), or whose delivered notice has no valid `acted` record after `unacted_minutes` (project setting,
+  default 60), becomes a blocked ticket naming the card, stage, quiet time and owner;
+- a council card with `verdict: his`, no `applied_to` becomes a question; only a ruling `decided` within two days is newly filed, and a filed
+  question stays until the card is applied or he answers it;
+- a schedule in `$PASEO_HOME/schedules` (default `~/.paseo/schedules`) whose latest run failed, whatever its status
+  (a failure within two days is newly filed; a filed ticket is never withdrawn for its age), or an active one whose
+  `nextRunAt` is 15 minutes past, becomes a blocked ticket in the first registered project's main checkout.
+
+`progress-items.json` in the state folder maps each item to its reference and title, so a later pass adds nothing twice (an open item in the run with exactly
+the same title is adopted before anything is filed). Every title is one line, and a ticket he marked skipped is left alone.
+Each pass reads the run with `show` first: when the run changed (a reference and title that the run no longer holds),
+the item is filed again and the old reference is never used; the watcher never starts a run: where none is shown to the project's workspace (another workspace's, a finished one, or
+none) the pass writes nothing and logs `PROGRESS-ERROR` once a day. The
+command is started with a `PATH` extended by the usual `node` folders (`~/n/bin`, `~/.volta/bin`, `~/.local/bin`,
+`~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) when the service's own `PATH` has none. When the
+cause clears the ticket is marked done and the question removed, unless the Captain has already answered it. An item
+of a project or source that could not be read completely this pass is left as it is. A failed write is logged as
+`PROGRESS-ERROR` in `alerts.log`, the rest of the pass goes on, and the item is tried again on the next pass.
+
+## Daily task metrics
+
+On the first pass of each local day the tick starts `watcher metrics run` in the background (it streams transcripts, so
+it never holds the tick; a run that has not finished is started again after an hour). For each registered project with
+a dev workflow state checkout (`docs/dev/.spacedock-state`, else the only `docs/*/.spacedock-state`) it computes, for every task whose first `entering build` state commit is on or
+after `WATCHER_METRICS_SINCE` (default 2026-12-07 00:00 +08:00), the questions to the Captain after build started, total
+minutes, his wait, active minutes (total minus wait) and tokens, and writes `metrics-latest.json`, a dated copy and
+`report.html` under `state/metrics/<project>-<hash of its root>/`. The page and `metrics-latest.json` are also copied into the project's
+`progress-files/task-metrics/`, the only place the Progress panel opens a deliverable from; the folder is created, and the
+project should ignore it in git (this repository does, through `.git/info/exclude`; the watcher does not set that up
+elsewhere). Nothing else is written into the repository. The page is registered once with `paseo-progress deliverable add ... --kind report` in the run the project's `progress_workspace` is shown; the next
+day's run removes the earlier deliverable (its id, title and path are kept in `deliverable.json`) only when the run
+still lists that id with that title and path (ids restart with each run), and adds the new one. Like the items
+above it never starts a run: with no `progress_workspace`, or no run shown to it (a finished run shows `This run is closed.`), the numbers are still written to the
+state folder and the page is not registered, with one `PROGRESS-ERROR` line a day. After the page is published the run adds one Activity line
+(`paseo-progress activity add`) with the medians of yesterday's build-start day (`任務指標 12/09（25 件）：開工後問我 0 次｜總耗時
+87.9 分｜等我 12.6 分｜工作 65.0 分`, or `任務指標 12/09：當天沒有開工的任務`); a second run on the same local day adds none.
+
+- **His wait** is the union of Progress `question.ask` to `question.answer` intervals and the chat waits: from a main
+  first officer turn that ends with a `follow_needs_you` of kind decision, action or review, or with a status block whose
+  `等待` line names him (not when it says he is not needed: `無需你`, `不需要你`, `no need for you`), to his next typed message in that session. A turn that also asks through Progress is covered by
+  that question. A wait is the task's when the turn names one task's slug or ticket; otherwise it is the day's shared wait,
+  cut at local midnight. A Progress question belongs to the task of its own ticket or a slug in its text, else to the task
+  the turn that made it names (its ask call is found by the question's title; with no such call, the one call beside
+  it), else its ask-to-answer time goes into the day's shared wait. Waits of parallel sessions
+  are united, never added.
+- **A main first officer session** is a Claude Code transcript under the project root that hands the Captain something
+  (a `progress_question_ask`, a `paseo-progress question ask` or a `follow_needs_you`) and holds at least three typed
+  Captain messages. A message is the Captain's unless the row is a tool result, meta, a compact summary, carries an
+  `origin` (task notices, peer messages), is a sidechain, or starts with a known machine prefix (`MACHINE_PREFIXES` in
+  `metrics.py`). A worker that gets one prompt and asks once is not one.
+- **Tokens**: dispatched Claude agents from the transcript's `message.usage` (once per message id), subagent transcripts in
+  `<session>/subagents/` included. The main first officer's own subagents (its Agent tool: verify and review workers)
+  count to the task their dispatch prompt names, else to the shared line; a main first officer session is never also
+  counted as a dispatched agent, Codex from the last
+  `token_count`, Antigravity from per-step tokens; an agent belongs to a task when its title, else its first prompt,
+  names the slug. The main first officer's turns count for a task only when they name that one task; the rest is a
+  shared line per day. Figures leave out cache reads. A number that cannot be computed is shown as 缺, never 0.
+- **The dispatch ledger**: beside `metrics-latest.json` the run writes `dispatches.jsonl` (one line per dispatched worker that
+  began on or after `WATCHER_METRICS_SINCE`, oldest first; each run keeps the lines of earlier runs whose logs the host has since deleted, and a dispatch seen again replaces its line by `id`, keeping the tokens, work order, effort, slug and stage its logs no longer give; a kept line is not re-judged once its source is gone; a kept line that is damaged or incomplete is dropped) and `work-orders/<id>.txt`, the prompt
+  the worker was given. A line is `{id, at, slug, stage, provider, model, effort, order_path, tokens, tokens_by_model}`;
+  `id` is the provider and a hash of the native id. Both stay in the state folder, never in the repository. Workers are Claude
+  subagents (`<session>/subagents/*.meta.json` and `.jsonl`, kept when the transcript's own `cwd` is inside the project)
+  and Paseo agents of any provider whose `cwd` names the project, a main first officer session excepted. Codex counts through
+  its Paseo agent and rollout; a rollout no Paseo record points to is not listed. The slug is the first hit of a card name in the description (the Paseo title), a `PR <n>` in it that a card's `pr:` equals, a card path in the prompt, a card name in the prompt, a `PR <n>` in the prompt; otherwise `null`. The stage is the description's first word, when no `-` follows it (`build`, `verify`, `review`, `walk`, `try`, `learn`,
+  `screenshot`, `plan`, `shape`, `triage`, `council`), else a `delegated-engineering:<skill>` in the prompt; otherwise `null`.
+  The model is the one that spent most in the transcript (Codex: the last turn's), else the Paseo record's `config.model`, else
+  the subagent's meta `model`, else its `pickedEffortModel`. Effort comes from the subagent's meta `effort` when it has
+  one, else the Paseo record's `thinkingOptionId`, else the Codex turn's `effort` (the last turn's); otherwise `null`. `tokens` has the four kinds and `spent` (without cache
+  reads); with no readable usage it is `null`, not 0. Each task in `metrics-latest.json` gains `tokens_by_model` (`spent` per
+  model, summed from the kept ledger so it survives the host's cleanup; `unknown` when a record names no model; `null` when
+  it has none). It overlaps `tokens_agents` and `tokens_fo`, which count the same workers differently: never add them together.
+- **Outcome inputs**: each task in `metrics-latest.json` also gains `review_round`, `cost_usd` and `use_rate`; each day and `all` gain `coverage`. Each is `null` when it cannot be computed, never 0.
+  - `review_round` is the highest `round:` among the review cards (`docs/review/.spacedock-state`, open and `_archive`, or `WATCHER_METRICS_REVIEW_DIR`) whose `pr:` equals the task card's `pr:` and whose `task:` is the task's slug; when no card names the task, those with an empty `task:`; a card naming another task is skipped (two numberings of review cards share pull request numbers). A card without a numeric `round:` counts for nothing.
+  - `cost_usd` adds, over the task's ledger dispatches, input, output, cache-creation and cache-read tokens times the per-million prices of `model-prices.json` (or `WATCHER_METRICS_PRICES`), in USD to four decimals. The ledger holds the four kinds per dispatch, not per model, so a dispatch that names one model is priced and one that names several makes the task `null`. A model without an entry in the table makes the task `null` too, not a partial sum. Cache creation is priced as a 5-minute write; the ledger does not say which lifetime was used. Each entry carries `as_of` and its `source`; only published prices go in, and `unpriced` says why a model is left out (Claude Haiku and the Gemini models today, each with its reason in the file). The figure is what the tokens would cost at list price: a request over a vendor's long-prompt threshold is billed more than its rate here, so a task's cost is a floor.
+  - `use_rate` is the share of the task's dispatched tokens (`tokens_by_model`) on dispatches whose `stage` is not one the task's earlier dispatches (by `at`) already had, to three decimals. A task's repeat build, verify or review dispatch counts as repeat. It is `null` when no dispatch has tokens or one that has tokens has no stage.
+  - `coverage` is `{tasks_with_tokens, review_round, cost_usd, use_rate, dispatches_with_slug}`: the share of the day's tasks (by build-start day) with a `tokens_by_model`, and with each of `review_round`, `cost_usd` and `use_rate` non-null, and of the day's dispatches (by `at`) with a `slug`; `null` when there are none, so a field that is mostly null shows as a low share. `all` covers every task and dispatch since `WATCHER_METRICS_SINCE`.
+
+Sources move with `WATCHER_PASEO_RECORDS`, `WATCHER_CLAUDE_PROJECTS`, `WATCHER_CODEX_SESSIONS`,
+`WATCHER_CODEX_ARCHIVED`, `WATCHER_ANTIGRAVITY_BRAIN`, `WATCHER_METRICS_PROGRESS_LOGS`, `WATCHER_METRICS_REVIEW_DIR`, `WATCHER_METRICS_PRICES` and `WATCHER_GH`. Without `WATCHER_GH` the run uses the
+first `gh` on its `PATH`, else `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` or `/usr/bin`; when merge times
+cannot be read it logs one `PROGRESS-ERROR` line a day and the task's end falls back to its merge commit.
 
 ## Registered local sender
 
