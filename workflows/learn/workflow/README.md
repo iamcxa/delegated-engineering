@@ -6,6 +6,10 @@ entity-label: change
 entity-label-plural: changes
 trunk: main
 state: .spacedock-state
+input-carries: ["title", "rests_on", "expects"]
+input-from: ["person", "outside: nightly pass"]
+output-results: ["PASSED", "REJECTED"]
+output-hands-back: "the change kept or reverted, with one line under Kept or Reverted of LEARNING.md, or a declined proposal archived with its ruling"
 stages:
   defaults:
     concurrency: 1
@@ -14,9 +18,14 @@ stages:
     - name: proposed
       initial: true
       gate: true
+      calls: "council"
+      wait: true
+      on-result: ["ruled=next", "his=next", "unavailable=next"]
     - name: trial
     - name: closed
       terminal: true
+      calls: "dev"
+      wait: false
 ---
 
 # Learning workflow

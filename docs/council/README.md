@@ -7,6 +7,10 @@ entity-label-plural: councils
 trunk: main
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
+input-carries: ["title", "asked_by"]
+input-from: ["any"]
+output-results: ["ruled", "his", "unavailable"]
+output-hands-back: "the ruling, or the question put to him, with where the decision went"
 stages:
   defaults:
     concurrency: 2

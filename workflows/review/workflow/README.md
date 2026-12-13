@@ -6,6 +6,10 @@ entity-label: review
 entity-label-plural: reviews
 trunk: main
 state: .spacedock-state
+input-carries: ["title", "pr"]
+input-from: ["dev/review", "person"]
+output-results: ["PASSED", "REJECTED"]
+output-hands-back: "the pull request reviewed on its head, with one list of findings each disposed of"
 stages:
   defaults:
     concurrency: 2
