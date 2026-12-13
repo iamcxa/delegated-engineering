@@ -16,7 +16,7 @@ from de_bp import run_blueprint
 from de_check_map import check_map
 from de_progress import progress
 from de_map_sync import map_sync
-from de_setup_map import setup_map
+from de_setup_blueprint import setup_blueprint
 from de_docs import check_docs
 from de_tests import check_tests
 from de_pages import pages_write
@@ -38,7 +38,7 @@ SUBCOMMANDS = {
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("map", "sync"): map_sync,
-    ("setup", "map"): setup_map,
+    ("setup", "blueprint"): setup_blueprint,
     ("pages", "write"): pages_write,
     ("dispatch", "model"): dispatch_model,
     ("flow", "show"): flow_show,
@@ -60,7 +60,7 @@ def print_help(stream):
     print("de flow exit codes: 0 done, 1 check found a problem, 2 refused with nothing written (de flow --help)", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
     print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
-    print("de check map, de progress and de map sync exit 2 when the map packages are missing; de setup map exits with npm's code", file=stream)
+    print("de check map, de progress and de map sync exit 2 when the map packages are missing; de setup blueprint exits with npm's code", file=stream)
 
 
 def main(args, plugin_root):
