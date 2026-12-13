@@ -55,7 +55,7 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def read_settings(path):
+def read_settings(path, *, require_state=True):
     settings = {"version": None, "state": None, "extensions": {}, "pages": {}}
     section = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -63,7 +63,12 @@ def read_settings(path):
             continue
         item = re.fullmatch(r"( *)([\w-]+):(?: +(.*?))? *", line)
         indent, key, value = item.groups() if item else (None, None, None)
-        if indent == "" and key in ("version", "state") and value:
+        # see docs/adr/0005-per-project-cost-level.md
+        if indent == "" and key == "cost":
+            if value not in ("standard", "low") or key in settings:
+                raise ValueError(f"{SETTINGS} line {number}: expected one cost: standard or low")
+            settings[key], section = value, None
+        elif indent == "" and key in ("version", "state") and value:
             settings[key], section = value, None
         elif indent == "" and key in ("extensions", "pages") and value in (None, "{}"):
             section = key
@@ -71,9 +76,16 @@ def read_settings(path):
             settings[section][key] = value
         else:
             raise ValueError(f"{SETTINGS} line {number}: not a setting: {line.strip()}")
-    if not settings["state"]:
+    if require_state and not settings["state"]:
         raise ValueError(f"{SETTINGS}: no `state:`")
     return settings
+
+
+def project_cost(project):
+    path = project / SETTINGS
+    if not path.exists():
+        return "standard"
+    return read_settings(path, require_state=False).get("cost", "standard")
 
 
 def settings_from(pages):
@@ -93,8 +105,10 @@ def settings_from(pages):
     return {"version": None, "state": states[WORKFLOWS[0]], "extensions": extensions, "pages": {}}
 
 
-def settings_text(version, state, extensions, pages):
+def settings_text(version, state, extensions, pages, cost=None):
     lines = [f"version: {version}", f"state: {state}", "extensions:" if extensions else "extensions: {}"]
+    if cost is not None:
+        lines.insert(2, f"cost: {cost}")
     lines += [f"  {workflow}: {extensions[workflow]}" for workflow in WORKFLOWS if workflow in extensions]
     lines += ["pages:"] + [f"  {workflow}: {pages[workflow]}" for workflow in WORKFLOWS]
     return HEADER + "\n".join(lines) + "\n"
@@ -149,7 +163,7 @@ def pages_write(plugin_root, args):
         paths[workflow].write_bytes(new[workflow].encode())
         print(f"wrote docs/{workflow}/README.md")
     text = settings_text(version, settings["state"], settings["extensions"],
-                         {workflow: digest(new[workflow]) for workflow in WORKFLOWS})
+                         {workflow: digest(new[workflow]) for workflow in WORKFLOWS}, settings.get("cost"))
     wrote_settings = not settings_path.exists() or settings_path.read_text(encoding="utf-8") != text
     if wrote_settings:
         settings_path.write_bytes(text.encode())
