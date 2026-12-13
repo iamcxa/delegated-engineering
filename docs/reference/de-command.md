@@ -136,6 +136,18 @@ Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and
 
 Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit or an older release's page is overwritten, backed up byte for byte and named with its first differing line, an unchanged page makes no backup, a backup stays out of `git status` and `git add -A` while the pages show as modified, the commit line ends a run that wrote and not one that did not, a new release replaces a page and keeps the settings, unreadable input writes nothing, a link out of the project and a backup folder or `.gitignore` that is a link are not followed, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
 
+## The loop of a stage
+
+When a review rejects a stage's work, it returns to an earlier stage. These fields say where it goes, how many returns are allowed, and what happens when they run out. An entry marked "from task 2" is not yet in `de flow`; the test in `scripts/test_loop_standard.py` leaves it out until task 2 adds it.
+
+- `feedback-to`: the stage the work returns to. That stage's builder does the returned work.
+- `rounds`: the number of returns allowed before `on-limit` applies.
+- `last-round` (from task 2): one extra return, only on findings that each name their fix; what is left goes back to the same reviewer as known limits.
+- `on-limit`: what happens when the returns are used up. Values:
+  - `ask`: the Captain is asked. Only for a question PROTOCOL keeps for him.
+  - `council` (from task 2): the council rules (PROTOCOL 12); a verdict that goes to the Captain is put to him.
+  - `close-rejected`: the card closes as rejected, without asking.
+
 ## Checks
 
 Run from the repository root. Each command runs a program or tests and passes on the exit status named. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
