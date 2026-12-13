@@ -935,7 +935,6 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }
 
  const placementOf = (card: string) => projected.find(info => info.card === card && info.placement)
- // A confirm in 清單 is the detail panel's status write, one card at a time: save with the card's current revision, then publish.
  const liveMeta = (card: string) => {
   for (const record of editor.store.allRecords()) {
    if (record.typeName !== 'shape' || record.type !== 'note') continue

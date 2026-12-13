@@ -69,7 +69,7 @@ async function singleRowConflict(browser) {
     await tab.request.post(origin + '/product-map-api/publish', { data: await competing.json() })
     await route.continue()
   })
-  // The text as it first appears, which is what the person reads.
+  // Record the conflict note's text the first time it appears, before the reload.
   await tab.evaluate(() => new MutationObserver((_, observer) => {
     const conflict = document.querySelector('[data-outcome="conflict"]')
     if (conflict) { window.firstGuide = conflict.textContent; observer.disconnect() }

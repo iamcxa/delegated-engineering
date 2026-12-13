@@ -1,4 +1,4 @@
-/* 清單 (the card list) stands in for the tldraw canvas like 全圖; the header and shelf sit above it. Product tokens only (--ia-*). */
+/* Product tokens only (--ia-*). */
 .bp-list {
   position: absolute; inset: 0; z-index: 300; box-sizing: border-box; padding-top: 56px;
   display: grid; grid-template-columns: 200px minmax(0, 1fr); background: var(--ia-surface); color: var(--ia-ink);
@@ -30,15 +30,12 @@
 /* Every status is a pill; 完成 has its own tone, not the grey of 尚未開始 (the map's .map-tag done tone stays as 全圖 draws it). */
 .bp-list .bp-status { justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: 11px; }
 .bp-list .bp-status[data-status="not-started"] { background: color-mix(in oklab, var(--ia-ink) 7%, var(--ia-panel)); color: var(--ia-muted); }
-/* 進行中 amber and 等你確認 violet, as on the approved list artboard; 全圖 keeps its own tags. */
 .bp-list .bp-status[data-status="in-progress"] { background: light-dark(oklch(0.93 0.08 85), oklch(0.32 0.05 80)); color: light-dark(oklch(0.42 0.09 70), oklch(0.85 0.12 85)); }
 .bp-list .bp-status[data-status="waiting"] { background: light-dark(oklch(0.93 0.04 295), oklch(0.31 0.06 295)); color: light-dark(oklch(0.40 0.13 295), oklch(0.82 0.11 295)); }
-/* 完成 is green in the list only; the 全圖 tag keeps its grey. */
 .bp-list .bp-status[data-status="done"] { background: light-dark(oklch(0.92 0.07 150), oklch(0.34 0.07 150)); color: light-dark(oklch(0.30 0.08 150), oklch(0.93 0.06 150)); }
 .bp-blk { font-size: 12px; color: var(--ia-red); }
 .bp-blk[data-none] { color: var(--ia-muted); }
 .bp-acts { display: flex; justify-content: flex-end; }
-/* A row's 確認 is an outline in the approved artboard's green (.ctl.pri), not a filled button. */
 .bp-list .bp-acts .bp-confirm { background: transparent; border-color: light-dark(oklch(0.52 0.09 150), oklch(0.50 0.09 150)); color: light-dark(oklch(0.38 0.09 150), oklch(0.88 0.06 150)); }
 .bp-empty { padding: 60px; text-align: center; color: var(--ia-muted); }
 .bp-detail { position: absolute; top: 0; right: 0; bottom: 0; width: 400px; box-sizing: border-box; padding: 16px 18px; overflow: auto; border-left: 1px solid var(--ia-line); background: var(--ia-panel); }

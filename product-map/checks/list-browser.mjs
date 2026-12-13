@@ -64,7 +64,6 @@ try {
   await tab.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
   await pause(1500)
 
-  // Timings: today's side list, then the list. Each is the time from the click until the rows stand in the page.
   const timeOpen = (testid, rowsSelector, want) => tab.evaluate(async ({ testid, rowsSelector, want }) => {
     const button = document.querySelector(`[data-testid="${testid}"]`)
     const t0 = performance.now()
@@ -110,7 +109,6 @@ try {
   check('可直接做 counts the cards the library marks startable', c0.ready === bottom.filter(card => chips[card.id].startable).length, `${c0.ready}`)
   check('the 等你確認 view draws one row per waiting card', await tab.locator('.bp-row').count() === startWaiting.length)
 
-  // Confirm one card from its row.
   const one = startWaiting[0]
   const before1 = stateOf(one)
   await row(one).getByTestId('blueprint-list.confirm').click()
@@ -120,7 +118,6 @@ try {
   await tab.getByTestId('blueprint-list.note').waitFor()
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
-  // Confirm three selected.
   const three = waitingIds().slice(0, 3)
   const earlier = three.map(id => stateOf(id))
   for (const id of three) await row(id).getByTestId('blueprint-list.pick').check()
@@ -178,8 +175,6 @@ try {
   await tab.locator(`[data-done="${waitingBlocker}"]`).waitFor()
   check('the confirmed card moved to the done part of the path', await tab.locator(`[data-done="${waitingBlocker}"]`).count() === 1)
 
-  // A real 409: another revision of card 2 of 3 lands after the page read it. The batch stops at that card; the note names it,
-  // says to reload and confirm again, counts the cards confirmed, and offers Undo. It must not show the draft wording.
   await tab.getByTestId('product-map.view-list').click()
   await tab.getByTestId('blueprint-list.view-waiting').click()
   check('the board save toast is still visible when the list batch starts', await tab.locator('.product-map-feedback.map-toast.saved').count() === 1)
@@ -207,7 +202,6 @@ try {
   const note = tab.getByTestId('blueprint-list.note')
   check('the note is a conflict on card 2 of 3, with 1 done', await note.getAttribute('data-outcome') === 'conflict' && await note.getAttribute('data-card') === partial[1] && await note.getAttribute('data-n') === '1' && await note.getAttribute('data-m') === '3')
   check('the 409 note offers Undo', await tab.getByTestId('blueprint-list.undo').count() === 1)
-  // The list opens no draft, so its result must not send the person to discard one. reader: the person at the list.
   check('the 409 note contains exactly one button, Undo', await note.locator('button').count() === 1 && await note.getByTestId('blueprint-list.undo').count() === 1)
   check('the partial result lists only the unattempted card id', await note.getAttribute('data-untried-ids') === partial[2], await note.getAttribute('data-untried-ids'))
   check('only the card after the refused one stays ticked', JSON.stringify(await Promise.all(partial.map(async id => await row(id).getByTestId('blueprint-list.pick').count() ? row(id).getByTestId('blueprint-list.pick').isChecked() : false))) === '[false,false,true]')
@@ -257,7 +251,6 @@ try {
   const tones = await Promise.all(['not-started', 'in-progress', 'waiting', 'done'].map(tone))
   check('the four statuses have four different pill colours', new Set(tones).size === 4, tones.join(' '))
 
-  // Selecting a card shows the chain the library gives for it.
   // The target: a bottom-level card whose chain has both a direct and an inherited open blocker, so both counts are tested.
   const leaves = model.cards.map(card => card.id).filter(id => !parents.has(id))
   const pickTarget = leaves.find(id => { const w = oracle(id); return w.chain.length >= 3 && w.direct.length && w.inherited.length }) ?? leaves.find(id => oracle(id).chain.length >= 3)
