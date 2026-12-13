@@ -19,9 +19,12 @@ type Props = {
  write: (card: string) => Promise<Omit<Written, 'card'>>
  restore: (entry: Written) => Promise<void>
  onShowOnBoard: (card: string) => void
+ clearBoardFeedback: () => void
 }
 
-type Note = { kind: 'ok' | 'error'; text: string; undo?: () => void }
+type Note = { kind: 'ok' | 'error'; outcome: string; text: string; card?: string; n?: number; m?: number; undo?: () => void }
+// A result is shown once every card it wrote renders the state it wrote (card id, state).
+type Pending = { note: Note; expect: [string, string][] }
 
 const statusTone = { 'not-started': undefined, 'in-progress': 'wip', waiting: 'waiting', done: 'done' } as const
 const statusKey = { 'not-started': 'status.notStarted', 'in-progress': 'status.inProgress', waiting: 'status.waiting', done: 'status.done' } as const
@@ -29,7 +32,7 @@ const NOTE_MS = 8000
 // The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
 const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
 
-export function BlueprintList({ target, model, chips, locale, readonly, write, restore, onShowOnBoard }: Props) {
+export function BlueprintList({ target, model, chips, locale, readonly, write, restore, onShowOnBoard, clearBoardFeedback }: Props) {
  const mt = (key: string, values?: Record<string, string | number>) => t(key, values, locale)
  const [view, setView] = useState<ListView>('waiting')
  const [query, setQuery] = useState('')
@@ -38,12 +41,14 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
  const [gone, setGone] = useState<Set<string>>(new Set())
  const [progress, setProgress] = useState<{ n: number; m: number } | null>(null)
  const [note, setNote] = useState<Note | null>(null)
+ const [pending, setPending] = useState<Pending | null>(null)
  const running = useRef(false)
  const timer = useRef<number>(0)
  const listRef = useRef<HTMLDivElement>(null)
 
  const rows = useMemo(() => listRows(model, chips), [model, chips])
  const byId = useMemo(() => new Map(rows.map(row => [row.id, row])), [rows])
+ const stateOf = useMemo(() => new Map(model.cards.map(card => [card.id, card.state])), [model])
  const counts = useMemo(() => viewCounts(rows), [rows])
  const shown = viewRows(rows, view, query)
  // A row confirmed a moment ago stays, dimmed, until the note goes: the list would otherwise jump under the pointer.
@@ -60,8 +65,16 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
  const showNote = (next: Note | null) => {
   window.clearTimeout(timer.current)
   setNote(next)
-  if (next) timer.current = window.setTimeout(() => { setNote(null); setGone(new Set()) }, NOTE_MS)
+  if (next) {
+   clearBoardFeedback()
+   timer.current = window.setTimeout(() => { setNote(null); setGone(new Set()) }, NOTE_MS)
+  }
  }
+ useEffect(() => {
+  if (!pending || !pending.expect.every(([card, state]) => stateOf.get(card) === state)) return
+  setPending(null)
+  showNote(pending.note)
+ }, [pending, stateOf])
  const reason = (error: unknown) => cardChanged(error) ? mt('list.changedElsewhere') : error instanceof ProductMapRequestError ? error.localizedMessage(locale) : error instanceof Error ? error.message : String(error)
 
  async function confirm(ids: string[]) {
@@ -78,18 +91,23 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   setGone(new Set(result.written.map(entry => entry.card)))
   const undo = result.written.length ? async () => {
    showNote(null)
+   setPending(null)
    running.current = true
    const back = await undoBatch(result.written, restore)
    running.current = false
    setGone(new Set())
-   showNote(back.stopped
-    ? { kind: 'error', text: mt('list.undoStopped', { name: name(back.stopped.card), reason: reason(back.stopped.error) }) }
-    : { kind: 'ok', text: mt('list.undone', { n: back.restored.length }) })
+   const restoredBack = result.written.filter(entry => back.restored.includes(entry.card)).map(entry => [entry.card, entry.before ?? 'not-started'] as [string, string])
+   setPending(back.stopped
+    ? { note: { kind: 'error', outcome: 'undo-stopped', card: back.stopped.card, text: mt('list.undoStopped', { name: name(back.stopped.card), reason: reason(back.stopped.error) }) }, expect: restoredBack }
+    : { note: { kind: 'ok', outcome: 'undone', n: back.restored.length, text: mt('list.undone', { n: back.restored.length }) }, expect: restoredBack })
   } : undefined
-  if (result.stopped?.persisted) showNote({ kind: 'error', text: mt('list.stoppedPublished', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
-  else if (result.stopped && cardChanged(result.stopped.error)) showNote({ kind: 'error', text: mt('list.conflict', { name: name(result.stopped.card), n: result.written.length, m: cards.length }), undo })
-  else if (result.stopped) showNote({ kind: 'error', text: mt('list.stopped', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
-  else showNote({ kind: 'ok', text: mt('list.confirmed', { n: result.written.length }), undo })
+  // The card that stopped the batch may not show its write (its publish or projection failed), so it is not waited for.
+  const expect = result.written.filter(entry => entry.card !== result.stopped?.card).map(entry => [entry.card, 'person-observed'] as [string, string])
+  const n = result.written.length
+  if (result.stopped?.persisted) setPending({ note: { kind: 'error', outcome: 'stopped-published', card: result.stopped.card, n, m: cards.length, text: mt('list.stoppedPublished', { name: name(result.stopped.card), reason: reason(result.stopped.error), n }), undo }, expect })
+  else if (result.stopped && cardChanged(result.stopped.error)) setPending({ note: { kind: 'error', outcome: 'conflict', card: result.stopped.card, n, m: cards.length, text: mt('list.conflict', { name: name(result.stopped.card), n, m: cards.length }), undo }, expect })
+  else if (result.stopped) setPending({ note: { kind: 'error', outcome: 'stopped', card: result.stopped.card, n, m: cards.length, text: mt('list.stopped', { name: name(result.stopped.card), reason: reason(result.stopped.error), n }), undo }, expect })
+  else setPending({ note: { kind: 'ok', outcome: 'confirmed', n, m: cards.length, text: mt('list.confirmed', { n }), undo }, expect })
  }
 
  const choose = (next: ListView) => { setView(next); setPicked(new Set()); setGone(new Set()) }
@@ -117,7 +135,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    </div>
    <section className="bp-sec" data-testid="blueprint-list.chain-section">
     <h4>{mt('list.chain')}</h4>
-    {chain.length ? <p className="bp-sum" data-testid="blueprint-list.chain-sum">
+    {chain.length ? <p className="bp-sum" data-testid="blueprint-list.chain-sum" data-direct={direct.length} data-inherited={inherited.length} data-chain={chain.length} data-not-done={notDone.length}>
      <span>{mt('list.direct', { n: direct.length })}</span>；<span>{mt('list.inherited', { n: inherited.length })}</span><br />
      {mt('list.chainTotal', { n: chain.length, m: notDone.length })}
     </p> : <p className="bp-sum">{mt('list.noChain')}</p>}
@@ -149,7 +167,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    <div className="bp-bar">
     <div className="bp-bulk" data-testid="blueprint-list.bulk" role="status">
      {progress
-      ? <span data-testid="blueprint-list.progress">{mt('list.progress', { n: progress.n, m: progress.m })}</span>
+      ? <span data-testid="blueprint-list.progress" data-n={progress.n} data-m={progress.m}>{mt('list.progress', { n: progress.n, m: progress.m })}</span>
       : pickable && picked.size
        ? <><span>{mt('list.picked', { n: picked.size })}</span>
         <MapButton size="sm" variant="primary" data-testid="blueprint-list.confirm-picked" onClick={() => { void confirm([...picked]) }}>{mt('list.confirmPicked')}</MapButton>
@@ -184,7 +202,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    </div>
    {detail}
   </section>
-  {note && <div className="bp-note" role="status" data-kind={note.kind} data-testid="blueprint-list.note">
+  {note && <div className="bp-note" role="status" data-kind={note.kind} data-outcome={note.outcome} data-card={note.card} data-n={note.n} data-m={note.m} data-testid="blueprint-list.note">
    <span>{note.text}</span>
    {note.undo && <button type="button" data-testid="blueprint-list.undo" onClick={() => { void note.undo?.() }}>{mt('list.undo')}</button>}
   </div>}

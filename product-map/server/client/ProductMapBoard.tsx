@@ -957,6 +957,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    // The save persisted: the card changed even though publish failed, so the caller keeps the revision for undo.
    throw new Unpublished(error, { before: null, saved: result, unpublished: true })
   }
+  // Published but not yet on the canvas: the next card and the list's rows read the canvas, so wait for it. A timeout here
+  // is a persisted stop too, but the publish went through, so undo must not publish again.
+  try {
+   await waitForProjection(editor, () => hasRevision(editor, id, result), mt('board.syncTimeout'))
+  } catch (error) {
+   throw new Unpublished(error, { before: null, saved: result })
+  }
   return result
  }
  const confirmListCard = async (card: string): Promise<Omit<Written, 'card'>> => {
@@ -964,7 +971,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   try {
    return { before, saved: await writeCardState(card, 'person-observed') }
   } catch (error) {
-   if (error instanceof Unpublished) throw new Unpublished(error.cause, { before, saved: error.entry.saved, unpublished: true })
+   if (error instanceof Unpublished) throw new Unpublished(error.cause, { before, saved: error.entry.saved, unpublished: error.entry.unpublished })
    throw error
   }
  }
@@ -1715,7 +1722,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   </MapLocaleProvider>, roomRoot)}
 
   {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={treeData.model} chips={treeData.chips} locale={userLocale} readonly={locked}
-   write={confirmListCard} restore={restoreListCard} onShowOnBoard={showOnBoard} />}
+   write={confirmListCard} restore={restoreListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}

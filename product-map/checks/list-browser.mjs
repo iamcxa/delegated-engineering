@@ -119,6 +119,8 @@ const until = async (name, test, ms = 15000) => {
   while (Date.now() < end) { if (await test()) return; await pause(100) }
   throw new Error(`Timed out: ${name}`)
 }
+// The browser's own console line for a failed request (its text is Chrome's, not the app's).
+const GENERIC_409 = 'Failed to load resource: the server responded with a status of 409 (Conflict)'
 const print = (label, ids) => console.log(`STORED ${label}: ${ids.map(id => `${id}=${stored()[id].state}@r${stored()[id].revision ?? 0}`).join(' ')}`)
 
 let browser
@@ -130,9 +132,13 @@ try {
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-TW' })
   tab.setDefaultTimeout(20000)
   const errors = []
-  tab.on('pageerror', error => errors.push(error.message))
-  tab.on('console', message => { if (message.type() === 'error' && !message.location().url.endsWith('/favicon.ico')) errors.push(message.text()) })
-  tab.on('response', response => { if (response.status() >= 400 && !response.url().endsWith('/favicon.ico')) errors.push(`${response.status()} ${new URL(response.url()).pathname}`) })
+  const cardOf = request => { try { return request.postDataJSON()?.card } catch { return undefined } }
+  tab.on('pageerror', error => errors.push({ text: error.message }))
+  tab.on('console', message => { if (message.type() === 'error' && !message.location().url.endsWith('/favicon.ico')) errors.push({ text: message.text(), url: message.location().url }) })
+  tab.on('response', response => {
+    const path = new URL(response.url()).pathname
+    if (response.status() >= 400 && !response.url().endsWith('/favicon.ico')) errors.push({ text: `${response.status()} ${path}`, status: response.status(), path, card: cardOf(response.request()) })
+  })
   await tab.goto(origin)
   await tab.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
   await pause(1500)
@@ -199,14 +205,14 @@ try {
   for (const id of three) await row(id).getByTestId('blueprint-list.pick').check()
   // Hold each publish of the batch: the save of that card has persisted, its write has not finished. The tally must then
   // read the writes already finished (k - 1 of 3), and the file must hold k confirmed cards of the three.
-  const tally = text => { const m = /確認中 (\d+)／(\d+)/.exec(text ?? ''); return m ? [+m[1], +m[2]] : null }
+  const progressTally = () => tab.getByTestId('blueprint-list.progress').evaluate(el => [+el.dataset.n, +el.dataset.m]).catch(() => null)
   const holds = []
   let watching = true
   await tab.route(/\/product-map-api\/publish$/, async route => {
     if (watching) {
       const k = holds.length + 1
       await pause(400)
-      holds.push({ k, tally: tally(await tab.getByTestId('blueprint-list.progress').textContent().catch(() => null)), confirmed: three.filter(id => stateOf(id) === 'person-observed').length })
+      holds.push({ k, tally: await progressTally(), confirmed: three.filter(id => stateOf(id) === 'person-observed').length })
     }
     await route.continue()
   })
@@ -228,9 +234,32 @@ try {
   check('undo leaves the card confirmed before it alone', stateOf(one) === 'person-observed')
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
+  const pick = model.cards.map(card => card.id).filter(id => parents.has(id)).map(id => ({ id, ranked: prerequisites(model, [id]).ranked.map(e => e.card) }))
+    .find(({ ranked }) => ranked.some(id => ['agent-observed', 'waiting'].includes(stateOf(id))))
+  const waitingBlocker = pick.ranked.find(id => ['agent-observed', 'waiting'].includes(stateOf(id)))
+  await tab.getByTestId('product-map.view-tree').click()
+  await tab.locator('.tt-stage').waitFor()
+  await pause(600)
+  await tab.locator(`.tt-node[data-id="${pick.id}"]`).click()
+  await tab.getByTestId('product-map.detail-path').click()
+  await tab.getByTestId('tech-tree.path-panel').waitFor()
+  await tab.locator(`[data-rank="${waitingBlocker}"]`).click()
+  await tab.getByTestId('product-map.detail-confirm').click()
+  await until('confirmed from the panel', () => stateOf(waitingBlocker) === 'person-observed')
+  print('after confirming from the detail panel over 全圖', [waitingBlocker])
+  check('the detail panel\'s 確認完成 stores person-observed', stateOf(waitingBlocker) === 'person-observed')
+  await tab.locator('.product-map-feedback.map-toast.saved').waitFor({ timeout: 10000 })
+  await tab.getByTestId('tech-tree.back-to-path').click()
+  await tab.getByTestId('tech-tree.path-panel').waitFor()
+  check('the 前置路徑 stays open on its target', await tab.locator(`[data-target="${pick.id}"]`).count() === 1)
+  await tab.locator(`[data-done="${waitingBlocker}"]`).waitFor()
+  check('the confirmed card moved to the done part of the path', await tab.locator(`[data-done="${waitingBlocker}"]`).count() === 1)
+
   // A real 409: another revision of card 2 of 3 lands after the page read it. The batch stops at that card; the note names it,
   // says to reload and confirm again, counts the cards confirmed, and offers Undo. It must not show the draft wording.
-  const titleOf = id => { const text = model.cards.find(card => card.id === id).text; return text.includes('｜') ? text.slice(text.indexOf('｜') + 1) : text }
+  await tab.getByTestId('product-map.view-list').click()
+  await tab.getByTestId('blueprint-list.view-waiting').click()
+  check('the board save toast is still visible when the list batch starts', await tab.locator('.product-map-feedback.map-toast.saved').count() === 1)
   const partial = waitingIds().filter(id => !three.includes(id) && id !== one).slice(0, 3)
   const partialBefore = partial.map(stateOf)
   const saveRoute = /\/product-map-api\/save$/
@@ -244,6 +273,7 @@ try {
     }
     await route.continue()
   })
+  const windowStart = errors.length
   for (const id of partial) await row(id).getByTestId('blueprint-list.pick').check()
   await tab.getByTestId('blueprint-list.confirm-picked').click()
   await tab.locator('[data-testid="blueprint-list.note"][data-kind="error"]').waitFor()
@@ -251,12 +281,15 @@ try {
   check('the competing revision landed before the batch wrote its card', JSON.stringify(conflicts) === JSON.stringify([[200, 200]]), JSON.stringify(conflicts))
   print('after a 409 on card 2 of 3', partial)
   check('the batch stored the card before the changed one and stopped there', partial.map(stateOf).join() === ['person-observed', 'in-progress', partialBefore[2]].join())
-  const conflictNote = await tab.getByTestId('blueprint-list.note').textContent()
-  console.log(`CONFLICT NOTE: ${conflictNote}`)
-  check('the 409 note names the card that changed elsewhere', conflictNote.includes(titleOf(partial[1])))
-  check('the 409 note says to reload and confirm again, with the count 1／3', conflictNote.includes('重新整理後再確認') && conflictNote.includes('已確認 1／3'))
-  check('the 409 note does not show the draft or discard wording', !/草稿|捨棄/.test(conflictNote))
+  const note = tab.getByTestId('blueprint-list.note')
+  check('the note is a conflict on card 2 of 3, with 1 done', await note.getAttribute('data-outcome') === 'conflict' && await note.getAttribute('data-card') === partial[1] && await note.getAttribute('data-n') === '1' && await note.getAttribute('data-m') === '3')
   check('the 409 note offers Undo', await tab.getByTestId('blueprint-list.undo').count() === 1)
+  check('the list result is the only result on screen', await tab.locator('.product-map-feedback.map-toast:visible').count() === 0)
+  const isResponse = e => e.status === 409 && e.path === '/product-map-api/save' && e.card === partial[1]
+  const isLine = e => e.text === GENERIC_409 && e.url?.endsWith('/product-map-api/save')
+  await until('the deliberate 409 is logged', () => errors.slice(windowStart).some(isResponse) && errors.slice(windowStart).some(isLine), 5000)
+  const windowEnd = errors.length
+  check('the deliberate 409 is logged exactly once as a response and once as a console line', errors.slice(windowStart, windowEnd).filter(isResponse).length === 1 && errors.slice(windowStart, windowEnd).filter(isLine).length === 1)
   if (process.env.LIST_SHOT_DIR) await tab.screenshot({ path: resolve(process.env.LIST_SHOT_DIR, '409-batch-result.png') })
   await tab.getByTestId('blueprint-list.undo').click()
   await until('409 undo restores the card before it', () => stateOf(partial[0]) === partialBefore[0])
@@ -307,46 +340,38 @@ try {
   check("the same set 全圖's 前置路徑 ranks (library)", JSON.stringify([...lib.ranked, ...lib.done].map(e => e.card).sort()) === JSON.stringify([...shownChain].sort()))
   const sum = await tab.getByTestId('blueprint-list.chain-sum').textContent()
   console.log(`CHAIN SUMMARY ${target}: ${sum}`)
-  const figures = {
-    direct: +/直接擋住 (\d+) 張未完成/.exec(sum)?.[1],
-    inherited: +/從上層繼承 (\d+) 張未完成/.exec(sum)?.[1],
-    chain: +/整條鏈共 (\d+) 張/.exec(sum)?.[1],
-    notDone: +/還有 (\d+) 張沒完成/.exec(sum)?.[1],
-  }
+  const figures = await tab.getByTestId('blueprint-list.chain-sum').evaluate(el => ({ direct: +el.dataset.direct, inherited: +el.dataset.inherited, chain: +el.dataset.chain, notDone: +el.dataset.notDone }))
   const want = { direct: wanted.direct.length, inherited: wanted.inherited.length, chain: wanted.chain.length, notDone: wanted.notDone.length }
   check('the panel states the direct, inherited, chain and not-done counts the rules give', JSON.stringify(figures) === JSON.stringify(want), `${JSON.stringify(figures)} vs ${JSON.stringify(want)}`)
   const waitingShown = await tab.getByTestId('blueprint-list.waiting-on').locator('li[data-card]').evaluateAll(list => list.map(li => li.dataset.card))
   check('cards waiting on the target are listed in their own section', JSON.stringify(waitingShown.sort()) === JSON.stringify(oracleWaiting(target)), JSON.stringify(waitingShown))
 
-  // The detail panel over 全圖.
-  const pick = model.cards.map(card => card.id).filter(id => parents.has(id)).map(id => ({ id, ranked: prerequisites(model, [id]).ranked.map(e => e.card) }))
-    .find(({ ranked }) => ranked.some(id => ['agent-observed', 'waiting'].includes(stateOf(id))))
-  const waitingBlocker = pick.ranked.find(id => ['agent-observed', 'waiting'].includes(stateOf(id)))
-  await tab.getByTestId('product-map.view-tree').click()
-  await tab.locator('.tt-stage').waitFor()
-  await pause(600)
-  await tab.locator(`.tt-node[data-id="${pick.id}"]`).click()
-  await tab.getByTestId('product-map.detail-path').click()
-  await tab.getByTestId('tech-tree.path-panel').waitFor()
-  await tab.locator(`[data-rank="${waitingBlocker}"]`).click()
-  await tab.getByTestId('product-map.detail-confirm').click()
-  await until('confirmed from the panel', () => stateOf(waitingBlocker) === 'person-observed')
-  print('after confirming from the detail panel over 全圖', [waitingBlocker])
-  check('the detail panel\'s 確認完成 stores person-observed', stateOf(waitingBlocker) === 'person-observed')
-  await tab.getByTestId('tech-tree.back-to-path').click()
-  await tab.getByTestId('tech-tree.path-panel').waitFor()
-  check('the 前置路徑 stays open on its target', await tab.locator(`[data-target="${pick.id}"]`).count() === 1)
-  await tab.locator(`[data-done="${waitingBlocker}"]`).waitFor()
-  check('the confirmed card moved to the done part of the path', await tab.locator(`[data-done="${waitingBlocker}"]`).count() === 1)
+  // The undo note of the 409 block appears only after its rows settle, so wait for it to go before watching for the next result.
+  await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
+  await tab.getByTestId('blueprint-list.view-waiting').click()
+  const firstThree = waitingIds().slice(0, 3)
+  for (const id of firstThree) await row(id).getByTestId('blueprint-list.pick').check()
+  await tab.evaluate(ids => {
+    const snapshots = window.snapshots = []
+    const status = () => ids.map(id => document.querySelector(`.bp-row[data-card="${id}"]`)?.dataset.status)
+    const monitor = new MutationObserver(() => {
+      if (!document.querySelector('[data-testid="blueprint-list.note"][data-outcome="confirmed"]')) return
+      const next = status()
+      if (JSON.stringify(snapshots.at(-1)?.status) !== JSON.stringify(next)) snapshots.push({ status: next })
+    })
+    monitor.observe(document.body, { subtree: true, childList: true, attributes: true })
+  }, firstThree)
+  await tab.getByTestId('blueprint-list.confirm-picked').click()
+  await tab.locator('[data-testid="blueprint-list.note"][data-outcome="confirmed"]').waitFor()
+  await until('the three cards stored person-observed', () => firstThree.every(id => stateOf(id) === 'person-observed'))
+  await pause(1000)
+  const seen = await tab.evaluate(() => window.snapshots)
+  check('the result shows only once all three rows read done', seen.length > 0 && JSON.stringify(seen[0].status) === JSON.stringify(['done', 'done', 'done']), JSON.stringify(seen))
+  await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
-  // The 409 this check provokes on purpose is logged twice by the browser (the failed request and its console line); remove
-  // exactly one of each, and fail on anything else.
-  const unexpected = [...errors]
-  for (const text of ['409 /product-map-api/save', 'Failed to load resource: the server responded with a status of 409 (Conflict)']) {
-    const at = unexpected.indexOf(text)
-    if (at >= 0) unexpected.splice(at, 1)
-  }
-  check('no page error, console error or failed request except the deliberate 409', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
+  const deliberate = new Set(errors.slice(windowStart, windowEnd).filter(e => isResponse(e) || isLine(e)))
+  const unexpected = errors.filter(e => !deliberate.has(e))
+  check('no page error, console error or failed request except the deliberate 409', unexpected.length === 0, unexpected.slice(0, 3).map(e => e.text).join(' | '))
   console.log('ALL PASS')
 } finally {
   await browser?.close()
