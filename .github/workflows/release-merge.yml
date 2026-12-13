@@ -52,39 +52,48 @@ jobs:
           echo '{}' > "$checks"
           if [ -n "$number" ]; then
             gh pr view "$number" --json headRefOid,statusCheckRollup > "$checks"
+            head=$(jq -r 'map(select(.number | tostring == "'"$number"'")) | .[0].headRefOid' "$pulls")
+            behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/refs/heads/main...$head" --jq .behind_by)
+            if [ "$behind" != 0 ]; then
+              if [ "$DRY_RUN" = true ]; then
+                echo "Dry run: would update branch, then merge the new head of pull request $number (head $head is $behind behind main)"
+                exit 0
+              fi
+              # Only the new head is judged, whatever the old head's checks say. Its rollup must hold every check the old head had, so a partial rollup right after the update is not taken for a pass.
+              jq -r '[.statusCheckRollup[] | .name // .context] | unique | .[]' "$checks" > "$RUNNER_TEMP/names.txt"
+              # The App token, not github.token: a push by github.token starts no workflow, so no check would run on the new head.
+              GH_TOKEN="$MERGE_TOKEN" gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/update-branch" -f expected_head_sha="$head"
+              old=$head
+              deadline=$((SECONDS + 35 * 60))
+              while :; do
+                [ "$SECONDS" -lt "$deadline" ] || { echo "Nothing merged: pull request $number did not pass all its checks on the updated head in time"; exit 1; }
+                sleep 30
+                gh pr list --state open --base main --head release-please--branches--main \
+                  --label 'autorelease: pending' --json number,headRefOid,isCrossRepository,isDraft > "$pulls"
+                head=$(jq -r --argjson n "$number" 'map(select(.number == $n)) | .[0].headRefOid // empty' "$pulls")
+                [ -n "$head" ] && [ "$head" != "$old" ] || continue
+                gh pr view "$number" --json headRefOid,statusCheckRollup > "$checks"
+                missing=$(jq -r --rawfile names "$RUNNER_TEMP/names.txt" \
+                  '[.statusCheckRollup[] | .name // .context] as $have | ($names | split("\n") | map(select(. != "")) | map(select(. as $n | $have | index($n) | not)) | join(", "))' "$checks")
+                [ -z "$missing" ] || { echo "Waiting: checks not started yet: $missing"; continue; }
+                status=0
+                answer=$(python3 scripts/release_ready.py "$pulls" "$checks") || status=$?
+                [ "$status" != 2 ] || exit 2
+                [ "$status" = 0 ] || { echo "Waiting: $answer"; continue; }
+                break
+              done
+              read -r number head <<< "$answer"
+            fi
           fi
-          status=0
-          answer=$(python3 scripts/release_ready.py "$pulls" "$checks") || status=$?
-          if [ "$status" = 1 ]; then
-            echo "Nothing merged: $answer"
-            exit 0
-          fi
-          [ "$status" = 0 ] || exit "$status"
-          read -r number head <<< "$answer"
-          behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/refs/heads/main...$head" --jq .behind_by)
-          if [ "$behind" != 0 ]; then
-            if [ "$DRY_RUN" = true ]; then
-              echo "Dry run: would update branch, then merge the new head of pull request $number (head $head is $behind behind main)"
+          if [ -z "${answer:-}" ]; then
+            status=0
+            answer=$(python3 scripts/release_ready.py "$pulls" "$checks") || status=$?
+            if [ "$status" = 1 ]; then
+              echo "Nothing merged: $answer"
               exit 0
             fi
-            # The App token, not github.token: a push by github.token starts no workflow, so no check would run on the new head.
-            GH_TOKEN="$MERGE_TOKEN" gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/update-branch" -f expected_head_sha="$head"
-            deadline=$((SECONDS + 35 * 60))
-            while :; do
-              [ "$SECONDS" -lt "$deadline" ] || { echo "Nothing merged: pull request $number did not pass its checks on the updated head in time"; exit 1; }
-              sleep 30
-              gh pr list --state open --base main --head release-please--branches--main \
-                --label 'autorelease: pending' --json number,headRefOid,isCrossRepository,isDraft > "$pulls"
-              new=$(jq -r --argjson n "$number" 'map(select(.number == $n)) | .[0].headRefOid // empty' "$pulls")
-              [ -n "$new" ] && [ "$new" != "$head" ] || continue
-              gh pr view "$number" --json headRefOid,statusCheckRollup > "$checks"
-              status=0
-              answer=$(python3 scripts/release_ready.py "$pulls" "$checks") || status=$?
-              [ "$status" != 2 ] || exit 2
-              [ "$status" = 0 ] || { echo "Waiting: $answer"; continue; }
-              read -r number head <<< "$answer"
-              break
-            done
+            [ "$status" = 0 ] || exit "$status"
+            read -r number head <<< "$answer"
           fi
           if [ "$DRY_RUN" = true ]; then
             echo "Dry run: would merge pull request $number at $head"
