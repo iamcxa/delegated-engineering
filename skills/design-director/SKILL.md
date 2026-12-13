@@ -19,11 +19,13 @@ The caller's first line is `Pass: <name>`. Each pass has its own inputs and read
 | --- | --- | --- | --- |
 | 1a | ideation | `UI proposal:`, `Previews:`, `ADR folder:` | a `design_review` report |
 | 1b | ideation | `Findings:` (a saved report), `Proposed declines:`, `Pictures:`, `Declarations:`, `ADR folder:` | a `design_decline_check` report |
-| 2a | validation | `Screenshots:` of the built screen, `Task folder:`, `Criteria:` whose text names the running screen, `ADR folder:` | a `design_review` report |
+| 2a | validation | `Screenshots:` of the built screen, `Measurements:`, `Task folder:`, `Criteria:` whose text names the running screen, `ADR folder:` | a `design_review` report |
 | 2b | validation | as 1b, with `Pictures:` the screenshots the findings cite | a `design_decline_check` report |
 | 3 | release walk, after the last story | `Reviewer reports:` (saved JSON, named relative to `Task folder:`), `Deferred:`, `Screenshots:`, `Walk:`, `Task folder:`, `ADR folder:` | a `release_ruling` object |
 
 In 1a and 2a follow the [review brief](review-brief.md) and return its report. In 2a the screenshots are the pictures under review, each named relative to `Task folder:` (open each there, and copy each relative path as given as one `- <path>` item under `preview:`), and what a screenshot cannot settle (a resize, a real vault, a Test run) goes in `limitations`.
+
+In 2a `Measurements:` names verify's table of board and built sizes, `| <state> | <width> | <element> | board <px> | built <px> |`, relative to `Task folder:`; open it. Each row that differs by more than 1 px, differs in a value with no px unit, or reads `missing` on one side is a finding, or shares one with the rows that have the same cause: `where` is the state and width, `seen` gives both values. A reason for a difference is the caller's to apply, unless a record in force settles it. With no table, or a state the screenshots show and the table lacks, say so in `limitations`.
 
 ## ADR folder
 
