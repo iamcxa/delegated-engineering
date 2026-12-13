@@ -30,8 +30,9 @@
 /* Every status is a pill; 完成 has its own tone, not the grey of 尚未開始 (the map's .map-tag done tone stays as 全圖 draws it). */
 .bp-list .bp-status { justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: 11px; }
 .bp-list .bp-status[data-status="not-started"] { background: color-mix(in oklab, var(--ia-ink) 7%, var(--ia-panel)); color: var(--ia-muted); }
-.bp-list .bp-status[data-status="in-progress"] { background: color-mix(in oklab, var(--ia-st-wip) 16%, var(--ia-panel)); color: var(--ia-st-wip); }
-.bp-list .bp-status[data-status="waiting"] { background: color-mix(in oklab, var(--ia-amber) 15%, var(--ia-panel)); color: var(--ia-amber); }
+/* 進行中 amber and 等你確認 violet, as on the approved list artboard; 全圖 keeps its own tags. */
+.bp-list .bp-status[data-status="in-progress"] { background: light-dark(oklch(0.93 0.08 85), oklch(0.32 0.05 80)); color: light-dark(oklch(0.42 0.09 70), oklch(0.85 0.12 85)); }
+.bp-list .bp-status[data-status="waiting"] { background: light-dark(oklch(0.93 0.04 295), oklch(0.31 0.06 295)); color: light-dark(oklch(0.40 0.13 295), oklch(0.82 0.11 295)); }
 /* 完成 is green in the list only; the 全圖 tag keeps its grey. */
 .bp-list .bp-status[data-status="done"] { background: light-dark(oklch(0.92 0.07 150), oklch(0.34 0.07 150)); color: light-dark(oklch(0.30 0.08 150), oklch(0.93 0.06 150)); }
 .bp-blk { font-size: 12px; color: var(--ia-red); }
@@ -47,12 +48,15 @@
 .bp-sec { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ia-line); }
 .bp-sec h4 { margin-top: 0; }
 .bp-sum { margin: 0 0 6px; }
-.bp-sum span { color: var(--ia-red); }
+.bp-sum b { font-weight: 600; color: var(--ia-red); }
+.bp-sum b[data-zero] { font-weight: inherit; color: inherit; }
+.bp-below { display: block; color: var(--ia-muted); }
 .bp-chain { list-style: none; margin: 0; padding: 0; }
 .bp-chain button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bp-chain button:hover { background: color-mix(in oklab, var(--ia-ink) 6%, var(--ia-panel)); }
 .bp-tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-none { color: var(--ia-muted); padding: 5px 6px; }
-.bp-note { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2; display: flex; gap: 14px; align-items: center; padding: 10px 16px; border: 1px solid var(--ia-line); border-radius: 8px; background: var(--ia-panel); box-shadow: var(--ia-shadow); }
+.bp-note { width: max-content; max-width: min(720px, 90%); position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2; display: flex; gap: 14px; align-items: center; padding: 10px 16px; border: 1px solid var(--ia-line); border-radius: 8px; background: var(--ia-panel); box-shadow: var(--ia-shadow); }
 .bp-note[data-kind="error"] { border-color: var(--ia-red); }
-.bp-note button { border: 0; background: none; color: var(--ia-accent); cursor: pointer; font: inherit; }
+.bp-note button { flex: none; border: 0; background: none; color: var(--ia-accent); cursor: pointer; font: inherit; }
+.bp-note button:disabled { opacity: .5; cursor: default; }

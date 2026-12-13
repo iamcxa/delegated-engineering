@@ -1,31 +1,15 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { createWriteStream, readFileSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
-import { chromium } from 'playwright'
-import { room } from '../lib/product-map.mjs'
-import { writeProductMap } from '../lib/product-map-file.mjs'
 import { prerequisites } from '../lib/tech-tree.mjs'
 import { cardChips } from '../lib/tech-tree.mjs'
-import { listFixture } from './list-fixture.mjs'
+import { listService } from './list-service.mjs'
 
 // Usage: HOME=<temp dir> node checks/list-browser.mjs NEW_RUN_DIR
 // Opens the Blueprint list on a generated 335-card map in NEW_RUN_DIR; nothing outside it is written.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/list-browser.mjs NEW_RUN_DIR')
-const runtime = resolve(runDir)
-await mkdir(runtime)
-const canonicalFile = resolve(runtime, 'product-map.json')
-const model = listFixture()
-writeProductMap(canonicalFile, model, { create: true })
-const stored = () => Object.fromEntries(JSON.parse(readFileSync(canonicalFile, 'utf8')).cards.map(card => [card.id, card]))
-const stateOf = id => stored()[id].state
-const parents = new Set(model.placements.map(p => p.board))
-const bottom = model.cards.filter(card => !parents.has(card.id))
-const waitingIds = () => bottom.filter(card => ['agent-observed', 'waiting'].includes(stateOf(card.id))).map(card => card.id)
+const { model, origin, api, stored, stateOf, parents, bottom, waitingIds, start, stop, check, until } = await listService(runDir)
 const startWaiting = waitingIds()
 assert(model.cards.length === 335 && model.dependencies.length >= 100 && startWaiting.length >= 40)
 
@@ -60,75 +44,12 @@ function oracle(target) {
   }
 }
 
-async function freePort() {
-  const server = createServer()
-  await new Promise((accept, reject) => server.once('error', reject).listen(0, '127.0.0.1', accept))
-  const { port } = server.address()
-  await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept()))
-  return port
-}
-const apiPort = await freePort()
-let webPort = await freePort()
-while (webPort === apiPort) webPort = await freePort()
-const banned = [3737, 3747, 5858, 5960]
-assert(!banned.includes(apiPort) && !banned.includes(webPort))
-const origin = `http://127.0.0.1:${webPort}`
-const api = `http://127.0.0.1:${apiPort}`
-const env = {
-  PATH: process.env.PATH,
-  HOME: process.env.HOME,
-  LANG: process.env.LANG,
-  JOURNEY_API_PORT: String(apiPort),
-  JOURNEY_CANVAS_PORT: String(webPort),
-  JOURNEY_ORIGIN: origin,
-  JOURNEY_ROOMS_DIR: resolve(runtime, 'rooms'),
-  JOURNEY_SAVE_DIR: resolve(runtime, 'exports'),
-  JOURNEY_ASSETS_DIR: resolve(runtime, 'assets'),
-  PRODUCT_MAP_FILE: canonicalFile,
-}
-const children = []
-function launch(name, args) {
-  const logfile = createWriteStream(resolve(runtime, `${name}.log`))
-  const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
-  child.stdout.pipe(logfile, { end: false })
-  child.stderr.pipe(logfile, { end: false })
-  child.on('close', () => logfile.end())
-  children.push(child)
-  return child
-}
-async function ready(url, child) {
-  for (let n = 0; n < 150; n++) {
-    if (child.exitCode !== null) throw new Error(`Service stopped with exit ${child.exitCode}`)
-    try { if ((await fetch(url, { signal: AbortSignal.timeout(500) })).ok) return } catch {}
-    await pause(200)
-  }
-  throw new Error(`Service timed out at ${url}`)
-}
-async function close(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  const closed = new Promise(accept => child.once('exit', accept))
-  child.kill('SIGTERM')
-  if ((await Promise.race([closed.then(() => true), pause(4000, false, { ref: false })])) === false) {
-    child.kill('SIGKILL')
-    await closed
-  }
-}
-const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`); assert(ok, name) }
-const until = async (name, test, ms = 15000) => {
-  const end = Date.now() + ms
-  while (Date.now() < end) { if (await test()) return; await pause(100) }
-  throw new Error(`Timed out: ${name}`)
-}
 // The browser's own console line for a failed request (its text is Chrome's, not the app's).
 const GENERIC_409 = 'Failed to load resource: the server responded with a status of 409 (Conflict)'
 const print = (label, ids) => console.log(`STORED ${label}: ${ids.map(id => `${id}=${stored()[id].state}@r${stored()[id].revision ?? 0}`).join(' ')}`)
 
-let browser
 try {
-  const server = launch('api', ['--import', 'tsx', 'server/canvas-server.ts'])
-  const vite = launch('web', ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--strictPort'])
-  await Promise.all([ready(`${api}/doc?room=${room}`, server), ready(origin, vite)])
-  browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
+  const browser = await start()
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-TW' })
   tab.setDefaultTimeout(20000)
   const errors = []
@@ -212,7 +133,8 @@ try {
     if (watching) {
       const k = holds.length + 1
       await pause(400)
-      holds.push({ k, tally: await progressTally(), confirmed: three.filter(id => stateOf(id) === 'person-observed').length })
+      const rows = await Promise.all(three.slice(0, k - 1).map(async id => await row(id).count() ? row(id).getAttribute('data-status') : 'absent'))
+      holds.push({ k, rows, tally: await progressTally(), confirmed: three.filter(id => stateOf(id) === 'person-observed').length })
     }
     await route.continue()
   })
@@ -224,6 +146,7 @@ try {
   const wantTallies = [[0, 3], [1, 3], [2, 3]]
   check('the tally reads the finished writes at each publish (0, 1, 2 of 3)', JSON.stringify(holds.map(h => h.tally)) === JSON.stringify(wantTallies), JSON.stringify(holds.map(h => h.tally)))
   check('each hold has persisted one more card than it has finished', holds.every(h => h.confirmed === h.k), JSON.stringify(holds.map(h => [h.k, h.confirmed])))
+  check('during the run each finished card stays in its row, shown done', holds.every(h => h.rows.every(status => status === 'done')), JSON.stringify(holds.map(h => h.rows)))
   print('after confirming three', three)
   check('confirming three selected stores person-observed for each', three.every(id => stateOf(id) === 'person-observed'))
   await tab.getByTestId('blueprint-list.undo').waitFor()
@@ -284,6 +207,9 @@ try {
   const note = tab.getByTestId('blueprint-list.note')
   check('the note is a conflict on card 2 of 3, with 1 done', await note.getAttribute('data-outcome') === 'conflict' && await note.getAttribute('data-card') === partial[1] && await note.getAttribute('data-n') === '1' && await note.getAttribute('data-m') === '3')
   check('the 409 note offers Undo', await tab.getByTestId('blueprint-list.undo').count() === 1)
+  // The list opens no draft, so its result must not send the person to discard one. reader: the person at the list.
+  check('the 409 note says nothing about a draft', !/草稿|捨棄/.test(await note.textContent()))
+  check('only the card after the refused one stays ticked', JSON.stringify(await Promise.all(partial.map(async id => await row(id).getByTestId('blueprint-list.pick').count() ? row(id).getByTestId('blueprint-list.pick').isChecked() : false))) === '[false,false,true]')
   check('the list result is the only result on screen', await tab.locator('.product-map-feedback.map-toast:visible').count() === 0)
   const isResponse = e => e.status === 409 && e.path === '/product-map-api/save' && e.card === partial[1]
   const isLine = e => e.text === GENERIC_409 && e.url?.endsWith('/product-map-api/save')
@@ -326,6 +252,10 @@ try {
   check('完成 and 尚未開始 have visibly different pill colours', light.done.bg !== light.notStarted.bg && light.done.ink !== light.notStarted.ink)
   if (process.env.LIST_SHOT_DIR) await tab.screenshot({ path: resolve(process.env.LIST_SHOT_DIR, 'rows-done-and-not-started.png') })
 
+  const tone = status => tab.locator(`.bp-row[data-status="${status}"] .bp-status`).first().evaluate(el => getComputedStyle(el).backgroundColor)
+  const tones = await Promise.all(['not-started', 'in-progress', 'waiting', 'done'].map(tone))
+  check('the four statuses have four different pill colours', new Set(tones).size === 4, tones.join(' '))
+
   // Selecting a card shows the chain the library gives for it.
   // The target: a bottom-level card whose chain has both a direct and an inherited open blocker, so both counts are tested.
   const leaves = model.cards.map(card => card.id).filter(id => !parents.has(id))
@@ -345,6 +275,27 @@ try {
   check('the panel states the direct, inherited, chain and not-done counts the rules give', JSON.stringify(figures) === JSON.stringify(want), `${JSON.stringify(figures)} vs ${JSON.stringify(want)}`)
   const waitingShown = await tab.getByTestId('blueprint-list.waiting-on').locator('li[data-card]').evaluateAll(list => list.map(li => li.dataset.card))
   check('cards waiting on the target are listed in their own section', JSON.stringify(waitingShown.sort()) === JSON.stringify(oracleWaiting(target)), JSON.stringify(waitingShown))
+
+  const tints = await tab.getByTestId('blueprint-list.chain-sum').evaluate(el => [...el.querySelectorAll('b')].map(b => [+b.textContent, getComputedStyle(b).color !== getComputedStyle(el).color]))
+  check('only the counts that are not zero are tinted', tints.length === 3 && tints.every(([n, tinted]) => tinted === n > 0), JSON.stringify(tints))
+
+  const upper = model.cards.map(card => card.id).find(id => {
+    if (!parents.has(id)) return false
+    const { ranked } = prerequisites(model, [id])
+    return ranked.length > model.dependencies.filter(d => d.blocked === id).length + 1
+  })
+  await row(upper).click()
+  check('an upper card says where the rest of its chain comes from', await tab.getByTestId('blueprint-list.chain-below').count() === 1, upper)
+  const upperTints = await tab.getByTestId('blueprint-list.chain-sum').evaluate(el => [...el.querySelectorAll('b')].map(b => [+b.textContent, getComputedStyle(b).color !== getComputedStyle(el).color]))
+  check('a zero count is not tinted', upperTints.some(([n]) => n === 0) && upperTints.every(([n, tinted]) => tinted === n > 0), JSON.stringify(upperTints))
+  if (process.env.LIST_SHOT_DIR) await tab.screenshot({ path: resolve(process.env.LIST_SHOT_DIR, 'upper-card-chain.png') })
+  const noChain = async state => {
+    const id = leaves.find(leaf => stateOf(leaf) === state && !prerequisites(model, [leaf]).ranked.length && !prerequisites(model, [leaf]).done.length)
+    await row(id).click()
+    return tab.getByTestId('blueprint-list.no-chain').textContent()
+  }
+  const [doneLine, openLine] = [await noChain('person-observed'), await noChain('agent-observed')]
+  check('a done card with no prerequisite is not told it can be done', doneLine !== openLine && openLine.startsWith(doneLine.slice(0, -1)), `${doneLine} / ${openLine}`)
 
   // The undo note of the 409 block appears only after its rows settle, so wait for it to go before watching for the next result.
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
@@ -374,6 +325,5 @@ try {
   check('no page error, console error or failed request except the deliberate 409', unexpected.length === 0, unexpected.slice(0, 3).map(e => e.text).join(' | '))
   console.log('ALL PASS')
 } finally {
-  await browser?.close()
-  for (const child of children.reverse()) await close(child)
+  await stop()
 }

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
  renderPlaintextFromRichText, useValue,
  type Editor, type TLPageId, type TLShape, type TLShapeId, type TLStore,
@@ -16,6 +16,7 @@ import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
 import { BlueprintList } from './BlueprintList'
+import { cardChips } from '../../lib/tech-tree.mjs'
 import { Unpublished, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
 import {
@@ -943,13 +944,36 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
   return undefined
  }
+ // What the server returned for the list's writes, so neither the next write nor the list's rows depend on the canvas being current.
+ const aheadRef = useRef(new Map<string, SavedRevision & { state: string }>())
+ const [aheadCount, setAheadCount] = useState(0)
+ const aheadOf = (card: string, canvasRevision: number) => {
+  const ahead = aheadRef.current.get(card)
+  return ahead && ahead.revision > canvasRevision ? ahead : undefined
+ }
+ const listData = useMemo(() => {
+  let changed = false
+  const cards = treeData.model.cards.map(item => {
+   const ahead = aheadRef.current.has(item.id) ? aheadOf(item.id, liveMeta(item.id)?.info.revision ?? 0) : undefined
+   if (!ahead) return item
+   changed = true
+   return { ...item, state: ahead.state }
+  })
+  if (!changed) return treeData
+  const model = { ...treeData.model, cards }
+  return { ...treeData, model, chips: cardChips(model) as typeof treeData.chips }
+ }, [treeData, aheadCount, editor])
+ const revisionOfListCard = (card: string) => {
+  const revision = liveMeta(card)?.info.revision ?? 0
+  return aheadOf(card, revision)?.revision ?? revision
+ }
  const writeCardState = async (card: string, state: string, saved?: SavedRevision): Promise<SavedRevision> => {
   const found = liveMeta(card)
   if (!found) throw new ProductMapRequestError(mt('board.saveFailed'), 'missing')
   const { id, info } = found
-  const text = saved?.text ?? info.renderedText
+  const from = saved ?? aheadOf(card, info.revision) ?? { text: info.renderedText, revision: info.revision }
   const result = await mapRequest('save', {
-   id, card, board: info.board, text, baseText: text, revision: saved?.revision ?? info.revision, form: true, state, cardType: info.cardType,
+   id, card, board: info.board, text: from.text, baseText: from.text, revision: from.revision, form: true, state, cardType: info.cardType,
   } satisfies SavePayload)
   try {
    await mapRequest('publish', result)
@@ -957,34 +981,31 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    // The save persisted: the card changed even though publish failed, so the caller keeps the revision for undo.
    throw new Unpublished(error, { before: null, saved: result, unpublished: true })
   }
-  // Published but not yet on the canvas: the next card and the list's rows read the canvas, so wait for it. A timeout here
-  // is a persisted stop too, but the publish went through, so undo must not publish again.
-  try {
-   await waitForProjection(editor, () => hasRevision(editor, id, result), mt('board.syncTimeout'))
-  } catch (error) {
-   throw new Unpublished(error, { before: null, saved: result })
-  }
+  aheadRef.current.set(card, { ...result, state })
   return result
  }
- const confirmListCard = async (card: string): Promise<Omit<Written, 'card'>> => {
-  const before = treeData.model.cards.find(item => item.id === card)?.state ?? null
+ const confirmListCard = async (card: string, onWritten: () => void): Promise<Omit<Written, 'card'>> => {
+  const before = listData.model.cards.find(item => item.id === card)?.state ?? null
   try {
-   return { before, saved: await writeCardState(card, 'person-observed') }
+   const saved = await writeCardState(card, 'person-observed')
+   onWritten()
+   setAheadCount(count => count + 1)
+   return { before, saved }
   } catch (error) {
    if (error instanceof Unpublished) throw new Unpublished(error.cause, { before, saved: error.entry.saved, unpublished: error.entry.unpublished })
    throw error
   }
  }
  const restoreListCard = async (entry: Written) => {
-  // A save that persisted but never published must reach the canvas first: until then the canvas shows the older revision,
-  // and the map refuses a write back against it with a conflict.
-  if (entry.unpublished) {
-   await mapRequest('publish', entry.saved)
-   const found = liveMeta(entry.card)
-   if (found) await waitForProjection(editor, () => hasRevision(editor, found.id, entry.saved), mt('board.syncTimeout'))
-  }
-  await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved)
+  // A save that persisted but never published is refused a write back until it is published.
+  if (entry.unpublished) await mapRequest('publish', entry.saved)
+  const saved = await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved)
+  setAheadCount(count => count + 1)
+  return saved
  }
+ // Only tells the list whether the canvas caught up; no write waits for this.
+ const canvasShows = (writes: SavedRevision[]) => waitForProjection(editor,
+  () => writes.every(write => (liveMeta(write.card)?.info.revision ?? 0) >= write.revision), mt('board.syncTimeout')).then(() => true, () => false)
  const selectTreeCard = (card: string | null) => {
   if (card === null) {
    setTreeSel(null)
@@ -1721,8 +1742,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
 
-  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={treeData.model} chips={treeData.chips} locale={userLocale} readonly={locked}
-   write={confirmListCard} restore={restoreListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
+  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked}
+   write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}

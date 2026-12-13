@@ -7,7 +7,7 @@ import {
 } from '../../lib/blueprint-list.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
 import { MapButton } from './ProductMapUI'
-import { ProductMapRequestError } from './product-map-api'
+import { ProductMapRequestError, type SavedRevision } from './product-map-api'
 import type { TreeModel } from './TechTreeView'
 
 type Props = {
@@ -16,39 +16,42 @@ type Props = {
  chips: Record<string, Chips>
  locale: string
  readonly: boolean
- write: (card: string) => Promise<Omit<Written, 'card'>>
- restore: (entry: Written) => Promise<void>
+ write: (card: string, onWritten: () => void) => Promise<Omit<Written, 'card'>>
+ restore: (entry: Written) => Promise<SavedRevision>
+ canvasShows: (writes: SavedRevision[]) => Promise<boolean>
+ revisionOf: (card: string) => number
  onShowOnBoard: (card: string) => void
  clearBoardFeedback: () => void
 }
 
-type Note = { kind: 'ok' | 'error'; outcome: string; text: string; card?: string; n?: number; m?: number; undo?: () => void }
-// A result is shown once every card it wrote renders the state it wrote (card id, state).
-type Pending = { note: Note; expect: [string, string][] }
-
+type Note = {
+ kind: 'ok' | 'error'; outcome: string; text: string; card?: string; n?: number; m?: number; undo?: () => void
+ // For a conflict: the revision the refused write sent, and how many cards after it were never written.
+ sent?: number; rest?: number
+ behind?: boolean
+}
 const statusTone = { 'not-started': undefined, 'in-progress': 'wip', waiting: 'waiting', done: 'done' } as const
 const statusKey = { 'not-started': 'status.notStarted', 'in-progress': 'status.inProgress', waiting: 'status.waiting', done: 'status.done' } as const
 const NOTE_MS = 8000
 // The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
 const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
 
-export function BlueprintList({ target, model, chips, locale, readonly, write, restore, onShowOnBoard, clearBoardFeedback }: Props) {
+export function BlueprintList({ target, model, chips, locale, readonly, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback }: Props) {
  const mt = (key: string, values?: Record<string, string | number>) => t(key, values, locale)
  const [view, setView] = useState<ListView>('waiting')
  const [query, setQuery] = useState('')
  const [sel, setSel] = useState<string | null>(null)
  const [picked, setPicked] = useState<Set<string>>(new Set())
  const [gone, setGone] = useState<Set<string>>(new Set())
- const [progress, setProgress] = useState<{ n: number; m: number } | null>(null)
+ const [progress, setProgress] = useState<{ n: number; m: number; undoing?: boolean } | null>(null)
  const [note, setNote] = useState<Note | null>(null)
- const [pending, setPending] = useState<Pending | null>(null)
  const running = useRef(false)
  const timer = useRef<number>(0)
+ const noteSeq = useRef(0)
  const listRef = useRef<HTMLDivElement>(null)
 
  const rows = useMemo(() => listRows(model, chips), [model, chips])
  const byId = useMemo(() => new Map(rows.map(row => [row.id, row])), [rows])
- const stateOf = useMemo(() => new Map(model.cards.map(card => [card.id, card.state])), [model])
  const counts = useMemo(() => viewCounts(rows), [rows])
  const shown = viewRows(rows, view, query)
  // A row confirmed a moment ago stays, dimmed, until the note goes: the list would otherwise jump under the pointer.
@@ -62,20 +65,47 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
 
  useEffect(() => () => window.clearTimeout(timer.current), [])
 
- const showNote = (next: Note | null) => {
+ const expire = () => {
   window.clearTimeout(timer.current)
-  setNote(next)
-  if (next) {
-   clearBoardFeedback()
-   timer.current = window.setTimeout(() => { setNote(null); setGone(new Set()) }, NOTE_MS)
-  }
+  timer.current = window.setTimeout(() => { setNote(null); setGone(new Set()) }, NOTE_MS)
  }
- useEffect(() => {
-  if (!pending || !pending.expect.every(([card, state]) => stateOf.get(card) === state)) return
-  setPending(null)
-  showNote(pending.note)
- }, [pending, stateOf])
+ const showNote = (next: Note | null, writes: SavedRevision[] = []) => {
+  window.clearTimeout(timer.current)
+  const seq = ++noteSeq.current
+  setNote(next)
+  if (!next) return
+  clearBoardFeedback()
+  expire()
+  if (writes.length) void canvasShows(writes).then(shown => {
+   if (shown || noteSeq.current !== seq) return
+   setNote(current => current && { ...current, behind: true })
+   expire()
+  })
+ }
  const reason = (error: unknown) => cardChanged(error) ? mt('list.changedElsewhere') : error instanceof ProductMapRequestError ? error.localizedMessage(locale) : error instanceof Error ? error.message : String(error)
+ const keep = (id: string) => setGone(prev => new Set(prev).add(id))
+ const release = (id: string) => setGone(prev => { const next = new Set(prev); next.delete(id); return next })
+
+ async function undo(written: Written[], from: Note) {
+  if (running.current) return
+  running.current = true
+  window.clearTimeout(timer.current)
+  noteSeq.current++
+  setNote(from)
+  setProgress({ n: 0, m: written.length, undoing: true })
+  const writes: SavedRevision[] = []
+  const back = await undoBatch(written, async entry => {
+   writes.push(await restore(entry))
+   release(entry.card)
+   setProgress({ n: writes.length, m: written.length, undoing: true })
+  })
+  running.current = false
+  setProgress(null)
+  setGone(new Set())
+  showNote(back.stopped
+   ? { kind: 'error', outcome: 'undo-stopped', card: back.stopped.card, text: mt('list.undoStopped', { name: name(back.stopped.card), reason: reason(back.stopped.error) }) }
+   : { kind: 'ok', outcome: 'undone', n: back.restored.length, text: mt('list.undone', { n: back.restored.length }) }, writes)
+ }
 
  async function confirm(ids: string[]) {
   const cards = ids.filter(id => canConfirm(byId.get(id)))
@@ -84,31 +114,35 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   showNote(null)
   setGone(new Set())
   setProgress({ n: 0, m: cards.length })
-  const result = await runBatch(cards, write, (n, m) => setProgress({ n, m }))
+  const sent = new Map(cards.map(id => [id, revisionOf(id)]))
+  const result = await runBatch(cards, id => write(id, () => keep(id)), (n, m) => setProgress({ n, m }))
   running.current = false
   setProgress(null)
-  setPicked(new Set())
+  const attempted = new Set(result.written.map(entry => entry.card))
+  if (result.stopped) attempted.add(result.stopped.card)
+  setPicked(prev => new Set([...prev].filter(id => !attempted.has(id))))
   setGone(new Set(result.written.map(entry => entry.card)))
-  const undo = result.written.length ? async () => {
-   showNote(null)
-   setPending(null)
-   running.current = true
-   const back = await undoBatch(result.written, restore)
-   running.current = false
-   setGone(new Set())
-   const restoredBack = result.written.filter(entry => back.restored.includes(entry.card)).map(entry => [entry.card, entry.before ?? 'not-started'] as [string, string])
-   setPending(back.stopped
-    ? { note: { kind: 'error', outcome: 'undo-stopped', card: back.stopped.card, text: mt('list.undoStopped', { name: name(back.stopped.card), reason: reason(back.stopped.error) }) }, expect: restoredBack }
-    : { note: { kind: 'ok', outcome: 'undone', n: back.restored.length, text: mt('list.undone', { n: back.restored.length }) }, expect: restoredBack })
-  } : undefined
-  // The card that stopped the batch may not show its write (its publish or projection failed), so it is not waited for.
-  const expect = result.written.filter(entry => entry.card !== result.stopped?.card).map(entry => [entry.card, 'person-observed'] as [string, string])
   const n = result.written.length
-  if (result.stopped?.persisted) setPending({ note: { kind: 'error', outcome: 'stopped-published', card: result.stopped.card, n, m: cards.length, text: mt('list.stoppedPublished', { name: name(result.stopped.card), reason: reason(result.stopped.error), n }), undo }, expect })
-  else if (result.stopped && cardChanged(result.stopped.error)) setPending({ note: { kind: 'error', outcome: 'conflict', card: result.stopped.card, n, m: cards.length, text: mt('list.conflict', { name: name(result.stopped.card), n, m: cards.length }), undo }, expect })
-  else if (result.stopped) setPending({ note: { kind: 'error', outcome: 'stopped', card: result.stopped.card, n, m: cards.length, text: mt('list.stopped', { name: name(result.stopped.card), reason: reason(result.stopped.error), n }), undo }, expect })
-  else setPending({ note: { kind: 'ok', outcome: 'confirmed', n, m: cards.length, text: mt('list.confirmed', { n }), undo }, expect })
+  const m = cards.length
+  const rest = m - attempted.size
+  const notTried = rest ? mt('list.notTried', { k: rest }) : ''
+  const stopped = result.stopped
+  const note: Note = stopped?.persisted ? { kind: 'error', outcome: 'stopped-published', card: stopped.card, n, m, text: mt('list.stoppedPublished', { name: name(stopped.card), reason: reason(stopped.error), n }) + notTried }
+   : stopped && cardChanged(stopped.error) ? { kind: 'error', outcome: 'conflict', card: stopped.card, n, m, rest, sent: sent.get(stopped.card), text: '' }
+   : stopped ? { kind: 'error', outcome: 'stopped', card: stopped.card, n, m, text: mt('list.stopped', { name: name(stopped.card), reason: reason(stopped.error), n }) + notTried }
+   : { kind: 'ok', outcome: 'confirmed', n, m, text: mt('list.confirmed', { n }) }
+  if (n) note.undo = () => { void undo(result.written, note) }
+  showNote(note, result.written.filter(entry => !entry.unpublished).map(entry => entry.saved))
  }
+
+ // A refused card's status is read when drawn: the other change may reach the canvas after the refusal does.
+ const conflictNow = note?.outcome === 'conflict' && revisionOf(note.card!) > note.sent! ? byId.get(note.card!)?.status : undefined
+ const conflictText = (shown: Note) => [
+  mt('list.conflict', { name: name(shown.card!) }),
+  !conflictNow ? mt('list.conflictUnseen') : conflictNow === 'waiting' ? mt('list.conflictWaiting') : mt('list.conflictMoved', { status: mt(statusKey[conflictNow]), view: mt('list.all') }),
+  shown.m! > 1 ? mt('list.conflictCount', { n: shown.n!, m: shown.m! }) : '',
+  shown.rest ? mt('list.notTried', { k: shown.rest }) : '',
+ ].join('')
 
  const choose = (next: ListView) => { setView(next); setPicked(new Set()); setGone(new Set()) }
  const select = (id: string | null) => setSel(id)
@@ -124,6 +158,10 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
  const detail = selRow && (() => {
   const { chain, notDone, direct, inherited, waiting } = chainOf(model, chips, selRow.id)
   const trail = pathOf(model, selRow.id)
+  const count = (key: string, values: Record<string, number>, tinted: string) => {
+   const [head, tail] = mt(key, { ...values, [tinted]: '\u0001' }).split('\u0001')
+   return <>{head}<b data-zero={values[tinted] ? undefined : true}>{values[tinted]}</b>{tail}</>
+  }
   return <aside className="bp-detail" aria-label={selRow.title} data-testid="blueprint-list.detail" data-card={selRow.id}>
    <MapButton size="sm" className="bp-x" aria-label={mt('list.close')} onClick={() => select(null)}>✕</MapButton>
    <div className="bp-path" data-testid="blueprint-list.path">{trail.join(' › ') || mt('list.topLevel')}</div>
@@ -136,9 +174,10 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    <section className="bp-sec" data-testid="blueprint-list.chain-section">
     <h4>{mt('list.chain')}</h4>
     {chain.length ? <p className="bp-sum" data-testid="blueprint-list.chain-sum" data-direct={direct.length} data-inherited={inherited.length} data-chain={chain.length} data-not-done={notDone.length}>
-     <span>{mt('list.direct', { n: direct.length })}</span>；<span>{mt('list.inherited', { n: inherited.length })}</span><br />
-     {mt('list.chainTotal', { n: chain.length, m: notDone.length })}
-    </p> : <p className="bp-sum">{mt('list.noChain')}</p>}
+     <span>{count('list.direct', { n: direct.length }, 'n')}</span>；<span>{count('list.inherited', { n: inherited.length }, 'n')}</span><br />
+     {count('list.chainTotal', { n: chain.length, m: notDone.length }, 'm')}
+     {!selRow.leaf && notDone.length > direct.length + inherited.length && <span className="bp-below" data-testid="blueprint-list.chain-below">{mt('list.chainBelow')}</span>}
+    </p> : <p className="bp-sum" data-testid="blueprint-list.no-chain">{mt(selRow.status === 'done' ? 'list.noChainDone' : 'list.noChain')}</p>}
     <ul className="bp-chain" data-testid="blueprint-list.chain">
      {chain.map(id => <li key={id} data-card={id}><button type="button" onClick={() => open(id)}>
       <StatusTag status={chips[id]?.status ?? 'not-started'} mt={mt} /><span className="bp-tt">{name(id)}</span></button></li>)}
@@ -167,7 +206,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    <div className="bp-bar">
     <div className="bp-bulk" data-testid="blueprint-list.bulk" role="status">
      {progress
-      ? <span data-testid="blueprint-list.progress" data-n={progress.n} data-m={progress.m}>{mt('list.progress', { n: progress.n, m: progress.m })}</span>
+      ? <span data-testid="blueprint-list.progress" data-n={progress.n} data-m={progress.m}>{mt(progress.undoing ? 'list.undoProgress' : 'list.progress', { n: progress.n, m: progress.m })}</span>
       : pickable && picked.size
        ? <><span>{mt('list.picked', { n: picked.size })}</span>
         <MapButton size="sm" variant="primary" data-testid="blueprint-list.confirm-picked" onClick={() => { void confirm([...picked]) }}>{mt('list.confirmPicked')}</MapButton>
@@ -202,9 +241,9 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    </div>
    {detail}
   </section>
-  {note && <div className="bp-note" role="status" data-kind={note.kind} data-outcome={note.outcome} data-card={note.card} data-n={note.n} data-m={note.m} data-testid="blueprint-list.note">
-   <span>{note.text}</span>
-   {note.undo && <button type="button" data-testid="blueprint-list.undo" onClick={() => { void note.undo?.() }}>{mt('list.undo')}</button>}
+  {note && <div className="bp-note" role="status" data-kind={note.kind} data-outcome={note.outcome} data-card={note.card} data-n={note.n} data-m={note.m} data-now={conflictNow} data-screen={note.behind ? 'behind' : undefined} data-testid="blueprint-list.note">
+   <span>{note.outcome === 'conflict' ? conflictText(note) : note.text}{note.behind ? mt('list.screenBehind') : ''}</span>
+   {note.undo && <button type="button" data-testid="blueprint-list.undo" disabled={Boolean(progress)} onClick={note.undo}>{mt('list.undo')}</button>}
   </div>}
  </div>, target)
 }
