@@ -47,13 +47,21 @@ def findings(root):
         index = read(root / INDEX)
     except FileNotFoundError:
         index = None
-    out = [f'no index: {INDEX}'] if index is None else []
+    out = [('no-index',)] if index is None else []
     index = index or ''
-    out.extend(f'screen no entry: {screen}' for screen in screens(root)
+    out.extend(('screen', screen) for screen in screens(root)
                if not re.search(rf'(?<![\w-]){re.escape(screen)}(?![\w-]|\.\w)', index))
-    out.extend(f'breakpoint unindexed: {board} {width}px' for board, width in breakpoints(root)
+    out.extend(('breakpoint', board, width) for board, width in breakpoints(root)
                if not re.search(rf'(?<![\d.]){re.escape(width)}px(?!\w)', index))
     return out
+
+
+def line(finding):
+    if finding[0] == 'screen':
+        return f'screen no entry: {finding[1]}'
+    if finding[0] == 'breakpoint':
+        return f'breakpoint unindexed: {finding[1]} {finding[2]}px'
+    return f'no index: {INDEX}'
 
 
 def check_ia(plugin_root, rest_args):
@@ -61,5 +69,5 @@ def check_ia(plugin_root, rest_args):
         print('expected one product root', file=sys.stderr)
         return 2
     out = findings(rest_args[0])
-    print('\n'.join(out or ['ok']))
+    print('\n'.join(map(line, out)) if out else 'ok')
     return 1 if out else 0

@@ -34,7 +34,6 @@ class IaTests(unittest.TestCase):
             path.write_text(text, encoding='utf-8')
 
     def found(self):
-        # reader: skills/design-align/SKILL.md
         return ia.findings(self.root)
 
     def run_de(self, *args):
@@ -47,25 +46,25 @@ class IaTests(unittest.TestCase):
 
     def test_screen_without_entry(self):
         self.write({**PRODUCT, INDEX: '| list | design/list-two/ design/list.html | 600px 1099px |\n'})
-        self.assertEqual(self.found(), ['screen no entry: design/list'])
+        self.assertEqual(self.found(), [('screen', 'design/list')])
         self.assertEqual(self.run_de(str(self.root)).returncode, 1)
 
     def test_unlisted_breakpoints_in_html_and_css(self):
         self.write({**PRODUCT, INDEX: '| list | ../../design/list/ | 1600px 11099px |\n'})
-        self.assertEqual(self.found(), [f'breakpoint unindexed: {STYLE} 1099px',
-                                        f'breakpoint unindexed: {BOARD} 600px'])
+        self.assertEqual(self.found(), [('breakpoint', STYLE, '1099'),
+                                        ('breakpoint', BOARD, '600')])
 
     def test_range_syntax(self):
         self.write({INDEX: '', STYLE: '@media (600px <= width < 900px) { a {} }'})
-        self.assertEqual(self.found(), [f'breakpoint unindexed: {STYLE} 600px',
-                                        f'breakpoint unindexed: {STYLE} 900px'])
+        self.assertEqual(self.found(), [('breakpoint', STYLE, '600'),
+                                        ('breakpoint', STYLE, '900')])
 
     def test_no_index_still_lists_what_to_index(self):
         self.write(PRODUCT)
-        self.assertEqual(self.found(), [f'no index: {INDEX}',
-                                        'screen no entry: design/list',
-                                        f'breakpoint unindexed: {STYLE} 1099px',
-                                        f'breakpoint unindexed: {BOARD} 600px'])
+        self.assertEqual(self.found(), [('no-index',),
+                                        ('screen', 'design/list'),
+                                        ('breakpoint', STYLE, '1099'),
+                                        ('breakpoint', BOARD, '600')])
         self.assertEqual(self.run_de(str(self.root)).returncode, 1)
 
     def test_which_lines_name_a_screen(self):
@@ -74,11 +73,13 @@ class IaTests(unittest.TestCase):
             CARD: '  Design: design/indented/mock.html#v1 (yes)\n- Design: design/bulleted.\n'
                   'Design: none\nDesign: <approved path>\nThe `Design:` line names design/prose/\n',
             'docs/plan/.spacedock-state/_archive/old.md': 'Design: design/archived\n',
+            'docs/dev/.spacedock-state/grouped/index.md': 'Design: design/folder-card\n',
             'docs/dev/.spacedock-state/card/walk/1.md': 'Design: design/example.html\n',
         })
-        self.assertEqual(self.found(), ['screen no entry: design/archived',
-                                        'screen no entry: design/bulleted',
-                                        'screen no entry: design/indented'])
+        self.assertEqual(self.found(), [('screen', 'design/archived'),
+                                        ('screen', 'design/bulleted'),
+                                        ('screen', 'design/folder-card'),
+                                        ('screen', 'design/indented')])
 
     def test_unreadable_root_or_usage_exits_two(self):
         self.write({'file': ''})
