@@ -6,6 +6,10 @@ entity-label: council
 entity-label-plural: councils
 trunk: main
 state: .spacedock-state
+input-carries: ["title", "asked_by"]
+input-from: ["any"]
+output-results: ["ruled", "his", "unavailable"]
+output-hands-back: "the ruling, or the question put to him, with where the decision went"
 stages:
   defaults:
     concurrency: 2

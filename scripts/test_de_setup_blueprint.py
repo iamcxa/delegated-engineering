@@ -1,4 +1,4 @@
-"""The map commands' packages preflight and `de setup map`, on a copied plugin root with a fake `node` and `npm`."""
+"""The map commands' packages preflight and `de setup blueprint`, on a copied plugin root with a fake `node` and `npm`."""
 import os
 import shutil
 import stat
@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMANDS = (["check", "map"], ["progress"], ["map", "sync"])
-LINE = "run `de setup map`"
+LINE = "run `de setup blueprint`"
 
 
 class MapDeps(unittest.TestCase):
@@ -180,17 +180,21 @@ class MapDeps(unittest.TestCase):
                 self.assertEqual(ran.stderr, "")
                 self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
 
-    def test_setup_map_runs_npm_ci_in_product_map_and_returns_its_code(self):
+    def test_setup_blueprint_runs_npm_ci_in_product_map_and_returns_its_code(self):
         for code in ("0", "4"):
             with self.subTest(code=code):
                 self.log.unlink(missing_ok=True)
-                ran = self.de("setup", "map", FAKE_EXIT=code)
+                ran = self.de("setup", "blueprint", FAKE_EXIT=code)
                 self.assertEqual(ran.returncode, int(code))
                 self.assertEqual(self.calls(), [f"npm {self.plugin / 'product-map'} ci --omit=dev --no-audit --no-fund"])
 
-    def test_setup_map_refuses_arguments(self):
-        ran = self.de("setup", "map", "--force")
+    def test_setup_blueprint_refuses_arguments(self):
+        ran = self.de("setup", "blueprint", "--force")
         self.assertEqual((ran.returncode, self.calls()), (2, []))
+
+    def test_the_old_name_is_not_a_subcommand(self):
+        ran = self.de("setup", "map")
+        self.assertEqual((ran.returncode, self.calls()), (1, []))
 
 
 if __name__ == "__main__":
