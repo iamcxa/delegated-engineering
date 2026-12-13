@@ -57,6 +57,8 @@ export const flowAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rounds'), ...loopTarget, rounds: z.string().regex(roundsPattern) }),
   z.strictObject({ kind: z.literal('on-limit'), ...loopTarget, value: z.enum(['ask', 'close-rejected']) }),
   z.strictObject({ kind: z.literal('tell'), ...loopTarget, text: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('io'), workflow: name, carries: z.array(z.string()).optional(), from: z.array(z.string()).optional(), results: z.array(z.string()).optional(), handsBack: z.string().optional() }),
+  z.strictObject({ kind: z.literal('call'), ...loopTarget, to: name.optional(), wait: z.boolean().optional(), on: z.array(z.string()).optional(), none: z.boolean().optional() }),
 ]);
 export type FlowAction = z.infer<typeof flowAction>;
 
@@ -64,4 +66,14 @@ export const flowAct = defineRpc({
   name: 'flow.act',
   input: z.strictObject({ workspaceId, action: flowAction }),
   output: z.object({ exit: z.number().int(), refusal: flowRefusal.optional() }),
+});
+
+export const flowSave = defineRpc({
+  name: 'flow.save',
+  input: z.strictObject({ workspaceId, changes: z.array(flowAction), digests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)) }),
+  output: z.discriminatedUnion('state', [
+    z.object({ state: z.literal('saved'), problems: z.array(z.object({ workflow: z.string(), lines: z.array(z.string()) })) }),
+    z.object({ state: z.literal('refused-changed'), pages: z.array(z.object({ path: z.string(), text: z.string() })) }),
+    z.object({ state: z.literal('refused-problem'), index: z.number().int(), refusal: flowRefusal }),
+  ]),
 });
