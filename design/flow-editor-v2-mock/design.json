@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "title": "流程編輯器第二版：可點的模型",
+  "kind": "prototype",
+  "description": "Clickable mock-up of layout A of the flow editor's second version (plan workflow-io-and-links, ticket T662). One in-memory model of the five workflows drives the canvas, the settings panel and the draft bar, so every click changes all three. Start state is the approved 'A all open' picture. The grey strip under the frame holds a demo switch that is not part of the tool. Design only, no product code.",
+  "artboards": [
+    {
+      "id": "mock",
+      "title": "A 可點的模型：選、改、存、展開、收起、新增、縮放",
+      "file": "mock.html",
+      "width": 1440
+    }
+  ]
+}

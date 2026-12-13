@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "title": "流程編輯器第二版：資訊架構與三個版面",
+  "kind": "wireframe",
+  "description": "IA first, then three layout options for the flow editor's second version (plan workflow-io-and-links), after the owner sent back the first wireframe (Q470): the panel must fill the window height, feel closer to n8n, and start from an information architecture. Board 01 is the IA: zones of the screen inside the Paseo window, the ten approved things and where each lives, levels and how to move between them, states, widths. Boards A, B, C draw the same moment (development workflow, stage 驗證 selected, three unsaved changes) in three layouts; A is recommended. Supersedes design flow-editor-v2-wire, which is kept as the version he saw.",
+  "artboards": [
+    {
+      "id": "ia",
+      "title": "01 · 資訊架構",
+      "file": "ia.html",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "id": "a-all",
+      "title": "A 剛打開：沒選東西，全部流程攤開，畫布吃滿",
+      "file": "a-all.html",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "option-a",
+      "title": "A（建議）：一張大畫布，流程是一條一條的泳道",
+      "file": "option-a.html",
+      "width": 1440,
+      "height": 900,
+      "group": "layout"
+    },
+    {
+      "id": "option-b",
+      "title": "B：兩層，先看關係圖再點進一個流程",
+      "file": "option-b.html",
+      "width": 1440,
+      "height": 900,
+      "group": "layout"
+    },
+    {
+      "id": "option-c",
+      "title": "C：三欄，左邊流程清單、中間畫布、右邊設定",
+      "file": "option-c.html",
+      "width": 1440,
+      "height": 900,
+      "group": "layout"
+    },
+    {
+      "id": "a-detail",
+      "title": "A 的階段設定：左邊進來什麼、中間設定、右邊交出什麼",
+      "file": "a-detail.html",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}
