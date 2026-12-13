@@ -1,0 +1,50 @@
+/* 清單 (the card list) stands in for the tldraw canvas like 全圖; the header and shelf sit above it. Product tokens only (--ia-*). */
+.bp-list {
+  position: absolute; inset: 0; z-index: 300; box-sizing: border-box; padding-top: 56px;
+  display: grid; grid-template-columns: 200px minmax(0, 1fr); background: var(--ia-surface); color: var(--ia-ink);
+  font: 13px/1.4 system-ui, -apple-system, "PingFang TC", sans-serif;
+}
+.bp-views { border-right: 1px solid var(--ia-line); padding: 14px 8px; background: var(--ia-panel); overflow: auto; }
+.bp-view { display: flex; justify-content: space-between; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--ia-muted); text-align: left; cursor: pointer; font: inherit; }
+.bp-view[aria-pressed="true"] { background: var(--ia-accent-bg); color: var(--ia-accent); }
+.bp-view b { font-weight: 600; }
+.bp-view i { font-style: normal; font-variant-numeric: tabular-nums; }
+.bp-vdesc { margin: 2px 10px 12px; font-size: 12px; color: var(--ia-muted); line-height: 1.5; }
+.bp-main { position: relative; display: grid; grid-template-rows: auto auto 1fr; min-width: 0; min-height: 0; overflow: hidden; }
+.bp-list[data-has-detail] :is(.bp-bar, .bp-head, .bp-rows) { margin-right: 400px; }
+.bp-bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--ia-line); min-height: 48px; color: var(--ia-muted); }
+.bp-bulk { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.bp-search { width: 260px; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ia-line); border-radius: 8px; background: var(--ia-panel); color: var(--ia-ink); font: inherit; }
+.bp-head, .bp-row { display: grid; grid-template-columns: 28px minmax(240px, 1.4fr) minmax(0, 1fr) 72px 96px 116px 84px; align-items: center; gap: 10px; padding: 0 14px; }
+.bp-list[data-has-detail] :is(.bp-head, .bp-row) { grid-template-columns: 28px minmax(200px, 1fr) 72px 96px 116px 84px; }
+.bp-list[data-has-detail] .bp-col-parent { display: none; }
+.bp-head { height: 32px; color: var(--ia-muted); font-size: 12px; border-bottom: 1px solid var(--ia-line); background: var(--ia-panel); }
+.bp-rows { overflow: auto; min-height: 0; }
+.bp-row { min-height: 40px; border-bottom: 1px solid var(--ia-line); cursor: pointer; }
+.bp-row:hover { background: var(--ia-panel); }
+.bp-row[data-selected] { background: var(--ia-accent-bg); box-shadow: inset 3px 0 0 var(--ia-accent); }
+.bp-row[data-gone] { opacity: .5; }
+.bp-t, .bp-par { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-par { color: var(--ia-muted); font-size: 12px; }
+.bp-role { font-size: 12px; padding: 1px 6px; border-radius: 5px; background: color-mix(in oklab, var(--ia-ink) 9%, var(--ia-panel)); }
+.bp-status { justify-self: start; }
+.bp-blk { font-size: 12px; color: var(--ia-red); }
+.bp-blk[data-none] { color: var(--ia-muted); }
+.bp-acts { display: flex; justify-content: flex-end; }
+.bp-empty { padding: 60px; text-align: center; color: var(--ia-muted); }
+.bp-detail { position: absolute; top: 0; right: 0; bottom: 0; width: 400px; box-sizing: border-box; padding: 16px 18px; overflow: auto; border-left: 1px solid var(--ia-line); background: var(--ia-panel); }
+.bp-detail h3 { margin: 0 0 6px; font-size: 16px; line-height: 1.4; padding-right: 32px; }
+.bp-detail h4 { margin: 18px 0 8px; font-size: 12px; color: var(--ia-muted); font-weight: 600; }
+.bp-x { position: absolute; top: 10px; right: 10px; }
+.bp-path { font-size: 12px; color: var(--ia-muted); margin-bottom: 10px; padding-right: 32px; }
+.bp-dacts { display: flex; gap: 8px; margin: 12px 0 4px; }
+.bp-sum { margin: 0 0 6px; }
+.bp-sum span { color: var(--ia-red); }
+.bp-chain { list-style: none; margin: 0; padding: 0; }
+.bp-chain button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bp-chain button:hover { background: color-mix(in oklab, var(--ia-ink) 6%, var(--ia-panel)); }
+.bp-tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-none { color: var(--ia-muted); padding: 5px 6px; }
+.bp-note { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2; display: flex; gap: 14px; align-items: center; padding: 10px 16px; border: 1px solid var(--ia-line); border-radius: 8px; background: var(--ia-panel); box-shadow: var(--ia-shadow); }
+.bp-note[data-kind="error"] { border-color: var(--ia-red); }
+.bp-note button { border: 0; background: none; color: var(--ia-accent); cursor: pointer; font: inherit; }

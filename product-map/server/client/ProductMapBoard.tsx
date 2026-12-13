@@ -15,6 +15,8 @@ import { MAX_ZOOM, MIN_ZOOM, TechTreeView, type TreeViewHandle } from './TechTre
 import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
+import { BlueprintList } from './BlueprintList'
+import type { Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
 import {
  formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
@@ -32,6 +34,7 @@ import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } fr
 import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
 import './product-map.css'
 import './tech-tree.css'
+import './blueprint-list.css'
 
 const root = 'page:page' as TLPageId
 const orphanHeading = 'shape:product-unreachable' as TLShapeId
@@ -148,7 +151,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [pendingAssignCard, setPendingAssignCard] = useState<string | null>(null)
  const [searchQuery, setSearchQuery] = useState('')
  const [batchSettingsError, setBatchSettingsError] = useState('')
- const [view, setView] = useState<'board' | 'tree'>('board')
+ const [view, setView] = useState<'board' | 'tree' | 'list'>('board')
  const viewRef = useRef(view)
  viewRef.current = view
  const [treeSel, setTreeSel] = useState<string | null>(null)
@@ -809,7 +812,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
       detailDirtyRef.current = false
       clearMobileDetailHistory()
      }
-     if (viewRef.current === 'tree') leaveTree()
+     if (viewRef.current !== 'board') leaveTree()
      request({ path: [...boards, pageId(shapeMeta.card) as TLPageId] })
     },
    },
@@ -931,6 +934,31 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }
 
  const placementOf = (card: string) => projected.find(info => info.card === card && info.placement)
+ // A confirm in 清單 is the detail panel's status write, one card at a time: save with the card's current revision, then publish.
+ const liveMeta = (card: string) => {
+  for (const record of editor.store.allRecords()) {
+   if (record.typeName !== 'shape' || record.type !== 'note') continue
+   const info = projectedNoteMeta(record)
+   if (info?.card === card && info.placement) return { id: record.id as TLShapeId, info }
+  }
+  return undefined
+ }
+ const writeCardState = async (card: string, state: string, saved?: SavedRevision): Promise<SavedRevision> => {
+  const found = liveMeta(card)
+  if (!found) throw new ProductMapRequestError(mt('board.saveFailed'), 'missing')
+  const { id, info } = found
+  const text = saved?.text ?? info.renderedText
+  const result = await mapRequest('save', {
+   id, card, board: info.board, text, baseText: text, revision: saved?.revision ?? info.revision, form: true, state, cardType: info.cardType,
+  } satisfies SavePayload)
+  await mapRequest('publish', result)
+  return result
+ }
+ const confirmListCard = async (card: string): Promise<Omit<Written, 'card'>> => {
+  const before = treeData.model.cards.find(item => item.id === card)?.state ?? null
+  return { before, saved: await writeCardState(card, 'person-observed') }
+ }
+ const restoreListCard = async (entry: Written) => { await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved) }
  const selectTreeCard = (card: string | null) => {
   if (card === null) {
    setTreeSel(null)
@@ -1029,8 +1057,22 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   setFocusHist([])
   returnSelRef.current = null
  }
- const switchView = (next: 'board' | 'tree') => {
+ const enterList = () => {
+  closeDetail()
+  setTargets([])
+  setFocusCard(null)
+  setFocusHist([])
+  returnSelRef.current = null
+  editor.selectNone()
+  viewRef.current = 'list'
+  setView('list')
+ }
+ const switchView = (next: 'board' | 'tree' | 'list') => {
   if (next === viewRef.current) return
+  if (next === 'list') {
+   enterList()
+   return
+  }
   if (next === 'tree') {
    const carried = detailRef.current?.card ?? meta?.card ?? null
    setTreeSel(carried && placementOf(carried) ? carried : null)
@@ -1038,9 +1080,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    setView('tree')
    return
   }
-  const carried = treeSel
+  showOnBoard(viewRef.current === 'tree' ? treeSel : null)
+ }
+ const showOnBoard = (card: string | null) => {
   leaveTree()
-  const info = carried ? placementOf(carried) : undefined
+  const info = card ? placementOf(card) : undefined
   if (info?.placement) goTo(pageTrailForBoard(info.board), shapeId(info.placement) as TLShapeId, true)
  }
  const pathActionLabel = (card: string) => !targets.length ? mt('path.label') : targets.includes(card) ? mt('path.removeTarget') : mt('path.addTarget')
@@ -1065,7 +1109,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const appliedAtRef = useRef(agentView?.at ?? '')
  const [detailHeld, setDetailHeld] = useState(false)
  const [agentNotice, setAgentNotice] = useState<{ label: string; before: {
-  view: 'board' | 'tree'; treeSel: string | null; focusCard: string | null; focusHist: string[]; targets: string[];
+  view: 'board' | 'tree' | 'list'; treeSel: string | null; focusCard: string | null; focusHist: string[]; targets: string[];
   leftPanel: 'list' | 'batch' | null; returnSel: string | null; detail: string | null
  } } | null>(null)
  const titleOf = (card: string) => placementOf(card)?.renderedText ?? card
@@ -1108,7 +1152,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const { before } = agentNotice
   setAgentNotice(null)
   if (before.view === 'board') {
-   if (viewRef.current === 'tree') leaveTree()
+   if (viewRef.current !== 'board') leaveTree()
   } else if (viewRef.current !== 'tree') {
    editor.selectNone()
    viewRef.current = 'tree'
@@ -1413,6 +1457,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  const goTo = (next: TLPageId[], select?: TLShapeId, keepOutline = false) => {
   if (select && (busy.current || creating.current)) return
+  if (viewRef.current === 'list') leaveTree()
   if (viewRef.current === 'tree') {
    const card = select ? projectedNoteMeta(editor.getShape(select))?.card : undefined
    if (card) { selectTreeCard(card); return }
@@ -1649,6 +1694,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    {menu && selectedMenu && <ProductMapMenu x={menu.x} y={menu.y} close={restoreFocus => closeMenu(restoreFocus)}
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
+
+  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={treeData.model} chips={treeData.chips} locale={userLocale} readonly={locked}
+   write={confirmListCard} restore={restoreListCard} onShowOnBoard={showOnBoard} />}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}

@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createWriteStream, readFileSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { resolve } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
+import { chromium } from 'playwright'
+import { room } from '../lib/product-map.mjs'
+import { writeProductMap } from '../lib/product-map-file.mjs'
+import { prerequisites } from '../lib/tech-tree.mjs'
+import { chainOf } from '../lib/blueprint-list.mjs'
+import { cardChips } from '../lib/tech-tree.mjs'
+import { listFixture } from './list-fixture.mjs'
+
+// Usage: HOME=<temp dir> node checks/list-browser.mjs NEW_RUN_DIR
+// Opens the Blueprint list on a generated 335-card map in NEW_RUN_DIR; nothing outside it is written.
+const [runDir] = process.argv.slice(2)
+if (!runDir) throw new Error('Usage: node checks/list-browser.mjs NEW_RUN_DIR')
+const runtime = resolve(runDir)
+await mkdir(runtime)
+const canonicalFile = resolve(runtime, 'product-map.json')
+const model = listFixture()
+writeProductMap(canonicalFile, model, { create: true })
+const stored = () => Object.fromEntries(JSON.parse(readFileSync(canonicalFile, 'utf8')).cards.map(card => [card.id, card]))
+const stateOf = id => stored()[id].state
+const parents = new Set(model.placements.map(p => p.board))
+const bottom = model.cards.filter(card => !parents.has(card.id))
+const waitingIds = () => bottom.filter(card => ['agent-observed', 'waiting'].includes(stateOf(card.id))).map(card => card.id)
+const startWaiting = waitingIds()
+assert(model.cards.length === 335 && model.dependencies.length >= 100 && startWaiting.length >= 40)
+
+async function freePort() {
+  const server = createServer()
+  await new Promise((accept, reject) => server.once('error', reject).listen(0, '127.0.0.1', accept))
+  const { port } = server.address()
+  await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept()))
+  return port
+}
+const apiPort = await freePort()
+let webPort = await freePort()
+while (webPort === apiPort) webPort = await freePort()
+const banned = [3737, 3747, 5858, 5960]
+assert(!banned.includes(apiPort) && !banned.includes(webPort))
+const origin = `http://127.0.0.1:${webPort}`
+const api = `http://127.0.0.1:${apiPort}`
+const env = {
+  PATH: process.env.PATH,
+  HOME: process.env.HOME,
+  LANG: process.env.LANG,
+  JOURNEY_API_PORT: String(apiPort),
+  JOURNEY_CANVAS_PORT: String(webPort),
+  JOURNEY_ORIGIN: origin,
+  JOURNEY_ROOMS_DIR: resolve(runtime, 'rooms'),
+  JOURNEY_SAVE_DIR: resolve(runtime, 'exports'),
+  JOURNEY_ASSETS_DIR: resolve(runtime, 'assets'),
+  PRODUCT_MAP_FILE: canonicalFile,
+}
+const children = []
+function launch(name, args) {
+  const logfile = createWriteStream(resolve(runtime, `${name}.log`))
+  const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  child.stdout.pipe(logfile, { end: false })
+  child.stderr.pipe(logfile, { end: false })
+  child.on('close', () => logfile.end())
+  children.push(child)
+  return child
+}
+async function ready(url, child) {
+  for (let n = 0; n < 150; n++) {
+    if (child.exitCode !== null) throw new Error(`Service stopped with exit ${child.exitCode}`)
+    try { if ((await fetch(url, { signal: AbortSignal.timeout(500) })).ok) return } catch {}
+    await pause(200)
+  }
+  throw new Error(`Service timed out at ${url}`)
+}
+async function close(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const closed = new Promise(accept => child.once('exit', accept))
+  child.kill('SIGTERM')
+  if ((await Promise.race([closed.then(() => true), pause(4000, false, { ref: false })])) === false) {
+    child.kill('SIGKILL')
+    await closed
+  }
+}
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`); assert(ok, name) }
+const until = async (name, test, ms = 15000) => {
+  const end = Date.now() + ms
+  while (Date.now() < end) { if (await test()) return; await pause(100) }
+  throw new Error(`Timed out: ${name}`)
+}
+const print = (label, ids) => console.log(`STORED ${label}: ${ids.map(id => `${id}=${stored()[id].state}@r${stored()[id].revision ?? 0}`).join(' ')}`)
+
+let browser
+try {
+  const server = launch('api', ['--import', 'tsx', 'server/canvas-server.ts'])
+  const vite = launch('web', ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--strictPort'])
+  await Promise.all([ready(`${api}/doc?room=${room}`, server), ready(origin, vite)])
+  browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
+  const tab = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-TW' })
+  tab.setDefaultTimeout(20000)
+  const errors = []
+  tab.on('pageerror', error => errors.push(error.message))
+  tab.on('console', message => { if (message.type() === 'error' && !message.location().url.endsWith('/favicon.ico')) errors.push(message.text()) })
+  tab.on('response', response => { if (response.status() >= 400 && !response.url().endsWith('/favicon.ico')) errors.push(`${response.status()} ${new URL(response.url()).pathname}`) })
+  await tab.goto(origin)
+  await tab.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
+  await pause(1500)
+
+  // Timings: today's side list, then the list. Each is the time from the click until the rows stand in the page.
+  const timeOpen = (testid, rowsSelector, want) => tab.evaluate(async ({ testid, rowsSelector, want }) => {
+    const button = document.querySelector(`[data-testid="${testid}"]`)
+    const t0 = performance.now()
+    button.click()
+    await new Promise(done => { const look = () => document.querySelectorAll(rowsSelector).length >= want ? done() : requestAnimationFrame(look); look() })
+    return Math.round(performance.now() - t0)
+  }, { testid, rowsSelector, want })
+  const sideList = []
+  for (let n = 0; n < 3; n++) {
+    sideList.push(await timeOpen('product-map.outline', '.product-map-outline:not([hidden]) .product-map-outline-row', 1))
+    await tab.getByTestId('product-map.outline').click()
+    await pause(500)
+  }
+  const listRows = []
+  for (let n = 0; n < 3; n++) {
+    await tab.getByTestId('product-map.view-list').click()
+    await tab.getByTestId('blueprint-list').waitFor()
+    await tab.getByTestId('blueprint-list.view-all').click()
+    await until('335 rows', async () => await tab.locator('.bp-row').count() === 335)
+    await tab.getByTestId('product-map.view-board').click()
+    await tab.getByTestId('blueprint-list').waitFor({ state: 'detached' })
+    await pause(300)
+    listRows.push(await timeOpen('product-map.view-list', '.bp-row', 1))
+    await tab.getByTestId('blueprint-list.view-waiting').click()
+    const all = await timeOpen('blueprint-list.view-all', '.bp-row', 335)
+    listRows[listRows.length - 1] = { open: listRows[listRows.length - 1], all335: all }
+    await tab.getByTestId('product-map.view-board').click()
+    await pause(300)
+  }
+  const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
+  console.log(`TIMING side list opened (ms, 3 runs): ${sideList.join(', ')}; median ${median(sideList)}`)
+  console.log(`TIMING list: first rows after click (ms): ${listRows.map(r => r.open).join(', ')}; median ${median(listRows.map(r => r.open))}`)
+  console.log(`TIMING list: all 335 rows drawn after clicking 全部卡片 (ms): ${listRows.map(r => r.all335).join(', ')}; median ${median(listRows.map(r => r.all335))}`)
+
+  await tab.getByTestId('product-map.view-list').click()
+  await tab.getByTestId('blueprint-list').waitFor()
+  const row = id => tab.locator(`.bp-row[data-card="${id}"]`)
+  const counts = async () => Object.fromEntries(await Promise.all(['waiting', 'ready', 'all'].map(async key => [key, +(await tab.getByTestId(`blueprint-list.view-${key}`).locator('i').textContent())])))
+  const c0 = await counts()
+  check('等你確認 counts the bottom-level cards in agent-observed or waiting', c0.waiting === startWaiting.length, `${c0.waiting}`)
+  check('全部卡片 counts every card', c0.all === 335)
+  const chips = cardChips(model)
+  check('可直接做 counts the cards the library marks startable', c0.ready === bottom.filter(card => chips[card.id].startable).length, `${c0.ready}`)
+  check('the 等你確認 view draws one row per waiting card', await tab.locator('.bp-row').count() === startWaiting.length)
+
+  // Confirm one card from its row.
+  const one = startWaiting[0]
+  const before1 = stateOf(one)
+  await row(one).getByTestId('blueprint-list.confirm').click()
+  await until('one confirmed', () => stateOf(one) === 'person-observed')
+  print('after confirming one', [one])
+  check('confirming one row stores person-observed', stateOf(one) === 'person-observed' && before1 !== 'person-observed')
+  await tab.getByTestId('blueprint-list.note').waitFor()
+  await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
+
+  // Confirm three selected.
+  const three = waitingIds().slice(0, 3)
+  const earlier = three.map(id => stateOf(id))
+  for (const id of three) await row(id).getByTestId('blueprint-list.pick').check()
+  await tab.getByTestId('blueprint-list.confirm-picked').click()
+  await tab.getByTestId('blueprint-list.progress').waitFor()
+  const progressText = await tab.getByTestId('blueprint-list.progress').textContent()
+  check('the bulk confirm shows n of m while it writes', /\d.*3/.test(progressText) && progressText.includes('／'), progressText)
+  await until('three confirmed', () => three.every(id => stateOf(id) === 'person-observed'))
+  print('after confirming three', three)
+  check('confirming three selected stores person-observed for each', three.every(id => stateOf(id) === 'person-observed'))
+  await tab.getByTestId('blueprint-list.undo').waitFor()
+  await tab.getByTestId('blueprint-list.undo').click()
+  await until('undone', () => three.every((id, i) => stateOf(id) === earlier[i]))
+  print('after undo', [...three, one])
+  check('undo writes the earlier state back for the three', three.every((id, i) => stateOf(id) === earlier[i]))
+  check('undo leaves the card confirmed before it alone', stateOf(one) === 'person-observed')
+  await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
+
+  // Selecting a card shows the chain the library gives for it.
+  const target = model.cards.map(card => card.id).find(id => !parents.has(id) && chainOf(model, chips, id).chain.length >= 3)
+  await tab.getByTestId('blueprint-list.view-all').click()
+  await row(target).click()
+  const wanted = chainOf(model, chips, target)
+  check('the detail panel lists exactly the cards prerequisites returns', JSON.stringify([...(await tab.getByTestId('blueprint-list.chain').locator('li').evaluateAll(list => list.map(li => li.dataset.card)))].sort()) === JSON.stringify([...wanted.chain].sort()), `${wanted.chain.length} cards`)
+  const lib = prerequisites(model, [target])
+  check('that is the set 全圖\'s 前置路徑 ranks', wanted.chain.length === lib.ranked.length + lib.done.length)
+  const sum = await tab.getByTestId('blueprint-list.chain-sum').textContent()
+  console.log(`CHAIN SUMMARY ${target}: ${sum}`)
+  check('the panel splits direct and inherited blockers from the whole chain', sum.includes(`${wanted.direct.length}`) && sum.includes(`${wanted.chain.length}`))
+
+  // The detail panel over 全圖.
+  const pick = model.cards.map(card => card.id).filter(id => parents.has(id)).map(id => ({ id, ranked: prerequisites(model, [id]).ranked.map(e => e.card) }))
+    .find(({ ranked }) => ranked.some(id => ['agent-observed', 'waiting'].includes(stateOf(id))))
+  const waitingBlocker = pick.ranked.find(id => ['agent-observed', 'waiting'].includes(stateOf(id)))
+  await tab.getByTestId('product-map.view-tree').click()
+  await tab.locator('.tt-stage').waitFor()
+  await pause(600)
+  await tab.locator(`.tt-node[data-id="${pick.id}"]`).click()
+  await tab.getByTestId('product-map.detail-path').click()
+  await tab.getByTestId('tech-tree.path-panel').waitFor()
+  await tab.locator(`[data-rank="${waitingBlocker}"]`).click()
+  await tab.getByTestId('product-map.detail-confirm').click()
+  await until('confirmed from the panel', () => stateOf(waitingBlocker) === 'person-observed')
+  print('after confirming from the detail panel over 全圖', [waitingBlocker])
+  check('the detail panel\'s 確認完成 stores person-observed', stateOf(waitingBlocker) === 'person-observed')
+  await tab.getByTestId('tech-tree.back-to-path').click()
+  await tab.getByTestId('tech-tree.path-panel').waitFor()
+  check('the 前置路徑 stays open on its target', await tab.locator(`[data-target="${pick.id}"]`).count() === 1)
+  await tab.locator(`[data-done="${waitingBlocker}"]`).waitFor()
+  check('the confirmed card moved to the done part of the path', await tab.locator(`[data-done="${waitingBlocker}"]`).count() === 1)
+
+  check('no page error, console error or failed request', errors.length === 0, errors.slice(0, 3).join(' | '))
+  console.log('ALL PASS')
+} finally {
+  await browser?.close()
+  for (const child of children.reverse()) await close(child)
+}

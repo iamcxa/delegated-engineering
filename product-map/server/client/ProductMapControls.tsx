@@ -120,8 +120,8 @@ type BoardControls = {
   onSave: (settings: BatchSettings) => Promise<boolean>
  }
  view?: {
-  mode: 'board' | 'tree'
-  set: (mode: 'board' | 'tree') => void
+  mode: 'board' | 'tree' | 'list'
+  set: (mode: 'board' | 'tree' | 'list') => void
   zoom: { percent: number; floor: boolean; ceiling: boolean; zoomIn: () => void; zoomOut: () => void; fit: () => void; toSelection?: () => void }
   path: boolean
   tool: { hand: boolean; select: () => void; move: () => void }
@@ -1519,6 +1519,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
  const mt = useMapT()
  const { back, breadcrumbs, outline, batch, commandPalette, view } = useValue(productMapControls(editor))
  const treeOpen = view?.mode === 'tree'
+ const listOpen = view?.mode === 'list'
  const zoom = useValue('zoom', () => Math.round(editor.getZoomLevel() * 100), [editor])
  const portal = editor.getContainer().closest('.product-map-canvas')
  const utilityTrigger = useRef<HTMLButtonElement>(null)
@@ -1609,7 +1610,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
 
  const hasAnnotationToolActive = activeToolState.id !== 'select' && activeToolState.id !== 'hand'
  const canInsertMedia = Boolean(actions['insert-embed'] || actions['insert-media'])
- const hasBreadcrumbs = !treeOpen && Boolean(breadcrumbs && breadcrumbs.length > 0)
+ const hasBreadcrumbs = !treeOpen && !listOpen && Boolean(breadcrumbs && breadcrumbs.length > 0)
  const isNested = Boolean(breadcrumbs && breadcrumbs.length > 1)
  const homeCrumb = hasBreadcrumbs ? breadcrumbs![0] : undefined
  const middleCrumbs = isNested ? breadcrumbs!.slice(1, -1) : []
@@ -1663,15 +1664,18 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
     <span className="map-header-divider" aria-hidden="true" />
     {view && (
      <div className="tt-view-switch" role="group" aria-label={mt('view.switchAria')}>
-      <MapButton size="sm" icon="canvas" data-testid="product-map.view-board" aria-pressed={!treeOpen} title={mt('view.boardTitle')} onClick={() => view.set('board')}>
+      <MapButton size="sm" icon="canvas" data-testid="product-map.view-board" aria-pressed={!treeOpen && !listOpen} title={mt('view.boardTitle')} onClick={() => view.set('board')}>
        <span className="map-header-btn-label">{mt('view.board')}</span>
       </MapButton>
       <MapButton size="sm" icon="tree" data-testid="product-map.view-tree" aria-pressed={treeOpen} title={mt('view.treeTitle')} onClick={() => view.set('tree')}>
        <span className="map-header-btn-label">{mt('view.tree')}</span>
       </MapButton>
+      <MapButton size="sm" icon="list" data-testid="product-map.view-list" aria-pressed={listOpen} title={mt('view.listTitle')} onClick={() => view.set('list')}>
+       <span className="map-header-btn-label">{mt('view.list')}</span>
+      </MapButton>
      </div>
     )}
-    {back && !treeOpen && (
+    {back && !treeOpen && !listOpen && (
      <MapButton
       size="sm"
       icon="back"
@@ -1803,7 +1807,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
       <span className="map-cmdk-trigger-label">{mt('chrome.cmdkLabel')}</span>
       <kbd className="map-kbd map-cmdk-trigger-kbd">⌘K</kbd>
      </MapButton>
-     {!collapseMiddle && (
+     {!collapseMiddle && !listOpen && (
       <div className="map-zoom map-header-zoom">
        <MapButton
         ref={zoomTrigger}
@@ -1866,6 +1870,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
    <div
     ref={shelfRef}
     className="map-tool-shelf map-shared-surface"
+    data-list-open={listOpen || undefined}
     role="group"
     aria-label={mt('chrome.toolsAria')}
     onPointerDown={event => event.stopPropagation()}
