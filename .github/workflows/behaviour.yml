@@ -101,6 +101,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/sample"
           start=$SECONDS
+          "$INSTALL_PATH/bin/de" setup blueprint
           bp() { node "$INSTALL_PATH/product-map/cli/blueprint.mjs" --map "$RUNNER_TEMP/sample/map.json" "$@"; }
           card_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["card"]["id"])'; }
           bp init --title Sample > /dev/null
