@@ -16,8 +16,8 @@ if ! command -v claude >/dev/null 2>&1; then
 fi
 # See docs/adr/0007-two-release-channels.md.
 case "${DE_CHANNEL:-stable}" in
-  stable) marketplace=de-next; channel_ref=stable ;;
-  edge) marketplace=de-edge; channel_ref=next ;;
+  stable) marketplace=de-next; other_marketplace=de-edge; channel_ref=stable ;;
+  edge) marketplace=de-edge; other_marketplace=de-next; channel_ref=next ;;
   *) echo "DE_CHANNEL must be stable or edge" >&2; exit 1 ;;
 esac
 plugin="delegated-engineering@$marketplace"
@@ -29,11 +29,24 @@ print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("re
 ' "$marketplace")
 if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
   claude plugin marketplace remove "$marketplace"
+  printf 'Removed marketplace %s. Reinstall its project-scope plugins and reapply saved plugin options.\n' "$marketplace"
 fi
 claude plugin marketplace add "$repo#$source_ref"
 claude plugin marketplace update "$marketplace"
 claude plugin install "$plugin"
 claude plugin update --scope user "$plugin"
+
+other_plugin="delegated-engineering@$other_marketplace"
+other_installed=$(claude plugin list --json | python3 -c '
+import json, sys
+plugin = sys.argv[1]
+entries = json.load(sys.stdin)
+print("yes" if any(e.get("id") == plugin and e.get("scope") == "user" for e in entries) else "")
+' "$other_plugin")
+if [ -n "$other_installed" ]; then
+  claude plugin uninstall "$other_plugin" --scope user
+  printf 'Removed user-scope plugin %s.\n' "$other_plugin"
+fi
 
 user_install() {
   claude plugin list --json | python3 -c '

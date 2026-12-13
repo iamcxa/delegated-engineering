@@ -77,8 +77,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bin/de check tests "$RANGE_BASE..$HEAD_SHA"
   changes:
-    # These path-filtered checks run on pull requests. The publish gate runs the
-    # complete scripts suite and the offline behaviour workflow on main.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:

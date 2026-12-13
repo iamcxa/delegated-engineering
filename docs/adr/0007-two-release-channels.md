@@ -30,4 +30,4 @@ Claude Code uses the plugin's version to detect an update. Adopters need a stabl
 
 ## Consequences
 
-Claude Code can detect each edge update. Stable installs stay on the release tag until a later release moves the branch. Both channels can run the watcher, which requires one user-scope installation.
+Claude Code can detect each edge update. Stable installs stay on the release tag until a later release moves the branch. The watcher uses one user-scope channel at a time. When switching channels, the installer updates the selected channel and then uninstalls the previous user-scope copy.

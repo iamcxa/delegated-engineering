@@ -37,13 +37,17 @@ The installer defaults to `de-next`, the marketplace on the `stable` branch. To 
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | DE_CHANNEL=edge bash
 
-Both commands install the Claude Code plugin, Blueprint (the `blueprint` command) and the watcher panel when Paseo is on PATH. Run the same command again to update. To choose a channel by hand in Claude Code:
+Both commands install the Claude Code plugin, Blueprint (the `blueprint` command) and the watcher panel when Paseo is on PATH. Run the same command again to update.
+
+When switching by hand, uninstall your current user-scope plugin first with `claude plugin uninstall delegated-engineering@de-next --scope user` or `claude plugin uninstall delegated-engineering@de-edge --scope user`. Then choose a channel in Claude Code:
 
     /plugin marketplace add iamcxa/delegated-engineering#stable
     /plugin install delegated-engineering@de-next
 
     /plugin marketplace add iamcxa/delegated-engineering#next
     /plugin install delegated-engineering@de-edge
+
+For the panel, run `paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin`.
 
 Enable one copy of the plugin per project. The marketplace names let you choose the source, and both copies expose the same skills.
 
