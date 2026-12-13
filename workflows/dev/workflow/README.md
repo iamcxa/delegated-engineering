@@ -9,7 +9,7 @@ adr-path: docs/adr
 migrations-path: none
 state: .spacedock-state
 input-carries: ["title"]
-input-from: ["plan/filed", "learn/closed"]
+input-from: ["plan/filed", "learn/closed", "learn/proposed", "person"]
 output-results: ["PASSED"]
 output-hands-back: "the change merged on the trunk, with its entry in LEARNING.md"
 stages:
