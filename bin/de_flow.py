@@ -1022,7 +1022,7 @@ def flow_call(args):
     if marker and replaces.get(entry_start) == []:
         for k in range(entry_start + 1, entry_last + 1):
             text = replaces.get(k, [page.lines[k]])
-            if text and text[0].strip():
+            if text and text[0].strip() and not text[0].lstrip().startswith("#"):
                 break
         else:
             raise Refuse(f"{page.relative}: stage {stage} would have no field left")

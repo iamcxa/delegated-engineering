@@ -169,7 +169,7 @@ A workflow says what it takes in and what it hands back, and a stage may hand it
 - `output-hands-back` (one text, no line break): what the workflow leaves when a card ends; `outside: <name>` names a place outside the project. It is not a list. `--hands-back ''` exits 2.
 - `calls` (text): the workflow this stage opens a card in, by its lower-case name.
 - `wait` (`true` or `false`): `true` when the stage holds until that card ends and reads its result; `false` when the stage is done once the card is opened.
-- `on-result` (list of texts): for a waiting call only, what each result does, one `RESULT=next` or `RESULT=<earlier stage>` each. `next` is a literal word: `RESULT=next` goes on, and a stage named `next` cannot be a return target. `RESULT=<earlier stage>` returns there; a stage at or after this one is refused.
+- `on-result` (list of texts): for a waiting call only, what each result does, one `RESULT=next` or `RESULT=<earlier stage>` each. `next` is a literal word: `RESULT=next` goes on, and a stage named `next` cannot be a return target. `RESULT=<earlier stage>` returns there. `call` refuses a stage at or after this one; `check` does not test a hand-edited target.
 
 `calls`, `wait` and `on-result` are reserved for a stage's hand-off: a stage that holds one of them in another shape (for example `calls: [audit]`) is refused by `show`, and `check` names its line. `io` has no form that removes a field; `call --none` removes a stage's hand-off.
 
