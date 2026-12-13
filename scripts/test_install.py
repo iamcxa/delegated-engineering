@@ -117,7 +117,6 @@ class Install(unittest.TestCase):
         run, _ = self.run_script(plugins=[self.installed("user")])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.de_calls(), [])
-        self.assertFalse([call for call in self.calls if "--json" in call.split() and call.startswith("claude")])
 
     def marketplace_calls(self):
         return [c for c in self.calls if c.startswith("claude plugin marketplace") and " list" not in c]
@@ -154,14 +153,44 @@ class Install(unittest.TestCase):
         self.assertEqual(self.marketplace_calls()[0], f"claude plugin marketplace {verb} {source}")
         self.assertFalse([c for c in self.calls if c.split()[:3] == ["claude", "plugin", "marketplace"] and "remove" in c.split()])
 
-    def test_without_a_ref_the_marketplace_lines_are_as_before(self):
+    def test_default_channel_moves_the_default_branch_registration_to_stable(self):
         run, _ = self.run_script(markets=[
-            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering", "ref": "v0.5.0"}])
+            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering"}])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.marketplace_calls(), [
-            "claude plugin marketplace add iamcxa/delegated-engineering",
+            "claude plugin marketplace remove de-next",
+            "claude plugin marketplace add iamcxa/delegated-engineering#stable",
             "claude plugin marketplace update de-next"])
-        self.assertFalse([c for c in self.calls if c.startswith("claude plugin marketplace list")])
+
+    def test_edge_installs_the_edge_plugin_and_uses_its_pages(self):
+        folder = self.project()
+        edge = self.installed("user")
+        edge["id"] = "delegated-engineering@de-edge"
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge", "DE_PROJECT": str(folder)}, plugins=[edge])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.marketplace_calls(), [
+            "claude plugin marketplace add iamcxa/delegated-engineering#next",
+            "claude plugin marketplace update de-edge"])
+        self.assertIn(["claude", "plugin", "install", "delegated-engineering@de-edge"],
+                      [c.split() for c in self.calls])
+        self.assertEqual(self.de_calls(), [f"de@user pages write {folder.resolve()}"])
+
+    def test_with_both_channels_installed_only_the_other_user_install_is_removed(self):
+        stable = "delegated-engineering@de-next"
+        edge = "delegated-engineering@de-edge"
+        plugins = [{"id": plugin, "scope": scope} for plugin in (stable, edge) for scope in ("user", "project")]
+        for channel, selected, other in (("stable", stable, edge), ("edge", edge, stable)):
+            with self.subTest(channel=channel):
+                run, _ = self.run_script(extra={"DE_CHANNEL": channel}, plugins=plugins)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                actions = [call.split()[2:] for call in self.calls if call.startswith("claude plugin ")]
+                installs = [args for args in actions if args[0] in ("install", "uninstall")]
+                self.assertEqual(installs, [["install", selected], ["uninstall", other, "--scope", "user"]])
+
+    def test_a_project_only_install_of_the_other_channel_is_left_in_place(self):
+        run, _ = self.run_script(plugins=[{"id": "delegated-engineering@de-edge", "scope": "project"}])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse([call for call in self.calls if call.split()[:3] == ["claude", "plugin", "uninstall"]])
 
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()
