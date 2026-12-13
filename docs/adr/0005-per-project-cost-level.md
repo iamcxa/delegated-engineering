@@ -26,7 +26,7 @@ Projects need different spending levels. A number would suggest a known saving b
 - `bin/de_pages.py` — the project's cost setting
 - `scripts/council.py` — the question's project determines the cost of both council rows
 
-The project chooses `standard` or `low` in `.delegated-engineering.yaml`. Omitting the setting or the file selects standard. Resolve every seat through the same `MODELS.md` table. At low cost use the next cheaper row and its reasoning, except for verify. Simple stays simple. A later small fix and low cost together still move at most one row. A medium or complex build or test stays at least medium.
+The project chooses `standard` or `low` in `.delegated-engineering.yaml`. Omitting the setting or the file selects standard. Resolve every seat through the same `MODELS.md` table. At low cost use the next cheaper row and its reasoning, except for verify and the first officer. The first officer retains the MODELS.md note seat at every level. Simple stays simple. A later small fix and low cost together still move at most one row. A medium or complex build or test stays at least medium.
 
 ## Consequences
 

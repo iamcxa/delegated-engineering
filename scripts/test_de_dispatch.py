@@ -118,7 +118,7 @@ class DispatchTest(unittest.TestCase):
                         row = 'medium' if level == 'complex' else 'simple'
                     if build and family == 'codex' and row == 'medium':
                         expected = ('codex', 'gpt-6.1-terra', 'medium')
-                    elif role == 'fo' and cost != 'low':
+                    elif role == 'fo':
                         officers = table.note("- The first officer's seat", 4)
                         expected = (module.PROVIDERS[family], *officers[list(module.PROVIDERS).index(family)])
                     else:
@@ -146,3 +146,18 @@ class DispatchTest(unittest.TestCase):
         self.dispatch(ROOT, 'review', 'codex', '--model', 'gpt-6.2-sol', code=2)
         settings.write_text('state: $inline\ncost: invalid\n')
         self.dispatch(ROOT, 'verify', 'codex', code=2)
+
+    def test_low_first_officer_seat(self):
+        (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
+        expected = {'claude': ('claude/claude-opus-5-5', 'medium'), 'codex': ('codex/gpt-6.3-astra', 'xhigh'), 'gemini': ('antigravity/gemini-pro-orchestrator-argon', 'high')}
+        for family, level in itertools.product(module.PROVIDERS, module.LEVELS):
+            with self.subTest(family=family, level=level):
+                self.assertEqual(self.dispatch(ROOT, 'fo', family, '--level', level), expected[family])
+
+    def test_default_project_from_git_subfolder(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], check=True)
+        (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
+        sub = self.project / 'sub'
+        sub.mkdir()
+        result = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'review', '--level', 'medium', '--family', 'codex'], cwd=sub, capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout)['provider'], 'codex/gpt-6-luna')

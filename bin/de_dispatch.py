@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from de_pages import project_cost
@@ -67,7 +68,7 @@ class Models:
         if role == 'nightly':
             level, family = self.nightly(override)
         level = effective_level(level, role, cost, small_fix)
-        if role == 'fo' and cost == 'standard':
+        if role == 'fo':
             # Preferred Claude, Codex, Gemini, then the optional Claude upgrade.
             seats = self.note("- The first officer's seat", 4)
             claude, codex, gemini, upgrade = seats
@@ -104,7 +105,7 @@ class Models:
 
 def command(plugin_root, args):
     parser = argparse.ArgumentParser(prog='de dispatch model')
-    parser.add_argument('--project', type=Path, help='project root (default: current directory)')
+    parser.add_argument('--project', type=Path, help='project root (default: enclosing git worktree or current directory)')
     parser.add_argument('--small-fix', action='store_true', help='later small build or test fix on a complex task')
     parser.add_argument('--level', choices=LEVELS)
     parser.add_argument('--role', required=True, choices=('build', 'test', 'verify', 'review', 'fo', 'council', 'nightly'))
@@ -125,7 +126,10 @@ def command(plugin_root, args):
     project = options.project
     if project is None and options.role == 'nightly':
         project = Path(os.environ.get('DE_NIGHTLY_PROJECT') or '.')
-    cost = project_cost(project or Path.cwd())
+    if project is None:
+        result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+        project = Path(result.stdout.strip()) if result.returncode == 0 else Path.cwd()
+    cost = project_cost(project)
     models = Models(plugin_root / 'MODELS.md')
     provider, model, reasoning = models.resolve(
         options.level, options.family, options.role, cost=cost, small_fix=options.small_fix,
