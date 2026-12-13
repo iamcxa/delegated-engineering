@@ -9,6 +9,7 @@ import { resolveSource } from './server/state-root.ts';
 import { readActivity, readJournal, readHealth, readNotices, readOldWatches } from './server/reader.ts';
 import { BridgeReader, buildBridge, projectNotices, bridgeNumbers, prNumber, readQuietMinutes, orphanNotices, defaultQuietMinutes } from './server/bridge.ts';
 import { CardReader } from './server/council.ts';
+import { readLedger } from './server/ledger.ts';
 import { activityDayKey } from './shared/day-key.ts';
 import { councilCards } from './shared/council.ts';
 import { bridgeCards, watchesBefore } from './shared/bridge.ts';
@@ -112,12 +113,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(bridgeCards, async ({ workspaceId, all }, context) => {
     const empty = { cards: [], unclassified: [], unreadableCards: [], unrootedNotices: [], idleOfficers: [], orphanNotices: [], unreadable: 0, quietMinutes: defaultQuietMinutes, missing: {},
       numbers: { stalled: 0, undelivered: 0, idleFirstOfficers: 0, deliveredToday: 0 },
-      oldWatches: { before: watchesBefore, count: 0, rows: [] } };
+      oldWatches: { before: watchesBefore, count: 0, rows: [] }, ledger: { rows: [], noSeat: 0, failed: [] } };
     const projects = await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
     if (!projects.length) return { ...empty, state: 'no-workspace' as const };
     const source = await resolveSource(fixtureDirectory);
-    const [reads, agentRead, noticeRead, oldRead] = await Promise.all([
+    const [reads, ledger, agentRead, noticeRead, oldRead] = await Promise.all([
       Promise.allSettled(projects.map(async project => ({ project, ...await cards.cards(project.root) }))),
+      readLedger(projects),
       bridge.listAgents().then(agents => ({ agents }), (error: unknown) => ({ failed: String(error instanceof Error ? error.message : error) })),
       source.kind === 'not-found' ? { failed: 'the watcher state folder was not found' }
         : readNotices(source.directory).then(notices => ({ notices }), (error: unknown) => ({ failed: String(error instanceof Error ? error.message : error) })),
@@ -160,6 +162,7 @@ export default function contribute(server: PluginServerContext) {
       orphanNotices: orphanNotices(notices ?? [], listed),
       missing: { agents: 'failed' in agentRead ? agentRead.failed : undefined, journal: 'failed' in noticeRead ? noticeRead.failed : undefined },
       oldWatches: { before: watchesBefore, ...oldRead },
+      ledger,
     };
   });
   return () => {};

@@ -55,6 +55,16 @@ export const oldWatch = z.object({
   stopReason: z.string().optional(),
 });
 
+export const ledger = z.object({
+  rows: z.array(z.object({
+    projectKey: z.string(), workflow: z.string(), slug: z.string(), completed: z.string(), goal: z.string(),
+    seat: z.string().optional(), pr: z.string().optional(), verdict: z.string().optional(),
+  })),
+  noSeat: z.number().int().nonnegative(),
+  failed: z.array(z.string()),
+});
+export type Ledger = z.infer<typeof ledger>;
+
 export const bridgeCards = defineRpc({
   name: 'bridge.cards',
   input: z.strictObject({ workspaceId: z.string().min(1).max(200), all: z.boolean().optional() }),
@@ -72,5 +82,6 @@ export const bridgeCards = defineRpc({
     unrootedNotices: z.array(z.object({ id: z.string(), kind: z.string(), queuedAt: z.string(), reason: z.string() })),
     missing: z.object({ agents: z.string().optional(), journal: z.string().optional() }),
     oldWatches: z.object({ before: z.string(), count: z.number().int().nonnegative(), rows: z.array(oldWatch) }),
+    ledger,
   }),
 });

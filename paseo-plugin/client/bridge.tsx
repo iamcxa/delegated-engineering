@@ -51,6 +51,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     return t('compactDays', { count: Math.floor(minutes / 1440) });
   };
   const agent = (value: BridgeCard['worker']) => value ? [value.name ?? value.id, value.status].filter(Boolean).join(' · ') : undefined;
+  const prNumber = (value: string | undefined) => { const number = value && /(\d+)\D*$/u.exec(value.trim())?.[1]; return number ? `#${number}` : value; };
   const pr = (card: BridgeCard) => card.pr ? [`#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ') : undefined;
   const noticeLine = (notice: BridgeCard['notices'][number]) => say('bridgeNoticeLine', {
     queued: stamp(notice.queuedAt) ?? '', notified: stamp(notice.notifiedAt) ?? say('bridgeNone'), acknowledged: stamp(notice.acknowledgedAt) ?? say('bridgeNone'),
@@ -97,6 +98,14 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       {entry.notices.slice(0, 1).map(notice => <Text key={notice.id} style={muted}>{noticeLine(notice)}</Text>)}
     </Pressable>;
   };
+  const day = (value: string) => value.length === 10 ? value : new Intl.DateTimeFormat('en-CA').format(new Date(value));
+  const ledger = (value: NonNullable<typeof data>['ledger']) => group('ledger', say('bridgeLedger', { count: value.rows.length }), <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
+    {value.failed.length > 0 && <Text testID="bridge-ledger-failed" style={{ ...muted, color: red }}>{say('bridgeLedgerFailed', { names: value.failed.join(', ') })}</Text>}
+    {value.rows.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} testID={`bridge-ledger-${entry.workflow}-${entry.slug}`} style={{ ...muted, paddingVertical: 2 }}>
+      {[day(entry.completed), entry.seat ?? say('bridgeDash'), entry.goal + (entry.verdict?.toLowerCase() === 'rejected' ? ` (${say('bridgeLedgerRejected')})` : ''),
+        prNumber(entry.pr) ?? say('bridgeDash')].join(' · ')}</Text>)}
+    <Text testID="bridge-ledger-noseat" style={{ ...text, paddingTop: 6 }}>{say('bridgeLedgerNoSeat', { count: value.noSeat, total: value.rows.length })}</Text>
+  </View>);
   let body: ReactNode = null;
   if (data && data.state !== 'found') body = status(say('bridgeNotAdopted'));
   else if (data) {
@@ -131,6 +140,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
           {data.unclassified.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.workflow}/${entry.slug} · ${entry.title ?? ''} · ${reason(entry.reason)}`}</Text>)}
         </View>)}
       </>}
+      {ledger(data.ledger)}
       {group('old', say('bridgeOldWatches', { date: data.oldWatches.before, count: data.oldWatches.count }), <View>
         {data.oldWatches.rows.map(watch => <View key={watch.id} testID={`bridge-old-${watch.id}`} style={{ paddingVertical: 4, paddingHorizontal: 10 }}>
           <Text style={text}>{watch.id}{'　'}{watch.targetName ?? ''}</Text>
