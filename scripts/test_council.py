@@ -57,7 +57,7 @@ class ClassifyTest(unittest.TestCase):
             lines = out.stdout.splitlines()
             self.assertEqual((out.returncode, lines[0]), (0, kind))
             self.assertEqual([line.split()[0] for line in lines[1:]], ["claude", "codex", "antigravity"])
-            self.assertEqual([line.split()[1:] for line in lines[1:]], seats)
+            self.assertEqual([line.split()[1:] for line in lines[1:]], [seat + ['auto'] for seat in seats])
 
 
 class TableTest(unittest.TestCase):
@@ -99,7 +99,7 @@ class TableTest(unittest.TestCase):
             classified = run("classify")
             self.assertEqual(classified.returncode, 0, classified.stdout)
             seats = [line.split() for line in classified.stdout.splitlines()[1:]]
-            self.assertEqual(seats[0], ["claude", "primary", "high"])
+            self.assertEqual(seats[0], ["claude", "primary", "high", "auto"])
             votes = ("- primary (high): A\n- gpt-6.3-astra (high): B\n- gemini-4-neon (high): out — unavailable\n")
             for model, effort, code in [("alternate", "medium", 0), ("alternate", "high", 2),
                                         ("gpt-6.2-sol", "high", 2), ("gpt-6.3-astra", "high", 2)]:
@@ -646,7 +646,7 @@ class GuardTest(unittest.TestCase):
                         if not code:
                             lines = classified.stdout.splitlines()
                             self.assertEqual(lines[0], kind)
-                            self.assertEqual([tuple(line.split()[1:]) for line in lines[1:]], primary)
+                            self.assertEqual([tuple(line.split()[1:]) for line in lines[1:]], [(*seat, 'auto') for seat in primary])
                         for action in ("tally", "guard"):
                             result = run(action)
                             self.assertEqual(result.returncode, code, result.stdout + result.stderr)

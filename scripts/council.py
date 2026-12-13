@@ -488,7 +488,7 @@ def main(argv):
             print(error)
             return 2
         for provider, model, reasoning in sitting:
-            print(f"{provider} {model} {reasoning}")
+            print(f"{provider} {model} {reasoning} auto")
         return 0
     result, why = tally(text, cost)
     print(result or why)
