@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / 'docs/reference/de-command.md'
 HEADING = '## The loop of a stage'
+MARKER = 'not yet accepted by `de flow`'
 
 spec = importlib.util.spec_from_file_location('de_flow', ROOT / 'bin' / 'de_flow.py')
 de_flow = importlib.util.module_from_spec(spec)
@@ -28,9 +29,9 @@ def standard():
         field, value = FIELD.match(line), VALUE.match(line)
         if field:
             current = field[1]
-            if 'from task 2' not in field[2]:
+            if MARKER not in field[2]:
                 fields.add(field[1])
-        elif value and current == 'on-limit' and 'from task 2' not in value[2]:
+        elif value and current == 'on-limit' and MARKER not in value[2]:
             values.add(value[1])
     return fields, values
 

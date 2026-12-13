@@ -138,14 +138,14 @@ Holds (`scripts.test_de_pages`): the settings written from the pages, a second r
 
 ## The loop of a stage
 
-When a review rejects a stage's work, it returns to an earlier stage. These fields say where it goes, how many returns are allowed, and what happens when they run out. An entry marked "from task 2" is not yet in `de flow`; the test in `scripts/test_loop_standard.py` leaves it out until task 2 adds it.
+When a review rejects a stage's work, it returns to an earlier stage. These fields say where it goes, how many returns are allowed, and what happens when they run out. An entry marked "(not yet accepted by `de flow`)" is not yet in `de flow`; the test in `scripts/test_loop_standard.py` leaves it out of the comparison until `de flow` accepts it.
 
 - `feedback-to`: the stage the work returns to. That stage's builder does the returned work.
 - `rounds`: the number of returns allowed before `on-limit` applies.
-- `last-round` (from task 2): one extra return, only on findings that each name their fix; what is left goes back to the same reviewer as known limits.
+- `last-round` (not yet accepted by `de flow`): one extra return, only on findings that each name their fix; what is left goes back to the same reviewer as known limits.
 - `on-limit`: what happens when the returns are used up. Values:
-  - `ask`: the Captain is asked. Only for a question PROTOCOL keeps for him.
-  - `council` (from task 2): the council rules (PROTOCOL 12); a verdict that goes to the Captain is put to him.
+  - `ask`: the first officer asks the Captain and waits for his answer.
+  - `council` (not yet accepted by `de flow`): the question is handed to the council workflow and the stage waits for its verdict; a `his` verdict is put to the Captain.
   - `close-rejected`: the card closes as rejected, without asking.
 
 ## Checks
