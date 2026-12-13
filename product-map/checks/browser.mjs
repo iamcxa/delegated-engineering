@@ -227,7 +227,7 @@ try {
     })
     await check('icons', async () => {
       // Icons must have usable names and tooltips, even without visible words.
-      for (const [id, label] of [['fit', '縮放查看全圖'], ['normal', '回到卡片視圖'], ['outline', '清單']]) {
+      for (const [id, label] of [['fit', '縮放查看全圖'], ['normal', '回到卡片視圖'], ['outline', '側邊清單']]) {
         const control = tab.getByTestId(`product-map.${id}`)
         assert.equal(await control.getAttribute('aria-label'), label)
         assert.equal((await control.innerText()).trim(), '')

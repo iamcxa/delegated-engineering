@@ -1,5 +1,5 @@
 import { star } from './product-map.mjs'
-import { cardChips, prerequisites } from './tech-tree.mjs'
+import { cardChips, effectiveBlockers, prerequisites } from './tech-tree.mjs'
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -40,32 +40,21 @@ function layout(model) {
   return { order, children, parents, owner }
 }
 
-function above(parents, card) {
-  const found = new Set()
-  const queue = [...(parents.get(card) ?? [])]
-  for (let i = 0; i < queue.length; i++) {
-    if (found.has(queue[i]) || queue[i] === star) continue
-    found.add(queue[i])
-    queue.push(...(parents.get(queue[i]) ?? []))
-  }
-  return found
-}
-
 const split = text => (text.includes('｜') ? [text.slice(0, text.indexOf('｜')), text.slice(text.indexOf('｜') + 1)] : ['', text])
 
-// The blockers of a card that are not done: its own, and the ones inherited from the cards above it. A card the
-// library does not call blocked has none open, so the list never disagrees with the 全圖 chips.
-export function openBlockers(model, chips, card) {
+// The blockers of a card that are not done, split the way the library counts them: its own dependencies, and the
+// effective blockers it inherits from the cards above. A card the library does not call blocked has none open, so the
+// list never disagrees with the 全圖 chips. Pass `effective` (from effectiveBlockers) to share it across many cards.
+export function openBlockers(model, chips, card, effective = effectiveBlockers(model)) {
   if (!chips[card]?.blocked) return { direct: [], inherited: [] }
-  const { parents } = layout(model)
-  const open = owner => [...new Set(model.dependencies.filter(d => d.blocked === owner && d.blocker !== card && chips[d.blocker]?.status !== 'done').map(d => d.blocker))]
-  const direct = open(card)
-  const inherited = [...new Set([...above(parents, card)].flatMap(open))].filter(b => !direct.includes(b))
-  return { direct, inherited }
+  const own = new Set(model.dependencies.filter(d => d.blocked === card).map(d => d.blocker))
+  const open = [...new Set(effective(card))].filter(b => b !== card && chips[b]?.status !== 'done')
+  return { direct: open.filter(b => own.has(b)), inherited: open.filter(b => !own.has(b)) }
 }
 
 export function listRows(model, chips = cardChips(model)) {
   const { order, children, owner, parents } = layout(model)
+  const effective = effectiveBlockers(model)
   const text = new Map(model.cards.map(card => [card.id, card.text]))
   const outcome = card => {
     let at = card
@@ -74,7 +63,7 @@ export function listRows(model, chips = cardChips(model)) {
   }
   return order.map(id => {
     const board = owner(id)
-    const { direct, inherited } = openBlockers(model, chips, id)
+    const { direct, inherited } = openBlockers(model, chips, id, effective)
     return {
       id,
       title: split(text.get(id))[1],
@@ -127,19 +116,34 @@ export function pathOf(model, card) {
   return trail
 }
 
+// A write whose save persisted but whose publish then failed. The card did change, so its entry (what undo needs) travels
+// with the error and the batch keeps it.
+export class Unpublished extends Error {
+  constructor(cause, entry) {
+    super(cause?.message ?? 'publish failed')
+    this.name = 'Unpublished'
+    this.cause = cause
+    this.entry = entry
+  }
+}
+
 // One card at a time, in the order given. `write(card)` resolves to what undo needs; the first refusal stops the batch
-// and names its card, and everything written before it stays written.
+// and names its card, and everything written before it stays written. onProgress reports the writes finished so far.
 export async function runBatch(cards, write, onProgress) {
   const written = []
-  for (const [i, card] of cards.entries()) {
-    onProgress?.(i, cards.length)
+  onProgress?.(0, cards.length)
+  for (const card of cards) {
     try {
       written.push({ card, ...(await write(card)) })
     } catch (error) {
-      return { written, stopped: { card, error } }
+      if (error instanceof Unpublished) {
+        written.push({ card, ...error.entry })
+        return { written, stopped: { card, error: error.cause, persisted: true } }
+      }
+      return { written, stopped: { card, error, persisted: false } }
     }
+    onProgress?.(written.length, cards.length)
   }
-  onProgress?.(cards.length, cards.length)
   return { written, stopped: null }
 }
 

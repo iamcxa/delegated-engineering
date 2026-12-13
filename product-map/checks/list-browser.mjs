@@ -9,7 +9,6 @@ import { chromium } from 'playwright'
 import { room } from '../lib/product-map.mjs'
 import { writeProductMap } from '../lib/product-map-file.mjs'
 import { prerequisites } from '../lib/tech-tree.mjs'
-import { chainOf } from '../lib/blueprint-list.mjs'
 import { cardChips } from '../lib/tech-tree.mjs'
 import { listFixture } from './list-fixture.mjs'
 
@@ -29,6 +28,37 @@ const bottom = model.cards.filter(card => !parents.has(card.id))
 const waitingIds = () => bottom.filter(card => ['agent-observed', 'waiting'].includes(stateOf(card.id))).map(card => card.id)
 const startWaiting = waitingIds()
 assert(model.cards.length === 335 && model.dependencies.length >= 100 && startWaiting.length >= 40)
+
+// An oracle for the chain, written from the rules alone and not from tech-tree.mjs: a card's blockers are its own
+// dependencies plus those of every card above it, except a blocker that waits on the card itself. A bottom-level card
+// is done when its stored state is person-observed. The chain is every bottom-level card reached through children and blockers.
+const childrenOf = id => model.placements.filter(p => p.board === id).map(p => p.card)
+const parentsOf = id => model.placements.filter(p => p.card === id).map(p => p.board)
+const ownOf = id => model.dependencies.filter(d => d.blocked === id).map(d => d.blocker)
+const reach = (start, next) => {
+  const seen = new Set(start)
+  const queue = [...start]
+  for (let i = 0; i < queue.length; i++) for (const n of next(queue[i])) if (!seen.has(n)) { seen.add(n); queue.push(n) }
+  return seen
+}
+const waitsOn = b => reach([...ownOf(b), ...childrenOf(b)], x => [...ownOf(x), ...childrenOf(x)])
+const effectiveOf = id => {
+  const above = [...reach(parentsOf(id), parentsOf)]
+  return [...new Set([...ownOf(id), ...above.flatMap(ownOf).filter(b => b !== id && !waitsOn(b).has(id))])]
+}
+const doneNow = id => childrenOf(id).length ? childrenOf(id).every(doneNow) : stateOf(id) === 'person-observed'
+const oracleWaiting = target => [...new Set(model.dependencies.filter(d => d.blocker === target).map(d => d.blocked))].sort()
+function oracle(target) {
+  const own = ownOf(target)
+  const chain = [...reach([target], x => [...childrenOf(x), ...effectiveOf(x)])].filter(id => id !== target && !childrenOf(id).length).sort()
+  const effective = effectiveOf(target)
+  return {
+    chain,
+    notDone: chain.filter(id => !doneNow(id)),
+    direct: own.filter(id => id !== target && !doneNow(id)).sort(),
+    inherited: effective.filter(id => !own.includes(id) && !doneNow(id)).sort(),
+  }
+}
 
 async function freePort() {
   const server = createServer()
@@ -167,11 +197,27 @@ try {
   const three = waitingIds().slice(0, 3)
   const earlier = three.map(id => stateOf(id))
   for (const id of three) await row(id).getByTestId('blueprint-list.pick').check()
+  // Hold each publish of the batch: the save of that card has persisted, its write has not finished. The tally must then
+  // read the writes already finished (k - 1 of 3), and the file must hold k confirmed cards of the three.
+  const tally = text => { const m = /確認中 (\d+)／(\d+)/.exec(text ?? ''); return m ? [+m[1], +m[2]] : null }
+  const holds = []
+  let watching = true
+  await tab.route(/\/product-map-api\/publish$/, async route => {
+    if (watching) {
+      const k = holds.length + 1
+      await pause(400)
+      holds.push({ k, tally: tally(await tab.getByTestId('blueprint-list.progress').textContent().catch(() => null)), confirmed: three.filter(id => stateOf(id) === 'person-observed').length })
+    }
+    await route.continue()
+  })
   await tab.getByTestId('blueprint-list.confirm-picked').click()
-  await tab.getByTestId('blueprint-list.progress').waitFor()
-  const progressText = await tab.getByTestId('blueprint-list.progress').textContent()
-  check('the bulk confirm shows n of m while it writes', /\d.*3/.test(progressText) && progressText.includes('／'), progressText)
   await until('three confirmed', () => three.every(id => stateOf(id) === 'person-observed'))
+  await tab.getByTestId('blueprint-list.note').waitFor()
+  watching = false
+  await tab.unroute(/\/product-map-api\/publish$/)
+  const wantTallies = [[0, 3], [1, 3], [2, 3]]
+  check('the tally reads the finished writes at each publish (0, 1, 2 of 3)', JSON.stringify(holds.map(h => h.tally)) === JSON.stringify(wantTallies), JSON.stringify(holds.map(h => h.tally)))
+  check('each hold has persisted one more card than it has finished', holds.every(h => h.confirmed === h.k), JSON.stringify(holds.map(h => [h.k, h.confirmed])))
   print('after confirming three', three)
   check('confirming three selected stores person-observed for each', three.every(id => stateOf(id) === 'person-observed'))
   await tab.getByTestId('blueprint-list.undo').waitFor()
@@ -183,16 +229,29 @@ try {
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
   // Selecting a card shows the chain the library gives for it.
-  const target = model.cards.map(card => card.id).find(id => !parents.has(id) && chainOf(model, chips, id).chain.length >= 3)
+  // The target: a bottom-level card whose chain has both a direct and an inherited open blocker, so both counts are tested.
+  const leaves = model.cards.map(card => card.id).filter(id => !parents.has(id))
+  const pickTarget = leaves.find(id => { const w = oracle(id); return w.chain.length >= 3 && w.direct.length && w.inherited.length }) ?? leaves.find(id => oracle(id).chain.length >= 3)
+  const target = pickTarget
+  const wanted = oracle(target)
   await tab.getByTestId('blueprint-list.view-all').click()
   await row(target).click()
-  const wanted = chainOf(model, chips, target)
-  check('the detail panel lists exactly the cards prerequisites returns', JSON.stringify([...(await tab.getByTestId('blueprint-list.chain').locator('li').evaluateAll(list => list.map(li => li.dataset.card)))].sort()) === JSON.stringify([...wanted.chain].sort()), `${wanted.chain.length} cards`)
+  const shownChain = await tab.getByTestId('blueprint-list.chain').locator('li').evaluateAll(list => list.map(li => li.dataset.card))
+  check('the detail panel lists exactly the chain the rules give (oracle)', JSON.stringify([...shownChain].sort()) === JSON.stringify(wanted.chain), `${wanted.chain.length} cards`)
   const lib = prerequisites(model, [target])
-  check('that is the set 全圖\'s 前置路徑 ranks', wanted.chain.length === lib.ranked.length + lib.done.length)
+  check("the same set 全圖's 前置路徑 ranks (library)", JSON.stringify([...lib.ranked, ...lib.done].map(e => e.card).sort()) === JSON.stringify([...shownChain].sort()))
   const sum = await tab.getByTestId('blueprint-list.chain-sum').textContent()
   console.log(`CHAIN SUMMARY ${target}: ${sum}`)
-  check('the panel splits direct and inherited blockers from the whole chain', sum.includes(`${wanted.direct.length}`) && sum.includes(`${wanted.chain.length}`))
+  const figures = {
+    direct: +/直接擋住 (\d+) 張未完成/.exec(sum)?.[1],
+    inherited: +/從上層繼承 (\d+) 張未完成/.exec(sum)?.[1],
+    chain: +/整條鏈共 (\d+) 張/.exec(sum)?.[1],
+    notDone: +/還有 (\d+) 張沒完成/.exec(sum)?.[1],
+  }
+  const want = { direct: wanted.direct.length, inherited: wanted.inherited.length, chain: wanted.chain.length, notDone: wanted.notDone.length }
+  check('the panel states the direct, inherited, chain and not-done counts the rules give', JSON.stringify(figures) === JSON.stringify(want), `${JSON.stringify(figures)} vs ${JSON.stringify(want)}`)
+  const waitingShown = await tab.getByTestId('blueprint-list.waiting-on').locator('li[data-card]').evaluateAll(list => list.map(li => li.dataset.card))
+  check('cards waiting on the target are listed in their own section', JSON.stringify(waitingShown.sort()) === JSON.stringify(oracleWaiting(target)), JSON.stringify(waitingShown))
 
   // The detail panel over 全圖.
   const pick = model.cards.map(card => card.id).filter(id => parents.has(id)).map(id => ({ id, ranked: prerequisites(model, [id]).ranked.map(e => e.card) }))

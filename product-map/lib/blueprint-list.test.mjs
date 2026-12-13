@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cardChips, prerequisites } from './tech-tree.mjs'
-import { chainOf, listRows, openBlockers, pathOf, runBatch, undoBatch, viewCounts, viewRows } from './blueprint-list.mjs'
+import { addDependency } from './product-map.mjs'
+import { Unpublished, chainOf, listRows, openBlockers, pathOf, runBatch, undoBatch, viewCounts, viewRows } from './blueprint-list.mjs'
 
 const card = (id, text, state = null) => ({ id, text, state })
 const model = () => ({
@@ -55,6 +56,45 @@ test('the chain is exactly what prerequisites returns, inherited blockers includ
   assert.deepEqual(chainOf(m, chips, 's2').waiting, ['b2'])
   assert.deepEqual(waiting, [])
   assert.deepEqual(openBlockers(m, chips, 's1'), { direct: [], inherited: [] })
+})
+
+test('an inherited blocker that waits on the card is not counted, as prerequisites excludes it', () => {
+  // x waits on leaf, and leaf sits under p, which x blocks. prerequisites ranks only z, so the row counts one blocker.
+  const m = {
+    title: 'Inherited',
+    cards: ['p', 'b', 'leaf', 'other', 'x', 'z'].map(id => ({ id, text: id, type: 'slice', state: null })),
+    placements: [['star', 'p'], ['p', 'b'], ['b', 'leaf'], ['b', 'other'], ['b', 'x'], ['b', 'z']].map(([board, card], rank) => ({ board, card, rank: rank + 1 })),
+    dependencies: [],
+  }
+  addDependency(m, 'x', 'p')
+  addDependency(m, 'leaf', 'x')
+  addDependency(m, 'z', 'leaf')
+  const chips = cardChips(m)
+  assert.deepEqual(prerequisites(m, ['leaf']).ranked.map(e => e.card), ['z'])
+  assert.deepEqual(openBlockers(m, chips, 'leaf'), { direct: ['z'], inherited: [] })
+  assert.equal(listRows(m, chips).find(r => r.id === 'leaf').blockers, 1)
+})
+
+test('an inherited blocker that does not wait on the card still counts beside the direct ones', () => {
+  const m = model()
+  const chips = cardChips(m)
+  assert.deepEqual(openBlockers(m, chips, 's5'), { direct: ['s4'], inherited: ['s2'] })
+  assert.equal(listRows(m, chips).find(r => r.id === 's5').blockers, 2)
+})
+
+test('a batch keeps a card whose save persisted but whose publish failed, so undo restores it', async () => {
+  const batch = await runBatch(['a', 'b', 'c'], async id => {
+    if (id === 'b') throw new Unpublished(new Error('503'), { before: 'waiting', saved: { card: 'b', text: 't-b', revision: 3 } })
+    return { before: 'agent-observed', saved: { card: id, text: `t-${id}`, revision: 2 } }
+  })
+  assert.deepEqual(batch.written.map(w => w.card), ['a', 'b'])
+  assert.equal(batch.stopped.card, 'b')
+  assert.equal(batch.stopped.persisted, true)
+  assert.equal(batch.stopped.error.message, '503')
+  const sent = []
+  const undone = await undoBatch(batch.written, async entry => { sent.push([entry.card, entry.before, entry.saved.revision]) })
+  assert.deepEqual(sent, [['a', 'agent-observed', 2], ['b', 'waiting', 3]])
+  assert.deepEqual(undone.restored, ['a', 'b'])
 })
 
 test('path is the titles above the card, without the star', () => {

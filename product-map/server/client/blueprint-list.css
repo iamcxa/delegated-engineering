@@ -27,7 +27,12 @@
 .bp-t, .bp-par { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-par { color: var(--ia-muted); font-size: 12px; }
 .bp-role { font-size: 12px; padding: 1px 6px; border-radius: 5px; background: color-mix(in oklab, var(--ia-ink) 9%, var(--ia-panel)); }
-.bp-status { justify-self: start; }
+/* Every status is a pill; 完成 has its own tone, not the grey of 尚未開始 (the map's .map-tag done tone stays as 全圖 draws it). */
+.bp-list .bp-status { justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: 11px; }
+.bp-list .bp-status[data-status="not-started"] { background: color-mix(in oklab, var(--ia-ink) 7%, var(--ia-panel)); color: var(--ia-muted); }
+.bp-list .bp-status[data-status="in-progress"] { background: color-mix(in oklab, var(--ia-st-wip) 16%, var(--ia-panel)); color: var(--ia-st-wip); }
+.bp-list .bp-status[data-status="waiting"] { background: color-mix(in oklab, var(--ia-amber) 15%, var(--ia-panel)); color: var(--ia-amber); }
+.bp-list .bp-status[data-status="done"] { background: color-mix(in oklab, var(--ia-st-done) 18%, var(--ia-panel)); color: var(--ia-st-done); }
 .bp-blk { font-size: 12px; color: var(--ia-red); }
 .bp-blk[data-none] { color: var(--ia-muted); }
 .bp-acts { display: flex; justify-content: flex-end; }
@@ -38,6 +43,8 @@
 .bp-x { position: absolute; top: 10px; right: 10px; }
 .bp-path { font-size: 12px; color: var(--ia-muted); margin-bottom: 10px; padding-right: 32px; }
 .bp-dacts { display: flex; gap: 8px; margin: 12px 0 4px; }
+.bp-sec { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ia-line); }
+.bp-sec h4 { margin-top: 0; }
 .bp-sum { margin: 0 0 6px; }
 .bp-sum span { color: var(--ia-red); }
 .bp-chain { list-style: none; margin: 0; padding: 0; }

@@ -16,7 +16,7 @@ import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
 import { BlueprintList } from './BlueprintList'
-import type { Written } from '../../lib/blueprint-list.mjs'
+import { Unpublished, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
 import {
  formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
@@ -951,14 +951,33 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const result = await mapRequest('save', {
    id, card, board: info.board, text, baseText: text, revision: saved?.revision ?? info.revision, form: true, state, cardType: info.cardType,
   } satisfies SavePayload)
-  await mapRequest('publish', result)
+  try {
+   await mapRequest('publish', result)
+  } catch (error) {
+   // The save persisted: the card changed even though publish failed, so the caller keeps the revision for undo.
+   throw new Unpublished(error, { before: null, saved: result, unpublished: true })
+  }
   return result
  }
  const confirmListCard = async (card: string): Promise<Omit<Written, 'card'>> => {
   const before = treeData.model.cards.find(item => item.id === card)?.state ?? null
-  return { before, saved: await writeCardState(card, 'person-observed') }
+  try {
+   return { before, saved: await writeCardState(card, 'person-observed') }
+  } catch (error) {
+   if (error instanceof Unpublished) throw new Unpublished(error.cause, { before, saved: error.entry.saved, unpublished: true })
+   throw error
+  }
  }
- const restoreListCard = async (entry: Written) => { await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved) }
+ const restoreListCard = async (entry: Written) => {
+  // A save that persisted but never published must reach the canvas first: until then the canvas shows the older revision,
+  // and the map refuses a write back against it with a conflict.
+  if (entry.unpublished) {
+   await mapRequest('publish', entry.saved)
+   const found = liveMeta(entry.card)
+   if (found) await waitForProjection(editor, () => hasRevision(editor, found.id, entry.saved), mt('board.syncTimeout'))
+  }
+  await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved)
+ }
  const selectTreeCard = (card: string | null) => {
   if (card === null) {
    setTreeSel(null)

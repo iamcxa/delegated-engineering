@@ -84,7 +84,8 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
     ? { kind: 'error', text: mt('list.undoStopped', { name: name(back.stopped.card), reason: reason(back.stopped.error) }) }
     : { kind: 'ok', text: mt('list.undone', { n: back.restored.length }) })
   } : undefined
-  if (result.stopped) showNote({ kind: 'error', text: mt('list.stopped', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
+  if (result.stopped?.persisted) showNote({ kind: 'error', text: mt('list.stoppedPublished', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
+  else if (result.stopped) showNote({ kind: 'error', text: mt('list.stopped', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
   else showNote({ kind: 'ok', text: mt('list.confirmed', { n: result.written.length }), undo })
  }
 
@@ -111,21 +112,25 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
     {canConfirm(selRow) && <MapButton size="sm" variant="primary" data-testid="blueprint-list.detail-confirm" disabled={Boolean(progress)} onClick={() => { void confirm([selRow.id]) }}>{mt('list.confirmDone')}</MapButton>}
     <MapButton size="sm" data-testid="blueprint-list.on-board" onClick={() => onShowOnBoard(selRow.id)}>{mt('list.onBoard')}</MapButton>
    </div>
-   <h4>{mt('list.chain')}</h4>
-   {chain.length ? <p className="bp-sum" data-testid="blueprint-list.chain-sum">
-    <span>{mt('list.direct', { n: direct.length })}</span>；<span>{mt('list.inherited', { n: inherited.length })}</span><br />
-    {mt('list.chainTotal', { n: chain.length, m: notDone.length })}
-   </p> : <p className="bp-sum">{mt('list.noChain')}</p>}
-   <ul className="bp-chain" data-testid="blueprint-list.chain">
-    {chain.map(id => <li key={id} data-card={id}><button type="button" onClick={() => open(id)}>
-     <StatusTag status={chips[id]?.status ?? 'not-started'} mt={mt} /><span className="bp-tt">{name(id)}</span></button></li>)}
-   </ul>
-   <h4>{mt('list.waitingOn', { n: waiting.length })}</h4>
-   <ul className="bp-chain" data-testid="blueprint-list.waiting-on">
-    {waiting.map(id => <li key={id} data-card={id}><button type="button" onClick={() => open(id)}>
-     <StatusTag status={chips[id]?.status ?? 'not-started'} mt={mt} /><span className="bp-tt">{name(id)}</span></button></li>)}
-    {!waiting.length && <li className="bp-none">{mt('list.none')}</li>}
-   </ul>
+   <section className="bp-sec" data-testid="blueprint-list.chain-section">
+    <h4>{mt('list.chain')}</h4>
+    {chain.length ? <p className="bp-sum" data-testid="blueprint-list.chain-sum">
+     <span>{mt('list.direct', { n: direct.length })}</span>；<span>{mt('list.inherited', { n: inherited.length })}</span><br />
+     {mt('list.chainTotal', { n: chain.length, m: notDone.length })}
+    </p> : <p className="bp-sum">{mt('list.noChain')}</p>}
+    <ul className="bp-chain" data-testid="blueprint-list.chain">
+     {chain.map(id => <li key={id} data-card={id}><button type="button" onClick={() => open(id)}>
+      <StatusTag status={chips[id]?.status ?? 'not-started'} mt={mt} /><span className="bp-tt">{name(id)}</span></button></li>)}
+    </ul>
+   </section>
+   <section className="bp-sec" data-testid="blueprint-list.waiting-section">
+    <h4>{mt('list.waitingOn', { n: waiting.length })}</h4>
+    <ul className="bp-chain" data-testid="blueprint-list.waiting-on">
+     {waiting.map(id => <li key={id} data-card={id}><button type="button" onClick={() => open(id)}>
+      <StatusTag status={chips[id]?.status ?? 'not-started'} mt={mt} /><span className="bp-tt">{name(id)}</span></button></li>)}
+     {!waiting.length && <li className="bp-none">{mt('list.none')}</li>}
+    </ul>
+   </section>
   </aside>
  })()
 
