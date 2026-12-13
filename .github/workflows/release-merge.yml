@@ -53,14 +53,18 @@ jobs:
           if [ -n "$number" ]; then
             gh pr view "$number" --json headRefOid,statusCheckRollup > "$checks"
             head=$(jq -r 'map(select(.number | tostring == "'"$number"'")) | .[0].headRefOid' "$pulls")
+            if [ "$(jq -r 'map(select(.number | tostring == "'"$number"'")) | .[0].isDraft' "$pulls")" = true ]; then
+              echo "Nothing merged: pull request $number is a draft"
+              exit 0
+            fi
             behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/refs/heads/main...$head" --jq .behind_by)
             if [ "$behind" != 0 ]; then
               if [ "$DRY_RUN" = true ]; then
                 echo "Dry run: would update branch, then merge the new head of pull request $number (head $head is $behind behind main)"
                 exit 0
               fi
-              # Only the new head is judged, whatever the old head's checks say. Its rollup must hold every check the old head had, so a partial rollup right after the update is not taken for a pass.
-              jq -r '[.statusCheckRollup[] | .name // .context] | unique | .[]' "$checks" > "$RUNNER_TEMP/names.txt"
+              # Only the new head is judged, whatever the old head's checks say. Its rollup must hold every required check, so a partial rollup right after the update is not taken for a pass. These are the checks every release pull request runs (title.yml, ci.yml, private-markers.yml); keep the list in step with those workflows.
+              printf '%s\n' 'title' 'Learning measure tests' 'No home paths or full agent ids' > "$RUNNER_TEMP/names.txt"
               # The App token, not github.token: a push by github.token starts no workflow, so no check would run on the new head.
               GH_TOKEN="$MERGE_TOKEN" gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/update-branch" -f expected_head_sha="$head"
               old=$head
