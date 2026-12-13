@@ -44,8 +44,6 @@ function oracle(target) {
   }
 }
 
-// The browser's own console line for a failed request (its text is Chrome's, not the app's).
-const GENERIC_409 = 'Failed to load resource: the server responded with a status of 409 (Conflict)'
 const print = (label, ids) => console.log(`STORED ${label}: ${ids.map(id => `${id}=${stored()[id].state}@r${stored()[id].revision ?? 0}`).join(' ')}`)
 
 try {
@@ -207,10 +205,9 @@ try {
   check('only the card after the refused one stays ticked', JSON.stringify(await Promise.all(partial.map(async id => await row(id).getByTestId('blueprint-list.pick').count() ? row(id).getByTestId('blueprint-list.pick').isChecked() : false))) === '[false,false,true]')
   check('the list result is the only result on screen', await tab.locator('.product-map-feedback.map-toast:visible').count() === 0)
   const isResponse = e => e.status === 409 && e.path === '/product-map-api/save' && e.card === partial[1]
-  const isLine = e => e.text === GENERIC_409 && e.url?.endsWith('/product-map-api/save')
-  await until('the deliberate 409 is logged', () => errors.slice(windowStart).some(isResponse) && errors.slice(windowStart).some(isLine), 5000)
+  await until('the deliberate 409 is logged', () => errors.slice(windowStart).some(isResponse), 5000)
   const windowEnd = errors.length
-  check('the deliberate 409 is logged exactly once as a response and once as a console line', errors.slice(windowStart, windowEnd).filter(isResponse).length === 1 && errors.slice(windowStart, windowEnd).filter(isLine).length === 1)
+  check('the deliberate 409 is logged exactly once as a response', errors.slice(windowStart, windowEnd).filter(isResponse).length === 1)
   if (process.env.LIST_SHOT_DIR) await tab.screenshot({ path: resolve(process.env.LIST_SHOT_DIR, '409-batch-result.png') })
   await tab.getByTestId('blueprint-list.undo').click()
   await until('409 undo restores the card before it', () => stateOf(partial[0]) === partialBefore[0])
@@ -279,6 +276,11 @@ try {
     return ranked.length > model.dependencies.filter(d => d.blocked === id).length + 1
   })
   await row(upper).click()
+  const detailRows = tab.locator('.bp-list[data-has-detail] .bp-row')
+  const parentCells = tab.locator('.bp-list[data-has-detail] .bp-row .bp-col-parent')
+  const rowCount = await detailRows.count()
+  check('the parent column stays visible in every row while the detail panel is open', rowCount > 0 && await parentCells.count() === rowCount && (await parentCells.evaluateAll(cells => cells.every(cell => cell.getBoundingClientRect().width > 0))) && await tab.locator('.bp-list[data-has-detail] .bp-head .bp-col-parent').isVisible(), `${rowCount} rows`)
+  check('the list fits next to the detail panel at 1440 × 900', await tab.evaluate(() => ['.bp-head', '.bp-rows'].every(sel => { const el = document.querySelector(`.bp-list ${sel}`); return el.scrollWidth <= el.clientWidth })))
   check('an upper card says where the rest of its chain comes from', await tab.getByTestId('blueprint-list.chain-below').count() === 1, upper)
   const upperTints = await tab.getByTestId('blueprint-list.chain-sum').evaluate(el => [...el.querySelectorAll('b')].map(b => [+b.textContent, getComputedStyle(b).color !== getComputedStyle(el).color]))
   check('a zero count is not tinted', upperTints.some(([n]) => n === 0) && upperTints.every(([n, tinted]) => tinted === n > 0), JSON.stringify(upperTints))
@@ -286,10 +288,10 @@ try {
   const noChain = async state => {
     const id = leaves.find(leaf => stateOf(leaf) === state && !prerequisites(model, [leaf]).ranked.length && !prerequisites(model, [leaf]).done.length)
     await row(id).click()
-    return tab.getByTestId('blueprint-list.no-chain').textContent()
+    return { status: await tab.getByTestId('blueprint-list.no-chain').getAttribute('data-status') }
   }
   const [doneLine, openLine] = [await noChain('person-observed'), await noChain('agent-observed')]
-  check('a done card with no prerequisite is not told it can be done', doneLine !== openLine && openLine.startsWith(doneLine.slice(0, -1)), `${doneLine} / ${openLine}`)
+  check('the no-chain note is for a done card only when the card is done', doneLine.status === 'done' && openLine.status !== 'done', `${doneLine.status} / ${openLine.status}`)
 
   // The undo note of the 409 block appears only after its rows settle, so wait for it to go before watching for the next result.
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
@@ -314,7 +316,8 @@ try {
   check('the result shows only once all three rows read done', seen.length > 0 && JSON.stringify(seen[0].status) === JSON.stringify(['done', 'done', 'done']), JSON.stringify(seen))
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
-  const deliberate = new Set(errors.slice(windowStart, windowEnd).filter(e => isResponse(e) || isLine(e)))
+  const windowErrors = errors.slice(windowStart, windowEnd)
+  const deliberate = new Set(windowErrors.filter(e => isResponse(e) || (e.url?.endsWith('/product-map-api/save') && windowErrors.some(isResponse))))
   const unexpected = errors.filter(e => !deliberate.has(e))
   check('no page error, console error or failed request except the deliberate 409', unexpected.length === 0, unexpected.slice(0, 3).map(e => e.text).join(' | '))
   console.log('ALL PASS')

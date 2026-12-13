@@ -181,7 +181,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
      <span>{count('list.direct', { n: direct.length }, 'n')}</span>；<span>{count('list.inherited', { n: inherited.length }, 'n')}</span><br />
      {count('list.chainTotal', { n: chain.length, m: notDone.length }, 'm')}
      {!selRow.leaf && notDone.length > direct.length + inherited.length && <span className="bp-below" data-testid="blueprint-list.chain-below">{mt('list.chainBelow')}</span>}
-    </p> : <p className="bp-sum" data-testid="blueprint-list.no-chain">{mt(selRow.status === 'done' ? 'list.noChainDone' : 'list.noChain')}</p>}
+    </p> : <p className="bp-sum" data-testid="blueprint-list.no-chain" data-status={selRow.status}>{mt(selRow.status === 'done' ? 'list.noChainDone' : 'list.noChain')}</p>}
     <ul className="bp-chain" data-testid="blueprint-list.chain">
      {chain.map(id => <li key={id} data-card={id}><button type="button" onClick={() => open(id)}>
       <StatusTag status={chips[id]?.status ?? 'not-started'} mt={mt} /><span className="bp-tt">{name(id)}</span></button></li>)}

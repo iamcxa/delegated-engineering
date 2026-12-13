@@ -966,11 +966,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const revision = liveMeta(card)?.info.revision ?? 0
   return aheadOf(card, revision)?.revision ?? revision
  }
- const writeCardState = async (card: string, state: string, saved?: SavedRevision): Promise<SavedRevision> => {
+ const writeCardState = async (card: string, state: string, saved?: SavedRevision): Promise<{ saved: SavedRevision; before: string | null }> => {
   const found = liveMeta(card)
   if (!found) throw new ProductMapRequestError(mt('board.saveFailed'), 'missing')
   const { id, info } = found
-  const from = saved ?? aheadOf(card, info.revision) ?? { text: info.renderedText, revision: info.revision }
+  const from: { text: string; revision: number; state: string | null } = saved
+   ? { text: saved.text, revision: saved.revision, state: null }
+   : aheadOf(card, info.revision) ?? { text: info.renderedText, revision: info.revision, state: info.state ?? null }
   const result = await mapRequest('save', {
    id, card, board: info.board, text: from.text, baseText: from.text, revision: from.revision, form: true, state, cardType: info.cardType,
   } satisfies SavePayload)
@@ -978,27 +980,21 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    await mapRequest('publish', result)
   } catch (error) {
    // The save persisted: the card changed even though publish failed, so the caller keeps the revision for undo.
-   throw new Unpublished(error, { before: null, saved: result, unpublished: true })
+   throw new Unpublished(error, { before: from.state, saved: result, unpublished: true })
   }
   aheadRef.current.set(card, { ...result, state })
-  return result
+  return { saved: result, before: from.state }
  }
  const confirmListCard = async (card: string, onWritten: () => void): Promise<Omit<Written, 'card'>> => {
-  const before = listData.model.cards.find(item => item.id === card)?.state ?? null
-  try {
-   const saved = await writeCardState(card, 'person-observed')
-   onWritten()
-   setAheadCount(count => count + 1)
-   return { before, saved }
-  } catch (error) {
-   if (error instanceof Unpublished) throw new Unpublished(error.cause, { before, saved: error.entry.saved, unpublished: error.entry.unpublished })
-   throw error
-  }
+  const { saved, before } = await writeCardState(card, 'person-observed')
+  onWritten()
+  setAheadCount(count => count + 1)
+  return { before, saved }
  }
  const restoreListCard = async (entry: Written) => {
   // A save that persisted but never published is refused a write back until it is published.
   if (entry.unpublished) await mapRequest('publish', entry.saved)
-  const saved = await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved)
+  const { saved } = await writeCardState(entry.card, entry.before ?? 'not-started', entry.saved)
   setAheadCount(count => count + 1)
   return saved
  }

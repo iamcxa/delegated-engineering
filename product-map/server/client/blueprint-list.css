@@ -16,8 +16,7 @@
 .bp-bulk { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .bp-search { width: 260px; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ia-line); border-radius: 8px; background: var(--ia-panel); color: var(--ia-ink); font: inherit; }
 .bp-head, .bp-row { display: grid; grid-template-columns: 28px minmax(240px, 1.4fr) minmax(0, 1fr) 72px 96px 116px 84px; align-items: center; gap: 10px; padding: 0 14px; }
-.bp-list[data-has-detail] :is(.bp-head, .bp-row) { grid-template-columns: 28px minmax(200px, 1fr) 72px 96px 116px 84px; }
-.bp-list[data-has-detail] .bp-col-parent { display: none; }
+.bp-list[data-has-detail] :is(.bp-head, .bp-row) { grid-template-columns: 28px minmax(200px, 1fr) minmax(96px, .6fr) 72px 96px 116px 84px; }
 .bp-head { height: 32px; color: var(--ia-muted); font-size: 12px; border-bottom: 1px solid var(--ia-line); background: var(--ia-panel); }
 .bp-rows { overflow: auto; min-height: 0; }
 .bp-row { min-height: 40px; border-bottom: 1px solid var(--ia-line); cursor: pointer; }

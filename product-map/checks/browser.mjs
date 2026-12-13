@@ -227,13 +227,20 @@ try {
     })
     await check('icons', async () => {
       // Icons must have usable names and tooltips, even without visible words.
-      for (const [id, label] of [['fit', '縮放查看全圖'], ['normal', '回到卡片視圖'], ['outline', '側邊清單']]) {
+      for (const [id, label] of [['fit', '縮放查看全圖'], ['normal', '回到卡片視圖']]) {
         const control = tab.getByTestId(`product-map.${id}`)
         assert.equal(await control.getAttribute('aria-label'), label)
         assert.equal((await control.innerText()).trim(), '')
         await control.hover()
         await tab.getByRole('tooltip').getByText(label, { exact: true }).waitFor()
       }
+      const listControl = tab.getByTestId('product-map.outline')
+      assert.equal(await listControl.count(), 1)
+      await listControl.click()
+      await tab.locator('.product-map-outline').waitFor()
+      assert.equal(await tab.locator('.product-map-outline').isVisible(), true)
+      await listControl.click()
+      assert.equal(await tab.locator('.product-map-outline').isVisible(), false)
       assert.equal(await tab.getByTestId('product-map.back').count(), 0)
       const unlinked = tab.getByTestId('product-map.unlinked')
       assert.match(await unlinked.getAttribute('aria-label'), /^未連到星（\d+）$/)

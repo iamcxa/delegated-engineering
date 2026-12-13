@@ -1,11 +1,12 @@
 import { setTimeout as pause } from 'node:timers/promises'
 import { listService } from './list-service.mjs'
+import { placementId, shapeId } from '../lib/product-map.mjs'
 
 // Usage: HOME=<temp dir> node checks/list-recovery-browser.mjs NEW_RUN_DIR
 // What the list does when the canvas stops updating, and when a card changed elsewhere. Both cases run; either failing exits 1.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/list-recovery-browser.mjs NEW_RUN_DIR')
-const { origin, stored, stateOf, waitingIds, start, stop, check, until } = await listService(runDir)
+const { model, origin, stored, stateOf, waitingIds, start, stop, check, until } = await listService(runDir)
 const print = ids => console.log(`STORED: ${ids.map(id => `${id}=${stored()[id].state}@r${stored()[id].revision ?? 0}`).join(' ')}`)
 
 async function openList(browser) {
@@ -94,10 +95,46 @@ async function singleRowConflict(browser) {
   await tab.close()
 }
 
+// While card 1's publish is held, another writer moves card 2 from waiting to in-progress at its stored revision.
+// Undo must restore the state that revision had, not the state the batch saw when it started.
+async function undoAfterCompetingEdit(browser) {
+  const { tab, row, note } = await openList(browser)
+  const [first, second] = waitingIds().slice(0, 2)
+  const before = [first, second].map(stateOf)
+  const board = model.placements.find(item => item.card === second).board
+  let competed = false
+  await tab.route('**/product-map-api/publish', async route => {
+    if (route.request().postDataJSON().card !== first || competed) return route.continue()
+    competed = true
+    try {
+      const current = stored()[second]
+      const save = await tab.request.post(origin + '/product-map-api/save', { data: {
+        id: shapeId(placementId(board, second)), card: second, board, text: current.text, baseText: current.text,
+        revision: current.revision ?? 0, state: 'in-progress', form: true,
+      } })
+      if (save.status() !== 200) throw new Error(`competing save ${save.status()} ${await save.text()}`)
+      const publish = await tab.request.post(origin + '/product-map-api/publish', { data: await save.json() })
+      if (publish.status() !== 200) throw new Error(`competing publish ${publish.status()} ${await publish.text()}`)
+      await row(second).waitFor({ state: 'detached' })
+    } finally {
+      await route.continue()
+    }
+  })
+  for (const id of [first, second]) await row(id).getByTestId('blueprint-list.pick').check()
+  await tab.getByTestId('blueprint-list.confirm-picked').click()
+  await note.waitFor()
+  await note.getByTestId('blueprint-list.undo').click()
+  await tab.locator('[data-outcome="undone"], [data-outcome="undo-stopped"]').waitFor()
+  print([first, second])
+  check('undo after a competing edit restores the state the replaced revision had', stateOf(second) === 'in-progress', `${stateOf(second)} vs in-progress (before the batch: ${before[1]})`)
+  check('undo restores the first card to its state before the batch', stateOf(first) === before[0], `${stateOf(first)} vs ${before[0]}`)
+  await tab.close()
+}
+
 const failed = []
 try {
   const browser = await start()
-  for (const [name, run] of [['undo with the canvas held', undoWithCanvasHeld], ['single-row conflict', singleRowConflict]]) {
+  for (const [name, run] of [['undo with the canvas held', undoWithCanvasHeld], ['single-row conflict', singleRowConflict], ['undo after a competing edit', undoAfterCompetingEdit]]) {
     console.log(`CASE ${name}`)
     try { await run(browser) } catch (error) { failed.push(name); console.log(`CASE FAILED ${name}: ${error.message.split('\n')[0]}`) }
     for (const context of browser.contexts()) await context.close()
