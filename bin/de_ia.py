@@ -5,6 +5,7 @@ from pathlib import Path
 
 INDEX = 'docs/ia/README.md'
 DESIGN_LINE = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]+)?Design:[ \t]*`?(design/[\w.-]+)')
+COMMENT = re.compile(r'/\*.*?\*/|<!--.*?-->', re.S)
 MEDIA = re.compile(r'@media[^{};]*\{')
 WIDTH = re.compile(r'(?<![\w-])(?:(?:min|max)-)?width\s*(?::|[<>]=?)\s*(\d+(?:\.\d+)?)px'
                    r'|(?<![\w.])(\d+(?:\.\d+)?)px(?=\s*[<>]=?\s*width)')
@@ -34,7 +35,7 @@ def breakpoints(root):
             if not name.endswith(('.html', '.css')):
                 continue
             path = Path(folder) / name
-            widths = {before or after for prelude in MEDIA.findall(read(path))
+            widths = {before or after for prelude in MEDIA.findall(COMMENT.sub(' ', read(path)))
                       for before, after in WIDTH.findall(prelude)}
             found.extend((path.relative_to(root).as_posix(), width) for width in widths)
     return sorted(found, key=lambda item: (item[0], float(item[1])))
@@ -48,11 +49,11 @@ def findings(root):
     except FileNotFoundError:
         index = None
     out = [('no-index',)] if index is None else []
-    index = index or ''
+    rows = '\n'.join(line for line in (index or '').splitlines() if line.lstrip().startswith('|'))
     out.extend(('screen', screen) for screen in screens(root)
-               if not re.search(rf'(?<![\w-]){re.escape(screen)}(?![\w-]|\.\w)', index))
+               if not re.search(rf'(?<![\w-]){re.escape(screen)}(?![\w-]|\.\w)', rows))
     out.extend(('breakpoint', board, width) for board, width in breakpoints(root)
-               if not re.search(rf'(?<![\d.]){re.escape(width)}px(?!\w)', index))
+               if not re.search(rf'(?<![\d.]){re.escape(width)}px(?!\w)', rows))
     return out
 
 

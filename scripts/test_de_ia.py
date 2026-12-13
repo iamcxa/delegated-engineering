@@ -59,6 +59,22 @@ class IaTests(unittest.TestCase):
         self.assertEqual(self.found(), [('breakpoint', STYLE, '600'),
                                         ('breakpoint', STYLE, '900')])
 
+    def test_mentions_outside_table_do_not_index_screens_or_breakpoints(self):
+        self.write({**PRODUCT, INDEX: FULL + '\nTODO: Add `design/search` and its 650px breakpoint to the table.\n',
+                    'docs/dev/.spacedock-state/search.md': 'Design: design/search/board.html\n',
+                    'design/search/board.css': '@media (max-width: 650px) { main {} }\n'})
+        self.assertEqual(self.found(), [('screen', 'design/search'),
+                                        ('breakpoint', 'design/search/board.css', '650')])
+
+    def test_commented_out_media_rule_does_not_create_breakpoint(self):
+        self.write({**PRODUCT, INDEX: FULL,
+                    BOARD: '<!-- <style>@media (max-width: 1500px) { a {} }</style> -->'
+                           '<style>@media (max-width: 600px) { a {} }</style>',
+                    STYLE: '/* @media (max-width: 780px) { a {} } */\n'
+                           '@media (min-width: 1099px) { a {} }\n'})
+        self.assertEqual(self.found(), [])
+        self.assertEqual(self.run_de(str(self.root)).returncode, 0)
+
     def test_no_index_still_lists_what_to_index(self):
         self.write(PRODUCT)
         self.assertEqual(self.found(), [('no-index',),
