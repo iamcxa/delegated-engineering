@@ -803,13 +803,11 @@ class FlowWrite(unittest.TestCase):
         flow = run(ROOT, "flow", "--help")
         self.assertEqual(flow.returncode, 0)
         rows = [row.split() for row in flow.stdout.splitlines()]
-        for command in (["add", "<name>"], ["stage", "add"], ["loop", "<workflow>"], ["io", "<workflow>"],
-                        ["call", "<workflow>"], ["check", "<workflow>"]):
+        for command in (["add", "<name>"], ["stage", "add"], ["loop", "<workflow>"], ["check", "<workflow>"]):
             self.assertIn(command, [row[:2] for row in rows])
         self.assertIn("Exit", flow.stdout)
         top = [row.split() for row in run(ROOT, "--help").stdout.splitlines()]
-        for command in (["flow", "add"], ["flow", "stage", "add"], ["flow", "loop"], ["flow", "io"],
-                        ["flow", "call"], ["flow", "check"]):
+        for command in (["flow", "add"], ["flow", "stage", "add"], ["flow", "loop"], ["flow", "check"]):
             self.assertIn(command, top)
 
     def test_usage_errors_exit_2(self):
@@ -877,7 +875,7 @@ class FlowWrite(unittest.TestCase):
 
     def test_help_has_one_line_per_command_and_names_root(self):
         rows = [row.split() for row in run(ROOT, "flow", "--help").stdout.splitlines()]
-        for command in (["show"], ["add"], ["stage", "add"], ["loop"], ["io"], ["call"], ["check"]):
+        for command in (["show"], ["add"], ["stage", "add"], ["loop"], ["check"]):
             self.assertEqual(len([r for r in rows if r[:len(command)] == command]), 1, command)
         self.assertIn(["[root]", "is"], [row[:2] for row in rows])
 
@@ -1073,6 +1071,26 @@ class FlowLinks(unittest.TestCase):
         self.assertEqual(check, {"name": "check", "calls": "council", "wait": False})
         self.ok(root, "flow", "call", "release", "check", "--none")
         self.assertEqual(self.page(root).read_bytes(), before)
+
+    def test_none_keeps_a_stage_readable_when_its_hand_off_opens_the_entry(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "add", "inspect")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        page = self.page(root)
+        before = page.read_bytes()
+        self.ok(root, "flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next")
+        original = page.read_text(encoding="utf-8")
+        moved = original.replace(
+            '    - name: check\n      calls: "inspect"\n', '    - calls: "inspect"\n      name: check\n', 1)
+        self.assertNotEqual(moved, original)
+        page.write_text(moved, encoding="utf-8")
+        self.assertEqual(next(s for s in stages(root)["stages"] if s["name"] == "check")["calls"], "inspect")
+        self.ok(root, "flow", "call", "release", "check", "--none")
+        self.assertEqual(page.read_bytes(), before)
+        self.ok(root, "flow", "check", "release")
+        check = next(s for s in stages(root)["stages"] if s["name"] == "check")
+        self.assertEqual(check, {"name": "check"})
 
     def test_io_patches_only_the_field_it_is_given(self):
         root = self.linked()

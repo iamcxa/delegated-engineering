@@ -1018,6 +1018,15 @@ def flow_call(args):
             replaces[j] = [f"{lead}{key}: {written}" + line[len(line.rstrip("\r\n")):]]
         else:
             inserts.setdefault(end, []).append(page.line(f"      {key}: {written}"))
+    marker = re.match(r" *- ", page.lines[entry_start])
+    if marker and replaces.get(entry_start) == []:
+        for k in range(entry_start + 1, entry_last + 1):
+            text = replaces.get(k, [page.lines[k]])
+            if text and text[0].strip():
+                break
+        else:
+            raise Refuse(f"{page.relative}: stage {stage} would have no field left")
+        replaces[k] = [marker[0] + text[0].lstrip(" ")]
     if inserts or replaces:
         changed = {**{k: v for k, v in state.items() if k not in CALL_KEYS}, **values}
         page.save(patch_ops(inserts, replaces),

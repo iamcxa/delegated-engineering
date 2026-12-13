@@ -161,15 +161,17 @@ When a review rejects a stage's work, it returns to an earlier stage. These fiel
 
 ## A workflow's input, output and hand-offs
 
-A workflow says what it takes in and what it hands back, and a stage may hand its work to another workflow. `de flow io` writes the first four fields, at the top level of the page's front matter; `de flow call` writes the other three, on the stage. Each is flat: a text, `true` or `false`, or a list of texts in `[ ]`. A nested value or a list written one item per line is refused.
+A workflow says what it takes in and what it hands back, and a stage may hand its work to another workflow. `de flow io` writes the first four fields, at the top level of the page's front matter; `de flow call` writes the other three, on the stage. Each field has one type, given in its entry: a text, `true` or `false`, or a list of texts in `[ ]`. A value of another type is refused, and so is a nested value or a list written one item per line.
 
-- `input-carries`: the card fields a new card must have when it is opened. `de flow` records them and does not enforce them when a card is opened.
-- `input-from`: who may open a card: `<workflow>/<stage>`, `person`, `any`, or `outside: <name>`.
-- `output-results`: the result values a card can end with; empty when it has none.
-- `output-hands-back`: what the workflow leaves when a card ends; `outside: <name>` names a place outside the project.
-- `calls`: the workflow this stage opens a card in.
-- `wait`: `true` when the stage holds until that card ends and reads its result; `false` when the stage is done once the card is opened.
-- `on-result`: for a waiting call, what each result does, one `RESULT=next` (go on) or `RESULT=<earlier stage>` (return there) each.
+- `input-carries` (list of texts): the card fields a new card must have when it is opened, each a name starting with a letter or `_`, then letters, digits, `_` or `-`. `de flow` records them and does not enforce them when a card is opened. `--carries ''` writes an empty list.
+- `input-from` (list of texts): who may open a card, each `<workflow>/<stage>`, `person`, `any`, or `outside: <name>`. `--from ''` exits 2.
+- `output-results` (list of texts): the result values a card can end with, each a name starting with a letter; empty when it has none. `--results ''` writes an empty list.
+- `output-hands-back` (one text, no line break): what the workflow leaves when a card ends; `outside: <name>` names a place outside the project. It is not a list. `--hands-back ''` exits 2.
+- `calls` (text): the workflow this stage opens a card in, by its lower-case name.
+- `wait` (`true` or `false`): `true` when the stage holds until that card ends and reads its result; `false` when the stage is done once the card is opened.
+- `on-result` (list of texts): for a waiting call only, what each result does, one `RESULT=next` or `RESULT=<earlier stage>` each. `next` is a literal word: `RESULT=next` goes on, and a stage named `next` cannot be a return target. `RESULT=<earlier stage>` returns there; a stage at or after this one is refused.
+
+`calls`, `wait` and `on-result` are reserved for a stage's hand-off: a stage that holds one of them in another shape (for example `calls: [audit]`) is refused by `show`, and `check` names its line. `io` has no form that removes a field; `call --none` removes a stage's hand-off.
 
 `de flow check <workflow>` prints one line for each of these: the called workflow does not exist (or cannot be read); its `input-from` holds neither `<workflow>/<stage>` of the caller nor `any`; an `on-result` result is not in its `output-results`; a waiting call leaves one of its results unanswered.
 
