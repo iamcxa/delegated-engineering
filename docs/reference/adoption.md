@@ -115,4 +115,4 @@ Run from the repository root. Each command runs a program or tests and passes on
 4. `bin/de check title 'feat: x'; echo $?` prints `ok`, then `0`: the title rule that `.github/workflows/pr-title.yml` runs.
 5. `bash scripts/private-markers.sh` exits 0 on a clean tree: the scan that `.githooks/pre-push` runs. It proves only the clean case.
 
-What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` the settings file lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the names `delegated-engineering` and `de-next`; and the clone command in the root `README.md`; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id.
+What no check covers: that every source page sets `state: .spacedock-state`; which `extensions:` the settings file lists; that the two plugin manifests differ only by `./skills/`; that the version is equal in the four places; the clone command in the root `README.md`; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id.

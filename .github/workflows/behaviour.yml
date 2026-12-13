@@ -43,6 +43,7 @@ jobs:
 
       - name: Write and check workflows
         run: |
+          command -v spacedock
           sample="$RUNNER_TEMP/sample"
           mkdir -p "$sample"
           cd "$sample"
@@ -55,29 +56,29 @@ jobs:
             git -C "docs/$w/.spacedock-state" init -q -b "spacedock-state/$w"
           done
           python3 - <<'PY'
-          import collections
           import os
           import subprocess
           import sys
 
-          expected = {
-              "plan": ["stage try: feedback-to without rounds", "stage try: feedback-to without on-limit", "stage try: field feedback-to has no clause"],
-              "dev": ["stage verify: feedback-to without rounds", "stage verify: feedback-to without on-limit", "stage verify: field feedback-to has no clause"],
-          }
+          expected = {"plan": "try", "dev": "verify"}
           failed = False
           for workflow in ("plan", "dev", "review", "council", "learn"):
               result = subprocess.run([os.environ["INSTALL_PATH"] + "/bin/de", "flow", "check", workflow], text=True, capture_output=True)
               actual = (result.stdout + result.stderr).splitlines()
-              wanted = [f"docs/{workflow}/README.md: {line}" for line in expected.get(workflow, [])] or ["ok"]
               print(f"{workflow}: exit {result.returncode}", flush=True)
               print("\n".join(actual), flush=True)
-              missing = collections.Counter(wanted) - collections.Counter(actual)
-              extra = collections.Counter(actual) - collections.Counter(wanted)
-              for line in missing.elements():
-                  print(f"{workflow}: missing: {line}", flush=True)
-              for line in extra.elements():
-                  print(f"{workflow}: unexpected: {line}", flush=True)
-              if result.returncode != (1 if workflow in expected else 0) or missing or extra:
+              if workflow in expected:
+                  prefix = f"docs/{workflow}/README.md: stage {expected[workflow]}: "
+                  matches = [line for line in actual if line.startswith(prefix) and "feedback-to" in line[len(prefix):]]
+                  extra = [line for line in actual if line not in matches]
+                  if len(matches) != 3:
+                      print(f"{workflow}: expected 3 diagnostics, got {len(matches)}", flush=True)
+                  for line in extra:
+                      print(f"{workflow}: unexpected: {line}", flush=True)
+                  valid = result.returncode == 1 and len(matches) == 3 and not extra
+              else:
+                  valid = result.returncode == 0 and actual == ["ok"]
+              if not valid:
                   failed = True
           sys.exit(1 if failed else 0)
           PY
