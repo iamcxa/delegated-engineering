@@ -95,3 +95,32 @@ jobs:
                   failed = True
           sys.exit(1 if failed else 0)
           PY
+
+      - name: Link a card and sync twice on a fresh project
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/sample"
+          start=$SECONDS
+          "$INSTALL_PATH/bin/de" setup blueprint
+          bp() { node "$INSTALL_PATH/product-map/cli/blueprint.mjs" --map "$RUNNER_TEMP/sample/map.json" "$@"; }
+          card_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["card"]["id"])'; }
+          bp init --title Sample > /dev/null
+          outcome=$(bp add --parent star --text Outcome --key outcome --apply | card_id)
+          bet=$(bp add --parent "$outcome" --text Bet --key bet --apply | card_id)
+          slice=$(bp add --parent "$bet" --text Slice --key slice --apply | card_id)
+          cards=docs/dev/.spacedock-state
+          printf -- '---\ntitle: Linked task\nstatus: scope\nmap: [%s]\n---\n' "$slice" > "$cards/linked-task.md"
+          checked=$("$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md")
+          [ "$checked" = "$cards/linked-task.md: ok" ] || { echo "de check map printed: $checked"; exit 1; }
+          "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" | tee progress.txt
+          grep -q -- '- linked-task \[' progress.txt || { echo "de progress does not list the card under the slice"; exit 1; }
+          spacedock status --workflow-dir docs/dev --set linked-task status=build
+          first=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply)
+          echo "$first"
+          echo "$first" | grep -q "unset -> in-progress" || { echo "first sync did not move the slice to in-progress"; exit 1; }
+          cp map.json map-after-first.json
+          second=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply)
+          echo "$second"
+          [ "$second" = "nothing to change" ] || { echo "second sync did not print nothing to change"; exit 1; }
+          cmp map.json map-after-first.json
+          echo "link step took $((SECONDS - start)) s"
