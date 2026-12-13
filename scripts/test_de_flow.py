@@ -996,8 +996,9 @@ def replay(source, target):
             for key in stage:
                 if key == "feedback-to":
                     tell = ["--tell", stage["tell"]] if "tell" in stage else []
-                    yield run_bare(target, "flow", "loop", name, stage["name"], "--back-to", stage[key],
-                                   "--rounds", str(stage["rounds"]), "--on-limit", stage["on-limit"], *tell)
+                    yield run_bare(target, "flow", "loop", name, stage["name"], "--back-to", stage[key], *tell)
+                elif key in ("rounds", "on-limit"):
+                    yield run_bare(target, "flow", "loop", name, stage["name"], f"--{key}", str(stage[key]))
                 elif key == "calls":
                     answers = [word for pair in stage.get("on-result", []) for word in ("--on", pair)]
                     yield run_bare(target, "flow", "call", name, stage["name"], "--to", stage[key],
@@ -1049,6 +1050,25 @@ class FlowLinks(unittest.TestCase):
         check = next(s for s in release["stages"] if s["name"] == "check")
         self.assertEqual((check["calls"], check["wait"], check["on-result"]),
                          ("inspect", True, ["PASSED=next", "REJECTED=build"]))
+        again = self.scratch()
+        for result in replay(root, again):
+            self.assertEqual((result.returncode, result.stderr), (0, ""), result.args)
+        self.assertEqual(tree(again), tree(root))
+
+    def test_loop_fields_set_around_a_call_replay_to_the_same_bytes(self):
+        root = self.scratch()
+        for args in (
+                ("flow", "add", "release"),
+                ("flow", "stage", "add", "release", "check"),
+                ("flow", "add", "inspect"),
+                ("flow", "io", "inspect", "--from", "release/check", "--results", "PASSED"),
+                ("flow", "io", "release", "--carries", "title", "--from", "person", "--results", "SHIPPED",
+                 "--hands-back", "a report"),
+                ("flow", "loop", "release", "check", "--back-to", "start"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next"),
+                ("flow", "loop", "release", "check", "--rounds", "2", "--on-limit", "ask")):
+            self.ok(root, *args)
+        self.ok(root, "flow", "check", "release")
         again = self.scratch()
         for result in replay(root, again):
             self.assertEqual((result.returncode, result.stderr), (0, ""), result.args)
