@@ -38,7 +38,7 @@ The plugin is this repository. Its name is `delegated-engineering`; its marketpl
 | `watcher/` | the watcher skill, and a separate installer and runtime (`watcher/install.py`, `watcher/launch.py`, the `watcher/watcher` program); not described here |
 | `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
-| `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel |
+| `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel and optional nightly schedule |
 
 The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/` and `skills/`; the Codex manifest lists the same except `skills/`.
 
@@ -72,6 +72,10 @@ An upgrade always overwrites the five pages. A page that was edited by hand, or 
 `DE_REF=<tag or branch> bash install.sh` pins the plugin to that revision: a plugin registered at another source is removed with `claude plugin marketplace remove de-next` and added again at the ref, which also drops that plugin's saved options and any project-scope install. A commit is not accepted as a plugin ref. Without `DE_REF`, install.sh after a pinned install stops at `claude plugin marketplace add`.
 
 install.sh stops with the `claude plugin uninstall` command when the project also has a project-scope install of the plugin, which would take precedence over the updated one.
+
+On a Paseo host, `DE_NIGHTLY_PROJECT=<path>` requests a nightly learning pass at 01:00 (`DE_TIMEZONE` overrides the host zone). The installer asks the updated user plugin's `de dispatch model --role nightly` for the medium Claude cell and passes its provider/model and reasoning to the scheduler. An existing active schedule for this project stays in place.
+
+`DE_NIGHTLY_PROVIDER=<provider>/<model>` selects a row cell with its own reasoning. When the same provider/model appears at different reasoning levels, the medium row wins if present. A missing or ambiguous match, a wrong provider or an id found only in a role-specific note exits 2 without scheduling a job.
 
 This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own. The root `README.md` says they change only through the learning workflow; each page is generated from its source page and `.delegated-engineering.yaml` (check 1), so a change to a source page is followed by `bin/de pages write .`. `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
