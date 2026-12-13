@@ -96,7 +96,7 @@ Holds: a title is passed to `gh` as one literal argument, never through a shell 
 
 ### `de dispatch model --level <simple|medium|complex> --role <build|test|verify|review> --family <claude|codex|gemini>`
 
-Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "<mode>"}}`. The model id and reasoning come from the cell of `MODELS.md` for that level row and family column, read as `<model id> at <reasoning>` (the column is found by the first word of its heading). One exception is in the code: for level `medium`, family `codex` and role `build` or `test`, the cell is ignored and the answer is the single backticked `gpt-6.1-terra at <reasoning>` in the prose of `MODELS.md`; zero or two such mentions is an error. The provider is `claude`, `codex` or `antigravity` (for `gemini`); the mode is `auto`, except `auto-review` for `codex`. `MODELS.md` also says that when Claude's quota is out the `claude-sonnet-5-5` cell and the first officer's `claude-opus-5-5` seat are dispatched through provider `antigravity`; the command does not do that and prints provider `claude` for the claude family. Exit 0 printed; 2 when `MODELS.md` is missing, repeats a level row, lacks the family, or the cell is not `<id> at <reasoning>`; 2 on bad flags.
+Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "<mode>"}}`. The model id and reasoning come from the cell of `MODELS.md` for that level row and family column, read as `<model id> at <reasoning>` (the column is found by the first word of its heading). One exception is in the code: for level `medium`, family `codex` and role `build` or `test`, the cell is ignored and the answer is the single backticked `gpt-6.1-terra at <reasoning>` in the prose of `MODELS.md`; zero or two such mentions is an error. The provider is `claude`, `codex` or `antigravity` (for `gemini`); the mode is `auto` for every family. `MODELS.md` also says that when Claude's quota is out the `claude-sonnet-5-5` cell and the first officer's `claude-opus-5-5` seat are dispatched through provider `antigravity`; the command does not do that and prints provider `claude` for the claude family. Exit 0 printed; 2 when `MODELS.md` is missing, repeats a level row, lacks the family, or the cell is not `<id> at <reasoning>`; 2 on bad flags.
 
 Holds: the answers for three seats (`test_seats`); a cell without a reasoning is refused (`test_missing_reasoning_refuses`). `test_seats` asserts the current cells of `MODELS.md`, so changing those cells means changing that test.
 
@@ -108,10 +108,10 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 
 ### `de flow`
 
-No workflow page, extension or skill calls it; it is a command for a person or agent to run by hand.
+No workflow page, extension or skill calls it; a person or agent runs it by hand, and the Paseo plugin's workflow editor panel runs it for each action on the screen.
 
 ```
-de flow show [--json] [root]
+de flow show [--json] [--keep-going] [root]
 de flow add <name> [root]
 de flow stage add <workflow> <stage> [--after <stage>] [root]
 de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]
@@ -119,6 +119,10 @@ de flow check <workflow> [root]
 ```
 
 Exit codes: 0 done, 1 `check` found a problem, 2 refused, cannot read or write, or wrong arguments. Run `de flow --help` for command usage.
+
+`show --json` prints `{"workflows": [{"name", "path", "stages", "lines"}]}`. A stage with `feedback-to` whose section holds a `- **feedback-to:**` bullet also carries `"tell"`, the sentence of that bullet after its leading value (the whole bullet text when it leads with no value); a stage without the bullet gets no `tell` from its section, and neither does one whose bullet is exactly the sentence `loop --back-to` writes when no `--tell` was given. A stage may also store a field of its own named `tell`. Text output prints it as any other field. `--json` without `--keep-going` prints that stored field as it is, of whatever type, and the bullet's sentence only when the stage stores none, so there `tell` can be either. `--json --keep-going` leaves the stored field out: a stage's `tell` is then the bullet's sentence or absent. With `--keep-going`, a page the reader refuses, or one that cannot be opened or decoded, does not stop the listing: the other workflows are printed as without the flag, the exit code is 0, and that page is named with the line `show` prints for it without the flag, in `--json` as a top-level `"unreadable": [{"path", "line"}]` (empty when every page reads) and in text on stderr. Without `--keep-going` such a page still exits 2 with nothing on stdout. The text output prints each stage's own fields and never the extracted `tell`. The Paseo plugin's workflow editor panel calls `de flow show --json --keep-going`, `de flow check` and the three write commands, one command per action.
+
+Holds (`scripts.test_de_flow`): with one refused page among three, `--keep-going` lists the other two as a project without that page lists them and names the refused page with its line, and does the same for a page with no read permission and for one that is not UTF-8; the text output and `--json` keep a stage's own `tell` field, text or number, beside a written bullet, while `--json --keep-going` carries the bullet's sentence; with `--keep-going` a stored `tell` field, text or number, is left out when there is no bullet or only the bullet `--back-to` writes, and a written bullet is carried; a `--tell` text is carried as `tell`, a second one replaces it, a bullet edited by hand is carried as found, and a stage with no bullet, or with the bullet `--back-to` writes by itself, has none; the usage line printed for a wrong option names `--keep-going` only when that option was given.
 
 ### `de check behind <project>`
 
