@@ -150,10 +150,10 @@ jobs:
                   fail(step, f"exit code {code}, expected 0")
 
 
-          require_exit("check.rc", "check map")
+          require_exit("check.rc", "check blueprint")
           expected_check = f"{cards}/linked-task.md: ok"
           if read("check.txt").strip() != expected_check:
-              fail("check map", f"expected {expected_check!r}, got {read('check.txt').strip()!r}")
+              fail("check blueprint", f"expected {expected_check!r}, got {read('check.txt').strip()!r}")
 
           require_exit("progress.rc", "progress")
           lines = read("progress.txt").splitlines()
@@ -190,6 +190,6 @@ jobs:
           slices = [c for c in json.load(open("map.json", encoding="utf-8"))["cards"] if c["type"] == "slice"]
           if len(slices) != 1 or slices[0]["id"] != slice_id:
               fail("counts", f"expected one map slice card {slice_id}, got {[c['id'] for c in slices]}")
-          print("all five assertions held: check map, progress, first sync, second sync, counts")
+          print("all five assertions held: check blueprint, progress, first sync, second sync, counts")
           PY
           echo "link step took $((SECONDS - start)) s"
