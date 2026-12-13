@@ -47,11 +47,14 @@ flowchart LR
   R -->|findings to fix| B
   V -->|rejected| B
   L -->|entry in LEARNING.md| LN[learn workflow]
-  LN -->|accepted change, planned and built as a task| P
+  LN -->|proposed: approved change of one line| S
+  LN -->|proposed: approved longer change| PI[plan: intent]
+  LN -->|closed REJECTED: rollback task| S
 ```
 
 - `plan` files each approved task into the dev workflow with `spacedock new`; the plan is then archived.
 - A dev task at `review` opens a review card for its pull request and waits for `verdict: PASSED`; after the merge it enters `learn`, where a fresh worker appends one entry to the project's `LEARNING.md` and reports each gap that `scripts/decision_ledger.py --gaps` prints (a Captain ruling with no `Ruling:` mark, a gate reason with no usable declaration line, a `Precedent:` that does not quote its ADR) and each Captain ruling outside a gate that has neither an ADR nor a `Ruling:` mark.
+- At learn `proposed` a change the council may rule on opens a council card and the stage waits for it; a change that touches what PROTOCOL keeps his goes to him with no council. For the council's wait the declared results `ruled`, `his` and `unavailable` all go on, because what follows is decided at the gate: an approval files the change as a dev task, or as a plan when it is more than one line, and a decline archives the card. At learn `closed` a card opens a dev task only on `REJECTED`, the rollback of a reverted change. A page field names one target and no condition, so `de flow` declares the dev-or-plan choice at `proposed` as an opener (`input-from` of dev and plan holds `learn/proposed`), and the other conditional hand-offs are told here.
 - A change that touches no risk surface skips the dev workflow and goes straight to review, where `delegated-engineering:review-diff` step 4 sets the check run on the head; the dev skill (`delegated-engineering:dev`) and [ADR 0001](../adr/0001-small-change-by-what-it-affects.md) define what is small.
 - Any question a first officer would put to the Captain goes first to the council unless PROTOCOL keeps it his (H1 to H5, items 3, 4, 5, 11). A gate question is his (item 4) except a change at the learn `proposed` gate, as above.
 

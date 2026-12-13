@@ -6,6 +6,10 @@ entity-label: plan
 entity-label-plural: plans
 trunk: main
 state: .spacedock-state
+input-carries: ["title"]
+input-from: ["person", "learn/proposed"]
+output-results: ["PASSED"]
+output-hands-back: "the tasks filed in the dev workflow, listed on the plan card by slug"
 stages:
   defaults:
     concurrency: 1
@@ -21,6 +25,8 @@ stages:
       feedback-to: cut
     - name: filed
       terminal: true
+      calls: "dev"
+      wait: false
 ---
 
 # Planning workflow

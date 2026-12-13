@@ -10,6 +10,10 @@ migrations-path: none
 extensions: [progress]
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
+input-carries: ["title"]
+input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
+output-results: ["PASSED"]
+output-hands-back: "the change merged on the trunk, with its entry in LEARNING.md"
 stages:
   defaults:
     concurrency: 2
@@ -25,6 +29,9 @@ stages:
       fresh: true
       feedback-to: build
     - name: review
+      calls: "review"
+      wait: true
+      on-result: ["PASSED=next", "REJECTED=build"]
     - name: learn
       fresh: true
     - name: done

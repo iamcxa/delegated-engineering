@@ -576,9 +576,10 @@ class FlowWrite(unittest.TestCase):
 
     def test_patch_on_a_copy_of_the_adopted_page_adds_lines_inside_one_stage(self):
         root = self.scratch()
-        (root / "docs" / "dev").mkdir(parents=True)
         original = (ROOT / "docs" / "dev" / "README.md").read_bytes()
-        self.page(root, "dev").write_bytes(original)
+        for name in ("dev", "review", "learn"):
+            (root / "docs" / name).mkdir(parents=True)
+            self.page(root, name).write_bytes((ROOT / "docs" / name / "README.md").read_bytes())
         self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "ask")
         old = original.decode().split("\n")
         new = self.page(root, "dev").read_bytes().decode().split("\n")
@@ -1197,6 +1198,36 @@ class FlowLinks(unittest.TestCase):
                 result = run_bare(root, "flow", "show", *extra, name)
                 self.assertEqual((result.returncode, result.stdout, len(result.stderr.splitlines())), (2, "", 1), (extra, name))
         self.assertEqual(run_bare(root, "flow", "show", ".").returncode, 0)
+
+
+class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
+    def test_show_reads_the_four_hand_offs_and_the_councils_any(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / ".delegated-engineering.yaml").write_text("state: .spacedock-state\n")
+            written = run(root, "pages", "write", str(root))
+            self.assertEqual(written.returncode, 0, written.stderr)
+            result = run(root, "flow", "show", "--json")
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            flows = {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+            calls = {}
+            for name, flow in flows.items():
+                for stage in flow["stages"]:
+                    if "calls" in stage:
+                        calls[(name, stage["name"])] = (stage["calls"], stage["wait"], stage.get("on-result"))
+            self.assertEqual(calls, {
+                ("plan", "filed"): ("dev", False, None),
+                ("dev", "review"): ("review", True, ["PASSED=next", "REJECTED=build"]),
+                ("learn", "proposed"): ("council", True, ["ruled=next", "his=next", "unavailable=next"]),
+                ("learn", "closed"): ("dev", False, None),
+            })
+            self.assertEqual(flows["council"]["input-from"], ["any"])
+            self.assertEqual(flows["plan"]["output-results"], ["PASSED"])
+            self.assertIn("review/repair", flows["dev"]["input-from"])
+            self.assertIn("person", flows["dev"]["input-from"])
+            self.assertIn("learn/proposed", flows["dev"]["input-from"])
+            self.assertIn("learn/proposed", flows["plan"]["input-from"])
+            self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
 
 
 if __name__ == "__main__":

@@ -8,6 +8,10 @@ trunk: main
 extensions: [progress, product-map]
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
+input-carries: ["title"]
+input-from: ["person", "learn/proposed"]
+output-results: ["PASSED"]
+output-hands-back: "the tasks filed in the dev workflow, listed on the plan card by slug"
 stages:
   defaults:
     concurrency: 1
@@ -23,6 +27,8 @@ stages:
       feedback-to: cut
     - name: filed
       terminal: true
+      calls: "dev"
+      wait: false
 ---
 
 # Planning workflow
