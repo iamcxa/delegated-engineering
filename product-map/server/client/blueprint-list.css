@@ -32,7 +32,8 @@
 .bp-list .bp-status[data-status="not-started"] { background: color-mix(in oklab, var(--ia-ink) 7%, var(--ia-panel)); color: var(--ia-muted); }
 .bp-list .bp-status[data-status="in-progress"] { background: color-mix(in oklab, var(--ia-st-wip) 16%, var(--ia-panel)); color: var(--ia-st-wip); }
 .bp-list .bp-status[data-status="waiting"] { background: color-mix(in oklab, var(--ia-amber) 15%, var(--ia-panel)); color: var(--ia-amber); }
-.bp-list .bp-status[data-status="done"] { background: color-mix(in oklab, var(--ia-st-done) 18%, var(--ia-panel)); color: var(--ia-st-done); }
+/* 完成 is green in the list only; the 全圖 tag keeps its grey. */
+.bp-list .bp-status[data-status="done"] { background: light-dark(oklch(0.92 0.07 150), oklch(0.34 0.07 150)); color: light-dark(oklch(0.30 0.08 150), oklch(0.93 0.06 150)); }
 .bp-blk { font-size: 12px; color: var(--ia-red); }
 .bp-blk[data-none] { color: var(--ia-muted); }
 .bp-acts { display: flex; justify-content: flex-end; }

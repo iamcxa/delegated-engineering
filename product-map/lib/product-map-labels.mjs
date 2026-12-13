@@ -394,6 +394,8 @@ export const LABELS = {
   'list.undone': { 'zh-TW': '已復原 {n} 張', en: '{n} restored' },
   'list.stopped': { 'zh-TW': '「{name}」沒寫進去：{reason}。前面 {n} 張已確認。', en: '“{name}” was not written: {reason}. {n} before it are confirmed.' },
   'list.stoppedPublished': { 'zh-TW': '「{name}」已存進去，但發布失敗：{reason}。連它在內 {n} 張可以復原。', en: '“{name}” was saved but not published: {reason}. Undo covers the {n} cards, this one included.' },
+  'list.conflict': { 'zh-TW': '「{name}」這張卡在別處被改過，重新整理後再確認。已確認 {n}／{m} 張。', en: '“{name}” was changed elsewhere. Reload, then confirm again. {n} of {m} confirmed.' },
+  'list.changedElsewhere': { 'zh-TW': '這張卡在別處被改過', en: 'the card was changed elsewhere' },
   'list.undoStopped': { 'zh-TW': '復原在「{name}」停下：{reason}。', en: 'Undo stopped at “{name}”: {reason}.' },
   'list.close': { 'zh-TW': '關閉', en: 'Close' },
   'list.topLevel': { 'zh-TW': '最上層', en: 'Top level' },

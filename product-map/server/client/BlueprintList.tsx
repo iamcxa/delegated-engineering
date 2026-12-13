@@ -26,6 +26,8 @@ type Note = { kind: 'ok' | 'error'; text: string; undo?: () => void }
 const statusTone = { 'not-started': undefined, 'in-progress': 'wip', waiting: 'waiting', done: 'done' } as const
 const statusKey = { 'not-started': 'status.notStarted', 'in-progress': 'status.inProgress', waiting: 'status.waiting', done: 'status.done' } as const
 const NOTE_MS = 8000
+// The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
+const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
 
 export function BlueprintList({ target, model, chips, locale, readonly, write, restore, onShowOnBoard }: Props) {
  const mt = (key: string, values?: Record<string, string | number>) => t(key, values, locale)
@@ -60,7 +62,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   setNote(next)
   if (next) timer.current = window.setTimeout(() => { setNote(null); setGone(new Set()) }, NOTE_MS)
  }
- const reason = (error: unknown) => error instanceof ProductMapRequestError ? error.localizedMessage(locale) : error instanceof Error ? error.message : String(error)
+ const reason = (error: unknown) => cardChanged(error) ? mt('list.changedElsewhere') : error instanceof ProductMapRequestError ? error.localizedMessage(locale) : error instanceof Error ? error.message : String(error)
 
  async function confirm(ids: string[]) {
   const cards = ids.filter(id => canConfirm(byId.get(id)))
@@ -85,6 +87,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
     : { kind: 'ok', text: mt('list.undone', { n: back.restored.length }) })
   } : undefined
   if (result.stopped?.persisted) showNote({ kind: 'error', text: mt('list.stoppedPublished', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
+  else if (result.stopped && cardChanged(result.stopped.error)) showNote({ kind: 'error', text: mt('list.conflict', { name: name(result.stopped.card), n: result.written.length, m: cards.length }), undo })
   else if (result.stopped) showNote({ kind: 'error', text: mt('list.stopped', { name: name(result.stopped.card), reason: reason(result.stopped.error), n: result.written.length }), undo })
   else showNote({ kind: 'ok', text: mt('list.confirmed', { n: result.written.length }), undo })
  }

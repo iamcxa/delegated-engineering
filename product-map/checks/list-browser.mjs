@@ -228,6 +228,71 @@ try {
   check('undo leaves the card confirmed before it alone', stateOf(one) === 'person-observed')
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
+  // A real 409: another revision of card 2 of 3 lands after the page read it. The batch stops at that card; the note names it,
+  // says to reload and confirm again, counts the cards confirmed, and offers Undo. It must not show the draft wording.
+  const titleOf = id => { const text = model.cards.find(card => card.id === id).text; return text.includes('｜') ? text.slice(text.indexOf('｜') + 1) : text }
+  const partial = waitingIds().filter(id => !three.includes(id) && id !== one).slice(0, 3)
+  const partialBefore = partial.map(stateOf)
+  const saveRoute = /\/product-map-api\/save$/
+  const conflicts = []
+  await tab.route(saveRoute, async route => {
+    const body = route.request().postDataJSON()
+    if (body.card === partial[1]) {
+      const competing = await tab.request.post(route.request().url(), { data: { ...body, state: 'in-progress' } })
+      const published = await tab.request.post(origin + '/product-map-api/publish', { data: await competing.json() })
+      conflicts.push([competing.status(), published.status()])
+    }
+    await route.continue()
+  })
+  for (const id of partial) await row(id).getByTestId('blueprint-list.pick').check()
+  await tab.getByTestId('blueprint-list.confirm-picked').click()
+  await tab.locator('[data-testid="blueprint-list.note"][data-kind="error"]').waitFor()
+  await tab.unroute(saveRoute)
+  check('the competing revision landed before the batch wrote its card', JSON.stringify(conflicts) === JSON.stringify([[200, 200]]), JSON.stringify(conflicts))
+  print('after a 409 on card 2 of 3', partial)
+  check('the batch stored the card before the changed one and stopped there', partial.map(stateOf).join() === ['person-observed', 'in-progress', partialBefore[2]].join())
+  const conflictNote = await tab.getByTestId('blueprint-list.note').textContent()
+  console.log(`CONFLICT NOTE: ${conflictNote}`)
+  check('the 409 note names the card that changed elsewhere', conflictNote.includes(titleOf(partial[1])))
+  check('the 409 note says to reload and confirm again, with the count 1／3', conflictNote.includes('重新整理後再確認') && conflictNote.includes('已確認 1／3'))
+  check('the 409 note does not show the draft or discard wording', !/草稿|捨棄/.test(conflictNote))
+  check('the 409 note offers Undo', await tab.getByTestId('blueprint-list.undo').count() === 1)
+  if (process.env.LIST_SHOT_DIR) await tab.screenshot({ path: resolve(process.env.LIST_SHOT_DIR, '409-batch-result.png') })
+  await tab.getByTestId('blueprint-list.undo').click()
+  await until('409 undo restores the card before it', () => stateOf(partial[0]) === partialBefore[0])
+  check('undo writes back only the card the batch wrote', partial.map(stateOf).join() === [partialBefore[0], 'in-progress', partialBefore[2]].join())
+  await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
+
+  // The two status pills: 完成 is a green fill with dark-green text; 尚未開始 stays grey. Text contrast by WCAG 2.x.
+  await tab.getByTestId('blueprint-list.view-all').click()
+  const contrast = () => tab.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    const rgb = css => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)] }
+    const lum = ([r, g, b]) => [r, g, b].map(c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const pill = status => {
+      const el = document.querySelector(`.bp-row[data-status="${status}"] .bp-status`)
+      if (!el) return null
+      const style = getComputedStyle(el)
+      const ink = rgb(style.color), bg = rgb(style.backgroundColor)
+      const [hi, lo] = [lum(ink), lum(bg)].sort((a, b) => b - a)
+      return { status, text: el.textContent, ink: `rgb(${ink})`, bg: `rgb(${bg})`, ratio: Math.round((hi + 0.05) / (lo + 0.05) * 100) / 100 }
+    }
+    return { done: pill('done'), notStarted: pill('not-started') }
+  })
+  await tab.getByTestId('blueprint-list.view-all').click()
+  await until('a 完成 row and a 尚未開始 row are drawn', async () => await tab.locator('.bp-row[data-status="done"]').count() > 0 && await tab.locator('.bp-row[data-status="not-started"]').count() > 0)
+  const light = await contrast()
+  await tab.emulateMedia({ colorScheme: 'dark' })
+  await pause(300)
+  const dark = await contrast()
+  await tab.emulateMedia({ colorScheme: 'light' })
+  console.log(`CONTRAST light: ${JSON.stringify(light)}`)
+  console.log(`CONTRAST dark: ${JSON.stringify(dark)}`)
+  check('完成 text on its pill is at least 4.5:1 (light)', light.done.ratio >= 4.5, `${light.done.ratio}:1`)
+  check('完成 text on its pill is at least 4.5:1 (dark)', dark.done.ratio >= 4.5, `${dark.done.ratio}:1`)
+  check('完成 and 尚未開始 have visibly different pill colours', light.done.bg !== light.notStarted.bg && light.done.ink !== light.notStarted.ink)
+  if (process.env.LIST_SHOT_DIR) await tab.screenshot({ path: resolve(process.env.LIST_SHOT_DIR, 'rows-done-and-not-started.png') })
+
   // Selecting a card shows the chain the library gives for it.
   // The target: a bottom-level card whose chain has both a direct and an inherited open blocker, so both counts are tested.
   const leaves = model.cards.map(card => card.id).filter(id => !parents.has(id))
@@ -274,7 +339,14 @@ try {
   await tab.locator(`[data-done="${waitingBlocker}"]`).waitFor()
   check('the confirmed card moved to the done part of the path', await tab.locator(`[data-done="${waitingBlocker}"]`).count() === 1)
 
-  check('no page error, console error or failed request', errors.length === 0, errors.slice(0, 3).join(' | '))
+  // The 409 this check provokes on purpose is logged twice by the browser (the failed request and its console line); remove
+  // exactly one of each, and fail on anything else.
+  const unexpected = [...errors]
+  for (const text of ['409 /product-map-api/save', 'Failed to load resource: the server responded with a status of 409 (Conflict)']) {
+    const at = unexpected.indexOf(text)
+    if (at >= 0) unexpected.splice(at, 1)
+  }
+  check('no page error, console error or failed request except the deliberate 409', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
   console.log('ALL PASS')
 } finally {
   await browser?.close()
