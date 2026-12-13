@@ -110,18 +110,20 @@ jobs:
           slice=$(bp add --parent "$bet" --text Slice --key slice --apply | card_id)
           cards=docs/dev/.spacedock-state
           printf -- '---\ntitle: Linked task\nstatus: scope\nmap: [%s]\n---\n' "$slice" > "$cards/linked-task.md"
-          checked=$("$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md")
-          [ "$checked" = "$cards/linked-task.md: ok" ] || { echo "de check map printed: $checked"; exit 1; }
-          "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" | tee progress.txt
+          # Every command's output is kept; the assertions below run in order and stop at the first that fails.
+          "$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md" > check.txt 2>&1 || true
+          "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" > progress.txt 2>&1 || true
+          cat progress.txt
           spacedock status --workflow-dir docs/dev --set linked-task status=build
-          first=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply)
+          first=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || true
           echo "$first"
           cp map.json map-after-first.json
-          second=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply)
+          second=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || true
           echo "$second"
-          [ "$second" = "nothing to change" ] || { echo "second sync did not print nothing to change"; exit 1; }
-          cmp map.json map-after-first.json
-          SLICE="$slice" FIRST="$first" python3 - <<'PY'
+          printf '%s\n' "$first" > first.txt
+          printf '%s\n' "$second" > second.txt
+          SLICE="$slice" CARDS="$cards" python3 - <<'PY'
+          import filecmp
           import glob
           import json
           import os
@@ -129,39 +131,54 @@ jobs:
           import sys
 
           slice_id = os.environ["SLICE"]
-          cards = "docs/dev/.spacedock-state"
-          failed = []
+          cards = os.environ["CARDS"]
+
+
+          def read(name):
+              return open(name, encoding="utf-8").read()
+
+
+          def fail(name, detail):
+              print(f"step failed at {name}: {detail}")
+              sys.exit(1)
+
+
+          expected_check = f"{cards}/linked-task.md: ok"
+          if read("check.txt").strip() != expected_check:
+              fail("check map", f"expected {expected_check!r}, got {read('check.txt').strip()!r}")
+
+          lines = read("progress.txt").splitlines()
+          heads = [i for i, line in enumerate(lines)
+                   if re.search(r"(?<!\S)\(" + re.escape(slice_id) + r"\) \[[^\]]*\| acceptance:", line)]
+          if len(heads) != 1:
+              fail("progress", f"expected one heading for slice {slice_id}, got {len(heads)}")
+          depth = len(lines[heads[0]]) - len(lines[heads[0]].lstrip())
+          inside = []
+          for line in lines[heads[0] + 1:]:
+              if line.strip() == "":
+                  continue
+              if len(line) - len(line.lstrip()) <= depth:
+                  break
+              inside.append(line)
+          if not any(re.match(r"\s*- linked-task \[", line) for line in inside):
+              fail("progress", f"de progress does not list linked-task under {slice_id}")
+
+          expected_first = f"{slice_id}: unset -> in-progress (linked-task: stage build)"
+          if expected_first not in [line.strip() for line in read("first.txt").splitlines()]:
+              fail("first sync", f"expected the line {expected_first!r}")
+
+          if read("second.txt").strip() != "nothing to change":
+              fail("second sync", f"expected 'nothing to change', got {read('second.txt').strip()!r}")
+          if not filecmp.cmp("map.json", "map-after-first.json", shallow=False):
+              fail("second sync", "map.json changed between the two syncs")
 
           tasks = [p for p in glob.glob(os.path.join(cards, "*.md"))
                    if re.search(r"^map: \[" + re.escape(slice_id) + r"\]$", open(p, encoding="utf-8").read(), re.M)]
           if len(tasks) != 1:
-              failed.append(f"expected one task card linked to {slice_id}, got {len(tasks)}: {tasks}")
+              fail("counts", f"expected one task card linked to {slice_id}, got {len(tasks)}: {tasks}")
           slices = [c for c in json.load(open("map.json", encoding="utf-8"))["cards"] if c["type"] == "slice"]
           if len(slices) != 1 or slices[0]["id"] != slice_id:
-              failed.append(f"expected one map slice card {slice_id}, got {[c['id'] for c in slices]}")
-
-          lines = open("progress.txt", encoding="utf-8").read().splitlines()
-          heads = [i for i, line in enumerate(lines) if f"({slice_id})" in line]
-          if len(heads) != 1:
-              failed.append(f"expected one progress line for {slice_id}, got {len(heads)}")
-          else:
-              depth = len(lines[heads[0]]) - len(lines[heads[0]].lstrip())
-              inside = []
-              for line in lines[heads[0] + 1:]:
-                  if line.strip() == "":
-                      continue
-                  if len(line) - len(line.lstrip()) <= depth:
-                      break
-                  inside.append(line)
-              if not any(re.match(r"\s*- linked-task \[", line) for line in inside):
-                  failed.append(f"de progress does not list linked-task under {slice_id}")
-
-          first = os.environ["FIRST"].splitlines()
-          if not any(line.strip().startswith(f"{slice_id}: unset -> in-progress") for line in first):
-              failed.append(f"first sync did not print {slice_id}: unset -> in-progress")
-
-          for message in failed:
-              print(message)
-          sys.exit(1 if failed else 0)
+              fail("counts", f"expected one map slice card {slice_id}, got {[c['id'] for c in slices]}")
+          print("all five assertions held: check map, progress, first sync, second sync, counts")
           PY
           echo "link step took $((SECONDS - start)) s"
