@@ -93,7 +93,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 | `roborev` | dev `build` and small changes: a per-commit review | `roborev` on PATH and its daemon |
 | `progress` | plan, dev, learn: mirrors cards to the Paseo Progress panel after each Bash call | `paseo-progress`, Claude Code hooks |
 | `product-map` | plan filing: draws plans and tasks on a Blueprint map | Node 22.13 or later, `npm ci` in `product-map/` |
-| `design-canvas` | plan `cut`: draws wireframes on the Paseo Design canvas; no project lists it | the Paseo `design_create` tool |
+| `design-canvas` | plan `cut`: draws wireframes, then mock-ups with two or three options and identity toggles, on the Paseo Design canvas; no project lists it | the Paseo `design_create` tool |
 
 ## Versions and release
 
