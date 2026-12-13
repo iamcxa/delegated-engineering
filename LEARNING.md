@@ -968,3 +968,9 @@ Hurt: (1) Each of the first two repairs wrote the next blocking defect. The repa
 Skipped: nothing.
 
 Numbers against the records: `returns=3` is the rejected verify round and the two rejected review rounds; `minutes=154` runs from entering build to the merge of pull request 251; `gate_attempts=1` is the scope gate, which the first officer resolved under the Captain's answer Q468. `findings=unknown fixed=unknown declined=unknown` because the script read no finding from review card `pr-251`; by hand review has three, R251-1 to R251-3, all fixed, none declined, with R251-2 a note on the pull request body. The last verify pass is at `d631e56`; the card records no verify round at `1a0e186`, which review round 3 passed, or at `e77e3b2`, that head with main merged in, and the pull request merged on the Captain's word, Q480 A (task card, `## Stage Report: review (cycle 2)`). Walks 1 and 2 read the real card checkouts, walks 3 and 4 bounded samples and fixtures; the digests were written to scratch or returned in replies, with no live writes recorded (the card's walk records).
+
+## docs/dev/models-only-from-the-table 2026-12-13T18:01+08:00 minutes=160 returns=0 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=255 merge=dfed3830ce4ebeb804653ae55690d8a15e61c5f8
+
+Sources: returns: 1 commit(s) entering build; minutes: first commit entering build to pull request 255 merged; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: The first review rejected the nightly schedule because it omitted the resolver mode, requiring a fix round — review finding F1 and fix commit e4dc221. Three stage changes were refused until evidence lines were added under each DONE item — commits 5a9cde50, 1f2cfaa0 and d5bfece1. The merge was refused because the branch was behind main, and the resulting merge head differed from the verified and reviewed head — merge commit b37f000, parents 957b242 and 84f5ffc.
+Skipped: nothing.
