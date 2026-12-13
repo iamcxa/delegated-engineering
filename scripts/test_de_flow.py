@@ -576,9 +576,10 @@ class FlowWrite(unittest.TestCase):
 
     def test_patch_on_a_copy_of_the_adopted_page_adds_lines_inside_one_stage(self):
         root = self.scratch()
-        (root / "docs" / "dev").mkdir(parents=True)
         original = (ROOT / "docs" / "dev" / "README.md").read_bytes()
-        self.page(root, "dev").write_bytes(original)
+        for name in ("dev", "review", "learn"):
+            (root / "docs" / name).mkdir(parents=True)
+            self.page(root, name).write_bytes((ROOT / "docs" / name / "README.md").read_bytes())
         self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "ask")
         old = original.decode().split("\n")
         new = self.page(root, "dev").read_bytes().decode().split("\n")
