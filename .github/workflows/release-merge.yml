@@ -24,7 +24,7 @@ permissions:
 jobs:
   release-merge:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -61,6 +61,31 @@ jobs:
           fi
           [ "$status" = 0 ] || exit "$status"
           read -r number head <<< "$answer"
+          behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/refs/heads/main...$head" --jq .behind_by)
+          if [ "$behind" != 0 ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "Dry run: would update branch, then merge the new head of pull request $number (head $head is $behind behind main)"
+              exit 0
+            fi
+            # The App token, not github.token: a push by github.token starts no workflow, so no check would run on the new head.
+            GH_TOKEN="$MERGE_TOKEN" gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/update-branch" -f expected_head_sha="$head"
+            deadline=$((SECONDS + 35 * 60))
+            while :; do
+              [ "$SECONDS" -lt "$deadline" ] || { echo "Nothing merged: pull request $number did not pass its checks on the updated head in time"; exit 1; }
+              sleep 30
+              gh pr list --state open --base main --head release-please--branches--main \
+                --label 'autorelease: pending' --json number,headRefOid,isCrossRepository,isDraft > "$pulls"
+              new=$(jq -r --argjson n "$number" 'map(select(.number == $n)) | .[0].headRefOid // empty' "$pulls")
+              [ -n "$new" ] && [ "$new" != "$head" ] || continue
+              gh pr view "$number" --json headRefOid,statusCheckRollup > "$checks"
+              status=0
+              answer=$(python3 scripts/release_ready.py "$pulls" "$checks") || status=$?
+              [ "$status" != 2 ] || exit 2
+              [ "$status" = 0 ] || { echo "Waiting: $answer"; continue; }
+              read -r number head <<< "$answer"
+              break
+            done
+          fi
           if [ "$DRY_RUN" = true ]; then
             echo "Dry run: would merge pull request $number at $head"
             exit 0
