@@ -117,7 +117,8 @@ class Install(unittest.TestCase):
         run, _ = self.run_script(plugins=[self.installed("user")])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.de_calls(), [])
-        self.assertNotIn("claude plugin list --json", self.calls)
+        claude_actions = [call.split()[1:3] for call in self.calls if call.startswith("claude ")]
+        self.assertNotIn(["plugin", "list"], claude_actions)
 
     def marketplace_calls(self):
         return [c for c in self.calls if c.startswith("claude plugin marketplace") and " list" not in c]
