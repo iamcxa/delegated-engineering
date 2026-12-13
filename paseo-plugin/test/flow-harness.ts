@@ -13,7 +13,7 @@ import type { z } from 'zod';
 import contribute from '../index.server.ts';
 import * as session from '../client/flow-session.ts';
 import * as shared from '../shared/flow.ts';
-import { flowAct, flowCheck, flowRead, type FlowAction } from '../shared/flow.ts';
+import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
 export const pluginFolder = fileURLToPath(new URL('..', import.meta.url));
 export const realDe = join(pluginFolder, '..', 'bin', 'de');
@@ -81,6 +81,7 @@ export function panelServer(root: string | undefined) {
     read: () => call(flowRead, {}),
     check: (workflow: string) => call(flowCheck, { workflow }),
     act: (action: FlowAction) => call(flowAct, { action }),
+    save: (changes: FlowAction[], digests: Record<string, string>) => call(flowSave, { changes, digests }),
   };
 }
 
