@@ -199,6 +199,6 @@ Run from the repository root. Each command runs a program or tests and passes on
 6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
 7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 20`, `pass 20`, `fail 0` (needs `npm ci` in `product-map/`).
 8. `python3 -B -m unittest scripts.test_de_pages` prints `Ran 9 tests`, `OK`.
-9. `python3 -B -m unittest scripts.test_de_design_size` prints `Ran 7 tests`, `OK`.
+9. `python3 -B -m unittest scripts.test_de_design_size` prints `Ran 10 tests`, `OK` (run on Python 3.11.14 and 3.15.0).
 
 What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress`, `map sync` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
