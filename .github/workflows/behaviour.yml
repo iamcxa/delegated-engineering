@@ -56,12 +56,14 @@ jobs:
             git -C "docs/$w/.spacedock-state" init -q -b "spacedock-state/$w"
           done
           python3 - <<'PY'
+          import collections
           import os
           import re
           import subprocess
           import sys
 
           expected = {"plan": "try", "dev": "verify"}
+          identifiers = ("rounds", "on-limit", "neither")
           failed = False
           for workflow in ("plan", "dev", "review", "council", "learn"):
               result = subprocess.run([os.environ["INSTALL_PATH"] + "/bin/de", "flow", "check", workflow], text=True, capture_output=True)
@@ -70,13 +72,22 @@ jobs:
               print("\n".join(actual), flush=True)
               if workflow in expected:
                   prefix = f"docs/{workflow}/README.md: stage {expected[workflow]}: "
-                  matches = [line for line in actual if line.startswith(prefix) and re.search(r"(?<![\w-])feedback-to(?![\w-])", line[len(prefix):])]
-                  extra = [line for line in actual if line not in matches]
-                  if len(matches) != 3:
-                      print(f"{workflow}: expected 3 diagnostics, got {len(matches)}", flush=True)
+                  counts = collections.Counter()
+                  extra = []
+                  for line in actual:
+                      body = line[len(prefix):] if line.startswith(prefix) else ""
+                      field = re.search(r"(?<![\w-])feedback-to(?![\w-])", body)
+                      kinds = [key for key in identifiers[:-1] if re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", body)]
+                      if not field or re.search(r"[\"']", body) or len(kinds) > 1:
+                          extra.append(line)
+                      else:
+                          counts[kinds[0] if kinds else "neither"] += 1
+                  for key in identifiers:
+                      if counts[key] != 1:
+                          print(f"{workflow}: expected one {prefix}feedback-to {key}, got {counts[key]}", flush=True)
                   for line in extra:
                       print(f"{workflow}: unexpected: {line}", flush=True)
-                  valid = result.returncode == 1 and len(matches) == 3 and not extra
+                  valid = result.returncode == 1 and all(counts[key] == 1 for key in identifiers) and not extra
               else:
                   valid = result.returncode == 0 and actual == ["ok"]
               if not valid:
