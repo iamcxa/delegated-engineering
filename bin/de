@@ -25,6 +25,20 @@ from de_design_size import check_design_size
 from de_flow import flow_add, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_show, flow_stage_add
 
 
+def renamed(old, new, command):
+    def run(plugin_root, args):
+        print(f"de: `{old}` is renamed to `{new}`; the old name runs for one release.", file=sys.stderr)
+        return command(plugin_root, args)
+    return run
+
+
+# The old map names run for one release: each prints one line naming its new command.
+LEGACY = {
+    ("check", "map"): renamed("de check map", "de check blueprint", check_map),
+    ("map", "sync"): renamed("de map sync", "de blueprint sync", map_sync),
+    ("setup", "map"): renamed("de setup map", "de setup blueprint", setup_blueprint),
+}
+
 SUBCOMMANDS = {
     ("merge",): merge,
     ("check", "rulings"): check_rulings,
@@ -32,15 +46,16 @@ SUBCOMMANDS = {
     ("check", "version"): check_version,
     ("check", "walk"): check_walk,
     ("check", "handoff"): check_handoff,
-    ("check", "map"): check_map,
+    ("check", "blueprint"): check_map,
     ("check", "docs"): check_docs,
     ("check", "tests"): check_tests,
     ("check", "behind"): check_behind,
     ("check", "design-size"): check_design_size,
     ("bp",): run_blueprint,
     ("progress",): progress,
-    ("map", "sync"): map_sync,
+    ("blueprint", "sync"): map_sync,
     ("setup", "blueprint"): setup_blueprint,
+    **LEGACY,
     ("pages", "write"): pages_write,
     ("dispatch", "model"): dispatch_model,
     ("flow", "show"): flow_show,
@@ -56,13 +71,15 @@ SUBCOMMANDS = {
 def print_help(stream):
     print("Usage: de <subcommand>\n\nSubcommands:", file=stream)
     for command in SUBCOMMANDS:
-        print("  " + " ".join(command), file=stream)
+        if command not in LEGACY:
+            print("  " + " ".join(command), file=stream)
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
     print("de flow exit codes: 0 done, 1 check found a problem, 2 refused with nothing written (de flow --help)", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
     print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
-    print("de check map, de progress and de map sync exit 2 when the map packages are missing; de setup blueprint exits with npm's code", file=stream)
+    print("de check blueprint, de progress and de blueprint sync exit 2 when the map packages are missing; de setup blueprint exits with npm's code", file=stream)
+    print("old names de check map, de map sync and de setup map still run for one release", file=stream)
 
 
 def main(args, plugin_root):

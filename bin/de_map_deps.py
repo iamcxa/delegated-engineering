@@ -1,6 +1,11 @@
 import subprocess
 import sys
 
+
+def asks_help(args):
+    return bool(args) and args[0] in ("--help", "-h")
+
+
 MISSING = "de: the map packages are not installed; run `de setup blueprint`."
 
 

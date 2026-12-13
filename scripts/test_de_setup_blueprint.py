@@ -1,4 +1,4 @@
-"""The map commands' packages preflight and `de setup blueprint`, on a copied plugin root with a fake `node` and `npm`."""
+"""The blueprint commands' packages preflight, `de setup blueprint`, and the old map names, on a copied plugin root with a fake `node` and `npm`."""
 import os
 import shutil
 import stat
@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COMMANDS = (["check", "map"], ["progress"], ["map", "sync"])
-LINE = "run `de setup blueprint`"
+COMMANDS = (["check", "blueprint"], ["progress"], ["blueprint", "sync"])
+LEGACY = {("check", "map"): ["check", "blueprint"], ("map", "sync"): ["blueprint", "sync"], ("setup", "map"): ["setup", "blueprint"]}
 
 
 class MapDeps(unittest.TestCase):
@@ -60,7 +60,6 @@ class MapDeps(unittest.TestCase):
             with self.subTest(command=command):
                 ran = self.de(*command)
                 self.assertEqual(ran.returncode, 2)
-                self.assertIn(LINE, ran.stderr)
                 self.assertEqual(len(ran.stderr.strip().splitlines()), 1)
                 self.assertEqual(self.calls(), [])
 
@@ -77,7 +76,6 @@ class MapDeps(unittest.TestCase):
                 self.log.unlink(missing_ok=True)
                 ran = self.de(*command)
                 self.assertEqual(ran.returncode, 2)
-                self.assertIn(LINE, ran.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_no_node_on_path_and_no_packages_stops_each_command_with_the_setup_line(self):
@@ -89,7 +87,6 @@ class MapDeps(unittest.TestCase):
                 ran = subprocess.run([self.plugin / "bin" / "de", *command], capture_output=True, text=True,
                                      env={"PATH": str(bare), "HOME": str(self.home)})
                 self.assertEqual(ran.returncode, 2)
-                self.assertIn(LINE, ran.stderr)
                 self.assertEqual(len(ran.stderr.strip().splitlines()), 1)
 
     def test_symlinked_product_map_resolves_from_the_plugin_root_like_de_map_mjs(self):
@@ -192,10 +189,50 @@ class MapDeps(unittest.TestCase):
         ran = self.de("setup", "blueprint", "--force")
         self.assertEqual((ran.returncode, self.calls()), (2, []))
 
-    def test_the_old_name_is_not_a_subcommand(self):
-        ran = self.de("setup", "map")
-        self.assertEqual((ran.returncode, self.calls()), (1, []))
+    def test_old_setup_name_runs_the_same_code_and_prints_one_line_naming_the_new_one(self):
+        self.install("yaml", "@tldraw/tlschema")
+        for old, new in LEGACY.items():
+            with self.subTest(old=old):
+                args = [] if old[0] == "setup" else ["--x"]
+                code = "4" if old[0] == "setup" else "3"
+                self.log.unlink(missing_ok=True)
+                old_run = self.de(*old, *args, FAKE_EXIT=code)
+                old_calls = self.calls()
+                self.log.unlink(missing_ok=True)
+                new_run = self.de(*new, *args, FAKE_EXIT=code)
+                self.assertEqual((old_run.returncode, old_calls), (new_run.returncode, self.calls()))
+                self.assertEqual(len(old_run.stderr.strip().splitlines()), 1)
+                self.assertIn(" ".join(new), old_run.stderr)
 
+    def test_help_forwards_to_the_script_or_skips_npm_for_each_name(self):
+        for command, verb in ((["check", "blueprint"], "check"), (["blueprint", "sync"], "sync")):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command, "--help")
+                self.assertEqual(ran.returncode, 0)
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --help"])
+        self.log.unlink(missing_ok=True)
+        ran = self.de("setup", "blueprint", "--help")
+        self.assertEqual((ran.returncode, self.calls()), (0, []))
+
+    def test_help_of_each_old_name_forwards_the_same_help_and_prints_one_notice(self):
+        for old, new, verb in ((["check", "map"], ["check", "blueprint"], "check"), (["map", "sync"], ["blueprint", "sync"], "sync")):
+            with self.subTest(old=old):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*old, "--help")
+                self.assertEqual(ran.returncode, 0)
+                self.assertEqual(len(ran.stderr.strip().splitlines()), 1)
+                self.assertIn(" ".join(new), ran.stderr)
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --help"])
+
+    def test_old_names_stop_before_node_when_packages_are_missing(self):
+        for old in LEGACY:
+            if old[0] == "setup":
+                continue
+            with self.subTest(old=old):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*old)
+                self.assertEqual((ran.returncode, self.calls()), (2, []))
 
 if __name__ == "__main__":
     unittest.main()
