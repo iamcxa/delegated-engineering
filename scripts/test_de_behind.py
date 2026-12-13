@@ -146,6 +146,33 @@ class Behind(unittest.TestCase):
         self.run_check()
         self.assertEqual(read_settings(self.settings())["version"], "0.10.0")
 
+    def test_edge_pages_advance_in_order_to_the_release(self):
+        self.current_pages()
+        self.release("1.0.1-edge.2")
+        self.run_check()
+        self.assertEqual(read_settings(self.settings())["version"], "1.0.1-edge.2")
+        self.release("1.0.1-edge.10")
+        self.run_check()
+        self.assertEqual(read_settings(self.settings())["version"], "1.0.1-edge.10")
+        self.release("1.0.1-edge.9")
+        self.run_check()
+        self.assertEqual(read_settings(self.settings())["version"], "1.0.1-edge.10")
+        self.release("1.0.1")
+        self.run_check()
+        self.assertEqual(read_settings(self.settings())["version"], "1.0.1")
+        self.release("1.0.1-edge.11")
+        self.run_check()
+        self.assertEqual(read_settings(self.settings())["version"], "1.0.1")
+
+    def test_previous_release_picker_uses_only_lower_stable_tags(self):
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin/de_versions.py"), "0.7.1-edge.10"],
+            input="v0.6.9\nv0.7.0\nv0.7.1-edge.9\nv0.7.1\nv0.8.0\nvjunk\n",
+            text=True, capture_output=True, check=True,
+        )
+        # reader: .github/workflows/release-install.yml
+        self.assertEqual(run.stdout.split(), ["v0.7.0"])
+
     def test_no_pages_writes_nothing(self):
         self.project.mkdir()
         run = self.run_check()

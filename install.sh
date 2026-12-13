@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
-# Running it again updates what is installed. DE_REF=<tag or branch> pins the plugin and the panel to that revision (a commit is not accepted by the plugin's marketplace); a plugin registered at another source is removed and added again.
+# Running it again updates what is installed. The default channel is de-next from stable. Set DE_CHANNEL=edge for de-edge from next.
+# DE_REF=<tag or branch> pins the plugin and the panel to that revision; a plugin registered at another source is removed and added again.
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 # DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> selects a MODELS.md cell, default medium Claude).
 set -euo pipefail
@@ -13,37 +14,41 @@ if ! command -v claude >/dev/null 2>&1; then
   echo "Claude Code (claude) is not on PATH; install it first: https://claude.com/claude-code" >&2
   exit 1
 fi
-source_ref=
-if [ -n "${DE_REF:-}" ]; then
-  source_ref="#$DE_REF"
-  registered=$(claude plugin marketplace list --json | python3 -c '
+# See docs/adr/0007-two-release-channels.md.
+case "${DE_CHANNEL:-stable}" in
+  stable) marketplace=de-next; channel_ref=stable ;;
+  edge) marketplace=de-edge; channel_ref=next ;;
+  *) echo "DE_CHANNEL must be stable or edge" >&2; exit 1 ;;
+esac
+plugin="delegated-engineering@$marketplace"
+source_ref=${DE_REF:-$channel_ref}
+registered=$(claude plugin marketplace list --json | python3 -c '
 import json, sys
-entry = next((e for e in json.load(sys.stdin) if e.get("name") == "de-next"), None)
+entry = next((e for e in json.load(sys.stdin) if e.get("name") == sys.argv[1]), None)
 print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("ref") or ""))
-')
-  if [ -n "$registered" ] && [ "$registered" != "$repo#$DE_REF" ]; then
-    claude plugin marketplace remove de-next
-  fi
+' "$marketplace")
+if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
+  claude plugin marketplace remove "$marketplace"
 fi
-claude plugin marketplace add "$repo$source_ref"
-claude plugin marketplace update de-next
-claude plugin install delegated-engineering@de-next
-claude plugin update --scope user delegated-engineering@de-next
+claude plugin marketplace add "$repo#$source_ref"
+claude plugin marketplace update "$marketplace"
+claude plugin install "$plugin"
+claude plugin update --scope user "$plugin"
 
 user_install() {
   claude plugin list --json | python3 -c '
 import json, os, shlex, sys
-target = sys.argv[1]
-entries = [e for e in json.load(sys.stdin) if e["id"] == "delegated-engineering@de-next"]
+target, plugin = sys.argv[1:]
+entries = [e for e in json.load(sys.stdin) if e["id"] == plugin]
 if target and any(e["scope"] == "project" and os.path.realpath(e.get("projectPath", "")) == target for e in entries):
     sys.exit("A project-scope install in this project takes precedence over the updated one; no page or schedule was written.\n"
              "Remove it, then run this install again: cd " + shlex.quote(target)
-             + " && claude plugin uninstall delegated-engineering@de-next --scope project")
+             + " && claude plugin uninstall " + shlex.quote(plugin) + " --scope project")
 paths = [e["installPath"] for e in entries if e["scope"] == "user"]
 if not paths:
-    sys.exit("claude plugin list shows no user-scope delegated-engineering@de-next; no page or schedule was written.")
+    sys.exit(f"claude plugin list shows no user-scope {plugin}; no page or schedule was written.")
 print(paths[0])
-' "$1"
+' "$1" "$plugin"
 }
 installed=
 if [ -n "${DE_PROJECT:-}" ]; then

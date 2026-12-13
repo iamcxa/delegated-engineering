@@ -117,7 +117,7 @@ class Install(unittest.TestCase):
         run, _ = self.run_script(plugins=[self.installed("user")])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.de_calls(), [])
-        self.assertFalse([call for call in self.calls if "--json" in call.split() and call.startswith("claude")])
+        self.assertNotIn("claude plugin list --json", self.calls)
 
     def marketplace_calls(self):
         return [c for c in self.calls if c.startswith("claude plugin marketplace") and " list" not in c]
@@ -154,14 +154,27 @@ class Install(unittest.TestCase):
         self.assertEqual(self.marketplace_calls()[0], f"claude plugin marketplace {verb} {source}")
         self.assertFalse([c for c in self.calls if c.split()[:3] == ["claude", "plugin", "marketplace"] and "remove" in c.split()])
 
-    def test_without_a_ref_the_marketplace_lines_are_as_before(self):
+    def test_default_channel_moves_the_default_branch_registration_to_stable(self):
         run, _ = self.run_script(markets=[
-            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering", "ref": "v0.5.0"}])
+            {"name": "de-next", "source": "github", "repo": "iamcxa/delegated-engineering"}])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.marketplace_calls(), [
-            "claude plugin marketplace add iamcxa/delegated-engineering",
+            "claude plugin marketplace remove de-next",
+            "claude plugin marketplace add iamcxa/delegated-engineering#stable",
             "claude plugin marketplace update de-next"])
-        self.assertFalse([c for c in self.calls if c.startswith("claude plugin marketplace list")])
+
+    def test_edge_installs_the_edge_plugin_and_uses_its_pages(self):
+        folder = self.project()
+        edge = self.installed("user")
+        edge["id"] = "delegated-engineering@de-edge"
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge", "DE_PROJECT": str(folder)}, plugins=[edge])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.marketplace_calls(), [
+            "claude plugin marketplace add iamcxa/delegated-engineering#next",
+            "claude plugin marketplace update de-edge"])
+        self.assertIn(["claude", "plugin", "install", "delegated-engineering@de-edge"],
+                      [c.split() for c in self.calls])
+        self.assertEqual(self.de_calls(), [f"de@user pages write {folder.resolve()}"])
 
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()

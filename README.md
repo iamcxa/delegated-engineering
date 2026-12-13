@@ -33,14 +33,19 @@ Where each part lives and how the parts connect: [docs/architecture.md](docs/arc
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 
-It installs the Claude Code plugin, Blueprint (the `blueprint` command, from `product-map/install.sh`, which also installs it alone) and, when `paseo` is on PATH, the watcher panel (a Paseo plugin in `paseo-plugin/`). Running it again updates all three. By hand, in Claude Code:
+The installer defaults to `de-next`, the marketplace on the `stable` branch. To install `de-edge` from `next`, run:
 
-    /plugin marketplace add iamcxa/delegated-engineering
+    curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | DE_CHANNEL=edge bash
+
+Both commands install the Claude Code plugin, Blueprint (the `blueprint` command) and the watcher panel when Paseo is on PATH. Run the same command again to update. To choose a channel by hand in Claude Code:
+
+    /plugin marketplace add iamcxa/delegated-engineering#stable
     /plugin install delegated-engineering@de-next
 
-and for the panel, `paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin`.
+    /plugin marketplace add iamcxa/delegated-engineering#next
+    /plugin install delegated-engineering@de-edge
 
-The marketplace is named `de-next` so that it can stand beside an earlier install whose marketplace is named `delegated-engineering`. In a project, install it at project scope and turn the earlier plugin off there: the two share the plugin name and their skills would collide.
+Enable one copy of the plugin per project. The marketplace names let you choose the source, and both copies expose the same skills.
 
 ## Use in a project
 
