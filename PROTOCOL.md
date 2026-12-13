@@ -67,3 +67,5 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 **16** A new stage, rule or check states the pain it answers and the line it removes.
 
 **17** To keep separate model lists from drifting, every dispatch takes its model and reasoning from `MODELS.md` through `bin/de_dispatch.py`.
+
+**19** A first officer that ends a turn while its work is not finished ends it in one of four ways: it keeps working; it names what advances the work (a running worker or job by id, a scheduled wake-up, or a question it waits on by id, where the next step depends on that answer); it says the goal is finished and summarises what it did; or it stops on purpose, saying why and how to resume. Its own next step with nothing named to advance it is none of the four. This answers turns that ended on the speaker's own next step and stalled until the Captain noticed.
