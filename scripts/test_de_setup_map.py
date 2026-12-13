@@ -23,13 +23,14 @@ class MapDeps(unittest.TestCase):
         (self.plugin / "product-map").mkdir(parents=True)
         (self.plugin / "scripts").mkdir()
         (self.plugin / "scripts" / "de_map.mjs").write_text("")
+        shutil.copy(ROOT / "scripts" / "map_deps.mjs", self.plugin / "scripts")
         self.fake.mkdir()
         self.home.mkdir()
         self.log = base / "calls"
-        # The preflight's own `node -e` probe runs for real; only the subcommand's Node is faked.
+        # The preflight's map_deps.mjs probe runs for real; only the subcommand's Node is faked.
         real_node = shutil.which("node")
         self.assertIsNotNone(real_node, "the preflight probe needs Node on PATH")
-        self.script("node", f'if [ "$1" = "-e" ]; then exec "{real_node}" "$@"; fi\n'
+        self.script("node", f'case "$1" in *map_deps.mjs) exec "{real_node}" "$@" ;; esac\n'
                             f'echo "node $@" >> "{self.log}"\nexit ${{FAKE_EXIT:-0}}\n')
         self.script("npm", f'echo "npm $PWD $@" >> "{self.log}"\nexit ${{FAKE_EXIT:-0}}\n')
 
@@ -113,6 +114,7 @@ class MapDeps(unittest.TestCase):
         external = self.plugin.parent / "external"
         (external / "scripts").mkdir(parents=True)
         (external / "scripts" / "de_map.mjs").write_text("")
+        shutil.copy(ROOT / "scripts" / "map_deps.mjs", external / "scripts")
         (external / "product-map").mkdir()
         (external / "product-map" / "package.json").write_text("{}")
         for folder in (external / "node_modules" / "yaml", external / "product-map" / "node_modules" / "@tldraw" / "tlschema"):
@@ -127,6 +129,29 @@ class MapDeps(unittest.TestCase):
             with self.subTest(command=command):
                 self.log.unlink(missing_ok=True)
                 ran = self.de(*command, "--x")
+                self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
+
+    def test_symlinked_scripts_and_product_map_run_under_preserve_symlinks_main(self):
+        external = self.plugin.parent / "external"
+        (external / "scripts").mkdir(parents=True)
+        (external / "scripts" / "de_map.mjs").write_text("")
+        shutil.copy(ROOT / "scripts" / "map_deps.mjs", external / "scripts")
+        (external / "product-map").mkdir()
+        (external / "product-map" / "package.json").write_text("{}")
+        for package in ("yaml", "@tldraw/tlschema"):
+            folder = external / "product-map" / "node_modules" / package
+            folder.mkdir(parents=True)
+            (folder / "package.json").write_text('{"main": "index.js"}')
+            (folder / "index.js").write_text("module.exports = {};\n")
+        shutil.rmtree(self.plugin / "scripts")
+        shutil.rmtree(self.plugin / "product-map")
+        (self.plugin / "scripts").symlink_to(external / "scripts", target_is_directory=True)
+        (self.plugin / "product-map").symlink_to(external / "product-map", target_is_directory=True)
+        for command, verb in zip(COMMANDS, ("check", "progress", "sync")):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command, "--x", NODE_OPTIONS="--preserve-symlinks-main")
                 self.assertEqual((ran.returncode, ran.stderr), (0, ""))
                 self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
 
