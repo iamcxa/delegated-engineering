@@ -46,7 +46,7 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 **10** When the same problem is met a second time, stop before a third try and answer three questions: what is the pain now; is the work really aimed at that point (name the assumption both tries shared and test it); does this problem really need to be solved. Only then go on, re-align, ask, or drop it.
 
-**16** Before building, find what already exists for the work (a standard, a page, a term, an information architecture or an approved design, a tool, a design a closed task rejected) and build from it. A departure from what exists is the Captain's ruling, not the builder's choice.
+**18** Before building, read what already exists for the work: the baseline (`docs/architecture.md` and the pages under `docs/reference/` that claim the paths it touches), the standards, terms, information architecture and approved designs it names, and the existing tools. Build from them. A departure from what a page rules is decided first through a decision record in `docs/adr/`, then the page is updated.
 
 ## Merging
 
