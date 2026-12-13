@@ -113,7 +113,7 @@ This project's own risk surfaces, beside the ones the dev skill names and the AD
 
 ## Models
 
-Take the model and reasoning from the level in the scope's `Models:` line using `MODELS.md` at the plugin root. If no level is named, use `medium`.
+Take the model and reasoning from the level in the scope's `Models:` line using `MODELS.md` at the plugin root. If no level is named, use `medium`. A later small fix round follows the fix-round rule in `MODELS.md`.
 
 - Dispatch the build on Codex first.
 - Verify and review run in another family than the build (PROTOCOL 9).
