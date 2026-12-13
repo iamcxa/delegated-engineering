@@ -78,6 +78,16 @@ class DesignSizeTests(unittest.TestCase):
             self.skipTest('test user can search the directory despite mode 000')
         self.assertEqual(self.exit_status(str(self.root)), 2)
 
+    def test_a_design_folder_that_can_be_listed_but_not_searched_exits_two(self):
+        self.add('board/screen.html', 1_000_001)
+        self.index('board | Release preview |\n')
+        design = self.root / 'design'
+        self.addCleanup(design.chmod, 0o700)
+        design.chmod(0o644)
+        if os.access(design, os.X_OK):
+            self.skipTest('test user can search the directory despite its mode')
+        self.assertEqual(self.exit_status(str(self.root)), 2)
+
     def test_an_index_entry_that_cannot_be_read_exits_two(self):
         self.add('big/a.html', 1_000_001)
         (self.root / 'design/INDEX.md').symlink_to('missing.md')

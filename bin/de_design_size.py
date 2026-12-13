@@ -1,9 +1,17 @@
 """`de check design-size <root>`: hold each design folder over 1 MB until design/INDEX.md names its reason."""
 import os
+import stat
 from pathlib import Path
 
 LIMIT = 1_000_000
 SHOWN = 3
+
+
+def is_folder(path):
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except FileNotFoundError:
+        return False
 
 
 def files_under(folder):
@@ -19,7 +27,9 @@ def files_under(folder):
 
 def reasoned(design):
     index = design / "INDEX.md"
-    if not os.path.lexists(index):
+    try:
+        os.lstat(index)
+    except FileNotFoundError:
         return set()
     lines = index.read_text(encoding="utf-8").splitlines()
     rows = (line.split("|", 2) for line in lines)
@@ -38,7 +48,7 @@ def held(root):
     named = reasoned(design)
     found = []
     for folder in entries:
-        if not folder.is_dir() or folder.name in named:
+        if not is_folder(folder) or folder.name in named:
             continue
         files = sorted(files_under(folder), key=lambda item: (-item[1], item[0]))
         total = sum(size for _, size in files)
