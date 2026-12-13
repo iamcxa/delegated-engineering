@@ -16,7 +16,7 @@ Paseo agents are never touched: `--agents FILE` is a JSON list taken from the Pa
 `labels.task` is `<slug>` or whose `labels.pr` is one of the `--pr` numbers are printed as `archive`, for the first
 officer to archive. Without `--agents` the line says the agents were not checked.
 
-Exit 0 when every item was removed or named, 1 when a removal failed, 2 on a usage or repository error.
+Exit 0 when every item was removed or named, 1 when a removal failed, 2 on a usage or repository error, 3 when a workflow's state checkout is not checked out.
 """
 import argparse
 import json

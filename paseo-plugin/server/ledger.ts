@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import type { Ledger } from '../shared/bridge.ts';
+import type { Ledger } from '../shared/ledger.ts';
 
 // see docs/adr/0006-the-fleet-log-is-read-from-the-cards.md
 

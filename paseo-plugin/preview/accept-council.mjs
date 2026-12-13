@@ -3,9 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { previousDay, seedCouncilDemo, seedTimelineLoad } from './council-fixture.ts';
+import { seedCouncilDemo } from './council-fixture.ts';
 
 process.env.TZ = 'Asia/Singapore';
 const dependencies = process.env.WATCHER_PREVIEW_DEPS;
@@ -63,22 +62,6 @@ try {
     const { contract, run } = handlers.get(name);
     return contract.output.parse(await run(contract.input.parse(input), context));
   };
-  const at = performance.now();
-  const query = (scope) => invoke({ name: 'watcher.activity-page', input: { kind: 'newest', day,
-    scope: { choice: scope, archived: true, workspaceId: 'one', self: ['local'] } } });
-  assert.equal((await query('all')).total, 16);
-  console.log(`PASS bundled server: two unique roots, 15 card events + 1 journal row, cold ${Math.round(performance.now() - at)} ms`);
-
-  const load = join(folder, 'load');
-  await seedTimelineLoad(load, day);
-  entries.push({ id: 'load', projectId: 'project-load', projectRootPath: load, name: 'Demo load' });
-  const loadStart = performance.now();
-  const loadPage = await invoke({ name: 'watcher.activity-page', input: { kind: 'newest', day,
-    scope: { choice: 'workspace', archived: true, workspaceId: 'load', self: ['local'] } } });
-  assert.equal(loadPage.total, 83);
-  console.log(`PASS synthetic load: 83 events across five workflow pages, cold ${Math.round(performance.now() - loadStart)} ms`);
-  entries.pop();
-
   const client = await build({ absWorkingDir: root, stdin: { resolveDir: root, loader: 'tsx', contents: `
     import { createRoot } from 'react-dom/client';
     import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -118,14 +101,12 @@ try {
   await page.goto(url);
   const node = id => page.getByTestId(id);
   const cards = node('council-list').locator('[data-testid^="council-row-"]');
-  const activity = node('watcher-list').locator('[data-testid^="watcher-row-council/"]');
-  await activity.first().waitFor().catch(async error => {
+  await node('watcher-tab-council').click();
+  await cards.first().waitFor().catch(async error => {
     console.error('Visible preview:', await page.locator('body').innerText());
     throw error;
   });
-  assert.equal(await activity.count(), 11);
-  assert.ok(!(await activity.allTextContents()).some(text => text.includes('召不齊')));
-  await activity.filter({ hasText: '裁決 → 自己裁了 B' }).filter({ hasText: retry }).click();
+  await node('council-row-retry').click();
   await node('council-detail').waitFor();
   const detail = () => node('council-detail').innerText();
   assert.match(await detail(), /13 分（以紀錄時間算）/);
@@ -155,17 +136,6 @@ try {
   assert.match(await detail(), /4 分（以紀錄時間算）/);
   assert.doesNotMatch(await detail(), /審議中/);
   await node('council-back').click();
-  await node('watcher-tab-activity').click();
-  await activity.filter({ hasText: '召不齊' }).waitFor();
-  assert.equal(await activity.count(), 15);
-  assert.equal(new Set(await activity.evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')))).size, 15);
-  console.log('PASS all projects: scope survives tab change, archived unavailable card opens, mixed activity has no duplicate ids');
-  await node('watcher-date').click();
-  await node('watcher-date-entry').fill(previousDay(day));
-  await node('watcher-date-go').click();
-  await node('watcher-list').getByText('較早的示範紀錄').waitFor();
-  assert.equal(await activity.count(), 0);
-  console.log('PASS date switch: card-only day is reachable and excludes the other day');
   await node('watcher-tab-council').click();
   await node('council-row-split').waitFor();
 
@@ -174,12 +144,6 @@ try {
     await design.setContent(await readFile(process.env.WATCHER_DESIGN_HTML, 'utf8'));
     const style = (locator, properties) =>
       locator.evaluate((element, names) => names.map(name => getComputedStyle(element).getPropertyValue(name)), properties);
-    await node('watcher-tab-activity').click();
-    await node('watcher-date').click();
-    await page.getByRole('option', { name: '全部日期' }).click();
-    await activity.first().waitFor();
-    const activityStyle = ['padding-top', 'padding-left', 'column-gap', 'border-top-left-radius'];
-    assert.deepEqual(await style(activity.first(), activityStyle), await style(design.locator('.ev').first(), activityStyle));
     await node('watcher-tab-council').click();
     await node('council-row-retry').waitFor();
     await design.locator('[data-v="cou"]').click();

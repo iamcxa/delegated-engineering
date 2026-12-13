@@ -6,11 +6,11 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server.ts';
-import { bridgeCards } from '../shared/bridge.ts';
+import { fleetLedger } from '../shared/ledger.ts';
 
 const page = (...fields: string[]) => ['---', ...fields, '---', ''].join('\n');
 
-test('the Bridge read carries every closed card of every workflow under docs/ with its seat, and counts the rows without one', async t => {
+test('the ledger read carries every closed card of every workflow under docs/ with its seat, and counts the rows without one', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'demo-ledger-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const project = join(folder, 'project');
@@ -40,7 +40,7 @@ test('the Bridge read carries every closed card of every workflow under docs/ wi
   const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
   contribute({ handle: (contract: unknown, fn: (input: object, context: object) => Promise<unknown>) => handlers.set(contract, fn) } as unknown as PluginServerContext);
   const context = { paseo: { workspaces: { list: async () => ({ entries: [{ id: 'one', projectRootPath: project }] }) } } };
-  const { ledger } = bridgeCards.output.parse(await handlers.get(bridgeCards)!({ workspaceId: 'one' }, context));
+  const ledger = fleetLedger.output.parse(await handlers.get(fleetLedger)!({ workspaceId: 'one' }, context));
 
   assert.deepEqual(ledger.rows.map(row => [row.workflow, row.slug, row.completed, row.seat, row.goal, row.pr]), [
     ['learn', 'lesson', '2026-01-03T03:00:00Z', undefined, 'Lesson', undefined],

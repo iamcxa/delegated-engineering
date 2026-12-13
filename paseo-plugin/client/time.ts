@@ -47,16 +47,6 @@ export function healthStatus(health: { state: 'complete' | 'missing' | 'unreadab
   return now - Date.parse(health.finished) > 8 * 60_000 ? 'overdue' : 'recent';
 }
 
-export function reasonKey(reason?: string) {
-  switch (reason) {
-    case 'expired': return 'reasonExpired';
-    case 'target-gone': return 'reasonTargetGone';
-    case 'role-retired': return 'reasonRoleRetired';
-    case 'seat-holder-changed': return 'reasonSeatHolderChanged';
-    default: return undefined;
-  }
-}
-
 export function nextRelative(value: string, now: number, locale?: string): string | undefined {
   const minutes = Math.round((Date.parse(value) - now) / 60000);
   if (!Number.isFinite(minutes) || Math.abs(minutes) >= 7 * 24 * 60) return undefined;

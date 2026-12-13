@@ -100,6 +100,10 @@ export const MAP_ICONS = {
  sort: { labelKey: 'icon.sort', glyph: 'svg' },
  check: { labelKey: 'icon.check', glyph: 'svg' },
  close: { labelKey: 'icon.close', glyph: 'svg' },
+ focus: { labelKey: 'focus.label', glyph: 'svg' },
+ tree: { labelKey: 'view.tree', glyph: 'svg' },
+ path: { labelKey: 'path.label', glyph: 'svg' },
+ canvas: { labelKey: 'view.board', glyph: 'svg' },
  unplaced: { labelKey: 'type.unplaced', glyph: '◉' },
 } as const
 
@@ -174,6 +178,37 @@ function iconSvgPaths(name: MapIconName): ReactNode {
     <>
      <circle cx="11" cy="11" r="7" />
      <path d="m20 20-3.8-3.8" />
+    </>
+   )
+  case 'focus':
+   return (
+    <>
+     <path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" />
+     <circle cx="12" cy="12" r="2.5" />
+    </>
+   )
+  case 'path':
+   return (
+    <>
+     <circle cx="5" cy="18" r="2" />
+     <circle cx="19" cy="6" r="2" />
+     <path d="M7 18h4a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3" />
+    </>
+   )
+  case 'tree':
+   return (
+    <>
+     <rect x="9" y="3" width="6" height="5" rx="1" />
+     <rect x="3" y="16" width="6" height="5" rx="1" />
+     <rect x="15" y="16" width="6" height="5" rx="1" />
+     <path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
+    </>
+   )
+  case 'canvas':
+   return (
+    <>
+     <rect x="3" y="4" width="18" height="16" rx="2" />
+     <path d="M3 9h18" />
     </>
    )
   case 'legend':
@@ -468,6 +503,7 @@ export const MapButton = forwardRef<
   size?: 'sm' | 'md'
   icon?: MapIconName
   tooltip?: string
+  tooltipOpen?: boolean
  }
 >(function MapButton(
  {
@@ -477,6 +513,7 @@ export const MapButton = forwardRef<
   size = 'md',
   icon,
   tooltip,
+  tooltipOpen,
   children,
   onPointerDown,
   onPointerMove,
@@ -552,7 +589,7 @@ export const MapButton = forwardRef<
    {icon && <MapIcon name={icon} />}
    {children}
    {tooltip && label && (
-    <span role="tooltip" className="map-tooltip map-shared-surface" data-open={tipOpen ? 'true' : undefined}>
+    <span role="tooltip" className="map-tooltip map-shared-surface" data-open={tipOpen || tooltipOpen ? 'true' : undefined}>
      {label}
     </span>
    )}

@@ -49,14 +49,41 @@ def scalar(value):
     return value if value not in ("", "~", "null") else None
 
 
+def split_frontmatter(text):
+    """Frontmatter as Spacedock finds it: after an optional byte-order mark and empty lines a line of exactly three
+    dashes opens it, and the first later line that starts with three dashes or three dots followed by a space, a tab
+    or the line end closes it. None when there is no complete block. Given bytes, only the lines up to the close are
+    decoded, so a damaged byte in the body does not matter."""
+    block, opened = [], False
+    pieces = re.findall(rb"[^\n]*\n|[^\n]+", text) if isinstance(text, bytes) else re.findall(r"[^\n]*\n|[^\n]+", text)
+    for number, piece in enumerate(pieces):
+        line = piece.decode("utf-8") if isinstance(piece, bytes) else piece
+        bare = line.rstrip("\r\n")
+        if number == 0 and bare.startswith("\ufeff"):
+            bare = bare[1:]
+        if not opened:
+            if bare == "":
+                continue
+            if bare != "---":
+                return None
+            opened = True
+        elif re.match(r"(?:---|\.\.\.)(?:[ \t]|$)", bare):
+            return "".join(block).rstrip("\r\n")
+        else:
+            block.append(line)
+    return None
+
+
 def card(text):
-    block = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
-    if not block:
+    block = split_frontmatter(text)
+    if block is None:
         return None
     fields = {}
-    for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block[1], re.M):
+    for name, value in re.findall(r"^([\w-]+):[ \t]*(.*)$", block, re.M):
         fields[name] = scalar(value)
-    gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block[1], re.M)
+    if re.search(r"^[\"']?waiting[\"']?[ \t]*:", block, re.M):
+        fields["@waiting"] = "1"
+    gates = re.search(r"^gates:[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", block, re.M)
     attempts, decisions = [], []
     if gates:
         record, record_depth, attempt, attempt_row = [None], None, None, None
@@ -136,12 +163,12 @@ def definitions(raw_pages, ruby, cached):
         if key in cached:
             parsed[key] = cached[key]
         elif key not in missing:
-            frontmatter = re.match(rb"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", raw, re.S)
-            if frontmatter:
-                try:
-                    missing[key] = frontmatter[1].decode("utf-8")
-                except UnicodeDecodeError:
-                    pass
+            try:
+                frontmatter = split_frontmatter(raw)
+            except UnicodeDecodeError:
+                frontmatter = None
+            if frontmatter is not None:
+                missing[key] = frontmatter
     if ruby and missing:
         try:
             output = subprocess.run([ruby, "-rpsych", "-rdate", "-rjson", "-e", READ_DEFINITIONS],
@@ -308,11 +335,13 @@ def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
 
 
 def card_record(workflow, slug, fields, options, steps, updated):
-    return dict(slug=slug, workflow=workflow, steps=steps, options=options, **({"updated": updated} if updated else {}), **{
+    return dict(slug=slug, workflow=workflow, steps=steps, options=options, **({"updated": updated} if updated else {}),
+                **({"hasWaiting": True} if fields.get("@waiting") else {}), **{
         output: fields[key] for key, output in [
             ("title", "title"), ("asked_by", "askedBy"), ("applied_to", "appliedTo"),
             ("status", "status"), ("verdict", "verdict"), ("choice", "choice"),
-            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed")]
+            ("pr", "pr"), ("worktree", "worktree"), ("started", "started"), ("completed", "completed"),
+            ("owner", "owner")]
         if fields.get(key)
     })
 

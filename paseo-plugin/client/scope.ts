@@ -1,6 +1,5 @@
-import type { Identity } from '../shared/activity.ts';
-import { scopeKey, type ScopeRequest } from '../shared/scope.ts';
-import { connectedServer } from './events.ts';
+import type { Identity } from '../shared/recent.ts';
+import { connectedServer } from './catalog.ts';
 
 export type ScopeChoice = 'workspace' | 'repo' | 'all';
 export type Lookup = { state: 'found'; workspaceId: string; archived: boolean } | { state: 'unknown' } | { state: 'failed' };
@@ -11,6 +10,9 @@ export function classifyAgent(id: string, agent: { id: string; workspaceId?: str
   return agent && agent.id === id && agent.workspaceId
     ? { state: 'found', workspaceId: agent.workspaceId, archived: Boolean(agent.archivedAt) } : { state: 'unknown' };
 }
+
+// An agent id never contains "/", so host + "/" + id is unambiguous even when the host does.
+const scopeKey = (identity: Identity) => identity.host + '/' + identity.id;
 
 export const defaultScope = { choice: 'workspace' as ScopeChoice, archived: false };
 
@@ -25,24 +27,20 @@ export function agentLookup(identity: Identity, currentHost: string, hosts: Host
 }
 
 /**
- * What the page request carries for a scope: the choice, never agent ids; the server reads membership itself. Membership is each agent's
- * own workspace id, never its folder. `ready` is false until the first lookups have settled; an agent not yet looked up after that is
- * simply left out. `inScope` applies the same rule in memory, for Schedules, and is never sent; no key asks about a job with no agent.
+ * Which agents a scope keeps, for Schedules. Membership is each agent's own workspace id, never its folder. `ready` is false until
+ * the first lookups have settled; an agent not yet looked up after that is simply left out. `inScope` takes the key of an agent; a job
+ * with no agent (no key) is in All only.
  */
-export function scopeRequest({ choice, archived, agents, currentHost, hosts, lookups, ready, workspaceId, projectOf, panelProject }: {
+export function scheduleScope({ choice, archived, agents, currentHost, hosts, lookups, ready, workspaceId, projectOf, panelProject }: {
   choice: ScopeChoice; archived: boolean; agents: readonly Identity[]; currentHost: string; hosts: Hosts;
   lookups: ReadonlyMap<string, Lookup> | undefined; ready: boolean; workspaceId: string;
   projectOf: (workspaceId: string) => string | undefined; panelProject: string | undefined;
-}): { request: ScopeRequest; looking: boolean; failed: number; archivedHidden: number; inScope: (key?: string) => boolean } {
-  const label = hosts.find(host => host.serverId === currentHost)?.label;
-  const self = ['local', currentHost, ...(label !== undefined && hosts.filter(host => host.label === label).length === 1 ? [label] : [])];
-  const asked: ScopeRequest = { choice, workspaceId, ...(choice === 'repo' && panelProject !== undefined ? { projectId: panelProject } : {}), archived, self };
-  if (choice === 'all' && archived) return { request: asked, looking: false, failed: 0, archivedHidden: 0, inScope: () => true };
-  if (!ready) return { request: { pending: true }, looking: true, failed: 0, archivedHidden: 0, inScope: () => false };
+}): { looking: boolean; failed: number; inScope: (key?: string) => boolean } {
+  if (choice === 'all' && archived) return { looking: false, failed: 0, inScope: () => true };
+  if (!ready) return { looking: true, failed: 0, inScope: () => false };
   const keep = new Set<string>();
   const drop = new Set<string>();
   let failed = 0;
-  let archivedHidden = 0;
   for (const identity of agents) {
     const lookup = agentLookup(identity, currentHost, hosts, lookups);
     if (lookup?.state === 'failed') failed++;
@@ -51,14 +49,11 @@ export function scopeRequest({ choice, archived, agents, currentHost, hosts, loo
     const target = lookupRef(identity, currentHost, hosts);
     const inside = target?.serverId === currentHost && (choice === 'workspace' ? lookup.workspaceId === workspaceId
       : panelProject !== undefined && projectOf(lookup.workspaceId) === panelProject);
-    if (lookup.archived) {
-      drop.add(scopeKey(identity));
-      if (inside) archivedHidden++;
-    }
+    if (lookup.archived) drop.add(scopeKey(identity));
     if (inside && (archived || !lookup.archived)) keep.add(scopeKey(identity));
   }
   const inScope = (key?: string) => choice === 'all' ? key === undefined || !drop.has(key) : key !== undefined && keep.has(key);
-  return { request: asked, looking: false, failed, archivedHidden, inScope };
+  return { looking: false, failed, inScope };
 }
 
 /** A schedule's target is on the panel's own host; a job that starts a new agent has no agent and is in All only. */

@@ -11,8 +11,13 @@ import {
 import {
  cardTypeLabel, formatWarningInfo, LANGUAGE_OPTIONS, normalizeLocale, t,
 } from '../../lib/product-map-labels.mjs'
+import { MAX_ZOOM, MIN_ZOOM, TechTreeView, type TreeViewHandle } from './TechTreeView'
+import { CardChips } from './TechTreeChips'
+import { CardRelations } from './TechTreeRelations'
+import { ProductMapPathPanel } from './TechTreePath'
+import { refusalLine, type Link } from './dependency-lines'
 import {
- formatWorkloadDisplay, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
+ formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
 } from './product-map-note-tools'
 import {
  normalView, productMapControls, ProductMapBatchPanel, ProductMapCommandPalette,
@@ -26,6 +31,7 @@ import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
 import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
 import './product-map.css'
+import './tech-tree.css'
 
 const root = 'page:page' as TLPageId
 const orphanHeading = 'shape:product-unreachable' as TLShapeId
@@ -45,6 +51,7 @@ type SavePayload = {
 }
 type NewCard = { id: string; board: string; text: string }
 type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; pending?: boolean }
+type AgentView = { view: 'tree' | 'list' | 'canvas'; focus: string | null; targets: string[]; at: string }
 type BoardPath = TLPageId[]
 type Feedback = { kind: 'saving' | 'error' | 'pending' | 'saved'; text: string; code?: string }
 type Intent = { path: BoardPath; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
@@ -141,6 +148,22 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [pendingAssignCard, setPendingAssignCard] = useState<string | null>(null)
  const [searchQuery, setSearchQuery] = useState('')
  const [batchSettingsError, setBatchSettingsError] = useState('')
+ const [view, setView] = useState<'board' | 'tree'>('board')
+ const viewRef = useRef(view)
+ viewRef.current = view
+ const [treeSel, setTreeSel] = useState<string | null>(null)
+ const [focusCard, setFocusCard] = useState<string | null>(null)
+ const [focusHist, setFocusHist] = useState<string[]>([])
+ const [treeTool, setTreeTool] = useState<'select' | 'hand'>('select')
+ const [spaceHeld, setSpaceHeld] = useState(false)
+ const [pick, setPick] = useState<'path' | 'focus' | null>(null)
+ const [pickedTargets, setTargets] = useState<string[]>([])
+ const [treeZoom, setTreeZoom] = useState(1)
+ const treeRef = useRef<TreeViewHandle>(null)
+ const returnSelRef = useRef<string | null>(null)
+ const treeData = useValue('product map tree data', () => treeDataSignal(editor).get(), [editor])
+ // A target removed from the map by someone else drops out of the mode.
+ const targets = pickedTargets.filter(id => treeData.model.cards.some(card => card.id === id))
 
  const setOutlineOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
   setLeftPanel(prev => {
@@ -250,10 +273,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const moving = useRef(false)
  const meta = projectedNoteMeta(selection)
  useEffect(() => {
-  if (!detail || !selection || !meta?.placement || meta.card === detail.card) return
+  if (view === 'tree' || !detail || !selection || !meta?.placement || meta.card === detail.card) return
   if (detailDirtyRef.current || isBusy || editor.isIn('select.translating')) return
   setDetail({ id: selection.id, card: meta.card, board: meta.board, nonce: ++detailNonce.current })
- }, [detail?.card, selection?.id, meta?.card, meta?.placement, meta?.board, isBusy, editor, setDetail])
+ }, [view, detail?.card, selection?.id, meta?.card, meta?.placement, meta?.board, isBusy, editor, setDetail])
  const target = useValue('selected card board', () => {
   const id = meta && pageId(meta.card) as TLPageId
   return id && editor.getPage(id) ? id : undefined
@@ -286,6 +309,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    setLeftPanel(collapsedLeftForDetailRef.current)
    collapsedLeftForDetailRef.current = null
   }
+  if (viewRef.current === 'tree') setTreeSel(null)
   restoreDetailFocus()
  }, [setDetail])
 
@@ -766,7 +790,14 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
        { id: 'workload', label: mt('menu.editWorkload'), icon: 'workload', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'workload', trigger) },
        { id: 'batch', label: mt('menu.assignBatch'), icon: 'batch', disabled: locked, run: locked ? undefined : () => openDetail(shapeTarget, 'batch', trigger) },
       ]
-  return [
+  const treeOnly: MenuAction[] = viewRef.current === 'tree'
+   ? [
+      { id: 'focus', label: mt('focus.label'), icon: 'focus' as const, disabled: shapeMeta.card === focusCard, run: () => enterFocus(shapeMeta.card) },
+      { id: 'path', label: pathActionLabel(shapeMeta.card), icon: 'path' as const, run: () => pathAction(shapeMeta.card) },
+     ]
+   : []
+  const actions: MenuAction[] = [
+   ...treeOnly,
    {
     id: 'open',
     label: mt('icon.board'),
@@ -778,6 +809,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
       detailDirtyRef.current = false
       clearMobileDetailHistory()
      }
+     if (viewRef.current === 'tree') leaveTree()
      request({ path: [...boards, pageId(shapeMeta.card) as TLPageId] })
     },
    },
@@ -824,6 +856,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     } : undefined,
    },
   ]
+  return viewRef.current === 'tree' ? actions.filter(action => action.id !== 'add-child') : actions
  }
 
  useEffect(() => {
@@ -897,7 +930,323 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
  }
 
+ const placementOf = (card: string) => projected.find(info => info.card === card && info.placement)
+ const selectTreeCard = (card: string | null) => {
+  if (card === null) {
+   setTreeSel(null)
+   closeDetail()
+   return
+  }
+  const info = placementOf(card)
+  if (!info?.placement) return
+  setTreeSel(card)
+  openDetail(shapeId(info.placement) as TLShapeId)
+ }
+ const enterFocus = (card: string) => {
+  if (!placementOf(card)) return
+  if (focusCard === null && !targets.length) returnSelRef.current = treeSel
+  else if (focusCard !== null && focusCard !== card) setFocusHist(hist => [...hist, focusCard])
+  setTargets([])
+  setFocusCard(card)
+  selectTreeCard(card)
+ }
+ // 前置路徑 opens on its list: no card selected, and the targets are the whole state of the mode.
+ const enterPath = (next: string[]) => {
+  const cards = next.filter(card => placementOf(card))
+  if (!cards.length) return
+  if (focusCard === null && !targets.length) returnSelRef.current = treeSel
+  if (viewRef.current !== 'tree') switchView('tree')
+  setFocusCard(null)
+  setFocusHist([])
+  setTargets(cards)
+  setTreeSel(null)
+  closeDetail()
+ }
+ const toggleTarget = (card: string) => {
+  const next = targets.includes(card) ? targets.filter(id => id !== card) : [...targets, card]
+  if (next.length) enterPath(next)
+  else backToTree()
+ }
+ const backToTree = () => {
+  const sel = returnSelRef.current
+  setTargets([])
+  setFocusCard(null)
+  setFocusHist([])
+  returnSelRef.current = null
+  selectTreeCard(sel)
+ }
+ const stepBack = () => {
+  const previous = focusHist.at(-1)
+  if (!previous) return
+  setFocusHist(hist => hist.slice(0, -1))
+  setFocusCard(previous)
+  selectTreeCard(previous)
+ }
+ useEffect(() => {
+  if (view !== 'tree' || !targets.length) return
+  const timer = window.setTimeout(() => treeRef.current?.reveal(targets[targets.length - 1]), 60)
+  return () => window.clearTimeout(timer)
+ }, [view, targets.join('\n')])
+ useEffect(() => {
+  if (view !== 'tree' || !detail) return
+  setTreeSel(detail.card)
+ }, [view, detail?.card])
+ useEffect(() => {
+  if (view !== 'tree' || !treeSel) return
+  // after the panel has taken its width, slide the tree just far enough to uncover the selected card
+  const timer = window.setTimeout(() => treeRef.current?.reveal(treeSel), 60)
+  return () => window.clearTimeout(timer)
+ }, [view, treeSel])
+ const canFocus = view === 'tree' && treeSel !== null && treeSel !== focusCard
+ const focusSelected = () => { if (canFocus && treeSel) enterFocus(treeSel) }
+ const hand = view === 'tree' && (treeTool === 'hand' || spaceHeld)
+ const selectTool = () => { setPick(null); setTreeTool('select') }
+ const handTool = () => { setPick(null); setTreeTool('hand') }
+ const startPick = (kind: 'path' | 'focus') => { setTreeTool('select'); setPick(current => current === kind ? null : kind) }
+ const focusKey = () => { if (treeSel) focusSelected(); else startPick('focus') }
+ const pathKey = () => {
+  if (targets.length) { if (treeSel) toggleTarget(treeSel); else startPick('path'); return }
+  const card = treeSel ?? focusCard
+  if (card) enterPath([card])
+  else startPick('path')
+ }
+ const choosePick = (card: string) => {
+  setPick(null)
+  if (pick === 'focus') enterFocus(card)
+  else toggleTarget(card)
+ }
+ useEffect(() => setPick(null), [view, treeSel, focusCard, targets.join('\n')])
+ useEffect(() => {
+  if (view === 'tree') return
+  setTreeTool('select')
+  setSpaceHeld(false)
+ }, [view])
+ const leaveTree = () => {
+  viewRef.current = 'board'
+  setView('board')
+  setTargets([])
+  setFocusCard(null)
+  setFocusHist([])
+  returnSelRef.current = null
+ }
+ const switchView = (next: 'board' | 'tree') => {
+  if (next === viewRef.current) return
+  if (next === 'tree') {
+   const carried = detailRef.current?.card ?? meta?.card ?? null
+   setTreeSel(carried && placementOf(carried) ? carried : null)
+   editor.selectNone()
+   setView('tree')
+   return
+  }
+  const carried = treeSel
+  leaveTree()
+  const info = carried ? placementOf(carried) : undefined
+  if (info?.placement) goTo(pageTrailForBoard(info.board), shapeId(info.placement) as TLShapeId, true)
+ }
+ const pathActionLabel = (card: string) => !targets.length ? mt('path.label') : targets.includes(card) ? mt('path.removeTarget') : mt('path.addTarget')
+ const pathAction = (card: string) => { if (targets.length) toggleTarget(card); else enterPath([card]) }
+ const treeMenu = (card: string, trigger: HTMLElement) => {
+  const info = placementOf(card)
+  if (!info?.placement) return
+  const placement = info.placement
+  selectTreeCard(card)
+  // The menu is placed beside the card, once the panel has its width and the map has slid.
+  window.setTimeout(() => {
+   treeRef.current?.reveal(card, true)
+   const at = trigger.getBoundingClientRect()
+   const detailLeft = roomRoot?.querySelector('.product-map-detail')?.getBoundingClientRect().left ?? window.innerWidth
+   const x = at.right + 240 <= detailLeft - 8 ? at.right + 12 : Math.max(8, at.left - 240)
+   setMenu({ id: shapeId(placement) as TLShapeId, x, y: at.top, boards: pageTrailForBoard(info.board), trigger })
+  }, 80)
+ }
+ const setZoomStep = (delta: number) => setTreeZoom(zoom => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round((zoom + delta) * 10) / 10)))
+ const agentView = useValue('product map agent view', () => editor.getDocumentSettings().meta.blueprintView as AgentView | undefined, [editor])
+ // Seeded with what the room already holds, so opening the page does not replay an earlier switch.
+ const appliedAtRef = useRef(agentView?.at ?? '')
+ const [detailHeld, setDetailHeld] = useState(false)
+ const [agentNotice, setAgentNotice] = useState<{ label: string; before: {
+  view: 'board' | 'tree'; treeSel: string | null; focusCard: string | null; focusHist: string[]; targets: string[];
+  leftPanel: 'list' | 'batch' | null; returnSel: string | null; detail: string | null
+ } } | null>(null)
+ const titleOf = (card: string) => placementOf(card)?.renderedText ?? card
+ const applyAgentView = ({ view: next, focus, targets: wanted }: AgentView) => {
+  const cards = (focus ? [focus] : wanted).filter(card => placementOf(card))
+  if ((focus || wanted.length) && !cards.length) return
+  const before = { view, treeSel, focusCard, focusHist, targets, leftPanel, returnSel: returnSelRef.current, detail: detailRef.current?.card ?? null }
+  let label: string
+  if (next === 'list') {
+   if (leftPanel !== 'list') toggleLeftPanel('list')
+   label = mt('outline.aria')
+  } else if (next === 'canvas') {
+   switchView('board')
+   label = mt('view.board')
+  } else if (focus) {
+   switchView('tree')
+   enterFocus(focus)
+   label = mt('agent.focus', { name: titleOf(focus) })
+  } else if (cards.length) {
+   enterPath(cards)
+   label = mt('agent.path', { name: cards.map(titleOf).join(userLocale === 'zh-TW' ? '、' : ', ') })
+  } else {
+   switchView('tree')
+   setTargets([])
+   setFocusCard(null)
+   setFocusHist([])
+   returnSelRef.current = null
+   label = mt('view.tree')
+  }
+  setAgentNotice({ label, before })
+ }
+ const agentHeld = detailHeld || createForm !== null || isBusy
+ useEffect(() => {
+  if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return
+  appliedAtRef.current = agentView.at
+  applyAgentView(agentView)
+ }, [agentView, agentHeld])
+ const undoAgentView = () => {
+  if (!agentNotice) return
+  const { before } = agentNotice
+  setAgentNotice(null)
+  if (before.view === 'board') {
+   if (viewRef.current === 'tree') leaveTree()
+  } else if (viewRef.current !== 'tree') {
+   editor.selectNone()
+   viewRef.current = 'tree'
+   setView('tree')
+  }
+  const info = before.detail ? placementOf(before.detail) : undefined
+  if (info?.placement) openDetail(shapeId(info.placement) as TLShapeId)
+  else closeDetail()
+  if (before.view === 'tree') {
+   setTargets(before.targets)
+   setFocusCard(before.focusCard)
+   setFocusHist(before.focusHist)
+   setTreeSel(before.treeSel)
+   returnSelRef.current = before.returnSel
+  }
+  setLeftPanel(before.leftPanel)
+ }
+ const treeControls = {
+  mode: view,
+  set: switchView,
+  zoom: {
+   percent: treeZoom * 100,
+   floor: treeZoom <= 1,
+   ceiling: treeZoom >= MAX_ZOOM,
+   zoomIn: () => setZoomStep(0.1),
+   zoomOut: () => setZoomStep(-0.1),
+   fit: () => { setTreeZoom(1); treeRef.current?.fit() },
+   toSelection: treeSel ? () => treeRef.current?.reveal(treeSel) : undefined,
+  },
+  path: targets.length > 0,
+  tool: { hand, select: selectTool, move: handTool },
+  focus: {
+   disabled: treeSel !== null && !canFocus,
+   picking: pick === 'focus',
+   tooltip: pick === 'focus' ? mt('pick.prompt') : treeSel && !canFocus ? mt('focus.shelfAlready') : mt('focus.shelf'),
+   run: focusKey,
+  },
+  pathTool: {
+   picking: pick === 'path',
+   tooltip: pick === 'path' ? mt('pick.prompt') : !targets.length ? mt('path.shelf') : treeSel && targets.includes(treeSel) ? mt('path.shelfRemove') : mt('path.shelfAdd'),
+   run: pathKey,
+  },
+ }
+
+ useEffect(() => {
+  if (view !== 'tree') return
+  const typing = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]'))
+  const textField = (event: KeyboardEvent) => Boolean((event.target as HTMLElement | null)?.closest('textarea, select, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"])'))
+  // tldraw binds F, H, V and Space; the 全圖 view owns them while it is open, so they are taken before tldraw sees them.
+  const onToolKey = (event: KeyboardEvent) => {
+   const key = event.key.toLowerCase()
+   if (event.isComposing || (key === ' ' ? textField : typing)(event) || event.metaKey || event.ctrlKey || event.altKey) return
+   const run = key === ' ' ? () => setSpaceHeld(true) : key === 'v' ? selectTool : key === 'h' ? handTool : key === 'f' ? focusKey : key === 'p' ? pathKey
+    : key === 'escape' && pick ? () => setPick(null) : null
+   if (!run) return
+   // A popup menu or a dialog covers the drawing: Space and Esc are its own, and the letters must not reach tldraw either.
+   if ((event.target as HTMLElement | null)?.closest('.map-popover, [role="menu"], [role="listbox"], [aria-modal="true"], dialog, .tlui-dialog__content')) {
+    if (key !== ' ' && key !== 'escape') event.stopPropagation()
+    return
+   }
+   event.preventDefault()
+   event.stopPropagation()
+   if (!event.repeat) run()
+  }
+  const onKeyUp = (event: KeyboardEvent) => {
+   if (event.key !== ' ' || !spaceHeld) return
+   event.preventDefault()
+   setSpaceHeld(false)
+  }
+  const onBlur = () => setSpaceHeld(false)
+  const onEscape = (event: KeyboardEvent) => {
+   if (event.defaultPrevented || event.isComposing || event.key !== 'Escape' || typing(event)) return
+   if (treeTool === 'hand') { setTreeTool('select'); return }
+   if (detailRef.current) { closeDetail(); return }
+   if (targets.length) { backToTree(); return }
+   if (!focusCard) return
+   if (focusHist.length) stepBack()
+   else backToTree()
+  }
+  window.addEventListener('keydown', onToolKey, true)
+  window.addEventListener('keyup', onKeyUp, true)
+  window.addEventListener('blur', onBlur)
+  window.addEventListener('keydown', onEscape)
+  return () => {
+   window.removeEventListener('keydown', onToolKey, true)
+   window.removeEventListener('keyup', onKeyUp, true)
+   window.removeEventListener('blur', onBlur)
+   window.removeEventListener('keydown', onEscape)
+  }
+ })
+
  const paletteCommands: CommandPaletteCommandItem[] = [
+  {
+   id: 'path-selected',
+   label: treeSel ? mt('cmd.pathSelected', { action: pathActionLabel(treeSel) }) : mt('path.label'),
+   icon: 'path',
+   shortcut: 'P',
+   disabled: view !== 'tree',
+   run: pathKey,
+  },
+  {
+   id: 'tool-hand',
+   label: mt('tree.handName'),
+   icon: 'move',
+   shortcut: 'H',
+   disabled: view !== 'tree',
+   run: handTool,
+  },
+  {
+   id: 'tool-select',
+   label: mt('icon.select'),
+   icon: 'select',
+   shortcut: 'V',
+   disabled: view !== 'tree',
+   run: selectTool,
+  },
+  {
+   id: 'view-tree',
+   label: mt('cmd.viewTree'),
+   icon: 'tree',
+   disabled: view === 'tree',
+   run: () => switchView('tree'),
+  },
+  {
+   id: 'view-board',
+   label: mt('cmd.viewBoard'),
+   icon: 'canvas',
+   disabled: view === 'board',
+   run: () => switchView('board'),
+  },
+  {
+   id: 'focus-selected',
+   label: mt('cmd.focusSelected'),
+   icon: 'focus',
+   shortcut: 'F',
+   disabled: !canFocus,
+   run: focusSelected,
+  },
   {
    id: 'toggle-list',
    label: mt('cmd.toggleList'),
@@ -945,6 +1294,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    setPendingSwitch(null)
    detailDirtyRef.current = false
   }
+  if (viewRef.current === 'tree') {
+   selectTreeCard(targetCard.id)
+   return
+  }
   const zoom = Math.min(editor.getZoomLevel(), 0.85)
   request({ path: targetCard.pages.length ? targetCard.pages : [root] })
   setTimeout(() => {
@@ -953,6 +1306,24 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    editor.select(targetCard.shapeId)
    editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
   }, 150)
+ }
+
+ // The server patches the room document on success, which redraws both views; '' means the map changed.
+ const editDependency = async (action: 'depend' | 'undepend', link: Link, me?: string) => {
+  try {
+   await mapRequest(action, link)
+   return ''
+  } catch (error) {
+   return refusalLine(error, link, treeData.model.cards, userLocale, me)
+  }
+ }
+
+ // On a 白板 the open panel follows the canvas selection, so going to the card is enough.
+ const selectRelated = (card: string) => {
+  const item = paletteCards.find(entry => entry.id === card)
+  if (!item) return
+  if (viewRef.current === 'tree') selectTreeCard(card)
+  else goTo(item.pages.length ? item.pages : [root], item.shapeId, true)
  }
 
  useLayoutEffect(() => {
@@ -1004,6 +1375,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     setQuery: setSearchQuery,
    },
    outline: { open: outlineOpen, toggle: () => toggleLeftPanel('list') },
+   view: treeControls,
    batch: {
     open: batchOpen,
     toggle: () => toggleLeftPanel('batch'),
@@ -1041,6 +1413,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  const goTo = (next: TLPageId[], select?: TLShapeId, keepOutline = false) => {
   if (select && (busy.current || creating.current)) return
+  if (viewRef.current === 'tree') {
+   const card = select ? projectedNoteMeta(editor.getShape(select))?.card : undefined
+   if (card) { selectTreeCard(card); return }
+   leaveTree()
+  }
   const zoom = Math.min(editor.getZoomLevel(), 0.85)
   if (!keepOutline && matchMedia('(max-width: 700px)').matches) setOutlineOpen(false)
   request({ path: next.length ? next : [root] })
@@ -1232,12 +1609,33 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
       setCardSaveState(detailMeta.card, { busy: false, pendingPublish: false })
      }
     }}
+    chips={<CardChips chips={treeData.chips[detailMeta.card]} locale={userLocale} />}
+    relations={<CardRelations model={treeData.model} chips={treeData.chips} types={treeData.types} card={detailMeta.card} locale={userLocale}
+     readonly={locked} subtreeOf={view === 'tree' && detailMeta.card === focusCard ? focusCard : null} onSelect={selectRelated}
+     onDepend={(link, me) => editDependency('depend', link, me)} onUndepend={(link, me) => editDependency('undepend', link, me)} />}
+    treeActions={view === 'tree' ? <section aria-label={mt('view.onTreeAria')}>
+     <h3>{mt('view.onTree')}</h3>
+     <div className="product-map-detail-buttons">
+      <MapButton icon="focus" data-testid="product-map.detail-focus" disabled={detailMeta.card === focusCard}
+       title={detailMeta.card === focusCard ? mt('focus.shelfAlready') : undefined}
+       onClick={() => enterFocus(detailMeta.card)}>{mt('focus.label')}</MapButton>
+      <MapButton icon="path" data-testid="product-map.detail-path" onClick={() => pathAction(detailMeta.card)}>{pathActionLabel(detailMeta.card)}</MapButton>
+     </div>
+    </section> : undefined}
+    backLink={view === 'tree' && targets.length > 0
+     ? <button type="button" className="tt-link tt-backlink" data-testid="tech-tree.back-to-path" onClick={closeDetail}>{mt('path.backToList')}</button>
+     : undefined}
+    onHold={setDetailHeld}
     onClose={closeDetail} />}
+
+   {view === 'tree' && targets.length > 0 && !detail && <ProductMapPathPanel model={treeData.model} chips={treeData.chips} types={treeData.types}
+    targets={targets} locale={userLocale} onSelect={card => { selectTreeCard(card) }} />}
 
    <ProductMapCommandPalette
     open={commandPaletteOpen}
     cards={paletteCards}
     commands={paletteCommands}
+    cardAction={{ label: pathActionLabel, run: card => pathAction(card.id) }}
     onSelectCard={selectCardFromPalette}
     onClose={() => setCommandPaletteOpen(false)}
    />
@@ -1252,11 +1650,23 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
 
+  {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
+   locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}
+   onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu}
+   targets={targets} onToggleTarget={toggleTarget} readonly={locked}
+   onLink={link => editDependency('depend', link)} onUnlink={link => editDependency('undepend', link)}
+   hand={hand} pick={pick} onPick={choosePick} onTogglePick={() => startPick('path')} onCancelPick={() => setPick(null)} />}
+
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
    {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}
-   {empty && !loadError && <span>{mt('board.empty')}</span>}
+   {empty && view !== 'tree' && !loadError && <span>{mt('board.empty')}</span>}
    {readonly && <span>{mt('board.readonly')}</span>}
    {loadError && <div role="alert">{loadError} <MapButton size="sm" onClick={reload}>{mt('board.retryOpen')}</MapButton></div>}
+   {agentNotice && <div role="status" className="product-map-edit" data-testid="product-map.agent-notice">
+    <span>{mt('agent.switched', { name: agentNotice.label })}</span>
+    <MapButton size="sm" data-testid="product-map.agent-undo" onClick={undoAgentView}>{mt('agent.undo')}</MapButton>
+    <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('agent.dismiss')} title={mt('agent.dismiss')} onClick={() => setAgentNotice(null)} />
+   </div>}
    {full && !loadError && <span id="product-map-full" role="status">{mt('board.capacityReached', { limit: pageLimit })}</span>}
    {createForm && !listCreate && !locked && <form id="product-map-create" className="product-map-edit product-map-create" onSubmit={event => {
     event.preventDefault()
