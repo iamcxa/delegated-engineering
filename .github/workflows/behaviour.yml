@@ -110,15 +110,15 @@ jobs:
           slice=$(bp add --parent "$bet" --text Slice --key slice --apply | card_id)
           cards=docs/dev/.spacedock-state
           printf -- '---\ntitle: Linked task\nstatus: scope\nmap: [%s]\n---\n' "$slice" > "$cards/linked-task.md"
-          rc=0; "$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md" > check.txt 2>&1 || rc=$?; echo "$rc" > check.rc
+          rc=0; "$INSTALL_PATH/bin/de" check blueprint --map map.json "$cards/linked-task.md" > check.txt 2>&1 || rc=$?; echo "$rc" > check.rc
           rc=0; "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" > progress.txt 2>&1 || rc=$?; echo "$rc" > progress.rc
           cat progress.txt
           spacedock status --workflow-dir docs/dev --set linked-task status=build
-          rc=0; first=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
+          rc=0; first=$("$INSTALL_PATH/bin/de" blueprint sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
           echo "$rc" > first.rc
           echo "$first"
           cp map.json map-after-first.json
-          rc=0; second=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
+          rc=0; second=$("$INSTALL_PATH/bin/de" blueprint sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
           echo "$rc" > second.rc
           echo "$second"
           printf '%s\n' "$first" > first.txt

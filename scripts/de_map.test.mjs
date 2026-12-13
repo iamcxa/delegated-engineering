@@ -96,7 +96,7 @@ test('progress lists missing links, not valid links outside the requested subtre
   assert.doesNotMatch(result.stdout, /outside-task|unlinked|outcome-a/)
 })
 
-test('de check map and its legacy entry point preserve map-check results', t => {
+test('de check blueprint and the old de check map preserve map-check results', t => {
   const { map, put, run } = scratch(t)
   const good = put('good.md', 'map: [slice-a, slice-b]')
   const unknown = put('unknown.md', 'map: [missing]')
@@ -111,10 +111,16 @@ test('de check map and its legacy entry point preserve map-check results', t => 
   ]) {
     const flags = ['--map', ...args]
     const legacy = run(process.execPath, join(root, 'scripts/map_check.mjs'), ...flags)
-    const result = run(de, 'check', 'map', ...flags)
+    const result = run(de, 'check', 'blueprint', ...flags)
     assert.equal(result.status, code, result.stderr)
     assert.match(result.stdout + result.stderr, diagnostic)
     assert.deepEqual(result, legacy)
+    const old = run(de, 'check', 'map', ...flags)
+    assert.equal(old.status, code)
+    assert.equal(old.stdout, result.stdout)
+    const [notice, ...rest] = old.stderr.split('\n')
+    assert.match(notice, /de check blueprint/)
+    assert.equal(rest.join('\n'), result.stderr)
     assert.equal(result.stdout.includes('good.md: ok'), args.includes(good) && !args[0].endsWith('.missing'))
   }
 })
@@ -195,12 +201,12 @@ async function syncScratch(t, states = {}) {
   const task = (name, yaml, body = '') => writeFileSync(join(base.cards, name), `---\n${yaml}\n---\n\n${body}`)
   const fixture = {
     ...base,
-    sync: (...flags) => base.run(de, 'map', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, ...flags),
+    sync: (...flags) => base.run(de, 'blueprint', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, ...flags),
     syncWithEditBetween: (state, id) => {
       const hook = join(dir, 'interleave.cjs')
       writeFileSync(hook, INTERLEAVE)
       const env = { ...process.env, NODE_OPTIONS: `--require=${hook}`, TEST_BLUEPRINT: join(root, 'product-map/cli/blueprint.mjs'), TEST_MAP: base.map, TEST_SERVICE: `http://127.0.0.1:${port}`, TEST_CARD: id, TEST_STATE: state }
-      const result = spawnSync(de, ['map', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, '--apply'], { encoding: 'utf8', cwd: dir, env })
+      const result = spawnSync(de, ['blueprint', 'sync', '--map', base.map, '--cards', base.cards, '--service', `http://127.0.0.1:${port}`, '--apply'], { encoding: 'utf8', cwd: dir, env })
       if (result.error) throw result.error
       return { status: result.status, stdout: result.stdout, stderr: result.stderr }
     },
@@ -242,7 +248,7 @@ test('sync gives each linked leaf card the state its task records say, and lists
   const f = await syncScratch(t)
   fillTasks(f)
   const result = f.sync('--apply')
-  console.log('de map sync --apply (exit %d)\n%s', result.status, result.stdout)
+  console.log('de blueprint sync --apply (exit %d)\n%s', result.status, result.stdout)
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-scope'].map(f.state),
     ['in-progress', 'agent-observed', 'in-progress', 'person-observed', 'in-progress', null])
@@ -296,9 +302,9 @@ test('sync never lowers done or person-observed, and lists a parent, a missing c
 
 test('sync --help exits 0 and a missing flag exits 2', async t => {
   const f = await syncScratch(t)
-  const help = f.run(de, 'map', 'sync', '--help')
+  const help = f.run(de, 'blueprint', 'sync', '--help')
   assert.equal(help.status, 0)
-  const bad = f.run(de, 'map', 'sync', '--map', f.map)
+  const bad = f.run(de, 'blueprint', 'sync', '--map', f.map)
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /--cards/)
 })
