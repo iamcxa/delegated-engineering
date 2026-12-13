@@ -57,6 +57,7 @@ jobs:
           done
           python3 - <<'PY'
           import os
+          import re
           import subprocess
           import sys
 
@@ -69,7 +70,7 @@ jobs:
               print("\n".join(actual), flush=True)
               if workflow in expected:
                   prefix = f"docs/{workflow}/README.md: stage {expected[workflow]}: "
-                  matches = [line for line in actual if line.startswith(prefix) and "feedback-to" in line[len(prefix):]]
+                  matches = [line for line in actual if line.startswith(prefix) and re.search(r"(?<![\w-])feedback-to(?![\w-])", line[len(prefix):])]
                   extra = [line for line in actual if line not in matches]
                   if len(matches) != 3:
                       print(f"{workflow}: expected 3 diagnostics, got {len(matches)}", flush=True)
