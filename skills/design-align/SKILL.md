@@ -27,7 +27,7 @@ A part with nothing to read or open says so.
 
 ## 1. When to enter
 
-Text a script or command prints for him to read is something he sees; a change he cannot see or read (a refactor, an internal rename) is not. Go on only if the work changes what he sees and no design he said yes to exists; otherwise leave, with one line why. A proof of concept, as he calls it, leaves too. A way out owes none of answers 2 to 6.
+Text a script or command prints for him to read is something he sees; a change he cannot see or read (a refactor, an internal rename) is not. Go on only if the work changes what he sees and no design he said yes to exists; otherwise leave, with one line why. The exception: when he questions the look or motion of something already built, enter at ladder step 3 before any rebuild; a design-director ruling or a token mapping does not stand in for his yes to a clickable mock-up. Default to one component, rendered the same for every role; a difference between roles needs a named privacy reason, which he confirms. A proof of concept, as he calls it, leaves too. A way out owes none of answers 2 to 6.
 
 ## 2. A real case
 
@@ -46,7 +46,7 @@ An ask from part 2 or 3 comes first, in words. The first design question after i
 - Ladder step 1: the start (answer 4).
   - A screen designed for the first time starts with its information architecture (IA): settle the things on it in conversation, no picture, file or worker. Tell him each thing it holds and where it is made, edited, moved and shown; ask whether that is all. Settled only when he says that is all and adds nothing; a reply that adds, refuses, or does not say so is not.
   - A change to an existing screen starts from a capture of it running, with everything it does today kept or named as removed. The capture is the start, not a picture for the director's pass; drawing on it is step 2 or 3. When none can be captured, say so and start from the things on the screen, as for a first-time screen.
-- Ladder steps 2 and 3: a low-fidelity wireframe, then a clickable mock-up.
+- Ladder steps 2 and 3: a low-fidelity wireframe, then a clickable mock-up. When answer 4's decision has more than one reasonable look, draw two or three options in one pass, each its own artboard, and name one as recommended with one line why. Every mock-up of a screen whose content differs by viewer has a toggle for each identity it serves (for example guest, signed-in reader, owner) and for each open and closed state of its menus, and shows the phone and desktop widths, light and dark, where the product has them. Options share one tokens and fonts stylesheet and differ in tokens only when the tokens are the decision.
 - Ladder step 4: the build. Not started here: his yes to the last step needed settles the design; the build follows the task list and development workflow.
 
 Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; the canvas may hold several versions. Where absent, each is one self-contained HTML file he opens. The final design goes on the canvas where present.
@@ -61,6 +61,6 @@ Then show it to any further reader the Captain has named, who looks at the pictu
 
 ## 6. He can open it
 
-The file is inside the worktree or on the canvas, and you opened that exact path or link before telling him where. A design settled in words or a table is a file there too.
+The file is inside the worktree or on the canvas, and you opened that exact path or link before telling him where. A screenshot shown in a host's inline UI is first copied to a path that host loads (on Paseo, a folder under `/tmp` or the thread storage), and you opened it there. A design settled in words or a table is a file there too.
 
-What comes out: his yes in his words, and one line on the card: `Design: <path>`, written only after his yes and never as a placeholder. For a development task the card is its scope; verify reads that line.
+What comes out: his yes in his words, and two lines on the card: `Design: <path>`, written only after his yes and never as a placeholder, and `Look: <type family and weights>; <colour token names>; <breakpoints>` naming what the design uses (tokens by name, never a literal hex). For a development task the card is its scope; verify reads the `Design:` line.
