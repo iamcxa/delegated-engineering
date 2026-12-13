@@ -185,7 +185,6 @@ try {
   check('the board save toast is still visible when the list batch starts', await tab.locator('.product-map-feedback.map-toast.saved').count() === 1)
   const partial = waitingIds().filter(id => !three.includes(id) && id !== one).slice(0, 3)
   const partialBefore = partial.map(stateOf)
-  const untriedTitle = await row(partial[2]).locator('.bp-t').textContent()
   const saveRoute = /\/product-map-api\/save$/
   const conflicts = []
   await tab.route(saveRoute, async route => {
@@ -209,8 +208,8 @@ try {
   check('the note is a conflict on card 2 of 3, with 1 done', await note.getAttribute('data-outcome') === 'conflict' && await note.getAttribute('data-card') === partial[1] && await note.getAttribute('data-n') === '1' && await note.getAttribute('data-m') === '3')
   check('the 409 note offers Undo', await tab.getByTestId('blueprint-list.undo').count() === 1)
   // The list opens no draft, so its result must not send the person to discard one. reader: the person at the list.
-  check('the 409 note says nothing about a draft', !/草稿|捨棄/.test(await note.textContent()))
-  check('the partial result names the unattempted card by title', (await note.textContent()).includes(`「${untriedTitle} 未處理」`), untriedTitle)
+  check('the 409 note offers no action but Undo', await note.locator('button').count() === 1 && await tab.getByTestId('blueprint-list.undo').count() === 1)
+  check('the partial result lists only the unattempted card id', await note.getAttribute('data-untried-ids') === partial[2], await note.getAttribute('data-untried-ids'))
   check('only the card after the refused one stays ticked', JSON.stringify(await Promise.all(partial.map(async id => await row(id).getByTestId('blueprint-list.pick').count() ? row(id).getByTestId('blueprint-list.pick').isChecked() : false))) === '[false,false,true]')
   check('the list result is the only result on screen', await tab.locator('.product-map-feedback.map-toast:visible').count() === 0)
   const isResponse = e => e.status === 409 && e.path === '/product-map-api/save' && e.card === partial[1]

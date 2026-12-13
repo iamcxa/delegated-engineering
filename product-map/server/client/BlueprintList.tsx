@@ -245,7 +245,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
    </div>
    {detail}
   </section>
-  {note && <div className="bp-note" role="status" data-kind={note.kind} data-outcome={note.outcome} data-card={note.card} data-n={note.n} data-m={note.m} data-now={conflictNow} data-screen={note.behind ? 'behind' : undefined} data-testid="blueprint-list.note">
+  {note && <div className="bp-note" role="status" data-kind={note.kind} data-outcome={note.outcome} data-card={note.card} data-n={note.n} data-m={note.m} data-untried-ids={note.untried?.join(' ')} data-now={conflictNow} data-screen={note.behind ? 'behind' : undefined} data-testid="blueprint-list.note">
    <span>{note.outcome === 'conflict' ? conflictText(note) : note.text}{note.behind ? mt('list.screenBehind') : ''}</span>
    {note.undo && <button type="button" data-testid="blueprint-list.undo" disabled={Boolean(progress)} onClick={note.undo}>{mt('list.undo')}</button>}
   </div>}
