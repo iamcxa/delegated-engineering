@@ -42,49 +42,43 @@ class DesignSizeTests(unittest.TestCase):
 
     def test_a_reason_in_the_index_releases_the_folder(self):
         self.add('big/a.png', 1_000_001)
-        self.index('# Designs\n\nbig | the board | screenshots are the record\n')
+        self.index('# Designs\n\n| Folder | Reason |\n| --- | --- |\n| design/big | screenshots are the record |\n')
         self.assertEqual(design_size.held(self.root), [])
         self.assertEqual(self.exit_status(str(self.root)), 0)
 
-    def test_a_line_without_a_reason_or_for_another_folder_does_not_release(self):
+    def test_a_row_without_a_reason_or_for_another_folder_does_not_release(self):
         self.add('big-board/a.png', 1_000_001)
-        for line in ('big-board | the board', 'big-board | the board |  ', 'big | the board | a reason'):
+        for line in ('| design/big-board | |', '| design/big-board |  |', '| design/big | a reason |'):
             with self.subTest(line=line):
                 self.index(line + '\n')
                 self.assertEqual([slug for slug, _, _ in design_size.held(self.root)], ['big-board'])
+                self.assertEqual(self.exit_status(str(self.root)), 1)
 
-    def test_a_row_inside_a_fenced_example_does_not_release(self):
+    def test_anything_but_plain_table_rows_exits_two(self):
         self.add('big/a.png', 1_000_001)
-        for text in (
-            '```text\nbig | the board | Screenshots preserve states\n```\n',
-            '~~~\nbig | the board | Screenshots preserve states\n~~~\n',
-            '````\n```\nbig | the board | Screenshots preserve states\n````\n',
-            '```text\nbig | the board | Screenshots preserve states\n',
+        for name, text in (
+            ('fenced example', '```text\n| design/big | Example only |\n```\n'),
+            ('tilde fence', '~~~\n| design/big | Example only |\n~~~\n'),
+            ('pseudo-closer', '```text\n```<!-- literal code -->\n| design/big | Example only |\n```\n\n| design/big | |\n'),
+            ('comment opener in a fence', '```text\n<!-- example\n```\n\n| design/big | Screenshots preserve states |\n\n<!-- note -->\n'),
+            ('comment placeholder', '| design/big | <!-- add a reason here --> |\n<!-- note -->\n'),
+            ('prose line', 'Designs we keep.\n| design/big | Screenshots preserve states |\n'),
+            ('bullet row', '- design/big | the board | Screenshots preserve states\n'),
+            ('three cells', '| design/big | the board | Screenshots preserve states |\n'),
+            ('old line format', 'big | the board | Screenshots preserve states\n'),
         ):
-            with self.subTest(text=text):
+            with self.subTest(name=name):
                 self.index(text)
-                self.assertEqual([slug for slug, _, _ in design_size.held(self.root)], ['big'])
-        self.index('```text\nbig | the board | Screenshots preserve states\n```\nbig | the board |\n')
-        self.assertEqual(self.exit_status(str(self.root)), 1)
+                with self.assertRaises(ValueError):
+                    design_size.held(self.root)
+                self.assertEqual(self.exit_status(str(self.root)), 2)
 
-    def test_a_row_after_a_closed_fence_releases(self):
+    def test_the_error_names_the_line_number(self):
         self.add('big/a.png', 1_000_001)
-        self.index('```text\nbig | the board | example\n```\n\nbig | the board | Screenshots preserve states\n')
-        self.assertEqual(design_size.held(self.root), [])
-
-    def test_an_html_comment_in_the_reason_cell_does_not_release(self):
-        self.add('big/a.png', 1_000_001)
-        for text in (
-            'big | the board | <!-- add a reason here -->\n',
-            'big | the board | <!-- a | b -->\n',
-            'big | the board | <!--\nScreenshots preserve states\n-->\n',
-            'big | the board |\n<!-- big | the board | Screenshots preserve states -->\n',
-        ):
-            with self.subTest(text=text):
-                self.index(text)
-                self.assertEqual([slug for slug, _, _ in design_size.held(self.root)], ['big'])
-        self.index('big | the board | Screenshots preserve states <!-- why -->\n')
-        self.assertEqual(design_size.held(self.root), [])
+        self.index('# Designs\n\n| Folder | Reason |\n| --- | --- |\nprose\n')
+        with self.assertRaises(ValueError) as raised:
+            design_size.held(self.root)
+        self.assertEqual(raised.exception.args, ('design/INDEX.md line 5: the index must be plain table rows',))
 
     def test_a_folder_at_the_limit_passes(self):
         self.add('small/a.png', 1_000_000)

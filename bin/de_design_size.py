@@ -26,33 +26,37 @@ def files_under(folder):
                 yield path.relative_to(folder).as_posix(), path.stat().st_size
 
 
-COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-
-
-def live_lines(text):
-    """Lines outside fenced code blocks, with HTML comments removed first; an unclosed fence runs to the end."""
-    fence = None
-    for line in COMMENT.sub("", text).splitlines():
-        match = FENCE.match(line)
-        if fence:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
-                fence = None
-            continue
-        if match:
-            fence = match.group(1)
-            continue
-        yield line
+ROW = re.compile(r"^\|([^|]*)\|([^|]*)\|$")
+SEPARATOR = re.compile(r"^\|\s*:?-+:?\s*\|\s*:?-+:?\s*\|$")
+ENTRY = re.compile(r"^design/([^/\s]+)$")
 
 
 def reasoned(design):
+    """Slugs with a non-empty reason in design/INDEX.md. The index holds only headings, blank lines and
+    `| design/<slug> | <reason> |` rows (plus a header and separator row); any other line raises ValueError."""
     index = design / "INDEX.md"
     try:
         os.lstat(index)
     except FileNotFoundError:
         return set()
-    rows = (line.split("|", 2) for line in live_lines(index.read_text(encoding="utf-8")))
-    return {row[0].strip() for row in rows if len(row) == 3 and row[2].strip()}
+    lines = index.read_text(encoding="utf-8").splitlines()
+    named = set()
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        row = ROW.match(text)
+        if row is None:
+            raise ValueError(f"design/INDEX.md line {number}: the index must be plain table rows")
+        entry = ENTRY.match(row.group(1).strip())
+        if entry:
+            if row.group(2).strip():
+                named.add(entry.group(1))
+            continue
+        later = [item.strip() for item in lines[number:] if item.strip()]
+        if not (SEPARATOR.match(text) or (later and SEPARATOR.match(later[0]))):
+            raise ValueError(f"design/INDEX.md line {number}: the index must be plain table rows")
+    return named
 
 
 def held(root):
