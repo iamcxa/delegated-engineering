@@ -78,7 +78,23 @@ class DesignSizeTests(unittest.TestCase):
         self.index('# Designs\n\n| Folder | Reason |\n| --- | --- |\nprose\n')
         with self.assertRaises(ValueError) as raised:
             design_size.held(self.root)
-        self.assertEqual(raised.exception.args, ('design/INDEX.md line 5: the index must be plain table rows',))
+        self.assertEqual(raised.exception.line, 5)
+        self.assertEqual(self.exit_status(str(self.root)), 2)
+
+    def test_an_html_comment_anywhere_in_the_index_exits_two_naming_its_line(self):
+        self.add('big/a.png', 1_000_001)
+        header = '# Designs\n\n| Folder | Reason |\n| --- | --- |\n'
+        for name, rows in (
+            ('only a placeholder', '| design/big | <!-- add a reason here --> |\n'),
+            ('placeholder before a standalone comment', '| design/big | <!-- add a reason here --> |\n<!-- note -->\n'),
+            ('a reason with a trailing comment', '| design/big | Screenshots preserve states <!-- why --> |\n'),
+        ):
+            with self.subTest(name=name):
+                self.index(header + rows)
+                with self.assertRaises(design_size.IndexLineError) as raised:
+                    design_size.held(self.root)
+                self.assertEqual(raised.exception.line, 5)
+                self.assertEqual(self.exit_status(str(self.root)), 2)
 
     def test_a_folder_at_the_limit_passes(self):
         self.add('small/a.png', 1_000_000)

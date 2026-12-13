@@ -26,6 +26,12 @@ def files_under(folder):
                 yield path.relative_to(folder).as_posix(), path.stat().st_size
 
 
+class IndexLineError(ValueError):
+    def __init__(self, line):
+        self.line = line
+        super().__init__(f"design/INDEX.md line {line}: the index must be plain table rows")
+
+
 ROW = re.compile(r"^\|([^|]*)\|([^|]*)\|$")
 SEPARATOR = re.compile(r"^\|\s*:?-+:?\s*\|\s*:?-+:?\s*\|$")
 ENTRY = re.compile(r"^design/([^/\s]+)$")
@@ -43,11 +49,13 @@ def reasoned(design):
     named = set()
     for number, line in enumerate(lines, 1):
         text = line.strip()
+        if "<!--" in text:
+            raise IndexLineError(number)
         if not text or text.startswith("#"):
             continue
         row = ROW.match(text)
         if row is None:
-            raise ValueError(f"design/INDEX.md line {number}: the index must be plain table rows")
+            raise IndexLineError(number)
         entry = ENTRY.match(row.group(1).strip())
         if entry:
             if row.group(2).strip():
@@ -55,7 +63,7 @@ def reasoned(design):
             continue
         later = [item.strip() for item in lines[number:] if item.strip()]
         if not (SEPARATOR.match(text) or (later and SEPARATOR.match(later[0]))):
-            raise ValueError(f"design/INDEX.md line {number}: the index must be plain table rows")
+            raise IndexLineError(number)
     return named
 
 
