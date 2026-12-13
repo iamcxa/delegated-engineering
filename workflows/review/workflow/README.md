@@ -63,6 +63,7 @@ The first officer pins what is reviewed.
 - **Outputs:** `repository`, `pr` and `head` read fresh from the host; the comments already on the pull request added to `## Findings` (`scripts/pr_comments.py`), each marked with whether it was written on this head.
 - **Bad:** a head taken from someone's report.
 
+### `review`
 
 A fresh worker on a model of another family than the builder reads the change at `head`. Choose the model and reasoning from the scope's `Models:` level in `MODELS.md` at the plugin root, or `medium` when there is no level. For a colleague's pull request any family may sit.
 
