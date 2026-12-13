@@ -21,6 +21,7 @@ from de_docs import check_docs
 from de_tests import check_tests
 from de_pages import pages_write
 from de_behind import check_behind
+from de_design_size import check_design_size
 from de_flow import flow_add, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_show, flow_stage_add
 
 
@@ -49,6 +50,7 @@ SUBCOMMANDS = {
     ("check", "docs"): check_docs,
     ("check", "tests"): check_tests,
     ("check", "behind"): check_behind,
+    ("check", "design-size"): check_design_size,
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("blueprint", "sync"): map_sync,
