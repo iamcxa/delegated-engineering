@@ -53,6 +53,39 @@ class DesignSizeTests(unittest.TestCase):
                 self.index(line + '\n')
                 self.assertEqual([slug for slug, _, _ in design_size.held(self.root)], ['big-board'])
 
+    def test_a_row_inside_a_fenced_example_does_not_release(self):
+        self.add('big/a.png', 1_000_001)
+        for text in (
+            '```text\nbig | the board | Screenshots preserve states\n```\n',
+            '~~~\nbig | the board | Screenshots preserve states\n~~~\n',
+            '````\n```\nbig | the board | Screenshots preserve states\n````\n',
+            '```text\nbig | the board | Screenshots preserve states\n',
+        ):
+            with self.subTest(text=text):
+                self.index(text)
+                self.assertEqual([slug for slug, _, _ in design_size.held(self.root)], ['big'])
+        self.index('```text\nbig | the board | Screenshots preserve states\n```\nbig | the board |\n')
+        self.assertEqual(self.exit_status(str(self.root)), 1)
+
+    def test_a_row_after_a_closed_fence_releases(self):
+        self.add('big/a.png', 1_000_001)
+        self.index('```text\nbig | the board | example\n```\n\nbig | the board | Screenshots preserve states\n')
+        self.assertEqual(design_size.held(self.root), [])
+
+    def test_an_html_comment_in_the_reason_cell_does_not_release(self):
+        self.add('big/a.png', 1_000_001)
+        for text in (
+            'big | the board | <!-- add a reason here -->\n',
+            'big | the board | <!-- a | b -->\n',
+            'big | the board | <!--\nScreenshots preserve states\n-->\n',
+            'big | the board |\n<!-- big | the board | Screenshots preserve states -->\n',
+        ):
+            with self.subTest(text=text):
+                self.index(text)
+                self.assertEqual([slug for slug, _, _ in design_size.held(self.root)], ['big'])
+        self.index('big | the board | Screenshots preserve states <!-- why -->\n')
+        self.assertEqual(design_size.held(self.root), [])
+
     def test_a_folder_at_the_limit_passes(self):
         self.add('small/a.png', 1_000_000)
         self.assertEqual(design_size.held(self.root), [])

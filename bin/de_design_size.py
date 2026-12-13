@@ -1,5 +1,6 @@
 """`de check design-size <root>`: hold each design folder over 1 MB until design/INDEX.md names its reason."""
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -25,14 +26,32 @@ def files_under(folder):
                 yield path.relative_to(folder).as_posix(), path.stat().st_size
 
 
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def live_lines(text):
+    """Lines outside fenced code blocks, with HTML comments removed first; an unclosed fence runs to the end."""
+    fence = None
+    for line in COMMENT.sub("", text).splitlines():
+        match = FENCE.match(line)
+        if fence:
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) and not match.group(2).strip():
+                fence = None
+            continue
+        if match:
+            fence = match.group(1)
+            continue
+        yield line
+
+
 def reasoned(design):
     index = design / "INDEX.md"
     try:
         os.lstat(index)
     except FileNotFoundError:
         return set()
-    lines = index.read_text(encoding="utf-8").splitlines()
-    rows = (line.split("|", 2) for line in lines)
+    rows = (line.split("|", 2) for line in live_lines(index.read_text(encoding="utf-8")))
     return {row[0].strip() for row in rows if len(row) == 3 and row[2].strip()}
 
 
