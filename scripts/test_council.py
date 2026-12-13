@@ -79,6 +79,37 @@ class TableTest(unittest.TestCase):
                 self.assertEqual(council.seated("complex")[0], ("claude", "complex-fixture", "low"))
                 self.assertEqual(council.seated("simple")[0], ("claude", "medium-fixture", "high"))
 
+    def test_replacement_uses_the_other_rows_current_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(HERE.parent / "bin", root / "bin")
+            (root / "scripts").mkdir()
+            for name in ("workflow_check.py", "council.py"):
+                shutil.copy(HERE / name, root / "scripts")
+            (root / "MODELS.md").write_text(council.TABLE.read_text()
+                                             .replace("claude-fable-5-2 at medium", "primary at high")
+                                             .replace("gpt-6.2-sol at high", "alternate at medium"))
+            question = root / "vote.md"
+            question.write_text(card())
+
+            def run(action):
+                return subprocess.run([sys.executable, "-B", root / "scripts/council.py", action, question],
+                                      text=True, capture_output=True)
+
+            classified = run("classify")
+            self.assertEqual(classified.returncode, 0, classified.stdout)
+            seats = [line.split() for line in classified.stdout.splitlines()[1:]]
+            self.assertEqual(seats[0], ["claude", "primary", "high"])
+            votes = ("- primary (high): A\n- gpt-6.3-astra (high): B\n- gemini-4-neon (high): out — unavailable\n")
+            for model, effort, code in [("alternate", "medium", 0), ("alternate", "high", 2),
+                                        ("gpt-6.2-sol", "high", 2), ("gpt-6.3-astra", "high", 2)]:
+                with self.subTest(model=model, effort=effort):
+                    question.write_text(card(members=votes + f"- {model} ({effort}) for gemini-4-neon: B\n"))
+                    result = run("tally")
+                    self.assertEqual(result.returncode, code, result.stdout)
+                    if not code:
+                        self.assertEqual(result.stdout.split(), ["ruled", "B"])
+
     def test_columns_are_bound_by_heading_not_position(self):
         moved = []
         for line in council.TABLE.read_text().splitlines():
