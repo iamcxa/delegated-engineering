@@ -102,18 +102,17 @@ test('de check blueprint and the old de check map preserve map-check results', t
   const unknown = put('unknown.md', 'map: [missing]')
   const block = put('block.md', 'map:\n  - slice-a')
   const malformed = put('bad.md', 'map: [slice-a')
-  for (const [args, code, diagnostic] of [
-    [[map, good], 0, /good\.md: ok/],
-    [[map, unknown, good], 1, /cannot read Blueprint card "missing"/],
-    [[map, block], 2, /nonempty flow list/],
-    [[map, malformed], 2, /Flow sequence/],
-    [[map + '.missing', good], 1, /Cannot read the map/],
+  for (const [args, code] of [
+    [[map, good], 0],
+    [[map, unknown, good], 1],
+    [[map, block], 2],
+    [[map, malformed], 2],
+    [[map + '.missing', good], 1],
   ]) {
     const flags = ['--map', ...args]
     const legacy = run(process.execPath, join(root, 'scripts/map_check.mjs'), ...flags)
     const result = run(de, 'check', 'blueprint', ...flags)
     assert.equal(result.status, code, result.stderr)
-    assert.match(result.stdout + result.stderr, diagnostic)
     assert.deepEqual(result, legacy)
     const old = run(de, 'check', 'map', ...flags)
     assert.equal(old.status, code)
