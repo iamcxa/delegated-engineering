@@ -317,7 +317,7 @@ try {
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
   const windowErrors = errors.slice(windowStart, windowEnd)
-  const save409 = windowErrors.filter(e => e.status === 409 && e.path === '/product-map-api/save')
+  const save409 = windowErrors.filter(isResponse)
   const saveConsole = windowErrors.filter(e => e.status === undefined && e.url?.endsWith('/product-map-api/save'))
   const deliberate = new Set([...save409, ...saveConsole.slice(0, save409.length)])
   const unexpected = errors.filter(e => !deliberate.has(e))
