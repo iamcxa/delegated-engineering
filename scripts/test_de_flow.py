@@ -974,5 +974,230 @@ class FlowWrite(unittest.TestCase):
                 self.assertIn("unquoted", result.stderr)
 
 
+def replay(source, target):
+    for flow in json.loads(run_bare(source, "flow", "show", "--json").stdout)["workflows"]:
+        name = flow["name"]
+        yield run_bare(target, "flow", "add", name)
+        previous = "start"
+        for stage in flow["stages"][1:-1]:
+            yield run_bare(target, "flow", "stage", "add", name, stage["name"], "--after", previous)
+            previous = stage["name"]
+        io = []
+        for key, option in (("input-carries", "--carries"), ("output-results", "--results")):
+            if key in flow:
+                io += [option, ",".join(flow[key])]
+        for who in flow.get("input-from", []):
+            io += ["--from", who]
+        if "output-hands-back" in flow:
+            io += ["--hands-back", flow["output-hands-back"]]
+        if io:
+            yield run_bare(target, "flow", "io", name, *io)
+        for stage in flow["stages"]:
+            for key in stage:
+                if key == "feedback-to":
+                    tell = ["--tell", stage["tell"]] if "tell" in stage else []
+                    yield run_bare(target, "flow", "loop", name, stage["name"], "--back-to", stage[key], *tell)
+                elif key in ("rounds", "on-limit"):
+                    yield run_bare(target, "flow", "loop", name, stage["name"], f"--{key}", str(stage[key]))
+                elif key == "calls":
+                    answers = [word for pair in stage.get("on-result", []) for word in ("--on", pair)]
+                    yield run_bare(target, "flow", "call", name, stage["name"], "--to", stage[key],
+                                   "--wait" if stage["wait"] else "--no-wait", *answers)
+
+
+CALL = ("flow", "call", "release", "check", "--to", "inspect", "--wait")
+ANSWERED = (*CALL, "--on", "PASSED=next", "--on", "REJECTED=build")
+ADMITS = ("flow", "io", "inspect", "--from", "release/check", "--from", "person")
+
+
+class FlowLinks(unittest.TestCase):
+    scratch = FlowWrite.scratch
+    ok = FlowWrite.ok
+    page = FlowWrite.page
+    refused = FlowWrite.refused
+
+    def linked(self):
+        root = self.scratch()
+        for args in (("flow", "add", "release"), ("flow", "stage", "add", "release", "build"),
+                     ("flow", "stage", "add", "release", "check"), ("flow", "add", "inspect"),
+                     (*ADMITS, "--results", "PASSED,REJECTED"), ANSWERED):
+            self.ok(root, *args)
+        return root
+
+    def check(self, root, name="release"):
+        result = run_bare(root, "flow", "check", name)
+        self.assertEqual(result.stderr, "")
+        return result.returncode, len(result.stdout.splitlines())
+
+    def test_a_page_with_every_field_replays_to_the_same_bytes(self):
+        root = self.linked()
+        for args in (
+                ("flow", "io", "release", "--hands-back", "outside: a \"tagged\" version"),
+                ("flow", "io", "release", "--results", "shipped,dropped"),
+                ("flow", "io", "release", "--from", "any", "--from", "outside: mail", "--from", "person"),
+                ("flow", "io", "release", "--carries", "title,captain_tried"),
+                ("flow", "io", "inspect", "--carries", "", "--hands-back", "a report"),
+                ("flow", "loop", "release", "check", "--back-to", "build", "--rounds", "2", "--on-limit", "ask"),
+                ("flow", "call", "release", "build", "--to", "inspect", "--no-wait"),
+                ("flow", "loop", "release", "build", "--back-to", "start", "--rounds", "1", "--on-limit", "ask",
+                 "--tell", "mend it")):
+            self.ok(root, *args)
+        release, inspect = stages(root), stages(root, "inspect")
+        self.assertEqual({key: release[key] for key in release if key.startswith(("input-", "output-"))}, {
+            "input-carries": ["title", "captain_tried"], "input-from": ["any", "outside: mail", "person"],
+            "output-results": ["shipped", "dropped"], "output-hands-back": "outside: a \"tagged\" version"})
+        self.assertEqual((inspect["input-carries"], inspect["output-hands-back"]), ([], "a report"))
+        check = next(s for s in release["stages"] if s["name"] == "check")
+        self.assertEqual((check["calls"], check["wait"], check["on-result"]),
+                         ("inspect", True, ["PASSED=next", "REJECTED=build"]))
+        again = self.scratch()
+        for result in replay(root, again):
+            self.assertEqual((result.returncode, result.stderr), (0, ""), result.args)
+        self.assertEqual(tree(again), tree(root))
+
+    def test_loop_fields_set_around_a_call_replay_to_the_same_bytes(self):
+        root = self.scratch()
+        for args in (
+                ("flow", "add", "release"),
+                ("flow", "stage", "add", "release", "check"),
+                ("flow", "add", "inspect"),
+                ("flow", "io", "inspect", "--from", "release/check", "--results", "PASSED"),
+                ("flow", "io", "release", "--carries", "title", "--from", "person", "--results", "SHIPPED",
+                 "--hands-back", "a report"),
+                ("flow", "loop", "release", "check", "--back-to", "start"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next"),
+                ("flow", "loop", "release", "check", "--rounds", "2", "--on-limit", "ask")):
+            self.ok(root, *args)
+        self.ok(root, "flow", "check", "release")
+        again = self.scratch()
+        for result in replay(root, again):
+            self.assertEqual((result.returncode, result.stderr), (0, ""), result.args)
+        self.assertEqual(tree(again), tree(root))
+
+    def test_a_rerun_changes_nothing_and_none_takes_the_call_back_out(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        before = self.page(root).read_bytes()
+        self.ok(root, "flow", "call", "release", "check", "--none")
+        self.assertEqual(self.page(root).read_bytes(), before)
+        call = ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next")
+        self.ok(root, *call)
+        written = tree(root)
+        self.ok(root, *call)
+        self.assertEqual(tree(root), written)
+        self.ok(root, "flow", "call", "release", "check", "--to", "council", "--no-wait")
+        check = stages(root)["stages"][1]
+        self.assertEqual(check, {"name": "check", "calls": "council", "wait": False})
+        self.ok(root, "flow", "call", "release", "check", "--none")
+        self.assertEqual(self.page(root).read_bytes(), before)
+
+    def test_none_keeps_a_stage_readable_when_its_hand_off_opens_the_entry(self):
+        for note in ("", "      # hand-off note\n"):
+            root = self.scratch()
+            self.ok(root, "flow", "add", "release")
+            self.ok(root, "flow", "add", "inspect")
+            self.ok(root, "flow", "stage", "add", "release", "check")
+            page = self.page(root)
+            before = page.read_bytes()
+            self.ok(root, "flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next")
+            original = page.read_text(encoding="utf-8")
+            moved = original.replace(
+                '    - name: check\n      calls: "inspect"\n', '    - calls: "inspect"\n' + note + '      name: check\n', 1)
+            self.assertNotEqual(moved, original)
+            page.write_text(moved, encoding="utf-8")
+            self.assertEqual(next(s for s in stages(root)["stages"] if s["name"] == "check")["calls"], "inspect")
+            self.ok(root, "flow", "call", "release", "check", "--none")
+            kept = before if not note else before.replace(b"    - name: check\n", note.encode() + b"    - name: check\n")
+            self.assertEqual(page.read_bytes(), kept)
+            self.ok(root, "flow", "check", "release")
+            check = next(s for s in stages(root)["stages"] if s["name"] == "check")
+            self.assertEqual(check, {"name": "check"})
+
+    def test_io_patches_only_the_field_it_is_given(self):
+        root = self.linked()
+        page = self.page(root, "inspect")
+        page.write_bytes(page.read_bytes().replace(b"stages:\n", b"# kept\nstages:\n").replace(b"\n", b"\r\n"))
+        before = page.read_bytes()
+        self.ok(root, "flow", "io", "inspect", "--results", "ruled")
+        self.assertEqual(page.read_bytes(), before.replace(b'["PASSED", "REJECTED"]', b'["ruled"]'))
+
+    def test_check_prints_one_line_for_each_bad_hand_off(self):
+        cases = {
+            "no such workflow": (("flow", "call", "release", "check", "--to", "absent", "--wait"), ANSWERED),
+            "not admitted": (("flow", "io", "inspect", "--from", "release/build"), ADMITS),
+            "unknown result": ((*ANSWERED, "--on", "OTHER=next"), ANSWERED),
+            "unanswered result": ((*CALL, "--on", "PASSED=next"), ANSWERED),
+        }
+        root = self.linked()
+        self.assertEqual(self.check(root), (0, 1))
+        for case, (broken, mended) in cases.items():
+            with self.subTest(case=case):
+                self.ok(root, *broken)
+                self.assertEqual(self.check(root), (1, 1))
+                self.ok(root, *mended)
+                self.assertEqual(self.check(root), (0, 1))
+
+    def test_check_admits_any_and_asks_no_answer_of_a_call_that_does_not_wait(self):
+        root = self.linked()
+        self.ok(root, "flow", "io", "inspect", "--from", "any")
+        self.ok(root, "flow", "call", "release", "check", "--to", "inspect", "--no-wait")
+        self.assertEqual(self.check(root), (0, 1))
+
+    def test_check_reports_a_target_that_admits_nobody_or_does_not_read(self):
+        root = self.linked()
+        self.ok(root, "flow", "add", "silent")
+        self.ok(root, "flow", "call", "release", "check", "--to", "silent", "--wait")
+        self.assertEqual(self.check(root), (1, 1))
+        page = self.page(root, "silent")
+        for broken in (page.read_bytes().replace(b"stages:\n", b"input-from:\n  - any\nstages:\n"), b"\xff"):
+            page.write_bytes(broken)
+            self.assertEqual(self.check(root), (1, 1))
+
+    def test_fields_that_are_not_flat_are_refused(self):
+        root = self.linked()
+        good = self.page(root).read_text()
+        for old, new in (("stages:\n", "input-from:\n  - any\nstages:\n"), ("stages:\n", "input-from: any\nstages:\n"),
+                         ("stages:\n", "output-hands-back: [a]\nstages:\n"),
+                         ("stages:\n", "output-results: [a]\noutput-results: [b]\nstages:\n"),
+                         ("      wait: true\n", "      wait: maybe\n"),
+                         ('      calls: "inspect"\n', "      calls: [inspect]\n"),
+                         ('"PASSED=next"', '"PASSED"')):
+            with self.subTest(new=new):
+                self.assertIn(old, good)
+                self.page(root).write_text(good.replace(old, new, 1))
+                result = run_bare(root, "flow", "show", "--json")
+                self.assertEqual((result.returncode, result.stdout, len(result.stderr.splitlines())), (2, "", 1))
+
+    def test_refused_io_and_calls_write_nothing(self):
+        root = self.linked()
+        for args in (
+                ("flow", "io", "release"), ("flow", "io", "absent", "--from", "any"),
+                ("flow", "io", "release", "--from", "nobody"), ("flow", "io", "release", "--from", ""),
+                ("flow", "io", "release", "--carries", "a,,b"), ("flow", "io", "release", "--results", "a=b"),
+                ("flow", "io", "release", "--results", "a,a"), ("flow", "io", "release", "--hands-back", " "),
+                ("flow", "io", "release", "--hands-back", "a\nb"), ("flow", "io", "release", "--hands-back", "a\rb"),
+                ("flow", "io", "release", "--hands-back", "a\x01b"),
+                ("flow", "io", "release", "--results", "a", "--results", "b"),
+                ("flow", "call", "release", "check"), ("flow", "call", "release", "absent", "--to", "inspect"),
+                ("flow", "call", "release", "check", "--to", "Bad"), ("flow", "call", "release", "check", "--wait"),
+                ("flow", "call", "release", "check", "--none", "--to", "inspect"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--no-wait"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--on", "PASSED=next"),
+                (*CALL, "--on", "PASSED"), (*CALL, "--on", "PASSED=absent"), (*CALL, "--on", "PASSED=done"),
+                (*CALL, "--on", "PASSED=check"), (*CALL, "--on", "PASSED=next", "--on", "PASSED=build")):
+            with self.subTest(args=args):
+                self.refused(root, *args)
+
+    def test_show_refuses_a_root_that_is_not_a_folder(self):
+        root = self.scratch()
+        (root / "file").write_text("")
+        for extra in ((), ("--json",), ("--json", "--keep-going")):
+            for name in ("file", "release"):
+                result = run_bare(root, "flow", "show", *extra, name)
+                self.assertEqual((result.returncode, result.stdout, len(result.stderr.splitlines())), (2, "", 1), (extra, name))
+        self.assertEqual(run_bare(root, "flow", "show", ".").returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
