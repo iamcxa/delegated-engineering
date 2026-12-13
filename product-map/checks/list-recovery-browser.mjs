@@ -69,10 +69,14 @@ async function singleRowConflict(browser) {
     await tab.request.post(origin + '/product-map-api/publish', { data: await competing.json() })
     await route.continue()
   })
+  // The text as it first appears, which is what the person reads.
+  await tab.evaluate(() => new MutationObserver((_, observer) => {
+    const conflict = document.querySelector('[data-outcome="conflict"]')
+    if (conflict) { window.firstGuide = conflict.textContent; observer.disconnect() }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true }))
   await row(id).getByTestId('blueprint-list.confirm').click()
-  await tab.locator('[data-outcome="conflict"]').waitFor()
-  await pause(1500)
-  const guide = await note.textContent()
+  await tab.waitForFunction(() => window.firstGuide)
+  const guide = await tab.evaluate(() => window.firstGuide)
   await tab.unroute(/\/product-map-api\/save$/)
   await tab.reload()
   await tab.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)

@@ -116,6 +116,9 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   setProgress({ n: 0, m: cards.length })
   const sent = new Map(cards.map(id => [id, revisionOf(id)]))
   const result = await runBatch(cards, id => write(id, () => keep(id)), (n, m) => setProgress({ n, m }))
+  // A conflict is told with the card's new status, so wait for the canvas to have it; on a timeout the note says it does not.
+  const refused = result.stopped && !result.stopped.persisted && cardChanged(result.stopped.error) ? result.stopped.card : undefined
+  if (refused) await canvasShows([{ card: refused, text: '', revision: sent.get(refused)! + 1 }])
   running.current = false
   setProgress(null)
   const attempted = new Set(result.written.map(entry => entry.card))
@@ -135,7 +138,6 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   showNote(note, result.written.filter(entry => !entry.unpublished).map(entry => entry.saved))
  }
 
- // A refused card's status is read when drawn: the other change may reach the canvas after the refusal does.
  const conflictNow = note?.outcome === 'conflict' && revisionOf(note.card!) > note.sent! ? byId.get(note.card!)?.status : undefined
  const conflictText = (shown: Note) => [
   mt('list.conflict', { name: name(shown.card!) }),
