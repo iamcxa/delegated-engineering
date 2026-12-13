@@ -2,6 +2,8 @@
 
 The one model table for build, verify, review and `scripts/council.py`. Each cell is `<model id> at <reasoning>` as Paseo lists them (`list_models`). Workflow pages refer to a level, not a copy of its cells.
 
+Every seat, at `cost: standard` and `cost: low`, is dispatched in Paseo permission mode `auto`.
+
 | Level | Claude | Codex | Gemini (through Antigravity) |
 |---|---|---|---|
 | simple | claude-haiku-5-5 at medium | gpt-6-luna at medium | gemini-4-hydrogen at medium |

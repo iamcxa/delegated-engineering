@@ -2,7 +2,7 @@
 """The council's fixed rules: which members sit, and what their answers rule.
 
   council.py classify <card>   from the card's `risk`, `places`, `undo` and `options` fields: prints `simple` or
-                               `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
+                               `complex`, then one line per member (provider, model, reasoning, mode); exit 2 when a field
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
                                -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
@@ -488,7 +488,7 @@ def main(argv):
             print(error)
             return 2
         for provider, model, reasoning in sitting:
-            print(f"{provider} {model} {reasoning}")
+            print(f"{provider} {model} {reasoning} auto")
         return 0
     result, why = tally(text, cost)
     print(result or why)
