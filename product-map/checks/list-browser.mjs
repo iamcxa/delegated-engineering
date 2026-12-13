@@ -46,6 +46,46 @@ function oracle(target) {
 
 const print = (label, ids) => console.log(`STORED ${label}: ${ids.map(id => `${id}=${stored()[id].state}@r${stored()[id].revision ?? 0}`).join(' ')}`)
 
+// The waiting view with the detail panel open at one window width: each visible confirm button is the element under its
+// centre, the parent column is shown in the header and every row, and the header and rows end left of the panel.
+async function layoutWithDetail(browser, width) {
+  const tab = await browser.newPage({ viewport: { width, height: 900 }, locale: 'zh-TW' })
+  tab.setDefaultTimeout(20000)
+  await tab.goto(origin)
+  await tab.waitForFunction(() => window.editor?.getCurrentPageShapeIds().size > 0)
+  await tab.getByTestId('product-map.view-list').click()
+  await tab.getByTestId('blueprint-list.view-waiting').click()
+  await tab.locator('.bp-row').first().click()
+  await tab.getByTestId('blueprint-list.detail').waitFor()
+  const layout = await tab.evaluate(() => {
+    const panel = document.querySelector('[data-testid="blueprint-list.detail"]').getBoundingClientRect()
+    const viewport = document.querySelector('.bp-rows').getBoundingClientRect()
+    const head = document.querySelector('.bp-head')
+    const rows = [...document.querySelectorAll('.bp-rows .bp-row')]
+    const blocked = []
+    for (const row of rows) {
+      const button = row.querySelector('.bp-confirm')
+      if (!button) continue
+      const box = button.getBoundingClientRect()
+      const x = box.left + box.width / 2
+      const y = box.top + box.height / 2
+      if (y < viewport.top || y > viewport.bottom) continue
+      const hit = document.elementFromPoint(x, y)
+      if (!hit || !(hit === button || button.contains(hit))) blocked.push(row.dataset.card)
+    }
+    const parentShown = Boolean(head.querySelector('.bp-col-parent')) && rows.every(row => {
+      const cell = row.querySelector('.bp-col-parent')
+      return Boolean(cell) && getComputedStyle(cell).display !== 'none' && cell.getBoundingClientRect().width > 0
+    })
+    const beyond = [head, ...rows].filter(el => el.getBoundingClientRect().right > panel.left).map(el => el.dataset.card ?? 'header')
+    return { rows: rows.length, blocked, parentShown, beyond, panelLeft: panel.left }
+  })
+  check(`at ${width} px with the detail panel open, each visible confirm button is the element under its centre`, layout.rows > 0 && layout.blocked.length === 0, layout.blocked.join(' '))
+  check(`at ${width} px the parent column is shown in the header and every row`, layout.parentShown)
+  check(`at ${width} px the header and every row end left of the detail panel`, layout.beyond.length === 0, `panel at ${layout.panelLeft}; beyond: ${layout.beyond.slice(0, 3).join(' ')}`)
+  await tab.close()
+}
+
 try {
   const browser = await start()
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-TW' })
@@ -281,6 +321,8 @@ try {
   const rowCount = await detailRows.count()
   check('the parent column stays visible in every row while the detail panel is open', rowCount > 0 && await parentCells.count() === rowCount && (await parentCells.evaluateAll(cells => cells.every(cell => cell.getBoundingClientRect().width > 0))) && await tab.locator('.bp-list[data-has-detail] .bp-head .bp-col-parent').isVisible(), `${rowCount} rows`)
   check('the list fits next to the detail panel at 1440 × 900', await tab.evaluate(() => ['.bp-head', '.bp-rows'].every(sel => { const el = document.querySelector(`.bp-list ${sel}`); return el.scrollWidth <= el.clientWidth })))
+  await layoutWithDetail(browser, 1280)
+  await layoutWithDetail(browser, 1440)
   check('an upper card says where the rest of its chain comes from', await tab.getByTestId('blueprint-list.chain-below').count() === 1, upper)
   const upperTints = await tab.getByTestId('blueprint-list.chain-sum').evaluate(el => [...el.querySelectorAll('b')].map(b => [+b.textContent, getComputedStyle(b).color !== getComputedStyle(el).color]))
   check('a zero count is not tinted', upperTints.some(([n]) => n === 0) && upperTints.every(([n, tinted]) => tinted === n > 0), JSON.stringify(upperTints))
