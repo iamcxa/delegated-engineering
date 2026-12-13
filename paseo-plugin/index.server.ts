@@ -13,7 +13,7 @@ import { fleetLedger } from './shared/ledger.ts';
 import { councilCards } from './shared/council.ts';
 import { bridgeCards } from './shared/bridge.ts';
 import { FlowTool } from './server/flow.ts';
-import { flowAct, flowCheck, flowRead } from './shared/flow.ts';
+import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
 
 export default function contribute(server: PluginServerContext) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
@@ -133,6 +133,11 @@ export default function contribute(server: PluginServerContext) {
     const root = await flowRoot(workspaceId, context.paseo);
     if (!root) throw new Error('No project for this workspace');
     return flow.act(root, action);
+  });
+  server.handle(flowSave, async ({ workspaceId, changes, digests }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    if (!root) throw new Error('No project for this workspace');
+    return flow.save(root, changes, digests);
   });
   return () => {};
 }
