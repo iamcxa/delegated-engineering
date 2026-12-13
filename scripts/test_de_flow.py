@@ -1222,6 +1222,8 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
                 ("learn", "closed"): ("dev", False, None),
             })
             self.assertEqual(flows["council"]["input-from"], ["any"])
+            self.assertEqual(flows["plan"]["output-results"], ["PASSED"])
+            self.assertIn("review/repair", flows["dev"]["input-from"])
             self.assertIn("person", flows["dev"]["input-from"])
             self.assertIn("learn/proposed", flows["dev"]["input-from"])
             self.assertIn("learn/proposed", flows["plan"]["input-from"])
