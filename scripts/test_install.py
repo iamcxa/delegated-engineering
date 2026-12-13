@@ -1,6 +1,7 @@
 """install.sh against fake `claude` and `paseo` commands that record every call."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -39,6 +40,9 @@ class Install(unittest.TestCase):
         (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
                                         '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\n'
                                         '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\nexit 0\n')
+        (bin_dir / "curl").write_text("#!/bin/bash\nexit 0\n")
+        if plugins is None and (extra or {}).get("DE_NIGHTLY_PROJECT"):
+            plugins = [self.user_plugin(SCRIPT.parent)]
         (work / "plugins.json").write_text(json.dumps(plugins or []))
         (work / "markets.json").write_text(json.dumps(markets or []))
         if paseo:
@@ -245,15 +249,57 @@ class Install(unittest.TestCase):
         self.assertIn('--cron 0 1 * * * --timezone Asia/Taipei', creates[0])
         self.assertIn(f"--name de-nightly-pass-{folder.name} --cwd {folder} --provider", creates[0])
         self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
-        self.assertIn("--provider claude/claude-sonnet-5-5 --thinking medium --archive-on-finish", creates[0])
+        args = creates[0].split()
+        self.assertEqual(args[args.index("--mode") + 1], "auto")
 
-    def test_the_provider_can_be_overridden(self):
+    @staticmethod
+    def user_plugin(path):
+        return {"id": "delegated-engineering@de-next", "scope": "user", "installPath": str(path)}
+
+    def test_nightly_uses_the_installed_table_and_refuses_unlisted_overrides(self):
         folder = self.project()
-        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC",
-                                            "DE_NIGHTLY_PROVIDER": "codex/gpt-6.2-astra"})
-        creates = [c for c in calls if c.startswith("paseo schedule create")]
-        self.assertEqual(len(creates), 1, calls)
-        self.assertIn("--provider codex/gpt-6.2-astra --thinking medium", creates[0])
+        plugin = folder / "installed plugin"
+        shutil.copytree(SCRIPT.parent / "bin", plugin / "bin")
+        table = (SCRIPT.parent / "MODELS.md").read_text()
+        (plugin / "MODELS.md").write_text(table.replace("claude-sonnet-5-5 at medium", "new-sonnet at high"))
+        for override, expected in [
+            (None, ("claude/new-sonnet", "high")),
+            ("codex/gpt-6.3-astra", ("codex/gpt-6.3-astra", "high")),
+            ("antigravity/gemini-4-neon", ("antigravity/gemini-4-neon", "medium")),
+            ("codex/unknown", None), ("claude/gpt-6.2-sol", None),
+            ("codex/gpt-6.1-terra", None), ("claude/claude-opus-5-5", None),
+            ("claude/claude-sonnet-5-5", None),
+        ]:
+            with self.subTest(override=override):
+                env = {"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"}
+                if override is not None:
+                    env["DE_NIGHTLY_PROVIDER"] = override
+                run, calls = self.run_script(extra=env, plugins=[self.user_plugin(plugin)])
+                creates = [c.split() for c in calls if c.startswith("paseo schedule create")]
+                self.assertEqual((run.returncode, len(creates)), (0, 1) if expected else (2, 0), run.stderr)
+                if expected:
+                    args = creates[0]
+                    self.assertEqual((args[args.index("--provider")+1], args[args.index("--thinking")+1]), expected)
+
+    def test_nightly_mode_and_refused_selection_continues_panel(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"})
+        self.assertEqual(run.returncode, 0)
+        args = next(c.split() for c in calls if c.startswith("paseo schedule create"))
+        self.assertEqual(args[args.index("--mode") + 1], "auto")
+    def test_refused_nightly_selection_continues_panel(self):
+        folder = self.project()
+        old = folder / "old"
+        (old / "bin").mkdir(parents=True)
+        (old / "bin/de").write_text("#!/bin/sh\nexit 2\n")
+        (old / "bin/de").chmod(0o755)
+        for extra, plugins in [({"DE_NIGHTLY_PROVIDER": "codex/unknown"}, None), ({}, [self.user_plugin(old)])]:
+            with self.subTest(extra=extra):
+                run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC", **extra}, plugins=plugins)
+                self.assertEqual(run.returncode, 2)
+                self.assertFalse([c for c in calls if c.startswith("paseo schedule create")])
+                self.assertTrue(any(c.split()[:3] == ["paseo", "plugin", "install"] for c in calls))
+                self.assertTrue(run.stderr)
 
     @staticmethod
     def inspected(cwd, status="active", archive=None):

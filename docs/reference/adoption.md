@@ -38,7 +38,7 @@ The plugin is this repository. Its name is `delegated-engineering`; its marketpl
 | `watcher/` | the watcher skill, and a separate installer and runtime (`watcher/install.py`, `watcher/launch.py`, the `watcher/watcher` program); not described here |
 | `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
-| `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel |
+| `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel and optional nightly schedule |
 
 The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/` and `skills/`; the Codex manifest lists the same except `skills/`.
 
@@ -73,6 +73,10 @@ An upgrade always overwrites the five pages. A page that was edited by hand, or 
 
 install.sh stops with the `claude plugin uninstall` command when the project also has a project-scope install of the plugin, which would take precedence over the updated one.
 
+On a Paseo host, `DE_NIGHTLY_PROJECT=<path>` requests a nightly learning pass at 01:00 (`DE_TIMEZONE` overrides the host zone). The installer asks the updated user plugin's `de dispatch model --role nightly` for the medium Claude cell and passes its provider/model and reasoning to the scheduler. An existing active schedule for this project stays in place.
+
+`DE_NIGHTLY_PROVIDER=<provider>/<model>` selects a row cell with its own reasoning. When the same provider/model appears at different reasoning levels, the medium row wins if present. A missing or ambiguous match, a wrong provider or an id found only in a role-specific note exits 2 without scheduling a job.
+
 This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own. The root `README.md` says they change only through the learning workflow; each page is generated from its source page and `.delegated-engineering.yaml` (check 1), so a change to a source page is followed by `bin/de pages write .`. `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
 ## Code and records
@@ -93,13 +97,13 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 | `roborev` | dev `build` and small changes: a per-commit review | `roborev` on PATH and its daemon |
 | `progress` | plan, dev, learn: mirrors cards to the Paseo Progress panel after each Bash call | `paseo-progress`, Claude Code hooks |
 | `product-map` | plan filing: draws plans and tasks on a Blueprint map | Node 22.13 or later, `npm ci` in `product-map/` |
-| `design-canvas` | plan `cut`: draws wireframes on the Paseo Design canvas; no project lists it | the Paseo `design_create` tool |
+| `design-canvas` | plan `cut`: draws wireframes, then mock-ups with two or three options and identity toggles, on the Paseo Design canvas; no project lists it | the Paseo `design_create` tool |
 
 ## Versions and release
 
 One version is held in four places: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, the plugin entry of `.claude-plugin/marketplace.json`, and `.release-please-manifest.json`. release-please updates all four from conventional commit titles on `main`; `CHANGELOG.md` is its output. A squash-merge title that release-please cannot parse drops the change from the changelog, which is why `bin/de check title` runs in `.github/workflows/pr-title.yml`.
 
-CI runs the unit tests under `scripts/` (`ci.yml`), the title check, and the private-marker scan on a pull request, plus the test-assertion check when test files change. `.github/workflows/release-install.yml` runs when a release is published, by hand with a tag, and on a pull request that changes it, `install.sh` or `bin/de_pages.py`: on a clean runner it installs the previous release, adopts a sample project, upgrades with the target's `install.sh`, and checks one plugin entry at the target's version, each page equal to what the target generates, and `spacedock state new` and `status` for all five workflows. On a release or a by-hand run a failure opens one issue naming the tag and the failed step. `bin/de check version` compares the running plugin with the installed one. A release, and any change to `PROTOCOL.md`, `hooks/`, `scripts/learn.py` or `workflows/learn/`, needs the Captain's first-hand word before merge (PROTOCOL 11; `.github/CODEOWNERS`). A version release does not when the project's root `AGENTS.md` names a scheduled release job, as this repository's names `.github/workflows/release-merge.yml`: once a day, or on a manual run, it merges the release pull request if every check on it passed.
+CI runs the unit tests under `scripts/` (`ci.yml`), the title check, and the private-marker scan on a pull request, plus the test-assertion check when test files change. `.github/workflows/release-install.yml` runs when a release is published, by hand with a tag, and on a pull request that changes it, `install.sh` or `bin/de_pages.py`: on a clean runner it installs the previous release, adopts a sample project, upgrades with the target's `install.sh`, and checks one plugin entry at the target's version, each page equal to what the target generates, and `spacedock state new` and `status` for all five workflows. On a release or a by-hand run a failure opens one issue naming the tag and the failed step. `bin/de check version` compares the running plugin with the installed one. A release, and any change to `PROTOCOL.md`, `hooks/`, `scripts/learn.py` or `workflows/learn/`, needs the Captain's first-hand word before merge (PROTOCOL 11; `.github/CODEOWNERS`). A version release does not when the project's root `AGENTS.md` names a scheduled release job, as this repository's names `.github/workflows/release-merge.yml`: once a day, or on a manual run, it merges the release pull request if every check on it passed. When the release pull request is behind `main`, the job first updates its branch with the App token, waits until the new head shows each check on the list in the workflow (`title`, `Learning measure tests`, `No home paths or full agent ids`, `changes`, `GitGuardian Security Checks`; a new check that every release pull request runs must be added to that list by hand) and each non-skipped check the old head had, and every check on it passes, then merges the new head; a failed or missing check on the new head merges nothing.
 
 ## Checks
 

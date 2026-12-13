@@ -36,55 +36,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
-TABLE = Path(__file__).resolve().parent.parent / "MODELS.md"
-PROVIDERS = (("Claude", "claude"), ("Codex", "codex"), ("Gemini", "antigravity"))
+PLUGIN = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN / "bin"))
+from de_dispatch import Models, PROVIDERS  # noqa: E402
+
+TABLE = PLUGIN / "MODELS.md"
 CLASS_LEVEL = {"simple": "medium", "complex": "complex"}
-CELL = re.compile(r"^`?([\w.-]+)`?[ \t]+at[ \t]+(\w+)$")
 
 
 def seated(kind):
-    """Read the (provider, model, reasoning) seats for this question class from MODELS.md."""
-    try:
-        text = TABLE.read_text()
-    except OSError as error:
-        raise ValueError(f"cannot read the model table {TABLE.name}: {error}")
-    rows, width = {}, 0
-    for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "level"):
-            continue
-        if not line.lstrip().startswith("|"):
-            break
-        if not rows:
-            width = len(cells)
-        if all(re.fullmatch(r":?-+:?", c) for c in cells):
-            continue
-        if cells[0].lower() in rows:
-            raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
-        rows[cells[0].lower()] = (cells + [""] * (width - len(cells)))[1:]
-    if "level" not in rows:
-        raise ValueError(f"{TABLE.name} has no header row starting `Level`")
-    families = {family.lower() for family, _ in PROVIDERS}
-    columns = {}
-    for position, heading in enumerate(rows["level"]):
-        name = heading.split()[0].lower() if heading.split() else ""
-        if name in columns:
-            raise ValueError(f"{TABLE.name}: column heading `{heading}` repeats a family")
-        if name in families:
-            columns[name] = position
-    if set(columns) != families:
-        raise ValueError(f"{TABLE.name}: the header needs one column each for Claude, Codex and Gemini")
-    level = CLASS_LEVEL[kind]
-    if level not in rows:
-        raise ValueError(f"{TABLE.name} has no `{level}` row")
-    seats = []
-    for family, provider in PROVIDERS:
-        cell = rows[level][columns[family.lower()]]
-        found = CELL.match(cell)
-        if not found:
-            raise ValueError(f"{TABLE.name}: the {level} cell of {family} is `{cell}`, not `<model id> at <reasoning>`")
-        seats.append((provider, found.group(1), found.group(2)))
-    return seats
+    models = Models(TABLE)
+    return [models.resolve(CLASS_LEVEL[kind], family, "council") for family in PROVIDERS]
 
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
@@ -298,7 +260,6 @@ def card_hands_back(card):
     return ""
 
 
-PLUGIN = Path(__file__).resolve().parent.parent
 PREMISE = re.compile(r"^[ \t]*((`|~)\2{2,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
 
 

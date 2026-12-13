@@ -8,7 +8,7 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress`, `de map sync` and `de dispatch model`; `install.sh` calls `de pages write`; `scripts/learn.py check` runs `de check rulings`, and with `--hook` `de check behind`. `de bp` and `de flow` are called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress`, `de map sync` and `de dispatch model`; `install.sh` calls `de pages write` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`, and with `--hook` `de check behind`. `de bp` and `de flow` are called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
@@ -94,11 +94,16 @@ Reads the pull request with `gh api`, reads GitHub's comparison of its base bran
 
 Holds: a title is passed to `gh` as one literal argument, never through a shell (`test_shell_metacharacters_are_single_literal_arguments`, `test_special_prefixes_are_one_literal_argument`); a refused title, a moved head, a head behind its base or an unreadable comparison sends no PUT (`test_invalid_title_is_refused_without_put`, `test_moved_head_is_refused_without_put`, `test_leading_space_title_is_refused`, `test_head_behind_base_is_refused_without_put`, `test_unreadable_comparison_exits_two_without_put`); bad arguments exit 2 without running `gh` (`test_wrong_arguments_exit_two_without_gh`); a refusal exits 1 (`test_merge_refusal_exits_one`); an unreadable answer after a PUT exits 2 with one line on stderr (`test_unreadable_successful_merge_exits_two_with_one_line`).
 
-### `de dispatch model --level <simple|medium|complex> --role <build|test|verify|review> --family <claude|codex|gemini>`
+### `de dispatch model`
 
-Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "<mode>"}}`. The model id and reasoning come from the cell of `MODELS.md` for that level row and family column, read as `<model id> at <reasoning>` (the column is found by the first word of its heading). One exception is in the code: for level `medium`, family `codex` and role `build` or `test`, the cell is ignored and the answer is the single backticked `gpt-6.1-terra at <reasoning>` in the prose of `MODELS.md`; zero or two such mentions is an error. The provider is `claude`, `codex` or `antigravity` (for `gemini`); the mode is `auto` for every family. `MODELS.md` also says that when Claude's quota is out the `claude-sonnet-5-5` cell and the first officer's `claude-opus-5-5` seat are dispatched through provider `antigravity`; the command does not do that and prints provider `claude` for the claude family. Exit 0 printed; 2 when `MODELS.md` is missing, repeats a level row, lacks the family, or the cell is not `<id> at <reasoning>`; 2 on bad flags.
+Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "auto"}}`. The provider is `claude`, `codex` or `antigravity` (Gemini). The caller handles Claude quota routing as described in [MODELS.md](../../MODELS.md).
 
-Holds: the answers for three seats (`test_seats`); a cell without a reasoning is refused (`test_missing_reasoning_refuses`). `test_seats` asserts the current cells of `MODELS.md`, so changing those cells means changing that test.
+- Use `--level simple|medium|complex --role build|test|verify|review|council|fo --family claude|codex|gemini`. The resolver finds the family by column heading and reads the model and reasoning together. For a medium Codex build or test it uses the behaviour-fixed note unless given `--loose`. Verify and review use the row. Council uses the medium row for a simple question and complex for a complex one.
+- `--role fo` uses the first officer's note regardless of level. The four backticked pairs give the preferred Claude, Codex, Gemini and optional Claude seats in that order. Pass the optional Claude id with `--model` to select it.
+- `--role nightly` takes no level or family. It defaults to the medium Claude cell. `--override <provider>/<model>` selects a table cell as described in [Adoption](adoption.md).
+- `--model <id>` and `--reasoning <reasoning>` check the selected seat. A mismatch exits 2 without a selection, as do invalid arguments, a missing table, repeated level, missing or repeated family, or unreadable required cell or note. Success exits 0.
+
+Holds: `test_seats` and `test_recorded_exceptions` check current seats. `test_missing_reasoning_refuses` and `test_selection_checks_current_model_effort_and_role` cover an incomplete cell, changed rows and notes, stale or unknown ids, wrong reasoning and a build exception requested for review.
 
 ### `de bp [<arguments>]`
 
@@ -136,13 +141,25 @@ Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and
 
 Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit or an older release's page is overwritten, backed up byte for byte and named with its first differing line, an unchanged page makes no backup, a backup stays out of `git status` and `git add -A` while the pages show as modified, the commit line ends a run that wrote and not one that did not, a new release replaces a page and keeps the settings, unreadable input writes nothing, a link out of the project and a backup folder or `.gitignore` that is a link are not followed, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
 
+## The loop of a stage
+
+When a review rejects a stage's work, it returns to an earlier stage. These fields say where it goes, how many returns are allowed, and what happens when they run out. An entry marked "(not yet accepted by `de flow`)" is not yet in `de flow`; the test in `scripts/test_loop_standard.py` leaves it out of the comparison until `de flow` accepts it.
+
+- `feedback-to`: the stage the work returns to. That stage's builder does the returned work.
+- `rounds`: the number of returns allowed before `on-limit` applies.
+- `last-round` (not yet accepted by `de flow`): one extra return, only on findings that each name their fix; what is left goes back to the same reviewer as known limits.
+- `on-limit`: what happens when the returns are used up. Values:
+  - `ask`: the first officer asks the Captain and waits for his answer.
+  - `council` (not yet accepted by `de flow`): the question is handed to the council workflow and the stage waits for its verdict; a `his` verdict is put to the Captain.
+  - `close-rejected`: the card closes as rejected, without asking.
+
 ## Checks
 
 Run from the repository root. Each command runs a program or tests and passes on the exit status named. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
 1. `bin/de check title a b; echo $?` prints `expected one title` to stderr, then `2`.
 2. `printf '%s\n' 'feat(a b)!: x' | bin/de check title; echo $?` prints `ok`, then `0`.
-3. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch` prints `Ran 49 tests`, `OK`.
+3. `python3 -B -m unittest scripts.test_de_title scripts.test_de_walk scripts.test_de_merge scripts.test_de_dispatch` prints `Ran 51 tests`, `OK`.
 4. `python3 -B -m unittest scripts.test_de -k test_longest_matching_prefix_wins -k test_unknown_subcommand_lists_help_and_exits_one -k test_help_lists_check_exit_convention -k test_help_lists_check_version -k test_bp_without_blueprint_says_how_to_install_it -k test_project_install_takes_precedence_over_user_install` prints `Ran 6 tests`, `OK`.
 5. `python3 -B -m unittest scripts.test_de_rulings` prints `Ran 26 tests`, `OK`.
 6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
