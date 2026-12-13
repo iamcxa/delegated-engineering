@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -19,7 +20,9 @@ PROBE = (
 
 
 def map_packages_missing(plugin_root):
-    manifest = Path(plugin_root) / "product-map" / "package.json"
+    # Node takes the real path of the main script as the base for createRequire, so the manifest is
+    # built from there: a symlinked scripts/ moves the base out of the plugin root.
+    manifest = Path(os.path.realpath(Path(plugin_root) / "scripts" / "de_map.mjs")).parent / ".." / "product-map" / "package.json"
     try:
         probe = subprocess.run(["node", "-e", PROBE, str(manifest), *PACKAGES], capture_output=True)
     except FileNotFoundError:

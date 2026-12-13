@@ -109,6 +109,27 @@ class MapDeps(unittest.TestCase):
                 self.assertEqual((ran.returncode, ran.stderr), (0, ""))
                 self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
 
+    def test_symlinked_scripts_and_product_map_resolve_from_the_real_script_like_node(self):
+        external = self.plugin.parent / "external"
+        (external / "scripts").mkdir(parents=True)
+        (external / "scripts" / "de_map.mjs").write_text("")
+        (external / "product-map").mkdir()
+        (external / "product-map" / "package.json").write_text("{}")
+        for folder in (external / "node_modules" / "yaml", external / "product-map" / "node_modules" / "@tldraw" / "tlschema"):
+            folder.mkdir(parents=True)
+            (folder / "package.json").write_text('{"main": "index.js"}')
+            (folder / "index.js").write_text("module.exports = {};\n")
+        shutil.rmtree(self.plugin / "scripts")
+        shutil.rmtree(self.plugin / "product-map")
+        (self.plugin / "scripts").symlink_to(external / "scripts", target_is_directory=True)
+        (self.plugin / "product-map").symlink_to(external / "product-map", target_is_directory=True)
+        for command, verb in zip(COMMANDS, ("check", "progress", "sync")):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command, "--x")
+                self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
+
     def test_package_resolved_only_through_node_path_runs_node(self):
         extra = self.plugin.parent / "extra"
         for package in ("yaml",):
