@@ -204,6 +204,27 @@ class MapDeps(unittest.TestCase):
                 self.assertEqual(len(old_run.stderr.strip().splitlines()), 1)
                 self.assertIn(" ".join(new), old_run.stderr)
 
+    def test_help_forwards_to_the_script_or_skips_npm_for_each_name(self):
+        for command, verb in ((["check", "blueprint"], "check"), (["blueprint", "sync"], "sync")):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command, "--help")
+                self.assertEqual(ran.returncode, 0)
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --help"])
+        self.log.unlink(missing_ok=True)
+        ran = self.de("setup", "blueprint", "--help")
+        self.assertEqual((ran.returncode, self.calls()), (0, []))
+
+    def test_help_of_each_old_name_forwards_the_same_help_and_prints_one_notice(self):
+        for old, new, verb in ((["check", "map"], ["check", "blueprint"], "check"), (["map", "sync"], ["blueprint", "sync"], "sync")):
+            with self.subTest(old=old):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*old, "--help")
+                self.assertEqual(ran.returncode, 0)
+                self.assertEqual(len(ran.stderr.strip().splitlines()), 1)
+                self.assertIn(" ".join(new), ran.stderr)
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --help"])
+
     def test_old_names_stop_before_node_when_packages_are_missing(self):
         for old in LEGACY:
             if old[0] == "setup":

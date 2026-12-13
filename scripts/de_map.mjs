@@ -34,10 +34,16 @@ async function show(map, id) {
   return run([`--map=${map}`, 'show', `--card=${id}`])
 }
 
+const CHECK_USAGE = 'Usage: de check blueprint --map <map-file> <task-card> [<task-card> ...]'
+
 async function check(args) {
+  if (args[0] === '--help' || args[0] === '-h') {
+    console.log(CHECK_USAGE)
+    return 0
+  }
   const [flag, map, ...cards] = args
   if (flag !== '--map' || !map || !cards.length) {
-    console.error('Usage: de check blueprint --map <map-file> <task-card> [<task-card> ...]')
+    console.error(CHECK_USAGE)
     return 2
   }
 

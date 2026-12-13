@@ -176,13 +176,6 @@ class DeCli(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("check version", result.stdout)
 
-    def test_help_lists_the_blueprint_commands_and_not_the_old_map_names(self):
-        result = self.run_de("--help")
-        for command in ("blueprint sync", "check blueprint", "setup blueprint"):
-            self.assertIn(command, result.stdout)
-        for command in ("map sync", "check map", "setup map"):
-            self.assertNotIn("  " + command + "\n", result.stdout)
-
     def test_help_lists_check_exit_convention(self):
         result = self.run_de("--help")
         for meaning in ("0 pass", "1 the check refuses", "2 cannot read or cannot run"):

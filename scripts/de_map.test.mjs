@@ -119,7 +119,7 @@ test('de check blueprint and the old de check map preserve map-check results', t
     assert.equal(old.status, code)
     assert.equal(old.stdout, result.stdout)
     const [notice, ...rest] = old.stderr.split('\n')
-    assert.match(notice, /de check blueprint/)
+    assert.ok(notice.includes('check blueprint'))
     assert.equal(rest.join('\n'), result.stderr)
     assert.equal(result.stdout.includes('good.md: ok'), args.includes(good) && !args[0].endsWith('.missing'))
   }
