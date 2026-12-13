@@ -110,7 +110,6 @@ jobs:
           slice=$(bp add --parent "$bet" --text Slice --key slice --apply | card_id)
           cards=docs/dev/.spacedock-state
           printf -- '---\ntitle: Linked task\nstatus: scope\nmap: [%s]\n---\n' "$slice" > "$cards/linked-task.md"
-          # Every command's output and exit code is kept; the assertions below run in order and stop at the first that fails.
           rc=0; "$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md" > check.txt 2>&1 || rc=$?; echo "$rc" > check.rc
           rc=0; "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" > progress.txt 2>&1 || rc=$?; echo "$rc" > progress.rc
           cat progress.txt
