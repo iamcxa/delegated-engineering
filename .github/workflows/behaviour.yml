@@ -1,0 +1,96 @@
+name: behaviour
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLAUDE_CODE_VERSION: 2.1.341
+      SPACEDOCK_VERSION: 0.28.1
+      SPACEDOCK_SHA256: 720987a6d5a77d658167f0069071c989e1120c9e835c8b5ee3af7a0b3d310377
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Install the Claude Code CLI and Spacedock
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          tarball="spacedock_${SPACEDOCK_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/spacedock-dev/spacedock/releases/download/v${SPACEDOCK_VERSION}/$tarball"
+          echo "$SPACEDOCK_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" spacedock
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/claude-config" >> "$GITHUB_ENV"
+          claude --version
+          "$RUNNER_TEMP/bin/spacedock" --version
+
+      - name: Install the checkout
+        run: |
+          claude plugin marketplace add "$GITHUB_WORKSPACE"
+          claude plugin install delegated-engineering@de-next
+          claude plugin list --json > "$RUNNER_TEMP/plugins.json"
+          python3 -c 'import json,sys; print("INSTALL_PATH=" + [e["installPath"] for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next" and e["scope"] == "user"][0])' "$RUNNER_TEMP/plugins.json" >> "$GITHUB_ENV"
+
+      - name: Write and check workflows
+        run: |
+          command -v spacedock
+          sample="$RUNNER_TEMP/sample"
+          mkdir -p "$sample"
+          cd "$sample"
+          git init -q -b main
+          version=$(python3 -c 'import json,os; print(json.load(open(os.environ["INSTALL_PATH"] + "/.claude-plugin/plugin.json"))["version"])')
+          printf 'version: %s\nstate: .spacedock-state\n' "$version" > .delegated-engineering.yaml
+          "$INSTALL_PATH/bin/de" pages write .
+          for w in plan dev review council learn; do
+            mkdir -p "docs/$w/.spacedock-state"
+            git -C "docs/$w/.spacedock-state" init -q -b "spacedock-state/$w"
+          done
+          python3 - <<'PY'
+          import collections
+          import os
+          import re
+          import subprocess
+          import sys
+
+          expected = {"plan": "try", "dev": "verify"}
+          identifiers = ("rounds", "on-limit", "neither")
+          failed = False
+          for workflow in ("plan", "dev", "review", "council", "learn"):
+              result = subprocess.run([os.environ["INSTALL_PATH"] + "/bin/de", "flow", "check", workflow], text=True, capture_output=True)
+              actual = (result.stdout + result.stderr).splitlines()
+              print(f"{workflow}: exit {result.returncode}", flush=True)
+              print("\n".join(actual), flush=True)
+              if workflow in expected:
+                  prefix = f"docs/{workflow}/README.md: stage {expected[workflow]}: "
+                  counts = collections.Counter()
+                  extra = []
+                  for line in actual:
+                      body = line[len(prefix):] if line.startswith(prefix) else ""
+                      field = re.search(r"(?<![\w-])feedback-to(?![\w-])", body)
+                      kinds = [key for key in identifiers[:-1] if re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", body)]
+                      if not field or re.search(r"[\"']", body) or len(kinds) > 1:
+                          extra.append(line)
+                      else:
+                          counts[kinds[0] if kinds else "neither"] += 1
+                  for key in identifiers:
+                      if counts[key] != 1:
+                          print(f"{workflow}: expected one {prefix}feedback-to {key}, got {counts[key]}", flush=True)
+                  for line in extra:
+                      print(f"{workflow}: unexpected: {line}", flush=True)
+                  valid = result.returncode == 1 and all(counts[key] == 1 for key in identifiers) and not extra
+              else:
+                  valid = result.returncode == 0 and actual == ["ok"]
+              if not valid:
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY

@@ -4,9 +4,10 @@ One entry per closed task, newest last, written by `delegated-engineering:learn`
 
 ## Trials
 
-- review-loop-rules (docs/learn/review-loop-rules.md), from 2026-12-07: findings carry a class and proof; two fix rounds; the last round checks criteria only. Dispatch text only (Q44 A). Read after 3 closed tasks.
-
 ## Kept
+
+- review-loop-rules, 2026-12-07 to 2026-12-13: findings carry a class and proof; two fix rounds; after round 1 a round checks the criteria and the findings still open; a new attack-style finding there is a note. Review rounds median 3 over 13 closed reviews before, 2 over reviews of non-learning changes after; reviews closed rejected 3 of 13 before, 2 of 229 after (all reviews); no task came back. Weak attribution: later changes also act on rounds.
+- checker-hands-a-tried-fix, 2026-12-12 to 2026-12-13: a checker sending a finding back hands the failing cases. Before: one design-choice finding took 3 verify rounds. After, over 14 tasks with a design-choice finding: verify rounds median 2 over 13 (1 with cases handed, 2.5 without). PR review median 1 over 11, with no earlier PR-review figure to compare. No task came back. Weak attribution: six changes overlapped.
 
 ## Reverted
 
@@ -1012,3 +1013,9 @@ Hurt: (1) A change asked for when the tab's picture was approved, a Traditional 
 Skipped: nothing.
 
 Numbers against the records: `returns=3` is the two rejected verify rounds and one rejected review round; `gate_attempts=1` is the one scope gate. `findings=unknown fixed=unknown declined=unknown` because the script read no finding from review card `pr-260`; by hand it lists one, R1-01, fixed, none declined. The verify reports all name head `dfaee8f`, and the card's `PASSED` there records the Captain's narrowing. The merged head `97acf42` adds fix round 2, which the reviewer checked (165 of 165 tests, typecheck 0) and no verify report names. The scope gate's briefing pins the earlier scope, a command (state commit `d4ceef8`), while its resolution approves the revised one, a panel tab (rescope `2ceb3b2`); the card's title and `Walk:` line still say command.
+
+## docs/dev/behaviour-test-offline 2026-12-13T23:00+08:00 minutes=65 returns=2 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=267 merge=700fefa792ef1d6f6cde492604d865a596a16593
+
+Sources: returns: 2 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 267 merged; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: (1) The first verify rejection was one missing sentence: `docs/reference/adoption.md` listed what CI runs on a pull request and omitted the new check (task card, `## Stage Report: verify`, finding 1; state commit `7f1b3717`). The build report lists `de check tests` and the title check but no docs check, and the verifier was served an uncommitted copy of the dev page under which "this is PASSED with a docs note" (same report, "Rule followed"). (2) The approved scope asked for "exactly their three known lines each"; review rejected the job for matching message wording and found "No fix fits the Scope" (review card `pr-267`, round 1, finding 1), so the conflict passed the scope gate, a build and two verify rounds before anyone ruled it. (3) The first officer's fix recipe for that finding, stage, field and count, let one diagnostic be swapped for another and cost a second verify rejection and a fourth build: "the builder followed it; the gap is in that recipe" (task card, `## Stage Report: verify (round 3)`; state commit `0b0c3f22`; fix `994f2fd`).
+Skipped: after `main` was merged into the branch at `04c0ff9`, verify and review each ran again; the PR's two files were byte-identical and both passed, changing nothing (task card, `## Stage Report: verify (round 5, base update)`; review card `pr-267`, `## Stage Report: review (round 2, base update)`).
