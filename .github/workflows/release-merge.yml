@@ -63,8 +63,9 @@ jobs:
                 echo "Dry run: would update branch, then merge the new head of pull request $number (head $head is $behind behind main)"
                 exit 0
               fi
-              # Only the new head is judged, whatever the old head's checks say. Its rollup must hold every required check, so a partial rollup right after the update is not taken for a pass. These are the checks every release pull request runs (title.yml, ci.yml, private-markers.yml); keep the list in step with those workflows.
-              printf '%s\n' 'title' 'Learning measure tests' 'No home paths or full agent ids' > "$RUNNER_TEMP/names.txt"
+              # Only the new head is judged, whatever the old head's checks say. Its rollup must hold every required check (these three plus every non-skipped check on the old head), so a partial rollup right after the update is not taken for a pass. These are the checks every release pull request runs (title.yml, ci.yml, private-markers.yml); keep the list in step with those workflows.
+              { printf '%s\n' 'title' 'Learning measure tests' 'No home paths or full agent ids'
+                jq -r '.statusCheckRollup[] | select(.conclusion != "SKIPPED") | .name // .context' "$checks"; } | sort -u > "$RUNNER_TEMP/names.txt"
               # The App token, not github.token: a push by github.token starts no workflow, so no check would run on the new head.
               GH_TOKEN="$MERGE_TOKEN" gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/update-branch" -f expected_head_sha="$head"
               old=$head
