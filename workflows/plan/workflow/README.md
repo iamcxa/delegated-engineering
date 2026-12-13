@@ -19,6 +19,7 @@ stages:
       fresh: true
       gate: true
       feedback-to: cut
+      rounds: 2
     - name: filed
       terminal: true
 ---
