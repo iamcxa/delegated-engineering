@@ -12,13 +12,13 @@ The fleet needs one place that says which seat reached which goal, and when. Spa
 
 ## Decision
 
-**Words:** 「改範圍：用 spacedock CLI 既有功能擴充，總帳做成 Bridge plugin 的核心功能」, then 「A」 to the revised scope — the Captain, 2026-12-13, Progress questions Q484 and Q485
+**Words:** 「基於 Spacestack CLI 已經有的東西去擴充，而不是重新設定」 and 「bridge 這個 plugin 它應該提供這些腫脹的資料」 — the Captain, 2026-12-13
 
 **Options considered:**
 - a ledger view in the Bridge panel that reads Spacedock's own status query for each workflow under `docs/` (chosen)
 - a new read-only `de fleet log` command that reads the card histories
 
-**Recommended:** the `de fleet log` command at first (Q484; he chose otherwise), then the Bridge view (Q485)
+**Recommended:** first a `de fleet log` command, which the Captain declined, then the Bridge view he approved
 
 **Protects:**
 - `paseo-plugin/server/ledger.ts` — the reader that asks Spacedock for the closed cards

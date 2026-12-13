@@ -24,7 +24,7 @@ const traditional = {
   overview: '停住的卡片',
   ledger: '總帳',
   ledgerRejected: '退回',
-  ledgerNoSeat: 'no seat: {{count}} of {{total}}',
+  ledgerNoSeat: '沒有負責人：{{count}}／{{total}}',
   ledgerFailed: '讀不到、未計入：{{names}}',
   schedules: '排程',
   open: '在右側開啟 Bridge 停住的卡片面板',
