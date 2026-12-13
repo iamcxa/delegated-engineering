@@ -19,7 +19,7 @@ test('the ledger read carries every closed card of every workflow under docs/ wi
     await writeFile(join(project, path), body);
   };
   for (const workflow of ['dev', 'learn']) {
-    await write(`docs/${workflow}/README.md`, page('entity-type: demo', 'id-style: slug', 'trunk: main', 'stages:',
+    await write(`docs/${workflow}/README.md`, page('entity-type: demo', 'id-style: slug', 'trunk: main', workflow === 'learn' ? '"stages":' : 'stages:',
       '  states:', '    - name: build', '      initial: true', '    - name: done', '      terminal: true'));
   }
   await write('docs/notes/README.md', '# not a workflow\n');
@@ -42,6 +42,9 @@ test('the ledger read carries every closed card of every workflow under docs/ wi
   const context = { paseo: { workspaces: { list: async () => ({ entries: [{ id: 'one', projectRootPath: project }] }) } } };
   const ledger = fleetLedger.output.parse(await handlers.get(fleetLedger)!({ workspaceId: 'one' }, context));
 
+  const cli = JSON.parse(execFileSync('spacedock', ['status', '--workflow-dir', 'docs/learn', '--archived', '--where',
+    'completed!=', '--fields', 'slug,title,owner,completed,pr,verdict', '--json'], { cwd: project, encoding: 'utf8' }));
+  assert.deepEqual(cli.entities.map((card: { slug: string }) => card.slug), ['lesson']);
   assert.deepEqual(ledger.rows.map(row => [row.workflow, row.slug, row.completed, row.seat, row.goal, row.pr]), [
     ['learn', 'lesson', '2026-01-03T03:00:00Z', undefined, 'Lesson', undefined],
     ['dev', 'seated', '2026-01-02T03:00:00Z', 'seat-a', 'Seated goal', '7'],

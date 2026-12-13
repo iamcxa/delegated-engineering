@@ -21,7 +21,7 @@ async function workflowsOf(root: string) {
   const found = await Promise.all(entries.filter(entry => entry.isDirectory()).map(async entry => {
     const page = await readFile(join(root, 'docs', entry.name, 'README.md'), 'utf8').catch(() => '');
     const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(page)?.[1] ?? '';
-    return /^stages:/mu.test(frontmatter) ? entry.name : undefined;
+    return /^(?:stages|"stages"|'stages'):/mu.test(frontmatter) ? entry.name : undefined;
   }));
   return found.filter((name): name is string => !!name);
 }
