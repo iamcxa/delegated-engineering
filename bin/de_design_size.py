@@ -18,10 +18,10 @@ def files_under(folder):
 
 
 def reasoned(design):
-    try:
-        lines = (design / "INDEX.md").read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
+    index = design / "INDEX.md"
+    if not os.path.lexists(index):
         return set()
+    lines = index.read_text(encoding="utf-8").splitlines()
     rows = (line.split("|", 2) for line in lines)
     return {row[0].strip() for row in rows if len(row) == 3 and row[2].strip()}
 
@@ -31,11 +31,13 @@ def held(root):
     if not root.is_dir():
         raise ValueError(f"not a directory: {root}")
     design = root / "design"
-    if not design.exists():
+    try:
+        entries = sorted(design.iterdir())
+    except FileNotFoundError:
         return []
     named = reasoned(design)
     found = []
-    for folder in sorted(design.iterdir()):
+    for folder in entries:
         if not folder.is_dir() or folder.name in named:
             continue
         files = sorted(files_under(folder), key=lambda item: (-item[1], item[0]))

@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,19 @@ class DesignSizeTests(unittest.TestCase):
         self.assertEqual(self.exit_status(str(self.root / 'missing')), 2)
         self.assertEqual(self.exit_status(), 2)
         (self.root / 'design/INDEX.md').mkdir(parents=True)
+        self.assertEqual(self.exit_status(str(self.root)), 2)
+
+    def test_a_root_that_cannot_be_searched_exits_two(self):
+        self.add('big/a.html', 1_000_001)
+        self.addCleanup(self.root.chmod, 0o700)
+        self.root.chmod(0)
+        if os.access(self.root, os.X_OK):
+            self.skipTest('test user can search the directory despite mode 000')
+        self.assertEqual(self.exit_status(str(self.root)), 2)
+
+    def test_an_index_entry_that_cannot_be_read_exits_two(self):
+        self.add('big/a.html', 1_000_001)
+        (self.root / 'design/INDEX.md').symlink_to('missing.md')
         self.assertEqual(self.exit_status(str(self.root)), 2)
 
 
