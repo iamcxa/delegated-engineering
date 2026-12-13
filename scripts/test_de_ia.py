@@ -14,6 +14,11 @@ CARD = 'docs/dev/.spacedock-state/card.md'
 BOARD = 'design/list/board.html'
 STYLE = 'design/list/board.css'
 FULL = '| list | design/list/board.html | 600px 1099px |\n'
+TABLE = '| Pattern | Screens | Breakpoints |\n| --- | --- | --- |\n'
+ORDERS = '| Order summary | `design/orders` | 960px |\n'
+SHARED = '| Order summary | `design/orders`, `design/shipping` | 960px, 680px |\n'
+CSS = 'design/shipping/layout.css'
+RULE = '@media (max-width: 680px) { main { display: block; } }\n'
 PRODUCT = {
     CARD: 'Design: `design/list/board.html`\n',
     BOARD: '<style>@media (max-width: 600px) { a {} }</style>',
@@ -74,6 +79,29 @@ class IaTests(unittest.TestCase):
                            '@media (min-width: 1099px) { a {} }\n'})
         self.assertEqual(self.found(), [])
         self.assertEqual(self.run_de(str(self.root)).returncode, 0)
+
+    def test_fenced_example_does_not_index_screen_or_width(self):
+        self.write(self.round_two_product(TABLE + ORDERS))
+        expected = [('screen', 'design/shipping'), ('breakpoint', CSS, '680')]
+        self.assertEqual(self.found(), expected)
+        self.write({INDEX: TABLE + ORDERS + '\nExample for later:\n\n```md\n' + TABLE + SHARED + '```\n'})
+        self.assertEqual(self.found(), expected)
+
+    def test_quoted_comment_markers_preserve_active_width(self):
+        self.write(self.round_two_product(TABLE + SHARED.replace(', 680px', '')))
+        self.assertEqual(self.found(), [('breakpoint', CSS, '680')])
+        self.write({CSS: 'main::before { content: "/*"; }\n' + RULE + 'main::after { content: "*/"; }\n'})
+        self.assertEqual(self.found(), [('breakpoint', CSS, '680')])
+
+    def round_two_product(self, index):
+        return {
+            'docs/dev/.spacedock-state/orders.md': 'Design: design/orders/board.html\n',
+            'docs/dev/.spacedock-state/shipping.md': 'Design: design/shipping/board.html\n',
+            'design/orders/board.html': '<style>@media (max-width: 960px) { main {} }</style>\n',
+            'design/shipping/board.html': '<link rel="stylesheet" href="layout.css">\n',
+            CSS: RULE,
+            INDEX: index,
+        }
 
     def test_no_index_still_lists_what_to_index(self):
         self.write(PRODUCT)
