@@ -3,6 +3,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -77,6 +78,36 @@ class MapDeps(unittest.TestCase):
                 self.assertEqual(ran.returncode, 2)
                 self.assertIn(LINE, ran.stderr)
                 self.assertEqual(self.calls(), [])
+
+    def test_no_node_on_path_and_no_packages_stops_each_command_with_the_setup_line(self):
+        bare = self.plugin.parent / "bare"
+        bare.mkdir()
+        (bare / "python3").symlink_to(os.path.realpath(sys.executable))
+        for command in COMMANDS:
+            with self.subTest(command=command):
+                ran = subprocess.run([self.plugin / "bin" / "de", *command], capture_output=True, text=True,
+                                     env={"PATH": str(bare), "HOME": str(self.home)})
+                self.assertEqual(ran.returncode, 2)
+                self.assertIn(LINE, ran.stderr)
+                self.assertEqual(len(ran.stderr.strip().splitlines()), 1)
+
+    def test_symlinked_product_map_resolves_from_the_plugin_root_like_de_map_mjs(self):
+        target = self.plugin.parent / "target"
+        target.mkdir()
+        shutil.rmtree(self.plugin / "product-map")
+        (self.plugin / "product-map").symlink_to(target, target_is_directory=True)
+        self.install("@tldraw/tlschema")
+        for package in ("yaml",):
+            folder = self.plugin / "node_modules" / package
+            folder.mkdir(parents=True)
+            (folder / "package.json").write_text('{"main": "index.js"}')
+            (folder / "index.js").write_text("module.exports = {};\n")
+        for command, verb in zip(COMMANDS, ("check", "progress", "sync")):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command, "--x")
+                self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
 
     def test_package_resolved_only_through_node_path_runs_node(self):
         extra = self.plugin.parent / "extra"

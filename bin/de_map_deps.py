@@ -19,12 +19,12 @@ PROBE = (
 
 
 def map_packages_missing(plugin_root):
-    manifest = (Path(plugin_root) / "product-map").resolve() / "package.json"
+    manifest = Path(plugin_root) / "product-map" / "package.json"
     try:
         probe = subprocess.run(["node", "-e", PROBE, str(manifest), *PACKAGES], capture_output=True)
     except FileNotFoundError:
-        return False  # no Node: the subcommand fails as it does today
-    if probe.returncode == 0:
+        probe = None  # no Node on PATH: the packages cannot be resolved
+    if probe is not None and probe.returncode == 0:
         return False
     print(MISSING, file=sys.stderr)
     return True
