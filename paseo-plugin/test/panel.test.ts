@@ -121,6 +121,7 @@ async function mountPanel(snapshotInput: Snapshot, t: TestContext, locale?: 'en'
     './scope-lookup': { useScopeLookups: ({ identities }: { identities?: unknown }) => ({ ...scopeLookups, ready: scopeLookups.ready && identities !== undefined }) },
     './council': { CouncilPanel: () => null },
     './bridge': { BridgePanel: bridgePanel },
+    './ledger': { LedgerPanel: () => null },
     './schedules': { Schedules: () => null },
     './catalog': await import('../client/catalog.ts'),
     './messages': messages,
@@ -193,9 +194,9 @@ test('the panel opens on Stopped cards, then Schedules and Council, with no Acti
   for (const [locale, heading] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
     const panel = await mountPanel(baseSnapshot, t, locale);
     const tree = panel.render();
-    assert.deepEqual(tabIds(tree), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council']);
+    assert.deepEqual(tabIds(tree), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council', 'watcher-tab-ledger']);
     assert.deepEqual(findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(renderedText),
-      (['overview', 'schedules', 'councilTitle'] as const).map(key => say(locale, key)));
+      (['overview', 'schedules', 'councilTitle', 'ledger'] as const).map(key => say(locale, key)));
     assert.equal(byId(tree, 'watcher-tab-overview').props['aria-selected'], true);
     assert.equal(findElements(tree, el => el.type === bridgePanel).length, 1);
     assert.ok(findElements(tree, el => el.props.accessibilityRole === 'header').some(el => renderedText(el) === heading));

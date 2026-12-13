@@ -1,5 +1,6 @@
 import { BridgePanel } from './bridge';
 import { CouncilPanel } from './council';
+import { LedgerPanel } from './ledger';
 import type { CardEvent } from '../shared/timeline';
 import { Schedules } from './schedules';
 import { LiveAgentNames } from './live-agents';
@@ -126,6 +127,7 @@ export const panelViews = [
   { key: 'overview' },
   { key: 'schedules' },
   { key: 'councilTitle' },
+  { key: 'ledger' },
 ] as const;
 
 type PanelView = typeof panelViews[number]['key'];
@@ -350,7 +352,7 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
         <Text style={muted}>{t('installWatcherHint')}</Text>
       </View>}
       {source !== 'not-found' && view === 'schedules' && <Schedules data={scheduleData} scoped={effectiveChoice !== 'all'} lookupFailed={effectiveChoice !== 'all' ? scheduleFailed : 0} retry={lookups.retry} catalog={catalog} loading={scheduleQuery.isPending || scheduleDerived.looking || schedulesLooking} error={scheduleQuery.isError} theme={theme} layout={layout} host={host} navigation={navigation} />}
-      {(view === 'councilTitle' || view === 'overview') && !councilDetail && <View style={{ zIndex: 3, flexDirection: 'row', marginTop: 6, marginBottom: 10, paddingHorizontal: 16 }}>
+      {(view === 'councilTitle' || view === 'overview' || view === 'ledger') && !councilDetail && <View style={{ zIndex: 3, flexDirection: 'row', marginTop: 6, marginBottom: 10, paddingHorizontal: 16 }}>
         <Dropdown id="council-scope" value={effectiveChoice === 'all' ? 'all' : 'project'}
           label={t('scopeButton', { scope: t(effectiveChoice === 'all' ? 'councilScopeAll' : 'councilScopeHere') })}
           options={[[ 'project', t('councilScopeHere') ], [ 'all', t('councilScopeAll') ]]}
@@ -358,6 +360,7 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
           choose={value => { setChoice(value === 'all' ? 'all' : 'workspace'); setScopeOpen(false); }} colors={colors} />
       </View>}
       {view === 'overview' && <BridgePanel theme={theme} workspaceId={workspaceId} all={effectiveChoice === 'all'} />}
+      {view === 'ledger' && <LedgerPanel theme={theme} workspaceId={workspaceId} all={effectiveChoice === 'all'} />}
       {(view === 'councilTitle' || councilDetail) && <CouncilPanel theme={theme} workspaceId={workspaceId}
         all={effectiveChoice === 'all'} selection={councilDetail} select={setCouncilDetail} />}
       {source !== 'not-found' && <View ref={mainHint.surface} testID="watcher-tooltip-surface" collapsable={false} pointerEvents="none"

@@ -48,6 +48,7 @@ test('the refresh button exists only on Schedules, refetches the schedule query 
     },
     './council': { CouncilPanel: () => null },
     './bridge': { BridgePanel: () => null },
+    './ledger': { LedgerPanel: () => null },
     '../shared/recent': { recent: {} },
     './scope': legacyScope, './scope-lookup': legacyLookups,
   };

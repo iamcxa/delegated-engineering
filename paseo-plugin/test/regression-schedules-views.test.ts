@@ -108,6 +108,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     },
     './council': { CouncilPanel: () => null },
     './bridge': { BridgePanel: () => null },
+    './ledger': { LedgerPanel: () => null },
     '../shared/recent': { recent: {} },
     './scope': legacyScope, './scope-lookup': legacyLookups,
   };
@@ -172,10 +173,10 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
   return { render, find, all, one, words, text, press, rows, openSchedules, runEffects, sharedCalls };
 }
 
-test('behaviour 1: the tab row offers Stopped cards, Schedules and Council, opens on Stopped cards and returns to it', () => {
+test('behaviour 1: the tab row offers Stopped cards, Schedules, Council and Ledger, opens on Stopped cards and returns to it', () => {
   // A missing tab, another default or a tab that does not switch back leaves one view unreachable.
   const panel = mount([item('job')]);
-  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council']);
+  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council', 'watcher-tab-ledger']);
   assert.equal(panel.one('watcher-tab-overview').props['aria-selected'], true);
   panel.openSchedules();
   assert.equal(panel.one('watcher-tab-schedules').props['aria-selected'], true);
