@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. DE_REF=<tag or branch> pins the plugin and the panel to that revision (a commit is not accepted by the plugin's marketplace); a plugin registered at another source is removed and added again.
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
-# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> the run's model, default claude/claude-sonnet-5-5).
+# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> selects a MODELS.md cell, default medium Claude).
 set -euo pipefail
 
 repo=iamcxa/delegated-engineering
@@ -30,24 +30,28 @@ claude plugin marketplace update de-next
 claude plugin install delegated-engineering@de-next
 claude plugin update --scope user delegated-engineering@de-next
 
+user_install() {
+  claude plugin list --json | python3 -c '
+import json, os, shlex, sys
+target = sys.argv[1]
+entries = [e for e in json.load(sys.stdin) if e["id"] == "delegated-engineering@de-next"]
+if target and any(e["scope"] == "project" and os.path.realpath(e.get("projectPath", "")) == target for e in entries):
+    sys.exit("A project-scope install in this project takes precedence over the updated one; no page or schedule was written.\n"
+             "Remove it, then run this install again: cd " + shlex.quote(target)
+             + " && claude plugin uninstall delegated-engineering@de-next --scope project")
+paths = [e["installPath"] for e in entries if e["scope"] == "user"]
+if not paths:
+    sys.exit("claude plugin list shows no user-scope delegated-engineering@de-next; no page or schedule was written.")
+print(paths[0])
+' "$1"
+}
+installed=
 if [ -n "${DE_PROJECT:-}" ]; then
   if ! target=$(cd "$DE_PROJECT" 2>/dev/null && pwd -P); then
     echo "DE_PROJECT is not a folder: $DE_PROJECT" >&2
     exit 1
   fi
-  installed=$(claude plugin list --json | python3 -c '
-import json, os, shlex, sys
-target = sys.argv[1]
-entries = [e for e in json.load(sys.stdin) if e["id"] == "delegated-engineering@de-next"]
-if any(e["scope"] == "project" and os.path.realpath(e.get("projectPath", "")) == target for e in entries):
-    sys.exit("A project-scope install in this project takes precedence over the updated one; no page was written.\n"
-             "Remove it, then run this install again: cd " + shlex.quote(target)
-             + " && claude plugin uninstall delegated-engineering@de-next --scope project")
-paths = [e["installPath"] for e in entries if e["scope"] == "user"]
-if not paths:
-    sys.exit("claude plugin list shows no user-scope delegated-engineering@de-next; no page was written.")
-print(paths[0])
-' "$target")
+  installed=$(user_install "$target")
   "$installed/bin/de" pages write "$target"
 fi
 
@@ -73,6 +77,14 @@ scheduled() {
 }
 if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
   project=$(cd "$DE_NIGHTLY_PROJECT" 2>/dev/null && pwd) || project=
+  installed=${installed:-$(user_install "")} || exit 2
+  seat=$("$installed/bin/de" dispatch model --role nightly ${DE_NIGHTLY_PROVIDER+"--override=$DE_NIGHTLY_PROVIDER"}) || exit 2
+  fields=$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+print(data["provider"], data["settings"]["thinkingOptionId"])
+' <<< "$seat") || exit 2
+  read -r provider effort <<< "$fields"
   zone=${DE_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')}
   name="de-nightly-pass-$(basename "${project:-none}")"
   if [ -z "$project" ] || [ ! -f "$project/docs/learn/README.md" ]; then
@@ -84,7 +96,7 @@ if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
   elif [ $? -eq 2 ]; then
     echo "The existing schedule $name keeps its runs' workspaces open; no schedule was made. Replace it: paseo schedule delete <id> and run this install again." >&2
   elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
-      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "${DE_NIGHTLY_PROVIDER:-claude/claude-sonnet-5-5}" --thinking medium --archive-on-finish; then
+      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "$provider" --thinking "$effort" --archive-on-finish; then
     echo "The nightly pass was not scheduled; the rest continues." >&2
   fi
 fi
