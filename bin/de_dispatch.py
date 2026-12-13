@@ -1,9 +1,23 @@
 import argparse
 import json
+import os
 import re
+import subprocess
+from pathlib import Path
+
+from de_pages import project_cost
 
 LEVELS = ('simple', 'medium', 'complex')
 PROVIDERS = {'claude': 'claude', 'codex': 'codex', 'gemini': 'antigravity'}
+
+
+# see docs/adr/0005-per-project-cost-level.md
+def effective_level(level, role, cost, small_fix=False):
+    if level == 'simple' or role == 'verify':
+        return level
+    if role in ('build', 'test'):
+        return 'medium' if small_fix or cost == 'low' else level
+    return LEVELS[LEVELS.index(level) - 1] if cost == 'low' else level
 
 
 class Models:
@@ -49,10 +63,12 @@ class Models:
             raise ValueError(f'MODELS.md: missing or ambiguous seats in {prefix}')
         return pairs
 
-    def resolve(self, level, family, role, *, loose=False, model=None, reasoning=None, override=None):
+    def resolve(self, level, family, role, *, cost='standard', small_fix=False, loose=False,
+                model=None, reasoning=None, override=None):
         if role == 'nightly':
-            seat = self.nightly(override)
-        elif role == 'fo':
+            level, family = self.nightly(override)
+        level = effective_level(level, role, cost, small_fix)
+        if role == 'fo':
             # Preferred Claude, Codex, Gemini, then the optional Claude upgrade.
             seats = self.note("- The first officer's seat", 4)
             claude, codex, gemini, upgrade = seats
@@ -72,24 +88,25 @@ class Models:
 
     def nightly(self, override):
         if override is None:
-            return self.cell('medium', 'claude')
-        matches = {}
-        for family, provider in PROVIDERS.items():
-            if override.startswith(provider + '/'):
-                for level in LEVELS:
-                    seat = self.cell(level, family)
-                    if '/'.join(seat[:2]) == override:
-                        matches[level] = seat
-        # A provider/model alone cannot distinguish two reasoning levels.
-        if 'medium' in matches:
-            return matches['medium']
-        if len(set(matches.values())) == 1:
-            return next(iter(matches.values()))
+            return 'medium', 'claude'
+        provider, _, model = override.partition('/')
+        for family, route in PROVIDERS.items():
+            if provider != route:
+                continue
+            matches = {level: self.cell(level, family) for level in LEVELS}
+            matches = {level: seat for level, seat in matches.items() if seat[1] == model}
+            # A provider/model alone cannot distinguish two reasoning levels.
+            if 'medium' in matches:
+                return 'medium', family
+            if len(set(matches.values())) == 1:
+                return next(iter(matches)), family
         raise ValueError(f'{override!r} does not identify a nightly cell in MODELS.md')
 
 
 def command(plugin_root, args):
     parser = argparse.ArgumentParser(prog='de dispatch model')
+    parser.add_argument('--project', type=Path, help='project root (default: DE_NIGHTLY_PROJECT or the current directory for nightly; otherwise the enclosing git worktree or the current directory)')
+    parser.add_argument('--small-fix', action='store_true', help='later small build or test fix on a complex task')
     parser.add_argument('--level', choices=LEVELS)
     parser.add_argument('--role', required=True, choices=('build', 'test', 'verify', 'review', 'fo', 'council', 'nightly'))
     parser.add_argument('--family', choices=PROVIDERS)
@@ -106,9 +123,16 @@ def command(plugin_root, args):
             parser.error('supply --family and --level without --override')
         if options.role == 'council' and options.level == 'simple':
             parser.error('council seats use the medium and complex rows')
+    project = options.project
+    if project is None and options.role == 'nightly':
+        project = Path(os.environ.get('DE_NIGHTLY_PROJECT') or '.')
+    if project is None:
+        result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+        project = Path(result.stdout.strip()) if result.returncode == 0 else Path.cwd()
+    cost = project_cost(project)
     models = Models(plugin_root / 'MODELS.md')
     provider, model, reasoning = models.resolve(
-        options.level, options.family, options.role, loose=options.loose,
-        model=options.model, reasoning=options.reasoning, override=options.override)
+        options.level, options.family, options.role, cost=cost, small_fix=options.small_fix,
+        loose=options.loose, model=options.model, reasoning=options.reasoning, override=options.override)
     print(json.dumps({'provider': f'{provider}/{model}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}))
     return 0
