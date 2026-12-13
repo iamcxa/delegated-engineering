@@ -8,7 +8,7 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de progress`, `de map sync` and `de dispatch model`; `de setup map` is run by hand after an install or upgrade; `install.sh` calls `de pages write` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`, and with `--hook` `de check behind`. `de bp` and `de flow` are called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
+`bin/de` is a Python entry point. Workflow pages and skills call `de merge`, `de check version`, `de check title`, `de check walk`, `de check handoff`, `de check map`, `de check docs`, `de check design-size`, `de progress`, `de map sync` and `de dispatch model`; `de setup map` is run by hand after an install or upgrade; `install.sh` calls `de pages write` and `de dispatch model`; `scripts/learn.py check` runs `de check rulings`, and with `--hook` `de check behind`. `de bp` and `de flow` are called by nothing under `workflows/`, `extensions/` or `skills/`: it is a command for a person or agent to run by hand. The `product-map` extension runs `product-map/cli/blueprint.mjs` directly; `de check map` and `de progress` run `scripts/de_map.mjs`, which imports `blueprint.mjs`, and `scripts/map_check.mjs` is a wrapper that runs `de_map.mjs check`. Other programs the pages call live in `scripts/` ([scripts-and-hooks.md](scripts-and-hooks.md)). `bin/de` finds the longest subcommand in its table `SUBCOMMANDS` that prefixes the arguments and runs it with the plugin root. Each subcommand is a module `bin/de_<name>.py`.
 
 ## Dispatch
 
@@ -28,6 +28,12 @@ Holds:
 Lists tracked Markdown pages whose claims match paths changed by the range, sorted by page path, as `Docs: <page> | rerun`, or `Docs: none`. A claim names a path; a directory claim covers everything under it. A `*` matches within one path segment; `**` has no special meaning. A page's front matter lists claims as indented `- ` items. Claims are read from the checked-out tree, so check out the head before running it. Exits 0 on success and 2 when the range or a page's claims cannot be read.
 
 Holds: path, directory, glob and range behavior (`scripts.test_de_docs`).
+
+### `de check design-size <root>`
+
+Reads the working tree, so untracked files count. Each folder directly under `<root>/design/` whose files add up to more than 1,000,000 bytes (symlinked files are not counted) is held unless `design/INDEX.md` has a line `<slug> | <what it is> | <reason>` for it with a non-empty reason. For each held folder it prints `design/<slug>: <bytes> bytes; no reason in design/INDEX.md` and its three largest files with their sizes, exit 1. Otherwise, also when there is no `design/`, prints `ok`, exit 0. A missing `design/INDEX.md` names no reason. A root that is not a directory, an index or folder that cannot be read, or an argument count other than one: exit 2.
+
+Holds: the held folder and its largest files (`test_folder_over_the_limit_is_held_with_its_three_largest_files`); what releases a folder and what does not (`test_a_reason_in_the_index_releases_the_folder`, `test_a_line_without_a_reason_or_for_another_folder_does_not_release`); the limit (`test_a_folder_at_the_limit_passes`); exit 2 (`test_what_cannot_be_read_exits_two`).
 
 ### `de check tests <base>..<head>`
 
@@ -193,5 +199,6 @@ Run from the repository root. Each command runs a program or tests and passes on
 6. `python3 -B -m unittest scripts.test_de_docs` runs the documentation check tests.
 7. `node --test scripts/de_map.test.mjs` exits 0 with `tests 20`, `pass 20`, `fail 0` (needs `npm ci` in `product-map/`).
 8. `python3 -B -m unittest scripts.test_de_pages` prints `Ran 9 tests`, `OK`.
+9. `python3 -B -m unittest scripts.test_de_design_size` prints `Ran 7 tests`, `OK`.
 
 What no check covers: that `--help` lists `check walk`, `check rulings`, `check map`, `check docs`, `progress`, `map sync` and the merge exit-code line (the two help tests cover `check version` and the check exit convention only), and that nothing under `workflows/`, `extensions/` or `skills/` calls `de bp`.
