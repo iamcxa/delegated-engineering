@@ -937,3 +937,9 @@ Hurt: The scope dictated two wordings that had to change after verify round 1 re
 Skipped: `bin/de check docs` asked for a rerun of `docs/reference/scripts-and-hooks.md` in both rounds; it was declined and the page did not change (task card, build reports and Dispositions).
 
 Numbers against the records: `returns=1` is the one rejected verify round; `gate_attempts=1` is the one scope gate, approved by the first officer on his Q452 A. `minutes=unknown` because the state log has the gate consume commit into build but no `entering build` commit (`git log` of the task card). `findings=unknown fixed=unknown declined=unknown` because review card `pr-247` names the task only in its body and has no `task:` field; read by hand, review had 0 findings, and the verify round 1 dispositions list two fixes (F1, F2) and two declined notes, and the round 2 build report adds a third fix (F3, the `council` wording). Merged as `013d501` (`git log origin/main`).
+
+## docs/dev/briefs-cheap-seats-can-finish 2026-12-13T14:59+08:00 minutes=unknown returns=1 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=248 merge=unknown
+
+Sources: returns: 1 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: Verify was held because the scope owed a walk: the report says "This card has no `Walk:` criterion"; a walk criterion and a second verify followed (task card, `## Stage Report: verify` and `## Stage Report: verify (cycle 2)`).
+Skipped: nothing. The trials were "Dispatched by the first officer" and later replayed in verify (task card, `## Stage Report: build (cycle 2)` and `## Stage Report: verify (cycle 2)`).
