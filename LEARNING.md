@@ -6,8 +6,8 @@ One entry per closed task, newest last, written by `delegated-engineering:learn`
 
 ## Kept
 
-- review-loop-rules, 2026-12-07 to 2026-12-13: findings carry a class and proof; two fix rounds; the last round checks criteria only. Review rounds median 3 to 2; reviews closed rejected 3 of 13 to 2 of 229; no task came back. Weak attribution: later changes also act on rounds.
-- checker-hands-a-tried-fix, 2026-12-12 to 2026-12-13: a checker sending a finding back hands the failing cases. Over 14 tasks with a design-choice finding, verify rounds median 2 (1 with cases handed, 2.5 without), PR review median 1, against 3 before; no task came back. Weak attribution: six changes overlapped.
+- review-loop-rules, 2026-12-07 to 2026-12-13: findings carry a class and proof; two fix rounds; the last round rechecks the open findings and the criteria, and raises nothing new. Review rounds median 3 over 13 closed reviews before, 2 over reviews of non-learning changes after; reviews closed rejected 3 of 13 before, 2 of 229 after (all reviews); no task came back. Weak attribution: later changes also act on rounds.
+- checker-hands-a-tried-fix, 2026-12-12 to 2026-12-13: a checker sending a finding back hands the failing cases. Before: one design-choice finding took 3 verify rounds. After, over 14 tasks with a design-choice finding: verify rounds median 2 over 13 (1 with cases handed, 2.5 without). PR review median 1 over 11, with no earlier PR-review figure to compare. No task came back. Weak attribution: six changes overlapped.
 
 ## Reverted
 
