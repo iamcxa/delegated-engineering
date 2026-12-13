@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import council  # noqa: E402
 
-TOP = ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-neon"]
+TOP = ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-neon"]
 QUESTION = "**Options:**\n- A. one\n- B. two\n- C. three\n"
 
 
@@ -47,7 +47,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_cli_prints_class_and_three_members_of_three_families(self):
         for kwargs, kind, seats in (
-                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.2-astra", "high"], ["gemini-4-neon", "high"]]),
+                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.3-astra", "high"], ["gemini-4-neon", "high"]]),
                 ({"options": "2"}, "simple", [["claude-sonnet-5-5", "medium"], ["gpt-6.2-sol", "high"], ["gemini-4-neon", "medium"]])):
             with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
                 f.write(card(**kwargs))
@@ -296,7 +296,7 @@ class ReplacementTest(unittest.TestCase):
     def test_gemini_replacement_breaks_a_split_in_both_classes(self):
         for models, gemini_reasoning, alternate, fields in (
             (TOP, "high", "gpt-6.2-sol", {}),
-            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.2-astra", {"options": "2"}),
+            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.3-astra", {"options": "2"}),
         ):
             with self.subTest(models=models):
                 lines = members("A — first view", "B — second view", models=models)
@@ -335,16 +335,16 @@ class ReplacementTest(unittest.TestCase):
         lines = ("- claude-sonnet-5-5 (medium): A\n"
                  "- gpt-6.2-sol (high): A\n"
                  "- gemini-4-neon (medium): out — quota\n")
-        for bad in ("- gpt-6.2-astra (high) for gemini-4-neon (medium): his H2: B — z",
-                    "- gpt-6.2-astra (high) for  gemini-4-neon : his H2: B — z",
-                    "- gpt-6.2-astra (high) replacing gemini-4-neon: his H2: B — z",
+        for bad in ("- gpt-6.3-astra (high) for gemini-4-neon (medium): his H2: B — z",
+                    "- gpt-6.3-astra (high) for  gemini-4-neon : his H2: B — z",
+                    "- gpt-6.3-astra (high) replacing gemini-4-neon: his H2: B — z",
                     "  * unreadable member", "+ incomplete member"):
             with self.subTest(bad=bad):
                 code, output = self.tally(lines + bad + "\n", options="2")
                 self.assertEqual(code, 2)
                 self.assertIn(bad.strip(), output)
-        self.assertEqual(self.tally(lines + "- gpt-6.2-astra (high) for gemini-4-neon: his H2: B — z\n",
-                                    options="2"), (0, "his A: gpt-6.2-astra names PROTOCOL H2"))
+        self.assertEqual(self.tally(lines + "- gpt-6.3-astra (high) for gemini-4-neon: his H2: B — z\n",
+                                    options="2"), (0, "his A: gpt-6.3-astra names PROTOCOL H2"))
 
     def test_review_round_one_requires_two_families_to_cast_votes(self):
         lines = members("out — quota", "A", "out — quota")
