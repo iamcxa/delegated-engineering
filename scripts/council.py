@@ -38,15 +38,17 @@ from workflow_check import frontmatter  # noqa: E402  (one reader for every page
 
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN / "bin"))
-from de_dispatch import Models, PROVIDERS  # noqa: E402
+from de_dispatch import Models, PROVIDERS, effective_level  # noqa: E402
+from de_pages import project_cost  # noqa: E402
 
 TABLE = PLUGIN / "MODELS.md"
 CLASS_LEVEL = {"simple": "medium", "complex": "complex"}
 
 
-def seated(kind):
+# see docs/adr/0005-per-project-cost-level.md
+def seated(kind, cost="standard"):
     models = Models(TABLE)
-    return [models.resolve(CLASS_LEVEL[kind], family, "council") for family in PROVIDERS]
+    return [models.resolve(CLASS_LEVEL[kind], family, "council", cost=cost) for family in PROVIDERS]
 
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
@@ -97,7 +99,7 @@ def unfenced(text):
     return re.sub(FENCE, "", text, flags=re.S | re.M)
 
 
-def tally(text):
+def tally(text, cost="standard"):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
     option it would recommend to him. An `out — <why>` seat does not vote; its replacement may vote instead.
     Votes must come from at least two model families. Any `his` hands the question to him with the
@@ -106,7 +108,7 @@ def tally(text):
     if kind is None:
         return None, "the card's classifier fields are missing or unreadable"
     try:
-        sitting = seated(kind)
+        sitting = seated(kind, cost)
     except ValueError as error:
         return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
@@ -134,9 +136,9 @@ def tally(text):
     used = set(want)
     if any(replaced for _, _, replaced, _ in answers):
         other = "complex" if kind == "simple" else "simple"
-        level = CLASS_LEVEL[other]
+        level = effective_level(CLASS_LEVEL[other], "council", cost)
         try:
-            alternates = {model: (family, reasoning) for family, model, reasoning in seated(other)}
+            alternates = {model: (family, reasoning) for family, model, reasoning in seated(other, cost)}
         except ValueError as error:
             return None, str(error)
     choices, his = [], []
@@ -247,12 +249,16 @@ def card_hands_back(card):
         body = card.read_text()
     except (OSError, UnicodeDecodeError) as error:
         return f"cannot read the card ({type(error).__name__})"
+    try:
+        cost = project_cost(project_root(card))
+    except (OSError, ValueError) as error:
+        return str(error)
     f = fields(body)
     if f.get("status") != "done":
         return "the council is not finished (`status: done`)"
     if f.get("verdict") == "unavailable":
         return "" if section(body, "Ruling").strip() else "`verdict: unavailable` with no reason under `## Ruling`"
-    result, why = tally(body)
+    result, why = tally(body, cost)
     if not result:
         return why
     if f.get("verdict") != "his" or not result.startswith("his "):
@@ -465,6 +471,11 @@ def main(argv):
             return 2
         print(prompt, end="")
         return 0
+    try:
+        cost = project_cost(project_root(Path(argv[2])))
+    except (OSError, ValueError) as error:
+        print(error)
+        return 2
     if argv[1] == "classify":
         kind = classify(text)
         if kind is None:
@@ -472,14 +483,14 @@ def main(argv):
             return 2
         print(kind)
         try:
-            sitting = seated(kind)
+            sitting = seated(kind, cost)
         except ValueError as error:
             print(error)
             return 2
         for provider, model, reasoning in sitting:
             print(f"{provider} {model} {reasoning}")
         return 0
-    result, why = tally(text)
+    result, why = tally(text, cost)
     print(result or why)
     return 0 if result else 2
 

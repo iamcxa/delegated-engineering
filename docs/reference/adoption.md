@@ -73,9 +73,9 @@ An upgrade always overwrites the five pages. A page that was edited by hand, or 
 
 install.sh stops with the `claude plugin uninstall` command when the project also has a project-scope install of the plugin, which would take precedence over the updated one.
 
-On a Paseo host, `DE_NIGHTLY_PROJECT=<path>` requests a nightly learning pass at 01:00 (`DE_TIMEZONE` overrides the host zone). The installer asks the updated user plugin's `de dispatch model --role nightly` for the medium Claude cell and passes its provider/model and reasoning to the scheduler. An existing active schedule for this project stays in place.
+On a Paseo host, `DE_NIGHTLY_PROJECT=<path>` requests a nightly learning pass at 01:00 (`DE_TIMEZONE` overrides the host zone). The installer asks the updated user plugin's `de dispatch model --role nightly` for the medium Claude cell (the simple Claude cell when that project sets `cost: low`) and passes its provider/model and reasoning to the scheduler. An existing active schedule for this project stays in place.
 
-`DE_NIGHTLY_PROVIDER=<provider>/<model>` selects a row cell with its own reasoning. When the same provider/model appears at different reasoning levels, the medium row wins if present. A missing or ambiguous match, a wrong provider or an id found only in a role-specific note exits 2 without scheduling a job.
+`DE_NIGHTLY_PROVIDER=<provider>/<model>` selects a row cell with its own reasoning; under `cost: low` the seat is that family's cell one row down. When the same provider/model appears at different reasoning levels, the medium row wins if present. A missing or ambiguous match, a wrong provider or an id found only in a role-specific note exits 2 without scheduling a job.
 
 This repository adopts itself: `docs/plan`, `docs/dev`, `docs/review`, `docs/learn`, `docs/council` and `LEARNING.md` are its own. The root `README.md` says they change only through the learning workflow; each page is generated from its source page and `.delegated-engineering.yaml` (check 1), so a change to a source page is followed by `bin/de pages write .`. `docs/adr/` holds its decision records ([0001](../adr/0001-small-change-by-what-it-affects.md), [0002](../adr/0002-a-workflow-ships-an-engage-skill-and-its-stage-skills.md)).
 
