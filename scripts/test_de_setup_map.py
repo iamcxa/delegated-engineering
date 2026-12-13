@@ -17,14 +17,19 @@ class MapDeps(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         base = Path(scratch.name).resolve()
-        self.plugin, self.fake = base / "plugin", base / "fake"
+        self.plugin, self.fake, self.home = base / "plugin", base / "fake", base / "home"
         shutil.copytree(ROOT / "bin", self.plugin / "bin", ignore=shutil.ignore_patterns("__pycache__"))
         (self.plugin / "product-map").mkdir(parents=True)
         (self.plugin / "scripts").mkdir()
         (self.plugin / "scripts" / "de_map.mjs").write_text("")
         self.fake.mkdir()
+        self.home.mkdir()
         self.log = base / "calls"
-        self.script("node", f'echo "node $@" >> "{self.log}"\nexit ${{FAKE_EXIT:-0}}\n')
+        # The preflight's own `node -e` probe runs for real; only the subcommand's Node is faked.
+        real_node = shutil.which("node")
+        self.assertIsNotNone(real_node, "the preflight probe needs Node on PATH")
+        self.script("node", f'if [ "$1" = "-e" ]; then exec "{real_node}" "$@"; fi\n'
+                            f'echo "node $@" >> "{self.log}"\nexit ${{FAKE_EXIT:-0}}\n')
         self.script("npm", f'echo "npm $PWD $@" >> "{self.log}"\nexit ${{FAKE_EXIT:-0}}\n')
 
     def script(self, name, body):
@@ -33,17 +38,20 @@ class MapDeps(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
     def de(self, *args, **env):
-        merged = {**os.environ, "PATH": f"{self.fake}:{os.environ['PATH']}", **env}
+        merged = {k: v for k, v in os.environ.items() if k != "NODE_PATH"}
+        merged.update(PATH=f"{self.fake}:{os.environ['PATH']}", HOME=str(self.home), **env)
         return subprocess.run([self.plugin / "bin" / "de", *args], capture_output=True, text=True, env=merged)
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def install(self, *packages):
+    def install(self, *packages, entry=True):
         for package in packages:
             folder = self.plugin / "product-map" / "node_modules" / package
             folder.mkdir(parents=True)
-            (folder / "package.json").write_text("{}")
+            (folder / "package.json").write_text('{"main": "index.js"}')
+            if entry:
+                (folder / "index.js").write_text("module.exports = {};\n")
 
     def test_missing_packages_stop_each_command_before_node(self):
         for command in COMMANDS:
@@ -58,6 +66,32 @@ class MapDeps(unittest.TestCase):
         self.install("yaml")
         ran = self.de("progress")
         self.assertEqual((ran.returncode, self.calls()), (2, []))
+
+    def test_manifest_without_entry_point_stops_each_command_before_node(self):
+        self.install("yaml", entry=False)
+        self.install("@tldraw/tlschema")
+        for command in COMMANDS:
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command)
+                self.assertEqual(ran.returncode, 2)
+                self.assertIn(LINE, ran.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_package_resolved_only_through_node_path_runs_node(self):
+        extra = self.plugin.parent / "extra"
+        for package in ("yaml",):
+            folder = extra / package
+            folder.mkdir(parents=True)
+            (folder / "package.json").write_text('{"main": "index.js"}')
+            (folder / "index.js").write_text("module.exports = {};\n")
+        self.install("@tldraw/tlschema")
+        for command, verb in zip(COMMANDS, ("check", "progress", "sync")):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                ran = self.de(*command, "--x", NODE_PATH=str(extra))
+                self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+                self.assertEqual(self.calls(), [f"node {self.plugin / 'scripts' / 'de_map.mjs'} {verb} --x"])
 
     def test_present_packages_run_node_as_before(self):
         self.install("yaml", "@tldraw/tlschema")
