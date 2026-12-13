@@ -317,7 +317,9 @@ try {
   await tab.getByTestId('blueprint-list.note').waitFor({ state: 'detached', timeout: 12000 })
 
   const windowErrors = errors.slice(windowStart, windowEnd)
-  const deliberate = new Set(windowErrors.filter(e => isResponse(e) || (e.url?.endsWith('/product-map-api/save') && windowErrors.some(isResponse))))
+  const save409 = windowErrors.filter(e => e.status === 409 && e.path === '/product-map-api/save')
+  const saveConsole = windowErrors.filter(e => e.status === undefined && e.url?.endsWith('/product-map-api/save'))
+  const deliberate = new Set([...save409, ...saveConsole.slice(0, save409.length)])
   const unexpected = errors.filter(e => !deliberate.has(e))
   check('no page error, console error or failed request except the deliberate 409', unexpected.length === 0, unexpected.slice(0, 3).map(e => e.text).join(' | '))
   console.log('ALL PASS')
