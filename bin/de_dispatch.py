@@ -105,7 +105,7 @@ class Models:
 
 def command(plugin_root, args):
     parser = argparse.ArgumentParser(prog='de dispatch model')
-    parser.add_argument('--project', type=Path, help='project root (default: enclosing git worktree or current directory)')
+    parser.add_argument('--project', type=Path, help='project root (default: DE_NIGHTLY_PROJECT or the current directory for nightly; otherwise the enclosing git worktree or the current directory)')
     parser.add_argument('--small-fix', action='store_true', help='later small build or test fix on a complex task')
     parser.add_argument('--level', choices=LEVELS)
     parser.add_argument('--role', required=True, choices=('build', 'test', 'verify', 'review', 'fo', 'council', 'nightly'))

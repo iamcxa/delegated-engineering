@@ -98,7 +98,7 @@ Holds: a title is passed to `gh` as one literal argument, never through a shell 
 
 Prints one JSON line, `{"provider": "<provider>/<model id>", "settings": {"thinkingOptionId": "<reasoning>", "modeId": "auto"}}`. The provider is `claude`, `codex` or `antigravity` (Gemini). The caller handles Claude quota routing as described in [MODELS.md](../../MODELS.md).
 
-Pass `--project <root>` to read that project's `.delegated-engineering.yaml`. Without it the command uses the root of the git work tree that holds the current directory, or the current directory outside git, except that nightly first looks for `DE_NIGHTLY_PROJECT`. A missing file or missing `cost:` means `standard`. Set `cost: low` to use the next cheaper row with its own reasoning for every seat except verify and the first officer. Simple stays simple. Medium and complex builds and tests have a medium floor. A repeated or invalid cost exits 2.
+Pass `--project <root>` to read that project's `.delegated-engineering.yaml`. Without it, nightly reads `DE_NIGHTLY_PROJECT`, or the current directory when that is unset; every other role reads the root of the git work tree that holds the current directory, or the current directory outside git. A missing file or missing `cost:` means `standard`. Set `cost: low` to use the next cheaper row with its own reasoning for every seat except verify and the first officer. Simple stays simple. Medium and complex builds and tests have a medium floor. A repeated or invalid cost exits 2.
 
 For a later small build or test fix on a complex task pass `--small-fix` with the original scope level. This gives medium even at low cost. For example, `de dispatch model --project . --role build --family codex --level complex --small-fix` uses the medium Codex build note.
 
