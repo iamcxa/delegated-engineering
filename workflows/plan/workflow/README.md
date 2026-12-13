@@ -7,7 +7,7 @@ entity-label-plural: plans
 trunk: main
 state: .spacedock-state
 input-carries: ["title"]
-input-from: ["person", "learn/closed"]
+input-from: ["person"]
 output-results: []
 output-hands-back: "the tasks filed in the dev workflow, listed on the plan card by slug"
 stages:

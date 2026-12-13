@@ -9,7 +9,7 @@ extensions: [progress, product-map]
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
 input-carries: ["title"]
-input-from: ["person", "learn/closed"]
+input-from: ["person"]
 output-results: []
 output-hands-back: "the tasks filed in the dev workflow, listed on the plan card by slug"
 stages:

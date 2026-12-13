@@ -9,7 +9,7 @@ extensions: [progress]
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
 input-carries: ["title", "rests_on", "expects"]
-input-from: ["dev/learn", "person", "outside: nightly pass"]
+input-from: ["person", "outside: nightly pass"]
 output-results: ["PASSED", "REJECTED"]
 output-hands-back: "the change kept or reverted, with one line under Kept or Reverted of LEARNING.md"
 stages:
@@ -26,7 +26,7 @@ stages:
     - name: trial
     - name: closed
       terminal: true
-      calls: "plan"
+      calls: "dev"
       wait: false
 ---
 

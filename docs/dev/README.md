@@ -11,7 +11,7 @@ extensions: [progress]
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
 input-carries: ["title"]
-input-from: ["plan/filed"]
+input-from: ["plan/filed", "learn/closed"]
 output-results: ["PASSED"]
 output-hands-back: "the change merged on the trunk, with its entry in LEARNING.md"
 stages:
@@ -34,8 +34,6 @@ stages:
       on-result: ["PASSED=next", "REJECTED=build"]
     - name: learn
       fresh: true
-      calls: "learn"
-      wait: false
     - name: done
       terminal: true
 ---

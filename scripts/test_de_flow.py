@@ -1201,7 +1201,7 @@ class FlowLinks(unittest.TestCase):
 
 
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
-    def test_show_reads_the_five_hand_offs_and_the_councils_any(self):
+    def test_show_reads_the_four_hand_offs_and_the_councils_any(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             (root / ".delegated-engineering.yaml").write_text("state: .spacedock-state\n")
@@ -1218,9 +1218,8 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
             self.assertEqual(calls, {
                 ("plan", "filed"): ("dev", False, None),
                 ("dev", "review"): ("review", True, ["PASSED=next", "REJECTED=build"]),
-                ("dev", "learn"): ("learn", False, None),
                 ("learn", "proposed"): ("council", True, ["ruled=next", "his=next", "unavailable=next"]),
-                ("learn", "closed"): ("plan", False, None),
+                ("learn", "closed"): ("dev", False, None),
             })
             self.assertEqual(flows["council"]["input-from"], ["any"])
             self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
