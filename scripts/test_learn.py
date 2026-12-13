@@ -718,6 +718,17 @@ class Numbers(Fixture):
         self.assertIn("minutes=60", out)
         self.assertIn("pr=example/service-v2#17 merge=abc1234", out)
 
+    def test_an_inferred_repository_links_review_cards_and_never_changes_the_pull_request_lookup(self):
+        self.git("remote", "add", "origin", "https://github.com/fixture/fork.git")
+        code, out, calls = self.fake_gh("17")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls.split(), ["pr", "view", "17", "--json", "mergedAt,mergeCommit"])
+        self.assertIn("minutes=60", out)
+        self.assertEqual(re.search(r"\bpr=(\S+) merge=(\S+)", out).groups(), ("17", "abc1234"))
+        code, out, calls = self.fake_gh("")
+        self.assertEqual((code, calls), (0, ""), out)
+        self.assertIn("pr=none", out)
+
     def test_a_local_merge_names_no_pull_request(self):
         code, out, calls = self.fake_gh("local-merge:abc1234")
         self.assertEqual((code, calls), (0, ""), out)
@@ -751,6 +762,76 @@ class Numbers(Fixture):
             out = self.learn("evidence", "docs/dev", "add-item")[1]
             for want in ("findings=unknown", "fixed=unknown", "declined=unknown", why):
                 self.assertIn(want, out, card)
+
+    def card_with(self, body, pr=""):
+        (self.root / "docs/dev/add-item.md").write_text(CARD.replace("pr:\n", f"pr: {pr}\n") + body)
+
+    def returns(self):
+        out = self.learn("evidence", "docs/dev", "add-item")[1]
+        return re.search(r"returns=(\S+)", out).group(1), out
+
+    def test_each_rejected_verify_stage_report_is_a_return(self):
+        self.card_with("\n## Stage Report: verify\n\nVerdict: REJECTED\n\n## Stage Report: verify (round 2)\n\nVerdict: PASSED\n"
+                       "\n## Stage Report: verify (round 3)\n\nVerdict: REJECTED\n")
+        got, out = self.returns()
+        self.assertEqual(got, "2", out)
+
+    def test_a_rejected_verify_report_file_beside_the_card_is_a_return(self):
+        self.card_with("\n## Stage Report: verify\n\nverify-2.md decides.\n")
+        folder = self.root / "docs/dev/add-item"
+        folder.mkdir()
+        (folder / "verify-1.md").write_text("---\ntitle: v\n---\n\nVerdict: REJECTED\n")
+        (folder / "verify-2.md").write_text("---\ntitle: v\n---\n\nVerdict: PASSED\n")
+        (folder / "verify-notes.md").write_text("Verdict: REJECTED\n")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_a_round_written_as_a_stage_report_and_as_a_file_counts_once(self):
+        self.card_with("\n## Stage Report: verify\n\nVerdict: REJECTED\n")
+        folder = self.root / "docs/dev/add-item"
+        folder.mkdir()
+        (folder / "verify-1.md").write_text("Verdict: REJECTED\n")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_a_verifier_line_in_a_verify_section_is_a_return_and_other_lines_are_not(self):
+        self.card_with("\n## Verify round 1 (first officer's record)\n\n- Verifier (codex, did not build) REJECTED at abc1234: F1.\n"
+                       "\n## Verify round 2\n\n- Verifier PASSED at def5678.\n- Tester REJECTED its half.\n"
+                       "\n## Council on the walk\n\n- Verifier REJECTED at 1111111 in a section that is not a verify round.\n")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_each_rejected_round_of_a_review_card_is_a_return_in_each_form_in_use(self):
+        forms = {
+            "heading": "## Round 1 (2026-12-13, a fresh worker, head `abc1234`): REJECTED\n\nF1 | blocks | x\n\n## Round 2 (same reviewer): PASSED\n",
+            "dated line": "Round 1, 2026-12-12, a fresh reviewer at head abc1234: REJECTED, one blocking.\n\nRound 2, 2026-12-13, the same reviewer: PASSED.\n",
+            "round section": "## Review round 1\n\nREJECTED (head abc1234). F1 blocks.\n\n## Review round 2\n\nPASSES (head def5678).\n",
+            "verdict line": "## Review round 1\n\nVerdict: REJECTED\nHead: abc1234\n\n## Review round 2\n\nVerdict: PASSES\n",
+        }
+        for name, body in forms.items():
+            (self.root / "docs/review/pr-1.md").write_text(REVIEW.split("## Findings")[0] + body)
+            got, out = self.returns()
+            self.assertEqual(got, "1", (name, out))
+
+    def test_a_review_card_found_by_its_pull_request_number_counts_when_it_names_no_task(self):
+        (self.root / "docs/review/pr-1.md").unlink()
+        (self.root / "docs/review/public-pr-17.md").write_text("---\ntitle: r\nstatus: closed\n---\n\n## Review round 1\n\nREJECTED (head abc1234).\n")
+        (self.root / "docs/review/public-pr-18.md").write_text("---\ntitle: r\nstatus: closed\n---\n\n## Review round 1\n\nREJECTED (head abc1234).\n")
+        self.card_with("", pr="pr-merge:17")
+        self.assertEqual(self.returns()[0], "1")
+
+    def test_quoted_or_narrated_rejections_are_not_verdicts(self):
+        (self.root / "docs/review/pr-1.md").write_text(
+            REVIEW.split("## Findings")[0] + "## Findings\n\nF1 | reviewer | bug | a.py:3 | \"REJECTED\" | fix\n"
+            "The first verify REJECTED this head, then Verdict: REJECTED was written in a quote.\n> REJECTED\n- REJECTED in a list\nrejected earlier\n")
+        self.card_with("\n## Stage Report: verify\n\nThe earlier round was marked `Verdict: REJECTED` and verify-1.md rejected it.\n"
+                       "Verdict: REJECTED by the reader was the old wording.\n")
+        self.step("dispatch: add-item entering build", "2026-12-06T10:00:00+08:00")
+        got, out = self.returns()
+        self.assertEqual(got, "0", out)  # one entry into build is the fallback, 0; any narrated line read as a verdict adds one
+
+    def test_where_the_records_show_no_rejection_the_entries_into_build_still_count(self):
+        self.card_with("\n## Stage Report: verify\n\nVerdict: PASSED\n")
+        self.built()
+        got, out = self.returns()
+        self.assertEqual(got, "1", out)
 
     def test_what_cannot_be_read_is_unknown(self):
         out = self.learn("evidence", "docs/dev", "add-item")[1]
@@ -991,6 +1072,236 @@ class SessionInWorktree(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(run(main, "status", "--porcelain").stdout, "")
         self.assertTrue(run(wt, "status", "--porcelain").stdout.strip())
+
+
+class ReturnRounds(Fixture):
+    """Rejected rounds counted from verdict lines of the records: each form, quoted text, the link to a review card."""
+
+    def dev(self, body="", pr=""):
+        (self.root / "docs/dev/add-item.md").write_text(
+            CARD.replace("pr:\n", f"pr: {pr}\n") + body
+        )
+
+    def review(self, body, name="pr-1", task="add-item", repository="", pr=""):
+        front = {"title": "Review", "status": "closed", "task": task,
+                 "repository": repository, "pr": pr}
+        fields = "".join(f"{key}: {value}\n" for key, value in front.items() if value)
+        (self.root / f"docs/review/{name}.md").write_text(f"---\n{fields}---\n\n{body}")
+
+    def report(self, number, text):
+        path = self.root / "docs/dev/add-item" / f"verify-{number}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def result(self):
+        code, out = self.learn("entry", "docs/dev", "add-item")
+        self.assertEqual(code, 0, out)
+        return re.search(r"\breturns=(\w+)", out)[1]
+
+    def one_build(self):
+        self.step("dispatch: add-item entering build", "2026-12-06T10:00:00+08:00")
+
+    def test_literal_markdown_quote_is_ignored(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify\n\nVerdict: PASSED\n")
+        self.review('## Review round 1\n\nVerdict: PASSED\n\n## Findings\n\n> REJECTED\nF1 | checked | "REJECTED"\n')
+        self.assertEqual(self.result(), "0")
+
+    def test_fenced_quote_in_verify_finding_is_ignored(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify\n\nVerdict: PASSED\n\n### Finding transcript\n\n"
+                 "```text\nVerdict: REJECTED\n```\n")
+        self.assertEqual(self.result(), "0")
+
+    def test_fenced_quote_in_review_finding_is_ignored(self):
+        self.one_build()
+        self.review("## Review round 1\n\nVerdict: PASSED\n\n## Findings\n\n"
+                    "Transcript:\n\n~~~text\nVerdict: REJECTED\n~~~\n")
+        self.assertEqual(self.result(), "0")
+
+    def test_build_verdict_is_ignored(self):
+        self.one_build()
+        self.dev("\n## Stage Report: build\n\nVerdict: REJECTED\n"
+                 "\n## Stage Report: verify\n\nVerdict: PASSED\n")
+        self.assertEqual(self.result(), "0")
+
+    def test_bare_verify_verdict_is_counted(self):
+        self.one_build()
+        self.dev("\n## Verify round 1\n\nREJECTED\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_verify_verdict_with_head_suffix_is_counted(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify\n\nVerdict: REJECTED — head abc1234. Scope failure.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_numbered_report_with_verdict_heading_is_counted(self):
+        self.one_build()
+        self.report(1, "# Verify 1: REJECTED at abc1234\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_closing_read_sent_for_repair_is_counted(self):
+        self.one_build()
+        self.review("## Round 1 (head abc1234): REJECTED\n\n"
+                    "## Closing read (head def5678): REJECTED\n\nOne last round sent to build.\n")
+        self.assertEqual(self.result(), "2")
+
+    def test_archived_review_bullet_records_a_rejection(self):
+        self.one_build()
+        self.review("## Findings\n\n- Round 1 on abc1234, REJECTED (review-r1.md): F1 blocks.\n"
+                    "## Verdict\n\nPASSED after repair on def5678.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_review_round_prose_about_verify_is_not_a_review_verdict(self):
+        self.one_build()
+        self.review("## Findings\n\nRound 2, head abc1234: F1 closed. The verifier, same head: REJECTED again.\n"
+                    "## Verdict\n\nPASSED at abc1234.\n")
+        self.assertEqual(self.result(), "0")
+
+    def test_a_review_round_with_two_verdict_markers_counts_once(self):
+        self.one_build()
+        self.review("## Review round 1 (head abc1234): REJECTED\n\nVerdict: REJECTED\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_distinct_verify_rounds_across_files_and_card_both_count(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify (round 1)\n\nVerdict: REJECTED\nHead: abc1234\n")
+        self.report(2, "Verdict: REJECTED\nHead: def5678\n")
+        self.assertEqual(self.result(), "2")
+
+    def test_duplicate_verify_round_across_files_and_card_counts_once(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify (round 1)\n\nVerdict: REJECTED\nHead: abc1234\n")
+        self.report(1, "Verdict: REJECTED\nHead: abc1234\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_conflicting_explicit_task_overrides_matching_pr_number(self):
+        self.one_build()
+        self.dev(pr="fixture/add-item#17")
+        self.review("## Review round 1\n\nREJECTED\n", name="pr-17", task="another-task",
+                    repository="fixture/add-item", pr="17")
+        self.assertEqual(self.result(), "0")
+
+    def test_same_pr_number_in_another_repository_is_ignored(self):
+        self.one_build()
+        self.dev(pr="fixture/add-item#17")
+        self.review("## Review round 1\n\nREJECTED\n", name="pr-17", task="",
+                    repository="fixture/another-repo", pr="17")
+        self.assertEqual(self.result(), "0")
+
+    def test_later_pass_preserves_earlier_return(self):
+        self.one_build()
+        self.review("## Review round 1\n\nREJECTED (head abc1234). Repair sent.\n\n"
+                    "## Review round 2\n\nPASSED (head def5678) after repair.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_same_round_overruled_before_repair_counts_as_written_verdict(self):
+        self.one_build()
+        self.review("## Review round 1\n\nREJECTED (head abc1234).\n\n"
+                    "The first officer overruled this verdict before dispatching repair. Same head passed.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_missing_review_falls_back_and_entry_does_not_write(self):
+        self.one_build()
+        (self.root / "docs/review/pr-1.md").unlink()
+        docs = self.root / "docs"
+        before = {p.relative_to(docs): p.read_bytes() for p in docs.rglob("*.md")}
+        with self.subTest("fallback"):
+            self.assertEqual(self.result(), "0")
+        self.assertEqual({p.relative_to(docs): p.read_bytes() for p in docs.rglob("*.md")}, before)
+
+    def test_unreadable_verify_report_leaves_returns_unknown(self):
+        self.one_build()
+        path = self.report(1, "Verdict: REJECTED\n")
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o600)
+        self.assertEqual(self.result(), "unknown")
+
+    def test_a_verdict_on_a_head_counts_and_a_round_written_twice_counts_once(self):
+        self.one_build()
+        self.review("## Review round 1\n\nVerdict: REJECTED on head abc1234.\n")
+        self.assertEqual(self.result(), "1")
+        self.review("## Findings\n\nVerdict: REJECTED on head `abc1234`, round 1, 2026-12-09. One finding: F1.\n\n"
+                    "## Review round 1\n\nVerdict: REJECTED on head abc1234.\n")
+        self.assertEqual(self.result(), "1")
+        self.review("## Findings\n\nVerdict: REJECTED on head `abc1234`, round 1.\n\nVerdict: REJECTED on head `def5678`, round 2.\n")
+        self.assertEqual(self.result(), "2")
+
+    def test_the_first_unnumbered_review_report_is_round_one(self):
+        self.one_build()
+        self.review("## Findings\n\nVerdict: REJECTED at `abc1234` (round 1).\n\n## Stage Report: review\n\nREJECTED. A fault remains.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_a_review_card_is_linked_by_its_pr_and_repository_fields_whatever_its_name(self):
+        self.one_build()
+        self.dev(pr="fixture/add-item#17")
+        self.review("## Review round 1\n\nVerdict: REJECTED\n", name="review-add-item", task="",
+                    repository="fixture/add-item", pr="17")
+        self.assertEqual(self.result(), "1")
+        self.review("## Review round 1\n\nVerdict: REJECTED\n", name="review-add-item", task="",
+                    repository="fixture/another-repo", pr="17")
+        self.assertEqual(self.result(), "0")
+        self.review("## Review round 1\n\nVerdict: REJECTED\n", name="review-add-item", task="",
+                    repository="fixture/add-item", pr="18")
+        self.assertEqual(self.result(), "0")
+
+    def make_unreadable(self, path):
+        path.chmod(0)
+        self.addCleanup(os.chmod, path, 0o600)
+
+    def test_f1_short_inner_fence_does_not_close_outer_fence(self):
+        self.one_build()
+        tick = chr(96)
+        self.dev("\n## Stage Report: verify\n\nVerdict: PASSED\n\n"
+                 f"{tick * 4}markdown\n{tick * 3}\nVerdict: REJECTED\n{tick * 4}\n")
+        self.assertEqual(self.result(), "0")
+
+    def test_f2_verify_heading_with_verdict_on_card(self):
+        self.one_build()
+        self.dev("\n## Verify round 1 (head abc1234): REJECTED\n\nF1 blocks.\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_f3_one_round_when_only_one_record_names_the_head(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify (round 1)\n\nVerdict: REJECTED\nHead: abc1234\n")
+        self.report(1, "Verdict: REJECTED\n")
+        self.assertEqual(self.result(), "1")
+
+    def test_f3_separately_numbered_rounds_on_same_head(self):
+        self.one_build()
+        self.dev("\n## Stage Report: verify (round 1)\n\nVerdict: REJECTED\nHead: abc1234\n"
+                 "\n## Stage Report: verify (round 2)\n\nVerdict: REJECTED\nHead: abc1234\n")
+        self.assertEqual(self.result(), "2")
+
+    def test_f4_cross_repository_card_with_local_pr_number(self):
+        self.one_build()
+        self.git("remote", "add", "origin", "https://github.com/fixture/add-item.git")
+        self.dev(pr="pr-merge:17")
+        self.review("## Review round 1\n\nREJECTED\n", name="pr-17", task="",
+                    repository="fixture/another-repo", pr="17")
+        self.assertEqual(self.result(), "0")
+
+    def test_f4_archive_repository_label_with_public_suffix(self):
+        self.one_build()
+        self.dev(pr="fixture/add-item#17")
+        self.review("## Review round 1\n\nREJECTED\n", name="public-pr-17", task="",
+                    repository="fixture/add-item (public)", pr="17")
+        self.assertEqual(self.result(), "1")
+
+    def test_f5_unreadable_review_returns_unknown(self):
+        self.one_build()
+        self.review("## Review round 1\n\nREJECTED\n")
+        self.make_unreadable(self.root / "docs/review/pr-1.md")
+        self.assertEqual(self.result(), "unknown")
+
+    def test_f5_unreadable_nonreport_does_not_hide_known_rejection(self):
+        self.one_build()
+        self.report(1, "Verdict: REJECTED\n")
+        notes = self.root / "docs/dev/add-item/verify-notes.md"
+        notes.write_text("Notes for the first officer.\n")
+        self.make_unreadable(notes)
+        self.assertEqual(self.result(), "1")
 
 
 if __name__ == "__main__":
