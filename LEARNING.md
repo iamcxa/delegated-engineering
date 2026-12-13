@@ -972,5 +972,5 @@ Numbers against the records: `returns=3` is the rejected verify round and the tw
 ## docs/dev/models-only-from-the-table 2026-12-13T18:01+08:00 minutes=160 returns=0 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=255 merge=dfed3830ce4ebeb804653ae55690d8a15e61c5f8
 
 Sources: returns: 1 commit(s) entering build; minutes: first commit entering build to pull request 255 merged; gate_attempts: gate attempts on the card; findings: no review card names this task.
-Hurt: The first review rejected the nightly schedule because it omitted the resolver mode, requiring a fix round — review finding F1 and fix commit e4dc221.
+Hurt: The first review rejected the nightly schedule because it omitted the resolver mode, requiring a fix round — review finding F1 and fix commit e4dc221. Three stage changes were refused until evidence lines were added under each DONE item — commits 5a9cde50, 1f2cfaa0 and d5bfece1. The merge was refused because the branch was behind main, and the resulting merge head differed from the verified and reviewed head — merge commit b37f000, parents 957b242 and 84f5ffc.
 Skipped: nothing.
