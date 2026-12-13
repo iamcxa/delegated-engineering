@@ -75,16 +75,20 @@ scheduled() {
   done
   return 1
 }
+nightly_status=0
 if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
   project=$(cd "$DE_NIGHTLY_PROJECT" 2>/dev/null && pwd) || project=
   installed=${installed:-$(user_install "")} || exit 2
-  seat=$("$installed/bin/de" dispatch model --role nightly ${DE_NIGHTLY_PROVIDER+"--override=$DE_NIGHTLY_PROVIDER"}) || exit 2
+  if ! seat=$("$installed/bin/de" dispatch model --role nightly ${DE_NIGHTLY_PROVIDER+"--override=$DE_NIGHTLY_PROVIDER"}); then
+    echo "The nightly pass was not scheduled: the installed plugin refused the nightly selection." >&2
+    nightly_status=2
+  else
   fields=$(python3 -c '
 import json, sys
 data = json.load(sys.stdin)
-print(data["provider"], data["settings"]["thinkingOptionId"])
+print(data["provider"], data["settings"]["thinkingOptionId"], data["settings"]["modeId"])
 ' <<< "$seat") || exit 2
-  read -r provider effort <<< "$fields"
+  read -r provider effort mode <<< "$fields"
   zone=${DE_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')}
   name="de-nightly-pass-$(basename "${project:-none}")"
   if [ -z "$project" ] || [ ! -f "$project/docs/learn/README.md" ]; then
@@ -96,8 +100,9 @@ print(data["provider"], data["settings"]["thinkingOptionId"])
   elif [ $? -eq 2 ]; then
     echo "The existing schedule $name keeps its runs' workspaces open; no schedule was made. Replace it: paseo schedule delete <id> and run this install again." >&2
   elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
-      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "$provider" --thinking "$effort" --archive-on-finish; then
+      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "$provider" --thinking "$effort" --mode "$mode" --archive-on-finish; then
     echo "The nightly pass was not scheduled; the rest continues." >&2
+  fi
   fi
 fi
 source="git:$repo:paseo-plugin"
@@ -132,3 +137,5 @@ else
   fi
 fi
 paseo plugin logs "$panel" | tail -n 3
+
+exit "$nightly_status"

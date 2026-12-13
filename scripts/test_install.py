@@ -249,7 +249,7 @@ class Install(unittest.TestCase):
         self.assertIn('--cron 0 1 * * * --timezone Asia/Taipei', creates[0])
         self.assertIn(f"--name de-nightly-pass-{folder.name} --cwd {folder} --provider", creates[0])
         self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
-        self.assertIn("--provider claude/claude-sonnet-5-5 --thinking medium --archive-on-finish", creates[0])
+        self.assertIn("--provider claude/claude-sonnet-5-5 --thinking medium --mode auto --archive-on-finish", creates[0])
 
     @staticmethod
     def user_plugin(path):
@@ -279,6 +279,25 @@ class Install(unittest.TestCase):
                 if expected:
                     args = creates[0]
                     self.assertEqual((args[args.index("--provider")+1], args[args.index("--thinking")+1]), expected)
+
+    def test_nightly_mode_and_refused_selection_continues_panel(self):
+        folder = self.project()
+        run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC"})
+        self.assertEqual(run.returncode, 0)
+        self.assertIn("--mode auto", next(c for c in calls if c.startswith("paseo schedule create")))
+    def test_refused_nightly_selection_continues_panel(self):
+        folder = self.project()
+        old = folder / "old"
+        (old / "bin").mkdir(parents=True)
+        (old / "bin/de").write_text("#!/bin/sh\nexit 2\n")
+        (old / "bin/de").chmod(0o755)
+        for extra, plugins in [({"DE_NIGHTLY_PROVIDER": "codex/unknown"}, None), ({}, [self.user_plugin(old)])]:
+            with self.subTest(extra=extra):
+                run, calls = self.run_script(extra={"DE_NIGHTLY_PROJECT": str(folder), "DE_TIMEZONE": "UTC", **extra}, plugins=plugins)
+                self.assertEqual(run.returncode, 2)
+                self.assertFalse([c for c in calls if c.startswith("paseo schedule create")])
+                self.assertIn("paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin", calls)
+                self.assertIn("not scheduled", run.stderr)
 
     @staticmethod
     def inspected(cwd, status="active", archive=None):
