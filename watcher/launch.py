@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sys
 
-PLUGIN = "delegated-engineering@de-next"
+PLUGINS = ("delegated-engineering@de-next", "delegated-engineering@de-edge")
 
 
 class Unusable(Exception):
@@ -29,22 +29,25 @@ def claude_copy(home):
         plugins = json.loads(listed.read_text(encoding="utf-8"))["plugins"]
         if not isinstance(plugins, dict):
             raise TypeError("plugins is no object")
-        installs = plugins.get(PLUGIN, [])
-        if not isinstance(installs, list) or not all(isinstance(entry, dict) and entry.get("scope") in SCOPES for entry in installs):
-            raise TypeError(f"the entries for {PLUGIN} are not a list of installs with a known scope")
+        mine = []
+        for plugin in PLUGINS:
+            installs = plugins.get(plugin, [])
+            if not isinstance(installs, list) or not all(isinstance(entry, dict) and entry.get("scope") in SCOPES for entry in installs):
+                raise TypeError(f"the entries for {plugin} are not a list of installs with a known scope")
+            mine.extend((plugin, entry) for entry in installs if entry["scope"] == "user")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise Unusable(f"Claude's list of installed plugins cannot be read ({listed}): {error}") from error
-    mine = [entry for entry in installs if entry["scope"] == "user"]
     if not mine:
         return None
     if len(mine) > 1:
-        raise Unusable(f"Claude lists {len(mine)} user installs of {PLUGIN}; one is needed")
-    where = mine[0].get("installPath")
+        raise Unusable(f"Claude lists {len(mine)} user installs across {' and '.join(PLUGINS)}; one is needed")
+    plugin, entry = mine[0]
+    where = entry.get("installPath")
     if not isinstance(where, str) or not os.path.isabs(where):
-        raise Unusable(f"Claude lists {PLUGIN} at {where!r}, which is no absolute path")
+        raise Unusable(f"Claude lists {plugin} at {where!r}, which is no absolute path")
     program = Path(where) / "watcher" / "watcher"
     if not program.is_file():
-        raise Unusable(f"Claude lists {PLUGIN} but there is no watcher at {program}")
+        raise Unusable(f"Claude lists {plugin} but there is no watcher at {program}")
     return program
 
 
@@ -54,7 +57,7 @@ def installed(home=None):
     home = Path.home() if home is None else Path(home)
     program = claude_copy(home)
     if program is None:
-        raise Unusable(f"Claude lists no user install of {PLUGIN}, and the watcher runs from that plugin")
+        raise Unusable(f"Claude lists no user install of {' or '.join(PLUGINS)}, and the watcher runs from that plugin")
     return program
 
 
