@@ -110,15 +110,17 @@ jobs:
           slice=$(bp add --parent "$bet" --text Slice --key slice --apply | card_id)
           cards=docs/dev/.spacedock-state
           printf -- '---\ntitle: Linked task\nstatus: scope\nmap: [%s]\n---\n' "$slice" > "$cards/linked-task.md"
-          # Every command's output is kept; the assertions below run in order and stop at the first that fails.
-          "$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md" > check.txt 2>&1 || true
-          "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" > progress.txt 2>&1 || true
+          # Every command's output and exit code is kept; the assertions below run in order and stop at the first that fails.
+          rc=0; "$INSTALL_PATH/bin/de" check map --map map.json "$cards/linked-task.md" > check.txt 2>&1 || rc=$?; echo "$rc" > check.rc
+          rc=0; "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" > progress.txt 2>&1 || rc=$?; echo "$rc" > progress.rc
           cat progress.txt
           spacedock status --workflow-dir docs/dev --set linked-task status=build
-          first=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || true
+          rc=0; first=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
+          echo "$rc" > first.rc
           echo "$first"
           cp map.json map-after-first.json
-          second=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || true
+          rc=0; second=$("$INSTALL_PATH/bin/de" map sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
+          echo "$rc" > second.rc
           echo "$second"
           printf '%s\n' "$first" > first.txt
           printf '%s\n' "$second" > second.txt
@@ -143,10 +145,18 @@ jobs:
               sys.exit(1)
 
 
+          def require_exit(name, step):
+              code = read(name).strip()
+              if code != "0":
+                  fail(step, f"exit code {code}, expected 0")
+
+
+          require_exit("check.rc", "check map")
           expected_check = f"{cards}/linked-task.md: ok"
           if read("check.txt").strip() != expected_check:
               fail("check map", f"expected {expected_check!r}, got {read('check.txt').strip()!r}")
 
+          require_exit("progress.rc", "progress")
           lines = read("progress.txt").splitlines()
           heads = [i for i, line in enumerate(lines)
                    if re.search(r"(?<!\S)\(" + re.escape(slice_id) + r"\) \[[^\]]*\| acceptance:", line)]
@@ -163,10 +173,12 @@ jobs:
           if not any(re.match(r"\s*- linked-task \[", line) for line in inside):
               fail("progress", f"de progress does not list linked-task under {slice_id}")
 
+          require_exit("first.rc", "first sync")
           expected_first = f"{slice_id}: unset -> in-progress (linked-task: stage build)"
           if expected_first not in [line.strip() for line in read("first.txt").splitlines()]:
               fail("first sync", f"expected the line {expected_first!r}")
 
+          require_exit("second.rc", "second sync")
           if read("second.txt").strip() != "nothing to change":
               fail("second sync", f"expected 'nothing to change', got {read('second.txt').strip()!r}")
           if not filecmp.cmp("map.json", "map-after-first.json", shallow=False):
