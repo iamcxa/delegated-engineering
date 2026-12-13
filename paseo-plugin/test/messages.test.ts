@@ -40,6 +40,24 @@ test('Paseo resolves watcher entry and panel labels in Traditional Chinese and f
   }
 });
 
+test('ledger no-seat line is translated for Traditional Chinese and differs from English', async () => {
+  const { messages } = await import('../client/messages.ts');
+  const line = (locale: string) => {
+    const runtime = new PluginTranslationRuntime({
+      getLocale: () => locale,
+      subscribe: () => () => {},
+    });
+    try {
+      return runtime.t(messages, 'ledgerNoSeat', { count: 1, total: 2 });
+    } finally {
+      runtime.dispose();
+    }
+  };
+  assert.equal(line('zh-Hant'), '沒有負責人：1／2');
+  assert.equal(line('en'), 'no seat: 1 of 2');
+  assert.notEqual(line('zh-Hant'), line('en'));
+});
+
 test('health states keep the strict eight-minute boundary and degrade without inventing success', async () => {
   const { healthStatus } = await import('../client/time.ts');
   const now = Date.parse('2026-12-03T00:00:00Z');

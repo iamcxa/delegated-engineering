@@ -8,6 +8,8 @@ import { resolveSource } from './server/state-root.ts';
 import { readHealth, readNotices, readWaitingDecisions, waitingUnknownFor } from './server/reader.ts';
 import { BridgeReader, buildBridge, prNumber, isOpenCard, prFingerprint, readQuietMinutes, unrootedNotices, defaultQuietMinutes, type WaitingDecision } from './server/bridge.ts';
 import { CardReader } from './server/council.ts';
+import { readLedger } from './server/ledger.ts';
+import { fleetLedger } from './shared/ledger.ts';
 import { councilCards } from './shared/council.ts';
 import { bridgeCards } from './shared/bridge.ts';
 import { FlowTool } from './server/flow.ts';
@@ -39,6 +41,8 @@ export default function contribute(server: PluginServerContext) {
       catalog: agents.status === 'fulfilled' ? agents.value : [],
     };
   });
+  server.handle(fleetLedger, async ({ workspaceId, all }, context) =>
+    readLedger(await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId)));
   server.handle(councilCards, async ({ workspaceId, all }, context) => {
     const projects = await (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
     if (!projects.length) return { state: 'no-workspace' as const, cards: [], unreadable: 0 };
