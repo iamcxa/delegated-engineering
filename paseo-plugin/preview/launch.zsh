@@ -20,18 +20,7 @@ git -C "$runtime/workspace" init --quiet
 node preview/fixtures.mjs "$runtime/fixtures"
 printf '{"pluginsEnabled":true}\n' > "$runtime/home/config.json"
 
-if [[ "${PREVIEW_REAL_READ:-0}" == 1 ]]; then
-  user_home="${PREVIEW_USER_HOME:?Set PREVIEW_USER_HOME to the home folder the daemon runs under}"
-  [[ "$user_home" == /* && -d "$user_home" ]]
-  [[ "$(cat "$user_home/.watcher-preview-home" 2>/dev/null)" == synthetic ]] || {
-    print -u2 "Refusing $user_home: no synthetic marker (.watcher-preview-home)."
-    exit 1
-  }
-  node preview/seed-real-read.mjs "$runtime"
-  export HOME="$user_home"
-else
-  export WATCHER_PREVIEW_FIXTURES="$runtime/fixtures"
-fi
+export WATCHER_PREVIEW_FIXTURES="$runtime/fixtures"
 export PASEO_LISTEN="127.0.0.1:$port" PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true
 export PASEO_WEB_UI_DIST_DIR="$web_dist" PASEO_VOICE_MODE_ENABLED=false PASEO_DICTATION_ENABLED=false
 export PASEO_SERVICE_PROXY_ENABLED=false
@@ -57,11 +46,11 @@ node preview/schedule-fixtures.mjs "$runtime/home"
 "$bin" --home "$runtime/home" workspace create --isolation local --path "$runtime/workspace" --title 'Watcher preview' --json > "$runtime/workspace.json"
 "$bin" --home "$runtime/home" plugin install "$PWD" --json > "$runtime/install.json"
 "$bin" --home "$runtime/home" plugin ls --json > "$runtime/catalog.json"
-node --input-type=module - "$runtime" "$base_url" "$daemon_pid" "$(git -C "$PWD" rev-parse HEAD)" "$([[ "${PREVIEW_REAL_READ:-0}" == 1 ]] && print -r -- "$HOME")" <<'JS'
+node --input-type=module - "$runtime" "$base_url" "$daemon_pid" "$(git -C "$PWD" rev-parse HEAD)" <<'JS'
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const [runtime, url, pid, revision, userHome] = process.argv.slice(2);
-writeFileSync(join(runtime, 'run.json'), JSON.stringify({ url, pid: Number(pid), revision, ...(userHome ? { userHome } : {}) }) + '\n');
-console.log(JSON.stringify({ url, pid: Number(pid), revision, runtime, ...(userHome ? { userHome } : {}) }));
+const [runtime, url, pid, revision] = process.argv.slice(2);
+writeFileSync(join(runtime, 'run.json'), JSON.stringify({ url, pid: Number(pid), revision }) + '\n');
+console.log(JSON.stringify({ url, pid: Number(pid), revision, runtime }));
 JS
 trap - EXIT

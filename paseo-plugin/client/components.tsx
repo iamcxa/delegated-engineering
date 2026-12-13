@@ -2,51 +2,21 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type Element
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { getPaseoClient, useHosts, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
-import type { Identity } from '../shared/activity';
-import { connectedServer } from './events';
+import type { Identity } from '../shared/recent';
+import { connectedServer } from './catalog';
 import { messages } from './messages';
 import { scheduleTime, watchTime } from './time';
 
-type Filter = 'type' | 'agent' | 'date' | 'scope';
 type Control = ElementRef<typeof Pressable>;
 type Colors = PluginWorkspacePanelProps['theme']['colors'];
-type AgentField = 'registrar' | 'subject' | 'recipient';
 
-export function FilterIcon({ kind, color }: { kind: Filter | 'search'; color: string }) {
+export function FilterIcon({ color }: { color: string }) {
   const outline = { borderWidth: 1, borderColor: color };
   return (
-    <View aria-hidden pointerEvents="none" testID={`watcher-${kind}-leading-icon`}
+    <View aria-hidden pointerEvents="none" testID="watcher-scope-leading-icon"
       style={{ width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
-      {kind === 'search' ? (
-        <>
-          <View style={{ ...outline, position: 'absolute', top: 1, left: 1, width: 10, height: 10, borderRadius: 5 }} />
-          <View style={{ position: 'absolute', top: 11, left: 9, width: 6, height: 1,
-            backgroundColor: color, transform: [{ rotate: '45deg' }] }} />
-        </>
-      ) : kind === 'date' ? (
-        <View style={{ ...outline, width: 12, height: 11, borderRadius: 2, paddingTop: 3 }}>
-          <View style={{ backgroundColor: color, height: 1 }} />
-        </View>
-      ) : kind === 'scope' ? (
-        <>
-          <View style={{ ...outline, position: 'absolute', top: 1, left: 1, width: 10, height: 10, borderRadius: 2 }} />
-          <View style={{ ...outline, position: 'absolute', top: 5, left: 5, width: 10, height: 10, borderRadius: 2 }} />
-        </>
-      ) : kind === 'type' ? (
-        <View style={{ ...outline, width: 11, height: 8, borderRadius: 2,
-          justifyContent: 'center', paddingLeft: 1, transform: [{ rotate: '45deg' }] }}>
-          <View style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: color }} />
-        </View>
-      ) : (
-        <>
-          <View style={{ width: 1, height: 3, backgroundColor: color }} />
-          <View style={{ ...outline, width: 12, height: 9, borderRadius: 2,
-            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly' }}>
-            <View style={{ width: 1.5, height: 2, borderRadius: 1, backgroundColor: color }} />
-            <View style={{ width: 1.5, height: 2, borderRadius: 1, backgroundColor: color }} />
-          </View>
-        </>
-      )}
+      <View style={{ ...outline, position: 'absolute', top: 1, left: 1, width: 10, height: 10, borderRadius: 2 }} />
+      <View style={{ ...outline, position: 'absolute', top: 5, left: 5, width: 10, height: 10, borderRadius: 2 }} />
     </View>
   );
 }
@@ -154,7 +124,7 @@ export function HintText({ layer, tooltip, style, children, numberOfLines, testI
 
 export function TimeLabel({ value, now, layer, style, prefix, testID, healthAge, schedule, onPress, plain }: {
   value?: string | number | null; now: number; layer: TooltipLayer;
-  style: ComponentProps<typeof Text>['style']; prefix?: 'latest' | 'refreshed'; testID?: string; healthAge?: boolean; plain?: boolean;
+  style: ComponentProps<typeof Text>['style']; prefix?: 'refreshed'; testID?: string; healthAge?: boolean; plain?: boolean;
   schedule?: { zone: string; locale?: string; absolute?: boolean };
   onPress?: () => void;
 }) {
@@ -169,7 +139,6 @@ export function TimeLabel({ value, now, layer, style, prefix, testID, healthAge,
   const label = relative?.map(({ key, count }) => t(healthAge ? ({ compactNow: 'compactNow', compactMinutes: 'healthMinutes', compactHours: 'healthHours', compactDays: 'healthDays' } as const)[key] : key, { count })).join(' ')
     ?? time?.absolute ?? t('unknownTime');
   let speech = healthAge ? `(${label})` : label;
-  if (prefix === 'latest') speech = t('latest', { time: label });
   if (prefix === 'refreshed') {
     speech = relative?.[0]?.key === 'compactNow' ? t('refreshedNow')
       : t(relative ? 'refreshedAgo' : 'refreshedAt', { time: label });
@@ -180,13 +149,12 @@ export function TimeLabel({ value, now, layer, style, prefix, testID, healthAge,
   </HintText>;
 }
 
-export function OpenAgent({ identity, currentHost, navigation, colors, layer, field, onOpen, testID }: {
+export function OpenAgent({ identity, currentHost, navigation, colors, layer, onOpen, testID }: {
   identity: Identity | null;
   currentHost: string;
   navigation: PluginWorkspacePanelProps['navigation'];
   colors: Colors;
   layer: TooltipLayer;
-  field?: AgentField;
   onOpen?: () => void;
   testID?: string;
 }) {
@@ -220,7 +188,7 @@ export function OpenAgent({ identity, currentHost, navigation, colors, layer, fi
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      <Pressable testID={testID ?? (field ? `watcher-open-agent-${field}` : 'watcher-open-agent')} accessibilityRole="button"
+      <Pressable testID={testID ?? 'watcher-open-agent'} accessibilityRole="button"
         accessibilityLabel={identity ? t('openAgent') + ' · ' + identity.id + '@' + identity.host : t('openAgent')}
         accessibilityHint={hint} accessibilityState={{ disabled: !!reason }}
         onPress={open} {...trigger}

@@ -86,17 +86,6 @@ export async function seedCouncilDemo(base: string, day = demoDay) {
   return { local, other, retry, cache, logs };
 }
 
-export async function seedTimelineLoad(root: string, day: string) {
-  await init(root);
-  const workflows = ['council', 'dev', 'learn', 'plan', 'review'];
-  await Promise.all(workflows.map(async (name, index) => {
-    await put(root, `docs/${name}/README.md`, workflow());
-    await Promise.all(Array.from({ length: index < 3 ? 17 : 16 }, (_, n) =>
-      put(root, `docs/${name}/demo-${n}.md`, contents('Synthetic load card', 'frame', ''))));
-  }));
-  commit(root, day, '12:00');
-}
-
 export async function seedWorkflowDemo(root: string, merge = false) {
   await init(root);
   const day = demoDay;

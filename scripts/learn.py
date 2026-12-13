@@ -14,8 +14,10 @@
 
 Numbers and where they come from, reading only commits that touch the task's workflow folder. minutes: from the
 first commit `dispatch|advance: <slug> entering build` to the pull request's merge time (`gh`), else to the first
-`dispatch: <slug> entering learn` commit. returns: entries into build after the first; a reused worker's `advance`
-counts, as a fresh one's `dispatch` does. gate_attempts: gate attempts recorded on the card by the engine. findings,
+`dispatch: <slug> entering learn` commit. returns: the rejected rounds the records show (a `Verdict: REJECTED` line in a verify stage
+report or verify-<N>.md, a `- Verifier REJECTED` line in a `## Verify` section, a REJECTED round of the task's review
+card, found by `task:` or by its pull request's number); where they show none, entries into build after the first (a
+reused worker's `advance` counts, as a fresh one's `dispatch` does). gate_attempts: gate attempts recorded on the card by the engine. findings,
 fixed, declined: the `F<n> |` lines of the closed review cards whose `task:` is this slug, `unknown` when a card is
 open or its `findings:` disagrees with its lines; 0 only from a card with no line, `verdict: PASSED` and `findings: 0`.
 A number that cannot be read is `unknown`, never 0. Questions put to him in chat are in no record and are not counted.
@@ -33,6 +35,7 @@ import sys
 import tempfile
 from contextlib import redirect_stderr
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,6 +51,10 @@ FETCH_TIMEOUT = 3
 def git(where, *args):
     done = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, errors="replace")
     return done.stdout.strip() if done.returncode == 0 else ""
+
+
+RULINGS_TIMEOUT = 20
+BEHIND_TIMEOUT = 60
 
 
 def main_root(start):
@@ -131,6 +138,94 @@ def pr_ref(text):
     return (found.group(2), found.group(1) or "") if found else ("", "")
 
 
+REJ = r"REJECTED(?=\s*$|\s*[,.;:(\u2014\u2013-]|\s+(?:at|on|head)\b)"  # the verdict word, not the word in a sentence
+VERDICT_LINE = re.compile(rf"^(?:Verdict:\s*)?{REJ}")
+VERIFIER_LINE = re.compile(rf"^[-*] Verifier(?: \([^)]*\))? {REJ}")
+VERDICT_ROUND = re.compile(rf"^Verdict:\s*{REJ}.*?\bround (\d+)\b", re.I)  # `Verdict: REJECTED on head <sha>, round 1`
+ROUND_LINE = re.compile(rf"^(?:[-*]\s+)?Round (\d+)\b[^.\n]*?[:,]\s*{REJ}")
+HEADING = re.compile(r"^(#{1,6}) +(.*?)\s*$")
+HEAD_SHA = re.compile(r"(?:\bhead:?\s+|\bat\s+|^Head:\s*)`?([0-9a-f]{7,40})\b", re.I | re.M)
+
+
+def prose_lines(text):
+    """The lines of a report outside fenced blocks and block quotes: what the writer asserts, not what is quoted."""
+    out, fence = [], None
+    for line in text.splitlines():
+        mark = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if fence:  # closed by a bare fence of the same character, at least as long
+            fence = None if mark and not mark.group(2).strip() and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) else fence
+        elif mark:
+            fence = mark.group(1)
+        elif not line.lstrip().startswith(">"):
+            out.append(line)
+    return out
+
+
+def sections(lines):
+    """(title, lines up to the next heading of the same or a higher level) of every heading."""
+    found = []
+    for i, line in enumerate(lines):
+        here = HEADING.match(line)
+        if here:
+            end = next((j for j in range(i + 1, len(lines))
+                        if (n := HEADING.match(lines[j])) and len(n.group(1)) <= len(here.group(1))), len(lines))
+            found.append((here.group(2), lines[i + 1:end]))
+    return found
+
+
+def same_round(one, two):
+    """Two records of a verify round are one round: the same head unless their numbers differ; with a head missing, the same number."""
+    (n1, h1), (n2, h2) = one, two
+    if h1 and h2:
+        return h1 == h2 and not (n1 and n2 and n1 != n2)
+    return bool(n1) and n1 == n2
+
+
+def verify_rejections(card):
+    """Rejected verify rounds, by verdict lines of the card's `Stage Report: verify` and `Verify` sections and of its
+    verify-<N>.md files; one per round. Raises OSError when a report cannot be read."""
+    rounds, plain = [], 0
+
+    def add(number, text):
+        head = HEAD_SHA.search(text)
+        record = (number, head.group(1)[:7].lower() if head else "")
+        if not any(same_round(record, seen) for seen in rounds):
+            rounds.append(record)
+    for title, body in sections(prose_lines(card.read_text(errors="replace"))):
+        if re.match(r"(?:Stage Report: verify|Verify)\b", title, re.I) and (re.search(rf":\s*{REJ}", title) or any(
+                VERDICT_LINE.match(x) or VERIFIER_LINE.match(x) for x in body)):
+            number = re.search(r"\b(?:round|cycle) (\d+)", title, re.I)
+            plain += not number
+            add(int(number.group(1)) if number else 1 if plain == 1 else None, "\n".join([title, *body]))
+    base = card.parent if card.name == "index.md" else card.parent / card.stem
+    for report in sorted(base.glob("verify-*.md")):
+        number = re.fullmatch(r"verify-(\d+)\.md", report.name)
+        if not number:
+            continue
+        lines = prose_lines(report.read_text(errors="replace"))
+        if any(VERDICT_LINE.match(x) or re.match(rf"^#{{1,3}} .*:\s*{REJ}", x) for x in lines):
+            add(int(number.group(1)), "\n".join(lines))
+    return len(rounds)
+
+
+def review_rejections(card):
+    """Rejected rounds of one review card, one per round: a round heading or a `Round <n>` line ending in the verdict, or a
+    verdict line under a round heading. Verdicts in findings, quotes, fences or prose about a verifier are not rounds."""
+    lines, keys = prose_lines(card.read_text(errors="replace")), set()
+    for line in lines:
+        found = ROUND_LINE.match(line) or VERDICT_ROUND.match(line)
+        if found:
+            keys.add(("n", int(found.group(1))))
+    for title, body in sections(lines):
+        number = re.search(r"\b(?:round|cycle) (\d+)", title, re.I)
+        key = ("n", int(number.group(1))) if number else ("t", title.lower()) if re.match(r"(?:Closing read|Stage Report: review)", title, re.I) else None
+        if key == ("t", "stage report: review"):
+            key = ("n", 1)  # the first unnumbered review report is round 1
+        if key and (re.search(rf":\s*{REJ}", title) or any(VERDICT_LINE.match(x) for x in body)):
+            keys.add(key)
+    return len(keys)
+
+
 def evidence(folder, slug):
     folder = in_trunk(folder)[0]
     card = find_card(folder, slug)
@@ -139,9 +234,40 @@ def evidence(folder, slug):
     body = card.read_text(errors="replace")
     out, src = {}, {}
     builds, learns = enterings(folder, slug, "build"), enterings(folder, slug, "learn", "dispatch")
-    out["returns"] = str(len(builds) - 1) if builds else "unknown"
-    src["returns"] = f"{len(builds)} commit(s) entering build" if builds else "no commit entering build"
     number, repository = pr_ref(field(front(card), "pr"))
+    named_repo = lambda text: re.sub(r"\s*\(.*\)\s*$", "", text).strip()
+    origin = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git(folder, "remote", "get-url", "origin"))
+    linked_repo = repository or (origin.group(1) if origin else "")  # only to link review cards, never for the pull request lookup
+    verify, review, unreadable = 0, 0, False
+    try:
+        verify = verify_rejections(card)
+        for page in sorted(folder.parent.glob("*/README.md")):
+            if field(front(page), "entity-type") != "review":
+                continue
+            for found in cards_folder(page.parent).rglob("*.md"):
+                if found.name == "README.md":
+                    continue
+                head = front(found)
+                task, other = field(head, "task"), named_repo(field(head, "repository"))
+                card_number = pr_ref(field(head, "pr"))[0]
+                if task:
+                    mine = task == slug
+                else:  # no task: its pull request (fields, or the filename for a legacy card with none) in the same repository
+                    mine = bool(number) and (card_number == number if card_number else
+                                             bool(re.fullmatch(rf"(?:public-)?pr-{number}", found.stem)))
+                    mine = mine and (not other or not linked_repo or other == linked_repo)
+                if mine:
+                    review += review_rejections(found)
+    except OSError:
+        unreadable = True
+    if unreadable:
+        out["returns"], src["returns"] = "unknown", "a verify report or review card could not be read"
+    elif verify + review:
+        out["returns"] = str(verify + review)
+        src["returns"] = f"{verify} rejected verify round(s) on the card, {review} rejected review round(s) on its review card(s)"
+    else:
+        out["returns"] = str(len(builds) - 1) if builds else "unknown"
+        src["returns"] = f"{len(builds)} commit(s) entering build" if builds else "no commit entering build"
     pr = f"{repository}#{number}" if repository else number
     merged, sha = None, "unknown"
     if number:
@@ -168,10 +294,14 @@ def evidence(folder, slug):
             continue
         last = (stages(page) or ["closed"])[-1]
         for review in [*cards_folder(page.parent).rglob("*.md")]:
-            if review.name == "README.md" or field(front(review), "task") != slug:
+            try:
+                if review.name == "README.md" or field(front(review), "task") != slug:
+                    continue
+                named, head = True, front(review)
+                mine = re.findall(r"^F\d+ \|.*$", review.read_text(errors="replace"), re.M)
+            except OSError:
+                named, doubt = True, doubt or f"review {review.stem} could not be read"
                 continue
-            named, head = True, front(review)
-            mine = re.findall(r"^F\d+ \|.*$", review.read_text(errors="replace"), re.M)
             declared = field(head, "findings")
             if field(head, "status") != last and "_archive" not in review.parts:
                 doubt = doubt or f"review {review.stem} is not {last}"
@@ -268,12 +398,53 @@ def numbers(path, since=None):
     return "\n".join(lines + [f"PROBLEM {p}" for p in problems]), 1 if problems else 0
 
 
-def task_pages(root):
+@lru_cache(maxsize=None)
+def workflow_pages(root):
+    """{entity-type: [page]} of the project's workflow pages, listed with one `git ls-files` per process."""
     paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                 "--", ":(glob)**/README.md").split("\0")
-    return [page for name in sorted(set(paths) - {""})
-            if not re.fullmatch(r"workflows/[^/]+/workflow/README\.md", name)
-            and (page := root / name).is_file() and field(front(page), "entity-type") == "task"]
+    found = {}
+    for name in sorted(set(paths) - {""}):
+        if not re.fullmatch(r"workflows/[^/]+/workflow/README\.md", name) and (page := root / name).is_file():
+            found.setdefault(field(front(page), "entity-type"), []).append(page)
+    return found
+
+
+def task_pages(root, kind="task"):
+    return workflow_pages(root).get(kind, [])
+
+
+def waiting_changes(root):
+    """Slugs of changes at `proposed` in the learning workflow that no council card names in `asked_by`."""
+    slugs = []
+    for page in task_pages(root, "change"):
+        base = cards_folder(page.parent)
+        for card in [*base.glob("*.md"), *base.glob("*/index.md")]:
+            if card.name != "README.md" and re.sub(r"\s+#.*$", "", field(front(card), "status")).strip().strip("'\"") == "proposed":
+                slugs.append(card.stem if card.name != "index.md" else card.parent.name)
+    if not slugs:
+        return []
+    named = set()
+    for page in task_pages(root, "council"):
+        base = cards_folder(page.parent)
+        for card in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"), *base.glob("_archive/*/index.md")]:
+            if card.name != "README.md":
+                named.add(re.sub(r"\s+#.*$", "", field(front(card), "asked_by")).strip().strip("'\""))
+    return [slug for slug in sorted(slugs) if f"learn/{slug}" not in named]
+
+
+def warm(root):
+    """Ask Spacedock for the task, learning and council card folders at once, so the lookups overlap; each answer is kept by `state_root.resolve`."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def look(page):
+        try:
+            cards_folder(page.parent)
+        except SystemExit:
+            pass
+    pages = [p for kind in ("task", "change", "council") for p in task_pages(root, kind)]
+    with ThreadPoolExecutor(max_workers=max(1, len(pages))) as pool:
+        list(pool.map(look, pages))
 
 
 def task_project(start):
@@ -679,9 +850,48 @@ def main(argv):
     elif argv[1:2] == ["check"]:
         hook = "--hook" in argv
         rest = [a for a in argv[2:] if a != "--hook"]
+        project = main_root(rest[0] if rest else ".")
+        plan_state = project / "docs/plan/.spacedock-state"
+        if (plan_state / "rulings.md").is_file():
+            try:
+                ran = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"],
+                                     cwd=project, capture_output=True, text=True, timeout=RULINGS_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                print(f"Rulings check did not finish within {RULINGS_TIMEOUT}s and was skipped.")
+            else:
+                if ran.returncode == 1:
+                    print("Rulings with no ADR mark (de check rulings):\n" + "\n".join("- " + l for l in ran.stdout.splitlines()))
+                elif ran.returncode:
+                    reason = ran.stderr.strip().splitlines()[-1] if ran.stderr.strip() else "no reason given"
+                    print(f"Rulings check could not read Progress or its baseline: {reason}")
+        elif plan_state.is_dir():
+            print("Rulings check skipped: the baseline ledger docs/plan/.spacedock-state/rulings.md is missing.")
+        elif (project / "docs/plan/README.md").is_file():
+            try:
+                found_state = re.search(r"(?m)^[\"']?state[\"']?\s*:\s*(.*?)\s*$", (project / "docs/plan/README.md").read_text())
+                value = re.sub(r"\s+#.*$", "", found_state.group(1)).strip().strip("\"'") if found_state else ""
+                if value and value != "$inline":
+                    print("Rulings check skipped: the plan workflow's state checkout docs/plan/.spacedock-state is missing.")
+            except (OSError, UnicodeDecodeError) as error:
+                print(f"Rulings check skipped: cannot read docs/plan/README.md: {error}")
+        if hook:
+            warm(project)
         found = check(rest[0] if rest else ".")
         if found:
             print("Learning check (delegated-engineering:learn):\n" + "\n".join("- " + f for f in found))
+        if hook:
+            where = rest[0] if rest else "."
+            session = Path(git(where, "rev-parse", "--show-toplevel") or where).resolve()
+            try:
+                for slug in waiting_changes(project):
+                    print(f"First officer: put learn/{slug} to the council.")
+            except SystemExit:
+                pass
+            try:
+                print(subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "behind", str(session)],
+                                     capture_output=True, text=True, timeout=BEHIND_TIMEOUT).stdout, end="")
+            except (OSError, subprocess.SubprocessError):
+                pass
         return 0 if hook or not found else 1
     elif argv[1:3] == ["guard", "--after"]:
         root = "."

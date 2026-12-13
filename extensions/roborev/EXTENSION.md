@@ -2,7 +2,7 @@
 
 Runs a roborev review of committed changes. roborev reads commits, so it catches problems commit by commit; it does not read the whole change. The reader of another model family stays and still reads the whole change.
 
-Listing `roborev` under `extensions:` in the frontmatter of the development workflow page (`docs/dev/README.md`) is not enough by itself: the first officer must read this page and add the gate to the dispatch below, or nothing runs.
+Listing `roborev` under `dev` in `.delegated-engineering.yaml` is not enough by itself: the first officer must read this page and add the gate to the dispatch below, or nothing runs.
 
 - **Sends code out:** the configured review agent may send the committed diff to a model provider. Listing `roborev` is a choice to send code there.
 - **Needs:** `roborev` on the PATH with its daemon running (`roborev status`) and a review agent configured.

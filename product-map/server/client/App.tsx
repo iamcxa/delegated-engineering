@@ -379,6 +379,7 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
 				licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY}
 				store={store}
 				components={components}
+				colorScheme={isProductMap ? 'system' : undefined}
 				options={isProductMap ? productMapOptions : undefined}
 				overrides={isProductMap ? productMapToolOverrides : undefined}
 				shapeUtils={isProductMap ? productMapShapeUtils : undefined}
@@ -394,8 +395,8 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
 					if (isProductMap) {
 					 editor.updateInstanceState({ isGridMode: true })
 					 editor.updateThemes(themes => {
-					  themes.default.colors.light.selectionStroke = '#17685c'
-					  themes.default.colors.dark.selectionStroke = '#80cec0'
+					  themes.default.colors.light.selectionStroke = 'oklch(0.42 0.16 250)'
+					  themes.default.colors.dark.selectionStroke = 'oklch(0.78 0.13 220)'
 					  return themes
 					 })
 					}

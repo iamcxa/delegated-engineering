@@ -5,9 +5,10 @@
                                `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
-                               -> <reason>`; exit 2 when the members are not exactly the three its class seats (a seat
-                               may answer `out — <why>`; fewer than two votes is refused), or an
-                               answer names no option of the card or no PROTOCOL item that keeps it his
+                               -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
+                               seat as `out — <why>`; votes must come from at least two model families), or an
+                               answer names no option of the card or no PROTOCOL item that keeps it his. A key seat
+                               may hand a ruling back on dissent or by naming a PROTOCOL item, but does not vote
   council.py facts <card>      runs each `premise` block of `## Premises tried` again in the project root and writes
                                `## Facts`, one `holds` or `contradicted` line per premise; exit 1 when one is
                                contradicted, 2 when the card has no question or a premise block has no `$ ` command
@@ -35,59 +36,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
-TABLE = Path(__file__).resolve().parent.parent / "MODELS.md"
-PROVIDERS = (("Claude", "claude"), ("Codex", "codex"), ("Gemini", "antigravity"))
+PLUGIN = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN / "bin"))
+from de_dispatch import Models, PROVIDERS  # noqa: E402
+
+TABLE = PLUGIN / "MODELS.md"
 CLASS_LEVEL = {"simple": "medium", "complex": "complex"}
-CELL = re.compile(r"^`?([\w.-]+)`?[ \t]+at[ \t]+(\w+)$")
 
 
 def seated(kind):
-    """Read the (provider, model, reasoning) seats for this question class from MODELS.md."""
-    try:
-        text = TABLE.read_text()
-    except OSError as error:
-        raise ValueError(f"cannot read the model table {TABLE.name}: {error}")
-    rows, width = {}, 0
-    for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "level"):
-            continue
-        if not line.lstrip().startswith("|"):
-            break
-        if not rows:
-            width = len(cells)
-        if all(re.fullmatch(r":?-+:?", c) for c in cells):
-            continue
-        if cells[0].lower() in rows:
-            raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
-        rows[cells[0].lower()] = (cells + [""] * (width - len(cells)))[1:]
-    if "level" not in rows:
-        raise ValueError(f"{TABLE.name} has no header row starting `Level`")
-    families = {family.lower() for family, _ in PROVIDERS}
-    columns = {}
-    for position, heading in enumerate(rows["level"]):
-        name = heading.split()[0].lower() if heading.split() else ""
-        if name in columns:
-            raise ValueError(f"{TABLE.name}: column heading `{heading}` repeats a family")
-        if name in families:
-            columns[name] = position
-    if set(columns) != families:
-        raise ValueError(f"{TABLE.name}: the header needs one column each for Claude, Codex and Gemini")
-    level = CLASS_LEVEL[kind]
-    if level not in rows:
-        raise ValueError(f"{TABLE.name} has no `{level}` row")
-    seats = []
-    for family, provider in PROVIDERS:
-        cell = rows[level][columns[family.lower()]]
-        found = CELL.match(cell)
-        if not found:
-            raise ValueError(f"{TABLE.name}: the {level} cell of {family} is `{cell}`, not `<model id> at <reasoning>`")
-        seats.append((provider, found.group(1), found.group(2)))
-    return seats
+    models = Models(TABLE)
+    return [models.resolve(CLASS_LEVEL[kind], family, "council") for family in PROVIDERS]
 
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
-MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\):[ \t]*`?(.*?)`?[ \t]*$", re.M)
+BULLET = re.compile(r"^[ \t]*[-*+](?:[ \t]|$)")
+MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\)"
+                    r"(?:[ \t]+for[ \t]+`?([\w.-]+)`?)?:[ \t]*`?(.*?)`?[ \t]*$")
+KEY_SEAT = re.compile(r"^[ \t]*[-*][ \t]+key[ \t]+([\w.-]+(?::[\w.-]+)*):[ \t]*"
+                      rf"(?:(?:his[ \t]+{ITEM}[ \t]*:[ \t]*)?([A-Z])|out)"
+                      r"[ \t]*(?:—|-)[ \t]*(\S.*?)[ \t]*$")
 OUT = re.compile(r"^out\b[ \t]*(?:—|-)[ \t]*\S")
 ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(?:—|-|$)")
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
@@ -131,8 +99,8 @@ def unfenced(text):
 
 def tally(text):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
-    option it would recommend to him. A member may be recorded `out — <why>` (its family's quota is out, or it failed
-    twice) and is then not counted; fewer than two votes is refused. Any `his` hands the question to him with the
+    option it would recommend to him. An `out — <why>` seat does not vote; its replacement may vote instead.
+    Votes must come from at least two model families. Any `his` hands the question to him with the
     most recommended option; two on one option rule it; all different options hand it to him."""
     kind = classify(text)
     if kind is None:
@@ -142,16 +110,59 @@ def tally(text):
     except ValueError as error:
         return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
-    want = {model: reasoning for _, model, reasoning in sitting}
-    answers = MEMBER.findall(unfenced(section(text, "Members")))
-    if sorted(m for m, _, _ in answers) != sorted(want):
+    want = {model: (family, reasoning) for family, model, reasoning in sitting}
+    answers, key_seat = [], None
+    for line in section(text, "Members").splitlines():
+        if not BULLET.match(line):
+            continue
+        key = KEY_SEAT.fullmatch(line)
+        if key:
+            if key_seat is not None:
+                return None, "## Members may name only one key seat"
+            agent_type, item, option, reason = key.groups()
+            if option is not None and option not in options:
+                return None, f"key seat {agent_type}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
+            key_seat = agent_type, item, option, reason
+            continue
+        member = MEMBER.fullmatch(line)
+        if not member:
+            return None, f"invalid ## Members line: {line.strip()}"
+        answers.append(member.groups(default=""))
+    if sorted(m for m, _, replaced, _ in answers if not replaced) != sorted(want):
         return None, f"the members must be exactly {', '.join(sorted(want))}, once each"
+    unfilled = {model for model, _, replaced, answer in answers if not replaced and OUT.match(answer)}
+    used = set(want)
+    if any(replaced for _, _, replaced, _ in answers):
+        other = "complex" if kind == "simple" else "simple"
+        level = CLASS_LEVEL[other]
+        try:
+            alternates = {model: (family, reasoning) for family, model, reasoning in seated(other)}
+        except ValueError as error:
+            return None, str(error)
     choices, his = [], []
-    for model, reasoning, answer in answers:
-        if reasoning != want[model]:
-            return None, f"{model} sat at {reasoning}; the {kind} class seats it at {want[model]}"
+    voting_families = set()
+    for model, reasoning, replaced, answer in answers:
+        if replaced:
+            if replaced not in unfilled:
+                return None, f"{model} must replace an unfilled seat recorded out; {replaced} is not one"
+            if model in used:
+                return None, f"{model} is already sitting"
+            if model not in alternates:
+                return None, f"{model} is not in the {level} row of {TABLE.name}"
+            family, expected = alternates[model]
+            if family == want[replaced][0]:
+                return None, f"{model} is of the same family as {replaced}"
+            if reasoning != expected:
+                return None, f"{model} sat at {reasoning}; the {level} row seats it at {expected}"
+            used.add(model)
+        else:
+            family, expected = want[model]
+            if reasoning != expected:
+                return None, f"{model} sat at {reasoning}; the {kind} class seats it at {expected}"
         if OUT.match(answer):
             continue
+        if replaced:
+            unfilled.remove(replaced)
         parsed = ANSWER.match(answer)
         if not parsed:
             return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
@@ -160,18 +171,35 @@ def tally(text):
         if option not in options:
             return None, f"{model}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
         choices.append(option)
+        voting_families.add(family)
         if item:
             his.append(f"{model} names PROTOCOL {item}")
     if len(choices) < 2:
         return None, "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"
+    if len(voting_families) < 2:
+        return None, "a council needs votes from at least two model families"
     best = max(sorted(set(choices)), key=choices.count)
     if his:
-        return f"his {best}: " + "; ".join(his), ""
-    if choices.count(best) >= 2:
-        return f"ruled {best}", ""
-    if len(choices) == 2:
-        return f"his {choices[0]}: the two members chose different options", ""
-    return f"his {choices[0]}: the three members chose three different options", ""
+        verdict, detail = "his", "; ".join(his)
+    elif choices.count(best) >= 2:
+        verdict, detail = "ruled", ""
+    else:
+        best = choices[0]
+        verdict = "his"
+        detail = ("the two members chose different options" if len(choices) == 2
+                  else "the three members chose three different options")
+    if key_seat:
+        agent_type, item, option, reason = key_seat
+        note = ""
+        if option is None:
+            note = f"key seat {agent_type} is out — {reason}"
+        elif item:
+            verdict, note = "his", f"key seat {agent_type} names PROTOCOL {item} and answers {option} — {reason}"
+        elif option != best:
+            verdict, note = "his", f"key seat {agent_type} answers {option} — {reason}"
+        if note:
+            detail = f"{detail}; {note}" if detail else note
+    return f"{verdict} {best}" + (f": {detail}" if detail else ""), ""
 
 
 QUESTION_TOOL = "mcp__paseo__progress_question_ask"
@@ -232,7 +260,6 @@ def card_hands_back(card):
     return ""
 
 
-PLUGIN = Path(__file__).resolve().parent.parent
 PREMISE = re.compile(r"^[ \t]*((`|~)\2{2,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
 
 

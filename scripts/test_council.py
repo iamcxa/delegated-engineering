@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import council  # noqa: E402
 
-TOP = ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-neon"]
+TOP = ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-neon"]
 QUESTION = "**Options:**\n- A. one\n- B. two\n- C. three\n"
 
 
@@ -47,7 +47,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_cli_prints_class_and_three_members_of_three_families(self):
         for kwargs, kind, seats in (
-                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.2-astra", "high"], ["gemini-4-neon", "high"]]),
+                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.3-astra", "high"], ["gemini-4-neon", "high"]]),
                 ({"options": "2"}, "simple", [["claude-sonnet-5-5", "medium"], ["gpt-6.2-sol", "high"], ["gemini-4-neon", "medium"]])):
             with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
                 f.write(card(**kwargs))
@@ -78,6 +78,37 @@ class TableTest(unittest.TestCase):
             with mock.patch.object(council, "TABLE", table):
                 self.assertEqual(council.seated("complex")[0], ("claude", "complex-fixture", "low"))
                 self.assertEqual(council.seated("simple")[0], ("claude", "medium-fixture", "high"))
+
+    def test_replacement_uses_the_other_rows_current_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(HERE.parent / "bin", root / "bin")
+            (root / "scripts").mkdir()
+            for name in ("workflow_check.py", "council.py"):
+                shutil.copy(HERE / name, root / "scripts")
+            (root / "MODELS.md").write_text(council.TABLE.read_text()
+                                             .replace("claude-fable-5-2 at medium", "primary at high")
+                                             .replace("gpt-6.2-sol at high", "alternate at medium"))
+            question = root / "vote.md"
+            question.write_text(card())
+
+            def run(action):
+                return subprocess.run([sys.executable, "-B", root / "scripts/council.py", action, question],
+                                      text=True, capture_output=True)
+
+            classified = run("classify")
+            self.assertEqual(classified.returncode, 0, classified.stdout)
+            seats = [line.split() for line in classified.stdout.splitlines()[1:]]
+            self.assertEqual(seats[0], ["claude", "primary", "high"])
+            votes = ("- primary (high): A\n- gpt-6.3-astra (high): B\n- gemini-4-neon (high): out — unavailable\n")
+            for model, effort, code in [("alternate", "medium", 0), ("alternate", "high", 2),
+                                        ("gpt-6.2-sol", "high", 2), ("gpt-6.3-astra", "high", 2)]:
+                with self.subTest(model=model, effort=effort):
+                    question.write_text(card(members=votes + f"- {model} ({effort}) for gemini-4-neon: B\n"))
+                    result = run("tally")
+                    self.assertEqual(result.returncode, code, result.stdout)
+                    if not code:
+                        self.assertEqual(result.stdout.split(), ["ruled", "B"])
 
     def test_columns_are_bound_by_heading_not_position(self):
         moved = []
@@ -239,6 +270,140 @@ class TallyTest(unittest.TestCase):
             result, why = council.tally(card(members=text))
             self.assertIsNone(result, name)
             self.assertTrue(why, name)
+
+
+class KeySeatTest(unittest.TestCase):
+    def test_key_seat_at_the_tally_cli(self):
+        votes = members("A — first", "A — second", "B — third")
+        split = members("A — first", "B — second", "C — third")
+        too_few = members("A — first", "out — quota", "out — quota")
+        dissent = "- key example-seat: B — the risk belongs to him\n"
+        agrees = "- key example-seat: A — the smaller change\n"
+        out = "- key example-seat: out — unavailable\n"
+        cases = (
+            ("no key seat", votes, 0, "ruled A"),
+            ("dissent", votes + dissent, 0, "his A: key seat example-seat answers B — the risk belongs to him"),
+            ("agreement", votes + agrees, 0, "ruled A"),
+            ("protocol hand-back even on agreement", votes + "- key example-seat: his 11: A — cannot undo\n", 0,
+             "his A: key seat example-seat names PROTOCOL 11 and answers A — cannot undo"),
+            ("ASCII separator", votes + "- key example-seat: B - separate review\n", 0,
+             "his A: key seat example-seat answers B — separate review"),
+            ("ASCII separator when out", votes + "- key example-seat: out - unavailable\n", 0,
+             "ruled A: key seat example-seat is out — unavailable"),
+            ("dissent on existing hand-back", members("A", "A", "his 11: B — cannot undo") + dissent, 0,
+             f"his A: {TOP[2]} names PROTOCOL 11; key seat example-seat answers B — the risk belongs to him"),
+            ("dissent compared with the tie recommendation", members("B", "A", "C") + agrees, 0,
+             "his B: the three members chose three different options; key seat example-seat answers A — the smaller change"),
+            ("unknown protocol item", votes + "- key example-seat: his 99: A — cannot undo\n", 2,
+             "invalid ## Members line: - key example-seat: his 99: A — cannot undo"),
+            ("out", votes + out, 0, "ruled A: key seat example-seat is out — unavailable"),
+            ("duplicate", votes + agrees + dissent, 2, "## Members may name only one key seat"),
+            ("does not break a tie", split + agrees, 0, "his A: the three members chose three different options"),
+            ("does not supply missing votes", too_few + agrees, 2,
+             "a council needs at least two votes; a seat not voting must be recorded `out — <why>`"),
+            ("unknown option", votes + "- key example-seat: Z — not an option\n", 2,
+             "key seat example-seat: option Z is not on the card (it has A, B, C)"),
+            ("missing reason", votes + "- key example-seat: out —\n", 2,
+             "invalid ## Members line: - key example-seat: out —"),
+        )
+        for name, lines, code, output in cases:
+            with self.subTest(name=name), tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+                f.write(card(members=lines))
+                f.flush()
+                result = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "tally", f.name],
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout.strip()), (code, output))
+
+
+class ReplacementTest(unittest.TestCase):
+    def tally(self, lines, **fields):
+        with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+            f.write(card(members=lines, **fields))
+            f.flush()
+            result = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "tally", f.name],
+                                    capture_output=True, text=True)
+        return result.returncode, result.stdout.strip()
+
+    def test_gemini_replacement_breaks_a_split_in_both_classes(self):
+        for models, gemini_reasoning, alternate, fields in (
+            (TOP, "high", "gpt-6.2-sol", {}),
+            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.3-astra", {"options": "2"}),
+        ):
+            with self.subTest(models=models):
+                lines = members("A — first view", "B — second view", models=models)
+                lines += f"- {models[2]} ({gemini_reasoning}): out — quota\n"
+                self.assertEqual(self.tally(lines, **fields), (0, "his A: the two members chose different options"))
+                lines += f"- {alternate} (high) for {models[2]}: B — third view\n"
+                self.assertEqual(self.tally(lines, **fields), (0, "ruled B"))
+
+    def test_replacement_must_be_a_distinct_model_from_another_family_in_the_other_row(self):
+        for replacement, target, why in (
+            ("gemini-4-neon (medium)", 1, "already sitting"),
+            ("gpt-6.2-sol (high)", 1, "same family"),
+            ("unlisted-model (high)", 2, "not in the medium row of MODELS.md"),
+            ("gpt-6-luna (medium)", 2, "not in the medium row of MODELS.md"),
+            ("gpt-6.2-sol (medium)", 2, "seats it at high"),
+        ):
+            with self.subTest(replacement=replacement):
+                answers = ["A", "B", "B"]
+                answers[target] = "out — failed twice"
+                lines = members(*answers) + f"- {replacement} for {TOP[target]}: B — third view\n"
+                code, out = self.tally(lines)
+                self.assertEqual(code, 2)
+                self.assertIn(why, out)
+
+    def test_replacement_needs_an_out_seat_that_has_not_already_been_filled(self):
+        replacement = f"- gpt-6.2-sol (high) for {TOP[2]}: B — third view\n"
+        second = f"- claude-sonnet-5-5 (medium) for {TOP[2]}: B — fourth view\n"
+        for lines in (members("A", "B", "B") + replacement,
+                      members("A", "B", "out — failed twice") + replacement + second):
+            with self.subTest(lines=lines):
+                code, out = self.tally(lines)
+                self.assertEqual(code, 2)
+                self.assertIn("unfilled seat recorded out", out)
+
+    def test_review_round_one_rejects_malformed_members_and_names_the_line(self):
+        lines = ("- claude-sonnet-5-5 (medium): A\n"
+                 "- gpt-6.2-sol (high): A\n"
+                 "- gemini-4-neon (medium): out — quota\n")
+        for bad in ("- gpt-6.3-astra (high) for gemini-4-neon (medium): his H2: B — z",
+                    "- gpt-6.3-astra (high) for  gemini-4-neon : his H2: B — z",
+                    "- gpt-6.3-astra (high) replacing gemini-4-neon: his H2: B — z",
+                    "  * unreadable member", "+ incomplete member"):
+            with self.subTest(bad=bad):
+                code, output = self.tally(lines + bad + "\n", options="2")
+                self.assertEqual(code, 2)
+                self.assertIn(bad.strip(), output)
+        self.assertEqual(self.tally(lines + "- gpt-6.3-astra (high) for gemini-4-neon: his H2: B — z\n",
+                                    options="2"), (0, "his A: gpt-6.3-astra names PROTOCOL H2"))
+
+    def test_review_round_one_requires_two_families_to_cast_votes(self):
+        lines = members("out — quota", "A", "out — quota")
+        vote = "- gpt-6.2-sol (high) for gemini-4-neon: A — agrees\n"
+        for attempt in ("", "- claude-sonnet-5-5 (medium) for gemini-4-neon: out — quota too\n"):
+            with self.subTest(attempt=attempt):
+                code, output = self.tally(lines + attempt + vote)
+                self.assertEqual(code, 2)
+                self.assertIn("at least two model families", output)
+
+    def test_review_round_one_an_out_replacement_leaves_the_seat_open(self):
+        lines = members("A", "B", "out — quota")
+        lines += "- gpt-6.2-sol (high) for gemini-4-neon: out — quota too\n"
+        self.assertEqual(self.tally(lines), (0, "his A: the two members chose different options"))
+        lines += "- claude-sonnet-5-5 (medium) for gemini-4-neon: B — agrees\n"
+        self.assertEqual(self.tally(lines), (0, "ruled B"))
+
+    def test_review_round_one_workflow_pages_say_when_to_record_a_seat_out(self):
+        for page in ("docs/council/README.md", "workflows/council/workflow/README.md"):
+            with self.subTest(page=page):
+                deliberate = (HERE.parent / page).read_text().split("### `deliberate`", 1)[1].split("###", 1)[0]
+                self.assertRegex(deliberate, r"quota is out after any route .?MODELS\.md.? gives it, or it failed twice")
+
+    def test_claude_via_antigravity_counts_in_its_original_seat(self):
+        lines = ("- claude-sonnet-5-5 (medium): B — same model via Antigravity\n"
+                 "- gpt-6.2-sol (high): A — first view\n"
+                 "- gemini-4-neon (medium): B — second view\n")
+        self.assertEqual(self.tally(lines, options="2"), (0, "ruled B"))
 
 
 class BriefTest(unittest.TestCase):

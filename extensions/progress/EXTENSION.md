@@ -2,7 +2,7 @@
 
 Shows on the Paseo Progress panel what every card of the three workflows is doing now: one ticket per plan, task and change, its stage, and its estimate. The cards stay the record; the panel is a mirror of them.
 
-A project turns it on by listing `progress` under `extensions:` in the frontmatter of each workflow page it wants mirrored (`docs/plan/README.md`, `docs/dev/README.md`, `docs/learn/README.md`).
+A project turns it on by listing `progress` under each workflow it wants mirrored (`plan`, `dev`, `learn`) in `.delegated-engineering.yaml`.
 
 - **Needs:** the `paseo-progress` command on the host, and Claude Code, whose hook (hooks/hooks.json) runs `extensions/progress/sync.py` after each shell command. On a host without hooks nothing is mirrored.
 - **What is mirrored:** After each Bash call, the hook reads cards in each enabled workflow’s state directory, including its archive. A card gets one ticket and changes are mirrored from its own status. Archived cards and cards in the last stage are marked done. Command text is ignored.

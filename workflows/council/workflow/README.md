@@ -27,7 +27,7 @@ A repository adopts this file as `docs/council/README.md`. One council takes one
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, review or plan it came from), `risk` (`yes` when the answer touches a risk surface the dev skill lists or what an ADR in force governs), `places` (how many places the answer changes), `undo` (`easy` or `hard`), `options` (how many), `class`, `verdict` (`ruled`, `his`, or `unavailable` when the three members could not be convened), `choice` (the option ruled, or the option recommended to him), `decided` (when the tally ran), `applied_to` (where the decision went: the pull request, card or file it was written into when `ruled`, or the Progress question number when it was put to him).
+Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, review or plan it came from, or a change of the learning workflow as `learn/<slug>`), `risk` (`yes` when the answer touches a risk surface the dev skill lists or what an ADR in force governs), `places` (how many places the answer changes), `undo` (`easy` or `hard`), `options` (how many), `class`, `verdict` (`ruled`, `his`, or `unavailable` when the three members could not be convened), `choice` (the option ruled, or the option recommended to him), `decided` (when the tally ran), `applied_to` (where the decision went: the pull request, card or file it was written into when `ruled`, or the Progress question number when it was put to him).
 
 ## Stages
 
@@ -36,7 +36,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, re
 The first officer writes the question as he would have asked it.
 
 - **Outputs:** `## Question` (title, question, options, recommendation, background); `## Premises tried`: every premise of the question a command can settle, each a line saying what it shows and a fenced block with the info string `premise` whose first line is `$ <command>` and whose other lines are exactly what it printed; the four classifier fields; `class` from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py classify <card>`.
-- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here.
+- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here, except a change at the learning workflow's `proposed` gate, which comes here as `learn/<slug>` unless it touches what PROTOCOL keeps his (see the learning workflow's `proposed`).
 
 ### `check`
 
@@ -49,11 +49,13 @@ A `contradicted` premise sends the card back to `frame`: the first officer rewri
 
 ### `deliberate`
 
-Three fresh members, one from each of three model families, each decide as he would. `council.py classify` prints the seats from `MODELS.md` at the plugin root: `medium` for a simple question and `complex` for a complex question.
+Three fresh members initially sit, one from each model family, and each decides as he would. `council.py classify` prints the seats from `MODELS.md` at the plugin root: `medium` for a simple question and `complex` for a complex question.
 
-- **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him. A member whose family's quota is out, or that failed twice, is written `- <model> (<reasoning>): out — <why>`; the tally rules on the other two, and refuses fewer than two votes.
+- **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him. When Claude's quota is out, use the Antigravity route for the same seat if `MODELS.md` gives one. When a seat's quota is out after any route `MODELS.md` gives it, or it failed twice, record it as `- <model> (<reasoning>): out — <why>`, then its replacement as `- <model> (<reasoning>) for <out model>: <answer> — <reason>`; the replacement uses the other council row's reasoning and must be a different family from the out seat and a model not already sitting. Record a failed replacement with the same `for <out model>` line and `out — <why>` as its answer. It does not vote or fill the seat. The tally counts a replacement vote in place of the out seat and requires votes from at least two model families.
 - **Good:** each member decided from the brief `council.py brief` prints: his outcomes, protocol, ADRs and answered questions verbatim, and the facts the check found, not the first officer's account of them.
 - **Bad:** a member who saw another member's answer before giving its own.
+
+He may name one key seat by agent type in his own memory, not in the repository. Use it only with a separate private state checkout (split-root state), since an inline card would commit the agent type to the project repository. If named, the first officer seats it beside the three members with the same brief, without showing it their answers. Under `## Members`, record `- key <agent type>: <option> — <reason>`, `- key <agent type>: his <PROTOCOL item>: <option> — <reason>`, or `- key <agent type>: out — <why>` if it cannot answer. This seat does not vote. Its `his` answer or dissent hands a ruling back with its reason. If the three already hand back, keep their result and add the key seat's reason when it names a PROTOCOL item or differs from their recommendation. An out record leaves the three members' result intact and the tally notes the absence under `## Ruling`.
 
 ### `rule`
 

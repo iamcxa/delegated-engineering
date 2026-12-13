@@ -2,13 +2,32 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { councilCard } from '../shared/council.ts';
-import { cardEvent } from '../shared/timeline.ts';
 import { timelineSource } from './timeline-source.ts';
 
 const reader = promisify(execFile);
 const summary = z.object({ adopted: z.boolean(), unreadable: z.number().int() });
-const timeline = summary.extend({ events: z.array(cardEvent) });
 const council = summary.extend({ cards: z.array(councilCard) });
+const stateFlags = z.object({
+  name: z.string(), initial: z.literal(true).optional(), gate: z.literal(true).optional(), terminal: z.literal(true).optional(),
+});
+export const workflowCard = councilCard.extend({
+  workflow: z.string(),
+  updated: z.iso.datetime({ offset: true }).optional(),
+  started: z.string().optional(),
+  pr: z.string().optional(),
+  worktree: z.string().optional(),
+  owner: z.string().optional(),
+  hasWaiting: z.literal(true).optional(),
+  completed: z.string().optional(),
+  committedStatus: z.string().optional(),
+  fileUpdated: z.iso.datetime({ offset: true }).optional(),
+  treeUpdated: z.iso.datetime({ offset: true }).optional(),
+  archived: z.literal(true).optional(),
+});
+export type WorkflowCard = z.infer<typeof workflowCard>;
+const allCards = summary.extend({
+  unreadableCards: z.array(z.object({ workflow: z.string(), slug: z.string(), reason: z.string() })),
+  cards: z.array(workflowCard), workflows: z.record(z.string(), z.array(stateFlags)) });
 
 export class CardReader {
   private definitions = new Map<string, unknown>();
@@ -43,6 +62,6 @@ export class CardReader {
     return read;
   }
 
-  timeline(root: string, day: string) { return this.read(root, ['--day', day], timeline); }
   council(root: string) { return this.read(root, ['--council'], council); }
+  cards(root: string) { return this.read(root, ['--cards'], allCards); }
 }

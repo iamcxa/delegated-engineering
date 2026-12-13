@@ -18,7 +18,7 @@ Use this as the skeleton of the signing package.
 
 - **Problem:** the situation and what needs to change.
 - **Appetite:** how much time or effort is worth spending.
-- **Solution:** what is built and how. For a screen designed for the first time, start with information architecture (IA), then the wireframe, then the mock-up or prototype. Use the design canvas when present.
+- **Solution:** what is built and how. For anything he sees, align it with `delegated-engineering:design-align`.
 - **Rabbit holes:** what could derail the work.
 - **No-gos:** what the work leaves out.
 

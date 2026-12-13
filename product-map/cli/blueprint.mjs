@@ -1,22 +1,82 @@
 #!/usr/bin/env node
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
-import { cardStatus, hierarchy, pageId, placementId, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
+import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
+const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed']
 const UNREACHABLE = 'unreachable'
 
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
+const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
+
+const listening = (port) => new Promise((done) => {
+  const socket = createConnection({ port, host: '127.0.0.1' })
+  const answer = (value) => { socket.destroy(); done(value) }
+  socket.once('connect', () => answer(true)).once('error', () => answer(false))
+  socket.setTimeout(2000, () => answer(true))
+})
+
+async function endLauncher(pid) {
+  try { process.kill(pid, 'SIGTERM') } catch {}
+  // The launcher closes both of its children within 5 s; after 10 s its whole process group is killed.
+  for (let waited = 0; alive(pid) && waited < 150; waited++) {
+    if (waited === 100) try { process.kill(-pid, 'SIGKILL') } catch {}
+    await pause(100)
+  }
+}
+
+// For a group whose launcher is gone: nothing is left to close its children, so signal them together.
+async function endGroup(pgid) {
+  try { process.kill(-pgid, 'SIGTERM') } catch {}
+  for (let waited = 0; alive(-pgid) && waited < 100; waited++) {
+    if (waited === 50) try { process.kill(-pgid, 'SIGKILL') } catch {}
+    await pause(100)
+  }
+}
+
+// The canvas blueprint start keeps for a map: its launcher's pid and addresses, beside the launcher's log.
+function canvasFiles(mapFile) {
+  const home = mapHome(mapFile)
+  const record = join(home, 'canvas.pid')
+  // The launcher ignores this argument; it tells this map's launcher from a process that took over a dead one's pid.
+  const tag = basename(home)
+  const ps = (...args) => execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const recorded = (matches) => () => {
+    try {
+      const saved = JSON.parse(readFileSync(record, 'utf8'))
+      if (matches(saved.pid)) return saved
+    } catch {}
+    return undefined
+  }
+  const running = recorded((pid) => ps('-o', 'command=', '-p', String(pid)).includes(`server/map-canvas.mjs ${tag}`))
+  // The record of a launcher that died alone: its service or page still runs in its process group. A reused group id is told apart by those commands, and by having no launcher.
+  const orphaned = recorded((pid) => {
+    const members = ps('-A', '-o', 'pgid=,command=').split('\n').filter((line) => Number.parseInt(line, 10) === pid)
+    const vite = `${join(packageDir, 'node_modules', '.bin', 'vite')} dev`
+    return !members.some((line) => line.includes('server/map-canvas.mjs')) && members.some((line) => line.includes('server/canvas-server.ts') || line.includes(vite))
+  })
+  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned }
+}
 
 const COMMANDS = {
   start: {
     usage: 'start',
-    returns: 'Whether a canvas for this map already answers, the address of its page, and the one command that starts the canvas (its service and page): run it in its own shell and leave it running; it prints the page address once both answer. Starts nothing.',
+    returns: 'Starts the canvas (its service and page) in the background when it is not running, waits until both answer, and returns running: true with the address of the page. A canvas that already answers is reported and nothing is started. A port in use by something else is refused. stop ends the canvas.',
+  },
+  stop: {
+    usage: 'stop',
+    returns: 'Stops the canvas that start started for this map. A canvas started any other way is left running and the command refuses.',
   },
   init: {
     usage: 'init --title TEXT',
@@ -32,7 +92,27 @@ const COMMANDS = {
   },
   show: {
     usage: 'show --card CARD_ID',
-    returns: 'One card with its parents and its children in their order on the card\'s own board, first child first.',
+    returns: 'The card id may also be given positionally (show CARD_ID). One card with its parents and its children in their order on the card\'s own board, first child first, and blocks / blockedBy: the cards it blocks (阻擋) and the cards that block it (被阻擋).',
+  },
+  depend: {
+    usage: 'depend BLOCKER_ID BLOCKED_ID',
+    returns: 'Records that the first card blocks the second, through the running service or, when no canvas runs, in the map file directly. Refuses a link to itself, a repeat, an unknown card and a link that would close a cycle (the answer names the cards in the cycle); a refusal exits 1 and writes nothing.',
+  },
+  undepend: {
+    usage: 'undepend BLOCKER_ID BLOCKED_ID',
+    returns: 'Removes that blocking link; refuses one that does not exist and writes nothing.',
+  },
+  view: {
+    usage: 'view tree|list|canvas',
+    returns: 'Switches the open page to 全圖 (tree), opens its 清單 panel (list) or switches to 白板 (canvas). The page says so and offers the previous view. Needs the running service.',
+  },
+  focus: {
+    usage: 'focus CARD',
+    returns: 'Switches the open page to 聚焦 on one card, named by id or exact text. An unknown card changes nothing. Needs the running service.',
+  },
+  path: {
+    usage: 'path CARD...',
+    returns: 'Switches the open page to 前置路徑 for the cards, each named by id or exact text. An unknown card changes nothing. Needs the running service.',
   },
   find: {
     usage: 'find --text TEXT',
@@ -43,8 +123,8 @@ const COMMANDS = {
     returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card.',
   },
   edit: {
-    usage: 'edit --card CARD_ID --text TEXT [--revision N --apply]',
-    returns: 'The change it would make to the card\'s text and the card\'s revision; with --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A stale revision is refused.',
+    usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL]',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused.',
   },
   export: {
     usage: 'export --out FILE.tldr',
@@ -63,7 +143,15 @@ const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeo
 const ASSET = 'asset:'
 const uploaded = (record) => record.typeName === 'asset' && typeof record.props?.src === 'string' && record.props.src.startsWith(ASSET)
 const derived = (id) => id.startsWith('page:product-') || id.startsWith('shape:product-')
+// An agent's view switch is passing state of the room, not part of the drawing a tldraw file carries.
+const unswitched = (record) => {
+  if (record.typeName !== 'document' || !record.meta?.blueprintView) return record
+  const { blueprintView, ...meta } = record.meta
+  return { ...record, meta }
+}
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+const PARENT_STATE = 'invalid-state: a card with children has no state of its own; its status rolls up from them. Set the state on a card without children.'
 
 class Refusal extends Error {
   constructor(error, next) {
@@ -194,10 +282,100 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const pagePort = process.env.JOURNEY_CANVAS_PORT || '3737'
     if (!/^\d+$/.test(pagePort) || Number(pagePort) < 1 || Number(pagePort) > 65535) throw new Refusal(`JOURNEY_CANVAS_PORT=${pagePort} is not a port from 1 to 65535.`, cmd('levels'))
     const start = `cd ${quote(resolve(dirname(fileURLToPath(import.meta.url)), '..'))} && PRODUCT_MAP_FILE=${quote(mapFile)} JOURNEY_API_PORT=${url.port || 80} JOURNEY_CANVAS_PORT=${Number(pagePort)}${carried} node server/map-canvas.mjs`
-    return { base: url.origin, start, page: `http://127.0.0.1:${Number(pagePort)}/`, rooms: places.JOURNEY_ROOMS_DIR }
+    const env = { PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(url.port || 80), JOURNEY_CANVAS_PORT: String(Number(pagePort)), ...places }
+    return { base: url.origin, start, env, page: `http://127.0.0.1:${Number(pagePort)}/`, rooms: places.JOURNEY_ROOMS_DIR }
   }
 
-  async function connect(command, answered) {
+  const servedBy = (identity) => {
+    const file = identity.body?.file
+    if (typeof file !== 'string') return undefined
+    try { return realpathSync(file) } catch { return file }
+  }
+  const shows = async (address) => {
+    const identity = await call(address.replace(/\/$/, ''), 'identity', {})
+    return identity.ok === true && servedBy(identity) === realpathSync(mapFile)
+  }
+
+  async function answering(base, page) {
+    const identity = await call(base, 'identity', {})
+    if (identity.down && identity.refused) return undefined
+    const elsewhere = `Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before the command, or pass --service http://127.0.0.1:<port>.`
+    const retry = cmd('start', '--service http://127.0.0.1:<port>')
+    if (identity.down) throw new Refusal(`${base} is in use by something that does not answer as a Blueprint service. ${elsewhere}`, retry)
+    if (!identity.ok || servedBy(identity) !== realpathSync(mapFile)) {
+      throw new Refusal(`${base} already answers, but ${servedBy(identity) ? `serves ${identity.body.file}` : 'not as a Blueprint service'}, not ${mapFile}. ${elsewhere}`, retry)
+    }
+    let address = page
+    try { const reported = new URL(identity.body.page); if (LOOPBACK.has(reported.hostname)) address = `${reported.origin}/` } catch {}
+    if (!await shows(address)) throw new Refusal(`The canvas service for this map answers at ${base}, but its page at ${address} does not show this map, so the canvas cannot be opened. Stop that service and run the command in next.`, cmd('start'))
+    return { service: base, page: address }
+  }
+
+  async function startCanvas() {
+    const { base, page, env } = serviceOf()
+    const files = canvasFiles(mapFile)
+    const report = (canvas, started) => ({ code: 0, out: { running: true, started, service: canvas.service, page: canvas.page, next: cmd('levels') } })
+    let canvas = files.running()
+    let child
+    if (!canvas) {
+      const found = await answering(base, page)
+      if (found) return report(found, false)
+      mkdirSync(files.home, { recursive: true })
+      // Under the map lock, so two starts at once spawn one launcher.
+      const spawnOnce = async () => {
+        canvas = files.running()
+        if (canvas) return
+        const left = files.orphaned()
+        if (left) await endGroup(left.pid)
+        if (await listening(Number(env.JOURNEY_CANVAS_PORT))) {
+          throw new Refusal(`Port ${env.JOURNEY_CANVAS_PORT}, for the page, is in use by something else. Put JOURNEY_CANVAS_PORT=<port> before the command.`, cmd('start'))
+        }
+        const log = openSync(files.log, 'w')
+        child = spawn(process.execPath, ['server/map-canvas.mjs', files.tag], { cwd: packageDir, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', log, log] })
+        closeSync(log)
+        child.unref()
+        canvas = { pid: child.pid, service: base, page }
+        writeFileSync(files.record, JSON.stringify(canvas))
+      }
+      try { await withMapLock(mapFile, spawnOnce) } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was started; run this command again.`, cmd('start'))
+        throw error
+      }
+    }
+    // The launcher gives up on its own after 60 s.
+    const deadline = Date.now() + 75000
+    for (;;) {
+      if (child ? child.exitCode !== null || child.signalCode !== null : !alive(canvas.pid)) {
+        if (files.orphaned()) await endGroup(canvas.pid)
+        rmSync(files.record, { force: true })
+        const why = readFileSync(files.log, 'utf8').trim().split('\n').pop()
+        throw new Refusal(`The canvas did not start: ${why || 'its launcher exited without saying why'} (log: ${files.log})`, cmd('start'))
+      }
+      // The launcher can still stop itself until it has printed that the canvas is open.
+      if (readFileSync(files.log, 'utf8').includes(`is open at ${canvas.page}`) && await shows(canvas.service) && await shows(canvas.page)) return report(canvas, child !== undefined)
+      if (Date.now() > deadline) {
+        await endLauncher(canvas.pid)
+        rmSync(files.record, { force: true })
+        throw new Refusal(`The canvas did not answer within 75 seconds, so it was stopped (log: ${files.log})`, cmd('start'))
+      }
+      await pause(250)
+    }
+  }
+
+  async function stopCanvas() {
+    const { base } = serviceOf()
+    const files = canvasFiles(mapFile)
+    const canvas = files.running()
+    if (canvas) await endLauncher(canvas.pid)
+    const left = canvas ? undefined : files.orphaned()
+    if (left) await endGroup(left.pid)
+    rmSync(files.record, { force: true })
+    const ended = Boolean(canvas ?? left)
+    if (!ended && await shows(base)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
+    return { code: 0, out: { running: false, stopped: ended, next: cmd('start') } }
+  }
+
+  async function connect(command, answered, rerun) {
     const { base, start } = serviceOf()
     const identity = answered ?? await call(base, 'identity', {})
     if (identity.down && !identity.refused) {
@@ -212,7 +390,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     let served
     try { served = realpathSync(identity.body.file) } catch { served = identity.body.file }
     if (served !== realpathSync(mapFile)) {
-      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
+      if (!rerun) throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written.`, cmd('levels'))
+      let own
+      try {
+        const recorded = canvasFiles(mapFile).running()?.service
+        const theirs = recorded && recorded !== base ? await call(recorded, 'identity', {}) : undefined
+        if (theirs?.ok && typeof theirs.body?.file === 'string' && realpathSync(theirs.body.file) === realpathSync(mapFile)) own = recorded
+      } catch {}
+      if (own) throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. This map's own canvas answers at ${own}: run the command in next.`, `${rerun} --service ${own}`)
+      throw new Refusal(`The service at ${base} serves ${identity.body.file}, not ${mapFile}. Nothing was written. A canvas of another map holds this address, and this command cannot tell whether a canvas of this map runs elsewhere: find it with the command in next, then give --service its address. Only when you know no canvas of this map runs (a map you just made) is --service at a free port right, and the map file is then written directly.`, cmd('start'))
     }
     return base
   }
@@ -231,7 +417,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const out = flags.get('out')
       if (!out) throw new Refusal('--out is required.', cmd('export', '--out map.tldr'))
       const snapshot = await getDoc(base)
-      const records = snapshot.documents.map(({ state }) => state).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const records = snapshot.documents.map(({ state }) => unswitched(state)).filter(({ id }) => !derived(id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       const target = resolve(out)
       let existing
       try { existing = realpathSync(target) } catch {}
@@ -263,7 +449,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const tlschema = (await import('@tldraw/tlschema')).createTLSchema()
     const migrated = tlschema.migrateStoreSnapshot({ store: Object.fromEntries(file.records.map((record) => [record.id, record])), schema: file.schema })
     if (migrated.type !== 'success') throw new Refusal(`${input} was written by a tldraw this canvas cannot read (${migrated.reason}). Nothing was replaced.`, cmd('levels'))
-    const records = Object.values(migrated.value)
+    const records = Object.values(migrated.value).map(unswitched)
     const carried = new Map((Array.isArray(file.assets) ? file.assets : []).map((asset) => [asset?.name, asset]))
     const missing = [...new Set(records.filter(uploaded).map(({ props }) => props.src.slice(ASSET.length)))].filter((name) => typeof carried.get(name)?.data !== 'string')
     if (missing.length) throw new Refusal(`${input} names uploaded files it does not carry: ${missing.join(', ')}. Nothing was replaced; export it again with this version.`, cmd('levels'))
@@ -294,7 +480,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       else if (!heldFresh.equals(bytes)) throw new Refusal(`The canvas holds other bytes under both ${name} and ${fresh}. Nothing was replaced.`, cmd('levels'))
     }
     const drawn = records.filter(({ id }) => !derived(id)).map((record) => uploaded(record) && renamed.has(record.props.src.slice(ASSET.length)) ? { ...record, props: { ...record.props, src: ASSET + renamed.get(record.props.src.slice(ASSET.length)) } } : record)
-    const now = new Map((await getDoc(base)).documents.map(({ state }) => state).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
+    const now = new Map((await getDoc(base)).documents.map(({ state }) => unswitched(state)).filter(({ id }) => !derived(id)).map((record) => [record.id, record]))
     const pages = new Set([pageId(star), ...map.model.cards.map(({ id }) => pageId(id)), ...drawn.filter(({ typeName }) => typeName === 'page').map(({ id }) => id)])
     const homeless = drawn.filter(({ parentId }) => typeof parentId === 'string' && parentId.startsWith('page:') && !pages.has(parentId)).map(({ id, parentId }) => ({ id, page: parentId }))
     if (homeless.length) throw new Refusal(`These drawn records sit on pages of cards the map file no longer has, so the canvas would hold them with no page: ${homeless.map(({ id, page }) => `${id} on ${page}`).join(', ')}. Nothing was replaced; put those cards back in the map, or export again from a canvas without them.`, cmd('levels'))
@@ -382,7 +568,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return stores
   }
 
-  async function writeOffline(target, command, { id, board, text, revision, previewFlags }) {
+  async function writeOffline(target, command, { id, board, text, state, revision, previewFlags }) {
     const again = await call(serviceOf().base, 'identity', {})
     if (!(again.down && again.refused)) throw new Refusal('A canvas started while this command waited for the map file. Nothing was written; run this command again.', cmd(command, previewFlags))
     const model = readProductMap(target)
@@ -410,19 +596,100 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} is no longer under ${board}. Nothing was written.`, show)
     const current = card.revision ?? 0
     if (current !== revision) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
+    if (state !== undefined && validateProductMap(model, { allowBroken: true }).children.get(id)?.size) throw new Refusal(`${PARENT_STATE} Nothing was written.`, show)
     card.text = text
+    if (state !== undefined) card.state = state
     card.revision = revision + 1
     model.schema_version = schemaVersion
     validateProductMap(model)
     writeProductMap(target, model)
-    return { code: 0, out: { applied: true, canvas, card: { id, text, revision: card.revision }, next: show } }
+    return { code: 0, out: { applied: true, canvas, card: { id, text, ...(state === undefined ? {} : { state }), revision: card.revision }, next: show } }
+  }
+
+  async function link(command, ids) {
+    const [blocker, blocked] = ids
+    const usage = cmd(command, 'BLOCKER_ID BLOCKED_ID')
+    if (!blocker || !blocked || ids.length !== 2) throw new Refusal(`${command} needs exactly two card ids: the blocker, then the blocked card.`, usage)
+    const change = (model) => (command === 'depend' ? addDependency : removeDependency)(model, blocker, blocked)
+    const refuse = (error) => new Refusal(`${error.message} Nothing was written.`, cmd('show', flag('card', blocker)))
+    const done = (dependencies) => ({ code: 0, out: { applied: true, [command === 'depend' ? 'linked' : 'unlinked']: { blocker, blocked }, dependencies, next: cmd('show', flag('card', blocked)) } })
+    const identity = await call(serviceOf().base, 'identity', {})
+    if (identity.down && identity.refused) {
+      try {
+        return await withMapLock(mapFile, async (target) => {
+          const again = await call(serviceOf().base, 'identity', {})
+          if (!(again.down && again.refused)) throw new Refusal('A canvas started while this command waited for the map file. Nothing was written; run this command again.', cmd(command, `${quote(blocker)} ${quote(blocked)}`))
+          const model = readProductMap(target)
+          try { change(model) } catch (error) { if (!(error instanceof ProductMapError)) throw error; throw refuse(error) }
+          model.schema_version = schemaVersion
+          writeProductMap(target, model)
+          return done(model.dependencies)
+        })
+      } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, usage)
+        throw error
+      }
+    }
+    const base = await connect(command, identity)
+    const result = await call(base, command, { blocker, blocked })
+    if (result.down) throw new Refusal(`The Blueprint service at ${base} did not answer, so the change may or may not be written. Check with the command in next before running this command again.`, cmd('show', flag('card', blocker)))
+    if (!result.ok) {
+      if ([404, 409, 422].includes(result.status) && typeof result.body?.code === 'string') throw new Refusal(`${result.body.error} Nothing was written.`, cmd('show', flag('card', blocker)))
+      throw new Refusal(`The Blueprint service at ${base} answered ${result.status}, so the change may or may not be written. Check with the command in next before running this command again.`, cmd('show', flag('card', blocker)))
+    }
+    return done(result.body.dependencies)
+  }
+
+  async function switchView(command, args) {
+    const usage = cmd(command, COMMANDS[command].usage.slice(command.length + 1))
+    const cardNamed = (name) => {
+      const matches = map.cards.has(name) ? [name] : map.model.cards.filter((card) => card.text === name).map((card) => card.id)
+      if (!matches.length) throw new Refusal(`No card with the id or text ${name}. Nothing was changed.`, cmd('find', flag('text', name)))
+      if (matches.length > 1) throw new Refusal(`${matches.length} cards have the text ${name}: ${matches.join(', ')}. Name one by id. Nothing was changed.`, cmd('find', flag('text', name)))
+      if (!map.parents.get(matches[0]).length) throw new Refusal(`No board holds the card ${matches[0]}, so the page cannot show it. Nothing was changed.`, cmd('show', flag('card', matches[0])))
+      return matches[0]
+    }
+    let blueprintView
+    if (command === 'view') {
+      if (args.length !== 1 || !['tree', 'list', 'canvas'].includes(args[0])) throw new Refusal('view needs one of tree, list or canvas. Nothing was changed.', cmd('view', 'tree'))
+      blueprintView = { view: args[0], focus: null, targets: [] }
+    } else {
+      if (!args.length || (command === 'focus' && args.length !== 1)) throw new Refusal(`${command} needs ${command === 'focus' ? 'exactly one card' : 'at least one card'}. Nothing was changed.`, usage)
+      const ids = [...new Set(args.map(cardNamed))]
+      blueprintView = command === 'focus' ? { view: 'tree', focus: ids[0], targets: [] } : { view: 'tree', focus: null, targets: ids }
+    }
+    const base = await connect(command)
+    try {
+      // The map lock keeps a service write of the same document record from landing between the read and the write.
+      await withMapLock(mapFile, async () => {
+        const record = (await getDoc(base)).documents.map(({ state }) => state).find(({ typeName }) => typeName === 'document')
+        let written
+        try {
+          const response = await fetch(`${base}/doc?room=${room}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ put: [{ ...record, meta: { ...record.meta, blueprintView: { ...blueprintView, at: new Date().toISOString() } } }] }),
+            signal: AbortSignal.timeout(15000),
+          })
+          written = response.ok ? await response.json() : undefined
+        } catch {}
+        if (written?.put !== 1) throw new Refusal(`The canvas at ${base} did not confirm the switch, so the page may or may not have changed.`, usage)
+      })
+    } catch (error) {
+      if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was changed; run this command again.`, usage)
+      throw error
+    }
+    return { code: 0, out: { applied: true, switched: blueprintView, next: cmd('levels') } }
   }
 
   async function write(command) {
     const apply = flags.get('apply') === true
     const raw = flags.get('text')
-    if (!raw?.trim()) throw new Refusal('--text is required.', cmd('levels'))
-    const text = command === 'add' ? raw.trim() : raw
+    const state = flags.get('state')
+    if (state !== undefined && command !== 'edit') throw new Refusal('--state belongs to edit.', cmd('levels'))
+    if (state !== undefined && !STATES.includes(state)) throw new Refusal(`--state must be one of ${STATES.join(', ')}.`, cmd('levels'))
+    if (!raw?.trim() && !(command === 'edit' && state !== undefined && raw === undefined)) throw new Refusal(command === 'edit' ? '--text or --state is required.' : '--text is required.', cmd('levels'))
+    let text = command === 'add' ? raw.trim() : raw
     let id
     let board
     let key
@@ -447,13 +714,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       board = map.parents.get(id)[0]
       if (!board) throw new Refusal(`No board holds the card ${id}, so the screen cannot edit it.`, cmd('show', `${flag('card', id)}`))
       revision = map.cards.get(id).revision ?? 0
-      previewFlags = `${flag('card', id)} ${flag('text', text)}`
+      if (text === undefined) text = map.cards.get(id).text
+      if (state !== undefined && map.children.get(id).size) throw new Refusal(PARENT_STATE, cmd('show', `${flag('card', id)}`))
+      previewFlags = `${flag('card', id)}${raw === undefined ? '' : ` ${flag('text', text)}`}${state === undefined ? '' : ` ${flag('state', state)}`}`
       if (flags.has('revision')) {
         const given = Number(flags.get('revision'))
         if (!Number.isSafeInteger(given) || given < 0) throw new Refusal('--revision must be a whole number from 0.', cmd('edit', previewFlags))
         revision = given
       } else if (apply) throw new Refusal('--apply needs --revision: the revision of the card the preview showed.', cmd('edit', previewFlags))
-      if (map.cards.get(id).text === text) {
+      if (map.cards.get(id).text === text && (state === undefined || (map.cards.get(id).state ?? null) === state)) {
         const current = map.cards.get(id).revision ?? 0
         if (revision !== current) throw new Refusal(`Revision ${revision} is stale: the card is at revision ${current}. Nothing was written.`, cmd('edit', previewFlags))
         return { code: 0, out: { applied: false, unchanged: true, card: { id, text, revision: map.cards.get(id).revision ?? 0 }, next: cmd('show', `${flag('card', id)}`) } }
@@ -461,7 +730,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
     const change = command === 'add'
       ? { add: { id, parent: board, text, key }, already: map.cards.has(id) }
-      : { edit: { id, from: map.cards.get(id).text, to: text, revision } }
+      : { edit: { id, from: map.cards.get(id).text, to: text, revision, ...(state === undefined ? {} : { state: { from: map.cards.get(id).state ?? null, to: state } }) } }
     if (!apply) {
       const withRevision = command === 'edit' ? `${previewFlags} --revision ${revision}` : previewFlags
       return { code: 0, out: { applied: false, change, next: cmd(command, `${withRevision} --apply`) } }
@@ -469,13 +738,13 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
     const identity = await call(serviceOf().base, 'identity', {})
     if (identity.down && identity.refused) {
-      try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, revision, previewFlags })) } catch (error) {
+      try { return await withMapLock(mapFile, async (target) => writeOffline(target, command, { id, board, text, state, revision, previewFlags })) } catch (error) {
         if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, cmd(command, previewFlags))
         if (error.code === 'capacity') throw new Refusal(`${error.message} Nothing was written.`, cmd('levels'))
         throw error
       }
     }
-    const base = await connect(command, identity)
+    const base = await connect(command, identity, cmd(command, `${previewFlags}${command === 'edit' ? ` --revision ${revision}` : ''} --apply`).replace(serviceFlag, ''))
     const noService = (result) => result.refused
       ? new Refusal(`The Blueprint service at ${base} stopped answering. Nothing was written; run this command again.`, cmd(command, previewFlags))
       : unsure('did not answer')
@@ -500,7 +769,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`) } }
     }
     const saved = await send('save', {
-      id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true,
+      id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true, ...(state === undefined ? {} : { state }),
     }, 'missing-placement')
     if (!saved.ok && !refusedBeforeWrite(saved)) throw unsure(`answered ${saved.status} without naming a refusal`)
     if (!saved.ok) {
@@ -512,7 +781,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (published.down || !published.ok) {
       throw new Refusal(`The file holds the edit (revision ${saved.body.revision}) but the screen was not updated: ${published.body?.error ?? 'the service stopped answering'}. Reload the screen.`, cmd('show', `${flag('card', id)}`))
     }
-    return { code: 0, out: { applied: true, card: { id, text: saved.body.text, revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
+    return { code: 0, out: { applied: true, card: { id, text: saved.body.text, ...(state === undefined ? {} : { state }), revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
   }
 
   try {
@@ -531,7 +800,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'blueprint',
-          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. Every answer is JSON with a "next" field: the command to run next.',
+          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service the address of this map\'s own canvas (start prints it), or a free port only when you know no canvas of this map runs. Every answer is JSON with a "next" field: the command to run next.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
@@ -577,7 +846,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
 
     if (command === 'show') {
-      const id = flags.get('card')
+      const id = flags.get('card') ?? extra[0]
       if (!id) throw new Refusal('--card is required.', cmd('levels'))
       if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', `${flag('text', id)}`))
       const kids = [...map.children.get(id)].map((kid, index) => ({ order: index + 1, ...summary(map, kid) }))
@@ -587,26 +856,17 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         : map.parents.get(id)[0] && map.parents.get(id)[0] !== star
           ? cmd('show', `${flag('card', map.parents.get(id)[0])}`)
           : cmd('levels')
-      return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, next } }
+      const deps = map.model.dependencies ?? []
+      const link = (other) => ({ id: other, text: map.cards.get(other).text })
+      const blocks = deps.filter((pair) => pair.blocker === id).map((pair) => link(pair.blocked))
+      const blockedBy = deps.filter((pair) => pair.blocked === id).map((pair) => link(pair.blocker))
+      return { code: 0, out: { card, parents: map.parents.get(id).map((parent) => present(map, parent)), children: kids, blocks, blockedBy, next } }
     }
 
-    if (command === 'start') {
-      const { base, start, page } = serviceOf()
-      const identity = await call(base, 'identity', {})
-      if (identity.down) return { code: 0, out: { running: false, service: base, page, start, next: cmd('levels') } }
-      let served = typeof identity.body?.file === 'string' ? identity.body.file : undefined
-      try { if (served) served = realpathSync(served) } catch {}
-      if (!identity.ok || served !== realpathSync(mapFile)) {
-        throw new Refusal(`${base} already answers, but ${served ? `serves ${identity.body.file}` : 'not as a Blueprint service'}, not ${mapFile}. Start this map's canvas on a free port: put JOURNEY_API_PORT=<port> before both commands, or pass --service http://127.0.0.1:<port>.`, cmd('start', '--service http://127.0.0.1:<port>'))
-      }
-      let address = page
-      try { const reported = new URL(identity.body.page); if (LOOPBACK.has(reported.hostname)) address = `${reported.origin}/` } catch {}
-      const shown = await call(address.slice(0, -1), 'identity', {})
-      let viaPage = typeof shown.body?.file === 'string' ? shown.body.file : undefined
-      try { if (viaPage) viaPage = realpathSync(viaPage) } catch {}
-      if (!shown.ok || viaPage !== served) throw new Refusal(`The canvas service for this map answers at ${base}, but its page at ${address} does not show this map, so the canvas cannot be opened. Stop that service and run the command in next.`, start)
-      return { code: 0, out: { running: true, service: base, page: address, next: cmd('levels') } }
-    }
+    if (command === 'start') return await startCanvas()
+    if (command === 'stop') return await stopCanvas()
+    if (command === 'depend' || command === 'undepend') return await link(command, extra)
+    if (command === 'view' || command === 'focus' || command === 'path') return await switchView(command, extra)
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 
