@@ -18,6 +18,7 @@ from de_progress import progress
 from de_map_sync import map_sync
 from de_docs import check_docs
 from de_tests import check_tests
+from de_ia import check_ia
 from de_pages import pages_write
 from de_behind import check_behind
 from de_flow import flow_add, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_show, flow_stage_add
@@ -34,6 +35,7 @@ SUBCOMMANDS = {
     ("check", "docs"): check_docs,
     ("check", "tests"): check_tests,
     ("check", "behind"): check_behind,
+    ("check", "ia"): check_ia,
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("map", "sync"): map_sync,
