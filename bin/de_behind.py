@@ -2,23 +2,18 @@
 import io
 import json
 import os
-import re
 import subprocess
 import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
 from de_pages import BACKUP, SETTINGS, WORKFLOWS, pages_write, read_settings
+from de_versions import stable_tag_key, version_key
 
 REPOSITORY = "https://github.com/iamcxa/delegated-engineering.git"
 INSTALL = "curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh"
 GIT_LIMIT = 3
 DAY = 24 * 60 * 60
-
-
-def version_key(text):
-    found = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", text)
-    return tuple(int(part) for part in found.groups()) if found else None
 
 
 def cache_path():
@@ -41,7 +36,7 @@ def latest_tag():
         if ran.returncode == 0:
             tags = [ref.rsplit("/", 1)[-1] for line in ran.stdout.splitlines() for ref in line.split()[1:]
                     if "^{}" not in ref]
-            tag = max((t for t in tags if version_key(t)), key=version_key, default=None)
+            tag = max((t for t in tags if stable_tag_key(t)), key=stable_tag_key, default=None)
     except (OSError, subprocess.SubprocessError):
         pass
     try:
@@ -92,6 +87,7 @@ def check_behind(plugin_root, args):
         print(f"workflow pages not rewritten: {error}")
     tag = latest_tag()
     if tag and version_key(running) and version_key(tag) > version_key(running):
+        channel = "DE_CHANNEL=edge " if not version_key(running)[3] else ""
         print(f"Tell the Captain once: delegated-engineering {running} is behind {tag}; to update run "
-              f"{INSTALL} | DE_PROJECT={project} bash, then start a new session")
+              f"{INSTALL} | {channel}DE_PROJECT={project} bash, then start a new session")
     return 0
