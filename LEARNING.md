@@ -4,9 +4,10 @@ One entry per closed task, newest last, written by `delegated-engineering:learn`
 
 ## Trials
 
-- review-loop-rules (docs/learn/review-loop-rules.md), from 2026-12-07: findings carry a class and proof; two fix rounds; the last round checks criteria only. Dispatch text only (Q44 A). Read after 3 closed tasks.
-
 ## Kept
+
+- review-loop-rules, 2026-12-07 to 2026-12-13: findings carry a class and proof; two fix rounds; the last round checks criteria only. Review rounds median 3 to 2; reviews closed rejected 3 of 13 to 2 of 229; no task came back. Weak attribution: later changes also act on rounds.
+- checker-hands-a-tried-fix, 2026-12-12 to 2026-12-13: a checker sending a finding back hands the failing cases. Over 14 tasks with a design-choice finding, verify rounds median 2 (1 with cases handed, 2.5 without), PR review median 1, against 3 before; no task came back. Weak attribution: six changes overlapped.
 
 ## Reverted
 
