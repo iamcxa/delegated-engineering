@@ -938,6 +938,12 @@ Skipped: `bin/de check docs` asked for a rerun of `docs/reference/scripts-and-ho
 
 Numbers against the records: `returns=1` is the one rejected verify round; `gate_attempts=1` is the one scope gate, approved by the first officer on his Q452 A. `minutes=unknown` because the state log has the gate consume commit into build but no `entering build` commit (`git log` of the task card). `findings=unknown fixed=unknown declined=unknown` because review card `pr-247` names the task only in its body and has no `task:` field; read by hand, review had 0 findings, and the verify round 1 dispositions list two fixes (F1, F2) and two declined notes, and the round 2 build report adds a third fix (F3, the `council` wording). Merged as `013d501` (`git log origin/main`).
 
+## docs/dev/briefs-cheap-seats-can-finish 2026-12-13T15:07+08:00 minutes=95 returns=1 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=248 merge=2bb510a43828885d4e6baecdfc4298420af370e0
+
+Sources: returns: 1 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 248 merged; gate_attempts: gate attempts on the card; findings: no review card names this task.
+Hurt: Verify was "held on the missing walk and the first officer's two review-run records"; the report says "This card has no `Walk:` criterion". A walk criterion and a second verify followed (task card, `## Stage Report: verify` and `## Stage Report: verify (cycle 2)`).
+Skipped: nothing. The trials were "Dispatched by the first officer" and later replayed in verify (task card, `## Stage Report: build (cycle 2)` and `## Stage Report: verify (cycle 2)`).
+
 ## docs/dev/release-merge-updates-behind-pr 2026-12-13T15:07+08:00 minutes=unknown returns=3 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=246 merge=53f1ae3cde42c25562d6406bd212ee2a72bffccc
 
 Sources: returns: 3 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
