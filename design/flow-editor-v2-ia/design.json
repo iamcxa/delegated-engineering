@@ -2,7 +2,7 @@
   "version": 1,
   "title": "流程編輯器第二版：資訊架構與三個版面",
   "kind": "wireframe",
-  "description": "IA first, then three layout options for the flow editor's second version (plan workflow-io-and-links), after the owner sent back the first wireframe (Q470): the panel must fill the window height, feel closer to n8n, and start from an information architecture. Board 01 is the IA: zones of the screen inside the Paseo window, the ten approved things and where each lives, levels and how to move between them, states, widths. Boards A, B, C draw the same moment (development workflow, stage 驗證 selected, three unsaved changes) in three layouts; A is recommended. Supersedes design flow-editor-v2-wire, which is kept as the version he saw.",
+  "description": "Information architecture first, then three layout options for the flow editor's second version. Board 01 is the IA: zones of the screen inside the Paseo window, the ten things and where each lives, levels and how to move between them, shared rules. Boards A, B, C draw the same moment (development workflow, stage 驗證 selected, three unsaved changes) in three layouts; A is the layout built.",
   "artboards": [
     {
       "id": "ia",
