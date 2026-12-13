@@ -1032,6 +1032,13 @@ Sources: returns: 1 commit(s) entering build; minutes: first commit entering bui
 Hurt: The build dispatch created the worktree from the main checkout's local HEAD instead of origin/main, so the first build seat stopped on an unconfirmed base; the first officer reset the worktree, and the same `simple` seat then stopped again with no change, so the build was reseated one row up — state commit ebdb569b. The merge was refused once because main had moved on, and waited for main to be merged in and the checks to re-run — merge commit 0b2673c.
 Skipped: nothing.
 
+## docs/dev/map-deps-preflight 2026-12-14T01:26+08:00 minutes=63 returns=4 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=273 merge=8fb0990a7c755e508b4e99c05577ce0ea1aa5d59
+
+Sources: returns: 4 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 273 merged; gate_attempts: gate attempts on the card; findings: review pr-273 lists no finding and does not declare `verdict: PASSED`, `findings: 0`.
+Worked: when two fix rounds each found another layout edge of the same approach, the council was asked whether to change the mechanism, and its ruling (replace the Python prediction with `scripts/map_deps.mjs`, one round) was followed by a verify pass (council card `pr-273-mechanism`, `## Ruling`; `verify-5.md`, `Verdict: PASSED`) — task `map-deps-preflight`.
+Hurt: the preflight predicted in Python where Node resolves `yaml` and `@tldraw/tlschema`, and each verify round found another layout where the prediction differed from Node (F1 manifest without entry, F2 `NODE_PATH`, F4 no Node, F5, F6 and F7 symlinks; `verify-1.md` to `verify-4.md`), four rejections and four builds; the council was asked twice (`pr-273-still-rejected` ruled B, 2 to 1, one last round on F6; `pr-273-mechanism` ruled A, 3 to 0, a Node script) and the second ruling ended it (state commits `0ee0ee63`, `8926c849`; fix `e1940d8`).
+Skipped: nothing; the records show no required step that changed nothing.
+
 ## docs/dev/qnow-low-cost-trial 2026-12-14T01:23+08:00 minutes=unknown returns=unknown gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=none merge=unknown
 
 Sources: returns: no commit entering build; minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: no review card names this task.
