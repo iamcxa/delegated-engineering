@@ -58,10 +58,13 @@ test('input output and hand-off changes run through the commands', async t => {
     { kind: 'call', workflow: 'release', stage: 'start', to: 'review', wait: true, on: ['done=next'] },
   ], { [page]: hash(original) });
   assert.equal(result.state, 'saved');
-  const text = await readFile(join(root, page), 'utf8');
-  assert.match(text, /input-carries:.*title/);
-  assert.match(text, /output-results:.*done/);
-  assert.match(text, /calls:.*review/);
+  const other = join(root, '..', 'other');
+  await mkdir(other);
+  de(other, 'add', 'release');
+  de(other, 'io', 'release', '--carries', 'title', '--from', 'person', '--results', 'done', '--hands-back', 'a report');
+  de(other, 'call', 'release', 'start', '--to', 'review', '--wait', '--on', 'done=next');
+  assert.deepEqual(await readFile(join(root, page)), await readFile(join(other, page)));
+  assert.notDeepEqual(await readFile(join(root, page)), original);
 });
 
 test('card-state warnings do not appear among flow problems', async t => {
