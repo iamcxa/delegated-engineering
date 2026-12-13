@@ -38,6 +38,8 @@
 .bp-blk { font-size: 12px; color: var(--ia-red); }
 .bp-blk[data-none] { color: var(--ia-muted); }
 .bp-acts { display: flex; justify-content: flex-end; }
+/* A row's 確認 is an outline in the approved artboard's green (.ctl.pri), not a filled button. */
+.bp-list .bp-acts .bp-confirm { background: transparent; border-color: light-dark(oklch(0.52 0.09 150), oklch(0.50 0.09 150)); color: light-dark(oklch(0.38 0.09 150), oklch(0.88 0.06 150)); }
 .bp-empty { padding: 60px; text-align: center; color: var(--ia-muted); }
 .bp-detail { position: absolute; top: 0; right: 0; bottom: 0; width: 400px; box-sizing: border-box; padding: 16px 18px; overflow: auto; border-left: 1px solid var(--ia-line); background: var(--ia-panel); }
 .bp-detail h3 { margin: 0 0 6px; font-size: 16px; line-height: 1.4; padding-right: 32px; }

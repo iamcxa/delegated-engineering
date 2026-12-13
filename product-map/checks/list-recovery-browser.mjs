@@ -42,6 +42,7 @@ async function undoWithCanvasHeld(browser) {
   // Longer than the list waits for the canvas.
   await pause(5000)
   const confirmed = { outcome: await note.getAttribute('data-outcome'), screen: await note.getAttribute('data-screen') }
+  const confirmedText = await note.locator('span').first().textContent()
   undoing = true
   await tab.getByTestId('blueprint-list.undo').click()
   await tab.locator('[data-outcome="undone"], [data-outcome="undo-stopped"]').waitFor()
@@ -49,6 +50,7 @@ async function undoWithCanvasHeld(browser) {
   check('Undo with the canvas held restores every card', JSON.stringify(ids.map(stateOf)) === JSON.stringify(before), `${ids.map(stateOf)} vs ${before}`)
   check('Undo stays on screen for each write of the undo', undoButtons.length === 3 && undoButtons.every(n => n === 1), JSON.stringify(undoButtons))
   check('a canvas that is behind is not reported as a failed publish', confirmed.outcome === 'confirmed' && confirmed.screen === 'behind', JSON.stringify(confirmed))
+  check('the confirmation and the whiteboard delay are two sentences', confirmedText.includes('變成完成。白板畫面還沒更新。'), confirmedText)
   check('the result counts all three restored', await note.getAttribute('data-outcome') === 'undone' && await note.getAttribute('data-n') === '3')
   const rows = () => Promise.all(ids.map(async id => await row(id).count() ? row(id).getAttribute('data-status') : 'absent'))
   check('the rows show the restored cards while the canvas is still held', canvas.held && JSON.stringify(await rows()) === '["waiting","waiting","waiting"]', JSON.stringify(await rows()))

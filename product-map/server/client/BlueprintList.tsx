@@ -26,12 +26,12 @@ type Props = {
 
 type Note = {
  kind: 'ok' | 'error'; outcome: string; text: string; card?: string; n?: number; m?: number; undo?: () => void
- // For a conflict: the revision the refused write sent, and how many cards after it were never written.
- sent?: number; rest?: number
+ // For a conflict: the revision the refused write sent, and the cards after it that were never written.
+ sent?: number; untried?: string[]
  behind?: boolean
 }
 const statusTone = { 'not-started': undefined, 'in-progress': 'wip', waiting: 'waiting', done: 'done' } as const
-const statusKey = { 'not-started': 'status.notStarted', 'in-progress': 'status.inProgress', waiting: 'status.waiting', done: 'status.done' } as const
+const statusKey = { 'not-started': 'list.notStarted', 'in-progress': 'status.inProgress', waiting: 'status.waiting', done: 'status.done' } as const
 const NOTE_MS = 8000
 // The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
 const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
@@ -62,6 +62,8 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
  const selRow = sel ? byId.get(sel) : undefined
  const canConfirm = (row: ListRow | undefined) => Boolean(row && !readonly && row.leaf && row.status === 'waiting' && !gone.has(row.id))
  const name = (id: string) => byId.get(id)?.title ?? id
+ const untriedText = (ids: string[]) => !ids.length ? ''
+  : ids.length === 1 ? mt('list.notTried', { name: name(ids[0]) }) : mt('list.notTriedMore', { name: name(ids[0]), more: ids.length - 1 })
 
  useEffect(() => () => window.clearTimeout(timer.current), [])
 
@@ -127,11 +129,11 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   setGone(new Set(result.written.map(entry => entry.card)))
   const n = result.written.length
   const m = cards.length
-  const rest = m - attempted.size
-  const notTried = rest ? mt('list.notTried', { k: rest }) : ''
+  const untried = cards.filter(id => !attempted.has(id))
+  const notTried = untriedText(untried)
   const stopped = result.stopped
   const note: Note = stopped?.persisted ? { kind: 'error', outcome: 'stopped-published', card: stopped.card, n, m, text: mt('list.stoppedPublished', { name: name(stopped.card), reason: reason(stopped.error), n }) + notTried }
-   : stopped && cardChanged(stopped.error) ? { kind: 'error', outcome: 'conflict', card: stopped.card, n, m, rest, sent: sent.get(stopped.card), text: '' }
+   : stopped && cardChanged(stopped.error) ? { kind: 'error', outcome: 'conflict', card: stopped.card, n, m, untried, sent: sent.get(stopped.card), text: '' }
    : stopped ? { kind: 'error', outcome: 'stopped', card: stopped.card, n, m, text: mt('list.stopped', { name: name(stopped.card), reason: reason(stopped.error), n }) + notTried }
    : { kind: 'ok', outcome: 'confirmed', n, m, text: mt('list.confirmed', { n }) }
   if (n) note.undo = () => { void undo(result.written, note) }
@@ -143,7 +145,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
   mt('list.conflict', { name: name(shown.card!) }),
   !conflictNow ? mt('list.conflictUnseen') : conflictNow === 'waiting' ? mt('list.conflictWaiting') : mt('list.conflictMoved', { status: mt(statusKey[conflictNow]), view: mt('list.all') }),
   shown.m! > 1 ? mt('list.conflictCount', { n: shown.n!, m: shown.m! }) : '',
-  shown.rest ? mt('list.notTried', { k: shown.rest }) : '',
+  untriedText(shown.untried ?? []),
  ].join('')
 
  const choose = (next: ListView) => { setView(next); setPicked(new Set()); setGone(new Set()) }
@@ -235,7 +237,7 @@ export function BlueprintList({ target, model, chips, locale, readonly, write, r
       <span>{row.role && <span className="bp-role">{row.role}</span>}</span>
       <StatusTag status={row.status} mt={mt} />
       <span className="bp-blk" data-none={row.blockers ? undefined : true}>{row.blockers ? mt('list.blockers', { n: row.blockers }) : '—'}</span>
-      <span className="bp-acts">{canConfirm(row) && <MapButton size="sm" variant="primary" data-testid="blueprint-list.confirm" disabled={Boolean(progress)}
+      <span className="bp-acts">{canConfirm(row) && <MapButton size="sm" className="bp-confirm" data-testid="blueprint-list.confirm" disabled={Boolean(progress)}
        onClick={event => { event.stopPropagation(); void confirm([row.id]) }}>{mt('list.confirm')}</MapButton>}</span>
      </div>
     })}
