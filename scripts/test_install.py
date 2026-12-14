@@ -40,8 +40,12 @@ class Install(unittest.TestCase):
         (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
                                         '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\n'
                                         '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\n'
-                                        '[ "$1 $2 $3" = "plugin marketplace add" ] && [ -z "$NO_DECLARATION" ] && '
-                                        'mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && echo \'{"extraKnownMarketplaces": {"de-edge": {}}}\' > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"\n'
+                                        'if [ "$1 $2 $3" = "plugin marketplace add" ] && [ -z "$NO_DECLARATION" ]; then\n'
+                                        '  name=de-next\n'
+                                        '  case "$4" in *#next) name=de-edge ;; esac\n'
+                                        '  mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"\n'
+                                        '  printf \'{"extraKnownMarketplaces": {"%s": {}}}\\n\' "$name" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"\n'
+                                        'fi\n'
                                         'exit 0\n')
         (bin_dir / "curl").write_text("#!/bin/bash\nexit 0\n")
         if plugins is None and (extra or {}).get("DE_NIGHTLY_PROJECT"):
@@ -186,7 +190,8 @@ class Install(unittest.TestCase):
         run, _ = self.run_script(extra={"CLAUDE_CONFIG_DIR": str(config)})
         self.assertEqual(run.returncode, 0, run.stderr)
         settings = json.loads((config / "settings.json").read_text())
-        self.assertNotIn("autoUpdate", settings["extraKnownMarketplaces"]["de-edge"])
+        self.assertIn("de-next", settings["extraKnownMarketplaces"])
+        self.assertNotIn("autoUpdate", settings["extraKnownMarketplaces"]["de-next"])
 
     def test_edge_installs_the_edge_plugin_and_uses_its_pages(self):
         folder = self.project()
