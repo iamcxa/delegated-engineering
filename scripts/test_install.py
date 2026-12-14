@@ -39,7 +39,10 @@ class Install(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
                                         '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\n'
-                                        '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\nexit 0\n')
+                                        '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\n'
+                                        '[ "$1 $2 $3" = "plugin marketplace add" ] && [ -z "$NO_DECLARATION" ] && '
+                                        'mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && echo \'{"extraKnownMarketplaces": {"de-edge": {}}}\' > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"\n'
+                                        'exit 0\n')
         (bin_dir / "curl").write_text("#!/bin/bash\nexit 0\n")
         if plugins is None and (extra or {}).get("DE_NIGHTLY_PROJECT"):
             plugins = [self.user_plugin(SCRIPT.parent)]
@@ -161,6 +164,29 @@ class Install(unittest.TestCase):
             "claude plugin marketplace remove de-next",
             "claude plugin marketplace add iamcxa/delegated-engineering#stable",
             "claude plugin marketplace update de-next"])
+
+    def test_edge_turns_auto_update_on_for_de_edge_in_user_settings(self):
+        config = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(config)])
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge", "CLAUDE_CONFIG_DIR": str(config)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        settings = json.loads((config / "settings.json").read_text())
+        self.assertEqual(settings["extraKnownMarketplaces"]["de-edge"], {"autoUpdate": True})
+
+    def test_edge_fails_when_de_edge_is_not_declared_in_user_settings(self):
+        config = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(config)])
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge", "CLAUDE_CONFIG_DIR": str(config), "NO_DECLARATION": "1"})
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("auto-update was not turned on", run.stderr)
+
+    def test_stable_leaves_auto_update_off(self):
+        config = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(config)])
+        run, _ = self.run_script(extra={"CLAUDE_CONFIG_DIR": str(config)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        settings = json.loads((config / "settings.json").read_text())
+        self.assertNotIn("autoUpdate", settings["extraKnownMarketplaces"]["de-edge"])
 
     def test_edge_installs_the_edge_plugin_and_uses_its_pages(self):
         folder = self.project()

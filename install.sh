@@ -32,6 +32,25 @@ if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
   printf 'Removed marketplace %s. Reinstall its project-scope plugins and reapply saved plugin options.\n' "$marketplace"
 fi
 claude plugin marketplace add "$repo#$source_ref"
+if [ "$marketplace" = de-edge ]; then
+  # Claude Code has no command for auto-update; it reads autoUpdate on the entry in user settings.
+  python3 - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$marketplace" <<'PY'
+import json, sys
+path, name = sys.argv[1:]
+try:
+    with open(path) as f:
+        settings = json.load(f)
+except FileNotFoundError:
+    settings = {}
+entry = settings.get("extraKnownMarketplaces", {}).get(name)
+if entry is None:
+    sys.exit(f"{name} is not declared in {path}; auto-update was not turned on.")
+entry["autoUpdate"] = True
+with open(path, "w") as f:
+    json.dump(settings, f, indent=2)
+    f.write("\n")
+PY
+fi
 claude plugin marketplace update "$marketplace"
 claude plugin install "$plugin"
 claude plugin update --scope user "$plugin"
