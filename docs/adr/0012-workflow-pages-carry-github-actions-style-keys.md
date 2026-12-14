@@ -24,7 +24,7 @@ A workflow's rules were half fields and half prose. Nothing checked the prose, t
 **Protects:**
 - `bin/de_flow.py` — `read_block` reads the nested keys itself; no YAML library is assumed, and a YAML 1.1 loader would read `on:` as `true`
 
-A workflow's page states, in its own front matter and in GitHub Actions-style keys, who opens a card (`on`), what the workflow takes in and returns (`inputs`, `outputs`), what a stage passes to the workflow it calls (`with`), what loads first (`load`), the skills of a stage and a description of the workflow and of each stage. There is no second definition file, Spacedock is not changed, and the keys Spacedock or `de flow route` reads keep their names.
+A workflow's page states, in its own front matter and in GitHub Actions-style keys, who opens a card (`on`), what the workflow takes in and returns (`inputs`, `outputs`), what a stage passes to the workflow it calls (`with`), what loads first (`load`), the skills of a stage, where an extension joins a stage (`steps`) and a description of the workflow and of each stage. There is no second definition file, Spacedock is not changed, and the keys Spacedock or `de flow route` reads keep their names.
 
 ## Consequences
 

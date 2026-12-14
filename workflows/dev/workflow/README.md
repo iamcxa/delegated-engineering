@@ -77,8 +77,8 @@ stages:
       on-result: ["PASSED=next", "REJECTED=build"]
       results: ["PASSED", "REJECTED"]
       with:
-        title: "${{ card.title }}"
-        pr: "${{ card.pr }}"
+        title: "the task's title"
+        pr: "the task's pull request"
     - name: learn
       description: "A fresh worker appends the task's entry to LEARNING.md."
       skills: ["delegated-engineering:learn"]
