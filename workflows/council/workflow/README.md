@@ -53,7 +53,7 @@ A `contradicted` premise sends the card back to `frame`: the first officer rewri
 
 ### `deliberate`
 
-Three members initially sit, one from each model family, and each decides as he would. `council.py classify` prints the seats from `MODELS.md` at the plugin root: `medium` for a simple question and `complex` for a complex question.
+Three fresh members initially sit, one from each model family, and each decides as he would. `council.py classify` prints the seats from `MODELS.md` at the plugin root: `medium` for a simple question and `complex` for a complex question.
 
 Dispatch each council seat in Paseo permission mode `auto`, as printed by `council.py classify`.
 
@@ -73,6 +73,8 @@ The first officer runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py tally <
 `ruled`: the first officer acts on the choice and does not ask him. `his`: he asks him, naming the card. Either way, and for `unavailable`, he then writes `applied_to` (the pull request, card or file the choice went into; the Progress question number when it was put to him) and commits the card.
 
 ### `done`
+
+Terminal.
 
 ## Council template
 
