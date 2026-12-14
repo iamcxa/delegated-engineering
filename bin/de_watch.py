@@ -203,7 +203,8 @@ def stage_since(record):
 
 
 def read_agents(w, fail):
-    """The agents as the tick lists them, and each one's name, from one `paseo ls`; (None, {}) when it cannot be read."""
+    """The agents as the tick lists them, and each one's name and last update, from one `paseo ls`; (None, {}) when
+    it cannot be read."""
     try:
         raw = w.tool_json(["paseo", "ls", "-g", "--background", "--json"])
         tool_json = w.tool_json
@@ -218,22 +219,31 @@ def read_agents(w, fail):
     rows = raw if isinstance(raw, list) else raw["agents"]
     if not all(isinstance(row, dict) for row in rows):
         fail("paseo ls", "an agent row is not an object")
-    return agents, {row["id"]: row["name"] for row in rows
-                    if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("name"), str)}
+    text = lambda row, key: row[key] if isinstance(row.get(key), str) else None
+    return agents, {row["id"]: {"name": text(row, "name"), "updated": text(row, "updatedAt") or ""}
+                    for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
 
 
-def agent_ref(names, agent_id, agent):
-    return {"id": agent_id, "name": names.get(agent_id), "status": (agent or {}).get("status") or None}
+def agent_ref(shown, agent_id, agent):
+    return {"id": agent_id, "name": shown.get(agent_id, {}).get("name"), "status": (agent or {}).get("status") or None}
 
 
-def card_people(w, project, root, roots, slug, worktree, owner, agents, names):
-    """The worker and the first officer of a judged card: the agents the tick would wake for it (`wake_targets`),
-    the one working in its worktree and the other."""
+def card_people(w, project, root, roots, slug, stage, worktree, owner, agents, shown):
+    """The worker and the first officer of a judged card. The worker is the agent working in the card's worktree, or
+    one inside the project labelled `task=<slug>` whose `stage` label, when it has one, is the card's stage; of
+    several, the one in the worktree, then at this stage, then not closed, then the newest. The first officer is the
+    agent the tick would wake beside the worktree's own (`wake_targets`)."""
+    in_tree = lambda a: bool(worktree) and a["cwd"] == worktree
+    inside = lambda a: bool(a["cwd"]) and (a["cwd"] == root or a["cwd"].startswith(root + os.sep))
+    related = [a for a in agents if in_tree(a) or a["labels"].get("task") == slug and inside(a)]
+    current = [a for a in related if a["labels"].get("stage") in (None, "", stage)]
+    rank = lambda a: (in_tree(a) * 4 + (a["labels"].get("stage") == stage) * 2 + (a["status"] != "closed"),
+                      shown.get(a["id"], {}).get("updated", ""))
+    worker = max(current, key=rank) if current else None
     targets = w.wake_targets(project["notify"], worktree, slug, agents, project.get("notify_host", "local"), owner, root, roots)
-    quiet = lambda item: ((item[1] or {}).get("status") in ("closed", "error"), item[0])
-    workers = sorted(((i, a) for i, a in targets.items() if a and worktree and a["cwd"] == worktree), key=quiet)
-    officers = sorted(((i, a) for i, a in targets.items() if not (a and worktree and a["cwd"] == worktree)), key=quiet)
-    return (agent_ref(names, *workers[0]) if workers else None, agent_ref(names, *officers[0]) if officers else None)
+    officers = sorted(((i, a) for i, a in targets.items() if not (a and in_tree(a))),
+                      key=lambda item: ((item[1] or {}).get("status") in ("closed", "error"), item[0]))
+    return (agent_ref(shown, worker["id"], worker) if worker else None, agent_ref(shown, *officers[0]) if officers else None)
 
 
 def read_pull_request(w, root, number):
@@ -350,7 +360,7 @@ def read_project(w, project, t, want=lambda section: True, agents=None, names=No
                 "waiting_problem": decision["problem"] if state == "malformed" else None,
                 "waiting_unreadable": {"cause": decision["cause"], "detail": decision.get("reason")} if state == "unreadable" else None}
             if verdict and agents is not None:
-                row["worker"], row["first_officer"] = card_people(w, project, root, roots, slug, worktree, seat, agents, names)
+                row["worker"], row["first_officer"] = card_people(w, project, root, roots, slug, stage, worktree, seat, agents, names)
             text = record.get("pr") if record else None
             if text is not None:
                 number = PR_RE.fullmatch(text)

@@ -78,7 +78,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     const unknowns = data.cards.filter(entry => entry.waitingUnknown);
     const unjudged = data.cards.filter(entry => entry.stalled === null);
     const judged = data.cards.filter(entry => entry.stalled === false);
-    const unreadable = data.unreadable + data.failed.length + problems.length + unknowns.length;
+    const unreadable = data.unreadable + problems.length + unknowns.length;
     body = <>
       <View testID="bridge-number-stalled" style={{ backgroundColor: stalled.length > 0 ? film : undefined, ...(stalled.length > 0 ? {} : box), borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 8, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
         <Text style={{ ...heading, fontSize: 20, lineHeight: 26, color: stalled.length > 0 ? red : colors.foreground }}>{stalled.length}</Text>
@@ -87,6 +87,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
         {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
       {unknownLine(sourceUnknownNote(data.missing))}
+      {data.failed.map(entry => <Text key={entry} testID="bridge-failed" style={{ ...muted, color: colors.statusWarning, marginBottom: 8 }}>{say('fleetReadFailed', { names: entry })}</Text>)}
       {unreadable > 0 && <View>
         <Pressable testID="bridge-group-unreadable" accessibilityRole="button" accessibilityState={{ expanded: unreadableOpen }}
           onPress={() => setUnreadableOpen(!unreadableOpen)} style={{ ...box, padding: 10, marginBottom: 8 }}>
@@ -96,10 +97,9 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
           {problems.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} testID={`bridge-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${problemLine(entry.waitingProblem!)}`}</Text>)}
           {unknowns.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} style={muted}>{`${entry.workflow}/${entry.slug} · `}{unknownLine(rowUnknownNote(entry))}</Text>)}
           {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.slug ? entry.workflow + '/' + entry.slug : entry.workflow} · ${reason(entry.reason)}`}</Text>)}
-          {data.failed.map(entry => <Text key={entry} testID="bridge-failed" style={{ ...muted, color: colors.statusWarning }}>{say('fleetReadFailed', { names: entry })}</Text>)}
         </View>}
       </View>}
-      {!data.cards.length && status(say('bridgeEmpty'))}
+      {!data.cards.length && !data.failed.length && status(say('bridgeEmpty'))}
       {stalled.length > 0 ? stalled.map(row) : judged.length > 0 && <Text testID="bridge-all-clear" style={{ ...text, color: colors.statusSuccess, marginBottom: 8 }}>{say('bridgeAllClear')}</Text>}
       {unjudged.length > 0 && <View>
         <Pressable testID="bridge-group-unjudged" accessibilityRole="button" accessibilityState={{ expanded: unjudgedOpen }}

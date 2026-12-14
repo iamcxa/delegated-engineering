@@ -397,6 +397,22 @@ class Fleet(unittest.TestCase):
         stopped = self.cards(fleet)[("dev", "stopped")]
         self.assertEqual(sorted(woken), sorted([stopped["worker"]["id"], stopped["first_officer"]["id"]]))
 
+    def test_a_worker_outside_the_worktree_is_found_by_its_task_label_inside_the_project(self):
+        agent = lambda name, **labels: {"id": name, "name": name, "status": "idle", "cwd": str(self.root), "labels": labels,
+                                        "updatedAt": "2026-12-10T0%d:00:00Z" % len(self.tools["paseo"])}
+        self.tools["paseo"] = []
+        for name, labels in (("elsewhere", {"task": "other-card"}), ("earlier", {"task": "stopped", "stage": "scope"}),
+                             ("older", {"task": "stopped"}), ("labelled", {"task": "stopped", "stage": "build"})):
+            self.tools["paseo"].append(agent(name, **labels))
+        self.tools["paseo"].append({**agent("outside", task="stopped", stage="build"), "cwd": str(self.other_root)})
+        self.save_tools()
+        _, fleet = self.read()
+        self.assertEqual(self.cards(fleet)[("dev", "stopped")]["worker"], {"id": "labelled", "name": "labelled", "status": "idle"})
+        self.tools["paseo"] = [row for row in self.tools["paseo"] if row["id"] != "labelled"]
+        self.save_tools()
+        _, fleet = self.read()
+        self.assertEqual(self.cards(fleet)[("dev", "stopped")]["worker"]["id"], "older")
+
     def test_a_tool_that_fails_is_a_failure_under_its_own_name(self):
         self.tools = {"paseo": None, "gh": {"7": "not json"}}
         self.save_tools()

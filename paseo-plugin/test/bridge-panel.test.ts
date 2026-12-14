@@ -164,6 +164,14 @@ test('when cards are open but none is stopped the tab says All clear, and with n
   assert.equal(findElements(none, el => el.props.testID === 'bridge-all-clear').length, 0);
 });
 
+test('a failed read is named on the tab without a press, and the tab does not say there is no open card', async () => {
+  const entry = 'de fleet status --json --only open: exit 1';
+  const tree = (await mount(found({ failed: [entry] }))).render();
+  assert.equal(flat(byId(tree, 'bridge-failed')), say('en', 'fleetReadFailed', { names: entry }));
+  assert.equal(findElements(tree, el => el.props.testID === 'bridge-status').length, 0);
+  assert.equal(findElements(tree, el => el.props.testID === 'bridge-all-clear').length, 0);
+});
+
 test('a card nobody judged is listed as not judged: never in the Stopped tile, never as All clear, and never as a stopped row', async () => {
   const unjudged = (slug: string) => ({ ...live(slug), stalled: null, quietMinutes: undefined });
   const only = await mount(found({ quietMinutes: null, cards: [unjudged('far'), unjudged('near')] }));
@@ -193,20 +201,18 @@ test('missing sources, an unadopted project, a failed read and loading each show
   assert.equal(renderedText(byId((await mount(undefined)).render(), 'bridge-status')), 'Reading cards…');
 });
 
-test('Unreadable (N) counts unreadable cards, failed reads and bad waiting fields, and opens on press to list each reason', async () => {
+test('Unreadable (N) counts unreadable cards and bad waiting fields, and opens on press to list each reason', async () => {
   // Blocks: a count that omits one source, or a group that cannot be opened.
   const data = found({ cards: [{ ...live('w'), waitingProblem: { cause: 'noUntil', value: 'x' } }], unreadable: 1,
-    unreadableCards: [{ workflow: 'dev', slug: 'bad', reason: 'noFrontmatter' }],
-    failed: ['de fleet status --json --only open: exit 1: Unknown subcommand. Run de --help.'] });
+    unreadableCards: [{ workflow: 'dev', slug: 'bad', reason: 'noFrontmatter' }] });
   const panel = await mount(data);
   const group = () => byId(panel.render(), 'bridge-group-unreadable');
-  assert.equal(renderedText(group()), '▸ Some cards could not be read (3)');
+  assert.equal(renderedText(group()), '▸ Some cards could not be read (2)');
   assert.equal(findElements(panel.render(), el => el.props.testID === 'bridge-problem-w').length, 0);
   activate(group());
   const open = panel.render();
   assert.match(renderedText(byId(open, 'bridge-problem-w')), /dev\/w/u);
   assert.match(renderedText(open), /dev\/bad.*without a front|dev\/bad/u);
-  assert.equal(renderedText(byId(open, 'bridge-failed')), 'Read failed: de fleet status --json --only open: exit 1: Unknown subcommand. Run de --help.');
   assert.equal(renderedText(group()).startsWith('▾'), true);
   assert.equal(findElements((await mount(found())).render(), el => el.props.testID === 'bridge-group-unreadable').length, 0);
 });
