@@ -343,7 +343,6 @@ test('a return line with no limit is marked on its line, counted on the bar and 
 test('every exit shows a limit in the panel and in the full view: a dash where it has none, the reason while no count is set', async t => {
   const { press, draw, count, type, pick } = await opened(t, root => { lined(root); de(root, 'add', 'bare'); });
   const limits = () => ['pass', 'fail', 'limit', 'handover'].map(id => readable(byId(draw(), `flow-exit-limit-${id}`)).trim());
-  // 重試用完 says why it cannot be filled until a count is set, and its select is dimmed.
   const dimmed = () => (byId(draw(), 'flow-limit-value')[0].props.style as { opacity: number }).opacity;
   for (const [stage, why] of [['flow-stage-bare-start', '選了不過要退回哪裡，才能填'], ['flow-stage-release-check', '填了最多幾次就會生效']]) {
     await press(stage);
