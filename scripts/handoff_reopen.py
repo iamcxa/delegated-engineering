@@ -7,7 +7,7 @@ It reads cards, never the command that ran, so any way of closing is caught. A d
 workflow whose page names a `learn` stage. A card that newly reached the last stage in a commit, and was not rejected,
 is checked with `de check handoff`; one that fails goes back to `learn`, out of `_archive/`, in a path-scoped commit.
 A card that cannot be judged is left where it is and reported after every call. Cards closed before the first run
-are the baseline and are never checked.
+are the baseline and are never checked, also when they arrive later by a pull: `completed` predates the first run.
 """
 import fcntl
 import hashlib
@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 from contextlib import redirect_stderr
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -47,7 +48,7 @@ def plain(block, name):
     return re.sub(r"\s+#.*$", "", learn.field(block, name)).strip().strip("'\"")
 
 
-def owed(path, last):
+def owed(path, last, since):
     """None when the card may stay closed; otherwise the lines `de check handoff` printed. Raises when unjudged."""
     path.read_text(encoding="utf-8")
     block = learn.front(path)
@@ -55,6 +56,9 @@ def owed(path, last):
     if not status:
         raise ValueError("its frontmatter cannot be read")
     if status != last or plain(block, "verdict").upper() == "REJECTED":
+        return None
+    completed = learn.stamp(plain(block, "completed"))
+    if since and completed and completed < since:
         return None
     run = subprocess.run([sys.executable, "-B", str(DE), "check", "handoff", str(path)],
                          capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT)
@@ -128,6 +132,8 @@ def scan(base, marker, last):
     except (OSError, ValueError):
         marker.unlink(missing_ok=True)
         note = f"{base}: the baseline could not be read and was reset; cards closed before this call are not checked"
+    if not marker.exists():
+        marker.with_suffix(".since").write_text(datetime.now(timezone.utc).replace(microsecond=0).isoformat())
     return learn.scan_state(base, marker, last)["pending"], note
 
 
@@ -135,10 +141,12 @@ def judge(base, key, last, split, marker):
     """The messages for one workflow; the caller holds the lock."""
     pending, note = scan(base, marker, last)
     messages, resolved = [note] if note else [], set()
+    stamped = marker.with_suffix(".since")
+    since = learn.stamp(stamped.read_text()) if stamped.is_file() else None
     for slug in pending:
         try:
             name = card_name(base, slug)
-            lines = owed(base / name, last)
+            lines = owed(base / name, last, since)
             if lines is not None:
                 reopen(base, slug, name)
                 unpushed = push(base) if split else ""

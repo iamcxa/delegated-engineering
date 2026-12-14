@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SCRIPT = HERE / "handoff_reopen.py"
-CARD = "---\ntitle: t\nstatus: learn\nbuilder: build-agent-1\nverdict:\ncompleted:\n---\n## Scope\n\nOutcome: x\n"
+CARD = "---\ntitle: t\nstatus: learn\nbuilder: build-agent-1\nverdict:\ncompleted:\npr: pr-merge:1\n---\n## Scope\n\nOutcome: x\n"
 HANDOFF = "Handoff: outcome -> last-task\n"
 RAN = "\n## Notes\n\nRan: outcome | stand-in-2 | task/walk/1.md\n"
 
@@ -135,6 +135,15 @@ class Reopening(Fixture):
     def test_cards_closed_before_the_first_run_are_not_reopened(self):
         self.card(CARD + HANDOFF)
         self.close()
+        head = self.head()
+        self.assertEqual(self.hook(), (0, ""))
+        self.assertEqual(self.head(), head)
+
+    def test_a_card_closed_before_the_first_run_and_pulled_later_is_not_reopened(self):
+        self.hook()
+        closed = CARD.replace("status: learn", "status: done").replace("completed:", "completed: 2000-01-01T00:00:00Z")
+        (self.cards / "_archive").mkdir()
+        self.card(closed + HANDOFF, "_archive/task-a")
         head = self.head()
         self.assertEqual(self.hook(), (0, ""))
         self.assertEqual(self.head(), head)
