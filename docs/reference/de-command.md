@@ -209,7 +209,7 @@ A workflow says what it takes in and what it hands back, and a stage may hand it
 
 `calls`, `wait` and `on-result` are reserved for a stage's hand-off: a stage that holds one of them in another shape (for example `calls: [audit]`) is refused by `show`, and `check` names its line. `io` has no form that removes a field; `call --none` removes a stage's hand-off.
 
-`de flow check <workflow>` prints one line for each of these: the called workflow does not exist (or cannot be read); its `input-from` holds neither `<workflow>/<stage>` of the caller nor `any`; an `on-result` result is not in its `output-results`; a waiting call leaves one of its results unanswered.
+`de flow check <workflow>` prints one line for each of these: the called workflow does not exist (or cannot be read); its `input-from` holds neither `<workflow>/<stage>` of the caller nor `any`; an `on-result` result is not in its `output-results`; a waiting call leaves one of its results unanswered. It does not ask for a bullet beside `feedback-to`, `rounds` or `on-limit`, nor for `rounds` or `on-limit` beside `feedback-to`; a loop bullet that is there must still match its field.
 
 ## Checks
 

@@ -754,10 +754,9 @@ class FlowWrite(unittest.TestCase):
 
     def test_check_prints_one_line_per_problem(self):
         no_field = lambda t: t.replace("      on-limit: ask\n", "")
-        no_clause = lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("- **feedback-to:**"))
         other_number = lambda t: t.replace("`2`: at most 2 returns", "`3`: at most 3 returns")
-        every = lambda t: other_number(no_clause(no_field(t)))
-        for edit, lines in ((no_field, 1), (no_clause, 1), (other_number, 1), (every, 3)):
+        every = lambda t: other_number(no_field(t))
+        for edit, lines in ((no_field, 1), (other_number, 1), (every, 2)):
             with self.subTest(edit=edit):
                 root = self.damaged(edit)
                 result = run_bare(root, "flow", "check", "release")
@@ -765,6 +764,22 @@ class FlowWrite(unittest.TestCase):
                 self.assertEqual((len(result.stdout.splitlines()), result.stderr), (lines, ""))
         root = self.damaged(no_field)
         self.assertIn("on-limit", run_bare(root, "flow", "check", "release").stdout)
+
+    def test_check_passes_loop_fields_that_have_no_clause(self):
+        root = self.damaged(lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("- **")))
+        self.assertEqual((stages(root)["stages"][1]["rounds"], stages(root)["stages"][1]["on-limit"]), (2, "ask"))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
+
+    def test_check_passes_a_feedback_field_with_no_clause_rounds_or_on_limit(self):
+        def bare(text):
+            kept = [line for line in text.split("\n")
+                    if not line.startswith(("- **", "      rounds:", "      on-limit:"))]
+            return "\n".join(kept)
+        root = self.damaged(bare)
+        self.assertEqual(stages(root)["stages"][1], {"name": "check", "feedback-to": "start"})
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
 
     def test_check_finds_loop_that_does_not_hold(self):
         page = lambda t: t.replace("feedback-to: start", "feedback-to: done")
@@ -1201,7 +1216,7 @@ class FlowLinks(unittest.TestCase):
 
 
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
-    def test_show_reads_the_four_hand_offs_and_the_councils_any(self):
+    def shipped(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             (root / ".delegated-engineering.yaml").write_text("state: .spacedock-state\n")
@@ -1209,25 +1224,29 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
             self.assertEqual(written.returncode, 0, written.stderr)
             result = run(root, "flow", "show", "--json")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
-            flows = {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
-            calls = {}
-            for name, flow in flows.items():
-                for stage in flow["stages"]:
-                    if "calls" in stage:
-                        calls[(name, stage["name"])] = (stage["calls"], stage["wait"], stage.get("on-result"))
-            self.assertEqual(calls, {
-                ("plan", "filed"): ("dev", False, None),
-                ("dev", "review"): ("review", True, ["PASSED=next", "REJECTED=build"]),
-                ("learn", "proposed"): ("council", True, ["ruled=next", "his=next", "unavailable=next"]),
-                ("learn", "closed"): ("dev", False, None),
-            })
-            self.assertEqual(flows["council"]["input-from"], ["any"])
-            self.assertEqual(flows["plan"]["output-results"], ["PASSED"])
-            self.assertIn("review/repair", flows["dev"]["input-from"])
-            self.assertIn("person", flows["dev"]["input-from"])
-            self.assertIn("learn/proposed", flows["dev"]["input-from"])
-            self.assertIn("learn/proposed", flows["plan"]["input-from"])
-            self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
+            return {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+
+    def test_show_reads_the_hand_offs_and_the_councils_any(self):
+        flows = self.shipped()
+        calls = {}
+        for name, flow in flows.items():
+            for stage in flow["stages"]:
+                if "calls" in stage:
+                    calls[(name, stage["name"])] = (stage["calls"], stage["wait"], stage.get("on-result"))
+        self.assertEqual(calls, {
+            ("plan", "filed"): ("dev", False, None),
+            ("dev", "review"): ("review", True, ["PASSED=next", "REJECTED=build"]),
+            ("learn", "proposed"): ("council", True, ["ruled=next", "his=next", "unavailable=next"]),
+            ("learn", "closed"): ("dev", False, None),
+            ("review", "repair"): ("dev", False, None),
+        })
+        self.assertEqual(flows["council"]["input-from"], ["any"])
+        self.assertEqual(flows["plan"]["output-results"], ["PASSED"])
+        self.assertIn("review/repair", flows["dev"]["input-from"])
+        self.assertIn("person", flows["dev"]["input-from"])
+        self.assertIn("learn/proposed", flows["dev"]["input-from"])
+        self.assertIn("learn/proposed", flows["plan"]["input-from"])
+        self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
 
 
 if __name__ == "__main__":
