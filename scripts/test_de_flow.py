@@ -1398,6 +1398,141 @@ class FlowRoute(unittest.TestCase):
         self.assertEqual(run(root, "flow", "route", "release", "check").returncode, 2)
 
 
+CALLER = """---
+stages:
+  states:
+    - name: build
+      initial: true
+    - name: review
+      calls: "inspect"
+      wait: false
+%s    - name: done
+      terminal: true
+---
+
+### `build`
+
+### `review`
+
+### `done`
+"""
+
+CALLEE = """---
+input-carries: ["title", "pr"]
+input-from: ["release/review", "person"]
+output-results: ["PASSED"]
+output-hands-back: "a report"
+description: "One report, read to its end."
+load:
+  - file: "${{ plugin }}/PROTOCOL.md"
+on:
+  workflow_call:
+    from:
+      - flow: release
+        step: review
+  workflow_dispatch: {}
+inputs:
+  title:
+    description: "The task, in one line."
+  pr:
+    description: "The pull request."
+outputs:
+  results: ["PASSED"]
+  description: "a report"
+stages:
+  states:
+    - name: start
+      description: "Read it."
+      skills: ["delegated-engineering:review-diff"]
+    - name: done
+      terminal: true
+---
+
+### `start`
+
+### `done`
+"""
+
+
+def passing(*names):
+    return "      with:\n" + "".join(f'        {name}: "card {name}"\n' for name in names)
+
+
+class FlowPageKeys(unittest.TestCase):
+    scratch = FlowWrite.scratch
+    ok = FlowWrite.ok
+    page = FlowWrite.page
+
+    def project(self, caller_with="", callee=CALLEE):
+        root = self.scratch()
+        for name, text in (("release", CALLER % caller_with), ("inspect", callee)):
+            (root / "docs" / name).mkdir(parents=True)
+            self.page(root, name).write_text(text)
+        return root
+
+    def check(self, root, name):
+        result = run_bare(root, "flow", "check", name)
+        self.assertEqual(result.stderr, "")
+        return result.returncode, len(result.stdout.splitlines())
+
+    def test_nested_blocks_are_read_as_data(self):
+        root = self.project(passing("title", "pr"))
+        flow = stages(root, "inspect")
+        self.assertEqual(flow["description"], "One report, read to its end.")
+        self.assertEqual(flow["load"], [{"file": "${{ plugin }}/PROTOCOL.md"}])
+        self.assertEqual(flow["on"], {"workflow_call": {"from": [{"flow": "release", "step": "review"}]},
+                                      "workflow_dispatch": {}})
+        self.assertEqual(flow["inputs"], {"title": {"description": "The task, in one line."},
+                                          "pr": {"description": "The pull request."}})
+        self.assertEqual(flow["outputs"], {"results": ["PASSED"], "description": "a report"})
+        self.assertEqual((flow["stages"][0]["description"], flow["stages"][0]["skills"]),
+                         ("Read it.", ["delegated-engineering:review-diff"]))
+        self.assertEqual(stages(root)["stages"][1]["with"], {"title": "card title", "pr": "card pr"})
+
+    def test_show_takes_a_workflow_name(self):
+        root = self.project()
+        result = run(root, "flow", "show", "--json", "inspect")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual([flow["name"] for flow in json.loads(result.stdout)["workflows"]], ["inspect"])
+
+    def test_a_block_that_does_not_read_refuses_the_page(self):
+        for broken in (CALLEE.replace("        step: review", "        step: review:x"),
+                       CALLEE.replace("  workflow_dispatch: {}", "   workflow_dispatch: {}"),
+                       CALLEE.replace("on:\n", "on: person\n"),
+                       CALLEE.replace("inputs:\n", "inputs:\n  - title\n")):
+            root = self.project(callee=broken)
+            result = run(root, "flow", "show", "--json", "inspect")
+            self.assertEqual((result.returncode, result.stdout), (2, ""), broken)
+
+    def test_with_names_exactly_the_callees_inputs(self):
+        for names, problems in ((("title", "pr"), 0), (("title",), 1), (("title", "pr", "head"), 1),
+                                (("head",), 3)):
+            root = self.project(passing(*names))
+            self.assertEqual(self.check(root, "release"), (1, problems) if problems else (0, 1), names)
+        self.assertEqual(self.check(self.project(), "release"), (0, 1))
+
+    def test_a_page_that_states_one_thing_two_ways_is_reported(self):
+        self.assertEqual(self.check(self.project(), "inspect"), (0, 1))
+        for key, other in (('input-from: ["release/review", "person"]', 'input-from: ["release/review"]'),
+                           ('input-carries: ["title", "pr"]', 'input-carries: ["title"]'),
+                           ('output-results: ["PASSED"]', 'output-results: ["REJECTED"]'),
+                           ('output-hands-back: "a report"', 'output-hands-back: "a note"')):
+            root = self.project(callee=CALLEE.replace(key, other))
+            self.assertEqual(self.check(root, "inspect"), (1, 1), other)
+
+    def test_the_write_commands_leave_the_blocks_as_they_were(self):
+        root = self.project(passing("title", "pr"))
+        self.ok(root, "flow", "stage", "add", "release", "check", "--after", "build")
+        self.ok(root, "flow", "loop", "release", "review", "--back-to", "build", "--rounds", "2")
+        self.ok(root, "flow", "call", "release", "review", "--to", "inspect", "--wait", "--on", "PASSED=next")
+        self.ok(root, "flow", "io", "inspect", "--hands-back", "a note")
+        review = next(s for s in stages(root)["stages"] if s["name"] == "review")
+        self.assertEqual((review["with"], review["rounds"], review["wait"]),
+                         ({"title": "card title", "pr": "card pr"}, 2, True))
+        flow = stages(root, "inspect")
+        self.assertEqual((flow["output-hands-back"], flow["outputs"]["description"]), ("a note", "a report"))
+
+
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def shipped(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -1408,6 +1543,13 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
             result = run(root, "flow", "show", "--json")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             return {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+
+    def test_the_review_pages_new_keys_say_what_its_input_and_output_lines_say(self):
+        review = self.shipped()["review"]
+        self.assertEqual(sorted(de_flow.openers_of(review["on"])), sorted(review["input-from"]))
+        self.assertEqual(list(review["inputs"]), review["input-carries"])
+        self.assertEqual(review["outputs"], {"results": review["output-results"],
+                                             "description": review["output-hands-back"]})
 
     def test_dev_review_results_go_on_and_back_to_the_build(self):
         dev = self.shipped()["dev"]
