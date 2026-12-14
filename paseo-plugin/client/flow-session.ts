@@ -136,6 +136,16 @@ const wantedBy = (action: FlowAction) => (action.kind === 'back-to' ? action.to 
 const shown = (action: FlowAction, value: string | undefined) => (value === undefined ? (action.kind === 'add' || action.kind === 'stage' ? '檔案裡沒有' : '未設定')
   : action.kind === 'on-limit' ? limitWords[value] ?? value : action.kind === 'tell' ? `「${value}」` : action.kind === 'add' || action.kind === 'stage' ? '檔案裡有' : value);
 
+// True when the pages hold every value the draft would leave on what it touched.
+function holds(file: FlowWorkflow[], left: FlowWorkflow[], draft: FlowAction[]) {
+  return draft.every(action => {
+    if (action.kind === 'add') return file.some(flow => flow.name === action.workflow);
+    if (!('stage' in action)) return false;
+    const want = stageIn(left, action.workflow, action.stage), has = stageIn(file, action.workflow, action.stage);
+    return !!has && (['feedback-to', 'rounds', 'on-limit', 'tell'] as const).every(key => want?.[key] === undefined || want[key] === has[key]);
+  });
+}
+
 export class FlowSession {
   ui: FlowUi = {
     sel: null, full: false, shut: {}, menu: null, sheet: false, confirmDiscard: false, dialog: null, legend: false, help: false,
@@ -146,6 +156,8 @@ export class FlowSession {
   draft: FlowAction[] = [];
   size = { w: 1120, h: 776 };
   private theirs: Extract<FlowReadResult, { state: 'shown' }> | undefined;
+  // The draft a save wrote, or may have written: then `left` is what it would leave in the pages.
+  private sent: { draft: FlowAction[]; left?: FlowWorkflow[] } | undefined;
   private settled: { base: FlowWorkflow[]; draft: FlowAction[]; model: FlowWorkflow[] } | undefined;
   private laid: { model: FlowWorkflow[]; shut: Record<string, boolean>; layout: Layout } | undefined;
   private rpc: FlowRpc;
@@ -241,6 +253,10 @@ export class FlowSession {
       this.read = read;
       this.theirs = undefined;
       this.failed = false;
+      // A written draft is not replayed over the pages: it would bring back the values it passed through.
+      const sent = this.sent;
+      if (sent?.draft === this.draft && (!sent.left || holds(this.base, sent.left, this.draft))) this.draft = [];
+      this.sent = undefined;
       this.draft = settle(this.base, this.draft).kept;
       this.ui = { ...this.ui, stale: false, changed: false, compare: false, choice: {}, confirmReread: false, help: false,
         ...(this.ui.note?.kind === 'unknown' && this.ui.stale ? { note: null } : {}) };
@@ -384,6 +400,8 @@ export class FlowSession {
       this.theirs = theirs;
       return this.set({ busy: false, changed: true, choice: {}, confirmReread: false });
     }
+    if (done?.state === 'saved') this.sent = { draft: changes };
+    else if (!done) this.sent = { draft: changes, left: settle(this.base, changes).model };
     const fresh = await this.load();
     this.set({ busy: false, note: this.say(done?.state === 'saved' ? { kind: 'done', text: `已儲存 ${changes.length} 項修改` }
       : { kind: 'unknown', text: fresh ? '這次儲存沒有收到回覆，不確定有沒有寫進去。畫面上是剛才重新讀到的檔案，還沒進檔案的修改留在清單裡。'

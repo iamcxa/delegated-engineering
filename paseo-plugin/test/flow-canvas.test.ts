@@ -544,3 +544,53 @@ test('docs closed to writing refuses the save as one item of the list and leaves
   assert.doesNotMatch(note, command);
   assert.equal(said.length > 0 && note.includes(said), false);
 });
+
+test('one save settles interleaved edits, with nothing left to undo or save', async t => {
+  const { root, calls, session, press, type, pick } = await opened(t, fivePages);
+  await press('flow-stage-dev-verify');
+  await type('flow-rounds', '3');
+  await pick('flow-limit', 'ask');
+  await type('flow-rounds', '4');
+  const drafted = picture(session.workflows);
+  await press('flow-bar-save');
+  await press('flow-sheet-save');
+  const persisted = listing(root).workflows.find(w => w.name === 'dev')!.stages.find(s => s.name === 'verify')!;
+  assert.deepEqual([calls.length, session.ui.note?.kind, String(persisted.rounds), persisted['on-limit']], [1, 'done', '4', 'ask']);
+  assert.deepEqual([session.draft.length, session.canSave], [0, false]);
+  await press('flow-bar-undo');
+  assert.deepEqual(picture(session.workflows), drafted);
+});
+
+test('a save whose reply is lost after writing leaves no passed-through value unsaved', async t => {
+  const { root, server } = await opened(t, fivePages);
+  const lost: FlowRpc = { read: server.read, save: async (changes, digests) => { await server.save(changes, digests); throw new Error('lost'); } };
+  const { session, press, type, pick } = await screen(lost);
+  await press('flow-stage-dev-verify');
+  await type('flow-rounds', '3');
+  await pick('flow-limit', 'ask');
+  await type('flow-rounds', '4');
+  await press('flow-bar-save');
+  await press('flow-sheet-save');
+  assert.equal(String(listing(root).workflows.find(w => w.name === 'dev')!.stages.find(s => s.name === 'verify')!.rounds), '4');
+  assert.deepEqual([session.ui.note?.kind, session.draft.length, session.canSave], ['unknown', 0, false]);
+});
+
+for (const [name, lose, blind] of [['the reply is lost', true, false], ['the pages cannot be read after the save', false, true], ['the reply is lost and the pages cannot be read', true, true]] as const) {
+  test(`a written draft that redraws a return line leaves nothing unsaved when ${name}`, async t => {
+    const { server } = await opened(t, fivePages);
+    let down = false;
+    const { session, press, type, pick } = await screen({
+      read: () => (down ? Promise.reject(new Error('no reading')) : server.read()),
+      save: async (changes, digests) => { const done = await server.save(changes, digests); down = blind; if (lose) throw new Error('lost'); return done; },
+    });
+    await press('flow-stage-dev-verify');
+    await pick('flow-ret', 'scope');
+    await type('flow-tell', 'x');
+    await pick('flow-ret', 'build');
+    await press('flow-bar-save');
+    await press('flow-sheet-save');
+    down = false;
+    if (blind) await press('flow-reread');
+    assert.deepEqual([session.draft, session.canSave], [[], false]);
+  });
+}

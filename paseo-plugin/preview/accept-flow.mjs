@@ -171,6 +171,8 @@ try {
       await shot('five-workflows');
       const mini = await node('flow-mini').evaluate(element => getComputedStyle(element).backgroundColor);
       assert.equal(mini, await node('flow-screen').evaluate(element => getComputedStyle(element).backgroundColor), 'the minimap is not opaque');
+      const chip = await node('flow-in-council').boundingBox(), toggle = await node('flow-toggle-council').boundingBox();
+      assert.ok(chip.y + chip.height <= toggle.y, 'the collapse control covers the input line');
       await node('flow-zoom-fit').click();
       await shot('fit-to-size');
       await node('flow-zoom-in').click();

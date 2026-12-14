@@ -27,11 +27,11 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
   const abs = { position: 'absolute' } as const;
   const escape = (event: KeyEvent) => { if (event.nativeEvent.key === 'Escape') session.escape(); };
 
-  const button = (id: string, label: string, onPress: () => unknown, kind: 'plain' | 'primary' | 'off' = 'plain', size: 'sm' | 'md' | 'lg' = 'md') => (
+  const button = (id: string, label: string, onPress: () => unknown, kind: 'plain' | 'primary' | 'off' = 'plain', size: 'sm' | 'md' | 'lg' = 'md', bold = false) => (
     <Pressable key={id} testID={id} disabled={kind === 'off' || locked} accessibilityRole="button" onPress={() => onPress()}
       style={{ minHeight: size === 'lg' ? 36 : 28, justifyContent: 'center', borderWidth: 1.5, borderRadius: 99, paddingHorizontal: size === 'sm' ? 12 : 14,
         borderColor: kind === 'off' ? c.border : c.foreground, borderStyle: kind === 'off' ? 'dashed' : 'solid', backgroundColor: kind === 'primary' ? c.foreground : c.surface0 }}>
-      <Text numberOfLines={1} style={{ ...(size === 'sm' ? small : text), fontSize: size === 'lg' ? 14 : size === 'sm' ? 12 : 13, color: kind === 'primary' ? c.surface0 : kind === 'off' ? c.foregroundMuted : c.foreground }}>{label}</Text>
+      <Text numberOfLines={1} style={{ ...(size === 'sm' ? small : text), fontSize: size === 'lg' ? 14 : size === 'sm' ? 12 : 13, fontWeight: bold ? '600' : '400', color: kind === 'primary' ? c.surface0 : kind === 'off' ? c.foregroundMuted : c.foreground }}>{label}</Text>
     </Pressable>
   );
   const underlined = (id: string, label: string, onPress: () => unknown) => (
@@ -41,7 +41,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
   const corner = { ...abs, top: -5, right: -5 } as const;
   const tag = (label: string, attn = false, id?: string) => (
     <View testID={id} style={{ borderWidth: attn ? 2 : 1, borderColor: attn ? c.foreground : c.foregroundMuted, borderRadius: 3, paddingHorizontal: 5, backgroundColor: c.surface0, alignSelf: 'flex-start' }}>
-      <Text numberOfLines={1} style={{ ...small, color: attn ? c.foreground : c.foregroundMuted, fontWeight: attn ? '600' : '400' }}>{label}</Text>
+      <Text numberOfLines={1} style={{ ...small, lineHeight: 17, color: attn ? c.foreground : c.foregroundMuted, fontWeight: attn ? '600' : '400' }}>{label}</Text>
     </View>
   );
   const ring = (on: boolean, gap = 5, radius = 12) => on && <View pointerEvents="none" style={{ ...abs, left: -gap, top: -gap, right: -gap, bottom: -gap, borderWidth: 3, borderColor: c.foreground, borderRadius: radius }} />;
@@ -315,10 +315,13 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     const open = problems.some(problem => problem.wf === flow.name && problem.stage === stage.name);
     const link = session.links.find(item => item.wf === flow.name && item.stage === stage.name);
     const calls = stage.calls, waits = stage.wait === true;
+    // The board sets a line height of 1.45: 18 in the settings panel, 17 in the full view's table.
+    const line = mode === 'full' ? 17 : 18;
+    const quiet = { ...muted, lineHeight: line } as const;
     const why = nojudge ? '選了不過要退回哪裡，才能填' : '填了最多幾次就會生效';
     const passTo = at < names.length - 1 ? `下一個階段 ${names[at + 1]}` : '結束';
     const mark = (id: string, ...fields: string[]) => dot(`flow-dot-row-${id}`, fields.some(field => marks.has(`${flow.name}/${stage.name}/${field}`)));
-    const none = <Text style={muted}>—</Text>;
+    const none = <Text style={quiet}>—</Text>;
     const typing = (field: 'rounds' | 'tell') => (ui.typing?.field === field ? ui.typing.text : undefined);
     const retPick = picker('flow-ret', [...(file?.['feedback-to'] === undefined ? [['', '未設定'] as Option] : []), ...earlier], back ?? '', value => session.pickReturn(value), !earlier.length);
     const rounds = typing('rounds') ?? stage.rounds ?? '';
@@ -332,13 +335,13 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
           <Text style={small}>次</Text>
         </View>
         {!!ui.rowError.rounds && <Text testID="flow-rounds-error" style={{ ...small, color: c.statusWarning }}>{ui.rowError.rounds}</Text>}
-        {noround && <Text testID="flow-why" style={muted}>{why}</Text>}
+        {noround && <Text testID="flow-why" style={quiet}>{why}</Text>}
       </View>
     );
     const limPick = picker('flow-limit', [...(file?.['on-limit'] === undefined ? [['', '未設定'] as Option] : []), ['ask', limitWords.ask], ['close-rejected', limitWords['close-rejected']]],
       stage['on-limit'] ?? '', value => session.pickLimit(value as '' | 'ask' | 'close-rejected'), noround);
     const handTo = picker('flow-hand', [['', '未設定'], ...(calls ? [[calls, flowTitle(calls)] as Option] : [])], calls ?? '', () => {}, true);
-    const option = (on: boolean, label: string) => <Text style={muted}>{on ? '◉' : '◯'} {label}</Text>;
+    const option = (on: boolean, label: string) => <Text style={{ ...quiet, paddingVertical: mode === 'full' ? 1 : 2 }}>{on ? '◉' : '◯'} {label}</Text>;
     const waitMode = <View testID="flow-wait">{option(!!calls && waits, '等結果')}{option(!!calls && !waits, '交出去就結束')}</View>;
     const answers = new Map((stage['on-result'] ?? []).map(pair => pair.split('=') as [string, string]));
     const results = calls && waits ? link?.results ?? [] : [];
@@ -364,7 +367,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     if (mode === 'full') {
       const cell = (key: string, child: ReactNode, wide: 'a' | 'b' | 'c', head = false, id?: string) => (
         <View key={key} testID={id} style={{ ...(wide === 'a' ? { width: 84 } : { flex: wide === 'b' ? 1 : 1.1 }), paddingVertical: 5, paddingHorizontal: 6, paddingLeft: wide === 'c' ? 12 : 6, minWidth: 0, backgroundColor: head ? c.surface2 : c.surface0 }}>
-          {typeof child === 'string' ? <Text style={head ? muted : small}>{child}</Text> : child}
+          {typeof child === 'string' ? <Text style={{ ...(head ? muted : small), lineHeight: line }}>{child}</Text> : child}
         </View>
       );
       const row = (id: string, a: ReactNode, b: ReactNode, limit: ReactNode, head = false) => (
@@ -372,30 +375,31 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
           {cell('a', a, 'a', head)}{cell('b', b, 'b', head)}{cell('c', limit, 'c', head, `flow-exit-limit-${id}`)}
         </View>
       );
-      const named = (label: string, ...rest: ReactNode[]) => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={small}>{label}</Text>{rest}</View>;
+      const named = (label: string, ...rest: ReactNode[]) => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={{ ...small, lineHeight: line }}>{label}</Text>{rest}</View>;
       return (
         <View>
           {heading}
           <View testID="flow-exit-table" style={{ borderWidth: 1.5, borderColor: c.foreground, borderRadius: 6, overflow: 'hidden', marginVertical: 6 }}>
             {row('head', '結果', '去哪裡', '限制', true)}
-            {row('pass', '通過', <Text style={muted}>{passTo}</Text>, none)}
+            {row('pass', '通過', <Text style={quiet}>{passTo}</Text>, none)}
             {row('fail', named('不過', mark('fail', 'ret', 'max')), retPick, max)}
             {row('limit', named('重試用完', mark('limit', 'lim')), limPick, none)}
             {row('handover', '交給別的流程', handTo, waitMode)}
-            {results.map(result => row(`result-${result}`, <Text style={{ ...muted, paddingLeft: 8 }}>回『{result}』</Text>, resultPick(result), none))}
+            {results.map(result => row(`result-${result}`, <Text style={{ ...quiet, paddingLeft: 8 }}>回『{result}』</Text>, resultPick(result), none))}
           </View>
           {hint}
           {tell}
         </View>
       );
     }
-    const block = (id: string, title: string, marker: ReactNode, where: ReactNode, limit: ReactNode, on: boolean) => (
+    // A picker starts at the top of its row; everything else sits 3 below it, level with the row's name.
+    const block = (id: string, title: string, marker: ReactNode, where: ReactNode, limit: ReactNode, on: boolean, pad: [number, number] = [3, 3]) => (
       <View key={id} testID={`flow-exit-${id}`} aria-current={on || undefined} style={{ borderWidth: on ? 2 : 1, borderColor: on ? c.foreground : c.border, borderRadius: 6, padding: on ? 7 : 8, paddingTop: on ? 5 : 6, marginVertical: 6, backgroundColor: on ? c.surface2 : c.surface0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={strong}>{title}</Text>{marker}</View>
-        {[['去哪裡', where], ['限制', limit]].map(([key, value]) => (
+        {[['去哪裡', where], ['限制', limit]].map(([key, value], at) => (
           <View key={key as string} style={{ flexDirection: 'row', gap: 8, marginTop: 5, alignItems: 'flex-start' }}>
-            <Text style={{ ...muted, width: 44, paddingTop: 4 }}>{key}</Text>
-            <View testID={key === '限制' ? `flow-exit-limit-${id}` : undefined} style={{ flex: 1, minWidth: 0 }}>{value}</View>
+            <Text style={{ ...quiet, width: 44, paddingTop: 4 }}>{key}</Text>
+            <View testID={key === '限制' ? `flow-exit-limit-${id}` : undefined} style={{ flex: 1, minWidth: 0, paddingTop: pad[at] }}>{value}</View>
           </View>
         ))}
       </View>
@@ -404,15 +408,15 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       <View>
         {heading}
         {hint}
-        {block('pass', '通過', null, <Text style={{ ...muted, paddingTop: 4 }}>{passTo}</Text>, <View style={{ paddingTop: 4 }}>{none}</View>, false)}
-        {block('fail', '不過', mark('fail', 'ret', 'max'), retPick, max, lit === 'ret')}
-        {block('limit', '重試用完', mark('limit', 'lim'), limPick, <View style={{ paddingTop: 4 }}>{none}</View>, lit === 'ret')}
+        {block('pass', '通過', null, <Text style={quiet}>{passTo}</Text>, none, false)}
+        {block('fail', '不過', mark('fail', 'ret', 'max'), retPick, max, lit === 'ret', [0, 3])}
+        {block('limit', '重試用完', mark('limit', 'lim'), limPick, none, lit === 'ret', [0, 3])}
         {block('handover', '交給別的流程', null, handTo, (
           <View>
             {waitMode}
-            {results.map(result => <View key={result} testID={`flow-exit-result-${result}`} style={{ marginTop: 6 }}><Text style={muted}>對方回『{result}』</Text>{resultPick(result)}</View>)}
+            {results.map(result => <View key={result} testID={`flow-exit-result-${result}`} style={{ marginTop: 6 }}><Text style={{ ...quiet, marginBottom: 2 }}>對方回『{result}』</Text>{resultPick(result)}</View>)}
           </View>
-        ), lit === 'h')}
+        ), lit === 'h', [0, 3])}
         {tell}
       </View>
     );
@@ -422,7 +426,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
         <Text testID="flow-panel-title" accessibilityRole="header" numberOfLines={2} style={{ ...strong, fontSize: 16, lineHeight: 22, flex: 1 }}>{title}</Text>
-        <View style={{ flexDirection: 'row', gap: 6 }}>{extra}{button('flow-panel-close', '關閉', () => session.select(null), 'plain', 'sm')}</View>
+        <View style={{ flexDirection: 'row', gap: 6 }}>{extra}{button('flow-panel-close', '關閉', () => session.select(null), 'plain', 'sm', true)}</View>
       </View>
       {!!sub && <Text testID="flow-panel-context" style={{ ...muted, fontSize: 12.5 }}>{sub}</Text>}
     </View>
@@ -447,8 +451,8 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     if ((sel.t === 'stage' || sel.t === 'ret') && stage) {
       body = (
         <View>
-          {heading(sel.t === 'ret' ? `${stage.name} 的出口` : stage.name, sel.t === 'ret' ? button('flow-panel-whole', '看整個階段', () => session.select({ t: 'stage', wf: sel.wf, stage: sel.stage }), 'plain', 'sm')
-            : button('flow-panel-expand', '展開', () => session.expand(), 'plain', 'sm'), `${flowTitle(flow.name)}的階段`)}
+          {heading(sel.t === 'ret' ? `${stage.name} 的出口` : stage.name, sel.t === 'ret' ? button('flow-panel-whole', '看整個階段', () => session.select({ t: 'stage', wf: sel.wf, stage: sel.stage }), 'plain', 'sm', true)
+            : button('flow-panel-expand', '展開', () => session.expand(), 'plain', 'sm', true), `${flowTitle(flow.name)}的階段`)}
           {exits(flow, stage, 'panel', sel.t === 'ret' ? 'ret' : '')}
         </View>
       );
@@ -569,7 +573,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
         <View testID="flow-full-sheet" onStartShouldSetResponder={() => true} style={{ ...sheetBox, left: 30, top: 20, width: wide, bottom: 20 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}><Text testID="flow-full-title" accessibilityRole="header" style={{ ...strong, fontSize: 17, lineHeight: 23 }}>{stage.name} 的階段設定</Text>{tag(flowTitle(flow.name))}</View>
-            {button('flow-full-close', '關閉，回到設定欄', () => session.closeFull(), 'plain', 'sm')}
+            {button('flow-full-close', '關閉，回到設定欄', () => session.closeFull(), 'plain', 'sm', true)}
           </View>
           <Text style={{ ...muted, fontSize: 12.5, marginTop: 2 }}>{flowTitle(flow.name)}的輸入：{(flow['input-carries'] ?? []).join('、') || '沒有'}{at > 0 ? `（從 ${names[0]} 階段進來）` : ''}</Text>
           <View testID="flow-full-in" style={{ ...colBox, left: 16, width: 236 }}><Text style={title}>進來的</Text>{ins}</View>

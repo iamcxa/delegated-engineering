@@ -1,6 +1,6 @@
 import type { FlowWorkflow } from '../shared/flow.ts';
 
-export const K = { LX: 112, HW: 130, X0: 258, SW: 100, SH: 40, PITCH: 112, TOP: 38, ARC: 30, MH: 54, PADB: 8, HEADW: 740, HEADH: 52, TOP0: 12, TRK: 18, CHIP: 112, PANEL: 326 } as const;
+export const K = { LX: 112, HW: 130, X0: 258, SW: 100, SH: 40, PITCH: 112, TOP: 38, ARC: 30, MH: 54, PADB: 8, HEADW: 740, HEADH: 52, TOP0: 12, TRK: 18, CHIP: 112, PANEL: 326, TAG: 18 } as const;
 
 export type Point = [number, number];
 export type Box = { x: number; y: number; w: number; h: number };
@@ -46,7 +46,9 @@ export function layout(flows: FlowWorkflow[], shut: Record<string, boolean>): La
     at.get(link.to)!.inn.push(link);
   }
   for (const lane of lanes) {
-    lane.H = lane.open ? K.TOP + K.SH + K.ARC + (lane.out.length ? K.MH : 0) + K.PADB : K.HEADH;
+    // The open-entrance tag takes a row of the lane head, which only the hand-off chips' room otherwise leaves free.
+    const tagRow = lane.flow['input-from']?.includes('any') ? K.TAG : 0;
+    lane.H = lane.open ? K.TOP + K.SH + K.ARC + (lane.out.length ? K.MH : tagRow) + K.PADB : K.HEADH;
     lane.out.forEach((link, k) => {
       if (lane.open) {
         const same = lane.out.filter(other => other.stage === link.stage);
