@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import * as jsxRuntime from 'react/jsx-runtime';
+import ts from 'typescript';
+import { compileFunction } from 'node:vm';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +12,7 @@ import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import contribute from '../index.server.ts';
 import { cardEventLabel, councilRow } from '../client/council-rows.ts';
-import { CardReader } from '../server/council.ts';
+import { councilRead, fleetTools } from './fleet-harness.ts';
 import { councilCard, councilCards } from '../shared/council.ts';
 import { cardEvent, type CardEvent } from '../shared/timeline.ts';
 import { demoDay, seedCouncilDemo, seedGateDemo } from '../preview/council-fixture.ts';
@@ -48,11 +51,44 @@ async function councilHistory(t: TestContext) {
   return { root, record, git, dated };
 }
 
+async function councilScreen(data: unknown) {
+  const filename = fileURLToPath(new URL('../client/council.tsx', import.meta.url));
+  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
+    fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
+  const modules: Record<string, unknown> = {
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    '@tanstack/react-query': { useQuery: () => ({ data, isError: false }) },
+    '@getpaseo/plugin/client': { useRpc: () => () => data, useTranslation: () => ({ locale: 'en', t: (key: string) => key }) },
+    '../shared/council': { councilCards }, './council-rows': { cardEventLabel, councilRow }, './messages': { messages: {} },
+  };
+  const exports = {} as { CouncilPanel: (props: object) => unknown };
+  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => {
+    assert.ok(Object.hasOwn(modules, name), `Unexpected import: ${name}`);
+    return modules[name];
+  });
+  return exports.CouncilPanel({ theme: { colors: {} }, workspaceId: 'ws', all: false, selection: null, select: () => {} });
+}
+
+function testIds(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(testIds);
+  if (!node || typeof node !== 'object' || !('props' in node)) return [];
+  const { testID, children } = (node as { props: { testID?: string; children?: unknown } }).props;
+  return [...(testID ? [testID] : []), ...testIds(children)];
+}
+
+test('the council tab shows its empty state only when no read failed', async () => {
+  const empty = { state: 'found', cards: [], unreadable: 0 };
+  assert.ok(testIds(await councilScreen({ ...empty, failed: [] })).includes('council-status'));
+  const failed = testIds(await councilScreen({ ...empty, failed: ['one read failed'] }));
+  assert.deepEqual([failed.includes('council-failed'), failed.includes('council-status')], [true, false]);
+});
+
 const demoCard = (...fields: string[]) => ['---', ...fields, '---', ''].join('\n');
 
 for (const [name, read] of [
-  ['CardReader', async (root: string) => {
-    const council = await new CardReader().council(root);
+  ['timeline.py --council', async (root: string) => {
+    const council = await councilRead(root);
     return [{ events: council.cards[0]?.steps ?? [] }, council] as const;
   }],
   ['Python CLI', async (root: string) => {
@@ -91,7 +127,7 @@ test('committed council cards preserve quotes, omit unset fields and strip trail
   await record('quotes', demoCard('title: "A: quoted # title"', "verdict: 'ruled'",
     'applied_to: Demo change # trailing comment'), now);
   await record('unset', demoCard('title: # comment-only', 'asked_by: null', 'applied_to: ~', 'choice: '), now);
-  const { cards } = await new CardReader().council(root);
+  const { cards } = await councilRead(root);
   const quotes = cards.find(card => card.slug === 'quotes')!;
   const unset = cards.find(card => card.slug === 'unset')!;
   assert.deepEqual([quotes.title, quotes.verdict, quotes.appliedTo], ['A: quoted # title', 'ruled', 'Demo change']);
@@ -105,13 +141,14 @@ test('a chosen option comes from the question, not either kind of fence or the r
     '', '## Question', '', '```', '- A. Backtick decoy', '```', '', '~~~', '- A. Tilde decoy', '~~~',
     '', '- **A.** Keep the file', '- B. Replace it', '', '## Ruling', '', '- A. Ruling decoy', '',
   ].join('\n'), '2026-02-03T09:00:00+08:00');
-  const { cards: [card] } = await new CardReader().council(root);
+  const { cards: [card] } = await councilRead(root);
   assert.deepEqual(card.options, [['A', 'Keep the file'], ['B', 'Replace it']]);
   assert.equal(councilRow(card, t).decision, 'councilRuled A Keep the file');
 });
 
 test('the council server sorts by instant across offsets, with an undated card last', async t => {
   const { root, record } = await councilHistory(t);
+  await fleetTools(t);
   await record('east', demoCard('status: done', 'verdict: ruled'), '2026-02-03T12:00:00+08:00');
   await record('utc', demoCard('status: done', 'verdict: ruled'), '2026-02-03T05:30:00Z');
   await record('aaa-undated', 'Not a card yet\n', '2026-02-03T06:00:00Z');
@@ -161,8 +198,7 @@ test('reader gives each added attempt its own or enclosing stage, never status, 
 
 test('council rows show three verdicts and running cards without inventing stages or write-back', async ctx => {
   const { local, other } = await seedCouncilDemo(await scratch(ctx));
-  const reader = new CardReader();
-  const [first, second] = await Promise.all([reader.council(local), reader.council(other)]);
+  const [first, second] = await Promise.all([councilRead(local), councilRead(other)]);
   const cards = [...first.cards, ...second.cards];
   const row = (key: string) => councilRow(cards.find(card => card.slug === key)!, t);
   assert.deepEqual([row('retry').decision, row('retry').tone, row('retry').minutes], ['councilRuled B 改用新方案', 'ruled', 13]);
@@ -183,7 +219,7 @@ test('a removed council keeps its committed detail without becoming a current li
   execFileSync('git', ['-C', other, 'commit', '-m', 'Remove demo card'], { env: {
     ...process.env, GIT_AUTHOR_DATE: '2026-02-04T08:00:00+08:00', GIT_COMMITTER_DATE: '2026-02-04T08:00:00+08:00',
   } });
-  const [removed] = (await new CardReader().council(other)).cards;
+  const [removed] = (await councilRead(other)).cards;
   assert.equal(removed.removed, true);
   assert.equal(removed.verdict, 'unavailable');
   assert.equal(removed.options.length, 2);
@@ -192,6 +228,7 @@ test('a removed council keeps its committed detail without becoming a current li
 
 test('the council list resolves project roots through the workspace list, for this workspace or for all', async t => {
   const { local, other } = await seedCouncilDemo(await scratch(t));
+  await fleetTools(t);
   const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
   contribute({ handle: (contract: unknown, fn: (input: object, context: object) => Promise<unknown>) => handlers.set(contract, fn) } as unknown as PluginServerContext);
   const entries = [{ id: 'one', projectRootPath: local }, { id: 'two', projectRootPath: other }, { id: 'copy', projectRootPath: local }];
