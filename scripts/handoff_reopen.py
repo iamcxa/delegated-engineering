@@ -235,8 +235,7 @@ def scan(base, marker, last):
     if first and head:
         behind = subprocess.run(["git", "-C", str(base), "merge-base", "--is-ancestor", head, first]).returncode == 0
         fresh = closes_between(base, [first], last)
-        pending = [] if behind else [
-            slug for slug in pending if slug in fresh or not learn.terminal_at(base, first, slug, last)]
+        pending = [] if behind else [slug for slug in pending if slug in fresh]
     if pending != state["pending"]:
         learn.write_json(marker, {**state, "pending": pending})
     return pending, since, note

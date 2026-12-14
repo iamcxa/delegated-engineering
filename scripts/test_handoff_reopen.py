@@ -216,6 +216,27 @@ class Reopening(Fixture):
         self.assertEqual(self.head(), head)
         self.assertTrue((self.cards / "_archive/task-a.md").is_file())
 
+    def test_a_close_in_the_baseline_history_is_not_reopened_on_a_diverged_branch(self):
+        self.card(CARD + HANDOFF)
+        self.close()
+        close = self.head()
+        self.git(self.repo, "switch", "-q", "-c", "docs-only")
+        (self.repo / "note.txt").write_text("docs update\n")
+        self.save(self.repo)
+        docs = self.head()
+        self.git(self.repo, "switch", "-q", "main")
+        archived = self.cards / "_archive/task-a.md"
+        self.git(self.repo, "mv", str(archived), str(self.cards / "task-a.md"))
+        self.card(CARD + HANDOFF)
+        self.git(self.repo, "merge-base", "--is-ancestor", close, self.head())
+        self.start()
+        self.assertEqual(self.hook(), (0, ""))
+        self.git(self.repo, "switch", "-q", "docs-only")
+        self.assertEqual(self.head(), docs)
+        self.assertEqual(self.hook(), (0, ""))
+        self.assertEqual(self.head(), docs)
+        self.assertTrue(archived.is_file())
+
     def test_a_card_closed_before_the_first_run_and_pulled_later_is_not_reopened(self):
         self.hook()
         (self.cards / "_archive").mkdir()
