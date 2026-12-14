@@ -14,7 +14,7 @@ claims:
 
 - No arguments, `--help` or `-h`: prints the usage and the six exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for any other subcommand (`bp`, `progress`, `map`, `eval` and `blueprint sync`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -22,6 +22,12 @@ Holds:
 - `--help` states the exit conventions (`test_help_lists_check_exit_convention`) and lists `check version` (`test_help_lists_check_version`).
 
 ## Subcommands
+
+### `de eval run <case> --arm <arm> [--arm <arm> ...]`
+
+Prepares a separate project and first-officer brief per arm and launches each in a local Paseo workspace. Repeat `--arm` with `normal` or `low`, optionally followed by `,fo=<model>-<reasoning>`. The model and reasoning must be listed by Paseo; `sonnet`, `opus` and `haiku` select the latest numbered Claude model in that family. Without an override, the first officer comes from `de dispatch model`; the brief directs worker seat selection through it as well. The case supplies `environment/setup.sh`, `instruction.md` and `tests/test.sh`.
+
+Prints the run directory in the current directory: `run.json`, `case/`, and `arm-N/` containing `project/`, `brief.md` and `ledger.jsonl`. `de eval score` reads the manifest and ledgers; participants remain unconfirmed until checked. Exit 0 means all agents were launched, not that they finished; exit 2 means invalid input, an unavailable listing, setup or launch failure. A failed run may leave a partial folder and already launched agents. Run from outside the case folder. See [the run format](../../evals/README.md).
 
 ### `de eval check <case> <project>`
 
