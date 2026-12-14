@@ -45,6 +45,17 @@ Where the change lands follows "Where a change lands" in the [learning workflow]
 
 On a yes the change becomes work like any other: one development task (`delegated-engineering:dev`), or a plan when it is more than one line (`delegated-engineering:plan`). Its pull request, once review has passed, is left ready for his merge with a recommendation, not merged. The card reads `trial` from the approval, but the trial begins only when that task is done: then write `task` and `baseline` (the key of the last entry at that moment). A trial card whose `baseline` is empty is approved and not yet built; read no numbers from it.
 
+## An eval (first officer)
+
+Open an eval when someone asks whether a setting (for example the low cost dispatch model) is cheaper or better on this project, and no entry in `LEARNING.md` answers it. Do not open one to settle a question the entries already settle.
+
+1. `de eval run <case> --arm normal --arm low` from outside the case folder (cases are in `evals/`; `de eval check <case> <project>` runs a case's verifier). It prints the run directory and starts a Paseo first officer per arm; exit 0 means launched, not finished. Wait for the arms to end.
+2. Confirm each arm's participants against its `ledger.jsonl`, add any missing ones under the arm's `agents` in `run.json`, then set `participants_complete: true` by hand. Unconfirmed arms print `INCOMPLETE`.
+3. `de eval score <run-dir>`, then `de eval show <run-dir> --learn`: per arm, Claude cost (without and with advisor), net, wall and blocked minutes (estimates), tokens by seat and model, the check result, returns and review findings. `score.json` can hold private ledger notes; review before publishing.
+4. Read the table and write one learning change proposal ("One proposed change" above) that cites the run directory and the numbers. The `--learn` draft is one generic line; write the finding and its limits yourself. Differences in an `INCOMPLETE` arm, a null check or a single run are not a finding.
+
+Known limit: the only case so far, `empty-plan-card`, uses just the first-officer seat, so it shows the launcher works, not a cost difference between arms.
+
 ## What this loop may not change by itself
 
 `scripts/learn.py`, `hooks/` and `workflows/learn/` are the measure the loop is judged by. PROTOCOL 11 keeps a change to any of them for his first-hand word. A loop that can move its own measuring stick proves nothing.
