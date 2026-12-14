@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -264,6 +265,46 @@ class Fleet(unittest.TestCase):
         new = [item["where"] for item in after["projects"][0]["failed"]
                if item not in before["projects"][0]["failed"]]
         self.assertEqual(new, [])
+
+    def failed_after(self, name, text):
+        command = [sys.executable, "-B", str(DE), "fleet", "status", "--json"]
+        before = json.loads(subprocess.check_output(command, env=self.env))
+        folder = self.root / "docs" / name
+        folder.mkdir(exist_ok=True)
+        (folder / "README.md").write_text(text)
+        after = json.loads(subprocess.check_output(command, env=self.env))
+        return after, [item for item in after["projects"][0]["failed"] if item not in before["projects"][0]["failed"]]
+
+    def test_a_workflow_whose_front_matter_quotes_stages_is_read(self):
+        card = self.root / "docs" / "quoted" / "q.md"
+        card.parent.mkdir()
+        card.write_text("---\nstatus: scope\n---\n")
+        self.fixture[str(self.root / "docs" / "quoted")] = {
+            "entities": [{"slug": "q", "status": "scope", "archived": False, "completed": "", "owner": ""}],
+            "paths": {"q": str(card)}, "dispatchable": [], "closed": []}
+        self.save_fixture()
+        after, new = self.failed_after("quoted", PAGE.replace("stages:", '"stages":', 1))
+        self.assertEqual(new, [])
+        self.assertIn(("quoted", "q"), {(c["workflow"], c["slug"]) for c in after["projects"][0]["open"]})
+
+    def test_malformed_front_matter_is_not_a_workflow(self):
+        _, new = self.failed_after("broken", "---\nstages: [unclosed\n  - : :\n---\n# x\n")
+        self.assertEqual(new, [])
+        w, _ = self.read()
+        self.assertFalse(de_watch.is_workflow_page(w, self.root / "docs" / "broken" / "README.md"))
+
+    def test_status_takes_the_tick_fallback_threshold_from_the_watcher(self):
+        scratch = self.tmp / "scratch"
+        shutil.copytree(ROOT / "watcher", scratch / "watcher")
+        program = scratch / "watcher" / "watcher"
+        text = program.read_text()
+        self.assertIn("STOPPED_DEFAULT_MIN = 30", text)
+        program.write_text(text.replace("STOPPED_DEFAULT_MIN = 30", "STOPPED_DEFAULT_MIN = 400"))
+        os.environ.update(de_watch.fixed_env(os.environ))
+        stopped = lambda root: sorted(c["slug"] for c in de_watch.read_fleet(de_watch.load_watcher(root), NOW)[
+            "projects"][0]["open"] if c["stopped"])
+        self.assertEqual(stopped(ROOT), ["stopped"])
+        self.assertEqual(stopped(scratch), [])
 
 
 if __name__ == "__main__":

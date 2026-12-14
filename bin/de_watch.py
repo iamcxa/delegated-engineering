@@ -69,45 +69,41 @@ def read_projects(w, fail):
                 isinstance(d, str) and os.path.isabs(d) for d in listed)):
             fail(where, "`workflows` must be a list of absolute paths")
             continue
-        if stopped_limit(w, entry) != entry.get("stopped_minutes", w.STOPPED_DEFAULT_MIN):
+        if w.stopped_limit(entry) != entry.get("stopped_minutes", w.STOPPED_DEFAULT_MIN):
             fail(where, "project %s: `stopped_minutes` must be a positive number; the tick judges its cards at %d minutes"
                  % (entry["root"], w.STOPPED_DEFAULT_MIN))
         kept.append(entry)
     return kept
 
 
-def stopped_limit(w, project):
-    """The threshold the tick applies to a project: its `stopped_minutes` when that is a positive number, else the watcher's default."""
-    minutes = project.get("stopped_minutes", w.STOPPED_DEFAULT_MIN)
-    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes <= 0:
-        return w.STOPPED_DEFAULT_MIN
-    return minutes
+def front_matter(w, page):
+    """The README's YAML front matter parsed with the watcher's own loader, or None when it is absent, unreadable or not a mapping."""
+    import re
+    try:
+        with open(page) as handle:
+            head = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", handle.read(), re.S)
+        data = w.yaml.load(head.group(1), Loader=w.yaml.BaseLoader) if head else None
+    except (OSError, UnicodeDecodeError, w.yaml.YAMLError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def terminal_stages(w, folder):
     """Stage names the workflow page flags terminal; a card there is closed, whether or not it carries a completion time."""
-    import re
-    with open(os.path.join(folder, "README.md")) as handle:
-        head = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", handle.read(), re.S)
-    states = w.yaml.load(head.group(1), Loader=w.yaml.BaseLoader)["stages"]["states"]
+    states = front_matter(w, os.path.join(folder, "README.md"))["stages"]["states"]
     return {s["name"] for s in states if str(s.get("terminal", "")).lower() == "true"}
 
 
-def is_workflow_page(page):
-    """A workflow definition is a README whose front matter has a top-level `stages:` key, the key the watcher
-    and spacedock read; a plain README index under docs/ has none and is not queried."""
-    import re
-    try:
-        with open(page) as handle:
-            head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
-    except OSError:
-        return False
-    return bool(head and re.search(r"^stages:", head.group(1), re.M))
+def is_workflow_page(w, page):
+    """A workflow definition is a README whose parsed front matter is a mapping with a `stages` key, the key the
+    watcher and spacedock read; a plain README index under docs/ is not queried."""
+    data = front_matter(w, page)
+    return data is not None and "stages" in data
 
 
-def workflow_folders(root, judged):
+def workflow_folders(w, root, judged):
     pages = glob.glob(os.path.join(root, "docs", "*", "README.md"))
-    found = sorted(os.path.dirname(page) for page in pages if is_workflow_page(page))
+    found = sorted(os.path.dirname(page) for page in pages if is_workflow_page(w, page))
     return found + [d for d in judged if d not in found]
 
 
@@ -128,13 +124,13 @@ def read_project(w, project, t):
         failed.append({"where": where, "why": why})
 
     w.log = lambda line: fail("watcher", line)
-    limit = stopped_limit(w, project)
+    limit = w.stopped_limit(project)
     try:
         judged = [os.path.normpath(d) for d in w.workflow_dirs(root, project)]
     except w.StepFailed as error:
         fail(root, str(error))
         judged = []
-    for folder in workflow_folders(root, judged):
+    for folder in workflow_folders(w, root, judged):
         name = os.path.basename(folder.rstrip("/"))
         where = folder
         verdicts = {}

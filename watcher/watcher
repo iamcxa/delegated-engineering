@@ -1993,12 +1993,18 @@ def stopped_notice(root, workflow, slug, stage, activity, minutes):
             (NOTICE_HEAD, slug, os.path.relpath(workflow, root), root, stage, activity[:12], minutes))
 
 
+def stopped_limit(project):
+    """The minutes of quiet after which the tick judges a card of this project stopped."""
+    limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
+    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
+        return STOPPED_DEFAULT_MIN
+    return limit
+
+
 def stopped_work_project(project, agents, t, decisions, listings=None, board=None):
     root = os.path.realpath(project["root"])
     failure = []
-    limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
-    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
-        limit = STOPPED_DEFAULT_MIN
+    limit = stopped_limit(project)
     host = project.get("notify_host", "local")
     for definition in workflow_dirs(root, project):
         try:
