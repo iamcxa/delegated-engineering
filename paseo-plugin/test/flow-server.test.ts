@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -70,11 +71,12 @@ test('a page counts as committed only once it is in the last commit', async t =>
   const git = (...args: string[]) => execFileSync('git', ['-C', project, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
   git('init', '-b', 'main');
   const panel = panelServer(project);
-  assert.deepEqual(await panel.read(), { state: 'shown', project: 'project', workflows: [], unreadable: [], committed: [] });
+  assert.deepEqual(await panel.read(), { state: 'shown', project: 'project', workflows: [], unreadable: [], committed: [], digests: {} });
   await panel.act(walk[0]);
   const fresh = await panel.read();
   assert.ok(fresh.state === 'shown');
   assert.deepEqual([fresh.workflows.map(flow => flow.name), fresh.committed], [['release'], []]);
+  assert.deepEqual(fresh.digests, { 'docs/release/README.md': createHash('sha256').update(await readFile(join(project, 'docs', 'release', 'README.md'))).digest('hex') });
   git('add', '.');
   git('commit', '-m', 'Record demo page');
   const kept = await panel.read();
