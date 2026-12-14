@@ -277,3 +277,66 @@ test('the map view nests each card under the board that holds it, and a search m
   assert.equal(matching(cards, '').length, 3);
   assert.equal(focusedAgent({ focusedTabId: 'x', tabs: [{ id: 'x', panelId: 'other/panel', params: { agentId: 'one' } }] }), null);
 });
+
+const twoAgents = (replies: Record<string, unknown> = {}) => mount('pane.tsx', 'BlueprintPanel', {
+  layout: { focusedTabId: 'tab-one', tabs: [agentTab('one'), agentTab('two')] }, agents: { one: fo, two: fo },
+  // The same card id and question id on both, as two worktrees with their own runs give.
+  reads: { 'blueprint/record/one/': { data: recordOf('card-a', { questions: [question] }) }, 'blueprint/record/two/': { data: recordOf('card-a', { questions: [question] }) } },
+  replies,
+});
+const focus = (pane: ReturnType<typeof twoAgents>, agent: string) => {
+  pane.screen.layout.focusedTabId = `tab-${agent}`;
+  pane.render();
+  return pane.render();
+};
+
+test('a confirm opened for one agent is gone once another is in view, and does not come back', async () => {
+  const pane = twoAgents();
+  pane.render();
+  assert.equal(all(await pane.press('unbind'), 'confirm-unbind-box').length, 1);
+  assert.equal(all(focus(pane, 'two'), 'confirm-unbind-box').length, 0);
+  assert.equal(all(focus(pane, 'one'), 'confirm-unbind-box').length, 0);
+  assert.deepEqual(pane.seen.rpc, []);
+
+  const other = center();
+  other.render();
+  await other.press('use-card');
+  other.screen.params = { agentId: 'two', cardId: 'card-b' };
+  other.screen.revision += 1;
+  other.screen.reads['blueprint/record/two/card-b'] = { data: recordOf('card-b', {}, false) };
+  other.render();
+  assert.equal(all(other.render(), 'confirm-use-box').length, 0);
+});
+
+test('a pick, typed words and a refusal stay with the agent they were made on', async () => {
+  const pane = twoAgents({ 'question.answer': { state: 'refused', error: 'No question Q7' } });
+  pane.render();
+  await pane.press('question-Q7-option-B');
+  await pane.press('question-Q7-words', 'onChangeText', 'clear is brighter');
+  await pane.press('question-Q7-send');
+
+  const tree = focus(pane, 'two');
+  assert.equal(one(tree, 'question-Q7-option-B').props.accessibilityState.checked, false);
+  assert.equal(one(tree, 'question-Q7-words').props.value, '');
+  assert.equal(one(tree, 'question-Q7-send').props.disabled, true);
+  assert.equal(all(tree, 'question-Q7-refused').length, 0);
+
+  const back = focus(pane, 'one');
+  assert.equal(one(back, 'question-Q7-option-B').props.accessibilityState.checked, true);
+  assert.equal(all(back, 'question-Q7-refused').length, 1);
+});
+
+test('an unbound agent whose map cannot be read is shown the failure with a retry, not the picker', async () => {
+  const failed: CardRecord = { state: 'unreadable', origin: 'none', error: 'x', next: 'y' };
+  const pane = mount('pane.tsx', 'BlueprintPanel', {
+    layout: { focusedTabId: 'tab-one', tabs: [agentTab('one')] }, agents: { one: fo },
+    reads: { 'blueprint/record/one/': { data: failed } },
+  });
+  const tree = pane.render();
+  assert.equal(all(tree, 'state-empty').length, 0);
+  assert.equal(said(one(tree, 'state-unreadable-error')), failed.error);
+  assert.equal(said(one(tree, 'state-unreadable-next')), failed.next);
+  await pane.press('state-unreadable-retry');
+  assert.equal(pane.seen.refetched, 1);
+  assert.equal(pill({ data: failed })!.ready, false);
+});

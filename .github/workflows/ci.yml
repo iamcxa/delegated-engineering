@@ -103,7 +103,8 @@ jobs:
           adr=false; watcher=false; map=false; blueprint=false; plugin=false; panes=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              .github/workflows/ci.yml|scripts/run_unit_shard.py) adr=true; watcher=true; map=true; blueprint=true; plugin=true; panes=true ;;
+              .github/workflows/ci.yml) adr=true; watcher=true; map=true; blueprint=true; plugin=true; panes=true ;;
+              scripts/run_unit_shard.py) adr=true; watcher=true; map=true; blueprint=true; plugin=true ;;
               extensions/adr/*) adr=true ;;
               watcher/watcher) watcher=true; plugin=true ;;
               watcher/*) watcher=true ;;

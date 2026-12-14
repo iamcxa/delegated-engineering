@@ -21,7 +21,7 @@ const paneState = z.object({
 type PaneState = z.infer<typeof paneState>;
 
 type Notice = { tone: 'good' | 'bad'; text: string; next?: string };
-type Confirm = { kind: 'use'; card: string; name: string } | { kind: 'unbind' };
+type Confirm = { agent: string } & ({ kind: 'use'; card: string; name: string } | { kind: 'unbind' });
 
 export const QUERY = 'blueprint';
 
@@ -73,32 +73,40 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
+  const asked = confirm?.agent === agentId ? confirm : null;
+  if (confirm && !asked) setConfirm(null);
 
   // Two agents can hold one card, so every record on screen is read again.
   const reread = () => queries.invalidateQueries({ queryKey: [QUERY] });
 
-  const answering: Answering = {
-    picked: question => form[question]?.picked,
-    typed: question => form[question]?.typed ?? '',
-    pick: (question, letter) => setForm({ ...form, [question]: { ...form[question], picked: letter } }),
-    type: (question, text) => setForm({ ...form, [question]: { ...form[question], typed: text } }),
-    sending,
-    refused,
-    send: async question => {
-      const picked = form[question]?.picked;
-      if (!picked || !agentId) return;
-      setSending(question);
-      setRefused(null);
-      try {
-        const result = await sendAnswer({ agentId, questionId: question, choice: picked, words: form[question]?.typed?.trim() || undefined });
-        if (result.state === 'refused') setRefused({ question, error: result.error });
-        await reread();
-      } catch (error) {
-        setRefused({ question, error: error instanceof Error ? error.message : String(error) });
-      } finally {
-        setSending(null);
-      }
-    },
+  // Every worktree numbers its questions from Q1, so a pick, typed words and a send belong to one agent's card.
+  const answeringFor = (card: string): Answering => {
+    const scope = `${agentId}/${card}/`;
+    const at = (question: string) => scope + question;
+    return {
+      picked: question => form[at(question)]?.picked,
+      typed: question => form[at(question)]?.typed ?? '',
+      pick: (question, letter) => setForm({ ...form, [at(question)]: { ...form[at(question)], picked: letter } }),
+      type: (question, text) => setForm({ ...form, [at(question)]: { ...form[at(question)], typed: text } }),
+      // Another card's send still blocks this one, without labelling any question here as sending.
+      sending: sending === null ? null : sending.startsWith(scope) ? sending.slice(scope.length) : '',
+      refused: refused?.question.startsWith(scope) ? { question: refused.question.slice(scope.length), error: refused.error } : null,
+      send: async question => {
+        const picked = form[at(question)]?.picked;
+        if (!picked || !agentId) return;
+        setSending(at(question));
+        setRefused(null);
+        try {
+          const result = await sendAnswer({ agentId, questionId: question, choice: picked, words: form[at(question)]?.typed?.trim() || undefined });
+          if (result.state === 'refused') setRefused({ question: at(question), error: result.error });
+          await reread();
+        } catch (error) {
+          setRefused({ question: at(question), error: error instanceof Error ? error.message : String(error) });
+        } finally {
+          setSending(null);
+        }
+      },
+    };
   };
 
   const change = async (ask: () => Promise<{ state: 'done' } | { state: 'refused'; error: string; next?: string }>, done: string, after: Partial<PaneState>) => {
@@ -141,21 +149,21 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
     {button(ui, 'notice-close', '知道了', () => setNotice(null))}
   </>, { id: `notice-${notice.tone}`, tone: notice.tone, alert: notice.tone === 'bad' }) : null;
 
-  const confirmBox = !confirm ? null : confirm.kind === 'unbind' ? box(ui, <>
+  const confirmBox = !asked ? null : asked.kind === 'unbind' ? box(ui, <>
     {words(ui, `解除「${name}」和「${ownCard?.name ?? ownCard?.id ?? ''}」的綁定？`, { bold: true })}
     {words(ui, `只解除 ${name} 這一個 agent 的目前卡片；卡片上的步驟、提問、紀錄都留著。`, { muted: true, small: true })}
     {row(<>
       {button(ui, 'confirm-cancel', '取消', () => setConfirm(null))}
-      {button(ui, 'confirm-unbind', '解除綁定', () => change(() => sendUnbind({ agentId }), `${name} 已解除綁定。`, { screen: center ? 'list' : 'own' }), { primary: true })}
+      {button(ui, 'confirm-unbind', '解除綁定', () => change(() => sendUnbind({ agentId: asked.agent }), `${name} 已解除綁定。`, { screen: center ? 'list' : 'own' }), { primary: true })}
     </>)}
   </>, { id: 'confirm-unbind-box', tone: 'warn' }) : box(ui, <>
     {words(ui, `${ownCard ? '換掉' : '設定'}「${name}」的卡片？`, { bold: true })}
     {words(ui, `現在：${ownCard?.name ?? ownCard?.id ?? '（還沒有卡片）'}`, { muted: true, small: true })}
-    {words(ui, `換成：${confirm.name}`, { small: true })}
+    {words(ui, `換成：${asked.name}`, { small: true })}
     {words(ui, `只換 ${name} 這一個 agent 的目前卡片；其他 agent 的卡片都不動。`, { muted: true, small: true, id: 'confirm-only-this' })}
     {row(<>
       {button(ui, 'confirm-cancel', '取消', () => setConfirm(null))}
-      {button(ui, 'confirm-use', '用這張', () => change(() => sendUse({ agentId, cardId: confirm.card }), `${name} 現在用「${confirm.name}」。`, center ? {} : { screen: 'own' }), { primary: true })}
+      {button(ui, 'confirm-use', '用這張', () => change(() => sendUse({ agentId: asked.agent, cardId: asked.card }), `${name} 現在用「${asked.name}」。`, center ? {} : { screen: 'own' }), { primary: true })}
     </>)}
   </>, { id: 'confirm-use-box', tone: 'accent' });
 
@@ -206,12 +214,12 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
         {read?.state === 'record' && !center ? button(ui, 'open-center', '在中間開 ↗', () => workspace.open({ panelId: 'blueprint', params: { agentId, cardId: read.record.card.id } }, { placement: { type: 'focused' } })) : null}
         {mine ? chip(ui, isWorker ? '派工卡片' : '目前的卡片', 'accent', 'detail-current') : null}
         {read?.state === 'record' && !mine && !isWorker
-          ? button(ui, 'use-card', '用這張', () => setConfirm({ kind: 'use', card: read.record.card.id, name: read.record.card.name ?? read.record.card.id }), { primary: true, disabled: busy }) : null}
+          ? button(ui, 'use-card', '用這張', () => setConfirm({ agent: agentId, kind: 'use', card: read.record.card.id, name: read.record.card.name ?? read.record.card.id }), { primary: true, disabled: busy }) : null}
       </>, 'detail-bar')}
       {read?.state === 'record' && !mine ? words(ui, `只是在看，不是 ${name} 的${isWorker ? '派工卡片' : `目前卡片；按「用這張」才只換 ${name}`}。`, { muted: true, small: true, id: 'detail-viewing' }) : null}
       {confirmBox}
       {noticeBox}
-      {read?.state === 'record' ? cardView(ui, read.record, answering)
+      {read?.state === 'record' ? cardView(ui, read.record, answeringFor(read.record.card.id))
         : detail.isError || read ? unreadable(detail, 'detail-unreadable') : loading('detail-loading')}
     </>);
   }
@@ -224,12 +232,12 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
         : button(ui, 'open-center', '在中間開 ↗', () => workspace.open({ panelId: 'blueprint', params: { agentId, cardId: read.record.card.id } }, { placement: { type: 'focused' } }))}
       {isWorker ? (agent?.parent ? button(ui, 'go-parent', `到 ${parentName} 的分頁換卡片`, toParent) : null) : <>
         {button(ui, 'switch-card', '換卡片', () => set({ screen: 'list' }), { disabled: busy })}
-        {button(ui, 'unbind', '解除綁定', () => setConfirm({ kind: 'unbind' }), { disabled: busy })}
+        {button(ui, 'unbind', '解除綁定', () => setConfirm({ agent: agentId, kind: 'unbind' }), { disabled: busy })}
       </>}
     </>, 'action-bar') : null}
     {confirmBox}
     {noticeBox}
-    {read?.state === 'record' ? cardView(ui, read.record, answering)
+    {read?.state === 'record' ? cardView(ui, read.record, answeringFor(read.record.card.id))
       : read?.state === 'none' ? (isWorker ? box(ui, <>
         {words(ui, `${name} 沒有派工卡片`, { bold: true })}
         {words(ui, `${parentName} 派它的時候自己沒有卡片，所以沒有東西可以帶過來。工人不會自己選卡片，請問 ${parentName}。`, { muted: true })}
@@ -237,6 +245,8 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
       </>, { id: 'state-no-dispatch' }) : box(ui, <>
         {words(ui, `${name} 還沒有藍圖卡片`, { bold: true })}
         {words(ui, '這個 agent 沒有目前卡片，所以輸入框也沒有藥丸。', { muted: true })}
+        {words(ui, read.error, { muted: true, small: true, id: 'state-empty-error' })}
+        {read.next ? words(ui, read.next, { muted: true, small: true, id: 'state-empty-next' }) : null}
         {button(ui, 'pick-card', '選一張卡', () => set({ screen: 'list' }), { primary: true })}
         {words(ui, `選的卡片只會成為 ${name} 的目前卡片。`, { muted: true, small: true })}
       </>, { id: 'state-empty' }))

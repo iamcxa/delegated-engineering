@@ -62,6 +62,16 @@ test('an agent with no maker, and a worker whose maker holds no card, are left u
   assert.deepEqual({ error: (none as any).error, next: (none as any).next }, { error: direct.out!.error, next: direct.out!.next });
 });
 
+test('an unbound agent whose map cannot be read is unreadable with the command\'s own error, not an agent with no card', async () => {
+  const cwd = worktree();
+  const absent = join(scratch, 'absent', 'map.json');
+  const shown = await server({ 'fo-lost': { cwd } }, absent).call(cardRecord, { agentId: 'fo-lost' });
+  const direct = cli(cwd, 'fo-lost', ['card', 'show', '--json'], absent);
+  assert.equal(shown.state, 'unreadable');
+  assert.equal(shown.origin, 'none');
+  assert.deepEqual({ error: (shown as any).error, next: (shown as any).next }, { error: direct.out!.error, next: direct.out!.next });
+});
+
 test('a bound card the map no longer holds is unreadable, not a missing card', async () => {
   const cwd = worktree();
   assert.equal(cli(cwd, 'fo-gone', ['card', 'use', 'card-c']).code, 0);

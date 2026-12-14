@@ -145,7 +145,8 @@ export class Cards {
     }
     const said = answer.parse(out);
     const refused = { error: said.error ?? `The Blueprint command ended with exit ${exit}`, next: said.next, card: said.card };
-    if (origin === 'none' && !card) return { state: 'none', origin, ...refused };
+    // The command ends a card refusal with 2 and a map it cannot read with 1; only the first means there is no card.
+    if (exit === 2 && origin === 'none' && !card) return { state: 'none', origin, ...refused };
     return { state: 'unreadable', origin, parent: agent.parent, ...refused };
   }
 
