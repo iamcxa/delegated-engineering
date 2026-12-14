@@ -377,7 +377,7 @@ test('the minimap has an opaque background of the theme, with the panel open or 
   check('five lanes');
   await press('flow-stage-dev-verify');
   check('panel open');
-  await type('flow-rounds', '2');
+  await type('flow-rounds', '3');
   await press('flow-bar-list');
   check('list open');
   session.closeSheet();
