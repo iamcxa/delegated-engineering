@@ -53,15 +53,27 @@ def committed(base, name):
     return done.stdout
 
 
+def repeated_keys(node, path=""):
+    """The key path of each mapping key that repeats in its own mapping, at any depth of a composed YAML node."""
+    import yaml  # here, so a host without PyYAML reports each closed card instead of crashing the hook
+    found = []
+    if isinstance(node, yaml.MappingNode):
+        keys = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode)]
+        found += [f"{path}.{key}" if path else key for key in sorted({k for k in keys if keys.count(k) > 1})]
+        for key, value in node.value:
+            name = key.value if isinstance(key, yaml.ScalarNode) else "?"
+            found += repeated_keys(value, f"{path}.{name}" if path else name)
+    elif isinstance(node, yaml.SequenceNode):
+        for index, item in enumerate(node.value):
+            found += repeated_keys(item, f"{path}[{index}]")
+    return found
+
+
 def frontmatter(text):
     import yaml  # here, so a host without PyYAML reports each closed card instead of crashing the hook
     found = FRONT.match(text)
-    node = yaml.compose(found[2], Loader=yaml.BaseLoader) if found else None
-    if isinstance(node, yaml.MappingNode):
-        keys = [key.value for key, _ in node.value]
-        repeated = sorted({key for key in keys if keys.count(key) > 1})
-        if repeated:
-            raise ValueError(f"its frontmatter repeats the key {repeated[0]!r}")
+    if found and (repeated := repeated_keys(yaml.compose(found[2], Loader=yaml.BaseLoader))):
+        raise ValueError(f"its frontmatter repeats the key {repeated[0]!r}")
     block = yaml.load(found[2], Loader=yaml.BaseLoader) if found else None
     if not isinstance(block, dict) or not block.get("status"):
         raise ValueError("its frontmatter cannot be read")

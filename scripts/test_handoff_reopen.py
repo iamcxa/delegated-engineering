@@ -265,6 +265,21 @@ class Reopening(Fixture):
         self.assertTrue(archived.exists())
         self.assertEqual(self.head(), head)
 
+    def test_a_repeated_key_below_the_top_level_is_reported_and_nothing_moves(self):
+        self.card(CARD)
+        self.hook()
+        self.close()
+        archived = self.cards / "_archive/task-a.md"
+        archived.write_text(archived.read_text().replace("status: done", "status: done\ngates:\n  version: 1\n  version: 2"))
+        self.save(self.repo)
+        head = self.head()
+        code, err = self.hook()
+        self.assertEqual(code, 2)
+        self.assertIn("docs/dev/task-a", err)
+        self.assertIn("gates.version", err)
+        self.assertTrue(archived.exists())
+        self.assertEqual(self.head(), head)
+
     def plugin_copy(self):
         plugin = self.tmp / "plugin"
         (plugin / "scripts").mkdir(parents=True)
