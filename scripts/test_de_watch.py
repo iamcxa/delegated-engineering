@@ -298,8 +298,9 @@ class Fleet(unittest.TestCase):
         shutil.copytree(ROOT / "watcher", scratch / "watcher")
         program = scratch / "watcher" / "watcher"
         text = program.read_text()
-        self.assertIn("STOPPED_DEFAULT_MIN = 30", text)
-        program.write_text(text.replace("STOPPED_DEFAULT_MIN = 30", "STOPPED_DEFAULT_MIN = 400"))
+        edited = text.replace("STOPPED_DEFAULT_MIN = 30", "STOPPED_DEFAULT_MIN = 400")
+        self.assertNotEqual(edited, text)
+        program.write_text(edited)
         os.environ.update(de_watch.fixed_env(os.environ))
         stopped = lambda root: sorted(c["slug"] for c in de_watch.read_fleet(de_watch.load_watcher(root), NOW)[
             "projects"][0]["open"] if c["stopped"])
