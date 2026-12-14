@@ -179,10 +179,8 @@ When a review rejects a stage's work, it returns to an earlier stage. These fiel
 
 - `feedback-to`: the stage the work returns to. That stage's builder does the returned work.
 - `rounds`: the number of returns allowed before `on-limit` applies.
-- `last-round` (not yet accepted by `de flow`): one extra return, only on findings that each name their fix; what is left goes back to the same reviewer as known limits.
 - `on-limit`: what happens when the returns are used up. Values:
   - `ask`: the first officer asks the Captain and waits for his answer.
-  - `council` (not yet accepted by `de flow`): the question is handed to the council workflow and the stage waits for its verdict; a `his` verdict is put to the Captain.
   - `rethink`: the first officer answers PROTOCOL 10's three questions on the card, then does one of: one last return on findings that each name their fix, back to `scope` to re-align, a question (the council first, PROTOCOL 12), or closing the card as rejected.
   - `close-rejected`: the card closes as rejected, without asking.
 
