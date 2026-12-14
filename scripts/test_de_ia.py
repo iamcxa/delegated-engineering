@@ -134,6 +134,46 @@ class IaTests(unittest.TestCase):
                 self.assertEqual(raised.exception.line, line)
                 self.assertEqual(self.run_de(str(self.root)).returncode, 2)
 
+    def test_an_escaped_pipe_anywhere_in_the_index_exits_two(self):
+        self.write(PRODUCT)
+        for name, text, line in (
+            ('in a Pattern cell', TABLE + r'| Search \| Filters | `design/search` | 680px |' + '\n', 3),
+            ('in a heading', '# Index \\| draft\n' + FULL, 1),
+            ('in prose after the table', FULL + '\nnote \\| x\n', 5),
+        ):
+            with self.subTest(name=name):
+                self.write({INDEX: text})
+                with self.assertRaises(ia.IndexLineError) as raised:
+                    self.found()
+                self.assertEqual(raised.exception.line, line)
+                self.assertEqual(self.run_de(str(self.root)).returncode, 2)
+
+    def test_a_header_naming_two_screens_columns_exits_two(self):
+        self.write(PRODUCT)
+        text = '| Pattern | Screens | Screens |\n| --- | --- | --- |\n| list | `design/list` | `design/other` |\n'
+        self.write({INDEX: text})
+        with self.assertRaises(ia.IndexLineError) as raised:
+            self.found()
+        self.assertEqual(raised.exception.line, 1)
+        self.assertEqual(self.run_de(str(self.root)).returncode, 2)
+
+    def test_every_row_and_separator_has_as_many_cells_as_its_header(self):
+        self.write(PRODUCT)
+        for name, text, line in (
+            ('separator with fewer cells', '| Pattern | Screens | Breakpoints |\n| --- |\n'
+                                           '| list | `design/list` | 600px |\n', 2),
+            ('separator with more cells', '| Pattern | Screens |\n| --- | --- | --- |\n'
+                                          '| list | `design/list` |\n', 2),
+            ('row with fewer cells', TABLE + '| list | `design/list` |\n', 3),
+            ('row with more cells', TABLE + '| list | `design/list` | 600px | extra |\n', 3),
+        ):
+            with self.subTest(name=name):
+                self.write({INDEX: text})
+                with self.assertRaises(ia.IndexLineError) as raised:
+                    self.found()
+                self.assertEqual(raised.exception.line, line)
+                self.assertEqual(self.run_de(str(self.root)).returncode, 2)
+
     def test_headings_and_blank_lines_are_allowed_in_the_index(self):
         self.write({**PRODUCT, INDEX: '# Product IA\n\n## Screens\n\n' + FULL + '\n'})
         self.assertEqual(self.found(), [])

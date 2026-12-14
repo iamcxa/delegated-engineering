@@ -94,11 +94,14 @@ def read_index(text):
     rows = []
     listed = set()
     column = None
+    width = None
     separator_due = False
     for number, line in enumerate(text.split('\n'), 1):
         line = line.rstrip('\r')
         if '<!--' in line:
             raise IndexLineError(number)
+        if '\\|' in line:
+            raise IndexLineError(number, 'an escaped pipe is not allowed in the index')
         if not line.strip() or HEADING.fullmatch(line):
             if separator_due:
                 raise IndexLineError(number, 'a table header must be followed by its separator row')
@@ -110,17 +113,22 @@ def read_index(text):
         cells = cells_of(line)
         if column is None:
             names = [cell.strip() for cell in cells]
-            if 'Screens' not in names:
-                raise IndexLineError(number, 'the table header has no Screens column')
+            if names.count('Screens') != 1:
+                raise IndexLineError(number, 'the table header must name exactly one Screens column')
             column = names.index('Screens')
+            width = len(cells)
             separator_due = True
             continue
         if separator_due:
+            if len(cells) != width:
+                raise IndexLineError(number, 'the separator row must have as many cells as its header')
             if not all(SEPARATOR_CELL.fullmatch(cell) for cell in cells):
                 raise IndexLineError(number, 'a table header must be followed by its separator row')
             separator_due = False
             continue
-        if len(cells) <= column or not SCREEN_ENTRIES.fullmatch(cells[column]):
+        if len(cells) != width:
+            raise IndexLineError(number, 'a table row must have as many cells as its header')
+        if not SCREEN_ENTRIES.fullmatch(cells[column]):
             raise IndexLineError(number, 'a Screens cell holds only entries written as `design/<folder>`, '
                                          'separated by commas')
         listed.update('design/' + name for name in SCREEN_ENTRY.findall(cells[column]))
