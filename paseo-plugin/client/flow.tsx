@@ -140,6 +140,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     const names = flow.stages.map(stage => stage.name);
     const out: ReactNode[] = [];
     const bed = (<View key={id} testID={`flow-lane-${id}`} pointerEvents="none" style={{ ...abs, left: K.LX, top, width: plan.RX - K.LX, height: item.H, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface2 }} />);
+    const hits: { span: number; node: ReactNode }[] = [];
     if (count) out.push(...line('enter', [[K.LX + K.HW, mid], [item.xs[0], mid]], ink));
     flow.stages.forEach((stage, j) => {
       const box = item.pos[j], last = j === count - 1;
@@ -154,11 +155,12 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
         const picked = same(sel, { t: 'ret', wf: id, stage: stage.name });
         const near = !sel || (sel.wf === id && 'stage' in sel && sel.stage === stage.name);
         const w = picked ? 4.5 : open ? 2.5 : 1.5, color = open || near ? c.foreground : c.border;
-        out.push(
+        hits.push({ span: from - to, node:
           <Pressable key={`arc-${j}`} testID={`flow-arc-${id}-${stage.name}`} disabled={locked} accessibilityRole="button" accessibilityLabel={`${stage.name} 不過就退回 ${stage['feedback-to']}`}
             onPress={pick({ t: 'ret', wf: id, stage: stage.name })}
             style={{ ...abs, left: to - w / 2, top: under + 9, width: from - to + w, height: 12, borderLeftWidth: w, borderRightWidth: w, borderBottomWidth: w, borderColor: color,
-              borderStyle: open ? 'dashed' : 'solid', borderBottomLeftRadius: 12, borderBottomRightRadius: 12 }} />,
+              borderStyle: open ? 'dashed' : 'solid', borderBottomLeftRadius: 12, borderBottomRightRadius: 12 }} /> });
+        out.push(
           <View key={`arc-from-${j}`} pointerEvents="none" style={{ ...abs, left: from - w / 2, top: under, width: 0, height: 9, borderLeftWidth: w, borderColor: color, borderStyle: open ? 'dashed' : 'solid' }} />,
           head(`arc-tip-${j}`, [to, under], 'up', color),
         );
@@ -187,6 +189,8 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
         </Pressable>,
       );
     });
+    // Arcs ending on one stage share their left end: the longer is drawn first so each shorter one stays clickable above it.
+    out.unshift(...hits.sort((a, b) => b.span - a.span).map(hit => hit.node));
     if (count) {
       out.push(
         <Pressable key="slot" testID={`flow-slot-${id}`} disabled={locked} accessibilityRole="button" accessibilityLabel="新增階段" onPress={() => session.openDialog('stage', id)}
@@ -634,10 +638,10 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
 
   function compare() {
     if (!ui.compare) return null;
-    const rows = session.compareRows, waiting = rows.filter(row => row.clash && !ui.choice[row.index]).length;
+    const rows = session.compareRows, waiting = rows.filter(row => row.clash && !session.choice(row)).length;
     const cell = (child: ReactNode, flex: number, head = false) => <View style={{ flex, paddingVertical: head ? 5 : 6, paddingHorizontal: 8, borderWidth: 0.5, borderColor: c.border, backgroundColor: head ? c.surface2 : undefined }}>{typeof child === 'string' ? <Text style={head ? { ...small, fontWeight: '600' } : small}>{child}</Text> : child}</View>;
     const pickOne = (row: (typeof rows)[number], pick: 'mine' | 'file', label: string) => (
-      <Pressable testID={`flow-compare-${pick}-${row.index}`} accessibilityRole="radio" aria-checked={ui.choice[row.index] === pick} onPress={() => session.choose(row.index, pick)}><Text style={small}>{ui.choice[row.index] === pick ? '◉' : '◯'} {label}</Text></Pressable>
+      <Pressable testID={`flow-compare-${pick}-${row.index}`} accessibilityRole="radio" aria-checked={session.choice(row) === pick} onPress={() => session.choose(row.index, pick)}><Text style={small}>{session.choice(row) === pick ? '◉' : '◯'} {label}</Text></Pressable>
     );
     return (
       <View testID="flow-compare" pointerEvents="box-none" style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, zIndex: 12 }}>

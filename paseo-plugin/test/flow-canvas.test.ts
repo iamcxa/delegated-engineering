@@ -347,7 +347,9 @@ test('every exit shows a limit, a dash where it has none, in the panel and in th
     await press(stage);
     assert.ok(limits().every(Boolean), limits().join('|'));
     assert.deepEqual([limits()[0], limits()[2], dimmed()], ['—', '—', 0.55]);
-    assert.equal(readable(byId(draw(), 'flow-why')[0]).trim(), why);
+    assert.equal(count('flow-why'), 1, why);
+    assert.deepEqual(['flow-limit-open', 'flow-ret-open'].map(id => (byId(draw(), id)[0].props as { disabled?: boolean }).disabled), [true, stage === 'flow-stage-bare-start' ? true : false]);
+    assert.equal(byId(draw(), 'flow-rounds')[0].props.editable, stage !== 'flow-stage-bare-start');
     await press('flow-panel-expand');
     assert.deepEqual([count('flow-full'), count('flow-exit-table'), count('flow-panel')], [1, 1, 0]);
     assert.ok(limits().every(Boolean), limits().join('|'));
@@ -596,3 +598,111 @@ for (const [name, lose, blind] of [['the reply is lost', true, false], ['the pag
     assert.deepEqual([session.draft, session.canSave], [[], false]);
   });
 }
+
+const shownOf = (stages: Record<string, unknown>[]): Shown => ({ state: 'shown', project: 'demo', unreadable: [], committed: [], digests: { 'docs/dev/README.md': digest('a') },
+  workflows: [{ name: 'dev', path: 'docs/dev/README.md', lines: [], stages: stages as FlowWorkflow['stages'] }] });
+const loop = (extra: Record<string, unknown> = {}) => shownOf([{ name: 'start', initial: true }, { name: 'build' }, { name: 'verify', 'feedback-to': 'build', rounds: '2', 'on-limit': 'ask', ...extra }, { name: 'done', terminal: true }]);
+const changedPages = (...tells: (string | undefined)[]) => {
+  const next = loop();
+  next.digests = { 'docs/dev/README.md': digest('c') };
+  tells.forEach(tell => { if (tell !== undefined) next.workflows[0].stages[2].tell = tell; });
+  return next;
+};
+
+test('a compare choice belongs to the field and the values it was made on: cancelling an item does not pass its choice to the next', async t => {
+  const first = loop({ tell: 'old' });
+  const theirs = loop({ tell: 'theirs', rounds: '9' });
+  theirs.digests = { 'docs/dev/README.md': digest('c') };
+  const { rpc, saves } = standIn(first, [{ state: 'refused-changed', pages: [{ path: 'docs/dev/README.md', text: 'x' }] }, { state: 'saved', problems: [] }], [theirs]);
+  const { session, press, type } = await screen(rpc);
+  await press('flow-stage-dev-verify');
+  await type('flow-rounds', '3');
+  await type('flow-tell', 'mine', 'onBlur');
+  await session.save();
+  await press('flow-strip-compare');
+  assert.deepEqual(session.compareRows.map(row => row.clash), [true, true]);
+  await press('flow-compare-mine-0');
+  await press('flow-compare-back');
+  await press('flow-strip-compare');
+  session.cancelItem(0);
+  assert.deepEqual(session.draft.map(action => action.kind), ['tell']);
+  assert.equal(session.compareRows[0].clash, true);
+  await session.applyCompare();
+  assert.deepEqual([saves.length, session.ui.compare], [1, true]);
+});
+
+test('a drawn return line is compared with the message it clears: a message added to the file meanwhile is a clash, not erased', async t => {
+  const theirs = loop();
+  theirs.digests = { 'docs/dev/README.md': digest('c') };
+  theirs.workflows[0].stages[2].tell = 'added by hand';
+  const { rpc, saves } = standIn(loop(), [{ state: 'refused-changed', pages: [{ path: 'docs/dev/README.md', text: 'x' }] }, { state: 'saved', problems: [] }], [theirs]);
+  const { session, press, pick } = await screen(rpc);
+  await press('flow-stage-dev-verify');
+  await pick('flow-ret', 'start');
+  await session.save();
+  assert.deepEqual(session.compareRows.map(row => row.clash), [true]);
+  await press('flow-strip-compare');
+  await session.applyCompare();
+  assert.deepEqual([saves.length, session.ui.compare], [1, true]);
+  await press('flow-compare-file-0');
+  await press('flow-compare-apply');
+  assert.deepEqual([saves.length, session.draft], [1, []]);
+  assert.equal(session.workflows[0].stages[2].tell, 'added by hand');
+});
+
+test('a conflict stays pending when the reading after a refusal fails and is retried: the draft is never saved over the changed file', async t => {
+  const theirs = loop({ rounds: '9' });
+  theirs.digests = { 'docs/dev/README.md': digest('c') };
+  const answers: FlowReadResult[] = [loop(), theirs];
+  let reads = 0;
+  const saves: unknown[] = [];
+  const rpc: FlowRpc = {
+    read: async () => { reads += 1; if (reads === 2) throw new Error('down'); return answers[reads === 1 ? 0 : 1]; },
+    save: async (changes, digests) => { saves.push({ changes, digests }); return { state: 'refused-changed', pages: [{ path: 'docs/dev/README.md', text: 'x' }] } as FlowSaveResult; },
+  };
+  const { session, press, type, count } = await screen(rpc);
+  await press('flow-stage-dev-verify');
+  await type('flow-rounds', '3');
+  await session.save();
+  assert.deepEqual([session.ui.stale, session.canSave], [true, false]);
+  await press('flow-reread');
+  assert.deepEqual([session.ui.changed, session.canSave, count('flow-strip-compare'), session.compareRows.map(row => row.clash)], [true, false, 1, [true]]);
+  assert.equal(saves.length, 1);
+});
+
+test('undo takes back only the last pick: two picks of one field are two items', async t => {
+  const { session, press, pick } = await screen(standIn(loop({ 'on-limit': undefined, rounds: '3' }), []).rpc);
+  await press('flow-stage-dev-verify');
+  await pick('flow-limit', 'ask');
+  await pick('flow-limit', 'close-rejected');
+  assert.deepEqual(session.draft.map(action => ('value' in action ? action.value : '')), ['ask', 'close-rejected']);
+  await press('flow-bar-undo');
+  assert.deepEqual(session.draft.map(action => ('value' in action ? action.value : '')), ['ask']);
+});
+
+test('a lane added to the five pages sits where the tool will put it, so a save does not move it', async t => {
+  const { root, session } = await opened(t, fivePages);
+  await session.load();
+  session.openDialog('flow');
+  session.setDialogName('dev-test');
+  session.submitDialog();
+  const drawn = session.workflows.map(flow => flow.name);
+  de(root, 'add', 'dev-test');
+  assert.deepEqual(drawn, listing(root).workflows.map(flow => flow.name));
+});
+
+test('return arcs that end on one stage each keep a click area of their own', async t => {
+  const long = shownOf([{ name: 'start', initial: true }, { name: 'build' }, { name: 'verify', 'feedback-to': 'build', rounds: '2', 'on-limit': 'ask' }, { name: 'learn', 'feedback-to': 'build', rounds: '2', 'on-limit': 'ask' }, { name: 'done', terminal: true }]);
+  const { draw } = await screen(standIn(long, []).rpc);
+  const arcs = all(draw(), element => /^flow-arc-dev-/.test(String(element.props.testID))).map(element => {
+    const style = element.props.style as { left: number; width: number };
+    return { id: String(element.props.testID), from: style.left, to: style.left + style.width };
+  });
+  assert.equal(arcs.length, 2);
+  // Later in the tree draws on top: a point of an arc is its own when no later arc holds it.
+  arcs.forEach((arc, at) => {
+    const later = arcs.slice(at + 1);
+    const own = [arc.from + 1, (arc.from + arc.to) / 2, arc.to - 1].some(x => !later.some(other => x >= other.from && x <= other.to));
+    assert.ok(own, arc.id);
+  });
+});

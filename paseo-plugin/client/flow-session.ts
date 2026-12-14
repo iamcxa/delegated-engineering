@@ -16,7 +16,7 @@ export function applyAction(flows: FlowWorkflow[], action: FlowAction): FlowWork
   if (action.kind === 'add') {
     if (flows.some(flow => flow.name === action.workflow)) return 'taken';
     const made: FlowWorkflow = { name: action.workflow, path: pageOf(action.workflow), stages: [{ name: 'start', initial: true }, { name: 'done', terminal: true }], lines: [] };
-    return [...flows, made].sort((a, b) => (a.path < b.path ? -1 : 1));
+    return [...flows, made].sort((a, b) => (a.name < b.name ? -1 : 1));
   }
   const flow = flows.find(item => item.name === action.workflow);
   if (!flow) return 'gone';
@@ -117,10 +117,10 @@ export type FlowUi = {
   sel: FlowSel | null; full: boolean; shut: Record<string, boolean>; menu: string | null;
   sheet: false | 'list' | 'save'; confirmDiscard: boolean; dialog: FlowDialog | null; legend: boolean; help: boolean;
   typing: { field: 'rounds' | 'tell'; text: string } | null; rowError: { rounds?: string; tell?: string };
-  changed: boolean; compare: boolean; choice: Record<number, 'mine' | 'file'>; confirmReread: boolean;
+  changed: boolean; compare: boolean; choice: Record<string, 'mine' | 'file'>; confirmReread: boolean;
   k: number; tx: number; ty: number; note: FlowNote | null; busy: boolean; stale: boolean;
 };
-export type CompareRow = { index: number; what: string; mine: string; file: string; same: boolean; clash: boolean };
+export type CompareRow = { index: number; key: string; what: string; mine: string; file: string; same: boolean; clash: boolean };
 
 const targetOf = (action: FlowAction) => `${action.kind}/${action.workflow}/${'stage' in action ? action.stage : ''}`;
 const stageIn = (flows: FlowWorkflow[], wf: string, stage: string) => flows.find(flow => flow.name === wf)?.stages.find(item => item.name === stage);
@@ -131,6 +131,15 @@ function heldBy(flows: FlowWorkflow[], action: FlowAction): string | undefined {
   if (action.kind === 'stage') return stage ? '有' : undefined;
   return action.kind === 'back-to' ? stage?.['feedback-to'] : action.kind === 'rounds' ? stage?.rounds : action.kind === 'on-limit' ? stage?.['on-limit'] : stage?.tell;
 }
+const tellOf = (flows: FlowWorkflow[], action: FlowAction) => {
+  const stage = 'stage' in action ? stageIn(flows, action.workflow, action.stage) : undefined;
+  return stage?.['feedback-to'] === undefined ? undefined : `${stage['feedback-to']}\n${stage.tell ?? ''}`;
+};
+const shownBack = (value: string | undefined) => {
+  if (value === undefined) return '未設定';
+  const [to, ...tell] = value.split('\n');
+  return tell.join('\n') ? `${to}，說明「${tell.join('\n')}」` : `${to}，沒有說明`;
+};
 const wantedBy = (action: FlowAction) => (action.kind === 'back-to' ? action.to : action.kind === 'rounds' ? action.rounds
   : action.kind === 'on-limit' ? action.value : action.kind === 'tell' ? action.text.trim() : '有');
 const shown = (action: FlowAction, value: string | undefined) => (value === undefined ? (action.kind === 'add' || action.kind === 'stage' ? '檔案裡沒有' : '未設定')
@@ -163,6 +172,8 @@ export class FlowSession {
   private rpc: FlowRpc;
   private changed: () => void;
   private reading = false;
+  // A save was refused because a page changed, and the reading after it did not arrive.
+  private conflict = false;
   private loads = 0;
   private placed = false;
   private pan: { x: number; y: number; tx: number; ty: number; moved: boolean } | undefined;
@@ -250,6 +261,14 @@ export class FlowSession {
       const read = await this.rpc.read();
       if (this.read?.state === 'shown' && read.state !== 'shown') throw new Error('no listing');
       if (mine !== this.loads) return false;
+      if (this.conflict && read.state === 'shown' && this.read?.state === 'shown') {
+        this.conflict = false;
+        this.theirs = read;
+        this.failed = false;
+        this.ui = { ...this.ui, stale: false, busy: false, changed: true, compare: false, choice: {}, confirmReread: false, help: false, ...(this.ui.note?.kind === 'unknown' ? { note: null } : {}) };
+        this.changed();
+        return true;
+      }
       this.read = read;
       this.theirs = undefined;
       this.failed = false;
@@ -281,13 +300,13 @@ export class FlowSession {
     try { if (await this.load()) this.set({ note: this.say({ kind: 'done', text: '已重新讀取' }) }); } finally { this.reading = false; }
   }
 
-  // One unsaved change. A change to the thing the last one changed takes its place, so a field
-  // edited twice in a row is one item of the list.
+  // One unsaved change. A typed field edited twice in a row is one item of the list; each pick of a
+  // picker is its own item, so undo takes back one pick.
   private change(action: FlowAction, patch: Partial<FlowUi> = {}) {
     if (!this.ready || this.locked) return false;
     const last = this.draft.at(-1);
     const before = this.draft.length;
-    this.setDraft([...(last && targetOf(last) === targetOf(action) ? this.draft.slice(0, -1) : this.draft), action], { menu: null, ...patch });
+    this.setDraft([...(last && action.kind !== 'back-to' && action.kind !== 'on-limit' && targetOf(last) === targetOf(action) ? this.draft.slice(0, -1) : this.draft), action], { menu: null, ...patch });
     return this.draft.length >= before && this.draft.at(-1) === action;
   }
   private drop(kinds: FlowAction['kind'][]) {
@@ -396,7 +415,10 @@ export class FlowSession {
     }
     if (done?.state === 'refused-changed') {
       const theirs = await this.rpc.read().catch(() => undefined);
-      if (theirs?.state !== 'shown') return this.set({ busy: false, stale: true });
+      if (theirs?.state !== 'shown') {
+        this.conflict = true;
+        return this.set({ busy: false, stale: true });
+      }
       this.theirs = theirs;
       return this.set({ busy: false, changed: true, choice: {}, confirmReread: false });
     }
@@ -412,13 +434,23 @@ export class FlowSession {
     const theirs = this.theirs?.workflows;
     if (!theirs) return [];
     return this.draft.map((action, index) => {
-      const was = heldBy(this.base, action), file = heldBy(theirs, action), mine = wantedBy(action);
-      return { index, what: describe(action).replace(/ 改成 .*$/, ''), mine: shown(action, mine), file: shown(action, file), same: file === was, clash: file !== was && file !== mine };
+      // Drawing a return line to another stage also clears its message, so the message is part of what is compared.
+      const withTell = action.kind === 'back-to';
+      const state = (flows: FlowWorkflow[]) => (withTell ? tellOf(flows, action) : heldBy(flows, action));
+      const was = state(this.base), file = state(theirs);
+      const left = applyAction(theirs, action);
+      const mine = withTell ? (typeof left === 'string' ? file : tellOf(left, action)) : wantedBy(action);
+      const show = (value: string | undefined) => (withTell ? shownBack(value) : shown(action, value));
+      return { index, key: `${targetOf(action)}|${was}|${mine}|${file}`, what: describe(action).replace(/ 改成 .*$/, ''), mine: show(mine), file: show(file), same: file === was, clash: file !== was && file !== mine };
     });
   }
   openCompare() { if (this.theirs) this.set({ compare: true }); }
   closeCompare() { this.set({ compare: false }); }
-  choose(index: number, pick: 'mine' | 'file') { this.set({ choice: { ...this.ui.choice, [index]: pick } }); }
+  choice(row: CompareRow) { return this.ui.choice[row.key]; }
+  choose(index: number, pick: 'mine' | 'file') {
+    const row = this.compareRows[index];
+    if (row) this.set({ choice: { ...this.ui.choice, [row.key]: pick } });
+  }
   private takeTheirs(draft: FlowAction[]) {
     if (!this.theirs) return;
     this.read = this.theirs;
@@ -426,8 +458,9 @@ export class FlowSession {
     this.setDraft(draft, { changed: false, compare: false, choice: {}, confirmReread: false, sheet: false });
   }
   async applyCompare() {
-    if (this.compareRows.some(row => row.clash && !this.ui.choice[row.index])) return;
-    this.takeTheirs(this.draft.filter((_, index) => this.ui.choice[index] !== 'file'));
+    const rows = this.compareRows;
+    if (rows.some(row => row.clash && !this.choice(row))) return;
+    this.takeTheirs(this.draft.filter((_, index) => !rows[index] || this.choice(rows[index]) !== 'file'));
     await this.save();
   }
   askReread() { if (this.draft.length) this.set({ confirmReread: true }); else this.takeFile(); }
