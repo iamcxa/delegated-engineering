@@ -8,6 +8,10 @@ trunk: main
 extensions: [progress]
 state: .spacedock-state
 generated-from: delegated-engineering@0.7.0
+input-carries: ["title", "pr"]
+input-from: ["dev/review", "person"]
+output-results: ["PASSED", "REJECTED"]
+output-hands-back: "the pull request reviewed on its head, with one list of findings each disposed of"
 stages:
   defaults:
     concurrency: 2
