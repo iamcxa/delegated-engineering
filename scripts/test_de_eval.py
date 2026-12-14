@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,31 @@ class EvalCheck(unittest.TestCase):
             result = subprocess.run([str(DE), 'eval', 'check', str(CASE), str(project)], text=True, capture_output=True, env=env)
             self.assertEqual(result.returncode, 2)
             self.assertFalse(json.loads(result.stdout)['pass'])
+
+
+class Unreadable(unittest.TestCase):
+    def assert_unreadable(self, case, project, setup=None):
+        r = subprocess.run([sys.executable, str(DE), 'eval', 'check', case, project],
+                           text=True, capture_output=True, preexec_fn=setup)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertFalse(json.loads(r.stdout)['pass'])
+
+    def test_relative_case_from_removed_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gone = Path(tmp) / 'gone'
+            gone.mkdir()
+
+            def setup():
+                os.chdir(gone)
+                os.rmdir(gone)
+            self.assert_unreadable('evals/empty-plan-card', tmp, setup)
+
+    def test_symlink_loop_case_or_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp) / 'loop'
+            loop.symlink_to(loop)
+            self.assert_unreadable(str(loop), tmp)
+            self.assert_unreadable(str(CASE), str(loop))
 
 
 if __name__ == '__main__':
