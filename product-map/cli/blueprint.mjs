@@ -202,9 +202,12 @@ function progressRoot() {
   return process.env.PASEO_AGENT_CWD && subagent ? gitRoot(process.env.PASEO_AGENT_CWD) : root
 }
 
-// The events of the current run of this workspace, as Progress picks them: it keeps each run file in
+const lastRunStart = (events) => events.findLastIndex((event) => event.type === 'run.start')
+const fromLastRun = (events) => events.slice(Math.max(lastRunStart(events), 0))
+
+// The run-file events this workspace shows, as Progress picks them. Progress keeps each run file in
 // ~/.local/state/paseo-progress. Ticket ids start at T01 again in every run; question ids do not.
-function currentRun(root) {
+function workspaceEvents(root) {
   const real = realpathSync(root)
   const file = join(homedir(), '.local', 'state', 'paseo-progress', `${basename(real)}-${createHash('sha1').update(real).digest('hex').slice(0, 8)}`, 'progress.jsonl')
   let text = ''
@@ -213,9 +216,34 @@ function currentRun(root) {
     try { const event = JSON.parse(line); return event?.v === 1 ? [event] : [] } catch { return [] }
   })
   const workspace = /^wks_[a-f0-9]{16}$/.test(process.env.PASEO_WORKSPACE_ID ?? '') ? process.env.PASEO_WORKSPACE_ID : undefined
-  const fork = workspace ? events.findIndex((event) => event.ws === workspace) : -1
-  const own = events.filter((event, index) => (fork < 0 ? !event.ws : event.ws === workspace || (!event.ws && index < fork)))
-  return own.slice(Math.max(own.findLastIndex((event) => event.type === 'run.start'), 0))
+  const forks = new Map()
+  events.forEach((event, index) => { if (event.ws && !forks.has(event.ws)) forks.set(event.ws, index) })
+  const fork = forks.get(workspace)
+  if (fork !== undefined) return events.filter((event, index) => event.ws === workspace || (!event.ws && index < fork))
+  const folder = events.filter((event) => !event.ws)
+  if (!workspace) return folder
+  // A workspace with no line of its own loses the folder's run once another one carried it on, or it finished.
+  const run = fromLastRun(folder)
+  const runStart = run[0]?.type === 'run.start' ? events.indexOf(run[0]) : -1
+  const carriedOn = [...forks.values()].some((index) => index > runStart && events[index].type !== 'run.start')
+  return carriedOn || (run.some((event) => event.type === 'run.finish') && forks.size > 0) ? [] : folder
+}
+
+const currentRun = (root) => fromLastRun(workspaceEvents(root))
+
+// A question's own ask line, the run that holds it, and what was recorded for it since. Null when not seen.
+function findQuestion(events, id) {
+  const at = events.findLastIndex((event) => event.type === 'question.ask' && event.id === id)
+  if (at < 0) return null
+  const later = events.slice(at + 1)
+  const next = later.findIndex((event) => event.type === 'run.start')
+  return {
+    ask: events[at],
+    run: events.slice(Math.max(lastRunStart(events.slice(0, at)), 0), next < 0 ? undefined : at + 1 + next),
+    answer: later.find((event) => event.type === 'question.answer' && event.id === id),
+    removed: later.some((event) => event.type === 'question.remove' && event.id === id),
+    leftBehind: next >= 0,
+  }
 }
 
 // see docs/adr/0011-card-records-are-progress-records.md
@@ -1020,28 +1048,29 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!ticket) refuse('No ticket for this card in the current run. Nothing was written; add one first.', cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`), 2, { card: target })
     if (!title || !question) refuse('card ask needs a title and a question.', cmd('card ask', `"title" "question" --recommend A ${flag('card', target.id)}`))
     const seconds = flags.has('timeout') ? Number(flags.get('timeout')) : DEFAULT_WAIT_SECONDS
-    if (!(seconds > 0)) refuse('--timeout must be a number of seconds above 0.', show)
+    if (!(Number.isFinite(seconds) && seconds > 0)) refuse('--timeout must be a number of seconds above 0.', show)
     const options = (flags.get('option') ?? []).map((option) => `--option=${option}`)
     const recommend = flags.has('recommend') ? [`--recommend=${flags.get('recommend')}`] : []
     const asked = progress(['question', 'ask', `--ticket=${ticket.id}`, ...options, ...recommend, '--', title, question], /^Asked (Q\d+) /)
     const about = { card: target, question: asked.id, ticket: ticket.id }
     // paseo-progress checks only that the ticket id exists, and a run started since the read above hands ids out again.
-    if (!cardRecords(currentRun(root), target.id).questions.some((item) => item.id === asked.id)) {
-      const removed = spawnSync('paseo-progress', ['question', 'remove', asked.id], { cwd: root, encoding: 'utf8' })
-      const undone = removed.status === 0 ? `${asked.id} was withdrawn.` : `${asked.id} could not be withdrawn: ${`${removed.stdout}${removed.stderr}`.trim() || removed.error?.message}`
-      refuse(`A new run started while ${asked.id} was asked, so it is not on this card. ${undone} Add a ticket in this run, then ask again.`, cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`), 2, about)
+    const landed = findQuestion(workspaceEvents(root), asked.id)
+    const source = landed?.run.reduce((held, event) => (/^ticket\.(add|update)$/.test(event.type) && event.id === ticket.id && event.source !== undefined ? event.source.path : held), undefined)
+    if (source !== sourceOf(target.id)) {
+      const other = [...map.cards.keys()].find((id) => sourceOf(id) === source)
+      const card = other ? { id: other, name: map.cards.get(other).text } : null
+      const answer = landed?.answer ? { answer: answerOf(landed.ask, landed.answer) } : {}
+      refuse(`A new run started while ${asked.id} was asked, and it landed on ${ticket.id} of ${card ? card.name : 'no card'}, not of ${target.name}. It is left there.`, card ? cmd('card show', flag('card', card.id)) : 'paseo-progress show', 2, { ...about, landed: { card, ticket: ticket.id }, ...answer })
     }
     if (flags.get('wait') !== true) return { code: 0, out: { ...about, progress: asked.said, next: show } }
 
     console.error(`Asked ${asked.id} on ${target.name} (${target.id}); waiting up to ${seconds} seconds for the answer.`)
     const deadline = Date.now() + seconds * 1000
     for (;;) {
-      const run = currentRun(root)
-      const at = run.findLastIndex((event) => event.type === 'question.ask' && event.id === asked.id)
-      if (at < 0) refuse(`A new run started, so ${asked.id} has no answer. Ask again in this run.`, show, 2, about)
-      const closed = run.slice(at + 1).find((event) => (event.type === 'question.answer' || event.type === 'question.remove') && event.id === asked.id)
-      if (closed?.type === 'question.remove') refuse(`${asked.id} was withdrawn, so it has no answer.`, show, 2, about)
-      if (closed) return { code: 0, out: { ...about, answer: answerOf(run[at], closed), next: show } }
+      const found = findQuestion(workspaceEvents(root), asked.id)
+      if (found?.answer) return { code: 0, out: { ...about, answer: answerOf(found.ask, found.answer), next: show } }
+      if (found?.removed) refuse(`${asked.id} was withdrawn, so it has no answer.`, show, 2, about)
+      if (!found || found.leftBehind) refuse(`A new run started, so ${asked.id} has no answer. Ask again in this run.`, show, 2, about)
       if (Date.now() >= deadline) refuse(`Timed out: ${asked.id} is still open.`, show, 3, about)
       await new Promise((done) => setTimeout(done, WAIT_POLL_MS))
     }

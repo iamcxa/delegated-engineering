@@ -17,8 +17,9 @@ const { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } = re
 const { createHash } = require('node:crypto')
 const { basename, join, relative } = require('node:path')
 const argv = process.argv.slice(2)
-const name = argv[0] === 'start' ? 'start' : argv.slice(0, 2).join(' ')
-const args = argv.slice(name === 'start' ? 1 : 2)
+const single = ['start', 'finish'].includes(argv[0])
+const name = single ? argv[0] : argv.slice(0, 2).join(' ')
+const args = argv.slice(single ? 1 : 2)
 const flags = {}
 const words = []
 for (let i = 0, literal = false; i < args.length; i++) {
@@ -38,6 +39,7 @@ const count = (type, prefix, pad, among = run) => prefix + String(among.filter((
 const write = (event, said) => { appendFileSync(file, JSON.stringify({ v: 1, ts: new Date().toISOString(), ws: process.env.PASEO_WORKSPACE_ID, ...event }) + '\\n'); console.log(said) }
 const fail = (said) => { console.log(said); process.exit(1) }
 if (name === 'start') write({ type: 'run.start', title: words[0] }, 'Started run: ' + words[0])
+else if (name === 'finish') write({ type: 'run.finish', outcome: words[0] }, 'Finished')
 else if (name === 'ticket add') {
   const id = count('ticket.add', 'T', 2)
   write({ type: 'ticket.add', id, title: words[0], estimateMin: Number(flags.estimate[0]), source: flags.source && { path: flags.source[0] } }, 'Added ' + id + ': ' + words[0])
@@ -83,7 +85,7 @@ function worktree() {
 const env = (agent, more) => ({ HOME: home, PATH: `${bin}${delimiter}${process.env.PATH}`, ...(agent ? { PASEO_AGENT_ID: agent } : {}), ...more })
 const parse = (stdout) => { try { return JSON.parse(stdout) } catch { return undefined } }
 function cli(cwd, agent, args, more) {
-  const result = spawnSync(process.execPath, [script, '--map', map, 'card', ...args], { cwd, env: env(agent, more), encoding: 'utf8' })
+  const result = spawnSync(process.execPath, [script, '--map', map, 'card', ...args], { cwd, env: env(agent, more), encoding: 'utf8', timeout: 20000 })
   return { code: result.status, out: parse(result.stdout), stdout: result.stdout, stderr: result.stderr }
 }
 const progress = (cwd, args, more) => spawnSync('paseo-progress', args, { cwd, env: env(undefined, more), encoding: 'utf8' })
@@ -107,7 +109,7 @@ function waiting(cwd, agent, args) {
   const done = new Promise((resolve) => child.on('close', (code) => resolve({ code, out: parse(stdout) })))
   // A command that ends before it asks must fail the case, not hang it.
   const asked = Promise.race([new Promise((resolve) => child.stderr.once('data', resolve)), done])
-  return { done, asked }
+  return { child, done, asked }
 }
 
 test('each agent binds its own card, and each card shows only its own records', () => {
@@ -283,25 +285,80 @@ function interleaved(before, then = '') {
 }
 const askA = (cwd, more) => cli(cwd, 'agent-roll', ['ask', 'choose', 'Which?', '--recommend', 'yes', '--card', 'card-a'], more)
 
-test('a question that a new run would put on another card is withdrawn, exit 2', () => {
+const rollOver = (source) => ["start 'next run'", `ticket add --estimate=5 ${source} -- other`]
+
+test('a question that a new run puts on another card stays there with its answer, exit 2 names it', () => {
   const cwd = worktree()
   cli(cwd, 'agent-roll', ['step', 'old', '--estimate', '5', '--card', 'card-a'])
-  const asked = askA(cwd, interleaved(["start 'next run'", 'ticket add --estimate=5 --source=blueprint:CARD-B -- other']))
+  const asked = askA(cwd, interleaved(rollOver('--source=blueprint:CARD-B'), 'question answer Q1 yes'))
   assert.equal(asked.code, 2)
-  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-b']).questions, [])
-  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-a']).questions, [])
-  assert.equal(events(cwd).at(-1).type, 'question.remove')
-  assert.equal(spawnSync('sh', ['-c', asked.out.next], { cwd, env: env('agent-roll') }).status, 0)
-  assert.equal(askA(cwd).code, 0)
+  assert.equal(asked.out.question, 'Q1')
+  assert.deepEqual(asked.out.landed, { card: { id: 'card-b', name: 'Card B' }, ticket: 'T01' })
+  assert.equal(asked.out.answer.choice, 'yes')
+  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-b']).questions.map((q) => [q.id, q.answer.choice]), [['Q1', 'yes']])
+  assert.ok(!events(cwd).some((e) => e.type === 'question.remove'))
 })
 
-test('a question that a new run leaves behind right after it is asked exits 2', () => {
+test('a question that lands on a ticket of no card stays there, exit 2', () => {
+  const cwd = worktree()
+  cli(cwd, 'agent-roll', ['step', 'old', '--estimate', '5', '--card', 'card-a'])
+  const asked = askA(cwd, interleaved(rollOver('')))
+  assert.equal(asked.code, 2)
+  assert.deepEqual(asked.out.landed, { card: null, ticket: 'T01' })
+  assert.equal(events(cwd).at(-1).type, 'question.ask')
+})
+
+test('a question that reached its card is kept when a new run starts right after', () => {
   const cwd = worktree()
   cli(cwd, 'agent-roll', ['step', 'old', '--estimate', '5', '--card', 'card-a'])
   const asked = askA(cwd, interleaved([], "start 'next run'"))
+  assert.equal(asked.code, 0)
+  assert.ok(!events(cwd).some((e) => e.type === 'question.remove'))
+})
+
+test('--wait takes an answer recorded just before a new run started', async () => {
+  const cwd = worktree()
+  cli(cwd, 'agent-then', ['use', 'card-a'])
+  cli(cwd, 'agent-then', ['step', 'mine', '--estimate', '5'])
+  const wait = waiting(cwd, 'agent-then', ['choose', 'Which?', '--recommend', 'yes'])
+  await wait.asked
+  wait.child.kill('SIGSTOP')
+  progress(cwd, ['question', 'answer', 'Q1', 'yes'])
+  progress(cwd, ['start', 'next run'])
+  wait.child.kill('SIGCONT')
+  const { code, out } = await wait.done
+  assert.equal(code, 0)
+  assert.equal(out.answer.choice, 'yes')
+})
+
+test('a workspace does not see a folder run that another workspace carried on or that finished without it', () => {
+  const one = { PASEO_WORKSPACE_ID: 'wks_1111111111111111' }
+  const two = { PASEO_WORKSPACE_ID: 'wks_2222222222222222' }
+  const folderStep = (cwd) => cli(cwd, 'agent-view', ['step', 'folder ticket', '--estimate', '5', '--card', 'card-a']).out.ticket
+  const seen = (cwd) => show(cwd, 'agent-view', ['--card', 'card-a'], two).tickets.map((t) => t.title)
+
+  const carried = worktree()
+  folderStep(carried)
+  assert.deepEqual(seen(carried), ['folder ticket'])
+  cli(carried, 'agent-view', ['step', 'carried on', '--estimate', '5', '--card', 'card-a'], one)
+  assert.deepEqual(seen(carried), [])
+
+  const finished = worktree()
+  progress(finished, ['start', 'folder run'])
+  progress(finished, ['start', 'other workspace'], one)
+  const ticket = folderStep(finished)
+  assert.deepEqual(seen(finished), ['folder ticket'])
+  progress(finished, ['ticket', 'update', ticket, '--status=done'])
+  assert.equal(progress(finished, ['finish', 'all done']).status, 0)
+  assert.deepEqual(seen(finished), [])
+})
+
+test('a --timeout that never ends is refused before anything is asked', () => {
+  const cwd = worktree()
+  cli(cwd, 'agent-inf', ['step', 'mine', '--estimate', '5', '--card', 'card-a'])
+  const asked = cli(cwd, 'agent-inf', ['ask', 'choose', 'Which?', '--recommend', 'yes', '--card', 'card-a', '--wait', '--timeout', 'Infinity'])
   assert.equal(asked.code, 2)
-  assert.equal(asked.out.question, 'Q1')
-  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-a']).questions, [])
+  assert.ok(!events(cwd).some((e) => e.type === 'question.ask'))
 })
 
 // Ids under concurrent writes are Progress's lock, which the stand-in does not have.

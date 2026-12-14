@@ -14,7 +14,7 @@ Trials on 2026-12-14 against Progress 1.22.3 with a scratch home: writing throug
 
 ## Decision
 
-**Words:** 「我們先不要把這件事情綁得那麼死。我們暫時先留着 Progress。我們這個模式先都付到合理了，我們再往下走」 and 「我們現在用 follow up，不是永久的…不代表我們要永久支援 follow up 這一件事情。如果確定沒有問題，我就籤 A」 — the Captain, 2026-12-14; the second signs the plan whose ruling is the rule below
+**Words:** Kent, 2026-12-14, Progress Q573/Q575/Q577 (private record)
 
 **Options considered:**
 - the card's records are Progress records, written through `paseo-progress` (chosen)
