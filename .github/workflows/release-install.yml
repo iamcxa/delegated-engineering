@@ -97,9 +97,6 @@ jobs:
             echo ".spacedock-state/" > "$sample/docs/$w/.gitignore"
           done
           cp "$install_path/workflows/learn/LEARNING.template.md" "$sample/LEARNING.md"
-          if [ -f "$install_path/bin/de_pages.py" ]; then
-            "$install_path/bin/de" pages write "$sample"
-          fi
           git -C "$sample" init -q -b main
           git -C "$sample" add -A
           git -C "$sample" config user.name ci
