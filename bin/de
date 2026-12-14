@@ -112,7 +112,7 @@ def main(args, plugin_root):
         return command(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         print(f"de: {error}", file=sys.stderr)
-        return 2 if args[0] in ("check", "dispatch", "merge", "pages", "flow", "setup") else 1
+        return 2 if args[:2] == ["eval", "run"] or args[0] in ("check", "dispatch", "merge", "pages", "flow", "setup") else 1
 
 
 if __name__ == "__main__":

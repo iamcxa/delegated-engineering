@@ -18,7 +18,7 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 
 ## What they need from the machine
 
-- `de eval check` and `de eval score` when a project is provided need bash and the commands used by the case test; the empty-plan-card case needs `spacedock` on PATH.
+- `de eval check` and `de eval score` when a project is provided need bash and the commands used by the case test; the empty-plan-card case needs `spacedock` on PATH. `de eval run` needs bash for case setup, Paseo for model listings and agent launches, and the commands used by the case setup.
 
 - Python 3 for every `.py` file. `watcher/watcher`, `bin/de_watch.py` (`de fleet status`) and their tests (`scripts/test_de_watch.py`, `watcher/test_package.py`) need PyYAML (`python3 -m pip install pyyaml`): without it the watcher's stage and card reads fail. The other `.py` files here need only the standard library. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check blueprint`, `de progress` and `de blueprint sync`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
 - `git` for nearly all of them; `gh` for `pr_comments.py`, `repo_settings.py`, `de merge`, `de fleet status` (one `gh pr view` per pull request an open card names) and (optionally, for the merge time) `learn.py`; `paseo` for the worker and first officer of `de fleet status`'s open rows (`paseo ls`).
@@ -152,6 +152,7 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 - Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn`; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py`, call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`) and run `bin/de check rulings` (`learn.py`).
 - `sync.py` also runs `paseo-progress`.
+- `de eval run <case> --arm <arm> [--arm <arm> ...]` calls the case's setup with bash, `de dispatch model` for default first-officer seats, and `paseo provider models` plus `paseo run` for overrides and launches. Arms are `normal` or `low`, optionally `,fo=<model>-<reasoning>`; the Claude aliases `sonnet`, `opus`, and `haiku` resolve to the latest numbered listed model. It writes `run.json`, `case/`, and per-arm `project/`, `brief.md`, and `ledger.jsonl` in a new run folder. Exit 0 means launches succeeded; exit 2 means input, listing, setup or launch failed, possibly leaving a partial run.
 - `bin/de` runs a case test script with bash (`eval check`, and `eval score` when an arm names a project); the script may call `spacedock`. It calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check blueprint`, `progress`, `blueprint sync`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.
 - CI runs the tests (`unittest discover`), checks changed test assertions, installs Spacedock, and the title workflow runs `bin/de check title`.
 

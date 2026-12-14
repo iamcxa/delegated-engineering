@@ -9,23 +9,41 @@ from pathlib import Path
 
 
 def parse_arm(value):
-    match = re.fullmatch(r'(normal|low)(?:,fo=([\w.-]+)-(low|medium|high|xhigh))?', value)
+    match = re.fullmatch(r'(normal|low)(?:,fo=([^,\s]+)-([\w.]+))?', value)
     if not match:
         raise ValueError(f'invalid arm: {value}')
     return match.groups()
 
 
-def seat(root, project, model, reasoning):
+def override_seat(model, reasoning):
+    matches = []
+    for provider in ('claude', 'codex', 'antigravity'):
+        if model in ('sonnet', 'opus', 'haiku') and provider != 'claude':
+            continue
+        result = subprocess.run(['paseo', 'provider', 'models', provider, '--thinking', '--json'],
+                                text=True, capture_output=True)
+        if result.returncode:
+            raise ValueError(f'cannot list {provider} models: {result.stderr.strip() or result.stdout.strip()}')
+        rows = json.loads(result.stdout)
+        if model in ('sonnet', 'opus', 'haiku'):
+            candidates = [row for row in rows if re.fullmatch(rf'claude-{model}-\d+(?:-\d+)*', row['id'])]
+            candidates.sort(key=lambda row: tuple(int(n) for n in row['id'].split('-')[2:]), reverse=True)
+            rows = candidates[:1]
+        matches.extend((provider, row) for row in rows if row['id'] == model or model in ('sonnet', 'opus', 'haiku'))
+        if matches:
+            break
+    if not matches:
+        raise ValueError(f'model not listed by Paseo: {model}')
+    provider, row = matches[0]
+    if reasoning not in row.get('thinkingOptionIds', []):
+        raise ValueError(f'reasoning {reasoning} not listed for {row["id"]}')
+    return {'provider': f'{provider}/{row["id"]}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}
+
+
+def seat(root, project):
     base = [str(root / 'bin/de'), 'dispatch', 'model', '--project', str(project),
             '--level', 'medium', '--role', 'fo']
-    if model is None:
-        return json.loads(subprocess.check_output(base + ['--family', 'claude'], text=True))
-    for family in ('claude', 'codex', 'gemini'):
-        result = subprocess.run(base + ['--family', family, '--model', model,
-                                       '--reasoning', reasoning], text=True, capture_output=True)
-        if result.returncode == 0:
-            return json.loads(result.stdout)
-    raise ValueError(f'unlisted first officer seat: {model} at {reasoning}')
+    return json.loads(subprocess.check_output(base + ['--family', 'claude'], text=True))
 
 
 def run_eval(root, args):
@@ -39,6 +57,9 @@ def run_eval(root, args):
     case = options.case.resolve(strict=True)
     if not all((case / path).is_file() for path in ('environment/setup.sh', 'instruction.md', 'tests/test.sh')):
         raise ValueError('case needs environment/setup.sh, instruction.md and tests/test.sh')
+    overrides = [override_seat(model, reasoning) if model else None for _, model, reasoning in arms]
+    if case == Path.cwd().resolve() or case in Path.cwd().resolve().parents:
+        raise ValueError('run from outside the case directory')
     run = Path(tempfile.mkdtemp(prefix='de-eval-', dir=Path.cwd())).resolve()
     shutil.copytree(case, run / 'case')
     manifest = {'case': 'case', 'arms': {}}
@@ -55,13 +76,18 @@ def run_eval(root, args):
         contents = config.read_text() if config.exists() else ''
         contents = re.sub(r'(?m)^cost:.*\n?', '', contents)
         config.write_text(contents.rstrip() + '\ncost: ' + ('standard' if cost == 'normal' else 'low') + '\n')
-        selection = seat(root, project, model, reasoning)
+        selection = overrides[index - 1] or seat(root, project)
         ledger = folder / 'ledger.jsonl'
         ledger.touch()
         brief = folder / 'brief.md'
-        brief.write_text('You are the first officer for this evaluation. Work only in your project.\n'
-                         f'Record every participant and relevant event in {ledger}. '
-                         'Use de dispatch model with this project for each seat.\n\n'
+        brief.write_text('You are the first officer for this evaluation. Work only in your arm folder.\n'
+                         'Deny any permission request outside reading, testing, building or committing inside your arm folder, with a short reason.\n'
+                         f'Append one JSON object per line to {ledger}; never write prose lines. '
+                         'For each participant record {"event":"dispatch","seat":"build|verify|review|fo","agentId":"<Paseo agent id>"}; '
+                         'use the actual seat name, not the alternatives. Record verdicts with event="verdict", seat and note. '
+                         'Record human or permission waits with event="human_wait" or "permission_wait", agentId, and t as an ISO 8601 timestamp; '
+                         'permission and intervention events may also include effective and note. '
+                         'The launcher records your own dispatch. Use de dispatch model with this project for each worker seat.\n\n'
                          + (run / 'case/instruction.md').read_text())
         manifest['arms'][name] = {'ledger': str(ledger.relative_to(run)),
                                   'project': str(project.relative_to(run)), 'arm': options.arm[index - 1]}

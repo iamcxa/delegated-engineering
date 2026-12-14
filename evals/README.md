@@ -3,7 +3,7 @@
 `de eval run CASE --arm normal --arm low` creates a run directory in the
 current directory, copies the case, runs its `environment/setup.sh` once per
 arm with the plugin root and project path, and starts a Paseo first officer in
-each project. An arm can select a listed first-officer seat with
+each project. An arm can select a Paseo-listed model and reasoning with
 `normal,fo=<model>-<reasoning>` (or `low,fo=...`). The command prints the run
 directory before launching agents; if a launch fails the directory remains for
 inspection. Each arm has a brief, project and ledger. Its participant list is

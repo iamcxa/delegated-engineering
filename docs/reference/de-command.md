@@ -25,7 +25,9 @@ Holds:
 
 ### `de eval run <case> --arm <arm> [--arm <arm> ...]`
 
-Prepares a separate project and first-officer brief per arm and launches each in a local Paseo workspace. Arms use `normal` or `low`, optionally followed by `,fo=<model>-<reasoning>` for a listed first-officer seat. Prints the run directory; its manifest and ledgers are readable by `de eval score`. Participants remain unconfirmed until checked. See [the run format](../../evals/README.md).
+Prepares a separate project and first-officer brief per arm and launches each in a local Paseo workspace. Repeat `--arm` with `normal` or `low`, optionally followed by `,fo=<model>-<reasoning>`. The model and reasoning must be listed by Paseo; `sonnet`, `opus` and `haiku` select the latest numbered Claude model in that family. Without an override, the first officer comes from `de dispatch model`; the brief directs worker seat selection through it as well. The case supplies `environment/setup.sh`, `instruction.md` and `tests/test.sh`.
+
+Prints the run directory in the current directory: `run.json`, `case/`, and `arm-N/` containing `project/`, `brief.md` and `ledger.jsonl`. `de eval score` reads the manifest and ledgers; participants remain unconfirmed until checked. Exit 0 means all agents were launched, not that they finished; exit 2 means invalid input, an unavailable listing, setup or launch failure. A failed run may leave a partial folder and already launched agents. Run from outside the case folder. See [the run format](../../evals/README.md).
 
 ### `de eval check <case> <project>`
 
