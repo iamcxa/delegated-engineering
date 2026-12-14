@@ -40,7 +40,7 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 ## Work
 
-**8** Deliver the smallest result that can be accepted and shipped, then the next. Each number or claim to the Captain names the command and date that produced it.
+**8** Reach the end first, then come back. Before doing a thing properly, prove it can be done: by any means short of a hard stop, build one version that works end to end on a single integration branch, and let the Captain try it. Only after his yes is it cut into compliant pull requests, each the smallest piece that can be accepted and shipped on its own, and each one checked. Effort spent on a base not yet proven to work is not progress. A small change that opens no task keeps its own path. Each number or claim to the Captain names the command and date that produced it.
 
 **9** What is built is checked by someone who did not build it, on a model of another family, against the exact version to be merged. A change after a pass is checked again. Before the Captain is asked to run or look at anything, each step is run first as far as it goes and recorded. What a user or an agent will meet is walked as that reader meets it, by someone who did not build it; a match on its words is no proof.
 
@@ -54,7 +54,7 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 ## The council
 
-**12** A question that is not the Captain's by this page (H1 to H5, 3, 4, 5, 11) is first put to the council (`workflows/council`), three models of three families. Its ruling settles it without the Captain and is not the Captain's word; the Captain may overturn it. Only a question the council hands back reaches the Captain.
+**12** A question that is not the Captain's by this page (H1 to H5, 3, 4, 5, 8, 11) is first put to the council (`workflows/council`), three models of three families. Its ruling settles it without the Captain and is not the Captain's word; the Captain may overturn it. Only a question the council hands back reaches the Captain.
 
 ## Working with the Captain
 
