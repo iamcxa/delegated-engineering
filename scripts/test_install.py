@@ -1,6 +1,7 @@
 """install.sh against fake `claude` and `paseo` commands that record every call."""
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -23,6 +24,16 @@ FAKE_PASEO = textwrap.dedent("""\
     """)
 
 
+FAKE_CRONTAB = textwrap.dedent("""\
+    #!/bin/bash
+    echo "crontab $*" >> "$CALLS"
+    case "$1" in
+      -l) [ -f "$CRONTAB" ] && cat "$CRONTAB" && exit 0; echo "no crontab for $USER" >&2; exit 1 ;;
+      -) cat > "$CRONTAB" ;;
+    esac
+    """)
+
+
 def listing(identity, path):
     entry = {"id": "watcher-activity", "path": path, "enabled": True, "installation": {"identity": identity}}
     if identity["kind"] == "git":
@@ -32,11 +43,15 @@ def listing(identity, path):
 
 class Install(unittest.TestCase):
     def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, schedules=None, inspect=None, plugins=None,
-                   markets=None):
+                   markets=None, home=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
         bin_dir.mkdir()
+        self.bin_dir = bin_dir
+        (bin_dir / "launchctl").write_text('#!/bin/bash\necho "launchctl $*" >> "$CALLS"\n')
+        (bin_dir / "crontab").write_text(FAKE_CRONTAB)
+        (bin_dir / "uname").write_text('#!/bin/bash\necho "${FAKE_UNAME:-Darwin}"\n')
         (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
                                         '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\n'
                                         '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\n'
@@ -56,8 +71,13 @@ class Install(unittest.TestCase):
             (bin_dir / "paseo").write_text(FAKE_PASEO)
         for tool in bin_dir.iterdir():
             tool.chmod(0o755)
-        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(work),
+        home = Path(home) if home else work / "home"
+        home.mkdir(exist_ok=True)
+        self.home = home
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(home),
+               "CRONTAB": str(home / "crontab"),
                "PLUGINS": str(work / "plugins.json"), "MARKETS": str(work / "markets.json")}
+        self.env = env
         if ls is not None:
             (work / "ls.json").write_text(ls + "\n")
         env.update(extra or {})
@@ -292,6 +312,123 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("Paseo is not on PATH", run.stdout)
         self.assertEqual(calls, [])
+
+    LABEL = "com.iamcxa.delegated-engineering.edge-update"
+    TAG = "de-edge-update-timer"
+
+    def shared_home(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(home)])
+        return home
+
+    @staticmethod
+    def launch_agents(home):
+        return sorted((home / "Library/LaunchAgents").glob("*.plist"))
+
+    def timer_plist(self, home):
+        files = self.launch_agents(home)
+        self.assertEqual(len(files), 1, files)
+        return files[0], plistlib.loads(files[0].read_bytes())
+
+    def launchctl_calls(self):
+        return [c for c in self.calls if c.startswith("launchctl ")]
+
+    def test_edge_installs_one_hourly_launch_agent_that_runs_both_updates(self):
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        path, plist = self.timer_plist(self.home)
+        self.assertEqual(plist["Label"], self.LABEL)
+        self.assertEqual(plist["StartInterval"], 3600)
+        self.assertEqual(plist["ProgramArguments"][:2], ["/bin/sh", "-c"])
+        job = plist["ProgramArguments"][2]
+        claude = self.bin_dir / "claude"
+        self.assertIn(f"{claude} plugin marketplace update de-edge 2>&1", job)
+        self.assertIn(f"{claude} plugin update delegated-engineering@de-edge --scope user 2>&1", job)
+        self.assertEqual(self.launchctl_calls(), [f"launchctl bootout gui/{os.getuid()}/{self.LABEL}",
+                                                  f"launchctl bootstrap gui/{os.getuid()} {path}"])
+        self.assertIn(f"Edge update timer: hourly, log {self.home}/Library/Logs/delegated-engineering-edge-update.log", run.stdout)
+
+    @unittest.skipUnless(shutil.which("plutil"), "plutil is macOS only")
+    def test_the_timer_plist_passes_plutil_lint(self):
+        self.run_script(extra={"DE_CHANNEL": "edge"})
+        path, _ = self.timer_plist(self.home)
+        lint = subprocess.run(["plutil", "-lint", str(path)], capture_output=True, text=True)
+        self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
+
+    def test_a_second_edge_install_replaces_the_timer_and_keeps_one(self):
+        home = self.shared_home()
+        self.run_script(extra={"DE_CHANNEL": "edge"}, home=home)
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge"}, home=home)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.timer_plist(home)
+        self.assertEqual([c.split()[1] for c in self.launchctl_calls()], ["bootout", "bootstrap"])
+
+    def test_a_stable_install_removes_the_timer(self):
+        home = self.shared_home()
+        self.run_script(extra={"DE_CHANNEL": "edge"}, home=home)
+        run, _ = self.run_script(home=home)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.launch_agents(home), [])
+        self.assertEqual([c.split()[1] for c in self.launchctl_calls()], ["bootout"])
+
+    def test_a_stable_install_with_no_timer_touches_no_launchctl(self):
+        run, _ = self.run_script()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.launchctl_calls(), [])
+
+    def test_the_printed_removal_command_removes_the_launch_agent(self):
+        home = self.shared_home()
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge"}, home=home)
+        line = next(l for l in run.stdout.splitlines() if l.startswith("To remove the timer by hand: "))
+        command = line[len("To remove the timer by hand: "):]
+        self.assertEqual(len(self.launch_agents(home)), 1)
+        removal = subprocess.run(["/bin/bash", "-c", command], env=self.env, capture_output=True, text=True)
+        self.assertEqual(removal.returncode, 0, removal.stderr)
+        self.assertEqual(self.launch_agents(home), [])
+
+    def test_the_timer_job_runs_both_updates_in_order_from_a_bare_environment(self):
+        home = self.shared_home()
+        self.run_script(extra={"DE_CHANNEL": "edge"}, home=home)
+        _, plist = self.timer_plist(home)
+        calls = home / "job-calls"
+        job = subprocess.run(["/bin/sh", "-c", plist["ProgramArguments"][2]],
+                             env={"PATH": "/usr/bin:/bin", "HOME": str(home), "CALLS": str(calls)},
+                             capture_output=True, text=True)
+        self.assertEqual(job.returncode, 0, job.stderr)
+        self.assertEqual(calls.read_text().splitlines(), [
+            "claude plugin marketplace update de-edge",
+            "claude plugin update delegated-engineering@de-edge --scope user"])
+
+    def test_linux_edge_installs_one_tagged_crontab_line_and_a_rerun_keeps_one(self):
+        home = self.shared_home()
+        linux = {"DE_CHANNEL": "edge", "FAKE_UNAME": "Linux"}
+        self.run_script(extra=linux, home=home)
+        run, _ = self.run_script(extra=linux, home=home)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = [line for line in (home / "crontab").read_text().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("0 * * * * /bin/sh -c "), lines[0])
+        self.assertIn(f" {self.TAG} >> ", lines[0])
+        self.assertEqual(self.launchctl_calls(), [])
+
+    def test_linux_stable_removes_the_tagged_line_and_keeps_other_entries(self):
+        home = self.shared_home()
+        (home / "crontab").write_text("MAILTO=me@example.invalid\n")
+        linux = {"FAKE_UNAME": "Linux"}
+        self.run_script(extra={**linux, "DE_CHANNEL": "edge"}, home=home)
+        self.assertIn(self.TAG, (home / "crontab").read_text())
+        run, _ = self.run_script(extra=linux, home=home)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((home / "crontab").read_text(), "MAILTO=me@example.invalid\n")
+
+    def test_the_printed_linux_removal_command_removes_the_tagged_line(self):
+        home = self.shared_home()
+        run, _ = self.run_script(extra={"DE_CHANNEL": "edge", "FAKE_UNAME": "Linux"}, home=home)
+        line = next(l for l in run.stdout.splitlines() if l.startswith("To remove the timer by hand: "))
+        removal = subprocess.run(["/bin/bash", "-c", line[len("To remove the timer by hand: "):]],
+                                 env=self.env, capture_output=True, text=True)
+        self.assertEqual(removal.returncode, 0, removal.stderr)
+        self.assertNotIn(self.TAG, (home / "crontab").read_text())
 
     def project(self):
         folder = Path(tempfile.mkdtemp()).resolve()
