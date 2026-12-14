@@ -100,5 +100,4 @@ jobs:
           claude -p --model claude-haiku-5-5 --max-turns 8 --output-format json --dangerously-skip-permissions "Run: printf -- '---\ntitle: Say hello\n---\nPrint hello.\n' | spacedock new say-hello --workflow-dir docs/plan. Then stop." > "$RUNNER_TEMP/model-result.json"
           echo "Model run time: $((SECONDS - start)) s"
           jq -e '{is_error, total_cost_usd, num_turns} | select(.is_error == false)' "$RUNNER_TEMP/model-result.json"
-          spacedock status --workflow-dir docs/plan | tee "$RUNNER_TEMP/model-status.txt"
-          python3 -c 'import re,sys; sys.exit(0 if re.search(r"(?<![\w-])say-hello(?![\w-])", open(sys.argv[1]).read()) else 1)' "$RUNNER_TEMP/model-status.txt"
+          "$INSTALL_PATH/bin/de" eval check "$INSTALL_PATH/evals/empty-plan-card" "$sample"
