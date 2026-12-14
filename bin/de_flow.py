@@ -75,8 +75,8 @@ or exponent); text of letters, digits, spaces and _ . / - starting with a letter
 (tools: [alpha, 2]). Words such as null, yes, no, on, off, y, n, nan, inf, True and FALSE, and
 dates and other symbols, must be quoted. Anything else is refused.
 
-The page keys description, load, on, inputs and outputs, and a stage's with, also take an indented
-block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
+The page keys description, load, on, inputs and outputs, and a stage's skills, steps and with, also take
+an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
 there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
 a block that does not read is refused like any other. The commands above do not write these keys.
 
@@ -242,7 +242,8 @@ def close_block(block):
             value, used = read_block(rows, 0)
             if used < len(rows):
                 raise PageError(rows[used][2:])
-        if key in MAP_KEYS + ("with",) and not isinstance(value, dict):
+        if key in MAP_KEYS + ("with",) and not isinstance(value, dict) \
+                or key in ("skills", "steps") and not isinstance(value, list):
             raise ValueError(line)
     except PageError:
         raise
@@ -327,9 +328,9 @@ def read_stages(lines, first_line, entries=None):
                 pair = re.fullmatch(r"([\w-]+):(?: (.*))?", body)
                 if not pair or pair[1] in item:
                     raise ValueError(line)
-                if section == "states" and pair[1] == "with":
-                    block = (item, "with", number, line, 6, pair[2], [])
-                    item["with"] = {}
+                if section == "states" and (pair[1] == "with" or pair[1] in ("skills", "steps") and pair[2] is None):
+                    block = (item, pair[1], number, line, 6, pair[2], [])
+                    item[pair[1]] = None
                     continue
                 item[pair[1]] = scalar(pair[2] or "")
                 continue
@@ -1195,6 +1196,8 @@ def openers_of(on):
     listed = call.get("from") if isinstance(call, dict) else None
     out = [who if isinstance(who, str) else f"{who.get('flow')}/{who.get('step')}"
            for who in (listed if isinstance(listed, list) else []) if isinstance(who, (str, dict))]
+    timed = on.get("schedule")
+    out += [f"outside: {who.get('name')}" for who in (timed if isinstance(timed, list) else []) if isinstance(who, dict)]
     return out + (["person"] if "workflow_dispatch" in on else [])
 
 
