@@ -23,6 +23,10 @@ Holds:
 
 ## Subcommands
 
+### `de eval run <case> --arm <arm> [--arm <arm> ...]`
+
+Prepares a separate project and first-officer brief per arm and launches each in a local Paseo workspace. Arms use `normal` or `low`, optionally followed by `,fo=<model>-<reasoning>` for a listed first-officer seat. Prints the run directory; its manifest and ledgers are readable by `de eval score`. Participants remain unconfirmed until checked. See [the run format](../../evals/README.md).
+
 ### `de eval check <case> <project>`
 
 Runs the case's `tests/test.sh` with bash in the project directory, setting `REWARD_DIR` to a scratch directory. Reads `reward.txt` there and prints one JSON line with `case`, `pass`, and `detail`. Exit 0 for reward 1, 1 for reward 0, and 2 if the case or project cannot be read or the verifier fails.
