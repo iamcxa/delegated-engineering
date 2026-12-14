@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -576,10 +577,14 @@ class FlowWrite(unittest.TestCase):
 
     def test_patch_on_a_copy_of_the_adopted_page_adds_lines_inside_one_stage(self):
         root = self.scratch()
-        (root / "docs" / "dev").mkdir(parents=True)
-        original = (ROOT / "docs" / "dev" / "README.md").read_bytes()
+        for name in ("dev", "review", "learn"):
+            (root / "docs" / name).mkdir(parents=True)
+            self.page(root, name).write_bytes((ROOT / "docs" / name / "README.md").read_bytes())
+        adopted = self.page(root, "dev").read_bytes()
+        original = adopted.replace(b"      rounds: 2\n      on-limit: rethink\n", b"")
+        self.assertNotEqual(original, adopted)
         self.page(root, "dev").write_bytes(original)
-        self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "ask")
+        self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "rethink")
         old = original.decode().split("\n")
         new = self.page(root, "dev").read_bytes().decode().split("\n")
         ops = [op for op in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if op[0] != "equal"]
@@ -592,7 +597,7 @@ class FlowWrite(unittest.TestCase):
         for _, _, _, start, end in ops:
             self.assertTrue(entry < start and end <= entry_end or head < start and end <= head_end, (start, end))
         fields = stages(root, "dev")["stages"][2]
-        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("build", 2, "ask"))
+        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("build", 2, "rethink"))
         self.assertEqual(len(run_bare(root, "flow", "check", "dev").stdout.splitlines()), 1)
 
     @unittest.skipUnless(shutil.which("spacedock") and shutil.which("git"), "spacedock or git is absent")
@@ -606,6 +611,32 @@ class FlowWrite(unittest.TestCase):
         done = subprocess.run(["spacedock", "status", "--validate", "--workflow-dir", "docs/dev"],
                               cwd=root, capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "VALID"))
+
+    def test_rethink_is_read_back_and_a_rerun_changes_nothing(self):
+        root = self.built()
+        args = ("flow", "loop", "release", "check", "--on-limit", "rethink")
+        self.ok(root, *args)
+        self.assertEqual(stages(root)["stages"][1]["on-limit"], "rethink")
+        self.assertEqual(run_bare(root, "flow", "check", "release").returncode, 0)
+        before = self.page(root).read_bytes()
+        self.ok(root, *args)
+        self.assertEqual(self.page(root).read_bytes(), before)
+
+    @unittest.skipUnless(shutil.which("git"), "git is absent")
+    def test_check_passes_every_freshly_written_page(self):
+        root = self.scratch()
+        (root / ".delegated-engineering.yaml").write_text("state: .spacedock-state\n", encoding="utf-8")
+        written = run(root, "pages", "write", ".")
+        self.assertEqual(written.returncode, 0, written.stderr)
+        workflows = sorted(path.parent.name for path in root.glob("docs/*/README.md"))
+        self.assertEqual(workflows, ["council", "dev", "learn", "plan", "review"])
+        for name in workflows:
+            subprocess.run(["git", "init", "-q", "-b", f"spacedock-state/{name}", f"docs/{name}/.spacedock-state"],
+                           cwd=root, check=True)
+        for name in workflows:
+            with self.subTest(workflow=name):
+                result = run(root, "flow", "check", name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_crlf_page_keeps_its_line_ends(self):
         root = self.built()
@@ -651,7 +682,8 @@ class FlowWrite(unittest.TestCase):
                  ("loop", "release", "nope", "--rounds", "1"),
                  ("loop", "release", "check", "--back-to", "check"), ("loop", "release", "check", "--back-to", "done"),
                  ("loop", "release", "check", "--back-to", "nope"), ("loop", "release", "start", "--rounds", "1"),
-                 ("loop", "release", "start", "--tell", "x"), ("loop", "release", "start", "--back-to", "start"),
+                 ("loop", "release", "start", "--tell", "x"), ("loop", "release", "start", "--on-limit", "rethink"),
+                 ("loop", "release", "start", "--back-to", "start"),
                  ("loop", "release", "check", "--tell", "two\nlines"), ("loop", "release", "check", "--tell", "a\u2028b"),
                  ("loop", "release", "check", "--tell", "  "), ("loop", "release", "check", "--on-limit", "stop"),
                  ("loop", "release", "check", "--on-limit", "Ask"), ("check", "nope"), ("check", "release", "a", "b")]
@@ -753,10 +785,9 @@ class FlowWrite(unittest.TestCase):
 
     def test_check_prints_one_line_per_problem(self):
         no_field = lambda t: t.replace("      on-limit: ask\n", "")
-        no_clause = lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("- **feedback-to:**"))
         other_number = lambda t: t.replace("`2`: at most 2 returns", "`3`: at most 3 returns")
-        every = lambda t: other_number(no_clause(no_field(t)))
-        for edit, lines in ((no_field, 1), (no_clause, 1), (other_number, 1), (every, 3)):
+        every = lambda t: other_number(no_field(t))
+        for edit, lines in ((no_field, 1), (other_number, 1), (every, 2)):
             with self.subTest(edit=edit):
                 root = self.damaged(edit)
                 result = run_bare(root, "flow", "check", "release")
@@ -764,6 +795,22 @@ class FlowWrite(unittest.TestCase):
                 self.assertEqual((len(result.stdout.splitlines()), result.stderr), (lines, ""))
         root = self.damaged(no_field)
         self.assertIn("on-limit", run_bare(root, "flow", "check", "release").stdout)
+
+    def test_check_passes_loop_fields_that_have_no_clause(self):
+        root = self.damaged(lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("- **")))
+        self.assertEqual((stages(root)["stages"][1]["rounds"], stages(root)["stages"][1]["on-limit"]), (2, "ask"))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
+
+    def test_check_passes_a_feedback_field_with_no_clause_rounds_or_on_limit(self):
+        def bare(text):
+            kept = [line for line in text.split("\n")
+                    if not line.startswith(("- **", "      rounds:", "      on-limit:"))]
+            return "\n".join(kept)
+        root = self.damaged(bare)
+        self.assertEqual(stages(root)["stages"][1], {"name": "check", "feedback-to": "start"})
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
 
     def test_check_finds_loop_that_does_not_hold(self):
         page = lambda t: t.replace("feedback-to: start", "feedback-to: done")
@@ -972,6 +1019,423 @@ class FlowWrite(unittest.TestCase):
                 result = run_bare(root, "flow", "stage", "add", "release", name)
                 self.assertEqual((result.returncode, len(result.stderr.splitlines()), tree(root)), (2, 1, before))
                 self.assertIn("unquoted", result.stderr)
+
+
+def replay(source, target):
+    for flow in json.loads(run_bare(source, "flow", "show", "--json").stdout)["workflows"]:
+        name = flow["name"]
+        yield run_bare(target, "flow", "add", name)
+        previous = "start"
+        for stage in flow["stages"][1:-1]:
+            yield run_bare(target, "flow", "stage", "add", name, stage["name"], "--after", previous)
+            previous = stage["name"]
+        io = []
+        for key, option in (("input-carries", "--carries"), ("output-results", "--results")):
+            if key in flow:
+                io += [option, ",".join(flow[key])]
+        for who in flow.get("input-from", []):
+            io += ["--from", who]
+        if "output-hands-back" in flow:
+            io += ["--hands-back", flow["output-hands-back"]]
+        if io:
+            yield run_bare(target, "flow", "io", name, *io)
+        for stage in flow["stages"]:
+            for key in stage:
+                if key == "feedback-to":
+                    tell = ["--tell", stage["tell"]] if "tell" in stage else []
+                    yield run_bare(target, "flow", "loop", name, stage["name"], "--back-to", stage[key], *tell)
+                elif key in ("rounds", "on-limit"):
+                    yield run_bare(target, "flow", "loop", name, stage["name"], f"--{key}", str(stage[key]))
+                elif key == "calls":
+                    answers = [word for pair in stage.get("on-result", []) for word in ("--on", pair)]
+                    yield run_bare(target, "flow", "call", name, stage["name"], "--to", stage[key],
+                                   "--wait" if stage["wait"] else "--no-wait", *answers)
+
+
+CALL = ("flow", "call", "release", "check", "--to", "inspect", "--wait")
+ANSWERED = (*CALL, "--on", "PASSED=next", "--on", "REJECTED=build")
+ADMITS = ("flow", "io", "inspect", "--from", "release/check", "--from", "person")
+
+
+class FlowLinks(unittest.TestCase):
+    scratch = FlowWrite.scratch
+    ok = FlowWrite.ok
+    page = FlowWrite.page
+    refused = FlowWrite.refused
+
+    def linked(self):
+        root = self.scratch()
+        for args in (("flow", "add", "release"), ("flow", "stage", "add", "release", "build"),
+                     ("flow", "stage", "add", "release", "check"), ("flow", "add", "inspect"),
+                     (*ADMITS, "--results", "PASSED,REJECTED"), ANSWERED):
+            self.ok(root, *args)
+        return root
+
+    def check(self, root, name="release"):
+        result = run_bare(root, "flow", "check", name)
+        self.assertEqual(result.stderr, "")
+        return result.returncode, len(result.stdout.splitlines())
+
+    def test_a_page_with_every_field_replays_to_the_same_bytes(self):
+        root = self.linked()
+        for args in (
+                ("flow", "io", "release", "--hands-back", "outside: a \"tagged\" version"),
+                ("flow", "io", "release", "--results", "shipped,dropped"),
+                ("flow", "io", "release", "--from", "any", "--from", "outside: mail", "--from", "person"),
+                ("flow", "io", "release", "--carries", "title,captain_tried"),
+                ("flow", "io", "inspect", "--carries", "", "--hands-back", "a report"),
+                ("flow", "loop", "release", "check", "--back-to", "build", "--rounds", "2", "--on-limit", "ask"),
+                ("flow", "call", "release", "build", "--to", "inspect", "--no-wait"),
+                ("flow", "loop", "release", "build", "--back-to", "start", "--rounds", "1", "--on-limit", "ask",
+                 "--tell", "mend it")):
+            self.ok(root, *args)
+        release, inspect = stages(root), stages(root, "inspect")
+        self.assertEqual({key: release[key] for key in release if key.startswith(("input-", "output-"))}, {
+            "input-carries": ["title", "captain_tried"], "input-from": ["any", "outside: mail", "person"],
+            "output-results": ["shipped", "dropped"], "output-hands-back": "outside: a \"tagged\" version"})
+        self.assertEqual((inspect["input-carries"], inspect["output-hands-back"]), ([], "a report"))
+        check = next(s for s in release["stages"] if s["name"] == "check")
+        self.assertEqual((check["calls"], check["wait"], check["on-result"]),
+                         ("inspect", True, ["PASSED=next", "REJECTED=build"]))
+        again = self.scratch()
+        for result in replay(root, again):
+            self.assertEqual((result.returncode, result.stderr), (0, ""), result.args)
+        self.assertEqual(tree(again), tree(root))
+
+    def test_loop_fields_set_around_a_call_replay_to_the_same_bytes(self):
+        root = self.scratch()
+        for args in (
+                ("flow", "add", "release"),
+                ("flow", "stage", "add", "release", "check"),
+                ("flow", "add", "inspect"),
+                ("flow", "io", "inspect", "--from", "release/check", "--results", "PASSED"),
+                ("flow", "io", "release", "--carries", "title", "--from", "person", "--results", "SHIPPED",
+                 "--hands-back", "a report"),
+                ("flow", "loop", "release", "check", "--back-to", "start"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next"),
+                ("flow", "loop", "release", "check", "--rounds", "2", "--on-limit", "ask")):
+            self.ok(root, *args)
+        self.ok(root, "flow", "check", "release")
+        again = self.scratch()
+        for result in replay(root, again):
+            self.assertEqual((result.returncode, result.stderr), (0, ""), result.args)
+        self.assertEqual(tree(again), tree(root))
+
+    def test_a_rerun_changes_nothing_and_none_takes_the_call_back_out(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        before = self.page(root).read_bytes()
+        self.ok(root, "flow", "call", "release", "check", "--none")
+        self.assertEqual(self.page(root).read_bytes(), before)
+        call = ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next")
+        self.ok(root, *call)
+        written = tree(root)
+        self.ok(root, *call)
+        self.assertEqual(tree(root), written)
+        self.ok(root, "flow", "call", "release", "check", "--to", "council", "--no-wait")
+        check = stages(root)["stages"][1]
+        self.assertEqual(check, {"name": "check", "calls": "council", "wait": False})
+        self.ok(root, "flow", "call", "release", "check", "--none")
+        self.assertEqual(self.page(root).read_bytes(), before)
+
+    def test_none_keeps_a_stage_readable_when_its_hand_off_opens_the_entry(self):
+        for note in ("", "      # hand-off note\n"):
+            root = self.scratch()
+            self.ok(root, "flow", "add", "release")
+            self.ok(root, "flow", "add", "inspect")
+            self.ok(root, "flow", "stage", "add", "release", "check")
+            page = self.page(root)
+            before = page.read_bytes()
+            self.ok(root, "flow", "call", "release", "check", "--to", "inspect", "--wait", "--on", "PASSED=next")
+            original = page.read_text(encoding="utf-8")
+            moved = original.replace(
+                '    - name: check\n      calls: "inspect"\n', '    - calls: "inspect"\n' + note + '      name: check\n', 1)
+            self.assertNotEqual(moved, original)
+            page.write_text(moved, encoding="utf-8")
+            self.assertEqual(next(s for s in stages(root)["stages"] if s["name"] == "check")["calls"], "inspect")
+            self.ok(root, "flow", "call", "release", "check", "--none")
+            kept = before if not note else before.replace(b"    - name: check\n", note.encode() + b"    - name: check\n")
+            self.assertEqual(page.read_bytes(), kept)
+            self.ok(root, "flow", "check", "release")
+            check = next(s for s in stages(root)["stages"] if s["name"] == "check")
+            self.assertEqual(check, {"name": "check"})
+
+    def test_io_patches_only_the_field_it_is_given(self):
+        root = self.linked()
+        page = self.page(root, "inspect")
+        page.write_bytes(page.read_bytes().replace(b"stages:\n", b"# kept\nstages:\n").replace(b"\n", b"\r\n"))
+        before = page.read_bytes()
+        self.ok(root, "flow", "io", "inspect", "--results", "ruled")
+        self.assertEqual(page.read_bytes(), before.replace(b'["PASSED", "REJECTED"]', b'["ruled"]'))
+
+    def test_check_prints_one_line_for_each_bad_hand_off(self):
+        cases = {
+            "no such workflow": (("flow", "call", "release", "check", "--to", "absent", "--wait"), ANSWERED),
+            "not admitted": (("flow", "io", "inspect", "--from", "release/build"), ADMITS),
+            "unknown result": ((*ANSWERED, "--on", "OTHER=next"), ANSWERED),
+            "unanswered result": ((*CALL, "--on", "PASSED=next"), ANSWERED),
+        }
+        root = self.linked()
+        self.assertEqual(self.check(root), (0, 1))
+        for case, (broken, mended) in cases.items():
+            with self.subTest(case=case):
+                self.ok(root, *broken)
+                self.assertEqual(self.check(root), (1, 1))
+                self.ok(root, *mended)
+                self.assertEqual(self.check(root), (0, 1))
+
+    def test_check_admits_any_and_asks_no_answer_of_a_call_that_does_not_wait(self):
+        root = self.linked()
+        self.ok(root, "flow", "io", "inspect", "--from", "any")
+        self.ok(root, "flow", "call", "release", "check", "--to", "inspect", "--no-wait")
+        self.assertEqual(self.check(root), (0, 1))
+
+    def test_check_reports_a_target_that_admits_nobody_or_does_not_read(self):
+        root = self.linked()
+        self.ok(root, "flow", "add", "silent")
+        self.ok(root, "flow", "call", "release", "check", "--to", "silent", "--wait")
+        self.assertEqual(self.check(root), (1, 1))
+        page = self.page(root, "silent")
+        for broken in (page.read_bytes().replace(b"stages:\n", b"input-from:\n  - any\nstages:\n"), b"\xff"):
+            page.write_bytes(broken)
+            self.assertEqual(self.check(root), (1, 1))
+
+    def test_fields_that_are_not_flat_are_refused(self):
+        root = self.linked()
+        good = self.page(root).read_text()
+        for old, new in (("stages:\n", "input-from:\n  - any\nstages:\n"), ("stages:\n", "input-from: any\nstages:\n"),
+                         ("stages:\n", "output-hands-back: [a]\nstages:\n"),
+                         ("stages:\n", "output-results: [a]\noutput-results: [b]\nstages:\n"),
+                         ("      wait: true\n", "      wait: maybe\n"),
+                         ('      calls: "inspect"\n', "      calls: [inspect]\n"),
+                         ('"PASSED=next"', '"PASSED"')):
+            with self.subTest(new=new):
+                self.assertIn(old, good)
+                self.page(root).write_text(good.replace(old, new, 1))
+                result = run_bare(root, "flow", "show", "--json")
+                self.assertEqual((result.returncode, result.stdout, len(result.stderr.splitlines())), (2, "", 1))
+
+    def test_refused_io_and_calls_write_nothing(self):
+        root = self.linked()
+        for args in (
+                ("flow", "io", "release"), ("flow", "io", "absent", "--from", "any"),
+                ("flow", "io", "release", "--from", "nobody"), ("flow", "io", "release", "--from", ""),
+                ("flow", "io", "release", "--carries", "a,,b"), ("flow", "io", "release", "--results", "a=b"),
+                ("flow", "io", "release", "--results", "a,a"), ("flow", "io", "release", "--hands-back", " "),
+                ("flow", "io", "release", "--hands-back", "a\nb"), ("flow", "io", "release", "--hands-back", "a\rb"),
+                ("flow", "io", "release", "--hands-back", "a\x01b"),
+                ("flow", "io", "release", "--results", "a", "--results", "b"),
+                ("flow", "call", "release", "check"), ("flow", "call", "release", "absent", "--to", "inspect"),
+                ("flow", "call", "release", "check", "--to", "Bad"), ("flow", "call", "release", "check", "--wait"),
+                ("flow", "call", "release", "check", "--none", "--to", "inspect"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--wait", "--no-wait"),
+                ("flow", "call", "release", "check", "--to", "inspect", "--on", "PASSED=next"),
+                (*CALL, "--on", "PASSED"), (*CALL, "--on", "PASSED=absent"), (*CALL, "--on", "PASSED=done"),
+                (*CALL, "--on", "PASSED=check"), (*CALL, "--on", "PASSED=next", "--on", "PASSED=build")):
+            with self.subTest(args=args):
+                self.refused(root, *args)
+
+    def test_show_refuses_a_root_that_is_not_a_folder(self):
+        root = self.scratch()
+        (root / "file").write_text("")
+        for extra in ((), ("--json",), ("--json", "--keep-going")):
+            for name in ("file", "release"):
+                result = run_bare(root, "flow", "show", *extra, name)
+                self.assertEqual((result.returncode, result.stdout, len(result.stderr.splitlines())), (2, "", 1), (extra, name))
+        self.assertEqual(run_bare(root, "flow", "show", ".").returncode, 0)
+
+
+ROUTED = """---
+stages:
+  states:
+    - name: draft
+    - name: build
+    - name: check
+      results: ["PASSED"]
+    - name: judge
+      feedback-to: draft
+      results: ["REJECTED"]
+    - name: limited
+      feedback-to: build
+      rounds: 3
+      on-limit: council
+      results: ["REJECTED"]
+    - name: handoff
+      calls: inspect
+      wait: true
+      on-result: ["ok=next", "bad=build"]
+      results: ["ok", "bad"]
+    - name: sorted
+      results: ["findings to fix"]
+    - name: quiet
+      calls: inspect
+      wait: false
+      on-result: ["ok=next"]
+    - name: unlisted
+      feedback-to: check
+    - name: done
+      terminal: true
+  transitions:
+    - from: sorted
+      to: check
+      label: findings to fix
+---
+"""
+
+
+class FlowRoute(unittest.TestCase):
+    project = FlowShow.project
+
+    def derived(self, root, stage):
+        page = de_flow.Page(root, "release", False)
+        return de_flow.routes_of(page.states, page.data.get("transitions", []), stage)
+
+    def routes(self, stage, page=ROUTED):
+        root = self.project(release=page)
+        expected = self.derived(root, stage)
+        result = run(root, "flow", "route", "release", stage)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        body = result.stdout.splitlines()[1:]
+        lines = [line for line in body if line.startswith("- ")]
+        self.assertEqual(len(lines), len(expected), result.stdout)
+        if not expected:
+            self.assertEqual(len(body), 1, result.stdout)
+            return []
+        found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in lines]
+        return [(line[1], line[2], line[3]) for line in found]
+
+    def test_passed_goes_to_the_next_stage(self):
+        self.assertEqual(self.routes("check"), [("PASSED", "judge", "")])
+
+    def test_rejected_goes_to_feedback_to(self):
+        self.assertEqual(self.routes("judge"), [("REJECTED", "draft", "")])
+
+    def test_a_labelled_transition_routes_its_label(self):
+        self.assertEqual(self.routes("sorted"), [("findings to fix", "check", "")])
+
+    def test_on_result_of_a_call_that_waits_routes_each_result(self):
+        self.assertEqual(self.routes("handoff"), [("ok", "sorted", ""), ("bad", "build", "")])
+
+    def test_on_result_beats_feedback_to(self):
+        page = ROUTED.replace("      calls: inspect\n      wait: true\n",
+                              "      calls: inspect\n      wait: true\n      feedback-to: draft\n")
+        page = page.replace('["ok=next", "bad=build"]', '["REJECTED=build"]').replace('["ok", "bad"]', '["REJECTED"]')
+        self.assertEqual(self.routes("handoff", page), [("REJECTED", "build", "")])
+
+    def test_on_limit_and_rounds_follow_the_route_back(self):
+        [(result, target, after)] = self.routes("limited")
+        self.assertEqual((result, target), ("REJECTED", "build"))
+        self.assertRegex(after, r"\b3\b.*`council`")
+
+    def test_a_stage_no_field_routes_from_prints_none(self):
+        self.assertEqual(self.routes("draft"), [])
+
+    def test_a_call_that_does_not_wait_routes_nothing(self):
+        self.assertEqual(self.routes("quiet"), [])
+
+    def test_an_on_result_with_no_waiting_call_routes_nothing_and_is_refused(self):
+        page = ('---\nstages:\n  states:\n    - name: review\n      wait: true\n'
+                '      on-result: ["MAYBE=done"]\n      results: ["MAYBE"]\n    - name: done\n---\n'
+                '### `review`\n\n### `done`\n')
+        root = self.project(release=page)
+        checked = run_bare(root, "flow", "check", "release")
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertIn("on-result", checked.stdout)
+        route = run(root, "flow", "route", "release", "review")
+        self.assertEqual(route.returncode, 0, route.stderr)
+        self.assertNotIn("`done`", route.stdout)
+
+    def test_an_on_result_with_no_call_at_all_routes_nothing_and_is_refused(self):
+        page = ('---\nstages:\n  states:\n    - name: review\n      wait: true\n'
+                '      on-result: ["ok=done"]\n    - name: done\n---\n'
+                '### `review`\n\n### `done`\n')
+        root = self.project(release=page)
+        checked = run_bare(root, "flow", "check", "release")
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertIn("on-result", checked.stdout)
+        self.assertEqual(self.derived(root, "review"), [])
+
+    def test_an_escaped_line_break_stays_on_one_route_line(self):
+        page = ROUTED.replace("findings to fix", r"needs\nwork")
+        page = page.replace(r"label: needs\nwork", r'label: "needs\nwork"')
+        route = run(self.project(release=page), "flow", "route", "release", "sorted")
+        self.assertEqual(route.returncode, 0, route.stderr)
+        body = route.stdout.splitlines()[1:]
+        self.assertEqual(len(body), 1, route.stdout)
+        self.assertIn(r"needs\nwork", body[0])
+
+    def test_check_refuses_a_line_break_in_a_result_or_label(self):
+        def page(result, label):
+            return ('---\nstages:\n  states:\n    - name: check\n      results: ["%s"]\n    - name: done\n'
+                    '  transitions:\n    - from: check\n      to: done\n      label: %s\n---\n'
+                    '### `check`\n\n### `done`\n' % (result, label))
+        cases = ((r"needs work", "needs work", 0), (r"needs\nwork", "needs work", 1),
+                 (r"needs work", r'"needs\nwork"', 1))
+        for result, label, expected in cases:
+            checked = run_bare(self.project(release=page(result, label)), "flow", "check", "release")
+            self.assertEqual(checked.returncode, expected, (result, label, checked.stdout))
+            self.assertEqual("line break" in checked.stdout, expected == 1, checked.stdout)
+
+    def test_a_stage_without_results_lists_what_its_fields_route(self):
+        self.assertEqual(self.routes("unlisted"), [("PASSED", "done", ""), ("REJECTED", "check", "")])
+
+    def test_an_unknown_workflow_or_stage_exits_2(self):
+        root = self.project(release=ROUTED)
+        for args in (("release", "nowhere"), ("nowhere", "check"), ("release",)):
+            result = run(root, "flow", "route", *args)
+            self.assertEqual((result.returncode, result.stdout), (2, ""), args)
+
+    def test_check_refuses_a_result_no_field_routes(self):
+        for word, expected in (("PASSED", 0), ("MAYBE", 1)):
+            page = f'---\nstages:\n  states:\n    - name: check\n      results: ["{word}"]\n    - name: done\n---\n'
+            page += "### `check`\n\n### `done`\n"
+            result = run_bare(self.project(release=page), "flow", "check", "release")
+            self.assertEqual((result.returncode, result.stdout.count(word)), (expected, expected), result.stdout)
+
+    def test_results_that_are_not_a_list_of_words_are_refused(self):
+        root = self.project(release="---\nstages:\n  states:\n    - name: check\n      results: PASSED\n---\n")
+        self.assertEqual(run(root, "flow", "route", "release", "check").returncode, 2)
+
+
+class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
+    def shipped(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / ".delegated-engineering.yaml").write_text("state: .spacedock-state\n")
+            written = run(root, "pages", "write", str(root))
+            self.assertEqual(written.returncode, 0, written.stderr)
+            result = run(root, "flow", "show", "--json")
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+
+    def test_dev_review_results_go_on_and_back_to_the_build(self):
+        dev = self.shipped()["dev"]
+        self.assertEqual(de_flow.routes_of(dev["stages"], [], "review"),
+                         [("PASSED", "learn"), ("REJECTED", "build")])
+        self.assertEqual(next(s for s in dev["stages"] if s["name"] == "review")["results"], ["PASSED", "REJECTED"])
+
+    def test_show_reads_the_hand_offs_and_the_councils_any(self):
+        flows = self.shipped()
+        calls = {}
+        for name, flow in flows.items():
+            for stage in flow["stages"]:
+                if "calls" in stage:
+                    calls[(name, stage["name"])] = (stage["calls"], stage["wait"], stage.get("on-result"))
+        self.assertEqual(calls, {
+            ("plan", "filed"): ("dev", False, None),
+            ("dev", "review"): ("review", True, ["PASSED=next", "REJECTED=build"]),
+            ("learn", "proposed"): ("council", True, ["ruled=next", "his=next", "unavailable=next"]),
+            ("learn", "closed"): ("dev", False, None),
+            ("review", "repair"): ("dev", False, None),
+        })
+        self.assertEqual(flows["council"]["input-from"], ["any"])
+        self.assertEqual(flows["plan"]["output-results"], ["PASSED"])
+        self.assertIn("review/repair", flows["dev"]["input-from"])
+        self.assertIn("person", flows["dev"]["input-from"])
+        self.assertIn("learn/proposed", flows["dev"]["input-from"])
+        self.assertIn("learn/proposed", flows["plan"]["input-from"])
+        self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
 
 
 if __name__ == "__main__":

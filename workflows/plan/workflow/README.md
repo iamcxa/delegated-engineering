@@ -6,6 +6,10 @@ entity-label: plan
 entity-label-plural: plans
 trunk: main
 state: .spacedock-state
+input-carries: ["title"]
+input-from: ["person", "learn/proposed"]
+output-results: ["PASSED"]
+output-hands-back: "the tasks filed in the dev workflow, listed on the plan card by slug"
 stages:
   defaults:
     concurrency: 1
@@ -19,8 +23,12 @@ stages:
       fresh: true
       gate: true
       feedback-to: cut
+      rounds: 2
+      on-limit: ask
     - name: filed
       terminal: true
+      calls: "dev"
+      wait: false
 ---
 
 # Planning workflow
@@ -45,7 +53,7 @@ The first officer restates what he wants. Questions about what to build are as m
 The goal is cut into the fewest tasks that each ship something he can accept.
 
 - **Inputs:** the intent. A record is owed for a ruling that goes against an ADR in force, or for a direction later work must respect that no ADR covers (`delegated-engineering:decision-records`). Approval of something irreversible, money or an outward action is always asked and owes no ADR by itself. Engage `shape` for the Shape Up pitch and opportunity solution tree.
-- **Outputs:** the pitch’s problem, appetite, solution, rabbit holes and no-gos. List owed ADRs on the plan card above `## Tasks`, each by its ruling and short title with no number, and assign each to exactly one task. Before the next gate is presented, the first officer records each owed ADR on the plan card: the ruling, its short title, his words and the task that will write it. The file lands in that task's build, at the latest before its merge. That task carries `ADR: <short title>`, copied verbatim into its development card scope. A task that owes none carries no `ADR:` line. In `## Tasks`, each task has the result it delivers, how it is proved, and what it waits for; each also with `Inputs:`, `Outputs:`, `Crosses:` and one `Contract:` line per boundary in `Crosses:` as the development page's `scope` stage defines them (and `Order:` across more than one place); the first one small enough to finish in a day. Where a screen is involved, or anything else has to be seen to be judged, align it with `delegated-engineering:design-align`, as the plan skill says at `Cut`. Each task that builds that design carries its `Design:` line, copied verbatim into its development card scope. Above the task list, write one `Try: <criterion>` line for each yes-line of the intent, and two hand-off lines: `Handoff: direction -> <task slug>` (the task after which the main path first runs end to end) and `Handoff: outcome -> <last task slug>`. Write the `Handoff:` lines, and each `Try:` line as `Walk: user | <criterion>`, into the `## Scope` of the first task when a `Handoff:` line names it, so the scope he approves already holds them; for a later task write them into its entry under `## Tasks`. A `Try:` line goes to every task a `Handoff:` line names.
+- **Outputs:** the pitch’s problem, appetite, solution, rabbit holes and no-gos. List owed ADRs on the plan card above `## Tasks`, each by its ruling and short title with no number, and assign each to exactly one task. Before the next gate is presented, the first officer records each owed ADR on the plan card: the ruling, its short title, his words and the task that will write it. The file lands in that task's build, at the latest before its merge. That task carries `ADR: <short title>`, copied verbatim into its development card scope. A task that owes none carries no `ADR:` line. In `## Tasks`, each task has the result it delivers, how it is proved, and what it waits for; each also with `Inputs:`, `Outputs:`, `Crosses:` and one `Contract:` line per boundary in `Crosses:` as the development page's `scope` stage defines them (and `Order:` across more than one place); the first one small enough to finish in a day. Where a screen is involved, or anything else has to be seen to be judged, align it with `delegated-engineering:design-align`, as the plan skill says at `Cut`. Each task that builds that design carries its `Design:` line and its `Look:` line (`Look: <type family and weights>; <colour token names>; <breakpoints>`, tokens by name, never a literal hex), both copied verbatim into its development card scope. Above the task list, write one `Try: <criterion>` line for each yes-line of the intent, and two hand-off lines: `Handoff: direction -> <task slug>` (the task after which the main path first runs end to end) and `Handoff: outcome -> <last task slug>`. Write the `Handoff:` lines, and each `Try:` line as `Walk: user | <criterion>`, into the `## Scope` of the first task when a `Handoff:` line names it, so the scope he approves already holds them; for a later task write them into its entry under `## Tasks`. A `Try:` line goes to every task a `Handoff:` line names.
 - **Shortest path:** Before the tasks are tried or shown to him, the first officer writes three lines on the plan card above the task list, against the plan's end point: `Shortest path:` (the fewest tasks, in the order that reaches the end point), `Does not touch:` (what the cut leaves alone on purpose) and `Why not shorter:` (which task could be dropped or which order would be shorter, and why the end point would then not be reached); the lines are committed before the plan is set to `try`.
 - **First task:** write its whole `## Scope` as it will be filed, against the development page’s `scope` stage, including its own `Shortest path:`, `Does not touch:` and `Why not shorter:`, not the plan-wide lines.
 - **Guess:** a `Contract:` line with no `Tried:` line under it. A `Failed:` line under it does not make it tried.
@@ -86,7 +94,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
   He may take it away and answer later. His approval after seeing the QA passes the intent, the task list and the first task’s scope. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
 - **File:** file each approved task (`spacedock new <task-slug> --workflow-dir <dev-dir> < <body>`, committed). Copy the first task’s whole `## Scope` unchanged and use the plan’s `try` answer at its development `scope` stage. For later tasks copy each contract, `Tried:`, `Handoff:` and `Walk: user` line verbatim into its `## Scope`; those tasks still have their own scope question.
 
-  When filing against a Blueprint map, use the `product-map` extension's filing steps (`npm ci` in the package's `product-map` directory first). For each task in `## Tasks`, take the `card.id` returned by `blueprint --map <map-file> add --parent <parent-id> --text <task-title> --key <task-slug> --apply`. Write it and any other Blueprint card IDs the task serves by hand in the task card's YAML frontmatter as `map: [<id>, ...]`, instead of adding a `Blueprint:` line to its scope. The `spacedock status --set` command writes a string, not a list. Run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check map --map <map-file> <task-card> [<task-card> ...]` on all the filed task cards. It prints `ok` for each card whose IDs Blueprint can read. On a nonzero exit, correct the task cards or map reference and rerun the check. Commit the task cards with their checked lists.
+  When filing against a Blueprint map, use the `product-map` extension's filing steps (`npm ci` in the package's `product-map` directory first). For each task in `## Tasks`, take the `card.id` returned by `blueprint --map <map-file> add --parent <parent-id> --text <task-title> --key <task-slug> --apply`. Write it and any other Blueprint card IDs the task serves by hand in the task card's YAML frontmatter as `map: [<id>, ...]`, instead of adding a `Blueprint:` line to its scope. The `spacedock status --set` command writes a string, not a list. Run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check blueprint --map <map-file> <task-card> [<task-card> ...]` on all the filed task cards. It prints `ok` for each card whose IDs Blueprint can read. On a nonzero exit, correct the task cards or map reference and rerun the check. Commit the task cards with their checked lists.
 
   Read progress with `de progress --map <map-file> --cards <dev-card-directory> --card <card-id>`; it prints the Blueprint state and status, joined to active and archived task cards.
 

@@ -560,6 +560,8 @@ export function ProductMapDetail({
    {!item.hasChildren && <label>{mt('status.label')} <select value={item.state === 'in-progress' ? 'in-progress' : item.state === 'agent-observed' || item.state === 'waiting' ? 'waiting' : item.state === 'person-observed' || item.state === 'done' ? 'done' : 'not-started'} disabled={locked || saveState.busy} onChange={event => { void commitChange('status', { state: event.currentTarget.value }) }}>
     <option value="not-started">{mt('status.notStarted')}</option><option value="in-progress">{mt('status.inProgress')}</option><option value="waiting">{mt('status.waiting')}</option><option value="done">{mt('status.done')}</option>
    </select></label>}
+   {!item.hasChildren && (item.state === 'agent-observed' || item.state === 'waiting') && <MapButton size="sm" variant="primary" data-testid="product-map.detail-confirm"
+    disabled={locked || saveState.busy} onClick={() => { void commitChange('status', { state: 'person-observed' }) }}>{mt('detail.confirmDone')}</MapButton>}
    <div className="product-map-detail-pills">
     {isSliceLike && <>
      <div className="map-detail-pill-anchor">

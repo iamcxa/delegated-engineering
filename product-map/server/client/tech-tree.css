@@ -92,7 +92,9 @@
 /* Header: the 白板｜全圖 switch, and the mode strip that floats under the header */
 .tt-view-switch { display: inline-flex; flex: 0 0 auto; }
 .tt-view-switch .map-control:first-child { border-radius: 6px 0 0 6px; }
+.tt-view-switch .map-control:not(:first-child, :last-child) { border-radius: 0; margin-left: -1px; }
 .tt-view-switch .map-control:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.map-tool-shelf[data-list-open] { display: none; }
 .tt-view-switch .map-control[aria-pressed="true"] { position: relative; z-index: 1; }
 .tt-modebar {
   position: absolute; z-index: 354; top: 56px; left: 12px; max-width: calc(100% - 24px); box-sizing: border-box;

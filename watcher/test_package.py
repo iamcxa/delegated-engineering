@@ -580,6 +580,18 @@ else:
         self.assertIn("lists no user install", self.command(self.prefix / "watcher", "list", code=1).stderr,
                       "a copy in Codex's folder, whether Codex installed it or someone put it back, is not run")
 
+    def test_the_fixed_launcher_runs_with_only_either_channel_installed(self):
+        home, _, _ = self.fixed()
+        self.installer()
+        listing = home / ".claude/plugins/installed_plugins.json"
+        data = json.loads(listing.read_text())
+        entry = data["plugins"][self.PLUGIN]
+        for plugin in (self.PLUGIN, "delegated-engineering@de-edge"):
+            with self.subTest(plugin=plugin):
+                data["plugins"] = {plugin: entry}
+                listing.write_text(json.dumps(data))
+                self.command(self.prefix / "watcher", "--help", code=0)
+
     def test_a_copy_older_than_the_fixed_folders_still_keeps_its_state_in_them(self):
         home, settings, state = self.fixed()
         program = home / ".claude/plugins/cache/any-name/delegated-engineering/0.44.0/watcher/watcher"

@@ -46,6 +46,8 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 **10** When the same problem is met a second time, stop before a third try and answer three questions: what is the pain now; is the work really aimed at that point (name the assumption both tries shared and test it); does this problem really need to be solved. Only then go on, re-align, ask, or drop it.
 
+**18** Before building, read what already exists for the work: the baseline (`docs/architecture.md` and the pages under `docs/reference/` that claim the paths it touches), the standards, terms, information architecture and approved designs it names, and the existing tools. Build from them. A departure from what a page rules is decided first through a decision record in `docs/adr/`, then the page is updated.
+
 ## Merging
 
 **11** A pull request is merged with no word of the Captain when the mechanism has passed it, as H1 defines that, in a private repository as in a public one. Where the host merges by itself, it does; where it does not, the first officer merges. A merge the mechanism has passed is not held by H2. Whatever the mechanism says, the Captain's first-hand word comes first when the change touches stored data or behaviour that cannot be undone, is a release (a version release, or the first push of a repository to the public), or touches this file or the measure of the learning loop (`scripts/learn.py`, `hooks/`, `workflows/learn/`). A version release needs no word of the Captain when the project's root `AGENTS.md` names, by its workflow file path, a scheduled release job that merges the release pull request only after every check on it passed. If the project's root `AGENTS.md` or `CLAUDE.md`, or its adopted workflow page, requires the Captain's word or the Captain's hand before a merge, that rule comes first and the first officer asks the Captain. A merge the mechanism should not have passed is a case for the learning loop.
@@ -63,3 +65,7 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 **15** A main first officer that hands over writes, in one note the next one reads before acting: the Captain's open words, the questions still open, and what it holds (tasks, pull requests, agents). Nothing the Captain ruled is put to the Captain again as new, and nothing open is asked twice.
 
 **16** A new stage, rule or check states the pain it answers and the line it removes.
+
+**17** To keep separate model lists from drifting, every dispatch takes its model and reasoning from `MODELS.md` through `bin/de_dispatch.py`.
+
+**19** A first officer that ends a turn while its work is not finished ends it in one of four ways: it keeps working; it names what advances the work (a running worker or job by id, a scheduled wake-up, or a question it waits on by id, where the next step depends on that answer); it says the goal is finished and summarises what it did; or it stops on purpose, saying why and how to resume. Its own next step with nothing named to advance it is none of the four. This answers turns that ended on the speaker's own next step and stalled until the Captain noticed.

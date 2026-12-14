@@ -2,7 +2,7 @@
 """The council's fixed rules: which members sit, and what their answers rule.
 
   council.py classify <card>   from the card's `risk`, `places`, `undo` and `options` fields: prints `simple` or
-                               `complex`, then one line per member (provider, model, reasoning); exit 2 when a field
+                               `complex`, then one line per member (provider, model, reasoning, mode); exit 2 when a field
                                is missing or unreadable
   council.py tally <card>      from the `## Members` lines: prints `ruled <option>` or `his <recommended option or
                                -> <reason>`; exit 2 when class seats or replacements are invalid (record an unavailable
@@ -36,55 +36,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
-TABLE = Path(__file__).resolve().parent.parent / "MODELS.md"
-PROVIDERS = (("Claude", "claude"), ("Codex", "codex"), ("Gemini", "antigravity"))
+PLUGIN = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN / "bin"))
+from de_dispatch import Models, PROVIDERS, effective_level  # noqa: E402
+from de_pages import project_cost  # noqa: E402
+
+TABLE = PLUGIN / "MODELS.md"
 CLASS_LEVEL = {"simple": "medium", "complex": "complex"}
-CELL = re.compile(r"^`?([\w.-]+)`?[ \t]+at[ \t]+(\w+)$")
 
 
-def seated(kind):
-    """Read the (provider, model, reasoning) seats for this question class from MODELS.md."""
-    try:
-        text = TABLE.read_text()
-    except OSError as error:
-        raise ValueError(f"cannot read the model table {TABLE.name}: {error}")
-    rows, width = {}, 0
-    for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if not rows and not (line.lstrip().startswith("|") and cells[0].lower() == "level"):
-            continue
-        if not line.lstrip().startswith("|"):
-            break
-        if not rows:
-            width = len(cells)
-        if all(re.fullmatch(r":?-+:?", c) for c in cells):
-            continue
-        if cells[0].lower() in rows:
-            raise ValueError(f"{TABLE.name} has two `{cells[0]}` rows")
-        rows[cells[0].lower()] = (cells + [""] * (width - len(cells)))[1:]
-    if "level" not in rows:
-        raise ValueError(f"{TABLE.name} has no header row starting `Level`")
-    families = {family.lower() for family, _ in PROVIDERS}
-    columns = {}
-    for position, heading in enumerate(rows["level"]):
-        name = heading.split()[0].lower() if heading.split() else ""
-        if name in columns:
-            raise ValueError(f"{TABLE.name}: column heading `{heading}` repeats a family")
-        if name in families:
-            columns[name] = position
-    if set(columns) != families:
-        raise ValueError(f"{TABLE.name}: the header needs one column each for Claude, Codex and Gemini")
-    level = CLASS_LEVEL[kind]
-    if level not in rows:
-        raise ValueError(f"{TABLE.name} has no `{level}` row")
-    seats = []
-    for family, provider in PROVIDERS:
-        cell = rows[level][columns[family.lower()]]
-        found = CELL.match(cell)
-        if not found:
-            raise ValueError(f"{TABLE.name}: the {level} cell of {family} is `{cell}`, not `<model id> at <reasoning>`")
-        seats.append((provider, found.group(1), found.group(2)))
-    return seats
+# see docs/adr/0005-per-project-cost-level.md
+def seated(kind, cost="standard"):
+    models = Models(TABLE)
+    return [models.resolve(CLASS_LEVEL[kind], family, "council", cost=cost) for family in PROVIDERS]
 
 
 ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
@@ -135,7 +99,7 @@ def unfenced(text):
     return re.sub(FENCE, "", text, flags=re.S | re.M)
 
 
-def tally(text):
+def tally(text, cost="standard"):
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
     option it would recommend to him. An `out — <why>` seat does not vote; its replacement may vote instead.
     Votes must come from at least two model families. Any `his` hands the question to him with the
@@ -144,7 +108,7 @@ def tally(text):
     if kind is None:
         return None, "the card's classifier fields are missing or unreadable"
     try:
-        sitting = seated(kind)
+        sitting = seated(kind, cost)
     except ValueError as error:
         return None, str(error)
     options = set(OPTION.findall(section(text, "Question")))
@@ -172,9 +136,9 @@ def tally(text):
     used = set(want)
     if any(replaced for _, _, replaced, _ in answers):
         other = "complex" if kind == "simple" else "simple"
-        level = CLASS_LEVEL[other]
+        level = effective_level(CLASS_LEVEL[other], "council", cost)
         try:
-            alternates = {model: (family, reasoning) for family, model, reasoning in seated(other)}
+            alternates = {model: (family, reasoning) for family, model, reasoning in seated(other, cost)}
         except ValueError as error:
             return None, str(error)
     choices, his = [], []
@@ -285,12 +249,16 @@ def card_hands_back(card):
         body = card.read_text()
     except (OSError, UnicodeDecodeError) as error:
         return f"cannot read the card ({type(error).__name__})"
+    try:
+        cost = project_cost(project_root(card))
+    except (OSError, ValueError) as error:
+        return str(error)
     f = fields(body)
     if f.get("status") != "done":
         return "the council is not finished (`status: done`)"
     if f.get("verdict") == "unavailable":
         return "" if section(body, "Ruling").strip() else "`verdict: unavailable` with no reason under `## Ruling`"
-    result, why = tally(body)
+    result, why = tally(body, cost)
     if not result:
         return why
     if f.get("verdict") != "his" or not result.startswith("his "):
@@ -298,7 +266,6 @@ def card_hands_back(card):
     return ""
 
 
-PLUGIN = Path(__file__).resolve().parent.parent
 PREMISE = re.compile(r"^[ \t]*((`|~)\2{2,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
 
 
@@ -504,6 +471,11 @@ def main(argv):
             return 2
         print(prompt, end="")
         return 0
+    try:
+        cost = project_cost(project_root(Path(argv[2])))
+    except (OSError, ValueError) as error:
+        print(error)
+        return 2
     if argv[1] == "classify":
         kind = classify(text)
         if kind is None:
@@ -511,14 +483,14 @@ def main(argv):
             return 2
         print(kind)
         try:
-            sitting = seated(kind)
+            sitting = seated(kind, cost)
         except ValueError as error:
             print(error)
             return 2
         for provider, model, reasoning in sitting:
-            print(f"{provider} {model} {reasoning}")
+            print(f"{provider} {model} {reasoning} auto")
         return 0
-    result, why = tally(text)
+    result, why = tally(text, cost)
     print(result or why)
     return 0 if result else 2
 

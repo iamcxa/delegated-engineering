@@ -24,11 +24,12 @@ You did not build, verify or review this task. Work from records, not from anyon
 4. Fill the two lines, each with the record it rests on (a file and line, a commit, a finding id):
    - `Hurt:` what cost time, a return or a question to him that the method could have prevented. `nothing` when the records show nothing.
    - `Skipped:` a step the method required that changed nothing in this task. `nothing` when there was none.
+   - `Worked:` (optional) a practice to repeat, written above `Hurt:` as `Worked: <practice to repeat> — <record it quotes> — <pieces it shows on>`; no line when the records show none.
 5. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
 
 ## The nightly pass (a dispatched worker, on a timer or by hand)
 
-You did none of the work you read. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): read each card folder from the commit the last digest names (`Read to:`) to the `HEAD` you record first, judge each changed plan, council and review card finished, returned, removed, in progress or Skipped, read the Progress questions and the host's project memory files since the last digest, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout with its `Read to:` lines, committed with plain git and pushed (or, with no remote, say so in your report); stop when that date's digest exists. Every `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
+You did none of the work you read. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): read each card folder from the commit the last digest names (`Read to:`) to the `HEAD` you record first, judge each changed plan, development, council and review card finished, returned, removed, in progress or Skipped, read the Progress questions and the host's project memory files since the last digest, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout with its `Status: partial` first line and its `Read to:` lines, committed with plain git and pushed (or, with no remote, say so in your report); when that date's digest already exists, follow "Two runs on one date" in that section. A run for named days is a debrief, with its own window, file and `Worked:` lines as that section says. Every `Worked:` and `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
 
 ## The running trial (first officer)
 
