@@ -125,6 +125,43 @@ class IaTests(unittest.TestCase):
                                         ('screen', 'design/folder-card'),
                                         ('screen', 'design/indented')])
 
+    def round_three_product(self, board_head):
+        search = 'design/search/board.html'
+        self.write({
+            'docs/dev/.spacedock-state/search.md': f'Design: {search}\n',
+            search: board_head + f'<style>{RULE}</style>\n',
+            INDEX: TABLE + '| Navigation | design/orders | 800px |\n',
+        })
+        return search
+
+    def test_tilde_fence_is_not_closed_by_backtick_line(self):
+        search = self.round_three_product('<title>Search</title>\n')
+        expected = [('screen', 'design/search'), ('breakpoint', search, '680')]
+        self.assertEqual(self.found(), expected)
+        self.write({INDEX: TABLE + '| Navigation | design/orders | 800px |\n'
+                    '\n~~~markdown\n```\n' + TABLE + '| Navigation | design/search | 680px |\n```\n~~~\n'})
+        self.assertEqual(self.found(), expected)
+
+    def test_fence_closes_only_on_same_char_and_at_least_as_long(self):
+        search = self.round_three_product('')
+        expected = [('screen', 'design/search'), ('breakpoint', search, '680')]
+        row = '| Navigation | design/search | 680px |\n'
+        for opener, wrong_closers, closer in (('````', '```\n~~~~\n', '`````'), ('~~~', '```\n', '~~~~')):
+            with self.subTest(opener=opener):
+                self.write({INDEX: TABLE + f'{opener}\n{wrong_closers}{row}{closer}\n| Other | design/orders | 800px |\n'})
+                self.assertEqual(self.found(), expected)
+        self.write({INDEX: TABLE + '```\nx\n```\n' + row})
+        self.assertEqual(self.found(), [])
+
+    def test_html_text_and_comments_never_reach_the_css_scan(self):
+        search = self.round_three_product('<title>Search: design/*</title>\n<p>see /* here</p>\n')
+        self.write({INDEX: TABLE + '| Board search | design/search | |\n'})
+        self.assertEqual(self.found(), [('breakpoint', search, '680')])
+        self.write({search: '<!-- /* --><style>/* a */' + RULE + '</style><div style="width: 700px"></div>\n'})
+        self.assertEqual(self.found(), [('breakpoint', search, '680')])
+        self.write({search: '<!-- <style>@media (max-width: 1500px) { a {} }</style> --><p>@media (max-width: 1400px) {</p>\n'})
+        self.assertEqual(self.found(), [])
+
     def test_unreadable_root_or_usage_exits_two(self):
         self.write({'file': ''})
         for args in ((), (str(self.root / 'missing'),), (str(self.root / 'file'),), ('a', 'b')):
