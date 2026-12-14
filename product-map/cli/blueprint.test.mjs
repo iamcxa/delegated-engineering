@@ -64,7 +64,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'export', 'import'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
