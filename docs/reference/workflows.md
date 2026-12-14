@@ -72,7 +72,7 @@ flowchart LR
 ## Loops inside a workflow
 
 - plan: a guess that fails at `try` returns the plan to `cut` (`feedback-to: cut`).
-- dev: a rejected `verify` returns the task to `build` (`feedback-to: build`); a review that finds something to fix sends it back to `build`.
+- dev: a rejected `verify` returns the task to `build` (`feedback-to: build`); a review that finds something to fix sends it back to `build`. `verify` holds `rounds: 2` and `on-limit: rethink`: when both returns are used up, the first officer answers PROTOCOL 10's three questions on the card before anything else, then runs one last round, re-aligns at `scope`, asks or drops the task.
 - review: findings to fix move the card from `review` to `repair`, and a new head returns it to `intake`, except a no-task change ruled not small, where the card waits at `repair` until the opened task reaches its `review` stage.
 - council: a premise that `check` finds contradicted returns the card to `frame`.
 - learn: a trial that fails its number is reverted at `closed`; a declined change never enters `trial`.

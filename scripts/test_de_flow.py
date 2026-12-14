@@ -580,7 +580,7 @@ class FlowWrite(unittest.TestCase):
         for name in ("dev", "review", "learn"):
             (root / "docs" / name).mkdir(parents=True)
             self.page(root, name).write_bytes((ROOT / "docs" / name / "README.md").read_bytes())
-        self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "ask")
+        self.ok(root, "flow", "loop", "dev", "verify", "--rounds", "2", "--on-limit", "rethink")
         old = original.decode().split("\n")
         new = self.page(root, "dev").read_bytes().decode().split("\n")
         ops = [op for op in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if op[0] != "equal"]
@@ -593,7 +593,7 @@ class FlowWrite(unittest.TestCase):
         for _, _, _, start, end in ops:
             self.assertTrue(entry < start and end <= entry_end or head < start and end <= head_end, (start, end))
         fields = stages(root, "dev")["stages"][2]
-        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("build", 2, "ask"))
+        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("build", 2, "rethink"))
         self.assertEqual(len(run_bare(root, "flow", "check", "dev").stdout.splitlines()), 1)
 
     @unittest.skipUnless(shutil.which("spacedock") and shutil.which("git"), "spacedock or git is absent")
@@ -607,6 +607,32 @@ class FlowWrite(unittest.TestCase):
         done = subprocess.run(["spacedock", "status", "--validate", "--workflow-dir", "docs/dev"],
                               cwd=root, capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "VALID"))
+
+    def test_rethink_is_read_back_and_a_rerun_changes_nothing(self):
+        root = self.built()
+        args = ("flow", "loop", "release", "check", "--on-limit", "rethink")
+        self.ok(root, *args)
+        self.assertEqual(stages(root)["stages"][1]["on-limit"], "rethink")
+        self.assertEqual(run_bare(root, "flow", "check", "release").returncode, 0)
+        before = self.page(root).read_bytes()
+        self.ok(root, *args)
+        self.assertEqual(self.page(root).read_bytes(), before)
+
+    @unittest.skipUnless(shutil.which("git"), "git is absent")
+    def test_check_passes_every_freshly_written_page(self):
+        root = self.scratch()
+        (root / ".delegated-engineering.yaml").write_text("state: .spacedock-state\n", encoding="utf-8")
+        written = run(root, "pages", "write", ".")
+        self.assertEqual(written.returncode, 0, written.stderr)
+        workflows = sorted(path.parent.name for path in root.glob("docs/*/README.md"))
+        self.assertEqual(workflows, ["council", "dev", "learn", "plan", "review"])
+        for name in workflows:
+            subprocess.run(["git", "init", "-q", "-b", f"spacedock-state/{name}", f"docs/{name}/.spacedock-state"],
+                           cwd=root, check=True)
+        for name in workflows:
+            with self.subTest(workflow=name):
+                result = run(root, "flow", "check", name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_crlf_page_keeps_its_line_ends(self):
         root = self.built()
@@ -652,7 +678,8 @@ class FlowWrite(unittest.TestCase):
                  ("loop", "release", "nope", "--rounds", "1"),
                  ("loop", "release", "check", "--back-to", "check"), ("loop", "release", "check", "--back-to", "done"),
                  ("loop", "release", "check", "--back-to", "nope"), ("loop", "release", "start", "--rounds", "1"),
-                 ("loop", "release", "start", "--tell", "x"), ("loop", "release", "start", "--back-to", "start"),
+                 ("loop", "release", "start", "--tell", "x"), ("loop", "release", "start", "--on-limit", "rethink"),
+                 ("loop", "release", "start", "--back-to", "start"),
                  ("loop", "release", "check", "--tell", "two\nlines"), ("loop", "release", "check", "--tell", "a\u2028b"),
                  ("loop", "release", "check", "--tell", "  "), ("loop", "release", "check", "--on-limit", "stop"),
                  ("loop", "release", "check", "--on-limit", "Ask"), ("check", "nope"), ("check", "release", "a", "b")]
