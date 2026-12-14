@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -1245,6 +1246,158 @@ class FlowLinks(unittest.TestCase):
         self.assertEqual(run_bare(root, "flow", "show", ".").returncode, 0)
 
 
+ROUTED = """---
+stages:
+  states:
+    - name: draft
+    - name: build
+    - name: check
+      results: ["PASSED"]
+    - name: judge
+      feedback-to: draft
+      results: ["REJECTED"]
+    - name: limited
+      feedback-to: build
+      rounds: 3
+      on-limit: council
+      results: ["REJECTED"]
+    - name: handoff
+      calls: inspect
+      wait: true
+      on-result: ["ok=next", "bad=build"]
+      results: ["ok", "bad"]
+    - name: sorted
+      results: ["findings to fix"]
+    - name: quiet
+      calls: inspect
+      wait: false
+      on-result: ["ok=next"]
+    - name: unlisted
+      feedback-to: check
+    - name: done
+      terminal: true
+  transitions:
+    - from: sorted
+      to: check
+      label: findings to fix
+---
+"""
+
+
+class FlowRoute(unittest.TestCase):
+    project = FlowShow.project
+
+    def derived(self, root, stage):
+        page = de_flow.Page(root, "release", False)
+        return de_flow.routes_of(page.states, page.data.get("transitions", []), stage)
+
+    def routes(self, stage, page=ROUTED):
+        root = self.project(release=page)
+        expected = self.derived(root, stage)
+        result = run(root, "flow", "route", "release", stage)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        body = result.stdout.splitlines()[1:]
+        lines = [line for line in body if line.startswith("- ")]
+        self.assertEqual(len(lines), len(expected), result.stdout)
+        if not expected:
+            self.assertEqual(len(body), 1, result.stdout)
+            return []
+        found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in lines]
+        return [(line[1], line[2], line[3]) for line in found]
+
+    def test_passed_goes_to_the_next_stage(self):
+        self.assertEqual(self.routes("check"), [("PASSED", "judge", "")])
+
+    def test_rejected_goes_to_feedback_to(self):
+        self.assertEqual(self.routes("judge"), [("REJECTED", "draft", "")])
+
+    def test_a_labelled_transition_routes_its_label(self):
+        self.assertEqual(self.routes("sorted"), [("findings to fix", "check", "")])
+
+    def test_on_result_of_a_call_that_waits_routes_each_result(self):
+        self.assertEqual(self.routes("handoff"), [("ok", "sorted", ""), ("bad", "build", "")])
+
+    def test_on_result_beats_feedback_to(self):
+        page = ROUTED.replace("      calls: inspect\n      wait: true\n",
+                              "      calls: inspect\n      wait: true\n      feedback-to: draft\n")
+        page = page.replace('["ok=next", "bad=build"]', '["REJECTED=build"]').replace('["ok", "bad"]', '["REJECTED"]')
+        self.assertEqual(self.routes("handoff", page), [("REJECTED", "build", "")])
+
+    def test_on_limit_and_rounds_follow_the_route_back(self):
+        [(result, target, after)] = self.routes("limited")
+        self.assertEqual((result, target), ("REJECTED", "build"))
+        self.assertRegex(after, r"\b3\b.*`council`")
+
+    def test_a_stage_no_field_routes_from_prints_none(self):
+        self.assertEqual(self.routes("draft"), [])
+
+    def test_a_call_that_does_not_wait_routes_nothing(self):
+        self.assertEqual(self.routes("quiet"), [])
+
+    def test_an_on_result_with_no_waiting_call_routes_nothing_and_is_refused(self):
+        page = ('---\nstages:\n  states:\n    - name: review\n      wait: true\n'
+                '      on-result: ["MAYBE=done"]\n      results: ["MAYBE"]\n    - name: done\n---\n'
+                '### `review`\n\n### `done`\n')
+        root = self.project(release=page)
+        checked = run_bare(root, "flow", "check", "release")
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertIn("on-result", checked.stdout)
+        route = run(root, "flow", "route", "release", "review")
+        self.assertEqual(route.returncode, 0, route.stderr)
+        self.assertNotIn("`done`", route.stdout)
+
+    def test_an_on_result_with_no_call_at_all_routes_nothing_and_is_refused(self):
+        page = ('---\nstages:\n  states:\n    - name: review\n      wait: true\n'
+                '      on-result: ["ok=done"]\n    - name: done\n---\n'
+                '### `review`\n\n### `done`\n')
+        root = self.project(release=page)
+        checked = run_bare(root, "flow", "check", "release")
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertIn("on-result", checked.stdout)
+        self.assertEqual(self.derived(root, "review"), [])
+
+    def test_an_escaped_line_break_stays_on_one_route_line(self):
+        page = ROUTED.replace("findings to fix", r"needs\nwork")
+        page = page.replace(r"label: needs\nwork", r'label: "needs\nwork"')
+        route = run(self.project(release=page), "flow", "route", "release", "sorted")
+        self.assertEqual(route.returncode, 0, route.stderr)
+        body = route.stdout.splitlines()[1:]
+        self.assertEqual(len(body), 1, route.stdout)
+        self.assertIn(r"needs\nwork", body[0])
+
+    def test_check_refuses_a_line_break_in_a_result_or_label(self):
+        def page(result, label):
+            return ('---\nstages:\n  states:\n    - name: check\n      results: ["%s"]\n    - name: done\n'
+                    '  transitions:\n    - from: check\n      to: done\n      label: %s\n---\n'
+                    '### `check`\n\n### `done`\n' % (result, label))
+        cases = ((r"needs work", "needs work", 0), (r"needs\nwork", "needs work", 1),
+                 (r"needs work", r'"needs\nwork"', 1))
+        for result, label, expected in cases:
+            checked = run_bare(self.project(release=page(result, label)), "flow", "check", "release")
+            self.assertEqual(checked.returncode, expected, (result, label, checked.stdout))
+            self.assertEqual("line break" in checked.stdout, expected == 1, checked.stdout)
+
+    def test_a_stage_without_results_lists_what_its_fields_route(self):
+        self.assertEqual(self.routes("unlisted"), [("PASSED", "done", ""), ("REJECTED", "check", "")])
+
+    def test_an_unknown_workflow_or_stage_exits_2(self):
+        root = self.project(release=ROUTED)
+        for args in (("release", "nowhere"), ("nowhere", "check"), ("release",)):
+            result = run(root, "flow", "route", *args)
+            self.assertEqual((result.returncode, result.stdout), (2, ""), args)
+
+    def test_check_refuses_a_result_no_field_routes(self):
+        for word, expected in (("PASSED", 0), ("MAYBE", 1)):
+            page = f'---\nstages:\n  states:\n    - name: check\n      results: ["{word}"]\n    - name: done\n---\n'
+            page += "### `check`\n\n### `done`\n"
+            result = run_bare(self.project(release=page), "flow", "check", "release")
+            self.assertEqual((result.returncode, result.stdout.count(word)), (expected, expected), result.stdout)
+
+    def test_results_that_are_not_a_list_of_words_are_refused(self):
+        root = self.project(release="---\nstages:\n  states:\n    - name: check\n      results: PASSED\n---\n")
+        self.assertEqual(run(root, "flow", "route", "release", "check").returncode, 2)
+
+
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def shipped(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -1255,6 +1408,12 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
             result = run(root, "flow", "show", "--json")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             return {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+
+    def test_dev_review_results_go_on_and_back_to_the_build(self):
+        dev = self.shipped()["dev"]
+        self.assertEqual(de_flow.routes_of(dev["stages"], [], "review"),
+                         [("PASSED", "learn"), ("REJECTED", "build")])
+        self.assertEqual(next(s for s in dev["stages"] if s["name"] == "review")["results"], ["PASSED", "REJECTED"])
 
     def test_show_reads_the_hand_offs_and_the_councils_any(self):
         flows = self.shipped()

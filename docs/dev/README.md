@@ -34,6 +34,7 @@ stages:
       calls: "review"
       wait: true
       on-result: ["PASSED=next", "REJECTED=build"]
+      results: ["PASSED", "REJECTED"]
     - name: learn
       fresh: true
     - name: done
