@@ -14,6 +14,7 @@ ROOT = HERE.parent
 SCRIPT = HERE / "handoff_reopen.py"
 CARD = "---\ntitle: t\nstatus: learn\nbuilder: build-agent-1\nverdict:\ncompleted:\npr: pr-merge:1\n---\n## Scope\n\nOutcome: x\n"
 HANDOFF = "Handoff: outcome -> last-task\n"
+CLOSED_LONG_AGO = CARD.replace("status: learn", "status: done").replace("completed:", "completed: 2000-01-01T00:00:00Z")
 RAN = "\n## Notes\n\nRan: outcome | stand-in-2 | task/walk/1.md\n"
 
 
@@ -132,25 +133,30 @@ class Reopening(Fixture):
         self.assertEqual(self.hook(quoted), (0, ""))
         self.assertEqual(self.head(), head)
 
-    def test_cards_closed_before_the_first_run_are_not_reopened(self):
+    def test_a_close_made_by_the_very_first_call_is_reopened(self):
         self.card(CARD + HANDOFF)
         self.close()
+        self.assertEqual(self.hook()[0], 2)
+        self.assert_reopened()
+
+    def test_cards_closed_before_the_step_was_installed_are_not_reopened(self):
+        (self.cards / "_archive").mkdir()
+        self.card(CLOSED_LONG_AGO + HANDOFF, "_archive/task-a")
         head = self.head()
         self.assertEqual(self.hook(), (0, ""))
         self.assertEqual(self.head(), head)
 
     def test_a_card_closed_before_the_first_run_and_pulled_later_is_not_reopened(self):
         self.hook()
-        closed = CARD.replace("status: learn", "status: done").replace("completed:", "completed: 2000-01-01T00:00:00Z")
         (self.cards / "_archive").mkdir()
-        self.card(closed + HANDOFF, "_archive/task-a")
+        self.card(CLOSED_LONG_AGO + HANDOFF, "_archive/task-a")
         head = self.head()
         self.assertEqual(self.hook(), (0, ""))
         self.assertEqual(self.head(), head)
 
     def test_an_unreadable_baseline_is_replaced_without_reopening_old_cards(self):
-        self.card(CARD + HANDOFF)
-        self.close()
+        (self.cards / "_archive").mkdir()
+        self.card(CLOSED_LONG_AGO + HANDOFF, "_archive/task-a")
         self.hook()
         marker, = (self.root / ".git").glob("de-handoff-[0-9a-f]*.json")
         marker.write_text("{")
@@ -182,6 +188,7 @@ class Reopening(Fixture):
         self.close()
         archived = self.cards / "_archive/task-a.md"
         archived.write_bytes(archived.read_bytes() + b"\xff\n")
+        self.save(self.repo)
         head = self.head()
         for _ in range(2):
             code, err = self.hook()
@@ -190,12 +197,57 @@ class Reopening(Fixture):
         self.assertEqual(self.head(), head)
         self.assertTrue(archived.is_file())
 
-    def test_a_check_that_fails_is_reported_and_the_card_is_not_moved(self):
+    def test_an_uncommitted_edit_does_not_stand_for_the_committed_card(self):
+        self.card(CARD + HANDOFF)
+        self.hook()
+        self.close()
+        archived = self.cards / "_archive/task-a.md"
+        original = archived.read_bytes()
+        archived.write_bytes(original + RAN.encode())
+        head = self.head()
+        for _ in range(2):
+            self.assertEqual(self.hook()[0], 2)
+        self.assertEqual(self.head(), head)
+        self.assertEqual(archived.read_bytes(), original + RAN.encode())
+        archived.write_bytes(original)
+        self.assertEqual(self.hook()[0], 2)
+        self.assert_reopened()
+
+    def test_malformed_frontmatter_is_reported_and_never_passes(self):
+        self.card(CARD)
+        self.hook()
+        self.close()
+        archived = self.cards / "_archive/task-a.md"
+        archived.write_text(archived.read_text().replace("title: t", "title: [unclosed"))
+        self.save(self.repo)
+        head = self.head()
+        for _ in range(2):
+            code, err = self.hook()
+            self.assertEqual(code, 2)
+            self.assertIn("docs/dev/task-a", err)
+        self.assertEqual(self.head(), head)
+
+    def plugin_copy(self):
         plugin = self.tmp / "plugin"
         (plugin / "scripts").mkdir(parents=True)
         (plugin / "bin").mkdir()
         for name in ("handoff_reopen.py", "learn.py", "state_root.py"):
             shutil.copy(HERE / name, plugin / "scripts" / name)
+        return plugin
+
+    def test_a_host_without_a_yaml_parser_reports_and_never_passes(self):
+        plugin = self.plugin_copy()
+        (plugin / "scripts/yaml.py").write_text("raise ImportError('absent')\n")
+        script = plugin / "scripts/handoff_reopen.py"
+        self.card(CARD + HANDOFF)
+        self.assertEqual(self.hook(script=script), (0, ""))
+        self.close()
+        head = self.head()
+        self.assertEqual(self.hook(script=script)[0], 2)
+        self.assertEqual(self.head(), head)
+
+    def test_a_check_that_fails_is_reported_and_the_card_is_not_moved(self):
+        plugin = self.plugin_copy()
         script = plugin / "scripts/handoff_reopen.py"
         self.card(CARD + HANDOFF)
         self.assertEqual(self.hook(script=script), (0, ""))
@@ -254,6 +306,23 @@ class Reopening(Fixture):
 
 class SplitState(Fixture):
     SPLIT = True
+
+    def test_a_push_that_fails_is_tried_again_on_each_call_until_it_lands(self):
+        remote = self.tmp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git(self.cards, "remote", "add", "origin", str(remote))
+        self.card(CARD + HANDOFF)
+        self.git(self.cards, "push", "-q", "-u", "origin", "HEAD")
+        self.hook()
+        self.close()
+        away = self.tmp / "away.git"
+        remote.rename(away)
+        for _ in range(2):
+            self.assertEqual(self.hook()[0], 2)
+        self.assert_reopened()
+        away.rename(remote)
+        self.assertEqual(self.hook(), (0, ""))
+        self.assertEqual(self.git(remote, "rev-parse", "spacedock-state/dev").strip(), self.head())
 
     def test_the_reopen_is_committed_in_the_state_checkout_and_pushed_from_a_worktree_call(self):
         remote = self.tmp / "remote.git"

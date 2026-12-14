@@ -5,9 +5,9 @@
 
 It reads cards, never the command that ran, so any way of closing is caught. A development workflow is a task
 workflow whose page names a `learn` stage. A card that newly reached the last stage in a commit, and was not rejected,
-is checked with `de check handoff`; one that fails goes back to `learn`, out of `_archive/`, in a path-scoped commit.
-A card that cannot be judged is left where it is and reported after every call. Cards closed before the first run
-are the baseline and are never checked, also when they arrive later by a pull: `completed` predates the first run.
+is checked, as committed, with `de check handoff`; one that fails goes back to `learn`, out of `_archive/`, in a
+path-scoped commit. A card that cannot be judged is left where it is and reported after every call. A card whose
+`completed` predates this file's arrival on the machine is never checked, also when it arrives later by a pull.
 """
 import fcntl
 import hashlib
@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from contextlib import redirect_stderr
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ import learn  # noqa: E402
 DE = Path(__file__).resolve().parents[1] / "bin/de"
 CHECK_TIMEOUT = 60
 PUSH_TIMEOUT = 30
+FRONT = re.compile(r"\A(---[ \t]*\r?\n)(.*?)(^---[ \t]*\r?$.*)", re.M | re.S)
 
 
 def run_git(base, *args, **kwargs):
@@ -44,24 +46,35 @@ def card_name(base, slug):
     raise ValueError("no committed card")
 
 
-def plain(block, name):
-    return re.sub(r"\s+#.*$", "", learn.field(block, name)).strip().strip("'\"")
+def committed(base, name):
+    done = subprocess.run(["git", "-C", str(base), "show", f"HEAD:./{name}"], capture_output=True)
+    if done.returncode:
+        raise ValueError(f"git show failed: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
 
 
-def owed(path, last, since):
-    """None when the card may stay closed; otherwise the lines `de check handoff` printed. Raises when unjudged."""
-    path.read_text(encoding="utf-8")
-    block = learn.front(path)
-    status = plain(block, "status")
-    if not status:
+def frontmatter(text):
+    import yaml  # here, so a host without PyYAML reports each closed card instead of crashing the hook
+    found = FRONT.match(text)
+    block = yaml.load(found[2], Loader=yaml.BaseLoader) if found else None
+    if not isinstance(block, dict) or not block.get("status"):
         raise ValueError("its frontmatter cannot be read")
-    if status != last or plain(block, "verdict").upper() == "REJECTED":
+    return block
+
+
+def owed(card, last, since):
+    """None when the card may stay closed; otherwise the lines `de check handoff` printed. Raises when unjudged."""
+    block = frontmatter(card.decode("utf-8"))
+    if block["status"] != last or str(block.get("verdict", "")).upper() == "REJECTED":
         return None
-    completed = learn.stamp(plain(block, "completed"))
+    completed = learn.stamp(str(block.get("completed", "")))
     if since and completed and completed < since:
         return None
-    run = subprocess.run([sys.executable, "-B", str(DE), "check", "handoff", str(path)],
-                         capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT)
+    with tempfile.NamedTemporaryFile(suffix=".md") as copy:
+        copy.write(card)
+        copy.flush()
+        run = subprocess.run([sys.executable, "-B", str(DE), "check", "handoff", copy.name],
+                             capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT)
     lines = run.stdout.strip().splitlines()
     if run.returncode == 0 and lines == ["ok"]:
         return None
@@ -75,6 +88,9 @@ def reopen(base, slug, name):
     gitdir = Path(run_git(base, "rev-parse", "--absolute-git-dir").strip())
     if any((gitdir / busy).exists() for busy in ("MERGE_HEAD", "rebase-merge", "rebase-apply")):
         raise ValueError("its checkout is in the middle of a merge or rebase")
+    held = [name, *(folder for folder in (f"_archive/{slug}", slug) if (base / folder).is_dir())]
+    if run_git(base, "status", "--porcelain", "--untracked-files=no", "--", *held).strip():
+        raise ValueError("it has uncommitted changes; commit or discard them")
     moves, new = [], name
     if name.startswith("_archive/"):
         new = name.removeprefix("_archive/")
@@ -86,7 +102,7 @@ def reopen(base, slug, name):
         if (base / target).exists():
             raise ValueError(f"{target} already exists")
     original = (base / name).read_text(encoding="utf-8")
-    start, block, body = original.split("---", 2)
+    start, block, body = FRONT.match(original).groups()
     block = re.sub(r"(?m)^status:.*$", "status: learn", block)
     block = re.sub(r"(?m)^(verdict|completed):.*$", r"\1:", block)
     block = re.sub(r"(?m)^archived:.*\n", "", block)
@@ -96,7 +112,7 @@ def reopen(base, slug, name):
         for source, target in moves:
             run_git(base, "mv", source, target)
             done.append((source, target))
-        (base / new).write_text("---".join((start, block, body)), encoding="utf-8")
+        (base / new).write_text(start + block + body, encoding="utf-8")
         run_git(base, "add", "--", new)
         run_git(base, "commit", "-q", "-m", f"reopen: {slug} back to learn (handoff not run)", "--", *paths)
     except (OSError, ValueError):
@@ -107,58 +123,76 @@ def reopen(base, slug, name):
         raise
 
 
-def push(base):
-    """'' once a split-root state checkout's commit is on its remote, or has none; otherwise what to say."""
-    if "origin" not in learn.git(base, "remote").split():
-        return ""
-    try:
-        run_git(base, "push", "-q", "origin", "HEAD", timeout=PUSH_TIMEOUT,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-    except (ValueError, subprocess.SubprocessError) as error:
-        return f" The reopen is committed but not pushed ({error}); pull with rebase and push the state checkout."
+def push(base, owing):
+    """Push what a reopen committed; `owing` stays, and every later call tries again, until the push lands."""
+    if "origin" in learn.git(base, "remote").split():
+        try:
+            run_git(base, "push", "-q", "origin", "HEAD", timeout=PUSH_TIMEOUT,
+                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        except (ValueError, subprocess.SubprocessError) as error:
+            return (f"{base}: a reopened task is committed but not pushed ({error}); pull with rebase and push "
+                    "the state checkout.")
+    owing.unlink(missing_ok=True)
     return ""
 
 
+def installed():
+    """When this step reached the machine: the change time of this file, which copying it cannot set back."""
+    return datetime.fromtimestamp(Path(__file__).stat().st_ctime, timezone.utc).replace(microsecond=0)
+
+
+def changed_since(base, since):
+    names = run_git(base, "log", f"--since={since.isoformat()}", "--format=", "--name-only", "--no-renames",
+                    "--relative", "-z", "--", ".")
+    return sorted({slug for name in re.split(r"[\0\n]+", names) if (slug := learn.card_slug(name))})
+
+
 def scan(base, marker, last):
-    """(pending slugs, note): `learn.scan_state` on this step's own marker. A marker that cannot be trusted would
+    """(pending slugs, note): `learn.scan_state` on this step's own marker. A first run also takes the cards committed
+    since this step was installed, so a close made by that very call is checked. A marker that cannot be trusted would
     list every closed card, so it is replaced by a new baseline instead."""
-    note = ""
+    note, since, known = "", None, []
     try:
         saved = learn.saved_state(marker)
         if saved.get("last") != last or learn.git(base, "cat-file", "-t", saved["head"]) != "commit":
             raise ValueError("stale")
     except FileNotFoundError:
-        pass
+        since = installed()
+        known = changed_since(base, since)
     except (OSError, ValueError):
         marker.unlink(missing_ok=True)
+        since = datetime.now(timezone.utc).replace(microsecond=0)
         note = f"{base}: the baseline could not be read and was reset; cards closed before this call are not checked"
-    if not marker.exists():
-        marker.with_suffix(".since").write_text(datetime.now(timezone.utc).replace(microsecond=0).isoformat())
-    return learn.scan_state(base, marker, last)["pending"], note
+    if since:
+        marker.with_suffix(".since").write_text(since.isoformat())
+    return learn.scan_state(base, marker, last, known)["pending"], note
 
 
 def judge(base, key, last, split, marker):
     """The messages for one workflow; the caller holds the lock."""
     pending, note = scan(base, marker, last)
     messages, resolved = [note] if note else [], set()
-    stamped = marker.with_suffix(".since")
+    stamped, owing = marker.with_suffix(".since"), marker.with_suffix(".push")
     since = learn.stamp(stamped.read_text()) if stamped.is_file() else None
     for slug in pending:
         try:
             name = card_name(base, slug)
-            lines = owed(base / name, last, since)
+            lines = owed(committed(base, name), last, since)
             if lines is not None:
                 reopen(base, slug, name)
-                unpushed = push(base) if split else ""
+                if split:
+                    owing.touch()
                 messages.append(
                     f"{key}/{slug}: reopened to `learn`. `de check handoff` says:\n" + "\n".join(lines) +
                     "\nNext step: record `Ran: direction|outcome | <who ran it, not its builder> | <path>` on the card, "
                     "outside `## Scope` (the card also needs `builder:`), commit it, then close again with "
-                    f"`spacedock merge guard {slug} --verdict passed --workflow-dir {key}`." + unpushed)
+                    f"`spacedock merge guard {slug} --verdict passed --workflow-dir {key}`.")
             resolved.add(slug)
         except Exception as error:
             messages.append(f"{key}/{slug}: closed, but its handoff cannot be checked "
                             f"({type(error).__name__}: {error})")
+    if owing.exists() and (unpushed := push(base, owing)):
+        messages.append(unpushed)
     if resolved:
         saved = learn.scan_state(base, marker, last)
         learn.write_json(marker, {**saved, "pending": [s for s in saved["pending"] if s not in resolved]})
