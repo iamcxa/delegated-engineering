@@ -24,11 +24,12 @@ You did not build, verify or review this task. Work from records, not from anyon
 4. Fill the two lines, each with the record it rests on (a file and line, a commit, a finding id):
    - `Hurt:` what cost time, a return or a question to him that the method could have prevented. `nothing` when the records show nothing.
    - `Skipped:` a step the method required that changed nothing in this task. `nothing` when there was none.
+   - `Worked:` (optional) a practice to repeat, written above `Hurt:` as `Worked: <practice to repeat> — <record it quotes> — <pieces it shows on>`; no line when the records show none.
 5. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
 
 ## The nightly pass (a dispatched worker, on a timer or by hand)
 
-You did none of the work you read. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): read each card folder from the commit the last digest names (`Read to:`) to the `HEAD` you record first, judge each changed plan, council and review card finished, returned, removed, in progress or Skipped, read the Progress questions and the host's project memory files since the last digest, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout with its `Read to:` lines, committed with plain git and pushed (or, with no remote, say so in your report); stop when that date's digest exists. Every `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
+You did none of the work you read. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): read each card folder from the commit the last digest names (`Read to:`) to the `HEAD` you record first, judge each changed plan, development, council and review card finished, returned, removed, in progress or Skipped, read the Progress questions and the host's project memory files since the last digest, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout with its `Status: partial` first line and its `Read to:` lines, committed with plain git and pushed (or, with no remote, say so in your report); when that date's digest already exists, follow "Two runs on one date" in that section. A run for named days is a debrief, with its own window, file and `Worked:` lines as that section says. Every `Worked:` and `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
 
 ## The running trial (first officer)
 
@@ -43,6 +44,17 @@ Then follow "`proposed`" in the [learning workflow](../../workflow/README.md): a
 Where the change lands follows "Where a change lands" in the [learning workflow](../../workflow/README.md).
 
 On a yes the change becomes work like any other: one development task (`delegated-engineering:dev`), or a plan when it is more than one line (`delegated-engineering:plan`). Its pull request, once review has passed, is left ready for his merge with a recommendation, not merged. The card reads `trial` from the approval, but the trial begins only when that task is done: then write `task` and `baseline` (the key of the last entry at that moment). A trial card whose `baseline` is empty is approved and not yet built; read no numbers from it.
+
+## An eval (first officer)
+
+Open an eval when someone asks whether a setting (for example the low cost dispatch model) is cheaper or better on this project, and no entry in `LEARNING.md` answers it. Do not open one to settle a question the entries already settle.
+
+1. `de eval run <case> --arm normal --arm low` from outside the case folder (cases are in `evals/`; `de eval check <case> <project>` runs a case's verifier). It prints the run directory and starts a Paseo first officer per arm; exit 0 means launched, not finished. Wait for the arms to end.
+2. Confirm each arm's participants against its `ledger.jsonl`, add any missing ones under the arm's `agents` in `run.json`, then set `participants_complete: true` by hand. Unconfirmed arms print `INCOMPLETE`.
+3. `de eval score <run-dir>`, then `de eval show <run-dir> --learn`: per arm, Claude cost (without and with advisor), net, wall and blocked minutes (estimates), tokens by seat and model, the check result, returns and review findings. `score.json` can hold private ledger notes; review before publishing.
+4. Read the table and write one learning change proposal ("One proposed change" above) that cites the run directory and the numbers. The `--learn` draft is one generic line; write the finding and its limits yourself. Differences in an `INCOMPLETE` arm, a null check or a single run are not a finding.
+
+Known limit: the only case so far, `empty-plan-card`, uses just the first-officer seat, so it shows the launcher works, not a cost difference between arms.
 
 ## What this loop may not change by itself
 

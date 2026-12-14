@@ -14,8 +14,11 @@ HELP = """Usage: de flow <command>
   show [--json] [--keep-going] [root]  print every workflow's stages and lines
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
-  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
+  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
+  io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]  set a workflow's input and output
+  call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... | --none) [root]  set a stage's hand-off
   check <workflow> [root]  print one line per problem, or ok
+  route <workflow> <stage> [root]  print the results a stage may report and where each goes
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.
@@ -24,7 +27,8 @@ The show command reads docs/*/README.md under root and prints every
 workflow that has a `stages:` block: its name and path, its stages in order with
 their fields, and its lines (order, feedback-to, transition). It writes nothing.
 
-  --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}; a stage
+  --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}, with the
+           input and output fields a page holds as further keys of its workflow; a stage
            with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
            "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`
            writes when no --tell was given or the stage stores a `tell:` field of its own, which
@@ -34,15 +38,43 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
            "unreadable": [{"path", "line"}]) and the exit code is 0; with --json a stage's
            "tell" is then only that sentence, never a `tell:` field the stage stores itself
 
-Unquoted values: true, false, integers, decimals, or text of letters, digits, spaces and _ . / -
-starting with a letter (label: the head is pinned); other words such as null, yes, no, on and off,
-signs, exponents, dates and symbols must be quoted. Anything else is refused.
+The io command sets each field it is given and leaves the others. --carries: the card fields a new
+card must have. --from, once per opener: <workflow>/<stage>, person, any, or "outside: <name>".
+--results: the result values a card can end with. --hands-back: what a card leaves when it ends.
+--carries and --results take a comma list, "" for none.
+
+The call command states a stage's whole hand-off each time: the stage opens a card in the --to
+workflow. With --wait it holds until that card ends and reads its result; without it, or with
+--no-wait, it is done once the card is opened. --on, only with --wait, says what a result does: next
+goes on, the name of an earlier stage returns there. --none removes the hand-off.
+
+The check command also reports a hand-off whose --to workflow does not exist; whose --to workflow
+has a --from holding neither <workflow>/<stage> of the caller nor any; whose --on names a result
+that is not in the --to workflow's --results; and which waits but leaves one of those --results
+without an --on. It also reports a word in a stage's `results:` list that no field routes; an on-result
+on a stage with no call that waits; and a result word or transition label with a line break.
+
+The route command prints one line per result of the stage, its destination taken from the fields
+only, or one line saying none is defined. The results are the stage's `results:` list. A word goes
+where the stage's on-result (a call that waits) says, else along the transition labelled with it,
+else PASSED to the next stage (not when transitions leave the stage) and REJECTED to feedback-to.
+A line back to feedback-to also gives on-limit, and rounds, when the stage has on-limit. A stage
+without `results:` lists the words those fields route: its on-result words, its transition labels,
+and PASSED and REJECTED when it has feedback-to. A line break in a word prints as an escape,
+so each line stays one line. It writes nothing.
+
+Unquoted values in a page: true, false; integers and decimals, negative ones too (no +, leading zero
+or exponent); text of letters, digits, spaces and _ . / - starting with a letter
+(label: the head is pinned); and a list in [ ] of these or of quoted texts, not nested
+(tools: [alpha, 2]). Words such as null, yes, no, on, off, y, n, nan, inf, True and FALSE, and
+dates and other symbols, must be quoted. Anything else is refused.
 
 The commands that edit a page do it as a line patch, after reading it with the same reader,
-and write it whole (a temporary file renamed over it) or not at all. A rule a worker must follow is
+and write it whole (a temporary file renamed over it) or not at all. Each field loop sets is
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
-stage's section. Names are lower case letters, digits and hyphens. A command given the same
-arguments again changes nothing, except the two that create something, which refuse a name that exists.
+stage's section. io and call write fields only. Names are lower case letters, digits and hyphens.
+A command given the same arguments again changes nothing, except the two that create something,
+which refuse a name that exists.
 
 Exit codes:
   0  done: a listing printed, a page written or already holding it, or check printed ok
@@ -50,7 +82,7 @@ Exit codes:
   2 a page holds a line the reader does not know (file, line number and line go to stderr,
     nothing else is printed) or cannot be read; also a bad name or option, a name that exists
     or does not, a stage with no section, a page that cannot be written, check of no such
-    workflow: one line on stderr and nothing written.
+    workflow, a root that is not a folder: one line on stderr and nothing written.
 """
 
 SECTIONS = ("defaults", "states", "transitions")
@@ -84,6 +116,11 @@ def quoted(match):
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*[a-z0-9]")
 SPECIAL = {"null", "~", "yes", "no", "on", "off", "y", "n", "true", "false", "nan", "inf"}
 PLAIN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 _./-]*")
+IO_KEYS = ("input-carries", "input-from", "output-results", "output-hands-back")
+CALL_KEYS = ("calls", "wait", "on-result")
+RESULT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+ANSWER = re.compile(r"(%s)=([a-z0-9][a-z0-9-]*)" % RESULT.pattern)
+LINE_BREAKS = re.compile(r"[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
 
 def scalar(text, nested=True):
@@ -135,6 +172,7 @@ def flow_list(inner):
 def read_stages(lines, first_line, entries=None):
     out, section, item, inside, seen, stages_line = {}, None, None, False, False, None
     section_line, entry_lines = {}, {"states": [], "transitions": []}
+    header_fields = {}
     for number, line in enumerate(lines, first_line):
         try:
             if not line.strip() or line.startswith(" ") and line.lstrip().startswith("#") or line.startswith("#"):
@@ -143,7 +181,18 @@ def read_stages(lines, first_line, entries=None):
                 if line.startswith("\t") or not TOP_KEY.fullmatch(line):
                     if inside:
                         raise ValueError(line)
+                    if line.partition(":")[0] in IO_KEYS:
+                        raise ValueError(line)
                     continue
+                key = line.partition(":")[0]
+                if key in IO_KEYS:
+                    pair = re.fullmatch(r"[\w-]+:(?: (.*))?", line.rstrip())
+                    if not pair or key in header_fields:
+                        raise ValueError(line)
+                    value = scalar(pair[1] or "")
+                    if not (isinstance(value, str) if key == "output-hands-back" else texts(value)):
+                        raise ValueError(line)
+                    header_fields[key] = value
                 inside = line.startswith("stages:")
                 if inside:
                     if line.rstrip() != "stages:" or seen:
@@ -200,12 +249,27 @@ def read_stages(lines, first_line, entries=None):
     for state, (number, line) in zip(out["states"], entry_lines["states"]):
         if not (isinstance(state.get("name"), str) and NAME.fullmatch(state["name"])):
             raise PageError((number, line))
+        if not (call_fields_read(state) and texts(state.get("results", []))):
+            raise PageError((number, line))
     for move, (number, line) in zip(out.get("transitions", []), entry_lines["transitions"]):
         if "from" not in move or "to" not in move:
             raise PageError((number, line))
     if entries is not None:
         entries.update(entry_lines)
+    if header_fields:
+        out["header"] = header_fields
     return out
+
+
+def texts(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def call_fields_read(state):
+    answers = state.get("on-result", [])
+    return (("calls" not in state or isinstance(state["calls"], str) and bool(NAME.fullmatch(state["calls"])))
+            and isinstance(state.get("wait", False), bool)
+            and texts(answers) and all(ANSWER.fullmatch(answer) for answer in answers))
 
 
 def parse_page(text, relative, entries=None):
@@ -279,7 +343,7 @@ def read_workflows(root, refused=None):
                 entry["label"] = move["label"]
             lines.append(entry)
         flows.append({"name": page.parent.name, "path": relative, "stages": states, "lines": lines,
-                      "tells": tells_of(text, parsed[0], states)})
+                      "tells": tells_of(text, parsed[0], states), "header": data.get("header", {})})
     return flows
 
 
@@ -295,7 +359,7 @@ def with_tells(flow, only_written):
         if stage["name"] in flow["tells"] and "tell" not in stage:
             stage = dict(stage, tell=flow["tells"][stage["name"]])
         stages.append(stage)
-    return {"name": flow["name"], "path": flow["path"], "stages": stages, "lines": flow["lines"]}
+    return {"name": flow["name"], "path": flow["path"], **flow["header"], "stages": stages, "lines": flow["lines"]}
 
 
 def show(value):
@@ -319,7 +383,9 @@ def render(flows):
         return "no workflow under docs/"
     blocks = []
     for flow in flows:
-        out = [f"{flow['name']} ({flow['path']})", "  stages:"]
+        out = [f"{flow['name']} ({flow['path']})"]
+        out += [f"  {key}={show(value)}" for key, value in flow["header"].items()]
+        out.append("  stages:")
         for state in flow["stages"]:
             fields = " ".join(f"{k}={show(v)}" for k, v in state.items() if k != "name")
             out.append(f"    {state['name']}" + (f"  {fields}" if fields else ""))
@@ -346,10 +412,13 @@ def flow_show(plugin_root, args):
     if len(rest) > 1 or any(a.startswith("-") for a in rest):
         print(f"usage: de flow show [--json] {'[--keep-going] ' if refused is not None else ''}[root]", file=sys.stderr)
         return 2
-    root = Path(rest[0] if rest else ".")
+    given = rest[0] if rest else "."
     try:
-        flows = read_workflows(root, refused)
-    except PageError as error:
+        flows = read_workflows(root_folder(given), refused)
+    except (FileNotFoundError, NotADirectoryError):
+        print(f"{quote(given)} is not a folder", file=sys.stderr)
+        return 2
+    except (Refuse, PageError) as error:
         print(error, file=sys.stderr)
         return 2
     except (OSError, UnicodeError) as error:
@@ -372,7 +441,9 @@ class Refuse(Exception):
 
 
 LOOP_KEYS = ("feedback-to", "rounds", "on-limit")
-ON_LIMIT = ("ask", "close-rejected")
+LINK_KEYS = IO_KEYS + CALL_KEYS
+ON_LIMIT = ("ask", "rethink", "close-rejected")
+FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
 STAGE_HEADING = re.compile(r"### `([^`]+)`[ \t]*")
 START_DONE = [{"name": "start", "initial": True}, {"name": "done", "terminal": True}]
@@ -380,8 +451,12 @@ USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
     "loop": "usage: de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] "
-            "[--on-limit ask|close-rejected] [--tell <text>] [root]",
+            "[--on-limit ask|rethink|close-rejected] [--tell <text>] [root]",
+    "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
+    "call": "usage: de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] "
+            "[--on RESULT=stage|next]... | --none) [root]",
     "check": "usage: de flow check <workflow> [root]",
+    "route": "usage: de flow route <workflow> <stage> [root]",
 }
 
 
@@ -389,7 +464,7 @@ def quote(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def parse_args(args, usage, options, low, high):
+def parse_args(args, usage, options, low, high, repeated=(), flags=()):
     values, positional, i = {}, [], 0
     while i < len(args):
         arg = args[i]
@@ -398,6 +473,16 @@ def parse_args(args, usage, options, low, high):
                 raise Refuse(usage)
             values[arg] = args[i + 1]
             i += 2
+        elif arg in repeated:
+            if i + 1 >= len(args):
+                raise Refuse(usage)
+            values.setdefault(arg, []).append(args[i + 1])
+            i += 2
+        elif arg in flags:
+            if arg in values:
+                raise Refuse(usage)
+            values[arg] = True
+            i += 1
         elif arg.startswith("-") or not arg:
             raise Refuse(usage)
         else:
@@ -553,6 +638,10 @@ class Page:
                 if len(found.get(key, [])) != 1 or f"- **{key}:** {found[key][0][1]}" != clause:
                     raise Refuse(f"{self.relative}: the {key} clause for stage {stage} would not land in its own section")
         write_whole(self.path, text.encode("utf-8"), replace_mode=True)
+
+
+def patch_ops(inserts, replaces):
+    return [(i, int(i in replaces), inserts.get(i, []) + replaces.get(i, [])) for i in sorted({*inserts, *replaces})]
 
 
 def write_whole(path, data, replace_mode):
@@ -721,6 +810,10 @@ def clause_text(key, value, stage, tell):
         sentence = f"at most {value} returns; after that `on-limit` applies."
     elif value == "ask":
         sentence = "when the returns are used up, stop and ask before any further return."
+    elif value == "rethink":
+        sentence = ("when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one "
+                    "last round on findings that each name their fix, re-align the scope, ask (the council first, "
+                    "PROTOCOL 12) or close the card as rejected.")
     else:
         sentence = "when the returns are used up, close the card as rejected without asking."
     return f"- **{key}:** `{value}`: {sentence}"
@@ -741,7 +834,7 @@ def flow_loop(args):
     if rounds is not None and not re.fullmatch("[1-9][0-9]*", rounds):
         raise Refuse(f"--rounds {quote(rounds)} is not a whole number of 1 or more")
     if on_limit is not None and on_limit not in ON_LIMIT:
-        raise Refuse(f"--on-limit {quote(on_limit)} is not ask or close-rejected")
+        raise Refuse(f"--on-limit {quote(on_limit)} is not ask, rethink or close-rejected")
     if tell is not None:
         if tell.splitlines() != [tell] or not tell.strip():
             raise Refuse("--tell is empty or holds a line break")
@@ -816,6 +909,242 @@ def flow_loop(args):
     return 0
 
 
+def comma_list(text, option, pattern):
+    items = [item.strip() for item in text.split(",")] if text.strip() else []
+    if len(set(items)) != len(items) or not all(pattern.fullmatch(item) for item in items):
+        raise Refuse(f"{option} {quote(text)} is not a comma list of different names")
+    return items
+
+
+def is_opener(who):
+    workflow, slash, stage = who.partition("/")
+    return (who in ("person", "any")
+            or who.startswith("outside: ") and bool(who[len("outside: "):].strip()) and who.splitlines() == [who]
+            or bool(slash and NAME.fullmatch(workflow) and NAME.fullmatch(stage)))
+
+
+@guarded
+def flow_io(args):
+    options, positional = parse_args(args, USAGE["io"], ("--carries", "--results", "--hands-back"), 1, 2,
+                                     repeated=("--from",))
+    if not options:
+        raise Refuse(USAGE["io"])
+    name = positional[0]
+    check_name(name, "workflow name")
+    values = {}
+    if "--carries" in options:
+        values["input-carries"] = comma_list(options["--carries"], "--carries", FIELD_NAME)
+    if "--from" in options:
+        openers = options["--from"]
+        for who in openers:
+            if not is_opener(who):
+                raise Refuse(f"--from {quote(who)} is not <workflow>/<stage>, person, any or outside: <name>")
+        if len(set(openers)) != len(openers):
+            raise Refuse("--from names one opener twice")
+        values["input-from"] = openers
+    if "--results" in options:
+        values["output-results"] = comma_list(options["--results"], "--results", RESULT)
+    if "--hands-back" in options:
+        text = options["--hands-back"]
+        if text.splitlines() != [text] or not text.strip():
+            raise Refuse("--hands-back is empty or holds a line break")
+        values["output-hands-back"] = text.strip()
+    page = Page(root_folder(positional[1] if len(positional) > 1 else "."), name, True)
+    present = {}
+    for i in range(1, page.fence):
+        text = page.lines[i].rstrip("\r\n")
+        if text.partition(":")[0] in IO_KEYS:
+            present[text.partition(":")[0]] = i
+        elif text.rstrip() == "stages:":
+            stages_at = i
+    header = page.data.get("header", {})
+    inserts, replaces = {}, {}
+    for order, key in enumerate(IO_KEYS):
+        if key not in values or key in header and header[key] == values[key]:
+            continue
+        text = f"{key}: {quote(values[key])}"
+        if key in present:
+            line = page.lines[present[key]]
+            replaces[present[key]] = [text + line[len(line.rstrip("\r\n")):]]
+            continue
+        later = [present[k] for k in IO_KEYS[order + 1:] if k in present]
+        earlier = [present[k] for k in IO_KEYS[:order] if k in present]
+        at = later[0] if later else earlier[-1] + 1 if earlier else stages_at
+        inserts.setdefault(at, []).append(page.line(text))
+    if inserts or replaces:
+        page.save(patch_ops(inserts, replaces), dict(page.data, header={**header, **values}))
+    return 0
+
+
+@guarded
+def flow_call(args):
+    options, positional = parse_args(args, USAGE["call"], ("--to",), 2, 3, repeated=("--on",),
+                                     flags=("--wait", "--no-wait", "--none"))
+    if "--none" in options and len(options) > 1 or "--none" not in options and "--to" not in options \
+            or "--wait" in options and "--no-wait" in options:
+        raise Refuse(USAGE["call"])
+    name, stage = positional[:2]
+    check_name(name, "workflow name")
+    check_name(stage, "stage name")
+    if "--to" in options:
+        check_name(options["--to"], "workflow name")
+    if "--on" in options and "--wait" not in options:
+        raise Refuse("--on needs --wait")
+    page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
+    names = page.names()
+    if stage not in names:
+        raise Refuse(f"no stage {stage} in {page.relative}")
+    at = names.index(stage)
+    values = {}
+    if "--to" in options:
+        values = {"calls": options["--to"], "wait": "--wait" in options}
+        answered = set()
+        for pair in options.get("--on", []):
+            match = ANSWER.fullmatch(pair)
+            if not match:
+                raise Refuse(f"--on {quote(pair)} is not RESULT=stage or RESULT=next")
+            result, target = match.groups()
+            if result in answered:
+                raise Refuse(f"--on answers {result} twice")
+            answered.add(result)
+            if target != "next" and target not in names[:at]:
+                raise Refuse(f"--on {pair}: {target} is not a stage earlier than {stage}")
+        if "--on" in options:
+            values["on-result"] = options["--on"]
+    state = page.states[at]
+    entry_start, entry_last = page.spans[at]
+    present = {}
+    for j in range(entry_start, entry_last + 1):
+        match = re.match(r"( *(?:- )?)([\w-]+):", page.lines[j])
+        if match and match[2] in CALL_KEYS:
+            present[match[2]] = (j, match[1])
+    kept = [present[key][0] for key in values if key in present]
+    end = max(kept) + 1 if kept else entry_last + 1
+    inserts, replaces = {}, {}
+    for key in CALL_KEYS:
+        if key not in values:
+            if key in present:
+                replaces[present[key][0]] = []
+            continue
+        if key in state and state[key] == values[key]:
+            continue
+        written = quote(values[key])
+        if key in present:
+            j, lead = present[key]
+            line = page.lines[j]
+            replaces[j] = [f"{lead}{key}: {written}" + line[len(line.rstrip("\r\n")):]]
+        else:
+            inserts.setdefault(end, []).append(page.line(f"      {key}: {written}"))
+    marker = re.match(r" *- ", page.lines[entry_start])
+    if marker and replaces.get(entry_start) == []:
+        for k in range(entry_start + 1, entry_last + 1):
+            text = replaces.get(k, [page.lines[k]])
+            if text and text[0].strip() and not text[0].lstrip().startswith("#"):
+                break
+        else:
+            raise Refuse(f"{page.relative}: stage {stage} would have no field left")
+        replaces[k] = [marker[0] + text[0].lstrip(" ")]
+    if inserts or replaces:
+        changed = {**{k: v for k, v in state.items() if k not in CALL_KEYS}, **values}
+        page.save(patch_ops(inserts, replaces),
+                  dict(page.data, states=page.states[:at] + [changed] + page.states[at + 1:]))
+    return 0
+
+
+def called_page(root, target):
+    relative = f"docs/{target}/README.md"
+    try:
+        parsed = parse_page((root / relative).read_text(encoding="utf-8").replace("\r\n", "\n"), relative)
+    except (FileNotFoundError, NotADirectoryError):
+        return None, "does not exist"
+    except (OSError, UnicodeError, PageError):
+        return None, "cannot be read"
+    if parsed is None:
+        return None, "does not exist"
+    return parsed[1].get("header", {}), None
+
+
+def call_problems(root, name, state):
+    stage, target = state["name"], state["calls"]
+    start = f"docs/{name}/README.md: stage {stage}:"
+    header, missing = called_page(root, target)
+    if missing:
+        return [f"{start} called workflow {target} {missing}"]
+    out = []
+    if not {"any", f"{name}/{stage}"} & set(header.get("input-from", [])):
+        out.append(f"{start} {target} does not admit {name}/{stage}")
+    results = header.get("output-results", [])
+    answered = [answer.partition("=")[0] for answer in state.get("on-result", [])]
+    out += [f"{start} on-result {result} is not a result of {target}" for result in answered if result not in results]
+    if state.get("wait") is True:
+        out += [f"{start} result {result} of {target} is unanswered" for result in results if result not in answered]
+    return out
+
+
+ROUTE_HEAD = "Results you may report and where each goes:"
+NO_ROUTES = "None. No result routes are defined for this stage."
+
+
+def routes_of(states, moves, stage):
+    """One (result, destination stage or None) per result the stage may report."""
+    names = [state["name"] for state in states]
+    at = names.index(stage)
+    state = states[at]
+    after = names[at + 1] if at + 1 < len(names) else None
+    leaving = [move for move in moves if move["from"] == stage]
+    answers = {}
+    if "calls" in state and state.get("wait") is True:
+        for answer in state.get("on-result", []):
+            result, _, target = answer.partition("=")
+            answers[result] = after if target == "next" else target
+    labels = {move["label"]: move["to"] for move in leaving if isinstance(move.get("label"), str)}
+    implied = {} if leaving else {"PASSED": after}
+    if "feedback-to" in state:
+        implied["REJECTED"] = state["feedback-to"]
+    found = {word: target if target in names else None
+             for word, target in {**implied, **labels, **answers}.items()}
+    if "results" in state:
+        return [(word, found.get(word)) for word in dict.fromkeys(state["results"])]
+    words = [*(implied if "feedback-to" in state else ()), *labels, *answers]
+    return [(word, found[word]) for word in dict.fromkeys(words) if found.get(word) is not None]
+
+
+def one_line(text):
+    return LINE_BREAKS.sub(lambda found: {"\n": "\\n", "\r": "\\r"}.get(found[0], f"\\u{ord(found[0]):04x}"), text)
+
+
+def route_line(names, state, result, target):
+    if target is None:
+        return f"- {one_line(result)} -> no route is defined for this result"
+    at, there = names.index(state["name"]), names.index(target)
+    kind = "next stage" if there == at + 1 else "back to stage" if there < at else "stage"
+    line = f"- {one_line(result)} -> {kind} `{target}`"
+    if target == state.get("feedback-to") and "on-limit" in state:
+        used = f"all {state['rounds']} returns" if "rounds" in state else "the returns"
+        line += f"; when {used} are used up, on-limit is `{state['on-limit']}`"
+    return line
+
+
+@guarded
+def flow_route(args):
+    _, positional = parse_args(args, USAGE["route"], (), 2, 3)
+    name, stage = positional[:2]
+    check_name(name, "workflow name")
+    check_name(stage, "stage name")
+    page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, False)
+    names = page.names()
+    if stage not in names:
+        raise Refuse(f"no stage {stage} in {page.relative}")
+    state = page.states[names.index(stage)]
+    found = routes_of(page.states, page.data.get("transitions", []), stage)
+    print(ROUTE_HEAD)
+    for result, target in found:
+        print(route_line(names, state, result, target))
+    if not found:
+        print(NO_ROUTES)
+    return 0
+
+
 def problems_of(root, name):
     relative = f"docs/{name}/README.md"
     try:
@@ -862,23 +1191,31 @@ def problems_of(root, name):
                 out.append(f"{relative}: stage {stage}: feedback-to {quote(target)} is not a stage")
             elif names.index(target) >= at:
                 out.append(f"{relative}: stage {stage}: feedback-to {quote(target)} is not earlier")
-            for key in ("rounds", "on-limit"):
-                if key not in state and key not in found_clauses:
-                    out.append(f"{relative}: stage {stage}: feedback-to without {key}")
         if "rounds" in state and not (type(state["rounds"]) is int and state["rounds"] >= 1):
             out.append(f"{relative}: stage {stage}: rounds is not a whole number of 1 or more")
         if "on-limit" in state and state["on-limit"] not in ON_LIMIT:
-            out.append(f"{relative}: stage {stage}: on-limit is not ask or close-rejected")
+            out.append(f"{relative}: stage {stage}: on-limit is not ask, rethink or close-rejected")
+        if "calls" in state:
+            out += call_problems(root, name, state)
+        if "on-result" in state and not ("calls" in state and state.get("wait") is True):
+            out.append(f"{relative}: stage {stage}: on-result has no waiting call to answer")
+        if "results" in state:
+            out += [f"{relative}: stage {stage}: result {quote(result)} has a line break"
+                    for result in state["results"] if LINE_BREAKS.search(result)]
+            out += [f"{relative}: stage {stage}: no field routes result {quote(result)}"
+                    for result, target in routes_of(states, data.get("transitions", []), stage)
+                    if target is None]
         for key in LOOP_KEYS:
             clauses = found_clauses.get(key, [])
             if len(clauses) > 1:
                 out.append(f"{relative}: stage {stage}: two clauses for {key}")
-            elif key in state and not clauses and sections.get(stage):
-                out.append(f"{relative}: stage {stage}: field {key} has no clause")
             elif key not in state and clauses:
                 out.append(f"{relative}: stage {stage}: clause {key} has no field")
             elif clauses and not clause_holds(clauses[0], state[key]):
                 out.append(f"{relative}: stage {stage}: clause {key} does not hold the value {quote(state[key])}")
+    for move in data.get("transitions", []):
+        if isinstance(move.get("label"), str) and LINE_BREAKS.search(move["label"]):
+            out.append(f"{relative}: transition {quote(move['from'])} -> {quote(move['to'])}: label has a line break")
     for heading, spans in sections.items():
         for span in ([] if heading in names else spans):
             for i in range(span[0] + 1, span[1]):

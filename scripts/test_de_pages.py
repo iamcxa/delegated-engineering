@@ -69,6 +69,23 @@ class PagesWrite(unittest.TestCase):
                          (EXTENSIONS["dev"], ".spacedock-state", "delegated-engineering@1.0.0"))
         self.assertNotIn("extensions", self.front("review"))
 
+    def test_pages_rewrite_keeps_explicit_cost(self):
+        settings = self.project / SETTINGS
+        for cost in ("standard", "low"):
+            with self.subTest(cost=cost):
+                settings.write_text(f"state: .spacedock-state\ncost: {cost}\n")
+                self.assert_ok(self.write())
+                self.assertEqual(self.settings()["cost"], cost)
+                self.assertEqual(self.settings()["version"], "1.0.0")
+
+    def test_invalid_cost_writes_nothing(self):
+        for cost in ("high", "0.5", "", "low\ncost: standard"):
+            with self.subTest(cost=cost):
+                (self.project / SETTINGS).write_text(f"state: $inline\ncost: {cost}\n")
+                before = self.snapshot()
+                self.assertEqual(self.write().returncode, 2)
+                self.assertEqual(self.snapshot(), before)
+
     def test_a_second_run_changes_nothing(self):
         self.assert_ok(self.write())
         before = self.snapshot()

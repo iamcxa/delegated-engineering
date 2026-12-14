@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,9 +12,10 @@ import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import type { z } from 'zod';
 import contribute from '../index.server.ts';
+import * as layout from '../client/flow-layout.ts';
 import * as session from '../client/flow-session.ts';
 import * as shared from '../shared/flow.ts';
-import { flowAct, flowCheck, flowRead, type FlowAction } from '../shared/flow.ts';
+import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
 export const pluginFolder = fileURLToPath(new URL('..', import.meta.url));
 export const realDe = join(pluginFolder, '..', 'bin', 'de');
@@ -81,6 +83,7 @@ export function panelServer(root: string | undefined) {
     read: () => call(flowRead, {}),
     check: (workflow: string) => call(flowCheck, { workflow }),
     act: (action: FlowAction) => call(flowAct, { action }),
+    save: (changes: FlowAction[], digests: Record<string, string>) => call(flowSave, { changes, digests }),
   };
 }
 
@@ -94,16 +97,21 @@ export async function tree(folder: string): Promise<Record<string, string>> {
 }
 
 
+export function fivePages(root: string) {
+  writeFileSync(join(root, '.delegated-engineering.yaml'), 'state: .spacedock-state\n');
+  execFileSync(realDe, ['pages', 'write', root], { cwd: root, stdio: 'pipe' });
+}
+
 export const de = (root: string, ...args: string[]) => execFileSync(realDe, ['flow', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
 
 type Element = ReactElement<Record<string, unknown>>;
-export type View = (props: { theme: { colors: Record<string, string> }; width: number; session: session.FlowSession }) => unknown;
+export type View = (props: { theme: { colors: Record<string, string> }; session: session.FlowSession }) => unknown;
 
 export async function loadView() {
   const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
   const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '../shared/flow.ts': shared, './flow-session.ts': session,
+    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-layout.ts': layout,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
   const output = {} as { FlowView: View };
@@ -113,7 +121,7 @@ export async function loadView() {
   });
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
-  return (current: session.FlowSession, width = 1280) => output.FlowView({ theme: { colors }, width, session: current });
+  return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });
 }
 
 export function all(node: unknown, matches: (element: Element) => boolean): Element[] {

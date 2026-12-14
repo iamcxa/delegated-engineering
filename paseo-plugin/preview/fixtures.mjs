@@ -5,6 +5,8 @@ const directory = process.argv[2];
 if (!directory) throw new Error('Pass a new synthetic fixture directory');
 await mkdir(directory);
 await writeFile(join(directory, 'catalog.json'), '[]');
+await mkdir(join(directory, 'config'));
+await writeFile(join(directory, 'config', 'projects.json'), '[]');
 const scenario = process.env.PREVIEW_HEALTH_SCENARIO ?? 'fresh';
 const scenarios = ['fresh', 'stale', 'degraded', 'missing', 'unreadable', 'reason', 'unknown'];
 if (!scenarios.includes(scenario)) throw new Error('Unknown PREVIEW_HEALTH_SCENARIO');

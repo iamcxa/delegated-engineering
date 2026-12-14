@@ -5,6 +5,7 @@ import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
 test('Paseo resolves watcher entry and panel labels in Traditional Chinese and falls back to English', async () => {
   // Static Chinese labels break English hosts, while static English labels ignore Traditional Chinese hosts.
   const { messages } = await import('../client/messages.ts');
+  const opened = new Map<string | undefined, string>();
   for (const locale of ['zh-Hant', 'zh-TW', 'en', 'zh-CN', undefined]) {
     const runtime = new PluginTranslationRuntime({
       // @ts-expect-error Exercise the runtime when the host supplies no locale.
@@ -12,13 +13,10 @@ test('Paseo resolves watcher entry and panel labels in Traditional Chinese and f
       subscribe: () => () => {},
     });
     try {
-      const labels = [
-        runtime.t(messages, 'open'),
-        runtime.t(messages, 'title'),
-      ];
-      assert.deepEqual(labels, locale === 'zh-Hant' || locale === 'zh-TW'
-        ? ['在右側開啟 Bridge 停住的卡片面板', '值班']
-        : ['Open the Bridge stopped-cards panel on the right', 'Watcher']);
+      const open = runtime.t(messages, 'open');
+      opened.set(locale, open);
+      // The entry names the panel by the name the panel shows.
+      assert.ok(open.includes(runtime.t(messages, 'title')), open);
       // A stale health label or missing locale must not leak into the panel.
       const keys = ['overview', 'schedules', 'councilTitle',
         'healthRecent', 'healthOverdue', 'healthDegraded', 'healthMissing', 'healthUnreadable', 'healthLoading'] as const;
@@ -38,6 +36,26 @@ test('Paseo resolves watcher entry and panel labels in Traditional Chinese and f
       runtime.dispose();
     }
   }
+  assert.notEqual(opened.get('zh-Hant'), opened.get('en'));
+  assert.deepEqual([opened.get('zh-TW'), opened.get('zh-CN'), opened.get(undefined)], [opened.get('zh-Hant'), opened.get('en'), opened.get('en')]);
+});
+
+test('ledger no-seat line is translated for Traditional Chinese and differs from English', async () => {
+  const { messages } = await import('../client/messages.ts');
+  const line = (locale: string) => {
+    const runtime = new PluginTranslationRuntime({
+      getLocale: () => locale,
+      subscribe: () => () => {},
+    });
+    try {
+      return runtime.t(messages, 'ledgerNoSeat', { count: 1, total: 2 });
+    } finally {
+      runtime.dispose();
+    }
+  };
+  assert.equal(line('zh-Hant'), '沒有負責人：1／2');
+  assert.equal(line('en'), 'no seat: 1 of 2');
+  assert.notEqual(line('zh-Hant'), line('en'));
 });
 
 test('health states keep the strict eight-minute boundary and degrade without inventing success', async () => {

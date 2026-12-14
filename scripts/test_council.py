@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import council  # noqa: E402
 
-TOP = ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-neon"]
+TOP = ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-neon"]
 QUESTION = "**Options:**\n- A. one\n- B. two\n- C. three\n"
 
 
@@ -47,7 +47,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_cli_prints_class_and_three_members_of_three_families(self):
         for kwargs, kind, seats in (
-                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.2-astra", "high"], ["gemini-4-neon", "high"]]),
+                ({}, "complex", [["claude-fable-5-2", "medium"], ["gpt-6.3-astra", "high"], ["gemini-4-neon", "high"]]),
                 ({"options": "2"}, "simple", [["claude-sonnet-5-5", "medium"], ["gpt-6.2-sol", "high"], ["gemini-4-neon", "medium"]])):
             with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
                 f.write(card(**kwargs))
@@ -57,7 +57,7 @@ class ClassifyTest(unittest.TestCase):
             lines = out.stdout.splitlines()
             self.assertEqual((out.returncode, lines[0]), (0, kind))
             self.assertEqual([line.split()[0] for line in lines[1:]], ["claude", "codex", "antigravity"])
-            self.assertEqual([line.split()[1:] for line in lines[1:]], seats)
+            self.assertEqual([line.split()[1:] for line in lines[1:]], [seat + ['auto'] for seat in seats])
 
 
 class TableTest(unittest.TestCase):
@@ -78,6 +78,37 @@ class TableTest(unittest.TestCase):
             with mock.patch.object(council, "TABLE", table):
                 self.assertEqual(council.seated("complex")[0], ("claude", "complex-fixture", "low"))
                 self.assertEqual(council.seated("simple")[0], ("claude", "medium-fixture", "high"))
+
+    def test_replacement_uses_the_other_rows_current_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(HERE.parent / "bin", root / "bin")
+            (root / "scripts").mkdir()
+            for name in ("workflow_check.py", "council.py"):
+                shutil.copy(HERE / name, root / "scripts")
+            (root / "MODELS.md").write_text(council.TABLE.read_text()
+                                             .replace("claude-fable-5-2 at medium", "primary at high")
+                                             .replace("gpt-6.2-sol at high", "alternate at medium"))
+            question = root / "vote.md"
+            question.write_text(card())
+
+            def run(action):
+                return subprocess.run([sys.executable, "-B", root / "scripts/council.py", action, question],
+                                      text=True, capture_output=True)
+
+            classified = run("classify")
+            self.assertEqual(classified.returncode, 0, classified.stdout)
+            seats = [line.split() for line in classified.stdout.splitlines()[1:]]
+            self.assertEqual(seats[0], ["claude", "primary", "high", "auto"])
+            votes = ("- primary (high): A\n- gpt-6.3-astra (high): B\n- gemini-4-neon (high): out — unavailable\n")
+            for model, effort, code in [("alternate", "medium", 0), ("alternate", "high", 2),
+                                        ("gpt-6.2-sol", "high", 2), ("gpt-6.3-astra", "high", 2)]:
+                with self.subTest(model=model, effort=effort):
+                    question.write_text(card(members=votes + f"- {model} ({effort}) for gemini-4-neon: B\n"))
+                    result = run("tally")
+                    self.assertEqual(result.returncode, code, result.stdout)
+                    if not code:
+                        self.assertEqual(result.stdout.split(), ["ruled", "B"])
 
     def test_columns_are_bound_by_heading_not_position(self):
         moved = []
@@ -296,7 +327,7 @@ class ReplacementTest(unittest.TestCase):
     def test_gemini_replacement_breaks_a_split_in_both_classes(self):
         for models, gemini_reasoning, alternate, fields in (
             (TOP, "high", "gpt-6.2-sol", {}),
-            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.2-astra", {"options": "2"}),
+            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.3-astra", {"options": "2"}),
         ):
             with self.subTest(models=models):
                 lines = members("A — first view", "B — second view", models=models)
@@ -335,16 +366,16 @@ class ReplacementTest(unittest.TestCase):
         lines = ("- claude-sonnet-5-5 (medium): A\n"
                  "- gpt-6.2-sol (high): A\n"
                  "- gemini-4-neon (medium): out — quota\n")
-        for bad in ("- gpt-6.2-astra (high) for gemini-4-neon (medium): his H2: B — z",
-                    "- gpt-6.2-astra (high) for  gemini-4-neon : his H2: B — z",
-                    "- gpt-6.2-astra (high) replacing gemini-4-neon: his H2: B — z",
+        for bad in ("- gpt-6.3-astra (high) for gemini-4-neon (medium): his H2: B — z",
+                    "- gpt-6.3-astra (high) for  gemini-4-neon : his H2: B — z",
+                    "- gpt-6.3-astra (high) replacing gemini-4-neon: his H2: B — z",
                     "  * unreadable member", "+ incomplete member"):
             with self.subTest(bad=bad):
                 code, output = self.tally(lines + bad + "\n", options="2")
                 self.assertEqual(code, 2)
                 self.assertIn(bad.strip(), output)
-        self.assertEqual(self.tally(lines + "- gpt-6.2-astra (high) for gemini-4-neon: his H2: B — z\n",
-                                    options="2"), (0, "his A: gpt-6.2-astra names PROTOCOL H2"))
+        self.assertEqual(self.tally(lines + "- gpt-6.3-astra (high) for gemini-4-neon: his H2: B — z\n",
+                                    options="2"), (0, "his A: gpt-6.3-astra names PROTOCOL H2"))
 
     def test_review_round_one_requires_two_families_to_cast_votes(self):
         lines = members("out — quota", "A", "out — quota")
@@ -555,20 +586,74 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(set(entry["matcher"].split("|")),
                          {"Bash", "mcp__paseo__progress_question_ask", "mcp__paseo__paseo_progress"})
 
-    def test_card_in_the_main_checkout_state_from_a_worktree(self):
+    def linked_tree(self):
         subprocess.run(["git", "-C", str(self.root), "commit", "-q", "--allow-empty", "-m", "x"], check=True,
                        env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                             "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"})
-        state = self.root / "docs/council/.spacedock-state"
-        state.mkdir()
-        (self.root / "docs/council/q-his.md").rename(state / "q-his.md")
         tree = self.root / "wt"
         subprocess.run(["git", "-C", str(self.root), "worktree", "add", "-q", str(tree)], check=True)
         (tree / "docs/council").mkdir(parents=True)
         (tree / "docs/council/README.md").write_text("x\n")
+        return tree
+
+    def test_card_in_the_main_checkout_state_from_a_worktree(self):
+        tree = self.linked_tree()
+        state = self.root / "docs/council/.spacedock-state"
+        state.mkdir()
+        (self.root / "docs/council/q-his.md").rename(state / "q-his.md")
         call = self.mcp("Council: docs/council/q-his.md")
         call["cwd"] = str(tree)
         self.assertEqual(self.code(call), 0)
+
+    def test_cost_follows_the_card_for_both_rows_and_guard(self):
+        tree = self.linked_tree()
+        outside = self.root / "outside"
+        outside.mkdir()
+        state = self.root / "docs/council/.spacedock-state"
+        state.mkdir()
+        subprocess.run(["git", "init", "-q", state], check=True)
+        rows = [
+            [("claude-haiku-5-5", "medium"), ("gpt-6-luna", "medium"), ("gemini-4-hydrogen", "medium")],
+            [("claude-sonnet-5-5", "medium"), ("gpt-6.2-sol", "high"), ("gemini-4-neon", "medium")],
+            list(zip(TOP, REASONING)),
+        ]
+
+        def run(action):
+            args = [sys.executable, "-B", HERE / "council.py", action]
+            if action != "guard":
+                args.append(question)
+            call = self.mcp(f"Council: docs/council/{question.name}")
+            call["cwd"] = str(tree)
+            return subprocess.run(args, cwd=outside, input=json.dumps(call), capture_output=True, text=True)
+
+        for folder, owner, other in [(tree / "docs/council", tree, self.root), (state, self.root, tree)]:
+            question = folder / (owner.name + ".md")
+            for cost, opposite in [("low", "standard"), ("standard", "low"), ("invalid", "standard")]:
+                for project, setting in [(owner, cost), (other, opposite), (outside, opposite)]:
+                    (project / ".delegated-engineering.yaml").write_text(f"state: .spacedock-state\ncost: {setting}\n")
+                for index, kind in enumerate(("simple", "complex")):
+                    with self.subTest(folder=folder, cost=cost, kind=kind):
+                        offset = int(cost != "low")
+                        primary, alternate = rows[offset + index], rows[offset + 1 - index]
+                        votes = "".join(f"- {model} ({effort}): {vote}\n" for (model, effort), vote in
+                                        zip(primary, ("his H2: A", "B", "out — unavailable")))
+                        model, effort = alternate[0]
+                        votes += f"- {model} ({effort}) for {primary[2][0]}: A\n"
+                        question.write_text(card(options=str(index + 2), members=votes))
+                        classified = run("classify")
+                        code = 2 if cost == "invalid" else 0
+                        self.assertEqual(classified.returncode, code, classified.stdout)
+                        if not code:
+                            lines = classified.stdout.splitlines()
+                            self.assertEqual(lines[0], kind)
+                            self.assertEqual([tuple(line.split()[1:]) for line in lines[1:]], [(*seat, 'auto') for seat in primary])
+                        for action in ("tally", "guard"):
+                            result = run(action)
+                            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                        if cost == "low":
+                            question.write_text(card(options=str(index + 2), members=votes.replace(model, TOP[0])))
+                            for action in ("tally", "guard"):
+                                self.assertEqual(run(action).returncode, 2)
 
     def test_state_card_wins_over_a_stale_one_beside_the_page(self):
         state = self.root / "docs/council/.spacedock-state"

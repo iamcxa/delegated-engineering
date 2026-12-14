@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, readFile, realpath } from 'node:fs/promises';
+import { access, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { flowShown, type FlowAction, type FlowReadResult, type FlowRefusal } from '../shared/flow.ts';
@@ -12,9 +13,9 @@ export class PluginLookup extends Error {
 
 type Ran = { exit: number; stdout: string; stderr: string };
 
-function run(file: string, args: string[], cwd?: string) {
+export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
   return new Promise<Ran>((resolve, reject) => {
-    execFile(file, args, { cwd, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(file, args, { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (!error) return resolve({ exit: 0, stdout, stderr });
       if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });
       reject(error);
@@ -44,6 +45,15 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
 export function flowArguments(action: FlowAction) {
   if (action.kind === 'add') return ['flow', 'add', action.workflow];
   if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage];
+  if (action.kind === 'io') return ['flow', 'io', action.workflow,
+    ...(action.carries ? ['--carries', action.carries.join(',')] : []),
+    ...(action.from ?? []).flatMap(who => ['--from', who]),
+    ...(action.results ? ['--results', action.results.join(',')] : []),
+    ...(action.handsBack !== undefined ? ['--hands-back', action.handsBack] : [])];
+  if (action.kind === 'call') return ['flow', 'call', action.workflow, action.stage,
+    ...(action.none ? ['--none'] : []), ...(action.to ? ['--to', action.to] : []),
+    ...(action.wait === undefined ? [] : [action.wait ? '--wait' : '--no-wait']),
+    ...(action.on ?? []).flatMap(pair => ['--on', pair])];
   const option = action.kind === 'back-to' ? ['--back-to', action.to]
     : action.kind === 'rounds' ? ['--rounds', action.rounds]
       : action.kind === 'on-limit' ? ['--on-limit', action.value] : ['--tell', action.text];
@@ -124,6 +134,14 @@ export class FlowTool {
     const tool = await this.tool();
     if (!('de' in tool)) return { state: 'no-tool', ...tool };
     const project = basename(root);
+    // Hashed before the listing is read: a page that changes in between then fails the digest check of a save.
+    const folders = await readdir(join(root, 'docs')).catch(() => [] as string[]);
+    const hashed = new Map<string, string>();
+    for (const folder of folders) {
+      const path = `docs/${folder}/README.md`;
+      const bytes = await readFile(join(root, path)).catch(() => undefined);
+      if (bytes) hashed.set(path, createHash('sha256').update(bytes).digest('hex'));
+    }
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project };
     const listed = flowShown.parse(JSON.parse(shown.stdout, digits));
@@ -136,7 +154,8 @@ export class FlowTool {
     const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
       .catch(() => ({ exit: 1, stdout: '' }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
-    return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name) };
+    return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name),
+      digests: Object.fromEntries(workflows.flatMap(flow => { const digest = hashed.get(flow.path); return digest ? [[flow.path, digest]] : []; })) };
   }
 
   check(root: string, workflow: string) {
@@ -150,6 +169,58 @@ export class FlowTool {
     return this.inTurn(root, async () => {
       const { exit, stderr } = await this.de(root, flowArguments(action));
       return exit === 2 ? { exit, refusal: refusalOf(said(stderr).join(' '), action) } : { exit };
+    });
+  }
+
+  save(root: string, changes: FlowAction[], digests: Record<string, string>) {
+    return this.inTurn(root, async () => {
+      const workflows = [...new Set(changes.map(change => change.workflow))];
+      const paths = workflows.map(workflow => `docs/${workflow}/README.md`);
+      if (paths.some(path => !(path in digests))) throw new Error('A touched page has no digest');
+      const originals = new Map<string, Buffer | null>();
+      const changed: { path: string; text: string }[] = [];
+      for (const path of paths) {
+        const bytes = await readFile(join(root, path)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        });
+        originals.set(path, bytes);
+        // An absent page is represented by the digest of empty bytes.
+        if (createHash('sha256').update(bytes ?? Buffer.alloc(0)).digest('hex') !== digests[path])
+          changed.push({ path, text: bytes?.toString('utf8') ?? '' });
+      }
+      if (changed.length) return { state: 'refused-changed' as const, pages: changed };
+      const restore = async () => {
+        for (const [path, bytes] of originals) {
+          if (bytes) await writeFile(join(root, path), bytes);
+          else {
+            await rm(join(root, path), { force: true });
+            await rmdir(join(root, 'docs', path.split('/')[1])).catch((error: NodeJS.ErrnoException) => {
+              if (error.code !== 'ENOENT' && error.code !== 'ENOTEMPTY') throw error;
+            });
+          }
+        }
+      };
+      try {
+        for (const [index, action] of changes.entries()) {
+          const { exit, stderr } = await this.de(root, flowArguments(action));
+          if (exit === 2) {
+            await restore();
+            return { state: 'refused-problem' as const, index, refusal: refusalOf(said(stderr).join(' '), action) };
+          }
+          if (exit !== 0) throw new Error(`flow command exited ${exit}`);
+        }
+        const problems = [];
+        for (const workflow of workflows) {
+          const { exit, stdout } = await this.de(root, ['flow', 'check', workflow]);
+          if (exit !== 0 && exit !== 1) throw new Error(`flow check exited ${exit}`);
+          problems.push({ workflow, lines: exit === 1 ? said(stdout).filter(line => !line.startsWith('spacedock:')) : [] });
+        }
+        return { state: 'saved' as const, problems };
+      } catch (error) {
+        await restore();
+        throw error;
+      }
     });
   }
 }

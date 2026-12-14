@@ -34,10 +34,16 @@ async function show(map, id) {
   return run([`--map=${map}`, 'show', `--card=${id}`])
 }
 
+const CHECK_USAGE = 'Usage: de check blueprint --map <map-file> <task-card> [<task-card> ...]'
+
 async function check(args) {
+  if (args[0] === '--help' || args[0] === '-h') {
+    console.log(CHECK_USAGE)
+    return 0
+  }
   const [flag, map, ...cards] = args
   if (flag !== '--map' || !map || !cards.length) {
-    console.error('Usage: de check map --map <map-file> <task-card> [<task-card> ...]')
+    console.error(CHECK_USAGE)
     return 2
   }
 
@@ -157,7 +163,7 @@ async function progress(args) {
 }
 
 const RANK = ['not-started', 'in-progress', 'agent-observed', 'person-observed']
-const SYNC_USAGE = `Usage: de map sync --map <map-file> --cards <task-card-dir> [--apply] [--service <url>]
+const SYNC_USAGE = `Usage: de blueprint sync --map <map-file> --cards <task-card-dir> [--apply] [--service <url>]
 
 Reads every task card in the folder (and its _archive) whose frontmatter has map: [card-id, ...] and works
 out the state of each linked Blueprint leaf card from the task's records:
@@ -252,7 +258,7 @@ async function sync(args) {
   }
   const { map, cards, apply, service } = values
   if (!map || !cards) {
-    console.error('--map and --cards are required (see de map sync --help)')
+    console.error('--map and --cards are required (see de blueprint sync --help)')
     return 2
   }
   const { run } = await import('../product-map/cli/blueprint.mjs')

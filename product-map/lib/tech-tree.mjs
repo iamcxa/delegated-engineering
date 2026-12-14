@@ -253,6 +253,11 @@ export function cardChips(model) {
   return record(out)
 }
 
+// The blockers cardChips and prerequisites use for a card: its own, and the inherited ones that do not wait on it.
+export function effectiveBlockers(model) {
+  return inheritedBlockers(index(model))
+}
+
 // Every card `id` waits for through a chain of dependencies. A blocker with children is done only when they are, so they count.
 function waitsFor(ix, id, blockersOf) {
   const seen = new Set()

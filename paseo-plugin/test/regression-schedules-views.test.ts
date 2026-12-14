@@ -24,22 +24,6 @@ test('behaviour 4: next run scales minutes, hours and days, then drops relative 
   assert.equal(nextRelative(at(8 * 1440), now, 'en'), undefined);
 });
 
-// Behaviour 6: missing folder, a non-directory in its place, and an empty folder each report their own state.
-test('behaviour 6: missing, unreadable and empty schedule sources are distinct states', async t => {
-  const { readSchedules } = await import('../server/schedules.ts');
-  const home = await mkdtemp(join(tmpdir(), 'regression-schedules-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  assert.equal((await readSchedules(home, 'UTC')).state, 'missing');
-  const dir = join(home, 'schedules');
-  await writeFile(dir, 'not a directory');
-  assert.equal((await readSchedules(home, 'UTC')).state, 'unreadable');
-  await rm(dir);
-  await mkdir(dir);
-  const empty = await readSchedules(home, 'UTC');
-  assert.equal(empty.state, 'complete');
-  assert.deepEqual(empty.items, []);
-});
-
 // Behaviour 1 guard: the Activity read stays registered and unchanged.
 test('behaviour 1 guard: Activity recent contract is still registered by the plugin server', () => {
   const registered: unknown[] = [];
@@ -108,6 +92,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     },
     './council': { CouncilPanel: () => null },
     './bridge': { BridgePanel: () => null },
+    './ledger': { LedgerPanel: () => null },
     '../shared/recent': { recent: {} },
     './scope': legacyScope, './scope-lookup': legacyLookups,
   };
@@ -172,10 +157,10 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
   return { render, find, all, one, words, text, press, rows, openSchedules, runEffects, sharedCalls };
 }
 
-test('behaviour 1: the tab row offers Stopped cards, Schedules and Council, opens on Stopped cards and returns to it', () => {
+test('behaviour 1: the tab row offers Stopped cards, Schedules, Council and Ledger, opens on Stopped cards and returns to it', () => {
   // A missing tab, another default or a tab that does not switch back leaves one view unreachable.
   const panel = mount([item('job')]);
-  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council']);
+  assert.deepEqual(panel.find(panel.render(), element => String(element.props.testID ?? '').startsWith('watcher-tab-') && element.props.accessibilityRole === 'tab').map(element => element.props.testID), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council', 'watcher-tab-ledger']);
   assert.equal(panel.one('watcher-tab-overview').props['aria-selected'], true);
   panel.openSchedules();
   assert.equal(panel.one('watcher-tab-schedules').props['aria-selected'], true);

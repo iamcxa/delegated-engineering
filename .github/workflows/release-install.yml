@@ -20,6 +20,7 @@ on:
       - .github/workflows/release-install.yml
       - install.sh
       - bin/de_pages.py
+      - bin/de_versions.py
 
 concurrency:
   group: release-install-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
@@ -71,7 +72,7 @@ jobs:
             target_ref=$RELEASE_TAG
             [ "${target_ref#v}" = "$version" ] || { echo "Tag $target_ref holds plugin version $version" >&2; exit 1; }
           fi
-          previous=$(git tag --list 'v[0-9]*' | python3 -c 'import sys; k = lambda v: tuple(map(int, v.lstrip("v").split("."))); b = sorted((t.strip() for t in sys.stdin if k(t.strip()) < k(sys.argv[1])), key=k); print(b[-1] if b else "")' "$version")
+          previous=$(git tag --list 'v[0-9]*' | python3 -B bin/de_versions.py "$version")
           [ -n "$previous" ] || { echo "No release below $version to upgrade from" >&2; exit 1; }
           echo "Upgrading from $previous to $target_ref (plugin version $version)"
           {
@@ -90,16 +91,12 @@ jobs:
           install_path=$(python3 -c 'import json,sys; print([e["installPath"] for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next" and e["scope"] == "user"][0])' "$RUNNER_TEMP/previous.json")
           sample="$RUNNER_TEMP/sample"
           mkdir -p "$sample"
-          if [ -f "$install_path/bin/de_pages.py" ]; then
-            "$install_path/bin/de" pages write "$sample"
-          else
-            for w in plan dev review council learn; do
-              mkdir -p "$sample/docs/$w"
-              cp "$install_path/workflows/$w/workflow/README.md" "$sample/docs/$w/README.md"
-              echo ".spacedock-state/" > "$sample/docs/$w/.gitignore"
-            done
-            cp "$install_path/workflows/learn/LEARNING.template.md" "$sample/LEARNING.md"
-          fi
+          for w in plan dev review council learn; do
+            mkdir -p "$sample/docs/$w"
+            cp "$install_path/workflows/$w/workflow/README.md" "$sample/docs/$w/README.md"
+            echo ".spacedock-state/" > "$sample/docs/$w/.gitignore"
+          done
+          cp "$install_path/workflows/learn/LEARNING.template.md" "$sample/LEARNING.md"
           git -C "$sample" init -q -b main
           git -C "$sample" add -A
           git -C "$sample" config user.name ci

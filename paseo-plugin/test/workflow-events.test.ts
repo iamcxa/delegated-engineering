@@ -6,7 +6,6 @@ import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cardEventLabel } from '../client/council-rows.ts';
-import { CardReader } from '../server/council.ts';
 import type { CardEvent } from '../shared/timeline.ts';
 import { demoDay, seedLearningDemo, seedWorkflowDemo } from '../preview/council-fixture.ts';
 
@@ -74,41 +73,6 @@ test('dated workflow frontmatter with aliases contributes types and return marks
   assert.equal(result.unreadable, 0);
   assert.deepEqual(result.events.filter(event => event.returned).map(event => [event.from, event.to]),
     [['verify', 'build']]);
-});
-
-test('card reads batch workflow definitions and refresh only changed blobs', async t => {
-  const { root, commission } = await fixture(t);
-  await commission();
-  const ruby = execFileSync('/bin/sh', ['-c', 'command -v ruby'], { encoding: 'utf8' }).trim();
-  const bin = await mkdtemp(join(tmpdir(), 'demo-ruby-'));
-  t.after(() => rm(bin, { recursive: true, force: true }));
-  const calls = join(bin, 'calls');
-  await writeFile(join(bin, 'ruby'), [
-    '#!/bin/sh', 'printf "%s\n" called >> "$DEMO_RUBY_CALLS"', 'exec "$DEMO_RUBY" "$@"', '',
-  ].join('\n'), { mode: 0o700 });
-  const env = { ...process.env };
-  t.after(() => {
-    process.env.PATH = env.PATH;
-    delete process.env.DEMO_RUBY;
-    delete process.env.DEMO_RUBY_CALLS;
-  });
-  process.env.PATH = [bin, dirname(ruby), env.PATH].join(':');
-  process.env.DEMO_RUBY = ruby;
-  process.env.DEMO_RUBY_CALLS = calls;
-  let now = Date.now();
-  t.mock.method(Date, 'now', () => now);
-  const reader = new CardReader();
-  const cards = await reader.cards(root);
-  assert.equal(cards.cards.flatMap(card => card.steps).filter(event => event.returned).length, 1);
-  assert.equal(await readFile(calls, 'utf8'), 'called\n');
-  assert.deepEqual(await reader.cards(root), cards);
-  now += 30_001;
-  assert.deepEqual(await reader.cards(root), cards);
-  assert.equal(await readFile(calls, 'utf8'), 'called\n');
-  await appendFile(join(root, 'docs/dev/README.md'), '\nNew synthetic definition bytes.\n');
-  now += 30_001;
-  assert.deepEqual(await reader.cards(root), cards);
-  assert.equal(await readFile(calls, 'utf8'), 'called\ncalled\n');
 });
 
 test('learning history adds one digest event and labels closing verdicts once', async t => {

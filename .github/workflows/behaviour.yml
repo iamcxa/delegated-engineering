@@ -1,0 +1,172 @@
+name: behaviour
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLAUDE_CODE_VERSION: 2.1.341
+      SPACEDOCK_VERSION: 0.28.1
+      SPACEDOCK_SHA256: 720987a6d5a77d658167f0069071c989e1120c9e835c8b5ee3af7a0b3d310377
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Install the Claude Code CLI and Spacedock
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          tarball="spacedock_${SPACEDOCK_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/spacedock-dev/spacedock/releases/download/v${SPACEDOCK_VERSION}/$tarball"
+          echo "$SPACEDOCK_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" spacedock
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/claude-config" >> "$GITHUB_ENV"
+          claude --version
+          "$RUNNER_TEMP/bin/spacedock" --version
+
+      - name: Install the checkout
+        run: |
+          claude plugin marketplace add "$GITHUB_WORKSPACE"
+          claude plugin install delegated-engineering@de-next
+          claude plugin list --json > "$RUNNER_TEMP/plugins.json"
+          python3 -c 'import json,sys; print("INSTALL_PATH=" + [e["installPath"] for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next" and e["scope"] == "user"][0])' "$RUNNER_TEMP/plugins.json" >> "$GITHUB_ENV"
+
+      - name: Write and check workflows
+        run: |
+          command -v spacedock
+          sample="$RUNNER_TEMP/sample"
+          mkdir -p "$sample"
+          cd "$sample"
+          git init -q -b main
+          version=$(python3 -c 'import json,os; print(json.load(open(os.environ["INSTALL_PATH"] + "/.claude-plugin/plugin.json"))["version"])')
+          printf 'version: %s\nstate: .spacedock-state\n' "$version" > .delegated-engineering.yaml
+          "$INSTALL_PATH/bin/de" pages write .
+          for w in plan dev review council learn; do
+            mkdir -p "docs/$w/.spacedock-state"
+            git -C "docs/$w/.spacedock-state" init -q -b "spacedock-state/$w"
+          done
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          failed = False
+          for workflow in ("plan", "dev", "review", "council", "learn"):
+              result = subprocess.run([os.environ["INSTALL_PATH"] + "/bin/de", "flow", "check", workflow], text=True, capture_output=True)
+              actual = (result.stdout + result.stderr).splitlines()
+              print(f"{workflow}: exit {result.returncode}", flush=True)
+              print("\n".join(actual), flush=True)
+              if result.returncode != 0 or actual != ["ok"]:
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: Link a card and sync twice on a fresh project
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/sample"
+          start=$SECONDS
+          "$INSTALL_PATH/bin/de" setup blueprint
+          bp() { node "$INSTALL_PATH/product-map/cli/blueprint.mjs" --map "$RUNNER_TEMP/sample/map.json" "$@"; }
+          card_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["card"]["id"])'; }
+          bp init --title Sample > /dev/null
+          outcome=$(bp add --parent star --text Outcome --key outcome --apply | card_id)
+          bet=$(bp add --parent "$outcome" --text Bet --key bet --apply | card_id)
+          slice=$(bp add --parent "$bet" --text Slice --key slice --apply | card_id)
+          cards=docs/dev/.spacedock-state
+          printf -- '---\ntitle: Linked task\nstatus: scope\nmap: [%s]\n---\n' "$slice" > "$cards/linked-task.md"
+          rc=0; "$INSTALL_PATH/bin/de" check blueprint --map map.json "$cards/linked-task.md" > check.txt 2>&1 || rc=$?; echo "$rc" > check.rc
+          rc=0; "$INSTALL_PATH/bin/de" progress --map map.json --cards "$cards" --card "$bet" > progress.txt 2>&1 || rc=$?; echo "$rc" > progress.rc
+          cat progress.txt
+          spacedock status --workflow-dir docs/dev --set linked-task status=build
+          rc=0; first=$("$INSTALL_PATH/bin/de" blueprint sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
+          echo "$rc" > first.rc
+          echo "$first"
+          cp map.json map-after-first.json
+          rc=0; second=$("$INSTALL_PATH/bin/de" blueprint sync --map map.json --cards "$cards" --apply 2>&1) || rc=$?
+          echo "$rc" > second.rc
+          echo "$second"
+          printf '%s\n' "$first" > first.txt
+          printf '%s\n' "$second" > second.txt
+          SLICE="$slice" CARDS="$cards" python3 - <<'PY'
+          import filecmp
+          import glob
+          import json
+          import os
+          import re
+          import sys
+
+          slice_id = os.environ["SLICE"]
+          cards = os.environ["CARDS"]
+
+
+          def read(name):
+              return open(name, encoding="utf-8").read()
+
+
+          def fail(name, detail):
+              print(f"step failed at {name}: {detail}")
+              sys.exit(1)
+
+
+          def require_exit(name, step):
+              code = read(name).strip()
+              if code != "0":
+                  fail(step, f"exit code {code}, expected 0")
+
+
+          require_exit("check.rc", "check blueprint")
+          expected_check = f"{cards}/linked-task.md: ok"
+          if read("check.txt").strip() != expected_check:
+              fail("check blueprint", f"expected {expected_check!r}, got {read('check.txt').strip()!r}")
+
+          require_exit("progress.rc", "progress")
+          lines = read("progress.txt").splitlines()
+          heads = [i for i, line in enumerate(lines)
+                   if re.search(r"(?<!\S)\(" + re.escape(slice_id) + r"\) \[[^\]]*\| acceptance:", line)]
+          if len(heads) != 1:
+              fail("progress", f"expected one heading for slice {slice_id}, got {len(heads)}")
+          depth = len(lines[heads[0]]) - len(lines[heads[0]].lstrip())
+          inside = []
+          for line in lines[heads[0] + 1:]:
+              if line.strip() == "":
+                  continue
+              if len(line) - len(line.lstrip()) <= depth:
+                  break
+              inside.append(line)
+          if not any(re.match(r"\s*- linked-task \[", line) for line in inside):
+              fail("progress", f"de progress does not list linked-task under {slice_id}")
+
+          require_exit("first.rc", "first sync")
+          expected_first = f"{slice_id}: unset -> in-progress (linked-task: stage build)"
+          if expected_first not in [line.strip() for line in read("first.txt").splitlines()]:
+              fail("first sync", f"expected the line {expected_first!r}")
+
+          require_exit("second.rc", "second sync")
+          if read("second.txt").strip() != "nothing to change":
+              fail("second sync", f"expected 'nothing to change', got {read('second.txt').strip()!r}")
+          if not filecmp.cmp("map.json", "map-after-first.json", shallow=False):
+              fail("second sync", "map.json changed between the two syncs")
+
+          tasks = [p for p in glob.glob(os.path.join(cards, "*.md"))
+                   if re.search(r"^map: \[" + re.escape(slice_id) + r"\]$", open(p, encoding="utf-8").read(), re.M)]
+          if len(tasks) != 1:
+              fail("counts", f"expected one task card linked to {slice_id}, got {len(tasks)}: {tasks}")
+          slices = [c for c in json.load(open("map.json", encoding="utf-8"))["cards"] if c["type"] == "slice"]
+          if len(slices) != 1 or slices[0]["id"] != slice_id:
+              fail("counts", f"expected one map slice card {slice_id}, got {[c['id'] for c in slices]}")
+          print("all five assertions held: check blueprint, progress, first sync, second sync, counts")
+          PY
+          echo "link step took $((SECONDS - start)) s"
