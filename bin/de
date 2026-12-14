@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+from de_eval import check_eval
 from de_version import check_version
 from de_dispatch import command as dispatch_model
 from de_walk import check_walk
@@ -42,6 +43,7 @@ LEGACY = {
 }
 
 SUBCOMMANDS = {
+    ("eval", "check"): check_eval,
     ("merge",): merge,
     ("check", "rulings"): check_rulings,
     ("check", "title"): check_title,
