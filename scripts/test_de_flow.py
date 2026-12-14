@@ -1257,14 +1257,22 @@ stages:
 class FlowRoute(unittest.TestCase):
     project = FlowShow.project
 
+    def derived(self, root, stage):
+        page = de_flow.Page(root, "release", False)
+        return de_flow.routes_of(page.states, page.data.get("transitions", []), stage)
+
     def routes(self, stage, page=ROUTED):
-        result = run(self.project(release=page), "flow", "route", "release", stage)
+        root = self.project(release=page)
+        expected = self.derived(root, stage)
+        result = run(root, "flow", "route", "release", stage)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         body = result.stdout.splitlines()[1:]
-        if body == [de_flow.NO_ROUTES]:
+        lines = [line for line in body if line.startswith("- ")]
+        self.assertEqual(len(lines), len(expected), result.stdout)
+        if not expected:
+            self.assertEqual(len(body), 1, result.stdout)
             return []
-        self.assertTrue(body)
-        found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in body]
+        found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in lines]
         return [(line[1], line[2], line[3]) for line in found]
 
     def test_passed_goes_to_the_next_stage(self):
@@ -1295,6 +1303,49 @@ class FlowRoute(unittest.TestCase):
 
     def test_a_call_that_does_not_wait_routes_nothing(self):
         self.assertEqual(self.routes("quiet"), [])
+
+    def test_an_on_result_with_no_waiting_call_routes_nothing_and_is_refused(self):
+        page = ('---\nstages:\n  states:\n    - name: review\n      wait: true\n'
+                '      on-result: ["MAYBE=done"]\n      results: ["MAYBE"]\n    - name: done\n---\n'
+                '### `review`\n\n### `done`\n')
+        root = self.project(release=page)
+        checked = run_bare(root, "flow", "check", "release")
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertIn("on-result", checked.stdout)
+        route = run(root, "flow", "route", "release", "review")
+        self.assertEqual(route.returncode, 0, route.stderr)
+        self.assertNotIn("`done`", route.stdout)
+
+    def test_an_on_result_with_no_call_at_all_routes_nothing_and_is_refused(self):
+        page = ('---\nstages:\n  states:\n    - name: review\n      wait: true\n'
+                '      on-result: ["ok=done"]\n    - name: done\n---\n'
+                '### `review`\n\n### `done`\n')
+        root = self.project(release=page)
+        checked = run_bare(root, "flow", "check", "release")
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertIn("on-result", checked.stdout)
+        self.assertEqual(self.derived(root, "review"), [])
+
+    def test_an_escaped_line_break_stays_on_one_route_line(self):
+        page = ROUTED.replace("findings to fix", r"needs\nwork")
+        page = page.replace(r"label: needs\nwork", r'label: "needs\nwork"')
+        route = run(self.project(release=page), "flow", "route", "release", "sorted")
+        self.assertEqual(route.returncode, 0, route.stderr)
+        body = route.stdout.splitlines()[1:]
+        self.assertEqual(len(body), 1, route.stdout)
+        self.assertIn(r"needs\nwork", body[0])
+
+    def test_check_refuses_a_line_break_in_a_result_or_label(self):
+        def page(result, label):
+            return ('---\nstages:\n  states:\n    - name: check\n      results: ["%s"]\n    - name: done\n'
+                    '  transitions:\n    - from: check\n      to: done\n      label: %s\n---\n'
+                    '### `check`\n\n### `done`\n' % (result, label))
+        cases = ((r"needs work", "needs work", 0), (r"needs\nwork", "needs work", 1),
+                 (r"needs work", r'"needs\nwork"', 1))
+        for result, label, expected in cases:
+            checked = run_bare(self.project(release=page(result, label)), "flow", "check", "release")
+            self.assertEqual(checked.returncode, expected, (result, label, checked.stdout))
+            self.assertEqual("line break" in checked.stdout, expected == 1, checked.stdout)
 
     def test_a_stage_without_results_lists_what_its_fields_route(self):
         self.assertEqual(self.routes("unlisted"), [("PASSED", "done", ""), ("REJECTED", "check", "")])
