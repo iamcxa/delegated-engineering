@@ -418,24 +418,27 @@ def find_card(cwd, root, ref):
     return root / given
 
 
-MERGE_GUARD = re.compile(r"spacedock\S*\s+merge\s+guard\b")
+MERGE_GUARD = re.compile(r"\bmerge\s+guard\b")  # loose, on the command with quotes removed: any mention counts
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 OPERATOR = re.compile(r"[;&|()<>]+")
 
 
 def merge_guard_calls(command):
-    """The words after `spacedock merge guard` of each call in command position: at the start of the line or after
-    a shell operator. A quoted mention is one word and starts nothing; a redirect such as `2>&1` is not an argument."""
+    """(calls, changes_dir): the words after `spacedock merge guard` of each call in plain command position (the line
+    start or after a shell operator), and whether a `cd`, `pushd` or `popd` starts a segment. A redirect such as `2>&1`
+    is not an argument."""
     flat = command.replace("\\\n", " ").replace("\n", " ; ")
     lexer = shlex.shlex(flat, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = "#"
     words = list(lexer)
-    calls, start = [], True
+    calls, start, changes_dir = [], True, False
     for i, word in enumerate(words):
         if OPERATOR.fullmatch(word):
             start = True
             continue
+        if start and word in ("cd", "pushd", "popd"):
+            changes_dir = True
         if start and Path(word).name == "spacedock" and words[i + 1:i + 3] == ["merge", "guard"]:
             end = i + 3
             while end < len(words) and not OPERATOR.fullmatch(words[end]):
@@ -445,7 +448,7 @@ def merge_guard_calls(command):
                 args = args[:-1]  # the file descriptor of `2>&1`
             calls.append(args)
         start = False
-    return calls
+    return calls, changes_dir
 
 
 def close_form(args):
@@ -491,25 +494,30 @@ def workflow_dirs(cwd, given):
 
 
 def close_card(cwd, given, slug):
-    """(card, ''): the task's card to check; (None, ''): not the dev workflow, so not checked; (None, why): refused."""
+    """(card, ''): the task's card to check; (None, ''): not the dev workflow, so not checked; (None, why): refused.
+    The workflow folder is the main checkout's when it holds the state checkout, the one spacedock closes against, so
+    a card or page a worktree copies cannot stand in for it."""
     dirs = workflow_dirs(cwd, given)
-    pages = [d / "README.md" for d in dirs if (d / "README.md").is_file()]
-    if not pages:
-        return None, f"no workflow page at {given}/README.md, so the close cannot be checked"
-    data = frontmatter(pages[0].read_text(encoding="utf-8")) or {}
-    states = (data.get("stages") or {}).get("states") or []
-    if "learn" not in [s.get("name") for s in states if isinstance(s, dict)]:
+    state = [d for d in reversed(dirs) if (d / ".spacedock-state").is_dir()]
+    wd = state[0] if state else dirs[0]
+    page = wd / "README.md"
+    if not page.is_file():
+        return None, f"no workflow page at {page}, so the close cannot be checked"
+    data = frontmatter(page.read_text(encoding="utf-8"))
+    stages = data.get("stages") if isinstance(data, dict) else None
+    names = stages.get("states") if isinstance(stages, dict) else None
+    if not isinstance(names, list):
+        return None, f"the workflow page at {page} has no readable stage list, so the close cannot be checked"
+    if "learn" not in [s.get("name") for s in names if isinstance(s, dict)]:
         return None, ""
-    for wd in dirs:
-        base = wd / ".spacedock-state"
-        base = base if base.is_dir() else wd
-        for card in (base / f"{slug}.md", base / "_archive" / f"{slug}.md"):
-            if card.is_file():
-                return card, ""
+    base = wd / ".spacedock-state" if state else wd
+    for card in (base / f"{slug}.md", base / "_archive" / f"{slug}.md"):
+        if card.is_file():
+            return card, ""
     return None, f"{slug}: no task card under {given}, so the close cannot be checked"
 
 
-def close_refusal(args, call):
+def close_refusal(args, call, changes_dir=False):
     """None when the call may pass; otherwise (2, why)."""
     form = close_form(args)
     if form is None:
@@ -517,6 +525,9 @@ def close_refusal(args, call):
     slug, verdict, rework, given = form
     if rework or verdict != "passed":
         return None  # a rejection or a rework is not the close this check holds
+    if changes_dir:
+        return 2, (f"closing {slug} is refused: the command changes directory before it, so the handoff check would read "
+                   "another folder than spacedock closes. Run the close from its own command.")
     cwd = Path(call.get("cwd") or ".").resolve()
     card, why = close_card(cwd, given or "docs/dev", slug)
     if why:
@@ -537,15 +548,22 @@ def close_guard(call):
     """(2, why) when a Bash call closes a task whose handoff check does not print ok; (0, '') otherwise. Any failure
     to read such a close is a refusal, never a pass."""
     command = (call.get("tool_input") or {}).get("command") if call.get("tool_name") == "Bash" else None
-    if not isinstance(command, str) or not MERGE_GUARD.search(command):
+    if not isinstance(command, str):
+        return 0, ""
+    bare = re.sub(r"[\"']", "", command.replace("\\\n", " "))
+    mentions = len(MERGE_GUARD.findall(bare))
+    if not mentions:
         return 0, ""
     try:
-        calls = merge_guard_calls(command)
+        calls, changes_dir = merge_guard_calls(command)
     except ValueError:
-        return 2, "a `spacedock merge guard` in this command cannot be read (unbalanced quotes), so it was refused"
+        return 2, "a `merge guard` in this command cannot be read (unbalanced quotes), so it was refused"
+    if len(calls) != mentions:
+        return 2, ("a `merge guard` in this command is not the plain `spacedock merge guard` form the close check reads "
+                   "(a wrapper, a variable, a quoted or `-c` string); it was refused")
     for args in calls:
         try:
-            refusal = close_refusal(args, call)
+            refusal = close_refusal(args, call, changes_dir)
         except Exception as error:
             return 2, f"the close `spacedock merge guard {' '.join(args)}` cannot be checked ({type(error).__name__}: {error})"
         if refusal:

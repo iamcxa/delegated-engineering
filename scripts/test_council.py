@@ -751,14 +751,50 @@ class CloseGuardTest(unittest.TestCase):
         self.assertEqual(self.close(self.close_cmd())[0], 0)
 
     def test_absolute_path_spacedock_and_a_chained_close_are_checked(self):
+        self.card("task-a", self.OWED + self.RAN)
+        code, err = self.close("/opt/bin/spacedock merge guard task-a --verdict passed --workflow-dir docs/dev")
+        self.assertEqual((code, err), (0, ""))
         self.card("task-a", self.OWED)
-        self.assertEqual(self.close(f"cd {self.root} && /opt/bin/spacedock merge guard task-a --verdict passed "
+        self.assertEqual(self.close(f"true && /opt/bin/spacedock merge guard task-a --verdict passed "
                                     "--workflow-dir docs/dev")[0], 2)
 
-    def test_quoted_mention_and_no_close_pass(self):
-        self.card("task-a", self.OWED)
-        self.assertEqual(self.close('echo "spacedock merge guard task-a --verdict passed"'), (0, ""))
+    def test_directory_change_before_a_close_is_refused_even_when_the_card_passes(self):
+        self.card("task-a", self.OWED + self.RAN)
+        code, err = self.close(f"cd {self.root} && " + self.close_cmd())
+        self.assertEqual(code, 2)
+        self.assertIn("changes directory", err)
+
+    def test_quoted_mention_and_wrappers_are_refused_and_no_close_passes(self):
+        self.card("task-a", self.OWED + self.RAN)
+        for command in ('echo "spacedock merge guard task-a --verdict passed"',
+                        'bash -c "spacedock merge guard task-a --verdict passed"',
+                        "S=spacedock; $S merge guard task-a --verdict passed"):
+            with self.subTest(command=command):
+                self.assertEqual(self.close(command)[0], 2)
         self.assertEqual(self.close("cat <<'EOF'\nit's the notes\nEOF\n"), (0, ""))
+
+    def test_workflow_page_without_a_stage_list_is_refused(self):
+        (self.wd / "README.md").write_text("---\ntitle: dev\n---\n")
+        self.card("task-a", self.OWED + self.RAN)
+        self.assertEqual(self.close(self.close_cmd())[0], 2)
+
+    def test_worktree_shadow_card_does_not_stand_in_for_the_state_checkout(self):
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}
+        git = lambda *a: subprocess.run(["git", "-C", str(self.root), *a], check=True, capture_output=True, env=env)
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "x")
+        self.card("task-a", self.OWED)  # the state checkout's card, in the main checkout
+        tree = self.root / "wt"
+        git("worktree", "add", "-q", str(tree))
+        (tree / "docs/dev/.spacedock-state").mkdir(parents=True)
+        (tree / "docs/dev/README.md").write_text(self.DEV)
+        (tree / "docs/dev/.spacedock-state/task-a.md").write_text(self.OWED + self.RAN)  # the agent's shadow copy
+        call = {"tool_name": "Bash", "cwd": str(tree), "tool_input": {"command": self.close_cmd()}}
+        out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "guard"], input=json.dumps(call),
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn("owes a handoff", out.stderr)  # refused for the main checkout's card, not another reason
 
     def test_redirect_suffix_is_not_an_argument(self):
         self.card("task-a", self.OWED + self.RAN)
