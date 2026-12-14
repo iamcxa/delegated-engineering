@@ -41,6 +41,28 @@ class DispatchTest(unittest.TestCase):
         fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[]}'\n")
         self.assertNotEqual(subprocess.run(base + ['--task', 'missing'], capture_output=True).returncode, 0)
 
+    def test_linked_worktree_uses_main_workflow_state(self):
+        main = self.project / 'main'
+        main.mkdir()
+        subprocess.run(['git', 'init', '-q', str(main)], check=True)
+        subprocess.run(['git', '-C', str(main), '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                        'commit', '--allow-empty', '-qm', 'initial'], check=True)
+        linked = self.project / 'linked'
+        subprocess.run(['git', '-C', str(main), 'worktree', 'add', '-qb', 'worker', str(linked)], check=True)
+        (main / 'docs/dev/.spacedock-state').mkdir(parents=True)
+        (linked / 'docs/dev').mkdir(parents=True)
+        fake = self.project / 'spacedock'
+        fake.write_text("#!/usr/bin/python3\n"
+                        "import json, pathlib, sys\n"
+                        "folder = pathlib.Path(sys.argv[sys.argv.index('--workflow-dir') + 1])\n"
+                        "assert (folder / '.spacedock-state').is_dir(), folder\n"
+                        "print(json.dumps({'entities': [{'status': 'verify'}]}))\n")
+        fake.chmod(0o755)
+        run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'verify', '--level', 'medium',
+                              '--family', 'codex', '--task', 'example'], cwd=linked,
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(run.stdout)['labels'], {'task': 'example', 'stage': 'verify'})
+
     def test_seats(self):
         for level, role, family, model, reasoning, mode in [
             ('medium', 'build', 'codex', 'codex/gpt-6.1-terra', 'medium', 'auto'),

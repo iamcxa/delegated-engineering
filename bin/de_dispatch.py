@@ -103,6 +103,24 @@ class Models:
         raise ValueError(f'{override!r} does not identify a nightly cell in MODELS.md')
 
 
+def workflow_root(project):
+    """Find the main checkout that owns a linked worktree's workflow state."""
+    project = project.resolve()
+    top = subprocess.run(['git', '-C', str(project), 'rev-parse', '--show-toplevel'],
+                         capture_output=True, text=True)
+    if top.returncode or Path(top.stdout.strip()).resolve() != project:
+        return project
+    common = subprocess.run(['git', '-C', str(project), 'rev-parse', '--git-common-dir'],
+                            capture_output=True, text=True)
+    if common.returncode:
+        raise ValueError(f'cannot find git common directory: {common.stderr.strip()}')
+    directory = Path(common.stdout.strip())
+    if not directory.is_absolute():
+        directory = project / directory
+    directory = directory.resolve()
+    return directory.parent if directory.name == '.git' else project
+
+
 def command(plugin_root, args):
     parser = argparse.ArgumentParser(prog='de dispatch model')
     parser.add_argument('--task', help='task slug for a worker seat')
@@ -142,15 +160,16 @@ def command(plugin_root, args):
         loose=options.loose, model=options.model, reasoning=options.reasoning, override=options.override)
     output = {'provider': f'{provider}/{model}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}
     if worker:
+        state_project = workflow_root(project)
         for name in ('dev', 'review', 'plan'):
-            workflow = project.resolve() / 'docs' / name
+            workflow = state_project / 'docs' / name
             if not workflow.is_dir():
                 continue
             result = subprocess.run(['spacedock', 'status', '--workflow-dir', str(workflow), '--where',
                                      f'slug={options.task}', '--fields', 'status', '--json'],
                                     capture_output=True, text=True)
             if result.returncode:
-                raise ValueError(f'cannot query {workflow}: {result.stderr.strip()}')
+                raise ValueError(f'cannot query {workflow}: {result.stderr.strip() or result.stdout.strip() or f"spacedock exited {result.returncode} without a diagnostic"}')
             try:
                 entities = json.loads(result.stdout)['entities']
                 if entities:
