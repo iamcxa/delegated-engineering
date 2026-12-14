@@ -230,7 +230,15 @@ jobs:
           echo "::add-mask::$assertion"
           printf '%s' "$assertion" | python3 -c 'import base64,json,sys; p=sys.stdin.read().split(".")[1]; c=json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4))); print("OIDC sub: " + c["sub"]); assert c["aud"] == "https://api.anthropic.com" and c["sub"].endswith(":environment:behaviour-model")'
           payload=$(jq -n --arg assertion "$assertion" --arg federation_rule_id "$FEDERATION_RULE_ID" --arg organization_id "$ORGANIZATION_ID" --arg service_account_id "$SERVICE_ACCOUNT_ID" --arg workspace_id "$WORKSPACE_ID" '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: $assertion, federation_rule_id: $federation_rule_id, organization_id: $organization_id, service_account_id: $service_account_id, workspace_id: $workspace_id}')
-          token=$(curl -fsS https://api.anthropic.com/v1/oauth/token -H 'content-type: application/json' -d "$payload" | jq -er .access_token)
+          response=$(curl -sS -w '\n%{http_code}' https://api.anthropic.com/v1/oauth/token -H 'content-type: application/json' -d "$payload")
+          status=${response##*$'\n'}
+          body=${response%$'\n'*}
+          if [ "$status" != 200 ]; then
+            echo "Token exchange refused: HTTP $status"
+            printf '%s\n' "$body" | jq -c 'del(.access_token)' 2>/dev/null || printf '%s\n' "$body" | head -c 500
+            exit 1
+          fi
+          token=$(printf '%s' "$body" | jq -er .access_token)
           echo "::add-mask::$token"
           echo "ANTHROPIC_AUTH_TOKEN=$token" >> "$GITHUB_ENV"
 
