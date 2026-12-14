@@ -60,8 +60,11 @@ const bin = join(scratch, 'bin');
 export const home = join(scratch, 'home');
 mkdirSync(bin);
 mkdirSync(home);
-writeFileSync(join(scratch, 'stand-in.cjs'), standIn);
-writeFileSync(join(bin, 'paseo-progress'), `#!/bin/sh\nexec "${process.execPath}" "${join(scratch, 'stand-in.cjs')}" "$@"\n`);
+// PASEO_PROGRESS_PLUGIN_DIR runs these cases against an installed Progress plugin instead of the stand-in.
+const installed = process.env.PASEO_PROGRESS_PLUGIN_DIR;
+const command = installed ? join(installed, 'dist', 'server', 'cli.js') : join(scratch, 'stand-in.cjs');
+if (!installed) writeFileSync(command, standIn);
+writeFileSync(join(bin, 'paseo-progress'), `#!/bin/sh\nexec "${process.execPath}" "${command}" "$@"\n`);
 chmodSync(join(bin, 'paseo-progress'), 0o755);
 export const path = `${bin}${delimiter}${process.env.PATH}`;
 

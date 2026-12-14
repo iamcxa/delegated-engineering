@@ -116,7 +116,8 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
     }
   };
 
-  const worker = (read: CardRecord | undefined) => read?.origin === 'dispatch' || !!agent?.parent;
+  // A card of its own makes an agent a first officer whoever made it; only an agent with no card is read from its maker.
+  const worker = (read: CardRecord | undefined) => (read ? read.origin === 'dispatch' || (read.origin === 'none' && !!agent?.parent) : !!agent?.parent);
   const ownCard = own.data?.state === 'record' ? own.data.record.card : own.data?.state === 'unreadable' ? own.data.card : undefined;
   const toParent = () => { if (agent?.parent) workspace.open({ panelId: 'paseo/agent', params: { agentId: agent.parent } }); };
   const parentName = parentTitle ?? agent?.parent ?? '';

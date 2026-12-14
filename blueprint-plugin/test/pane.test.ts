@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { findSvgIconProblem } from '@getpaseo/plugin';
+import { ICON } from '../client/icon.ts';
 import { focusedAgent, matching, outline, pill, summary } from '../client/model.ts';
 import type { CardRecord, Listed } from '../shared/card.ts';
 import { agentTab, all, ids, mount, one, recordOf, said } from './mount.ts';
@@ -200,6 +202,21 @@ test('unbind is offered to a first officer, asks first, and a refusal is shown w
   assert.equal(all(tree, 'unbind').length, 0);
   assert.equal(all(tree, 'switch-card').length, 0);
   assert.equal(all(tree, 'go-parent').length, 1);
+});
+
+test('an agent made by another agent that bound a card of its own is a first officer of that card', () => {
+  const pane = mount('pane.tsx', 'BlueprintPanel', {
+    layout: { focusedTabId: 'tab-made', tabs: [agentTab('made')] }, agents: { made: { title: 'Made', parentAgentId: 'maker' } },
+    reads: { 'blueprint/record/made/': { data: recordOf('card-a') } },
+  });
+  const tree = pane.render();
+  assert.equal(all(tree, 'unbind').length, 1);
+  assert.equal(all(tree, 'switch-card').length, 1);
+  assert.equal(all(tree, 'go-parent').length, 0);
+});
+
+test('the icon is one Paseo accepts', () => {
+  assert.equal(findSvgIconProblem(ICON.svg), null);
 });
 
 test('the side pane opens its card in the center as a tab of that agent and card', async () => {

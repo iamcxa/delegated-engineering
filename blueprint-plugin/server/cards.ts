@@ -13,6 +13,8 @@ export type Machine = {
   // HOME and PATH of the daemon machine; nothing else of the daemon's environment reaches a command.
   home: string;
   path: string;
+  // Where the Progress command looks for Paseo's own command (PASEO_BIN, PASEO_CLI), when the daemon has them set.
+  paseo?: Record<string, string>;
   // The Blueprint command file, `product-map/cli/blueprint.mjs`.
   tool: () => Promise<string>;
   mapPath: () => Promise<string>;
@@ -114,7 +116,7 @@ export class Cards {
 
   private env(agent?: { id: string; workspace?: string }, asAgent = true): NodeJS.ProcessEnv {
     return {
-      HOME: this.machine.home, PATH: this.machine.path,
+      HOME: this.machine.home, PATH: this.machine.path, ...this.machine.paseo,
       ...(agent && asAgent ? { PASEO_AGENT_ID: agent.id } : {}),
       ...(agent?.workspace ? { PASEO_WORKSPACE_ID: agent.workspace } : {}),
     };
@@ -125,7 +127,8 @@ export class Cards {
     const ran = await run('node', [await this.tool(), '--map', map, ...args], agent.cwd, this.env(agent));
     let out: unknown;
     try { out = JSON.parse(ran.stdout); } catch {
-      throw new Error(`The Blueprint command printed no JSON (exit ${ran.exit}): ${ran.stderr.split('\n')[0]}`);
+      const lines = ran.stderr.split('\n');
+      throw new Error(`The Blueprint command printed no JSON (exit ${ran.exit}): ${lines.find(line => /^\w*Error\b/.test(line)) ?? lines[0]}`);
     }
     return { exit: ran.exit, out };
   }
@@ -157,7 +160,10 @@ export class Cards {
     const listed: Listed[] = [];
     for (const { level } of names) {
       const { exit, out } = await this.blueprint(agent, ['cards', '--level', level]);
-      if (exit !== 0) continue;
+      if (exit !== 0) {
+        const said = answer.parse(out);
+        return { state: 'unreadable' as const, error: said.error ?? `The Blueprint command ended with exit ${exit}`, next: said.next };
+      }
       for (const card of cards.parse(out).cards) listed.push({ id: card.id, text: card.text, level: card.level, status: text(card.status), parents: card.boards ?? [] });
     }
     return { state: 'listed' as const, map, cards: listed };

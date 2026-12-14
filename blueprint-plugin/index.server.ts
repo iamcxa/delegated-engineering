@@ -8,6 +8,7 @@ export default function contribute(server: PluginServerContext, machine?: Machin
   const cards = new Cards(machine ?? {
     home: homedir(),
     path: process.env.PATH ?? '',
+    paseo: Object.fromEntries(['PASEO_BIN', 'PASEO_CLI'].flatMap(name => (process.env[name] ? [[name, process.env[name]!]] : []))),
     tool: () => installedTool(),
     mapPath: async () => {
       const state = await stored!.read();

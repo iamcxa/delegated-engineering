@@ -3,6 +3,7 @@ import { ComposerPill } from '@getpaseo/plugin/client/ui';
 import { useQuery } from '@tanstack/react-query';
 import { View } from 'react-native';
 import { cardRecord } from '../shared/card.ts';
+import { ICON } from './icon.ts';
 import { pill, STUCK, summary } from './model.ts';
 import { QUERY } from './pane.tsx';
 import { button, chip, row, words, type Ui } from './views.tsx';
@@ -49,5 +50,5 @@ export function CardPill({ workspaceId, agentId, openPopover }: PluginComposerPi
   const workspace = useWorkspaceLayout(workspaceId);
   const shown = pill(useRecord(agentId));
   if (!shown) return null;
-  return <ComposerPill icon="Workflow" label={shown.label} title={shown.title} onPress={() => (shown.ready ? openPopover(CardSummary) : showSide(workspace))} />;
+  return <ComposerPill icon={ICON} label={shown.label} title={shown.title} onPress={() => (shown.ready ? openPopover(CardSummary) : showSide(workspace))} />;
 }
