@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
+import { createInterface } from 'node:readline/promises'
 import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
@@ -134,6 +135,26 @@ const COMMANDS = {
     usage: 'import --in FILE.tldr [--apply [--replace]]',
     returns: 'What bringing a tldraw file back onto the running canvas would add, change and remove, and which drawings and uploads it would lose; with --apply it adds what the canvas lacks, then lays the cards out again from the map file. It refuses to lose anything unless --replace is given, which puts the file in place of the whole canvas. Needs the running service.',
   },
+  'card use': {
+    usage: 'card use CARD_ID',
+    returns: 'Makes CARD_ID the current card of this agent (PASEO_AGENT_ID). A worker does not bind; it passes --card on each card command.',
+  },
+  'card unbind': {
+    usage: 'card unbind [--yes]',
+    returns: 'Clears this agent\'s current card after a confirm; an agent passes --yes. The card\'s records stay.',
+  },
+  'card show': {
+    usage: 'card show [--card CARD_ID] [--json]',
+    returns: 'The card\'s tickets, questions with answers, activity, deliverables and stuck items in the current Progress run of this worktree.',
+  },
+  'card step': {
+    usage: 'card step "TITLE" --estimate MINUTES [--card CARD_ID]',
+    returns: 'Adds a Progress ticket on the card, through paseo-progress, and prints its id.',
+  },
+  'card ask': {
+    usage: 'card ask "TITLE" "QUESTION" [--option "A=LABEL | CONSEQUENCE" ...] --recommend LETTER [--card CARD_ID] [--wait [--timeout SECONDS]]',
+    returns: 'Asks a Progress question on the card\'s ticket in the current run and prints its id. --wait blocks until the answer is recorded (exit 0), or 540 seconds or --timeout pass (exit 3). The answer is recorded by "paseo-progress question answer"; an agent that must receive the answer message itself runs --wait in the background.',
+  },
 }
 
 const DEFAULT_SERVICE_PORT = 5858
@@ -154,32 +175,166 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 const PARENT_STATE = 'invalid-state: a card with children has no state of its own; its status rolls up from them. Set the state on a card without children.'
 
 class Refusal extends Error {
-  constructor(error, next) {
+  constructor(error, next, code = 1, more = {}) {
     super(error)
     this.next = next
+    this.code = code
+    this.more = more
+  }
+}
+
+const DEFAULT_WAIT_SECONDS = 540
+const WAIT_POLL_MS = 250
+const settled = (status) => status === 'done' || status === 'skipped'
+
+function gitRoot(cwd) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) return dir
+    if (dirname(dir) === dir) return resolve(cwd)
+  }
+}
+
+// The folder paseo-progress records into: a subagent's own checkout under .claude/worktrees counts as its agent's.
+function progressRoot() {
+  const root = gitRoot(process.cwd())
+  const folder = dirname(root)
+  const subagent = basename(folder) === 'worktrees' && basename(dirname(folder)) === '.claude'
+  return process.env.PASEO_AGENT_CWD && subagent ? gitRoot(process.env.PASEO_AGENT_CWD) : root
+}
+
+// The events of the current run of this workspace, as Progress picks them: it keeps each run file in
+// ~/.local/state/paseo-progress. Ticket ids start at T01 again in every run; question ids do not.
+function currentRun(root) {
+  const real = realpathSync(root)
+  const file = join(homedir(), '.local', 'state', 'paseo-progress', `${basename(real)}-${createHash('sha1').update(real).digest('hex').slice(0, 8)}`, 'progress.jsonl')
+  let text = ''
+  try { text = readFileSync(file, 'utf8') } catch (error) { if (error.code !== 'ENOENT') throw error }
+  const events = text.split('\n').slice(0, -1).flatMap((line) => {
+    try { const event = JSON.parse(line); return event?.v === 1 ? [event] : [] } catch { return [] }
+  })
+  const workspace = /^wks_[a-f0-9]{16}$/.test(process.env.PASEO_WORKSPACE_ID ?? '') ? process.env.PASEO_WORKSPACE_ID : undefined
+  const fork = workspace ? events.findIndex((event) => event.ws === workspace) : -1
+  const own = events.filter((event, index) => (fork < 0 ? !event.ws : event.ws === workspace || (!event.ws && index < fork)))
+  return own.slice(Math.max(own.findLastIndex((event) => event.type === 'run.start'), 0))
+}
+
+// see docs/adr/0011-card-records-are-progress-records.md
+const sourceOf = (id) => `blueprint:${id.toUpperCase()}`
+
+function cardRecords(events, id) {
+  const tickets = new Map()
+  const questions = new Map()
+  const activity = new Map()
+  const deliverables = new Map()
+  const stuck = new Map()
+  const touched = new Map()
+  const given = (event, names) => Object.fromEntries(names.filter((name) => event[name] !== undefined).map((name) => [name, event[name]]))
+  for (const event of events) {
+    switch (event.type) {
+      case 'ticket.add':
+      case 'ticket.update': {
+        const held = event.type === 'ticket.add' ? { id: event.id, status: 'not_started' } : tickets.get(event.id)
+        if (!held) break
+        tickets.set(event.id, { ...held, ...given(event, ['title', 'status', 'stage', 'estimateMin', 'waitsFor', 'note', 'source']) })
+        if (event.type === 'ticket.add' || ['status', 'stage', 'note', 'progress', 'eta', 'detail'].some((name) => event[name] !== undefined)) touched.set(event.id, Date.parse(event.ts))
+        break
+      }
+      case 'ticket.remove': tickets.delete(event.id); break
+      case 'question.ask': questions.set(event.id, { id: event.id, ...given(event, ['title', 'question', 'options', 'recommend', 'ticket']), answer: null }); break
+      case 'question.update': if (questions.has(event.id)) Object.assign(questions.get(event.id), given(event, ['question', 'recommend'])); break
+      case 'question.answer': if (questions.has(event.id)) questions.get(event.id).answer = answerOf(questions.get(event.id), event); break
+      case 'question.remove': questions.delete(event.id); break
+      case 'activity.add':
+        activity.set(event.id, { id: event.id, text: event.text, ticket: event.ticket })
+        if (event.ticket) touched.set(event.ticket, Date.parse(event.ts))
+        break
+      case 'activity.update':
+        if (!activity.has(event.id)) break
+        activity.get(event.id).text = event.text
+        if (activity.get(event.id).ticket) touched.set(activity.get(event.id).ticket, Date.parse(event.ts))
+        break
+      case 'activity.remove': activity.delete(event.id); break
+      case 'deliverable.add': deliverables.set(event.id, { id: event.id, ...given(event, ['title', 'path', 'url', 'kind', 'ticket']) }); break
+      case 'deliverable.remove': deliverables.delete(event.id); break
+      case 'stuck.set': stuck.set(event.id, { id: event.id, reason: event.reason, ticket: event.ticket }); break
+      case 'stuck.clear': stuck.delete(event.id); break
+    }
+  }
+  const wanted = sourceOf(id).toLowerCase()
+  const own = [...tickets.values()].filter((ticket) => ticket.source?.path?.split('/').at(-1).toLowerCase() === wanted)
+  const mine = new Set(own.map((ticket) => ticket.id))
+  const onCard = (items) => [...items.values()].filter((item) => mine.has(item.ticket))
+  const waiting = (ticket) => tickets.has(ticket.waitsFor) && !settled(tickets.get(ticket.waitsFor).status)
+  return {
+    tickets: own.map(({ source, note, ...ticket }) => ticket),
+    questions: onCard(questions),
+    activity: onCard(activity),
+    deliverables: onCard(deliverables),
+    stuck: [
+      ...own.flatMap((ticket) => {
+        if (ticket.status === 'blocked' && !waiting(ticket)) return [{ kind: 'blocked', ticket: ticket.id, reason: ticket.note ?? ticket.title }]
+        if (ticket.status === 'working' && Date.now() > touched.get(ticket.id) + ticket.estimateMin * 60_000) return [{ kind: 'overdue', ticket: ticket.id, reason: `no update in more than ${ticket.estimateMin} minutes` }]
+        return []
+      }),
+      ...onCard(stuck).map((item) => ({ kind: 'flagged', ...item })),
+    ],
+  }
+}
+
+function answerOf(question, event) {
+  const label = question.options?.find((option) => option.letter === event.choice)?.label
+  return { choice: event.choice, ...(label ? { label } : {}), ...(event.words ? { words: event.words } : {}) }
+}
+
+function recordText(card, records, next) {
+  const section = (title, items, line) => [`${title}:`, ...(items.length ? items.flatMap(line) : ['  none'])]
+  return [
+    `${card.name} (${card.id})`,
+    ...section('Tickets', records.tickets, (t) => `  ${t.id} [${t.status}] ${t.title} (${t.estimateMin} min)`),
+    ...section('Questions', records.questions, (q) => [
+      `  ${q.id} ${q.title}: ${q.question}`,
+      ...(q.options ?? []).map((o) => `      ${o.letter} ${o.label}`),
+      `      answer: ${q.answer ? [q.answer.choice, q.answer.label, q.answer.words && `"${q.answer.words}"`].filter(Boolean).join(' - ') : 'open'}`,
+    ]),
+    ...section('Activity', records.activity, (a) => `  ${a.id} ${a.text}`),
+    ...section('Deliverables', records.deliverables, (d) => `  ${d.id} ${d.title} ${d.path ?? d.url}`),
+    ...section('Stuck', records.stuck, (s) => `  ${s.ticket} ${s.kind}: ${s.reason}`),
+    `next: ${next}`,
+  ].join('\n')
+}
+
+function bindingFile(agent) {
+  return join(homedir(), '.local', 'state', 'blueprint', 'bindings', `${agent}.json`)
+}
+
+function boundCard(agent) {
+  try { return JSON.parse(readFileSync(bindingFile(agent), 'utf8')).card } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
   }
 }
 
 function parse(argv, helpCommand) {
   const flags = new Map()
   const rest = []
+  const set = (name, value) => flags.set(name, name === 'option' ? [...(flags.get(name) ?? []), value] : value)
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--help' || arg === '-h') flags.set('help', true)
     else if (arg.startsWith('--')) {
       const equals = arg.indexOf('=')
       if (equals > 2) {
-        flags.set(arg.slice(2, equals), arg.slice(equals + 1))
+        set(arg.slice(2, equals), arg.slice(equals + 1))
         continue
       }
       const name = arg.slice(2)
-      if (name === 'apply' || name === 'replace') {
+      if (['apply', 'replace', 'wait', 'yes', 'json'].includes(name)) {
         flags.set(name, true)
         continue
       }
       const value = argv[i + 1]
       if (value === undefined || value.startsWith('--')) throw new Refusal(`The flag ${arg} needs a value.`, helpCommand)
-      flags.set(name, value)
+      set(name, value)
       i++
     } else rest.push(arg)
   }
@@ -784,6 +939,109 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, card: { id, text: saved.body.text, ...(state === undefined ? {} : { state }), revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
   }
 
+  async function card(action, args) {
+    const agent = process.env.PASEO_AGENT_ID
+    const usable = /^[\w-][\w.-]*$/.test(agent ?? '')
+    const refuse = (error, next, code = 2, more) => { throw new Refusal(error, next, code, more) }
+    const known = (given) => {
+      const id = map.cards.has(given) ? given : [...map.cards.keys()].find((key) => key.toLowerCase() === given.toLowerCase())
+      if (!id) refuse(`No card with id ${given}.`, cmd('find', flag('text', given)))
+      return { id, name: map.cards.get(id).text }
+    }
+    const needAgent = () => {
+      if (!usable) refuse(agent ? `PASEO_AGENT_ID=${agent} cannot name a binding file.` : 'PASEO_AGENT_ID is not set, so there is no agent to bind. Pass --card on each card command.', cmd('card show', '--card CARD_ID'))
+    }
+    const current = () => {
+      const given = flags.get('card') ?? (usable ? boundCard(agent) : undefined)
+      if (!given) refuse('No current card. Nothing was written. Bind one, or pass --card.', cmd('card use', 'CARD_ID'))
+      return known(given)
+    }
+
+    if (action === 'use') {
+      needAgent()
+      if (!args[0]) refuse('card use needs a card id.', cmd('levels'))
+      const bound = known(args[0])
+      const file = bindingFile(agent)
+      mkdirSync(dirname(file), { recursive: true })
+      const temporary = `${file}.${randomUUID()}.next`
+      writeFileSync(temporary, JSON.stringify({ card: bound.id }) + '\n', { flag: 'wx' })
+      renameSync(temporary, file)
+      return { code: 0, out: { card: bound, bound: true, next: cmd('card step', '"first step" --estimate 30') } }
+    }
+
+    if (action === 'unbind') {
+      needAgent()
+      const id = boundCard(agent)
+      if (!id) return { code: 0, out: { unbound: false, next: cmd('card use', 'CARD_ID') } }
+      const bound = { id, name: map.cards.get(id)?.text }
+      let sure = flags.get('yes') === true
+      if (!sure && process.stdin.isTTY) {
+        const ask = createInterface({ input: process.stdin, output: process.stderr })
+        sure = /^y(es)?$/i.test((await ask.question(`Unbind from ${bound.name ?? id}? [y/N] `)).trim())
+        ask.close()
+      }
+      if (!sure) refuse(`Not confirmed: ${bound.name ?? id} is still the current card.`, cmd('card unbind', '--yes'), 2, { card: bound })
+      unlinkSync(bindingFile(agent))
+      return { code: 0, out: { card: bound, unbound: true, next: cmd('card use', 'CARD_ID') } }
+    }
+
+    const target = current()
+    const root = progressRoot()
+    const show = cmd('card show', flag('card', target.id))
+
+    if (action === 'show') {
+      const records = cardRecords(currentRun(root), target.id)
+      const next = records.tickets.length ? cmd('card ask', `"title" "question" --option "A=yes" --option "B=no" --recommend A ${flag('card', target.id)}`) : cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`)
+      if (flags.get('json') !== true) return { code: 0, text: recordText(target, records, next) }
+      return { code: 0, out: { card: target, ...records, next } }
+    }
+
+    // Run from the progress root: paseo-progress stores --source as a path relative to it.
+    const progress = (args, pattern) => {
+      const result = spawnSync('paseo-progress', args, { cwd: root, encoding: 'utf8' })
+      if (result.error) refuse(`paseo-progress did not run (${result.error.message}). Nothing was written.`, show, 2, { card: target })
+      const said = `${result.stdout}${result.stderr}`.trim()
+      if (result.status !== 0) refuse(`paseo-progress refused: ${said}`, show, 2, { card: target })
+      const id = pattern.exec(said)?.[1]
+      if (!id) refuse(`paseo-progress wrote, but printed no id: ${said}`, show, 2, { card: target })
+      return { id, said }
+    }
+
+    if (action === 'step') {
+      const [title] = args
+      const estimate = flags.get('estimate')
+      if (!title || !estimate) refuse('card step needs a title and --estimate MINUTES.', cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`))
+      const added = progress(['ticket', 'add', `--estimate=${estimate}`, `--source=${sourceOf(target.id)}`, '--', title], /^Added (T\d+):/)
+      return { code: 0, out: { card: target, ticket: added.id, progress: added.said, next: cmd('card ask', `"title" "question" --option "A=yes" --option "B=no" --recommend A ${flag('card', target.id)}`) } }
+    }
+
+    const [title, question] = args
+    const tickets = cardRecords(currentRun(root), target.id).tickets
+    const ticket = tickets.findLast((item) => !settled(item.status)) ?? tickets.at(-1)
+    if (!ticket) refuse('No ticket for this card in the current run. Nothing was written; add one first.', cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`), 2, { card: target })
+    if (!title || !question) refuse('card ask needs a title and a question.', cmd('card ask', `"title" "question" --recommend A ${flag('card', target.id)}`))
+    const seconds = flags.has('timeout') ? Number(flags.get('timeout')) : DEFAULT_WAIT_SECONDS
+    if (!(seconds > 0)) refuse('--timeout must be a number of seconds above 0.', show)
+    const options = (flags.get('option') ?? []).map((option) => `--option=${option}`)
+    const recommend = flags.has('recommend') ? [`--recommend=${flags.get('recommend')}`] : []
+    const asked = progress(['question', 'ask', `--ticket=${ticket.id}`, ...options, ...recommend, '--', title, question], /^Asked (Q\d+) /)
+    const about = { card: target, question: asked.id, ticket: ticket.id }
+    if (flags.get('wait') !== true) return { code: 0, out: { ...about, progress: asked.said, next: show } }
+
+    console.error(`Asked ${asked.id} on ${target.name} (${target.id}); waiting up to ${seconds} seconds for the answer.`)
+    const deadline = Date.now() + seconds * 1000
+    for (;;) {
+      const run = currentRun(root)
+      const at = run.findLastIndex((event) => event.type === 'question.ask' && event.id === asked.id)
+      if (at < 0) refuse(`A new run started, so ${asked.id} has no answer. Ask again in this run.`, show, 2, about)
+      const closed = run.slice(at + 1).find((event) => (event.type === 'question.answer' || event.type === 'question.remove') && event.id === asked.id)
+      if (closed?.type === 'question.remove') refuse(`${asked.id} was withdrawn, so it has no answer.`, show, 2, about)
+      if (closed) return { code: 0, out: { ...about, answer: answerOf(run[at], closed), next: show } }
+      if (Date.now() >= deadline) refuse(`Timed out: ${asked.id} is still open.`, show, 3, about)
+      await new Promise((done) => setTimeout(done, WAIT_POLL_MS))
+    }
+  }
+
   try {
     const parsed = parse(argv, `${tool} --help`)
     flags = parsed.flags
@@ -791,7 +1049,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     mapFile = flags.get('map') === undefined ? undefined : resolve(flags.get('map'))
     if (flags.has('service')) serviceFlag = ` ${flag('service', flags.get('service'))}`
     if (flags.get('help') || command === 'help' || (!command && !flags.has('map'))) {
-      const name = command === 'help' ? extra[0] : command
+      const name = command === 'help' ? extra.join(' ') : command === 'card' ? `card ${extra[0]}` : command
       const target = Object.hasOwn(COMMANDS, name ?? '') ? COMMANDS[name] : undefined
       if (target) {
         return { code: 0, out: { usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} ${target.usage}`, returns: target.returns, next: cmd('levels')} }
@@ -800,7 +1058,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'blueprint',
-          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service the address of this map\'s own canvas (start prints it), or a free port only when you know no canvas of this map runs. Every answer is JSON with a "next" field: the command to run next.',
+          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service the address of this map\'s own canvas (start prints it), or a free port only when you know no canvas of this map runs. The card commands record the work on a card in Progress and leave the map file alone. Every answer is JSON with a "next" field, the command to run next; card show without --json prints text that ends with it.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
@@ -809,8 +1067,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       }
     }
     if (!command) throw new Refusal('No command given.', `${tool} --help`)
-    if (!Object.hasOwn(COMMANDS, command)) throw new Refusal(`Unknown command: ${command}.`, `${tool} --help`)
-    if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${command} --help`)
+    const full = command === 'card' ? `card ${extra[0]}` : command
+    if (!Object.hasOwn(COMMANDS, full)) throw new Refusal(`Unknown command: ${extra[0] && command === 'card' ? full : command}.`, `${tool} --help`)
+    if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${full} --help`)
     if (command === 'init') {
       const title = flags.get('title')?.trim()
       if (!title) throw new Refusal('--title is required.', cmd('init', '--title "Product name"'))
@@ -867,6 +1126,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'stop') return await stopCanvas()
     if (command === 'depend' || command === 'undepend') return await link(command, extra)
     if (command === 'view' || command === 'focus' || command === 'path') return await switchView(command, extra)
+    if (command === 'card') return await card(extra[0], extra.slice(1))
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 
@@ -879,12 +1139,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { text, matches, next: matches.length ? cmd('show', `${flag('card', matches[0].id)}`) : cmd('levels') } }
   } catch (error) {
     if (!(error instanceof Refusal)) throw error
-    return { code: 1, out: { error: error.message, next: error.next } }
+    return { code: error.code, out: { error: error.message, ...error.more, next: error.next } }
   }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const { code, out } = await run(process.argv.slice(2))
-  console.log(JSON.stringify(out, null, 2))
+  const { code, out, text } = await run(process.argv.slice(2))
+  console.log(text ?? JSON.stringify(out, null, 2))
   process.exitCode = code
 }
