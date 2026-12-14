@@ -1993,12 +1993,18 @@ def stopped_notice(root, workflow, slug, stage, activity, minutes):
             (NOTICE_HEAD, slug, os.path.relpath(workflow, root), root, stage, activity[:12], minutes))
 
 
+def stopped_limit(project):
+    """The minutes of quiet after which the tick judges a card of this project stopped."""
+    limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
+    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
+        return STOPPED_DEFAULT_MIN
+    return limit
+
+
 def stopped_work_project(project, agents, t, decisions, listings=None, board=None):
     root = os.path.realpath(project["root"])
     failure = []
-    limit = project.get("stopped_minutes", STOPPED_DEFAULT_MIN)
-    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
-        limit = STOPPED_DEFAULT_MIN
+    limit = stopped_limit(project)
     host = project.get("notify_host", "local")
     for definition in workflow_dirs(root, project):
         try:
@@ -2014,22 +2020,34 @@ def stopped_work_project(project, agents, t, decisions, listings=None, board=Non
         listings.append({"root": root, "listed": not failure, **({"error": failure[0][:200]} if failure else {})})
 
 
+def judge_card(root, definition, slug, worktree, fields, limit, t):
+    """The tick's verdict on one working card: ("waiting", None, None) while its waiting field holds,
+    ("moving", activity, minutes) when its newest activity is within `limit` minutes or none is found,
+    ("stopped", activity, minutes) otherwise. Raises StepFailed when the activity cannot be read."""
+    if fields.get("wait", {}).get("state") == "waiting":
+        return "waiting", None, None
+    activity = card_activity(root, definition, slug, worktree, limit, t)
+    if not activity:
+        return "moving", None, None
+    minutes = int((t - activity[1]).total_seconds() // 60)
+    if (t - activity[1]).total_seconds() / 60 < limit:
+        return "moving", activity, minutes
+    return "stopped", activity, minutes
+
+
 def stopped_work_workflow(project, root, definition, limit, host, agents, t, decisions, board=None):
     scope = "stopped:" + root
     for slug, stage, rel, fields in working_cards(root, definition, t, decisions):
-        if fields.get("wait", {}).get("state") == "waiting":
-            continue
         worktree = os.path.realpath(os.path.join(root, rel)) if rel else None
         try:
-            activity = card_activity(root, definition, slug, worktree, limit, t)
+            verdict, activity, minutes = judge_card(root, definition, slug, worktree, fields, limit, t)
         except StepFailed as e:
             log("STOPPED-WORK-ERROR %s %s" % (slug, e))
             if board is not None:
                 board["unsure"].add(scope)
             continue
-        if not activity or (t - activity[1]).total_seconds() / 60 < limit:
+        if verdict != "stopped":
             continue
-        minutes = int((t - activity[1]).total_seconds() // 60)
         try:
             recorded = card_path(root, definition, slug)
         except StepFailed as e:
