@@ -339,7 +339,7 @@ test('a return line with no limit is marked on its line, counted on the bar and 
   assert.deepEqual([count('flow-problem-release-check'), count('flow-bar-problems'), count('flow-exits-open'), count('flow-why')], [0, 0, 0, 0]);
 });
 
-test('every exit shows a limit in the panel and in the full view: a dash where it has none', async t => {
+test('every exit shows a limit, a dash where it has none, in the panel and in the full view', async t => {
   const { press, draw, count, type, pick } = await opened(t, root => { lined(root); de(root, 'add', 'bare'); });
   const limits = () => ['pass', 'fail', 'limit', 'handover'].map(id => readable(byId(draw(), `flow-exit-limit-${id}`)).trim());
   const dimmed = () => (byId(draw(), 'flow-limit-value')[0].props.style as { opacity: number }).opacity;
