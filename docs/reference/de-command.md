@@ -14,7 +14,7 @@ claims:
 
 - No arguments, `--help` or `-h`: prints the usage and the six exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for any other subcommand (`bp`, `progress`, `map`, `eval` and `blueprint sync`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).

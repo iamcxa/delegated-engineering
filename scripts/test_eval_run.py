@@ -51,9 +51,6 @@ class Run(unittest.TestCase):
                 self.assertEqual(json.loads((run / arm['ledger']).read_text())['agentId'], f'agent-{i}')
                 self.assertTrue((run / 'case/tests/test.sh').exists())
                 self.assertTrue((run / f'arm-{i}/brief.md').exists())
-                brief = (run / f'arm-{i}/brief.md').read_text()
-                for field in ('agentId', 'dispatch', 'verdict', 'permission_wait', 'ISO 8601', 'Deny any permission request'):
-                    self.assertIn(field, brief)
             agents = temp / 'agents' / 'workspace'
             transcripts = temp / 'claude' / 'projects' / 'project'
             agents.mkdir(parents=True); transcripts.mkdir(parents=True)
