@@ -206,6 +206,21 @@ class Settled(unittest.TestCase):
         git(self.root, "commit", "-q", "-m", "folder")
         self.assertEqual(run("list", "docs/review", "src", cwd=self.root)[:2], (2, ""))
 
+    def test_a_non_ascii_path_keeps_its_entry(self):
+        put(self.root, "src/規格.md", "one\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "spec")
+        sha = git(self.root, "rev-parse", "HEAD")
+        put(self.root, "LEARNING.md", "# Learning\n\n# Entries\n\n" + entry("spec", 8, sha, HURT))
+        git(self.root, "commit", "-q", "-am", "record")
+        self.assertIn("docs/dev/spec", self.rows("src/規格.md"))
+
+    def test_a_last_section_keeps_its_final_blank_line(self):
+        card = self.root / "card.md"
+        card.write_bytes((SECTION + "\n").encode())
+        got = subprocess.check_output([sys.executable, "-B", str(SCRIPT), "section", str(card)], cwd=self.root)
+        self.assertEqual(got, (SECTION + "\n").encode())
+
     def test_section_keeps_crlf(self):
         card = self.root / "card.md"
         body = SECTION.replace("\n", "\r\n").encode()

@@ -124,8 +124,8 @@ def changed(root, sha):
     """The files a merge commit brought to the trunk; None when the commit cannot be read."""
     if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
         return None
-    done = subprocess.run(["git", "-C", str(root), "diff", "--name-only", f"{sha}^1", sha], capture_output=True, text=True, errors="replace")
-    return None if done.returncode else done.stdout.splitlines()
+    done = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", f"{sha}^1", sha], capture_output=True, encoding="utf-8", errors="replace")
+    return None if done.returncode else [name for name in done.stdout.split("\0") if name]
 
 
 def entry_rows(root, wanted):
@@ -270,7 +270,7 @@ def sections(text):
     found = []
     for at, line in enumerate(plain):
         if line.rstrip() == HEADING:
-            end = next((n for n in range(at + 1, len(plain)) if re.match(r"#{1,2}[ \t]", plain[n])), len(plain))
+            end = next((n for n in range(at + 1, len(plain)) if re.match(r"#{1,2}[ \t]", plain[n])), len(raw))
             found.append(raw[at:end])
     return found
 
