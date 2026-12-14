@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('de_dispatch', ROOT / 'bin/de_dispatch.py')
@@ -26,6 +27,53 @@ class DispatchTest(unittest.TestCase):
         project = tempfile.TemporaryDirectory()
         self.addCleanup(project.cleanup)
         self.project = Path(project.name)
+        (self.project / 'docs/dev').mkdir(parents=True)
+        fake = self.project / 'spacedock'
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[{\"status\":\"verify\"}]}'\n")
+        fake.chmod(0o755)
+        self.old_path = os.environ.get('PATH', '')
+        os.environ['PATH'] = str(self.project) + os.pathsep + self.old_path
+        self.addCleanup(lambda: os.environ.__setitem__('PATH', self.old_path))
+
+    def test_required_and_unknown_task(self):
+        base = [ROOT / 'bin/de', 'dispatch', 'model', '--project', str(self.project), '--role', 'verify', '--level', 'medium', '--family', 'codex']
+        self.assertNotEqual(subprocess.run(base, capture_output=True).returncode, 0)
+        fake = self.project / 'spacedock'
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[]}'\n")
+        self.assertNotEqual(subprocess.run(base + ['--task', 'missing'], capture_output=True).returncode, 0)
+
+    def test_spacedock_bin_without_spacedock_on_path(self):
+        fake = self.project / 'chosen-status'
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[{\"status\":\"build\"}]}'\n")
+        fake.chmod(0o755)
+        with patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'SPACEDOCK_BIN': str(fake)}), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(module.command(ROOT, ['--project', str(self.project), '--role', 'build',
+                                                  '--level', 'medium', '--family', 'codex',
+                                                  '--task', 'example']), 0)
+        self.assertEqual(json.loads(output.getvalue())['labels'], {'task': 'example', 'stage': 'build'})
+
+    def test_linked_worktree_uses_main_workflow_state(self):
+        main = self.project / 'main'
+        main.mkdir()
+        subprocess.run(['git', 'init', '-q', str(main)], check=True)
+        subprocess.run(['git', '-C', str(main), '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                        'commit', '--allow-empty', '-qm', 'initial'], check=True)
+        linked = self.project / 'linked'
+        subprocess.run(['git', '-C', str(main), 'worktree', 'add', '-qb', 'worker', str(linked)], check=True)
+        (main / 'docs/dev/.spacedock-state').mkdir(parents=True)
+        (linked / 'docs/dev').mkdir(parents=True)
+        fake = self.project / 'spacedock'
+        fake.write_text("#!/usr/bin/python3\n"
+                        "import json, pathlib, sys\n"
+                        "folder = pathlib.Path(sys.argv[sys.argv.index('--workflow-dir') + 1])\n"
+                        "assert (folder / '.spacedock-state').is_dir(), folder\n"
+                        "print(json.dumps({'entities': [{'status': 'verify'}]}))\n")
+        fake.chmod(0o755)
+        run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'verify', '--level', 'medium',
+                              '--family', 'codex', '--task', 'example'], cwd=linked,
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(run.stdout)['labels'], {'task': 'example', 'stage': 'verify'})
 
     def test_seats(self):
         for level, role, family, model, reasoning, mode in [
@@ -34,15 +82,15 @@ class DispatchTest(unittest.TestCase):
             ('complex', 'build', 'claude', 'claude/claude-fable-5-2', 'medium', 'auto'),
         ]:
             with self.subTest(role=role, family=family), contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(module.command(ROOT, ['--project', str(self.project), '--level', level, '--role', role, '--family', family]), 0)
-                self.assertEqual(json.loads(output.getvalue()), {'provider': model, 'settings': {'thinkingOptionId': reasoning, 'modeId': mode}})
+                self.assertEqual(module.command(ROOT, ['--project', str(self.project), '--level', level, '--role', role, '--family', family, '--task', 'example']), 0)
+                self.assertEqual(json.loads(output.getvalue()), {'provider': model, 'settings': {'thinkingOptionId': reasoning, 'modeId': mode}, 'labels': {'task': 'example', 'stage': 'verify'}})
 
     def test_missing_reasoning_refuses(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path / 'MODELS.md').write_text((ROOT / 'MODELS.md').read_text().replace('gpt-6.2-sol at high', 'gpt-6.2-sol'))
             with self.assertRaises(ValueError):
-                module.command(path, ['--project', str(path), '--level', 'medium', '--role', 'verify', '--family', 'codex'])
+                module.command(path, ['--project', str(path), '--level', 'medium', '--role', 'verify', '--family', 'codex', '--task', 'example'])
 
     def test_recorded_exceptions(self):
         for role, family, flags, provider, effort in [
@@ -57,6 +105,8 @@ class DispatchTest(unittest.TestCase):
                 self.assertEqual(self.dispatch(ROOT, role, family, *flags), (provider, effort))
 
     def dispatch(self, root, role, family, *args, code=0):
+        if role in ('build', 'test', 'verify', 'review'):
+            args = (*args, '--task', 'example')
         result = subprocess.run([root / 'bin/de', 'dispatch', 'model', '--level', 'medium',
                                  '--role', role, '--family', family, *args], cwd=self.project, text=True, capture_output=True)
         self.assertEqual(result.returncode, code, result.stderr)
@@ -102,6 +152,8 @@ class DispatchTest(unittest.TestCase):
                         level = 'medium'  # the nightly override carries no effort
                 else:
                     args += ['--level', level, '--family', family]
+                if role in ('build', 'test', 'verify', 'review'):
+                    args += ['--task', 'example']
                 if fix:
                     args.append('--small-fix')
                 with self.subTest(cost=cost, args=args), contextlib.redirect_stdout(io.StringIO()) as output:
@@ -124,8 +176,10 @@ class DispatchTest(unittest.TestCase):
                     else:
                         expected = table.cell(row, family)
                     self.assertEqual(module.command(ROOT, args), 0)
-                    self.assertEqual(json.loads(output.getvalue()), {
-                        'provider': '/'.join(expected[:2]),
+                    actual = json.loads(output.getvalue())
+                    if role in ('build', 'test', 'verify', 'review'):
+                        self.assertEqual(actual.pop('labels'), {'task': 'example', 'stage': 'verify'})
+                    self.assertEqual(actual, {'provider': '/'.join(expected[:2]),
                         'settings': {'thinkingOptionId': expected[2], 'modeId': 'auto'}})
 
     def test_nightly_schedule_uses_the_requested_project(self):
@@ -159,5 +213,5 @@ class DispatchTest(unittest.TestCase):
         (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
         sub = self.project / 'sub'
         sub.mkdir()
-        result = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'review', '--level', 'medium', '--family', 'codex'], cwd=sub, capture_output=True, text=True, check=True)
+        result = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'review', '--level', 'medium', '--family', 'codex', '--task', 'example'], cwd=sub, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(result.stdout)['provider'], 'codex/gpt-6-luna')

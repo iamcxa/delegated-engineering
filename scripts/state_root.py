@@ -8,17 +8,19 @@
 """
 import json
 from functools import lru_cache
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+from de_spacedock import binary as spacedock_binary
+
 
 @lru_cache(maxsize=None)
 def resolve(root, folder, who):
     """(entity_dir, backend) of `folder` (relative to `root`), as `spacedock status --boot --json` reports; exits 3 with a diagnostic when the state checkout is not checked out and 2 on any other failure, a missing `spacedock` command included."""
-    binary = os.environ.get("SPACEDOCK_BIN") or shutil.which("spacedock") or "spacedock"
+    binary = spacedock_binary()
     if not shutil.which(binary):
         sys.exit(_fail(who, f"reading the cards of {folder} needs the `spacedock` command, "
                             f"which is not installed ({binary!r} not found on PATH or SPACEDOCK_BIN)"))

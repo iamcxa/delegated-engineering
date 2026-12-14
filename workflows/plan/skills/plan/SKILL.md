@@ -34,4 +34,4 @@ Follow `delegated-engineering:decision-records` at every gate. Not every plan ow
 
 Show him the plan and its questions on the Paseo Progress panel where the host has it (`paseo-progress`): one ticket per task, each question through `question ask`.
 
-Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.
+Take the model, reasoning and mode from `de dispatch model --task <slug>` for worker seats; pass its `labels` to the agent and never leave reasoning empty.
