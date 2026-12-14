@@ -27,6 +27,12 @@ A project adopts the method by installing one plugin and copying five workflow p
 
 The plugin is this repository. Its name is `delegated-engineering`. The installer defaults to `de-next` from the `stable` branch. Set `DE_CHANNEL=edge` to install `de-edge` from `next`.
 
+An edge install also adds one user-level timer that updates `de-edge` every hour: `claude plugin marketplace update de-edge`, then `claude plugin update delegated-engineering@de-edge --scope user`. Each run's output is appended to one log file, printed by the installer: `~/Library/Logs/delegated-engineering-edge-update.log` on macOS (a launchd agent, label `com.iamcxa.delegated-engineering.edge-update`, plist in `~/Library/LaunchAgents`), `~/.local/state/delegated-engineering/edge-update.log` on Linux (one crontab line tagged `de-edge-update-timer`). The timer carries the `PATH` and the `claude` path the installer saw. Rerunning the edge install replaces it. The stable install removes it. To remove it by hand, run the command the edge install prints, which is one of:
+
+    launchctl bootout gui/<uid>/com.iamcxa.delegated-engineering.edge-update 2>/dev/null; rm -f ~/Library/LaunchAgents/com.iamcxa.delegated-engineering.edge-update.plist
+
+    crontab -l | grep -v -F de-edge-update-timer | crontab -
+
 | Path | Holds |
 | --- | --- |
 | `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` | plugin manifests: name, version, and the `skills` folders to load |
