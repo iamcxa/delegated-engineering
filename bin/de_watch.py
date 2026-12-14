@@ -28,7 +28,10 @@ CARD_TEXT = {"slug", "title", "askedBy", "status", "verdict", "choice", "applied
 CARD_FLAGS = {"removed", "hasWaiting", "archived"}
 PR_RE = re.compile(r"(?:#|pr-merge:)?([0-9]+)")
 STEP_AND_FILE_TIMES = {"time", "fileUpdated", "treeUpdated"}
-INSTANT_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})")
+# The form the plugin's cardEvent schema (paseo-plugin/shared/timeline.ts, z.iso.datetime({offset: true})) accepts:
+# seconds required, optional fraction, then Z or a +/-HH:MM offset with hours 00-23 and minutes 00-59.
+INSTANT_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?"
+                        r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 
 
 def fixed_env(env):

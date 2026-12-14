@@ -538,6 +538,35 @@ class Fleet(unittest.TestCase):
             self.assertIsNone(rows["dev", "stopped"]["stage_since"], field)
             self.assertIsNotNone(rows["dev", "moving"]["stage_since"], field)
 
+    def test_a_card_time_outside_the_plugin_schema_refuses_only_that_card(self):
+        # Python accepts these as ISO; the plugin's zod schema does not, and one bad time drops the whole project.
+        w, _ = self.read()
+        run = w.run_in
+        for bad in ("2026-12-10T12:00Z", "2026-12-10T12:00:00+01:60", "2026-12-10T12:00:00+0100", "2026-12-10T24:00:00Z"):
+            def corrupt(cwd, argv, **kwargs):
+                rc, out, err = run(cwd, argv, **kwargs)
+                if "--cards" in argv:
+                    data = json.loads(out)
+                    card = next(c for c in data["cards"] if c["slug"] == "stopped")
+                    card["steps"][-1]["time"] = bad
+                    out = json.dumps(data)
+                return rc, out, err
+
+            with patch.object(w, "run_in", corrupt):
+                fleet = de_watch.read_fleet(w, NOW, only="open")
+            self.assertIn("dev:stopped", [f["where"] for f in fleet["projects"][0]["failed"]], bad)
+            rows = self.cards(fleet)
+            self.assertIsNone(rows["dev", "stopped"]["stage_since"], bad)
+            self.assertIsNotNone(rows["dev", "moving"]["stage_since"], bad)
+
+    def test_the_command_accepts_exactly_the_plugin_schema_instants(self):
+        w, _ = self.read()
+        for good in ("2026-12-10T12:00:00Z", "2026-12-10T12:00:00.5Z", "2026-12-10T12:00:00+01:00", "2026-12-10T12:00:00-23:59"):
+            self.assertIsNotNone(de_watch.instant(w, good), good)
+        for bad in ("2026-12-10T12:00Z", "2026-12-10T12:00:00+01:60", "2026-12-10T12:00:00+0100", "2026-12-10T24:00:00Z",
+                    "2026-12-10T12:00:00.Z", "2026-12-10t12:00:00z"):
+            self.assertIsNone(de_watch.instant(w, bad), bad)
+
     def test_schedules_are_read_from_the_paseo_folder_and_a_file_outside_the_format_marks_it_incomplete(self):
         schedules = self.status("--only", "schedules")["schedules"]
         self.assertEqual((schedules["state"], schedules["source"], schedules["zone"], schedules["incomplete"]),
