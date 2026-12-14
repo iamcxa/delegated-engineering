@@ -1299,8 +1299,8 @@ class FlowRoute(unittest.TestCase):
         body = result.stdout.splitlines()[1:]
         lines = [line for line in body if line.startswith("- ")]
         self.assertEqual(len(lines), len(expected), result.stdout)
+        self.assertEqual(len(body), len(expected) + 1, result.stdout)
         if not expected:
-            self.assertEqual(len(body), 1, result.stdout)
             return []
         found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in lines]
         return [(line[1], line[2], line[3]) for line in found]
@@ -1362,7 +1362,7 @@ class FlowRoute(unittest.TestCase):
         route = run(self.project(release=page), "flow", "route", "release", "sorted")
         self.assertEqual(route.returncode, 0, route.stderr)
         body = route.stdout.splitlines()[1:]
-        self.assertEqual(len(body), 1, route.stdout)
+        self.assertEqual(len(body), 2, route.stdout)
         self.assertIn(r"needs\nwork", body[0])
 
     def test_check_refuses_a_line_break_in_a_result_or_label(self):
@@ -1396,6 +1396,65 @@ class FlowRoute(unittest.TestCase):
     def test_results_that_are_not_a_list_of_words_are_refused(self):
         root = self.project(release="---\nstages:\n  states:\n    - name: check\n      results: PASSED\n---\n")
         self.assertEqual(run(root, "flow", "route", "release", "check").returncode, 2)
+
+
+class ProseAgreesWithTheRoutes(unittest.TestCase):
+    project = FlowShow.project
+    PAGE = ('---\nstages:\n  states:\n    - name: build\n    - name: verify\n      feedback-to: build\n'
+            '    - name: learn\n---\n### `build`\n\n### `verify`\n\n%s\n\n### `learn`\n')
+
+    INSPECT = ('---\ninput-from: ["any"]\noutput-results: ["ok", "bad"]\nstages:\n  states:\n'
+               '    - name: done\n---\n')
+
+    def status(self, prose):
+        root = self.project(release=self.PAGE % prose)
+        return run_bare(root, "flow", "check", "release").returncode
+
+    def test_a_destination_the_fields_do_not_give_fails_and_theirs_passes(self):
+        for wrong, right in (
+                ("REJECTED → learn", "REJECTED → build"),
+                ("REJECTED -> `learn`", "REJECTED -> `build`"),
+                ("A `REJECTED` report returns the card to `learn`.", "A `REJECTED` report returns the card to `build`."),
+                ("The card goes back to `learn` on REJECTED.", "The card goes back to `build` on REJECTED."),
+                ('The page says `on-result: ["PASSED=build"]`.', 'The page says `on-result: ["PASSED=next"]`.'),
+                ("PASSED → `learn` and REJECTED → `learn`.", "PASSED → `learn` and REJECTED → `build`."),
+                ("A REJECTED card is sent\nto `learn`.", "A REJECTED card is sent\nto `build`."),
+        ):
+            with self.subTest(wrong=wrong):
+                self.assertEqual((self.status(wrong), self.status(right)), (1, 0))
+
+    def test_a_sentence_that_sends_no_result_anywhere_passes(self):
+        for passing in (
+                "A finding goes back to `learn` when the builder agrees.",
+                "A REJECTED report is read by the person who has to learn from it.",
+                "REJECTED needs a failing case; the officer copies it to `learn` later.",
+                "The verdict is REJECTED. Its cases are then added to `learn`.",
+                "```\nREJECTED -> learn\n```",
+        ):
+            with self.subTest(passing=passing):
+                self.assertEqual(self.status(passing), 0)
+        self.assertEqual(self.status("A REJECTED report returns to `learn`."), 1)
+
+    def test_listed_results_are_judged_and_unlisted_answers_are_not(self):
+        def status(page, stage, prose):
+            sections = "".join(f"### `{name}`\n\n{prose if name == stage else ''}\n\n"
+                               for name in ("draft", "build", "check", "judge", "limited",
+                                            "handoff", "sorted", "quiet", "unlisted", "done"))
+            root = self.project(release=page + sections, inspect=self.INSPECT)
+            found = de_flow.problems_of(root, "release")
+            return sum(line.startswith(f"docs/release/README.md: stage {stage}: prose ") for line in found)
+
+        self.assertEqual((status(ROUTED, "handoff", "A bad card goes to `draft`."),
+                          status(ROUTED, "handoff", "A bad card goes to `build`.")), (1, 0))
+        unlisted = ROUTED.replace('      results: ["ok", "bad"]\n', "")
+        self.assertEqual(status(unlisted, "handoff", "A bad card goes to `draft`."), 0)
+
+
+    def test_every_result_a_destination_names_is_judged(self):
+        self.assertEqual(self.status("REJECTED and PASSED → `learn`"), 1)
+        self.assertEqual(self.status("The card goes to `build` on REJECTED and PASSED."), 1)
+        self.assertEqual(self.status("PASSED → `learn`, REJECTED → `build`."), 0)
+        self.assertEqual(self.status("The card goes to `build` on REJECTED."), 0)
 
 
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):

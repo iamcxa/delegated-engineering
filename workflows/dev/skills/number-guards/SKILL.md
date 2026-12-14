@@ -65,7 +65,7 @@ Applies when the task's `Surfaces:` includes `db`, or the task lands an ADR, inc
   records `Applied: none as of <candidate sha>`, so a task with neither line has a
   skipped record. A task with no `Migration:` line records no `Applied:` line.
 - **POC marker.** FO presents the `boundary-crossed: persistent-state` marker at the
-  verify gate. Without `migrations-path:` a db task exits 2 and a POC is not guarded;
+  review stage; dev `verify` has no gate. Without `migrations-path:` a db task exits 2 and a POC is not guarded;
   `none` declares no migration files.
 - **Collision.** When two tasks hold one migration number (`check` reports R3, R5 or R8 on
   the later candidate), the task whose migration is applied

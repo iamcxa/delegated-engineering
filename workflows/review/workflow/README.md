@@ -85,7 +85,7 @@ The findings disposed `fix` go back to whoever builds, each with its `Cases:` li
 
 - **Outputs:** a new head, or for a colleague the draft reply; `round` plus one.
 
-A new head returns to `intake`. Where the reviewer ruled a no-task change not small, a new head does not return the card; it waits at `repair` until the opened task reaches its `review` stage, when the card starts again at `intake` on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9). The same finding surviving two rounds is the second time the same problem is met (PROTOCOL 10).
+Where the reviewer ruled a no-task change not small, a new head does not return the card; it waits at `repair` until the opened task reaches its `review` stage, when the card starts again at `intake` on the head that task's verify passed, or, where cards sit inline, on a later head that adds only reports to the task's card (a card in a state checkout is never in a head); a head that differs in anything else is verified again first (PROTOCOL 9). The same finding surviving two rounds is the second time the same problem is met (PROTOCOL 10).
 
 ### `closed`
 

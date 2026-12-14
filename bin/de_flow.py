@@ -53,9 +53,13 @@ has a --from holding neither <workflow>/<stage> of the caller nor any; whose --o
 that is not in the --to workflow's --results; and which waits but leaves one of those --results
 without an --on. It also reports a word in a stage's `results:` list that no field routes; an on-result
 on a stage with no call that waits; and a result word or transition label with a line break.
+It reports a sentence in a stage's section that sends a result to a stage other than the one the
+fields give: the `results:` words, or PASSED and REJECTED where the fields route them. Only a
+destination written after -> or =, as "to `stage`", or as "to `stage` on RESULT" is read.
 
 The route command prints one line per result of the stage, its destination taken from the fields
-only, or one line saying none is defined. The results are the stage's `results:` list. A word goes
+only, or one line saying none is defined. A list of results ends with one line saying the list is
+right where the page text sends the same result to a different stage with no condition. The results are the stage's `results:` list. A word goes
 where the stage's on-result (a call that waits) says, else along the transition labelled with it,
 else PASSED to the next stage (not when transitions leave the stage) and REJECTED to feedback-to.
 A line back to feedback-to also gives on-limit, and rounds, when the stage has on-limit. A stage
@@ -1082,6 +1086,7 @@ def call_problems(root, name, state):
 
 
 ROUTE_HEAD = "Results you may report and where each goes:"
+ROUTE_WINS = "For the results listed, this list is right where the page text sends the same result to a different stage with no condition."
 NO_ROUTES = "None. No result routes are defined for this stage."
 
 
@@ -1107,6 +1112,72 @@ def routes_of(states, moves, stage):
         return [(word, found.get(word)) for word in dict.fromkeys(state["results"])]
     words = [*(implied if "feedback-to" in state else ()), *labels, *answers]
     return [(word, found[word]) for word in dict.fromkeys(words) if found.get(word) is not None]
+
+
+BLOCK_START = re.compile(r"[ \t]*(?:[-*+] |\d+\. |\||#)")
+SENTENCE_END = re.compile(r"(?<=[.!?])[ \t]+")
+
+
+def sentences_of(lines, inside, span):
+    blocks, open_block = [], False
+    for i in range(span[0] + 1, span[1]):
+        line = lines[i].strip()
+        if inside[i] or not line:
+            open_block = False
+        elif open_block and not BLOCK_START.match(lines[i]):
+            blocks[-1] += " " + line
+        else:
+            blocks.append(line)
+            open_block = True
+    return [sentence for block in blocks for sentence in SENTENCE_END.split(block)]
+
+
+def prose_pairs(sentence, words, names):
+    """(result, destination) for each result the sentence sends somewhere. A destination is a stage
+    name (or `next` after an arrow or `=`); one written as "to `x` on RESULT" belongs to the result
+    after it, any other to the result before it in the same clause."""
+    stage = "|".join(map(re.escape, names))
+    word = "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+    result_at = re.compile(rf"(?<![\w-])(?:{word})(?![\w-])")
+    destination = re.compile(
+        rf"(?:(?:->|→|=>|=)[ \t]*(?:(?:next )?stage )?`?(?P<arrow>next|{stage})"
+        rf"|\bto[ \t]+(?:the[ \t]+)?(?:(?:next )?stage[ \t]+)?`(?P<to>{stage})`)(?![\w-])")
+    after_it = re.compile(
+        rf"`?(?:[ \t]+stage)?[ \t]+(?:on|when|if|for)[ \t]+(?:(?:a|an|the)[ \t]+)?`?(?:[Vv]erdict: )?"
+        rf"(?P<words>(?:{word})(?:(?:[ \t]*,[ \t]*|[ \t]+(?:and|or)[ \t]+)(?:{word}))*)(?![\w-])")
+    pairs = []
+    for clause in sentence.split(";"):
+        results, cursor = list(result_at.finditer(clause)), 0
+        for found in destination.finditer(clause):
+            target = found["arrow"] or found["to"]
+            named = after_it.match(clause, found.end())
+            if named:
+                pairs += [(result.group(0), target) for result in result_at.finditer(named["words"])]
+                cursor = named.end()
+            else:
+                pairs += [(result.group(0), target) for result in results
+                          if cursor <= result.start() and result.end() <= found.start()]
+                cursor = found.end()
+    return pairs
+
+
+def prose_problems(states, moves, stage, sentences):
+    """(result, destination the prose gives, destination the fields give, sentence)."""
+    names = [state["name"] for state in states]
+    at = names.index(stage)
+    listed = "results" in states[at]
+    routes = {word: target for word, target in routes_of(states, moves, stage)
+              if target is not None and (listed or word in ("PASSED", "REJECTED"))}
+    if not routes:
+        return []
+    after = names[at + 1] if at + 1 < len(names) else None
+    out = []
+    for sentence in sentences:
+        for word, said in prose_pairs(sentence, routes, names):
+            said = after if said == "next" else said
+            if said is not None and said != routes[word]:
+                out.append((word, said, routes[word], sentence))
+    return out
 
 
 def one_line(text):
@@ -1140,8 +1211,7 @@ def flow_route(args):
     print(ROUTE_HEAD)
     for result, target in found:
         print(route_line(names, state, result, target))
-    if not found:
-        print(NO_ROUTES)
+    print(ROUTE_WINS if found else NO_ROUTES)
     return 0
 
 
@@ -1185,6 +1255,11 @@ def problems_of(root, name):
                     found_clauses.setdefault(match[1], []).append(match[2])
         if not sections.get(stage):
             out.append(f"{relative}: stage {stage} has no ### section")
+        for span in sections.get(stage, [])[:1]:
+            out += [f"{relative}: stage {stage}: prose sends {one_line(word)} to {said}, "
+                    f"its fields send it to {target}: {one_line(sentence)}"
+                    for word, said, target, sentence in prose_problems(
+                        states, data.get("transitions", []), stage, sentences_of(lines, inside, span))]
         if "feedback-to" in state:
             target = state["feedback-to"]
             if target not in names:
