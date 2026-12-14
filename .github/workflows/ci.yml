@@ -35,6 +35,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" spacedock
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: spacedock --version
+      - run: python3 -m pip install pyyaml
       - run: python3 -B scripts/run_unit_shard.py ${{ matrix.shard }} ${{ strategy.job-total }}
   tests:
     name: Learning measure tests
