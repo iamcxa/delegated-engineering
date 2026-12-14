@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -70,6 +69,12 @@ class Fixture(unittest.TestCase):
         call = {"tool_name": "Bash", "cwd": str(cwd or self.root), "tool_input": {"command": command}}
         done = subprocess.run([sys.executable, "-B", str(script), ], input=json.dumps(call), capture_output=True, text=True)
         return done.returncode, done.stderr
+
+    def start(self):
+        call = {"hook_event_name": "SessionStart", "cwd": str(self.root)}
+        done = subprocess.run([sys.executable, "-B", str(SCRIPT), "start"], input=json.dumps(call),
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
     def head(self):
         return self.git(self.repo, "rev-parse", "HEAD").strip()
@@ -136,6 +141,7 @@ class Reopening(Fixture):
 
     def test_a_close_made_by_the_very_first_call_is_reopened(self):
         self.card(CARD + HANDOFF)
+        self.start()
         self.close()
         self.assertEqual(self.hook()[0], 2)
         self.assert_reopened()
@@ -157,34 +163,41 @@ class Reopening(Fixture):
         self.assertEqual(self.hook()[0], 2)
         self.assert_reopened()
 
-    def test_a_close_in_the_second_of_installation_but_before_it_stays_archived(self):
-        self.card(CARD + HANDOFF)
-        plugin = self.tmp / "installed"
-        shutil.copytree(ROOT / "bin", plugin / "bin")
-        shutil.copytree(ROOT / "scripts", plugin / "scripts")
-        script = plugin / "scripts/handoff_reopen.py"
-        script.unlink()
-        time.sleep(1.02 - time.time() % 1)
+    def test_a_close_committed_by_a_merge_is_checked(self):
+        self.card(CARD)
         self.close()
-        shutil.copy(SCRIPT, script)
-        self.assertEqual(int(script.stat().st_ctime), int(self.git(self.repo, "log", "-1", "--format=%ct")))
+        self.assertEqual(self.hook(), (0, ""))
+        archived = self.cards / "_archive/task-a.md"
+        closed = archived.read_text()
+        self.git(self.repo, "mv", str(archived), str(self.cards / "task-a.md"))
+        self.card(CARD + HANDOFF)
+        self.git(self.repo, "switch", "-q", "-c", "other")
+        (self.repo / "other").write_text("other\n")
+        self.save(self.repo)
+        self.git(self.repo, "switch", "-q", "main")
+        self.git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "other")
+        self.git(self.repo, "mv", str(self.cards / "task-a.md"), str(archived))
+        archived.write_text(closed + HANDOFF)
+        self.save(self.repo)
+        self.assertEqual(self.hook()[0], 2)
+        self.assert_reopened()
+
+    def test_a_close_from_before_the_session_start_stays_archived_when_its_commit_is_packed(self):
+        self.card(CARD + HANDOFF)
+        self.close()
+        self.git(self.repo, "repack", "-adq")
+        self.start()
         head = self.head()
-        self.assertEqual(self.hook(script=script), (0, ""))
+        self.assertEqual(self.hook(), (0, ""))
         self.assertEqual(self.head(), head)
         self.assertTrue((self.cards / "_archive/task-a.md").is_file())
 
-    def test_a_close_in_the_second_of_installation_but_after_it_is_reopened(self):
+    def test_a_later_session_start_keeps_the_first_baseline(self):
         self.card(CARD + HANDOFF)
-        plugin = self.tmp / "installed"
-        shutil.copytree(ROOT / "bin", plugin / "bin")
-        shutil.copytree(ROOT / "scripts", plugin / "scripts")
-        script = plugin / "scripts/handoff_reopen.py"
-        script.unlink()
-        time.sleep(1.02 - time.time() % 1)
-        shutil.copy(SCRIPT, script)
+        self.start()
         self.close()
-        self.assertEqual(int(script.stat().st_ctime), int(self.git(self.repo, "log", "-1", "--format=%ct")))
-        self.assertEqual(self.hook(script=script)[0], 2)
+        self.start()
+        self.assertEqual(self.hook()[0], 2)
         self.assert_reopened()
 
     def test_a_card_closed_before_the_first_run_and_pulled_later_is_not_reopened(self):
@@ -382,17 +395,20 @@ class Reopening(Fixture):
         self.assertEqual(self.head(), head)
 
     def test_hook_entry_runs_the_step_after_bash(self):
-        entries = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PostToolUse"]
-        commands = [hook["command"] for entry in entries if entry["matcher"] == "Bash" for hook in entry["hooks"]]
+        hooks = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]
+        commands = [hook["command"] for entry in hooks["PostToolUse"] if entry["matcher"] == "Bash"
+                    for hook in entry["hooks"]]
+        starts = [hook["command"] for entry in hooks["SessionStart"] if "matcher" not in entry
+                  for hook in entry["hooks"]]
         self.card(CARD + HANDOFF)
         call = json.dumps({"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": "true"}})
 
-        def run():
-            command, = [c for c in commands if "handoff_reopen.py" in c]
+        def run(candidates=commands):
+            command, = [c for c in candidates if "handoff_reopen.py" in c]
             return subprocess.run(["bash", "-c", command], input=call, capture_output=True, text=True,
                                   env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(ROOT)}).returncode
 
-        self.assertEqual(run(), 0)
+        self.assertEqual(run(starts), 0)
         self.close()
         self.assertEqual(run(), 2)
         self.assert_reopened()

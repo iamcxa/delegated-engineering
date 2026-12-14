@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Reopen a development task that reached the last stage while its handoff is still owed.
 
-  handoff_reopen.py    host hook, after a Bash call (its JSON on stdin); exit 2 reports
+  handoff_reopen.py start    host hook, at session start: records each state checkout's baseline, once
+  handoff_reopen.py          host hook, after a Bash call (its JSON on stdin); exit 2 reports
 
 It reads cards, never the command that ran, so any way of closing is caught. A development workflow is a task
 workflow whose page names a `learn` stage. A card that newly reached the last stage in a commit, and was not rejected,
 is checked, as committed, with `de check handoff`; one that fails goes back to `learn`, out of `_archive/`, in a
-path-scoped commit. A card that cannot be judged is left where it is and reported after every call. A card whose
-`completed` predates this file's arrival on the machine is never checked, also when it arrives later by a pull.
+path-scoped commit. A card that cannot be judged is left where it is and reported after every call. A commit that is
+reachable from the baseline closes nothing. A card whose `completed` predates this file's arrival on the machine is
+never checked, also when it arrives later by a pull.
 """
 import fcntl
 import hashlib
@@ -18,7 +20,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -88,7 +90,7 @@ def owed(card, last, since):
     if block["status"] != last or str(block.get("verdict", "")).upper() == "REJECTED":
         return None
     completed = learn.stamp(str(block.get("completed", "")))
-    if since and completed and completed < since:
+    if completed and completed < since:
         return None
     with tempfile.NamedTemporaryFile(suffix=".md") as copy:
         copy.write(card)
@@ -166,79 +168,79 @@ def installed():
     return datetime.fromtimestamp(Path(__file__).stat().st_ctime, timezone.utc)
 
 
-def after_install(base, commit, second, nanoseconds):
-    """Whether a commit was written after this step arrived. Commit times have whole seconds only, so a commit in the
-    install second is ordered by when Git wrote its object; a packed object cannot be ordered and counts as after."""
-    if int(learn.git(base, "show", "-s", "--format=%ct", commit) or 0) != second:
-        return True
-    path = learn.git(base, "rev-parse", "--path-format=absolute", "--git-path", f"objects/{commit[:2]}/{commit[2:]}")
+def baseline(base, marker):
+    """(HEAD when this checkout was first seen, when this step arrived), recorded once; HEAD is empty when the
+    checkout had no commit."""
+    path = marker.with_suffix(".baseline")
     try:
-        return Path(path).stat().st_mtime_ns >= nanoseconds
-    except OSError:
-        return True
+        record = learn.read_json(path)
+    except FileNotFoundError:
+        record = {"head": learn.git(base, "rev-parse", "--verify", "-q", "HEAD"),
+                  "since": installed().replace(microsecond=0).isoformat()}
+        learn.write_json(path, record)
+    head, since = record.get("head"), learn.stamp(str(record.get("since", "")))
+    if since is None or not isinstance(head, str) or (head and learn.git(base, "cat-file", "-t", head) != "commit"):
+        raise ValueError("invalid baseline")
+    return head, since
 
 
-def changed_since(base, since):
-    second = int(since.timestamp())
-    nanoseconds = Path(__file__).stat().st_ctime_ns
-    names = set()
-    for commit in run_git(base, "rev-list", f"--since={second}", "HEAD", "--", ".").split():
-        if after_install(base, commit, second, nanoseconds):
-            names.update(run_git(base, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z",
-                                 "--no-renames", "--relative", commit, "--", ".").split("\0"))
-    return sorted({slug for name in names if (slug := learn.card_slug(name))})
-
-
-def closes_between(base, old, last):
-    """The slugs that a commit after `old` took to the last stage, each commit judged against its own parent, so a
-    card that was closed, put back and closed again in between counts although it is closed at both ends."""
+def closes_between(base, seen, last):
+    """The slugs that a commit reachable from HEAD, and from none of `seen`, took to the last stage: done at that
+    commit and not done in at least one parent. So a card that was closed, put back and closed again counts, and so
+    does a close written by a merge commit."""
     found = set()
-    commits = run_git(base, "log", "--reverse", "--format=%H", f"{old}..HEAD", "--", ".").split()
-    for commit in commits:
-        names = run_git(base, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames",
-                        "--relative", commit, "--", ".").split("\0")
-        for slug in {slug for name in names if (slug := learn.card_slug(name))}:
-            if learn.terminal_at(base, commit, slug, last) and not learn.terminal_at(base, f"{commit}^", slug, last):
+    for line in run_git(base, "rev-list", "--parents", "HEAD", *(f"^{rev}" for rev in seen if rev)).splitlines():
+        commit, *parents = line.split()
+        names = run_git(base, "diff-tree", "--root", "-m", "--no-commit-id", "--name-only", "-r", "-z",
+                        "--no-renames", "--relative", commit, "--", ".").split("\0")
+        for slug in {slug for name in names if (slug := learn.card_slug(name))} - found:
+            if learn.terminal_at(base, commit, slug, last) and not (
+                    parents and all(learn.terminal_at(base, parent, slug, last) for parent in parents)):
                 found.add(slug)
     return found
 
 
 def scan(base, marker, last):
-    """(pending slugs, note): `learn.scan_state` on this step's own marker. A first run also takes the cards committed
-    since this step was installed, so a close made by that very call is checked. A marker that cannot be trusted would
-    list every closed card, so it is replaced by a new baseline instead."""
-    note, since, known, old = "", None, [], None
+    """(pending slugs, baseline time, note): `learn.scan_state` on this step's own marker, plus every close since the
+    last call. A marker or baseline that cannot be trusted would list every closed card, so both start again."""
+    note, old, reset = "", None, False
     try:
         saved = learn.saved_state(marker)
         if saved.get("last") != last or learn.git(base, "cat-file", "-t", saved["head"]) != "commit":
             raise ValueError("stale")
         old = saved["head"]
     except FileNotFoundError:
-        since = installed()
-        known = changed_since(base, since)
+        pass
     except (OSError, ValueError):
+        reset = True
+    if not reset:
+        try:
+            first, since = baseline(base, marker)
+        except (OSError, ValueError):
+            reset = True
+    if reset:
+        marker.with_suffix(".baseline").unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
-        since = datetime.now(timezone.utc)
+        old = None
+        first, since = baseline(base, marker)
         note = f"{base}: the baseline could not be read and was reset; cards closed before this call are not checked"
-    if since:
-        marker.with_suffix(".since").write_text(since.replace(microsecond=0).isoformat())
+    known = sorted(closes_between(base, [first], last)) if old is None else []
     state = learn.scan_state(base, marker, last, known)
     pending = state["pending"]
     if old and old != learn.git(base, "rev-parse", "--verify", "HEAD"):
-        again = {slug for slug in closes_between(base, old, last)
+        again = {slug for slug in closes_between(base, [old, first], last)
                  if learn.terminal_at(base, "HEAD", slug, last)} - set(pending)
         if again:
             pending = sorted({*pending, *again})
             learn.write_json(marker, {**state, "pending": pending})
-    return pending, note
+    return pending, since, note
 
 
 def judge(base, key, last, split, marker):
     """The messages for one workflow; the caller holds the lock."""
-    pending, note = scan(base, marker, last)
+    pending, since, note = scan(base, marker, last)
     messages, resolved = [note] if note else [], set()
-    stamped, owing = marker.with_suffix(".since"), marker.with_suffix(".push")
-    since = learn.stamp(stamped.read_text()) if stamped.is_file() else None
+    owing = marker.with_suffix(".push")
     for slug in pending:
         try:
             name = card_name(base, slug)
@@ -264,9 +266,36 @@ def judge(base, key, last, split, marker):
     return messages
 
 
-def after(root):
+@contextmanager
+def locked(base, key):
+    """This step's marker path in the checkout's git directory, held exclusively."""
+    token = hashlib.sha256(key.encode()).hexdigest()[:16]
+    marker = Path(run_git(base, "rev-parse", "--absolute-git-dir").strip()) / f"de-handoff-{token}.json"
+    with marker.with_suffix(".lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield marker
+
+
+def development_pages(root):
     root, pages = learn.task_project(root)
-    pages = [page for page in pages if "learn" in learn.stages(page)]
+    return root, [page for page in pages if "learn" in learn.stages(page)]
+
+
+def start(root):
+    """Record the baselines. What cannot be read is left to the after-Bash step, which reports it."""
+    root, pages = development_pages(root)
+    for page in pages:
+        try:
+            with redirect_stderr(io.StringIO()):
+                base, _ = learn.state_checkout(root, page, None)
+            with locked(base, page.parent.relative_to(root).as_posix()) as marker:
+                baseline(base, marker)
+        except (Exception, SystemExit):
+            pass
+
+
+def after(root):
+    root, pages = development_pages(root)
     if not pages:
         return []
     common = run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -284,10 +313,7 @@ def after(root):
             with redirect_stderr(stderr):
                 base, row = learn.state_checkout(root, page, previous.get("location"))
             updated[key] = {"location": row}
-            token = hashlib.sha256(key.encode()).hexdigest()[:16]
-            marker = Path(run_git(base, "rev-parse", "--absolute-git-dir").strip()) / f"de-handoff-{token}.json"
-            with marker.with_suffix(".lock").open("a") as handle:
-                fcntl.flock(handle, fcntl.LOCK_EX)
+            with locked(base, key) as marker:
                 messages += judge(base, key, row[3], row[2] is not None, marker)
         except (Exception, SystemExit) as error:
             reason = stderr.getvalue().strip() or f"{key}: closed tasks cannot be checked ({error})"
@@ -305,7 +331,7 @@ def main():
             root = json.load(sys.stdin).get("cwd") or "."
         except (ValueError, AttributeError):
             root = "."
-        messages = after(root)
+        messages = (start(root) if sys.argv[1:] == ["start"] else after(root)) or []
     except (Exception, SystemExit) as error:
         messages = [f"closed tasks could not be checked for their handoff ({type(error).__name__}: {error})"]
     if messages:
