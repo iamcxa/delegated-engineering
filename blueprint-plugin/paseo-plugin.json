@@ -1,0 +1,5 @@
+{
+  "id": "blueprint",
+  "name": "Blueprint",
+  "requirements": { "paseo": ">=0.21.1" }
+}
