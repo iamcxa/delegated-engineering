@@ -26,11 +26,15 @@ model's rate; advisor iterations are shown separately. Codex counts use the
 last cumulative usage in each live or archived rollout and include guardian
 children. Duplicate rollout IDs across both folders count once. Missing
 Codex rollouts and unsupported providers are explicitly marked incomplete.
-Wall time spans the first to last observed session event; blocked time counts
-paired tool calls longer than one minute. Sessions with no observed long
-wait are excluded from the blocked-time calculation: their first-to-last span
-does not prove they were active throughout. Of the remaining sessions, time
-counts as blocked only while all sessions whose spans overlap are blocked.
-This is an estimate: excluded sessions can be working, and unobserved
-sessions, unpaired calls and gaps can also change the result. Review returns are ledger text, not independently adjudicated
+Wall time spans the first to last observed session event. A paired tool call
+is treated as a wait only when the same agent has a permission or human-wait
+ledger event inside it, or the tool explicitly requests user input. Approved
+or denied permission events alone are not evidence that the call waited. The
+whole paired call is an estimate: a point event does not establish its exact
+waiting interval. Missing ledger events can undercount waits. Sessions without
+an observed human or permission wait are excluded from the blocked-time
+calculation; they may be working while another session waits. Of the remaining
+sessions, time counts as blocked only while all sessions whose spans overlap
+are blocked. Unobserved sessions and unpaired calls also limit the estimate.
+Review returns are ledger text, not independently adjudicated
 findings. Unknown checks remain null rather than being treated as passes.

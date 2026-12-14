@@ -29,11 +29,11 @@ Runs the case's `tests/test.sh` with bash in the project directory, setting `REW
 
 ### `de eval score <run-dir>`
 
-Reads the run manifest, arm ledgers and local Paseo, Claude and Codex records, including archived Codex rollouts. It writes `score.json` in the run folder and prints each arm's Claude costs, tokens, estimated net time and recorded results. It marks missing or unconfirmed participants and unsupported or missing records as incomplete before printing totals. Optional projects run the case verifier. Exit 0 on scoring, 1 for bad input or unreadable records. See [the run format and time limits](../../evals/README.md).
+Reads the run manifest, arm ledgers and local Paseo, Claude and Codex records, including archived Codex rollouts. It writes `score.json` in the run folder and prints each arm's Claude costs, tokens, estimated net time and recorded results. It marks missing or unconfirmed participants and unsupported or missing records as incomplete before printing totals. Estimated blocked time uses paired calls with same-agent ledger evidence of a human or permission wait; a long-running command without such evidence is work. Optional projects run the case verifier. Exit 0 on scoring, 1 for bad input or unreadable records. See [the run format and time limits](../../evals/README.md).
 
 ### `de eval show <run-dir> [--learn]`
 
-Prints the saved `score.json` and incomplete-data warnings; `--learn` adds a learning-entry draft. Exit 0 on success and 1 for bad arguments or an unreadable score.
+Prints the saved `score.json`, labels net time as an estimate, explains its limits and shows incomplete-data warnings; `--learn` adds a learning-entry draft. Exit 0 on success and 1 for bad arguments or an unreadable score.
 
 Holds: archived rollouts, guardian deduplication, missing participants, blocked waits and per-model pricing (`scripts.test_eval_score`).
 

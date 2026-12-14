@@ -95,11 +95,34 @@ class Score(unittest.TestCase):
             jsonl(roots['claude'] / 'projects' / 'p' / 'fo.jsonl', [msg('00', []), msg('32', [])])
             jsonl(roots['claude'] / 'projects' / 'p' / 'build.jsonl', [msg('01', [{'type': 'tool_use', 'id': 'x'}]),
                 {'timestamp': '2026-01-01T00:31:00Z', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'x'}]}}])
-            jsonl(root / 'ledger.jsonl', [{'event': 'dispatch', 'seat': seat, 'agentId': seat} for seat in ('fo', 'build')])
+            jsonl(root / 'ledger.jsonl', [{'event': 'dispatch', 'seat': seat, 'agentId': seat} for seat in ('fo', 'build')] + [{'event': 'permission', 'seat': 'build', 'agentId': 'build', 't': '2026-01-01T00:02:00Z'}])
             prices = {'models': {'opus': dict.fromkeys(('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'), 0)}}
             result = score_arm(root / 'ledger.jsonl', [], roots, prices, None)
             self.assertEqual(result['blocked_minutes'], 30)
             self.assertEqual(result['net_minutes'], 2)
+
+    def test_command_is_work_unless_ledger_shows_human_wait(self):
+        from de_eval_score import session_time, timestamp
+        events = [
+            {'timestamp': '2026-01-01T00:00:00Z', 'message': {'content': [{'type': 'tool_use', 'id': 'x', 'name': 'Bash', 'input': {'command': 'node --test'}}]}},
+            {'timestamp': '2026-01-01T00:02:00Z', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'x'}]}},
+        ]
+        _, waits = session_time(events, 'claude')
+        self.assertEqual(len(waits), 0)
+        _, waits = session_time(events, 'claude', [timestamp('2026-01-01T00:01:00Z')])
+        self.assertEqual((waits[0][1] - waits[0][0]).total_seconds(), 120)
+
+    def test_short_permission_wait_is_counted_and_resolution_is_not_wait_evidence(self):
+        from de_eval_score import session_time, timestamp, waiting_event
+        events = [
+            {'timestamp': '2026-01-01T00:00:00Z', 'type': 'response_item', 'payload': {'type': 'function_call', 'call_id': 'x', 'name': 'exec'}},
+            {'timestamp': '2026-01-01T00:00:30Z', 'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'x'}},
+        ]
+        _, waits = session_time(events, 'codex', [timestamp('2026-01-01T00:00:10Z')])
+        self.assertEqual((waits[0][1] - waits[0][0]).total_seconds(), 30)
+        self.assertFalse(waiting_event({'event': 'permission', 'effective': 'allow (once)'}))
+        self.assertTrue(waiting_event({'event': 'permission'}))
+        self.assertFalse(waiting_event({'event': 'intervention', 'note': 'test finished'}))
 
     def test_only_simultaneous_blocked_time_is_subtracted(self):
         from de_eval_score import blocked_wall, timestamp

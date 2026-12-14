@@ -61,8 +61,26 @@ def session_events(files):
         yield from lines(path)
 
 
-def session_time(events, provider):
-    times, pending, blocked = [], {}, []
+def waiting_event(entry):
+    """Use ledger evidence of an unresolved human or permission wait."""
+    kind = entry.get('event')
+    effective = entry.get('effective')
+    if kind == 'permission':
+        # A recorded approval or denial is a resolution, not evidence that the
+        # entire surrounding command was blocked on that permission.
+        if isinstance(effective, str) and effective.lower().strip().startswith(('allow', 'approv', 'deny', 'denied')):
+            return False
+        return True
+    if kind in ('human_wait', 'permission_wait'):
+        return True
+    if kind == 'intervention':
+        text = (str(effective or '') + ' ' + str(entry.get('note') or '')).lower()
+        return ('pending' in text or 'waiting' in text or 'needs human' in text or 'blocked' in text) and any(word in text for word in ('human', 'person', 'permission', 'approval'))
+    return False
+
+
+def session_time(events, provider, waiting_times=()):
+    times, pending, calls = [], {}, []
     for e in events:
         if not e.get('timestamp'):
             continue
@@ -71,14 +89,19 @@ def session_time(events, provider):
         content = m.get('content') if isinstance(m, dict) else None
         if provider == 'claude' and isinstance(content, list):
             for c in content:
-                if c.get('type') == 'tool_use': pending[c['id']] = t
+                if c.get('type') == 'tool_use': pending[c['id']] = (t, c.get('name', ''))
                 if c.get('type') == 'tool_result' and c.get('tool_use_id') in pending:
-                    blocked.append((pending.pop(c['tool_use_id']), t))
+                    calls.append((*pending.pop(c['tool_use_id']), t))
         if provider == 'codex' and e.get('type') == 'response_item':
-            if p.get('type') in ('function_call', 'custom_tool_call'): pending[p['call_id']] = t
+            if p.get('type') in ('function_call', 'custom_tool_call'): pending[p['call_id']] = (t, p.get('name', ''))
             if p.get('type') in ('function_call_output', 'custom_tool_call_output') and p.get('call_id') in pending:
-                blocked.append((pending.pop(p['call_id']), t))
-    return times, [(a, b) for a, b in blocked if (b-a).total_seconds() > 60]
+                calls.append((*pending.pop(p['call_id']), t))
+    # A permission event is point evidence: the complete surrounding call is
+    # an estimate of the wait, not a measured approval interval.
+    waits = [(a, b) for a, name, b in calls if b > a and (
+        name in ('request_user_input', 'request_user_input_async') or
+        any(a <= event <= b for event in waiting_times))]
+    return times, waits
 
 
 def claude(files, prices):
@@ -178,19 +201,22 @@ def score_arm(ledger, extra, roots, prices, case):
             counter = target.setdefault(model, collections.Counter()); counter.update(counts)
         # Guardian work is accounted for in tokens, not the parent wall-time span.
         primary = [p for p in files if sid in Path(p).name]
-        times, waits = session_time(session_events(primary), provider)
+        events_for_agent = [timestamp(e['t']) for e in entries if e.get('t') and e.get('agentId') and
+                            (e['agentId'].startswith(agent) or agent.startswith(e['agentId'])) and waiting_event(e)]
+        times, waits = session_time(session_events(primary), provider, events_for_agent)
         all_times.extend(times)
         if times: sessions.append((min(times), max(times), merge_intervals(waits)))
     if not all_times: raise ValueError('no session timestamps')
     start, end = min(all_times), max(all_times)
-    # A session with no observed long tool wait may be idle between events;
+    # A session with no observed human or permission wait may be idle;
     # its whole first-to-last span is not evidence that it was working.
     waits = blocked_wall([session for session in sessions if session[2]])
     wall = (end-start).total_seconds(); wait = sum((b-a).total_seconds() for a, b in waits)
     returns = {seat: [e.get('note', '') for e in entries if e.get('event') == 'verdict' and e.get('seat') == seat] for seat in ('verify', 'review')}
     return {'tokens': seats, 'claude_usd_without_advisor': total, 'claude_usd_with_advisor': total+advisor,
             'wall_minutes': wall/60, 'blocked_minutes': wait/60, 'net_minutes': (wall-wait)/60,
-            'check': case, 'returns': returns, 'review_findings': returns['review'], 'missing': missing}
+            'check': case, 'returns': returns, 'review_findings': returns['review'], 'missing': missing,
+            'time_method': 'ledger-wait-evidence-v1'}
 
 
 def coverage_warnings(arm):
@@ -240,7 +266,11 @@ def show_eval(plugin_root, args):
         warnings = coverage_warnings(arm)
         if warnings: print('  INCOMPLETE: ' + '; '.join(warnings))
         print(f"  Claude without advisor ${arm['claude_usd_without_advisor']:.2f}; with advisor ${arm['claude_usd_with_advisor']:.2f}")
-        print(f"  minutes: net {arm['net_minutes']:.1f}, wall {arm['wall_minutes']:.1f}, blocked {arm['blocked_minutes']:.1f}")
+        print(f"  minutes: net estimate {arm['net_minutes']:.1f}, wall {arm['wall_minutes']:.1f}, blocked estimate {arm['blocked_minutes']:.1f}")
+        if arm.get('time_method') == 'ledger-wait-evidence-v1':
+            print('  Time estimate uses ledger wait evidence and full paired calls; other sessions without observed waits may be working during deducted time.')
+        else:
+            print('  Time estimate uses earlier assumptions; rerun score to apply the current wait classification. Other sessions may be working during deducted time.')
         print('  tokens by seat and model: ' + json.dumps(arm['tokens'], sort_keys=True))
         print('  check: ' + json.dumps(arm['check']))
         print('  returns: ' + json.dumps(arm['returns']))
