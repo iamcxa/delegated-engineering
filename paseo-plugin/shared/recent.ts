@@ -25,5 +25,6 @@ export const recent = defineRpc({
     catalog,
     health: health.optional(),
     schedules: scheduleResult.optional(),
+    failed: z.array(z.string()).optional(),
   }),
 });

@@ -104,7 +104,9 @@ jobs:
             case "$path" in
               .github/workflows/ci.yml|scripts/run_unit_shard.py) adr=true; watcher=true; map=true; blueprint=true; plugin=true ;;
               extensions/adr/*) adr=true ;;
+              watcher/watcher) watcher=true; plugin=true ;;
               watcher/*) watcher=true ;;
+              bin/de_watch.py) map=true; plugin=true ;;
               bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
               product-map/*) map=true; blueprint=true ;;
               paseo-plugin/*) plugin=true ;;
@@ -207,6 +209,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
+      - run: python3 -m pip install pyyaml
       - run: |
           npm ci --prefix paseo-plugin
           npm test --prefix paseo-plugin

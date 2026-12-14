@@ -1,17 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import childProcess from 'node:child_process';
-import fs from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { RpcOutput } from '@getpaseo/plugin';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server.ts';
 import { FIXED_STATE, resolveSource } from '../server/state-root.ts';
 import { recent } from '../shared/recent.ts';
+import { fleetTools } from './fleet-harness.ts';
 
 type Snapshot = RpcOutput<typeof recent>;
 
@@ -37,6 +35,7 @@ async function synthetic(t: TestContext) {
   process.env.HOME = home;
   process.env.XDG_STATE_HOME = join(home, 'unrelated-xdg-state');
   delete process.env.WATCHER_PREVIEW_FIXTURES;
+  await fleetTools(t);
   t.after(async () => {
     for (const [key, value] of [['HOME', previous.HOME], ['XDG_STATE_HOME', previous.XDG], ['WATCHER_PREVIEW_FIXTURES', previous.FIXTURES]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -71,33 +70,6 @@ async function fingerprint(root: string) {
     const info = await stat(join(root, name));
     return [name, info.mode, info.mtimeMs, info.isFile() ? createHash('sha256').update(await readFile(join(root, name))).digest('hex') : null];
   }));
-}
-
-const reads = ['open', 'readFile', 'readdir', 'lstat', 'stat', 'realpath', 'readlink', 'opendir', 'access'] as const;
-const writes = ['writeFile', 'appendFile', 'rename', 'unlink', 'rm', 'rmdir', 'mkdir', 'mkdtemp', 'copyFile', 'cp', 'truncate', 'chmod', 'chown', 'utimes', 'symlink', 'link'] as const;
-const spawns = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const;
-
-async function observed<T>(run: () => Promise<T>) {
-  const touched: string[] = [];
-  const mutated: string[] = [];
-  const started: string[] = [];
-  const restore: Array<() => void> = [];
-  const wrap = (owner: Record<string, unknown>, name: string, record: (args: unknown[]) => void) => {
-    const original = owner[name] as (...args: unknown[]) => unknown;
-    owner[name] = function (...args: unknown[]) { record(args); return original.apply(this, args); };
-    restore.push(() => { owner[name] = original; });
-  };
-  const path = (args: unknown[]) => String(args[0]);
-  for (const name of reads) wrap(fs as never, name, args => touched.push(path(args)));
-  for (const name of writes) wrap(fs as never, name, args => mutated.push(path(args)));
-  for (const name of spawns) wrap(childProcess as never, name, args => started.push(path(args)));
-  syncBuiltinESMExports();
-  try {
-    return { value: await run(), touched, mutated, started };
-  } finally {
-    for (const undo of restore) undo();
-    syncBuiltinESMExports();
-  }
 }
 
 test('resolver: HOME-relative fixed root, XDG ignored, absent state reported with its expected path', async t => {
@@ -156,36 +128,23 @@ test('not found: the RPC answers with the expected path and creates nothing', as
   assert.deepEqual(await readdir(home), []);
 });
 
-test('read-only: the two health inputs project from a chmod read-only tree; names, modes, mtimes and bytes are unchanged; forbidden paths are never opened', async t => {
+test('read-only: the two health inputs are shown from a chmod read-only tree, and names, modes, mtimes and bytes are unchanged', async t => {
   const { root } = await synthetic(t);
   await populate(root, { ...inputs, ...forbidden });
   await lockDown(root);
   const before = await fingerprint(root);
-  const read = rpc();
-  const { value, touched, mutated, started } = await observed(read);
+  const value = await rpc()();
   assert.equal(value.source, 'fixed');
   assert.equal(value.health?.state, 'complete');
   assert.equal(value.health?.gap?.minutes, 1);
   assert.deepEqual(await fingerprint(root), before);
-
-  const real = (await import('node:fs/promises')).realpath;
-  const resolved = await real(root);
-  const underRoot = (paths: string[]) => paths.filter(path => path === resolved || path.startsWith(resolved + sep));
-  const allowed = new Set([resolved, ...Object.keys(inputs).map(name => join(resolved, name))]);
-  const opened = underRoot(touched);
-  assert.ok(opened.some(path => path.endsWith('heartbeat.json')), 'the instrumentation saw the reader');
-  assert.deepEqual(opened.filter(path => !allowed.has(path)), []);
-  for (const path of opened) assert.ok(!/(channel\.json|tick\.log|\.lock|continuity)/u.test(path), path);
-  assert.deepEqual(underRoot(mutated), []);
-  assert.deepEqual(started, []);
 });
 
 test('links: a linked heartbeat is rejected, never followed', async t => {
   const { root } = await synthetic(t);
   await populate(root, { ...inputs, ...forbidden });
-  const read = rpc();
-  assert.equal((await read()).health?.state, 'complete');
+  assert.equal((await rpc()()).health?.state, 'complete');
   await rm(join(root, 'heartbeat.json'));
   await symlink(join(root, 'channel.json'), join(root, 'heartbeat.json'));
-  assert.equal((await read()).health?.state, 'unreadable');
+  assert.equal((await rpc()()).health?.state, 'unreadable');
 });

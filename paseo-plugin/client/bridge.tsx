@@ -9,11 +9,12 @@ import { messages } from './messages';
 type Props = Pick<PluginWorkspacePanelProps, 'theme' | 'workspaceId'> & { all: boolean };
 
 export function BridgePanel({ theme, workspaceId, all }: Props) {
-  const { locale, t } = useTranslation(messages);
+  const { t } = useTranslation(messages);
   const read = useRpc(bridgeCards);
   const colors = theme.colors;
   const red = (colors as Record<string, string>).statusDanger ?? '#e5484d';
   const [unreadableOpen, setUnreadableOpen] = useState(false);
+  const [unjudgedOpen, setUnjudgedOpen] = useState(false);
   const query = useQuery({
     queryKey: ['bridge-cards', workspaceId, all],
     queryFn: () => read({ workspaceId, all }),
@@ -29,15 +30,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   const box = { borderWidth: 1, borderColor: colors.border, borderRadius: 8 } as const;
   const say = (key: string, args?: object) => (t as (key: string, args: object) => string)(key, args ?? {});
   const reason = (code: string) => say('bridgeReason_' + code);
-  const stamp = (value: string | undefined) => {
-    if (!value) return undefined;
-    const date = new Date(value);
-    const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-    if (date.toDateString() === new Date().toDateString()) return clock.format(date);
-    return new Intl.DateTimeFormat(locale, { month: 'numeric', day: 'numeric' }).format(date) + ' ' + clock.format(date);
-  };
-  const prText = (card: BridgeCard) => card.pr ? ['PR', `#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined,
-    card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? say('bridgePrUnavailable') : undefined].filter(Boolean).join(' ') : say('bridgeNoPr');
+  const prText = (card: BridgeCard) => card.pr ? ['PR', `#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ')
+    : card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? 'PR ' + say('bridgePrUnavailable') : card.prMissing === 'prUnparsed' ? 'PR ' + say('bridgePrUnparsed') : say('bridgeNoPr');
   const quietParts = (minutes: number) => {
     const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), rest = minutes % 60;
     const parts: [number, string][] = days ? [[days, 'Day'], [hours, 'Hour']] : hours ? [[hours, 'Hour'], [rest, 'Minute']] : [[rest, 'Minute']];
@@ -82,15 +76,18 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
     const stalled = data.cards.filter(entry => entry.stalled).sort((a, b) => (b.quietMinutes ?? 0) - (a.quietMinutes ?? 0));
     const problems = data.cards.filter(entry => entry.waitingProblem);
     const unknowns = data.cards.filter(entry => entry.waitingUnknown);
-    const unreadable = data.unreadable + data.unrootedNotices.length + problems.length + unknowns.length;
+    const unjudged = data.cards.filter(entry => entry.stalled === null);
+    const judged = data.cards.filter(entry => entry.stalled === false);
+    const unreadable = data.unreadable + problems.length + unknowns.length;
     body = <>
       <View testID="bridge-number-stalled" style={{ backgroundColor: stalled.length > 0 ? film : undefined, ...(stalled.length > 0 ? {} : box), borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 8, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
         <Text style={{ ...heading, fontSize: 20, lineHeight: 26, color: stalled.length > 0 ? red : colors.foreground }}>{stalled.length}</Text>
-        <Text style={muted}>{say('bridgeStalledTile', { minutes: data.quietMinutes })}</Text>
+        <Text style={muted}>{data.quietMinutes === null ? say('bridgeStalledTileNoLimit') : say('bridgeStalledTile', { minutes: data.quietMinutes })}</Text>
       </View>
       {(data.missing.agents || data.missing.journal) && <Text testID="bridge-source-missing" style={muted}>
         {[data.missing.agents && say('bridgeAgentsMissing', { why: data.missing.agents }), data.missing.journal && say('bridgeJournalMissing', { why: data.missing.journal })].filter(Boolean).join(' · ')}</Text>}
       {unknownLine(sourceUnknownNote(data.missing))}
+      {data.failed.map(entry => <Text key={entry} testID="bridge-failed" style={{ ...muted, color: colors.statusWarning, marginBottom: 8 }}>{say('fleetReadFailed', { names: entry })}</Text>)}
       {unreadable > 0 && <View>
         <Pressable testID="bridge-group-unreadable" accessibilityRole="button" accessibilityState={{ expanded: unreadableOpen }}
           onPress={() => setUnreadableOpen(!unreadableOpen)} style={{ ...box, padding: 10, marginBottom: 8 }}>
@@ -100,11 +97,20 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
           {problems.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} testID={`bridge-problem-${entry.slug}`} style={{ ...muted, color: colors.statusWarning }}>{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${problemLine(entry.waitingProblem!)}`}</Text>)}
           {unknowns.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} style={muted}>{`${entry.workflow}/${entry.slug} · `}{unknownLine(rowUnknownNote(entry))}</Text>)}
           {data.unreadableCards.map(entry => <Text key={entry.workflow + entry.slug} style={muted}>{`${entry.slug ? entry.workflow + '/' + entry.slug : entry.workflow} · ${reason(entry.reason)}`}</Text>)}
-          {data.unrootedNotices.map(entry => <Text key={entry.id} style={muted}>{`${entry.kind} · ${stamp(entry.queuedAt) ?? ''} · ${reason(entry.reason)}`}</Text>)}
         </View>}
       </View>}
-      {!data.cards.length && status(say('bridgeEmpty'))}
-      {stalled.length > 0 ? stalled.map(row) : data.cards.length > 0 && <Text testID="bridge-all-clear" style={{ ...text, color: colors.statusSuccess, marginBottom: 8 }}>{say('bridgeAllClear')}</Text>}
+      {!data.cards.length && !data.failed.length && status(say('bridgeEmpty'))}
+      {stalled.length > 0 ? stalled.map(row) : judged.length > 0 && !data.failed.length && <Text testID="bridge-all-clear" style={{ ...text, color: colors.statusSuccess, marginBottom: 8 }}>{say('bridgeAllClear')}</Text>}
+      {unjudged.length > 0 && <View>
+        <Pressable testID="bridge-group-unjudged" accessibilityRole="button" accessibilityState={{ expanded: unjudgedOpen }}
+          onPress={() => setUnjudgedOpen(!unjudgedOpen)} style={{ ...box, padding: 10, marginBottom: 8 }}>
+          <Text style={heading}>{(unjudgedOpen ? '▾ ' : '▸ ') + say('bridgeNotJudgedGroup', { count: unjudged.length })}</Text>
+        </Pressable>
+        {unjudgedOpen && <View style={{ paddingHorizontal: 10, marginBottom: 8 }}>
+          {unjudged.map(entry => <Text key={entry.projectKey + entry.workflow + entry.slug} testID={`bridge-unjudged-${entry.workflow}-${entry.slug}`} style={muted}>
+            {[entry.workflow + '/' + entry.slug, entry.stage, say('bridgeNotJudged')].filter(Boolean).join(' · ')}</Text>)}
+        </View>}
+      </View>}
     </>;
   }
   return (
