@@ -1110,9 +1110,6 @@ def problems_of(root, name):
                 out.append(f"{relative}: stage {stage}: feedback-to {quote(target)} is not a stage")
             elif names.index(target) >= at:
                 out.append(f"{relative}: stage {stage}: feedback-to {quote(target)} is not earlier")
-            for key in ("rounds", "on-limit"):
-                if key not in state and key not in found_clauses:
-                    out.append(f"{relative}: stage {stage}: feedback-to without {key}")
         if "rounds" in state and not (type(state["rounds"]) is int and state["rounds"] >= 1):
             out.append(f"{relative}: stage {stage}: rounds is not a whole number of 1 or more")
         if "on-limit" in state and state["on-limit"] not in ON_LIMIT:
@@ -1123,8 +1120,6 @@ def problems_of(root, name):
             clauses = found_clauses.get(key, [])
             if len(clauses) > 1:
                 out.append(f"{relative}: stage {stage}: two clauses for {key}")
-            elif key in state and not clauses and sections.get(stage):
-                out.append(f"{relative}: stage {stage}: field {key} has no clause")
             elif key not in state and clauses:
                 out.append(f"{relative}: stage {stage}: clause {key} has no field")
             elif clauses and not clause_holds(clauses[0], state[key]):

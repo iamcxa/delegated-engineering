@@ -20,6 +20,8 @@ stages:
     - name: review
       fresh: true
     - name: repair
+      calls: "dev"
+      wait: false
     - name: closed
       terminal: true
   transitions:
@@ -28,10 +30,10 @@ stages:
       label: the head is pinned
     - from: review
       to: closed
-      label: nothing left to fix
+      label: no finding disposed fix or his
     - from: review
       to: repair
-      label: findings to fix
+      label: a finding disposed fix or his
     - from: repair
       to: intake
       label: a new head
