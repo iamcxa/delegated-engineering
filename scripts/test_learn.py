@@ -1379,6 +1379,8 @@ class AnchorCloses(Anchored):
 
     def test_a_real_close_archives_the_anchor_with_its_card_and_passes(self):
         self.switch(dev=True)
+        for key, value in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
         for slug, anchored in (("with-anchor", True), ("without-anchor", False)):
             self.card("dev", slug, "learn")
             if anchored:
