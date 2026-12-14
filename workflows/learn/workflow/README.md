@@ -42,8 +42,8 @@ stages:
       wait: true
       on-result: ["ruled=next", "his=next", "unavailable=next"]
       with:
-        title: "${{ card.title }}"
-        asked_by: "learn/${{ card.slug }}"
+        title: "the change's title"
+        asked_by: "learn/<slug> of this change"
     - name: trial
       description: "The change is in force and tasks run under it."
     - name: closed
