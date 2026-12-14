@@ -8,7 +8,7 @@ import type { FlowAction, FlowReadResult, FlowSaveResult, FlowWorkflow } from '.
 import { byHand, byId, de, fivePages, ids, installedAt, loadView, panelServer, pluginFolder, readable, scratch, tree, walk } from './flow-harness.ts';
 
 type Shown = Extract<FlowReadResult, { state: 'shown' }>;
-const command = /\bde\s+flow\b|(^|\s)--[a-z]/;
+const command = /\bde\s+flow\b|--[a-z]/;
 const pages = async (root: string) => Object.fromEntries(Object.entries(await tree(root)).map(([path, data]) => [path.slice(root.length), data]));
 const picture = (flows: FlowWorkflow[]) => flows.map(({ lines: _, ...flow }) => flow);
 

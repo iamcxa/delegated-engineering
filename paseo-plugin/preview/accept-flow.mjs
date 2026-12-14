@@ -65,7 +65,7 @@ const command = /\bde\s+flow\b|--[a-z]/;
 const tool = (cwd, ...args) => spawnSync(de, args, { cwd, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } });
 const flowTool = (cwd, ...args) => { const done = tool(cwd, 'flow', ...args); assert.equal(done.status, 0, `${args.join(' ')}: ${done.stderr}`); };
 
-// A scratch copy of this repository's own workflow pages, with a settings file that turns on the extensions each page names.
+// A scratch copy of this repository's own workflow pages and settings file; with no settings file, one that turns on the extensions each page names.
 async function realPages(project) {
   await mkdir(join(project, 'docs'), { recursive: true });
   const on = [];
@@ -77,7 +77,8 @@ async function realPages(project) {
     const listed = /^extensions: (\[.*\])$/m.exec(page);
     if (listed) on.push(`  ${name}: ${listed[1]}`);
   }
-  await writeFile(join(project, '.delegated-engineering.yaml'), `state: .spacedock-state\nextensions:\n${on.join('\n')}\n`);
+  const settings = await readFile(join(repository, '.delegated-engineering.yaml'), 'utf8').catch(() => `state: .spacedock-state\nextensions:\n${on.join('\n')}\n`);
+  await writeFile(join(project, '.delegated-engineering.yaml'), settings);
 }
 
 let browser;
