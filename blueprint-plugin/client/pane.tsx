@@ -20,8 +20,9 @@ const paneState = z.object({
 });
 type PaneState = z.infer<typeof paneState>;
 
-type Notice = { tone: 'good' | 'bad'; text: string; next?: string };
-type Confirm = { agent: string } & ({ kind: 'use'; card: string; name: string } | { kind: 'unbind' });
+type Notice = { agent: string | null; tone: 'good' | 'bad'; text: string; next?: string };
+// `from` is the view it was opened on (`own`, `list`, or `detail:<card>`); leaving that view dismisses it.
+type Confirm = { agent: string; from: string } & ({ kind: 'use'; card: string; name: string } | { kind: 'unbind' });
 
 export const QUERY = 'blueprint';
 
@@ -73,7 +74,8 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
-  const asked = confirm?.agent === agentId ? confirm : null;
+  const view = state.screen === 'detail' ? `detail:${state.selected}` : state.screen;
+  const asked = confirm?.agent === agentId && confirm.from === view ? confirm : null;
   if (confirm && !asked) setConfirm(null);
 
   // Two agents can hold one card, so every record on screen is read again.
@@ -114,11 +116,11 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
     setConfirm(null);
     try {
       const result = await ask();
-      if (result.state === 'refused') setNotice({ tone: 'bad', text: result.error, next: result.next });
-      else { setNotice({ tone: 'good', text: done }); set(after); }
+      if (result.state === 'refused') setNotice({ agent: agentId, tone: 'bad', text: result.error, next: result.next });
+      else { setNotice({ agent: agentId, tone: 'good', text: done }); set(after); }
       await reread();
     } catch (error) {
-      setNotice({ tone: 'bad', text: error instanceof Error ? error.message : String(error) });
+      setNotice({ agent: agentId, tone: 'bad', text: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(false);
     }
@@ -153,11 +155,12 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
     </>, { id: 'state-no-map' })}
   </>);
 
-  const noticeBox = notice ? box(ui, <>
-    {words(ui, notice.text, { tone: notice.tone })}
-    {notice.next ? words(ui, notice.next, { muted: true, small: true, id: 'notice-next' }) : null}
+  const shown = notice?.agent === agentId ? notice : null;
+  const noticeBox = shown ? box(ui, <>
+    {words(ui, shown.text, { tone: shown.tone })}
+    {shown.next ? words(ui, shown.next, { muted: true, small: true, id: 'notice-next' }) : null}
     {button(ui, 'notice-close', '知道了', () => setNotice(null))}
-  </>, { id: `notice-${notice.tone}`, tone: notice.tone, alert: notice.tone === 'bad' }) : null;
+  </>, { id: `notice-${shown.tone}`, tone: shown.tone, alert: shown.tone === 'bad' }) : null;
 
   const confirmBox = !asked ? null : asked.kind === 'unbind' ? box(ui, <>
     {words(ui, `解除「${name}」和「${ownCard?.name ?? ownCard?.id ?? ''}」的綁定？`, { bold: true })}
@@ -224,11 +227,12 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
         {read?.state === 'record' && !center ? button(ui, 'open-center', '在中間開 ↗', () => workspace.open({ panelId: 'blueprint', params: { agentId, cardId: read.record.card.id } }, { placement: { type: 'focused' } })) : null}
         {mine ? chip(ui, isWorker ? '派工卡片' : '目前的卡片', 'accent', 'detail-current') : null}
         {read?.state === 'record' && !mine && !isWorker
-          ? button(ui, 'use-card', '用這張', () => setConfirm({ agent: agentId, kind: 'use', card: read.record.card.id, name: read.record.card.name ?? read.record.card.id }), { primary: true, disabled: busy }) : null}
+          ? button(ui, 'use-card', '用這張', () => setConfirm({ agent: agentId, from: view, kind: 'use', card: read.record.card.id, name: read.record.card.name ?? read.record.card.id }), { primary: true, disabled: busy }) : null}
       </>, 'detail-bar')}
       {read?.state === 'record' && !mine ? words(ui, `只是在看，不是 ${name} 的${isWorker ? '派工卡片' : `目前卡片；按「用這張」才只換 ${name}`}。`, { muted: true, small: true, id: 'detail-viewing' }) : null}
       {confirmBox}
       {noticeBox}
+      {detail.isError && read?.state === 'record' ? unreadable(detail, 'detail-unreadable') : null}
       {read?.state === 'record' ? cardView(ui, read.record, answeringFor(read.record.card.id))
         : detail.isError || read ? unreadable(detail, 'detail-unreadable') : loading('detail-loading')}
     </>);
@@ -242,11 +246,12 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
         : button(ui, 'open-center', '在中間開 ↗', () => workspace.open({ panelId: 'blueprint', params: { agentId, cardId: read.record.card.id } }, { placement: { type: 'focused' } }))}
       {isWorker ? (agent?.parent ? button(ui, 'go-parent', `到 ${parentName} 的分頁換卡片`, toParent) : null) : <>
         {button(ui, 'switch-card', '換卡片', () => set({ screen: 'list' }), { disabled: busy })}
-        {button(ui, 'unbind', '解除綁定', () => setConfirm({ agent: agentId, kind: 'unbind' }), { disabled: busy })}
+        {button(ui, 'unbind', '解除綁定', () => setConfirm({ agent: agentId, from: view, kind: 'unbind' }), { disabled: busy })}
       </>}
     </>, 'action-bar') : null}
     {confirmBox}
     {noticeBox}
+    {own.isError && (read?.state === 'record' || read?.state === 'none') ? unreadable(own, 'state-unreadable') : null}
     {read?.state === 'record' ? cardView(ui, read.record, answeringFor(read.record.card.id))
       : read?.state === 'none' ? (isWorker ? box(ui, <>
         {words(ui, `${name} 沒有派工卡片`, { bold: true })}

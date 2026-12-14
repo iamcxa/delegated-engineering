@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { findSvgIconProblem } from '@getpaseo/plugin';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { ICON } from '../client/icon.ts';
 import { focusedAgent, matching, outline, pill, summary } from '../client/model.ts';
 import type { CardRecord, Listed } from '../shared/card.ts';
@@ -350,4 +351,66 @@ test('a repo with no map is a plain statement in the pane, with no warning and n
   assert.equal(said(one(tree, 'no-map-looked')).includes('/repo/map.json'), true);
   for (const id of ['state-unreadable', 'state-empty', 'action-bar']) assert.equal(all(tree, id).length, 0);
   assert.equal(mount('pill.tsx', 'CardPill', { params: { agentId: 'one' }, reads }).render(), null);
+});
+
+test('a card confirm is dismissed on leaving its detail, and does not come back on another card', async () => {
+  const pane = mount('pane.tsx', 'BlueprintPanel', {
+    layout: { focusedTabId: 'tab-one', tabs: [agentTab('one')] }, agents: { one: fo },
+    reads: {
+      'blueprint/record/one/': { data: recordOf('card-a') },
+      'blueprint/record/one/card-b': { data: recordOf('card-b', {}, false) },
+      'blueprint/record/one/card-c': { data: recordOf('card-c', {}, false) },
+      'blueprint/list/one': { data: { state: 'listed', map: 'Map', cards } },
+    },
+    replies: { 'card.use': { state: 'done' } },
+  });
+  pane.render();
+  await pane.press('switch-card');
+  await pane.press('list-row-card-b');
+  assert.equal(all(await pane.press('use-card'), 'confirm-use-box').length, 1);
+  await pane.press('back-list');
+  const tree = await pane.press('list-row-card-c');
+  assert.equal(all(tree, 'card-card-c').length, 1);
+  assert.equal(all(tree, 'confirm-use-box').length, 0);
+  assert.equal(all(tree, 'confirm-use').length, 0);
+  assert.deepEqual(pane.seen.rpc, []);
+});
+
+test('a failed refresh shows its error and a retry while the cached record stays, in the own and the detail branch', async () => {
+  const client = new QueryClient();
+  const key = ['blueprint', 'record', 'one', ''];
+  client.setQueryData(key, recordOf('card-a'));
+  const observer = new QueryObserver(client, { queryKey: key, retry: false, queryFn: async () => { throw new Error('daemon disconnected'); } });
+  const next = await observer.refetch();
+  assert.equal(next.isError, true);
+  assert.notEqual(next.data, undefined, 'the cached record is still there');
+  const failed = { data: next.data, isError: true, error: next.error ?? undefined };
+  const own = mount('pane.tsx', 'BlueprintPanel', {
+    layout: { focusedTabId: 'tab-one', tabs: [agentTab('one')] }, agents: { one: fo },
+    reads: { 'blueprint/record/one/': failed },
+  });
+  const tree = own.render();
+  assert.equal(said(one(tree, 'state-unreadable-error')), 'daemon disconnected');
+  assert.equal(all(tree, 'card-card-a').length, 1);
+  await own.press('state-unreadable-retry');
+  assert.equal(own.seen.refetched, 1);
+
+  const detail = center();
+  detail.screen.reads['blueprint/record/one/card-b'] = { data: recordOf('card-b', {}, false), isError: true, error: new Error('daemon disconnected') };
+  const shown = detail.render();
+  assert.equal(said(one(shown, 'detail-unreadable-error')), 'daemon disconnected');
+  assert.equal(all(shown, 'card-card-b').length, 1);
+});
+
+test('a binding result shows only for the agent it was made for, even when it arrives after focus moved', async () => {
+  const pane = twoAgents({ 'card.unbind': { state: 'refused', error: 'one-only-refusal', next: 'one-only-next' } });
+  pane.render();
+  await pane.press('unbind');
+  const pending = pane.press('confirm-unbind');
+  pane.screen.layout.focusedTabId = 'tab-two';
+  const second = await pending;
+  assert.equal(all(second, 'notice-bad').length, 0);
+  assert.equal(said(second).includes('one-only-next'), false, 'second agent displays the first agent’s recovery command');
+  assert.equal(all(focus(pane, 'one'), 'notice-bad').length, 1);
+  assert.equal(said(one(focus(pane, 'one'), 'notice-next')), 'one-only-next');
 });
