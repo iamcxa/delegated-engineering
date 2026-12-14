@@ -10,6 +10,7 @@ import { all, byId, de, fivePages, ids, installedAt, loadView, panelServer, plug
 
 type Shown = Extract<FlowReadResult, { state: 'shown' }>;
 const command = /\bde\s+flow\b|--[a-z]/;
+const pages = (root: string) => tree(join(root, 'docs')).then(Object.values);
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const picture = (flows: FlowWorkflow[]) => flows.map(({ lines: _, ...flow }) => flow);
 const lined = (root: string) => { de(root, 'add', 'release'); de(root, 'stage', 'add', 'release', 'check'); de(root, 'loop', 'release', 'check', '--back-to', 'start'); };
@@ -124,13 +125,55 @@ test('unsaved changes on a shipped page reach no server call and no file; undo t
   await type('flow-rounds', '3');
   await pick('flow-limit', 'close-rejected');
   assert.deepEqual([session.draft.map(action => action.kind), count('flow-arc-review-repair'), count('flow-dot-stage-review-repair')], [['back-to', 'rounds', 'on-limit'], 1, 1]);
-  // flow.read gives no digest for a page that exists, so a change to one cannot be saved yet and the screen says so.
-  assert.deepEqual([session.digests, session.canSave, count('flow-strip-missing')], [undefined, false, 1]);
+  assert.deepEqual([session.canSave, count('flow-strip-missing')], [true, 0]);
   await press('flow-bar-undo');
   await press('flow-bar-list');
   assert.deepEqual([session.draft.map(action => action.kind), ids(draw(), 'flow-change-text-')], [['back-to', 'rounds'], ['flow-change-text-0', 'flow-change-text-1']]);
   await press('flow-change-cancel-0');
   assert.deepEqual([session.draft, count('flow-arc-review-repair'), count('flow-sheet'), calls, await tree(root)], [[], 0, 0, [], before]);
+});
+
+test('on the five shipped pages a return line and an exit limit are drafted, one change is undone, and one save leaves the bytes the same commands write', async t => {
+  const { root, folder, calls, session, press, type, pick, count } = await opened(t, fivePages);
+  await press('flow-stage-review-repair');
+  await pick('flow-ret', 'review');
+  await press('flow-stage-dev-verify');
+  await type('flow-rounds', '3');
+  await pick('flow-limit', 'ask');
+  await press('flow-bar-undo');
+  assert.deepEqual([session.draft.map(action => action.kind), calls, count('flow-strip-missing'), session.canSave], [['back-to', 'rounds'], [], 0, true]);
+  const drafted = picture(session.workflows);
+  await press('flow-bar-save');
+  await press('flow-sheet-save');
+  assert.deepEqual([calls, session.draft, session.ui.note?.kind], [['save 2'], [], 'done']);
+  const other = join(folder, 'other');
+  await mkdir(other);
+  fivePages(other);
+  de(other, 'loop', 'review', 'repair', '--back-to', 'review');
+  de(other, 'loop', 'dev', 'verify', '--rounds', '3');
+  assert.deepEqual(await pages(root), await pages(other));
+  assert.deepEqual(picture(session.workflows), drafted);
+});
+
+test('a shipped page changed by a command under the draft is not written; keeping the drafted value then saves it over the new reading', async t => {
+  const { root, folder, calls, session, press, type, count } = await opened(t, fivePages);
+  await press('flow-stage-dev-verify');
+  await type('flow-rounds', '3');
+  de(root, 'loop', 'dev', 'verify', '--rounds', '9');
+  const changed = await pages(root);
+  await press('flow-bar-save');
+  await press('flow-sheet-save');
+  assert.deepEqual([calls, count('flow-strip-changed'), session.draft.length, session.canSave, await pages(root)], [['save 1'], 1, 1, false, changed]);
+  await press('flow-strip-compare');
+  assert.deepEqual(session.compareRows.map(row => row.clash), [true]);
+  await press('flow-compare-mine-0');
+  await press('flow-compare-apply');
+  const other = join(folder, 'other');
+  await mkdir(other);
+  fivePages(other);
+  de(other, 'loop', 'dev', 'verify', '--rounds', '9');
+  de(other, 'loop', 'dev', 'verify', '--rounds', '3');
+  assert.deepEqual([calls, session.draft, count('flow-strip-changed'), await pages(root)], [['save 1', 'save 1'], [], 0, await pages(other)]);
 });
 
 test('one save carries the changes left and the digest the reading gave for each page they touch', async t => {

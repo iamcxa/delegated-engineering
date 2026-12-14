@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { flowShown, type FlowAction, type FlowReadResult, type FlowRefusal } from '../shared/flow.ts';
@@ -134,6 +134,14 @@ export class FlowTool {
     const tool = await this.tool();
     if (!('de' in tool)) return { state: 'no-tool', ...tool };
     const project = basename(root);
+    // Hashed before the listing is read: a page that changes in between then fails the digest check of a save.
+    const folders = await readdir(join(root, 'docs')).catch(() => [] as string[]);
+    const hashed = new Map<string, string>();
+    for (const folder of folders) {
+      const path = `docs/${folder}/README.md`;
+      const bytes = await readFile(join(root, path)).catch(() => undefined);
+      if (bytes) hashed.set(path, createHash('sha256').update(bytes).digest('hex'));
+    }
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project };
     const listed = flowShown.parse(JSON.parse(shown.stdout, digits));
@@ -146,7 +154,8 @@ export class FlowTool {
     const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
       .catch(() => ({ exit: 1, stdout: '' }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
-    return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name) };
+    return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name),
+      digests: Object.fromEntries(workflows.flatMap(flow => { const digest = hashed.get(flow.path); return digest ? [[flow.path, digest]] : []; })) };
   }
 
   check(root: string, workflow: string) {

@@ -672,7 +672,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     const out: ReactNode[] = [];
     const count = session.draft.length;
     const unreadable = session.unreadable;
-    if (read?.state === 'no-tool' || (session.ready && session.draft.length > 0 && !session.digests)) {
+    if (read?.state === 'no-tool') {
       out.push(strip('flow-strip-missing', '這個工具缺少它需要的程式', '存不了檔，先把缺的程式補上。', button('flow-strip-help', '看怎麼補上', () => session.setHelp(true), 'plain', 'sm')));
     }
     if (unreadable.length) {
