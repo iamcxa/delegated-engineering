@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('de_dispatch', ROOT / 'bin/de_dispatch.py')
@@ -40,6 +41,17 @@ class DispatchTest(unittest.TestCase):
         fake = self.project / 'spacedock'
         fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[]}'\n")
         self.assertNotEqual(subprocess.run(base + ['--task', 'missing'], capture_output=True).returncode, 0)
+
+    def test_spacedock_bin_without_spacedock_on_path(self):
+        fake = self.project / 'chosen-status'
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[{\"status\":\"build\"}]}'\n")
+        fake.chmod(0o755)
+        with patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'SPACEDOCK_BIN': str(fake)}), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(module.command(ROOT, ['--project', str(self.project), '--role', 'build',
+                                                  '--level', 'medium', '--family', 'codex',
+                                                  '--task', 'example']), 0)
+        self.assertEqual(json.loads(output.getvalue())['labels'], {'task': 'example', 'stage': 'build'})
 
     def test_linked_worktree_uses_main_workflow_state(self):
         main = self.project / 'main'

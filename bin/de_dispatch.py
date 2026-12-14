@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from de_pages import project_cost
+from de_spacedock import binary as spacedock_binary
 
 LEVELS = ('simple', 'medium', 'complex')
 PROVIDERS = {'claude': 'claude', 'codex': 'codex', 'gemini': 'antigravity'}
@@ -165,7 +166,7 @@ def command(plugin_root, args):
             workflow = state_project / 'docs' / name
             if not workflow.is_dir():
                 continue
-            result = subprocess.run(['spacedock', 'status', '--workflow-dir', str(workflow), '--where',
+            result = subprocess.run([spacedock_binary(), 'status', '--workflow-dir', str(workflow), '--where',
                                      f'slug={options.task}', '--fields', 'status', '--json'],
                                     capture_output=True, text=True)
             if result.returncode:
