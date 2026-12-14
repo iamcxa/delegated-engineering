@@ -26,6 +26,8 @@ stages:
       worktree: true
       fresh: true
       feedback-to: build
+      rounds: 2
+      on-limit: rethink
     - name: review
       calls: "review"
       wait: true

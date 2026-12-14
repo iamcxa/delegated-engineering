@@ -7,7 +7,7 @@ entity-label-plural: plans
 trunk: main
 extensions: [progress, product-map]
 state: .spacedock-state
-generated-from: delegated-engineering@0.7.0
+generated-from: delegated-engineering@0.8.0
 input-carries: ["title"]
 input-from: ["person", "learn/proposed"]
 output-results: ["PASSED"]
@@ -25,6 +25,8 @@ stages:
       fresh: true
       gate: true
       feedback-to: cut
+      rounds: 2
+      on-limit: ask
     - name: filed
       terminal: true
       calls: "dev"

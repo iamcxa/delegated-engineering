@@ -14,7 +14,7 @@ HELP = """Usage: de flow <command>
   show [--json] [--keep-going] [root]  print every workflow's stages and lines
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
-  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
+  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
   io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]  set a workflow's input and output
   call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... | --none) [root]  set a stage's hand-off
   check <workflow> [root]  print one line per problem, or ok
@@ -442,7 +442,7 @@ class Refuse(Exception):
 
 LOOP_KEYS = ("feedback-to", "rounds", "on-limit")
 LINK_KEYS = IO_KEYS + CALL_KEYS
-ON_LIMIT = ("ask", "close-rejected")
+ON_LIMIT = ("ask", "rethink", "close-rejected")
 FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
 STAGE_HEADING = re.compile(r"### `([^`]+)`[ \t]*")
@@ -451,7 +451,7 @@ USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
     "loop": "usage: de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] "
-            "[--on-limit ask|close-rejected] [--tell <text>] [root]",
+            "[--on-limit ask|rethink|close-rejected] [--tell <text>] [root]",
     "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
     "call": "usage: de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] "
             "[--on RESULT=stage|next]... | --none) [root]",
@@ -810,6 +810,10 @@ def clause_text(key, value, stage, tell):
         sentence = f"at most {value} returns; after that `on-limit` applies."
     elif value == "ask":
         sentence = "when the returns are used up, stop and ask before any further return."
+    elif value == "rethink":
+        sentence = ("when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one "
+                    "last round on findings that each name their fix, re-align the scope, ask (the council first, "
+                    "PROTOCOL 12) or close the card as rejected.")
     else:
         sentence = "when the returns are used up, close the card as rejected without asking."
     return f"- **{key}:** `{value}`: {sentence}"
@@ -830,7 +834,7 @@ def flow_loop(args):
     if rounds is not None and not re.fullmatch("[1-9][0-9]*", rounds):
         raise Refuse(f"--rounds {quote(rounds)} is not a whole number of 1 or more")
     if on_limit is not None and on_limit not in ON_LIMIT:
-        raise Refuse(f"--on-limit {quote(on_limit)} is not ask or close-rejected")
+        raise Refuse(f"--on-limit {quote(on_limit)} is not ask, rethink or close-rejected")
     if tell is not None:
         if tell.splitlines() != [tell] or not tell.strip():
             raise Refuse("--tell is empty or holds a line break")
@@ -1190,7 +1194,7 @@ def problems_of(root, name):
         if "rounds" in state and not (type(state["rounds"]) is int and state["rounds"] >= 1):
             out.append(f"{relative}: stage {stage}: rounds is not a whole number of 1 or more")
         if "on-limit" in state and state["on-limit"] not in ON_LIMIT:
-            out.append(f"{relative}: stage {stage}: on-limit is not ask or close-rejected")
+            out.append(f"{relative}: stage {stage}: on-limit is not ask, rethink or close-rejected")
         if "calls" in state:
             out += call_problems(root, name, state)
         if "on-result" in state and not ("calls" in state and state.get("wait") is True):
