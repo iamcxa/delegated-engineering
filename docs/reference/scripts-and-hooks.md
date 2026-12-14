@@ -132,13 +132,14 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 ## Hooks
 
-`hooks/hooks.json` registers five commands with `CLAUDE_PLUGIN_ROOT` set.
+`hooks/hooks.json` registers six commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
 | PreToolUse | `Bash\|mcp__paseo__progress_question_ask\|mcp__paseo__paseo_progress` | `scripts/council.py guard` |
 | SessionStart | all | `scripts/learn.py check --hook` |
+| SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
 | PostToolUse | `Bash` | `extensions/progress/sync.py`, then `scripts/learn.py guard --after` |
 
 `scope_check.py guard` is not registered. A change to `hooks/`, `scripts/learn.py` or `workflows/learn/` needs the Captain's first-hand word (PROTOCOL 11). `.githooks/pre-push` is a git hook, enabled per clone with `git config core.hooksPath`; it runs `scripts/private-markers.sh` on every commit the push makes readable.
@@ -146,7 +147,7 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 ## Who calls whom
 
 - Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check blueprint`, `check docs`, `progress`, `dispatch model`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
-- Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py` (see Hooks).
+- Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn`; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py`, call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`) and run `bin/de check rulings` (`learn.py`).
 - `sync.py` also runs `paseo-progress`.
 - `bin/de` calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check blueprint`, `progress`, `blueprint sync`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.
