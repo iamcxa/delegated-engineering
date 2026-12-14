@@ -14,7 +14,7 @@ claims:
 
 - No arguments, `--help` or `-h`: prints the usage and the six exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for any other subcommand (`bp`, `progress`, `map` and `blueprint sync`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for any other subcommand (`bp`, `progress`, `map`, `eval` and `blueprint sync`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -22,6 +22,10 @@ Holds:
 - `--help` states the exit conventions (`test_help_lists_check_exit_convention`) and lists `check version` (`test_help_lists_check_version`).
 
 ## Subcommands
+
+### `de eval check <case> <project>`
+
+Runs the case's `tests/test.sh` with bash in the project directory, setting `REWARD_DIR` to a scratch directory. Reads `reward.txt` there and prints one JSON line with `case`, `pass`, and `detail`. Exit 0 for reward 1, 1 for reward 0, and 2 if the case or project cannot be read or the verifier fails.
 
 ### `de check docs <base>..<head>`
 
