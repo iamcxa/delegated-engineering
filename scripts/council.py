@@ -23,7 +23,10 @@
                                carries `Council: docs/council/<slug>.md` (read from the split-root state checkout
                                `docs/council/.spacedock-state/` when not beside the page) naming a finished card whose `verdict:`
                                and tally both say `his`, or whose `verdict: unavailable` gives a reason under
-                               `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5 or 11
+                               `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5 or 11.
+                               Also refuses a Bash close `spacedock merge guard <slug> --verdict passed [--workflow-dir
+                               <dir>]` of a dev task (its workflow page names stage `learn`) unless `de check handoff`
+                               on its card prints `ok`; any other form of that command it cannot read is refused too
 """
 import hashlib
 import json
@@ -415,7 +418,145 @@ def find_card(cwd, root, ref):
     return root / given
 
 
+MERGE_GUARD = re.compile(r"spacedock\S*\s+merge\s+guard\b")
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+OPERATOR = re.compile(r"[;&|()<>]+")
+
+
+def merge_guard_calls(command):
+    """The words after `spacedock merge guard` of each call in command position: at the start of the line or after
+    a shell operator. A quoted mention is one word and starts nothing; a redirect such as `2>&1` is not an argument."""
+    flat = command.replace("\\\n", " ").replace("\n", " ; ")
+    lexer = shlex.shlex(flat, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    words = list(lexer)
+    calls, start = [], True
+    for i, word in enumerate(words):
+        if OPERATOR.fullmatch(word):
+            start = True
+            continue
+        if start and Path(word).name == "spacedock" and words[i + 1:i + 3] == ["merge", "guard"]:
+            end = i + 3
+            while end < len(words) and not OPERATOR.fullmatch(words[end]):
+                end += 1
+            args = words[i + 3:end]
+            if end < len(words) and re.search(r"[<>]", words[end]) and args and args[-1].isdigit():
+                args = args[:-1]  # the file descriptor of `2>&1`
+            calls.append(args)
+        start = False
+    return calls
+
+
+def close_form(args):
+    """(slug, verdict, rework, workflow dir) of a `merge guard` call, or None for help. Raises ValueError for any
+    form other than the one the contract names (`<slug> --verdict <v> [--workflow-dir <dir>]`, `--rework` too)."""
+    if any(a in ("-h", "--help") for a in args):
+        return None
+    if not args or not SLUG.fullmatch(args[0]):
+        raise ValueError(f"no plain task slug in `{' '.join(args)}`")
+    verdict = wd = None
+    rework, seen, i, rest = False, set(), 0, args[1:]
+    while i < len(rest):
+        flag = rest[i]
+        if flag == "--rework":
+            rework, i = True, i + 1
+        elif flag in ("--verdict", "--workflow-dir") and i + 1 < len(rest) and flag not in seen:
+            seen.add(flag)
+            if flag == "--verdict":
+                verdict = rest[i + 1]
+            else:
+                wd = rest[i + 1]
+            i += 2
+        else:
+            raise ValueError(f"`{flag}` is not a form the close check reads")
+    return args[0], verdict, rework, wd
+
+
+def workflow_dirs(cwd, given):
+    """The workflow folder as the hook's cwd names it, then the same folder in the main checkout, where the
+    split-root state checkout lives."""
+    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    root = Path(top.stdout.strip()) if top.returncode == 0 else cwd
+    wd = (cwd / given).resolve()
+    dirs = [wd]
+    common = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True)
+    if common.returncode == 0:
+        try:
+            dirs.append(Path(common.stdout.strip()).parent / wd.relative_to(root.resolve()))
+        except ValueError:
+            pass
+    return dirs
+
+
+def close_card(cwd, given, slug):
+    """(card, ''): the task's card to check; (None, ''): not the dev workflow, so not checked; (None, why): refused."""
+    dirs = workflow_dirs(cwd, given)
+    pages = [d / "README.md" for d in dirs if (d / "README.md").is_file()]
+    if not pages:
+        return None, f"no workflow page at {given}/README.md, so the close cannot be checked"
+    data = frontmatter(pages[0].read_text(encoding="utf-8")) or {}
+    states = (data.get("stages") or {}).get("states") or []
+    if "learn" not in [s.get("name") for s in states if isinstance(s, dict)]:
+        return None, ""
+    for wd in dirs:
+        base = wd / ".spacedock-state"
+        base = base if base.is_dir() else wd
+        for card in (base / f"{slug}.md", base / "_archive" / f"{slug}.md"):
+            if card.is_file():
+                return card, ""
+    return None, f"{slug}: no task card under {given}, so the close cannot be checked"
+
+
+def close_refusal(args, call):
+    """None when the call may pass; otherwise (2, why)."""
+    form = close_form(args)
+    if form is None:
+        return None
+    slug, verdict, rework, given = form
+    if rework or verdict != "passed":
+        return None  # a rejection or a rework is not the close this check holds
+    cwd = Path(call.get("cwd") or ".").resolve()
+    card, why = close_card(cwd, given or "docs/dev", slug)
+    if why:
+        return 2, why
+    if card is None:
+        return None
+    run = subprocess.run([sys.executable, "-B", str(PLUGIN / "bin/de"), "check", "handoff", str(card)],
+                         capture_output=True, text=True, timeout=60)
+    if run.returncode == 0 and run.stdout.strip() == "ok":
+        return None
+    said = run.stdout.strip() or run.stderr.strip() or f"exit {run.returncode}"
+    return 2, (f"closing {slug} is refused: its scope owes a handoff that no one else has run. `de check handoff` says:\n"
+               f"{said}\nNext step: record `Ran: direction|outcome | <who ran it, not its builder> | <path>` on the card, "
+               "outside `## Scope`, then close again.")
+
+
+def close_guard(call):
+    """(2, why) when a Bash call closes a task whose handoff check does not print ok; (0, '') otherwise. Any failure
+    to read such a close is a refusal, never a pass."""
+    command = (call.get("tool_input") or {}).get("command") if call.get("tool_name") == "Bash" else None
+    if not isinstance(command, str) or not MERGE_GUARD.search(command):
+        return 0, ""
+    try:
+        calls = merge_guard_calls(command)
+    except ValueError:
+        return 2, "a `spacedock merge guard` in this command cannot be read (unbalanced quotes), so it was refused"
+    for args in calls:
+        try:
+            refusal = close_refusal(args, call)
+        except Exception as error:
+            return 2, f"the close `spacedock merge guard {' '.join(args)}` cannot be checked ({type(error).__name__}: {error})"
+        if refusal:
+            return refusal
+    return 0, ""
+
+
 def guard(call):
+    closing = close_guard(call)
+    if closing[0]:
+        return closing
     text = background(call)
     if text is None:
         return 0, ""
