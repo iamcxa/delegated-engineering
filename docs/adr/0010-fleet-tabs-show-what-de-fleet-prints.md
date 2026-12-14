@@ -12,14 +12,14 @@ ADR 0006 read the fleet log through Spacedock's own query inside the Bridge pane
 
 ## Decision
 
-**Words:** 「看守是一個CLI，但它應該要整合到DE這個CLI裡面。然後bridge應該要是看守這個產式跟DE這個CLI的投影」 — the Captain, 2026-12-14 (Progress Q526); the plan carrying this record was signed by his answer A on Q537, 2026-12-14
+**Words:** 「看守是一個CLI，但它應該要整合到DE這個CLI裡面。然後bridge應該要是看守這個產式跟DE這個CLI的投影」 — the Captain, 2026-12-14
 
 **Options considered:**
 - the watcher's commands run as `de fleet ...` and `de fleet status` prints the fleet, from the functions the tick uses; each Fleet tab shows only what a `de fleet` command prints (chosen)
 - keep the panel's own copy of the verdict and add no `de` verb, as ADR 0006 ruled
 - make `de fleet` a bare pass-through to the watcher with no verdict of its own
 
-**Recommended:** the first option, recommended by the plan fleet-roles-blueprint-bridge
+**Recommended:** the first option, recommended in the plan that cut this task
 
 **Protects:**
 - `bin/de_watch.py` — `status` reads the fleet through the tick's own functions and writes nothing
