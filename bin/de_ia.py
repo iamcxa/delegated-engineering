@@ -6,8 +6,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 INDEX = 'docs/ia/README.md'
-DESIGN_LINE = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]+)?Design:[ \t]*(`[^`\n]*|[^`\n]*)')
-SCREEN = re.compile(r'design/([^/]+)')
+DESIGN_LINE = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]+)?Design:[ \t]*([^\n]*)')
+DESIGN_VALUE = re.compile(r'`?design/([A-Za-z0-9._-]+)(?=[/`\s]|$)')
 HEADING = re.compile(r'#{1,6}[ \t].*')
 TABLE_ROW = re.compile(r'\|.*\|[ \t]*')
 MEDIA = re.compile(r'@media[^{};]*\{', re.I)
@@ -20,6 +20,12 @@ class IndexLineError(ValueError):
     def __init__(self, line, reason='the index must be plain table rows'):
         self.line = line
         super().__init__(f'{INDEX} line {line}: {reason}')
+
+
+class CardLineError(ValueError):
+    def __init__(self, path, line):
+        self.line = line
+        super().__init__(f'{path} line {line}: a Design: value must start with design/<folder>')
 
 
 def read(path):
@@ -141,10 +147,12 @@ def screens(root):
     found = set()
     for pattern in ('*.md', '*/index.md', '_archive/*.md', '_archive/*/index.md'):
         for card in root.glob('docs/*/.spacedock-state/' + pattern):
-            for written in DESIGN_LINE.findall(read(card)):
-                screen = SCREEN.match(written.lstrip('`'))
-                if screen:
-                    found.add('design/' + screen.group(1).strip().rstrip('.'))
+            text = read(card)
+            for match in DESIGN_LINE.finditer(text):
+                value = DESIGN_VALUE.match(match.group(1))
+                if not value:
+                    raise CardLineError(card.relative_to(root).as_posix(), text.count('\n', 0, match.start()) + 1)
+                found.add('design/' + value.group(1))
     return sorted(found)
 
 

@@ -111,11 +111,34 @@ class IaTests(unittest.TestCase):
     def test_screens_entries_are_compared_as_a_set_of_folders(self):
         self.write({INDEX: TABLE + '| Search | `design/search, filters`,`design/results page` | 680px |\n'
                                    '| Other | `design/list`  ,  `design/other` | |\n',
-                    'docs/dev/.spacedock-state/a.md': 'Design: `design/search, filters/board.css`\n'
-                                                       'Design: `design/search/board.css`\n'
+                    'docs/dev/.spacedock-state/a.md': 'Design: `design/search/board.css`\n'
                                                        'Design: `design/results page/b.html`\n'
                                                        'Design: `design/list/b.html`\n'})
-        self.assertEqual(self.found(), [('screen', 'design/search')])
+        self.assertEqual(self.found(), [('screen', 'design/results'), ('screen', 'design/search')])
+
+    def test_folder_with_trailing_period_is_its_own_screen(self):
+        self.write({INDEX: TABLE + '| Search | `design/search.` | 680px |\n',
+                    'docs/dev/.spacedock-state/search.md': 'Design: `design/search./board.css`\n',
+                    'design/search./board.css': RULE})
+        self.assertEqual(self.found(), [])
+        self.write({INDEX: TABLE + '| Search | `design/search` | 680px |\n'})
+        self.assertEqual(self.found(), [('screen', 'design/search.')])
+
+    def test_a_design_value_not_in_the_form_exits_two(self):
+        self.write(PRODUCT)
+        for name, value, line in (
+            ('a placeholder', 'none', 1),
+            ('an approved-path placeholder', '<approved path>', 1),
+            ('a comma after the folder', '`design/search, filters/board.css`', 1),
+            ('no folder', '`design/`', 1),
+            ('no value', '', 1),
+        ):
+            with self.subTest(name=name):
+                self.write({CARD: f'Design: `design/list/board.html`\nDesign: {value}\n'})
+                with self.assertRaises(ia.CardLineError) as raised:
+                    self.found()
+                self.assertEqual(raised.exception.line, 2)
+                self.assertEqual(self.run_de(str(self.root)).returncode, 2)
 
     def test_a_table_without_a_screens_column_exits_two(self):
         self.write(PRODUCT)
@@ -199,15 +222,14 @@ class IaTests(unittest.TestCase):
                     STYLE: '@media (min-width: 1099.0px) { a {} }\n@media (min-width: 1099.5px) { a {} }\n'})
         self.assertEqual(self.found(), [('breakpoint', STYLE, '1099.5')])
 
-    def test_a_design_path_is_read_whole_before_its_first_folder(self):
+    def test_a_design_value_ends_its_folder_at_a_delimiter(self):
         self.write({INDEX: TABLE + '| Search | `design/search` | 680px |\n',
                     CARD: 'Design: `design/search filters/board.css`\n'
                           'Design: design/results page/mock.html#v1 (draft)\n'
                           'Design: `design/search/board.css` and `design/other/b.css`\n'
                           'Design: `design/unclosed folder/board.css\n'})
-        self.assertEqual(self.found(), [('screen', 'design/results page'),
-                                        ('screen', 'design/search filters'),
-                                        ('screen', 'design/unclosed folder')])
+        self.assertEqual(self.found(), [('screen', 'design/results'),
+                                        ('screen', 'design/unclosed')])
 
     def test_commented_out_media_rule_does_not_create_breakpoint(self):
         self.write({**PRODUCT, INDEX: FULL,
@@ -246,13 +268,13 @@ class IaTests(unittest.TestCase):
         self.write({
             INDEX: '',
             CARD: '  Design: design/indented/mock.html#v1 (yes)\n- Design: design/bulleted.\n'
-                  'Design: none\nDesign: <approved path>\nThe `Design:` line names design/prose/\n',
+                  'The `Design:` line names design/prose/\n',
             'docs/plan/.spacedock-state/_archive/old.md': 'Design: design/archived\n',
             'docs/dev/.spacedock-state/grouped/index.md': 'Design: design/folder-card\n',
             'docs/dev/.spacedock-state/card/walk/1.md': 'Design: design/example.html\n',
         })
         self.assertEqual(self.found(), [('screen', 'design/archived'),
-                                        ('screen', 'design/bulleted'),
+                                        ('screen', 'design/bulleted.'),
                                         ('screen', 'design/folder-card'),
                                         ('screen', 'design/indented')])
 
@@ -300,16 +322,16 @@ class IaScreenNames(unittest.TestCase):
             index.write_text(self.TABLE + f'| Search | `{indexed}` | 680px |\n', encoding='utf-8')
             run = subprocess.run([str(ROOT / 'bin/de'), 'check', 'ia', str(root)],
                                  capture_output=True, text=True)
-            self.assertEqual((run.returncode, run.stdout.splitlines(), run.stderr),
-                             (1, [f'screen no entry: {missing}'], ''))
+            expected = (0, ['ok'], '') if missing is None else (1, [f'screen no entry: {missing}'], '')
+            self.assertEqual((run.returncode, run.stdout.splitlines(), run.stderr), expected)
 
     def test_index_entry_for_longer_name_does_not_cover_shorter_screen(self):
         self.check_missing(('design/search/board.css', 'design/search filters/board.css'),
                            indexed='design/search filters', missing='design/search')
 
-    def test_design_path_to_spaced_folder_preserves_whole_name(self):
+    def test_a_card_folder_ends_at_its_first_space(self):
         self.check_missing(('design/search/board.css', 'design/search filters'),
-                           indexed='design/search', missing='design/search filters')
+                           indexed='design/search', missing=None)
 
 
 if __name__ == '__main__':
