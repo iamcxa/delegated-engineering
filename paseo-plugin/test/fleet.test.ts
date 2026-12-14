@@ -194,3 +194,34 @@ test('a host with a schedules folder and no watcher state folder gets the schedu
   assert.deepEqual([page.source, page.schedules?.items.map(item => item.id), page.failed?.map(entry => entry.includes('projects.json'))],
     ['not-found', ['s1'], [true]]);
 });
+
+async function fleetPrinting(t: TestContext, root: string, row: Record<string, unknown>) {
+  const folder = await mkdtemp(join(tmpdir(), 'fleet-printing-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, 'paseo-plugin'));
+  await mkdir(join(folder, 'bin'));
+  await writeFile(join(folder, 'paseo-plugin', 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  const printed = { projects: [{ root, stopped_minutes: 30, workflows: ['dev'], open: null, closed: null, no_seat: null, council: null, failed: [], ...row }], tick: null, schedules: null, failed: [] };
+  await writeFile(join(folder, 'bin', 'de'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(printed)}\nEOF\n`, { mode: 0o700 });
+  await fleetTools(t);
+  setEnv(t, { FLEET_TEST_PLUGIN: join(folder, 'paseo-plugin') });
+  return endpoint([root]);
+}
+
+test('a council container of the wrong type is that command\'s named failure, not a TypeError', async t => {
+  const root = await project(t, []);
+  const call = await fleetPrinting(t, root, { council: 'unreadable' });
+  const council = await call(councilCards);
+  assert.deepEqual([council.state, council.cards, council.failed.length], ['found', [], 1]);
+});
+
+test('no_seat counts only the closed rows that were accepted', async t => {
+  const root = await project(t, []);
+  const good = { workflow: 'dev', slug: 'first', owner: null, completed: '2025-01-01', pr: '', verdict: '', title: 'Good' };
+  const bad = { ...good, slug: 'second', title: 77 };
+  const seat = (row: { workflow: string; slug: string }) => ({ workflow: row.workflow, slug: row.slug });
+  const call = await fleetPrinting(t, root, { closed: [good, bad], no_seat: [good, bad].map(seat) });
+  const ledger = await call(fleetLedger);
+  assert.equal(ledger.failed.length, 1);
+  assert.deepEqual([ledger.rows.length, ledger.noSeat], [1, 1]);
+});

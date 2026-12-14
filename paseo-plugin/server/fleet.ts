@@ -67,16 +67,20 @@ function refuseRows(value: unknown) {
   if (!Array.isArray(projects)) return value;
   for (const entry of projects) {
     if (!entry || !Array.isArray(entry.failed)) continue;
-    const kept = (rows: unknown, schema: z.ZodType, workflow?: string) => !Array.isArray(rows) ? rows : rows.filter(row => {
+    const droppedClosed = new Set<string>();
+    const kept = (rows: unknown, schema: z.ZodType, workflow?: string, dropped?: Set<string>) => !Array.isArray(rows) ? rows : rows.filter(row => {
       const parsed = schema.safeParse(row);
       if (parsed.success) return true;
       const issue = parsed.error.issues[0];
       entry.failed.push({ where: `${workflow ?? row?.workflow ?? '?'}:${row?.slug ?? '?'}`, why: `${issue.path.join('.') || 'the card'}: ${issue.message}` });
+      dropped?.add(JSON.stringify([row?.workflow, row?.slug]));
       return false;
     });
     entry.open = kept(entry.open, openRow);
-    entry.closed = kept(entry.closed, closedRow);
-    if (entry.council) entry.council.cards = kept(entry.council.cards, timelineCard, 'council');
+    entry.closed = kept(entry.closed, closedRow, undefined, droppedClosed);
+    if (Array.isArray(entry.no_seat)) entry.no_seat = entry.no_seat.filter((seat: { workflow?: unknown; slug?: unknown } | null) => !droppedClosed.has(JSON.stringify([seat?.workflow, seat?.slug])));
+    // A container of the wrong type is left for the schema, which names it as this command's failure.
+    if (entry.council && typeof entry.council === 'object') entry.council.cards = kept(entry.council.cards, timelineCard, 'council');
   }
   return value;
 }

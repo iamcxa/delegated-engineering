@@ -71,14 +71,19 @@ function clickRef(pattern) { const line = tree().split('\n').find(value => patte
 function text(id) { return evaluate(`document.querySelector(${JSON.stringify(selector(id))})?.innerText ?? ''`); }
 function exists(id) { return evaluate(`!!document.querySelector(${JSON.stringify(selector(id))})`); }
 const panelShown = () => evaluate(`[...document.querySelectorAll('[data-testid="watcher-panel"]')].some(e => e.getBoundingClientRect().width > 0)`);
-// The sidebar can appear late, already open or closed by a resize, so take whichever step the page offers.
+// Fleet opens from the Explorer's new-tab menu by test ID; button names are never matched.
+// The Explorer may be closed, so open it first, then the menu, then the Fleet item.
 async function showPanel() {
-  const steps = [/button "[^"]*Fleet[^"]*"/, /button "(?:Open Explorer sidebar|打开[^\"]*资源管理器[^\"]*)"/, /button "(?:Fleet|Watcher activity|看守活動)"/];
+  const menu = '[data-testid="workspace-new-tab-menu-plugin:watcher-activity:activity"]';
+  const newTab = '[data-testid="workspace-explorer-sidebar"] [data-testid="workspace-new-tab-button"]';
   for (let i = 0; i < 20 && !panelShown(); i++) {
     await wait(750);
     if (panelShown()) break;
-    const step = steps.find(pattern => pattern.test(tree()));
-    if (step) try { clickRef(step); } catch { /* The page changed between snapshots; look again. */ }
+    try { browser('click', menu); browser('wait', '[data-testid="watcher-panel"]', '--timeout', '10000'); }
+    catch {
+      try { browser('click', newTab); }
+      catch { try { browser('click', '[data-testid="workspace-explorer-toggle"]'); } catch { /* The page changed between steps; look again. */ } }
+    }
   }
   assert(panelShown(), `The watcher panel did not open:\n${tree().split('\n').filter(line => /button|tab /.test(line) && !/Usage/.test(line)).join('\n')}`);
 }
