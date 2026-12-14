@@ -186,6 +186,15 @@ class Settled(unittest.TestCase):
         put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\n    quote: Q9003 C\n")
         self.assertIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
 
+    def test_an_answer_phrase_does_not_run_past_a_second_answer(self):
+        put(self.root, "docs/council/span.md", "---\ntitle: Span\nstatus: done\nverdict: ruled\nchoice: B\ndecided: 2026-01-08\n---\n\n"
+            "For src/a.py consider Q9003 B and Q9003 C.\n")
+        put(self.root, "docs/dev/span.md", "---\nstatus: done\n---\n\nHis answer C to the earlier question differs from his answer B to Q9003.\n"
+            "His answer B to Q9003 stands.\n")
+        rows = self.rows()
+        self.assertIn("Q9003 B", rows["docs/council/span"])
+        self.assertNotIn("Q9003 C", rows["docs/council/span"])
+
     def test_a_path_with_a_space_is_one_path(self):
         put(self.root, "docs/review/_archive/rv-space.md", "---\nstatus: closed\n---\n\nF1 | r | bug | src/a file.py:3 | `q` | fixed\n")
         self.assertIn("docs/review/rv-space/F1", self.rows("src/a file.py"))
