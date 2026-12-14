@@ -112,7 +112,6 @@ export const bindingFile = (agent: string) => join(home, '.local/state/blueprint
 
 type Agent = { cwd: string; workspaceId?: string; metadata?: Record<string, unknown> };
 
-// The plugin's server with a daemon that knows the given agents and keeps each metadata patch it is sent.
 export function server(agents: Record<string, Agent>, mapPath = map) {
   const handlers = new Map<unknown, (input: any, context: object) => Promise<any>>();
   const hooks = new Map<string, (payload: any, context: object) => Promise<unknown>>();

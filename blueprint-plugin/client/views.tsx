@@ -113,7 +113,6 @@ function questionView(ui: Ui, question: Shown['questions'][number], answering: A
   </>, { id: `question-${question.id}-open`, tone: 'warn' });
 }
 
-// One card's record: the tickets, questions, stuck items, activity and deliverables the Blueprint command printed.
 export function cardView(ui: Ui, record: Shown, answering: Answering) {
   const { name, done, total, skipped, open, stuck, waiting } = summary(record);
   const stuckOn = new Set(stuck.map(item => item.ticket));

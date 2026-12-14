@@ -57,7 +57,6 @@ test('an agent with no maker, and a worker whose maker holds no card, are left u
   assert.deepEqual(patches, []);
   const none = await call(cardRecord, { agentId: 'worker-bare' });
   assert.equal(none.state, 'none');
-  // The pane gets the command's refusal and next step as they are.
   const direct = cli(cwd, 'worker-bare', ['card', 'show', '--json']);
   assert.equal(direct.code, 2);
   assert.deepEqual({ error: (none as any).error, next: (none as any).next }, { error: direct.out!.error, next: direct.out!.next });
@@ -148,7 +147,6 @@ test('an agent in a linked worktree reads the map kept in the main checkout', as
   const { call } = server({ worker: { cwd: linked } }, DEFAULT_MAP);
   const shown = record(await call(cardRecord, { agentId: 'worker', cardId: 'card-main' }));
   assert.equal(shown.record.card.id, 'card-main');
-  // A map of the worktree's own comes first.
   makeMap(join(linked, DEFAULT_MAP), ['card-linked']);
   assert.equal((await call(cardRecord, { agentId: 'worker', cardId: 'card-main' })).state, 'unreadable');
   assert.equal(record(await call(cardRecord, { agentId: 'worker', cardId: 'card-linked' })).record.card.id, 'card-linked');

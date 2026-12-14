@@ -108,7 +108,6 @@ export function mount(file: 'pane.tsx' | 'pill.tsx', name: string, screen: Parti
     screen: at,
     seen,
     render: () => { position = 0; return Component(props()); },
-    // Runs the handler of what is on screen, waits for it, and draws again.
     async press(id: string, event = 'onPress', ...args: unknown[]) {
       position = 0;
       const element = one(Component(props()), id);

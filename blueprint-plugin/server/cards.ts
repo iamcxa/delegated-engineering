@@ -190,7 +190,6 @@ export class Cards {
     return { state: 'refused' as const, error: `${ran.stdout}${ran.stderr}`.trim() || `paseo-progress ended with exit ${ran.exit}` };
   }
 
-  // A worker made by an agent that holds a card is marked with that card; anyone else is left unmarked.
   async mark(paseo: Paseo, created: { id: string; parentAgentId: string | null }) {
     if (!created.parentAgentId) return undefined;
     const card = boundCard(this.machine.home, created.parentAgentId);

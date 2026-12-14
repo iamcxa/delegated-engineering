@@ -5,7 +5,6 @@ export type Layout = {
   tabs: readonly { id: string; panelId: string; params: Readonly<Record<string, string | number | undefined>> }[];
 };
 
-// The agent whose chat is the tab in view; null while another kind of tab is.
 export function focusedAgent(layout: Layout) {
   const tab = layout.tabs.find(item => item.id === layout.focusedTabId);
   return tab?.panelId === 'paseo/agent' && tab.params.agentId !== undefined ? String(tab.params.agentId) : null;
@@ -30,7 +29,6 @@ export function summary(record: Shown) {
 
 export type Read = { data?: CardRecord; isPending?: boolean; isError?: boolean };
 
-// What the composer pill says for an agent: nothing with no card, and a stated text while the record is not there.
 export function pill(read: Read): { label: string; title: string; ready: boolean } | null {
   if (read.isError || read.data?.state === 'unreadable') return { label: 'Blueprint ⚠ 讀不到', title: 'Blueprint：讀不到卡片', ready: false };
   if (!read.data) return read.isPending ? { label: 'Blueprint 讀取中…', title: 'Blueprint：讀取中', ready: false } : null;
@@ -45,7 +43,6 @@ export function matching(cards: readonly Listed[], search: string) {
   return needle ? cards.filter(card => card.text.toLowerCase().includes(needle) || card.id.toLowerCase().includes(needle)) : [...cards];
 }
 
-// The map as an outline: each card under each board that holds it, in the order the list came.
 export function outline(cards: readonly Listed[]) {
   const known = new Set(cards.map(card => card.id));
   const rows: { card: Listed; depth: number }[] = [];
