@@ -1,16 +1,25 @@
 import os
 import re
 import sys
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 
 INDEX = 'docs/ia/README.md'
-DESIGN_LINE = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]+)?Design:[ \t]*`?(design/[\w.-]+)')
-FENCE_OPEN = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
-FENCE_CLOSE = re.compile(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
-MEDIA = re.compile(r'@media[^{};]*\{')
-WIDTH = re.compile(r'(?<![\w-])(?:(?:min|max)-)?width\s*(?::|[<>]=?)\s*(\d+(?:\.\d+)?)px'
-                   r'|(?<![\w.])(\d+(?:\.\d+)?)px(?=\s*[<>]=?\s*width)')
+DESIGN_LINE = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]+)?Design:[ \t]*(`[^`\n]*|[^`\n]*)')
+SCREEN = re.compile(r'design/(?:([^/]+)/|([\w.-]+))')
+HEADING = re.compile(r'#{1,6}[ \t].*')
+TABLE_ROW = re.compile(r'\|.*\|[ \t]*')
+MEDIA = re.compile(r'@media[^{};]*\{', re.I)
+WIDTH = re.compile(r'(?<![\w-])(?:(?:min|max)-)?width\s*(?::|[<>]=?|=)\s*(\d+(?:\.\d+)?)px'
+                   r'|(?<![\w.])(\d+(?:\.\d+)?)px(?=\s*(?:[<>]=?|=)\s*width)', re.I)
+INDEX_WIDTH = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)px(?!\w)', re.I)
+
+
+class IndexLineError(ValueError):
+    def __init__(self, line):
+        self.line = line
+        super().__init__(f'{INDEX} line {line}: the index must be plain table rows')
 
 
 def read(path):
@@ -35,19 +44,18 @@ class CssCollector(HTMLParser):
             self.css.append(data)
 
 
-def strip_css_comments(css):
+def mask_css(css):
     out = []
     quote = None
     i = 0
     while i < len(css):
         ch = css[i]
         if quote:
-            out.append(ch)
             if ch == '\\' and i + 1 < len(css):
-                out.append(css[i + 1])
                 i += 2
                 continue
             if ch in (quote, '\n'):
+                out.append(ch)
                 quote = None
             i += 1
         elif css.startswith('/*', i):
@@ -65,27 +73,25 @@ def strip_css_comments(css):
 def board_css(path):
     text = read(path)
     if path.suffix == '.css':
-        return strip_css_comments(text)
+        return mask_css(text)
     collector = CssCollector()
     collector.feed(text)
     collector.close()
-    return strip_css_comments('\n'.join(collector.css))
+    return mask_css('\n'.join(collector.css))
 
 
 def table_rows(text):
+    """The index's table rows. It holds only headings, blank lines and `|...|` rows; any other line raises."""
     rows = []
-    fence = None
-    for line in text.splitlines():
-        if fence is None:
-            opener = FENCE_OPEN.match(line)
-            if opener and not (opener.group(1)[0] == '`' and '`' in opener.group(2)):
-                fence = opener.group(1)
-            elif line.strip().startswith('|'):
-                rows.append(line)
-        else:
-            closer = FENCE_CLOSE.match(line)
-            if closer and closer.group(1)[0] == fence[0] and len(closer.group(1)) >= len(fence):
-                fence = None
+    for number, line in enumerate(text.split('\n'), 1):
+        line = line.rstrip('\r')
+        if '<!--' in line:
+            raise IndexLineError(number)
+        if not line.strip() or HEADING.fullmatch(line):
+            continue
+        if not TABLE_ROW.fullmatch(line):
+            raise IndexLineError(number)
+        rows.append(line)
     return '\n'.join(rows)
 
 
@@ -93,7 +99,10 @@ def screens(root):
     found = set()
     for pattern in ('*.md', '*/index.md', '_archive/*.md', '_archive/*/index.md'):
         for card in root.glob('docs/*/.spacedock-state/' + pattern):
-            found.update(name.rstrip('.') for name in DESIGN_LINE.findall(read(card)))
+            for written in DESIGN_LINE.findall(read(card)):
+                screen = SCREEN.match(written.lstrip('`'))
+                if screen:
+                    found.add('design/' + (screen.group(1) or screen.group(2)).rstrip('.'))
     return sorted(found)
 
 
@@ -109,10 +118,12 @@ def breakpoints(root):
             if not name.endswith(('.html', '.css')):
                 continue
             path = Path(folder) / name
-            widths = {before or after for prelude in MEDIA.findall(board_css(path))
-                      for before, after in WIDTH.findall(prelude)}
-            found.extend((path.relative_to(root).as_posix(), width) for width in widths)
-    return sorted(found, key=lambda item: (item[0], float(item[1])))
+            widths = {}
+            for prelude in MEDIA.findall(board_css(path)):
+                for before, after in WIDTH.findall(prelude):
+                    widths.setdefault(Decimal(before or after), before or after)
+            found.extend((path.relative_to(root).as_posix(), width) for width in widths.values())
+    return sorted(found, key=lambda item: (item[0], Decimal(item[1])))
 
 
 def findings(root):
@@ -124,10 +135,11 @@ def findings(root):
         index = None
     out = [('no-index',)] if index is None else []
     rows = table_rows(index or '')
+    listed = {Decimal(width) for width in INDEX_WIDTH.findall(rows)}
     out.extend(('screen', screen) for screen in screens(root)
                if not re.search(rf'(?<![\w-]){re.escape(screen)}(?![\w-]|\.\w)', rows))
     out.extend(('breakpoint', board, width) for board, width in breakpoints(root)
-               if not re.search(rf'(?<![\d.]){re.escape(width)}px(?!\w)', rows))
+               if Decimal(width) not in listed)
     return out
 
 

@@ -64,12 +64,65 @@ class IaTests(unittest.TestCase):
         self.assertEqual(self.found(), [('breakpoint', STYLE, '600'),
                                         ('breakpoint', STYLE, '900')])
 
-    def test_mentions_outside_table_do_not_index_screens_or_breakpoints(self):
-        self.write({**PRODUCT, INDEX: FULL + '\nTODO: Add `design/search` and its 650px breakpoint to the table.\n',
-                    'docs/dev/.spacedock-state/search.md': 'Design: design/search/board.html\n',
-                    'design/search/board.css': '@media (max-width: 650px) { main {} }\n'})
-        self.assertEqual(self.found(), [('screen', 'design/search'),
-                                        ('breakpoint', 'design/search/board.css', '650')])
+    def test_anything_but_plain_table_rows_exits_two_naming_the_line(self):
+        self.write(PRODUCT)
+        row = '| Search | design/search | 680px |\n'
+        for name, text, line in (
+            ('prose after the table', FULL + '\nTODO: add `design/search` and 650px.\n', 3),
+            ('fenced example', TABLE + '```md\n' + row + '```\n', 3),
+            ('tilde fence', TABLE + '~~~\n' + row + '~~~\n', 3),
+            ('fence inside a fence', TABLE + '~~~md\n```\n' + row + '```\n~~~\n', 3),
+            ('fence in a list item', '1. Example:\n\n   ```md\n   ' + row + '   ```\n', 1),
+            ('indented code row', TABLE + '    ' + row, 3),
+            ('list item', TABLE + '- Search | design/search | 680px\n', 3),
+            ('comment row', TABLE + '<!--\n' + row + '-->\n', 3),
+            ('comment inside a row', TABLE + '| Search | design/search | 680px <!-- why --> |\n', 3),
+            ('comment in a heading', '# Index <!-- draft -->\n' + TABLE, 1),
+            ('row without its opening pipe', TABLE + 'Search | design/search | 680px |\n', 3),
+            ('row without its closing pipe', TABLE + '| Search | design/search | 680px\n', 3),
+            ('line after a blank line', TABLE + '\n\n    \nnotes\n', 6),
+        ):
+            with self.subTest(name=name):
+                self.write({INDEX: text})
+                with self.assertRaises(ia.IndexLineError) as raised:
+                    self.found()
+                self.assertEqual(raised.exception.line, line)
+                self.assertEqual(self.run_de(str(self.root)).returncode, 2)
+
+    def test_headings_and_blank_lines_are_allowed_in_the_index(self):
+        self.write({**PRODUCT, INDEX: '# Product IA\n\n## Screens\n\n' + TABLE + FULL + '\n'})
+        self.assertEqual(self.found(), [])
+
+    def test_a_css_string_is_not_a_media_rule(self):
+        self.write({**PRODUCT, INDEX: FULL,
+                    STYLE: 'pre::before { content: "@media (max-width: 770px) {"; }\n'
+                           "pre::after { content: '@media (max-width: 880px) {'; }\n"
+                           '@media (min-width: 1099px) { a {} }\n'})
+        self.assertEqual(self.found(), [])
+
+    def test_css_tokens_are_case_insensitive_and_equals_is_a_range(self):
+        self.write({INDEX: '', STYLE: '@MEDIA (MAX-WIDTH: 770PX) { a {} }\n@media (width = 880px) { a {} }\n'
+                                      '@media (900px = width) { a {} }\n'})
+        self.assertEqual(self.found(), [('breakpoint', STYLE, '770'), ('breakpoint', STYLE, '880'),
+                                        ('breakpoint', STYLE, '900')])
+
+    def test_widths_are_compared_as_numbers(self):
+        self.write({**PRODUCT, INDEX: '| list | design/list | 600.0px 1099.50px |\n',
+                    STYLE: '@media (min-width: 1099.5px) { a {} }\n'})
+        self.assertEqual(self.found(), [])
+        self.write({INDEX: '| list | design/list | 600px 1099px |\n',
+                    STYLE: '@media (min-width: 1099.0px) { a {} }\n@media (min-width: 1099.5px) { a {} }\n'})
+        self.assertEqual(self.found(), [('breakpoint', STYLE, '1099.5')])
+
+    def test_a_design_path_is_read_whole_before_its_first_folder(self):
+        self.write({INDEX: TABLE + '| Search | design/search | 680px |\n',
+                    CARD: 'Design: `design/search filters/board.css`\n'
+                          'Design: design/results page/mock.html#v1 (draft)\n'
+                          'Design: `design/search/board.css` and `design/other/b.css`\n'
+                          'Design: `design/unclosed folder/board.css\n'})
+        self.assertEqual(self.found(), [('screen', 'design/results page'),
+                                        ('screen', 'design/search filters'),
+                                        ('screen', 'design/unclosed folder')])
 
     def test_commented_out_media_rule_does_not_create_breakpoint(self):
         self.write({**PRODUCT, INDEX: FULL,
@@ -79,13 +132,6 @@ class IaTests(unittest.TestCase):
                            '@media (min-width: 1099px) { a {} }\n'})
         self.assertEqual(self.found(), [])
         self.assertEqual(self.run_de(str(self.root)).returncode, 0)
-
-    def test_fenced_example_does_not_index_screen_or_width(self):
-        self.write(self.round_two_product(TABLE + ORDERS))
-        expected = [('screen', 'design/shipping'), ('breakpoint', CSS, '680')]
-        self.assertEqual(self.found(), expected)
-        self.write({INDEX: TABLE + ORDERS + '\nExample for later:\n\n```md\n' + TABLE + SHARED + '```\n'})
-        self.assertEqual(self.found(), expected)
 
     def test_quoted_comment_markers_preserve_active_width(self):
         self.write(self.round_two_product(TABLE + SHARED.replace(', 680px', '')))
@@ -133,25 +179,6 @@ class IaTests(unittest.TestCase):
             INDEX: TABLE + '| Navigation | design/orders | 800px |\n',
         })
         return search
-
-    def test_tilde_fence_is_not_closed_by_backtick_line(self):
-        search = self.round_three_product('<title>Search</title>\n')
-        expected = [('screen', 'design/search'), ('breakpoint', search, '680')]
-        self.assertEqual(self.found(), expected)
-        self.write({INDEX: TABLE + '| Navigation | design/orders | 800px |\n'
-                    '\n~~~markdown\n```\n' + TABLE + '| Navigation | design/search | 680px |\n```\n~~~\n'})
-        self.assertEqual(self.found(), expected)
-
-    def test_fence_closes_only_on_same_char_and_at_least_as_long(self):
-        search = self.round_three_product('')
-        expected = [('screen', 'design/search'), ('breakpoint', search, '680')]
-        row = '| Navigation | design/search | 680px |\n'
-        for opener, wrong_closers, closer in (('````', '```\n~~~~\n', '`````'), ('~~~', '```\n', '~~~~')):
-            with self.subTest(opener=opener):
-                self.write({INDEX: TABLE + f'{opener}\n{wrong_closers}{row}{closer}\n| Other | design/orders | 800px |\n'})
-                self.assertEqual(self.found(), expected)
-        self.write({INDEX: TABLE + '```\nx\n```\n' + row})
-        self.assertEqual(self.found(), [])
 
     def test_html_text_and_comments_never_reach_the_css_scan(self):
         search = self.round_three_product('<title>Search: design/*</title>\n<p>see /* here</p>\n')
