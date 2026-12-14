@@ -57,6 +57,7 @@ export type Failure = {
   why: 'tool' | 'run' | 'exit' | 'json' | 'keys' | 'unasked' | 'missing';
   exit?: number;
   detail?: string;
+  stderr?: string;
 };
 export type FleetRead = { fleet: Fleet } | { failed: Failure };
 
@@ -80,7 +81,9 @@ const sentences: Record<Failure['why'], (failure: Failure) => string> = {
   unasked: failure => `section ${failure.detail} was printed without being asked for`,
   missing: failure => `section ${failure.detail} is missing`,
 };
-export const failureText = (failure: Failure) => `de ${failure.command.join(' ')}: ${sentences[failure.why](failure)}`;
+export const failureText = (failure: Failure) => ['de ' + failure.command.join(' '),
+  ...(failure.why !== 'exit' && failure.exit !== undefined ? ['exit ' + failure.exit] : []),
+  sentences[failure.why](failure), ...(failure.stderr ? [failure.stderr] : [])].join(': ');
 
 type Tool = () => Promise<{ de: string } | { why: string }>;
 
@@ -103,13 +106,17 @@ export class FleetCommand {
     if (cached && cached.until > now) return cached.read;
     for (const [entry, value] of this.cache) if (value.until <= now) this.cache.delete(entry);
     const read = this.command(only, root);
-    this.cache.set(key, { until: now + 30_000, read });
+    // A run in flight never expires; the 30 seconds count from when it started.
+    const entry = { until: Infinity, read };
+    this.cache.set(key, entry);
+    const settled = () => { entry.until = now + 30_000; };
+    void read.then(settled, settled);
     return read;
   }
 
   private async command(only: Section, root?: string): Promise<FleetRead> {
     const args = ['fleet', 'status', '--json', '--only', only, ...(root ? ['--root', root] : [])];
-    const failed = (why: Failure['why'], more: Pick<Failure, 'exit' | 'detail'> = {}) => ({ failed: { command: args, why, ...more } });
+    const failed = (why: Failure['why'], more: Pick<Failure, 'exit' | 'detail' | 'stderr'> = {}) => ({ failed: { command: args, why, ...more } });
     const tool = await this.tool();
     if (!('de' in tool)) return failed('tool', { detail: tool.why });
     this.runs += 1;
@@ -119,21 +126,23 @@ export class FleetCommand {
     } catch (error) {
       return failed('run', { detail: error instanceof Error ? error.message.split('\n')[0] : String(error) });
     }
-    if (ran.exit !== 0) return failed('exit', { exit: ran.exit, detail: ran.stderr.trim().split('\n')[0] });
+    const line = ran.stderr.trim().split('\n')[0];
+    if (ran.exit !== 0) return failed('exit', { exit: ran.exit, detail: line });
+    const said = { exit: ran.exit, ...(line ? { stderr: line } : {}) };
     let value: unknown;
     try {
       value = JSON.parse(ran.stdout);
     } catch {
-      return failed('json');
+      return failed('json', said);
     }
     const parsed = fleet.safeParse(value);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      return failed('keys', { detail: `${issue.path.join('.') || 'the top'}: ${issue.message}` });
+      return failed('keys', { ...said, detail: `${issue.path.join('.') || 'the top'}: ${issue.message}` });
     }
     for (const section of sections) {
       if (held[section](parsed.data).some(part => (part === null) === (section === only)))
-        return failed(section === only ? 'missing' : 'unasked', { detail: section });
+        return failed(section === only ? 'missing' : 'unasked', { ...said, detail: section });
     }
     return { fleet: parsed.data };
   }

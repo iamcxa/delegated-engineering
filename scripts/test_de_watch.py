@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -420,11 +421,12 @@ class Fleet(unittest.TestCase):
         stopped = self.cards(fleet)[("dev", "stopped")]
         self.assertIn("paseo ls", [f["where"] for f in fleet["failed"]])
         self.assertEqual((stopped["worker"], stopped["first_officer"]), (None, None))
-        self.assertEqual((stopped["pr"], stopped["pr_missing"]), ({"number": 7, "state": None, "draft": None}, "prNoState"))
+        self.assertEqual((stopped["pr"], stopped["pr_missing"]), (None, "prNoState"))
         self.tools["gh"] = {}
         self.save_tools()
         _, fleet = self.read()
-        self.assertEqual(self.cards(fleet)[("dev", "stopped")]["pr_missing"], "prReadFailed")
+        stopped = self.cards(fleet)[("dev", "stopped")]
+        self.assertEqual((stopped["pr"], stopped["pr_missing"]), (None, "prReadFailed"))
         self.assertIn("gh pr view 7", [f["where"] for f in fleet["projects"][0]["failed"]])
 
     def test_only_reads_one_section_and_leaves_the_others_null(self):
@@ -503,6 +505,39 @@ class Fleet(unittest.TestCase):
         (self.state / "heartbeat.json").symlink_to(self.state / "elsewhere.json")
         self.assertEqual(self.health()["tick"]["state"], "unreadable")
 
+    def test_a_project_key_outside_the_format_is_reported_and_the_project_is_still_read(self):
+        page = self.config / "projects.json"
+        rows = json.loads(page.read_text())
+        rows[0].update(notify_host="local", stopped_minutes=30, unacted_minutes=60, progress_workspace="wks_0123456789abcdef")
+        self.projects(rows)
+        self.assertEqual(self.status("--only", "health")["failed"], [])
+        rows[0]["mystery"] = True
+        self.projects(rows)
+        fleet = self.status("--only", "open")
+        self.assertEqual([f["where"] for f in fleet["failed"]], [str(page) + " entry 0"])
+        self.assertTrue(fleet["projects"][0]["open"])
+
+    def test_a_card_time_that_is_not_an_instant_refuses_that_card_only(self):
+        w, _ = self.read()
+        run = w.run_in
+
+        for field in ("time", "fileUpdated", "treeUpdated"):
+            def corrupt(cwd, argv, **kwargs):
+                rc, out, err = run(cwd, argv, **kwargs)
+                if "--cards" in argv:
+                    data = json.loads(out)
+                    card = next(c for c in data["cards"] if c["slug"] == "stopped")
+                    (card["steps"][-1] if field == "time" else card)[field] = "not-a-timestamp"
+                    out = json.dumps(data)
+                return rc, out, err
+
+            with patch.object(w, "run_in", corrupt):
+                fleet = de_watch.read_fleet(w, NOW, only="open")
+            self.assertIn("dev:stopped", [f["where"] for f in fleet["projects"][0]["failed"]], field)
+            rows = self.cards(fleet)
+            self.assertIsNone(rows["dev", "stopped"]["stage_since"], field)
+            self.assertIsNotNone(rows["dev", "moving"]["stage_since"], field)
+
     def test_schedules_are_read_from_the_paseo_folder_and_a_file_outside_the_format_marks_it_incomplete(self):
         schedules = self.status("--only", "schedules")["schedules"]
         self.assertEqual((schedules["state"], schedules["source"], schedules["zone"], schedules["incomplete"]),
@@ -530,11 +565,12 @@ class Fleet(unittest.TestCase):
     def test_a_timeline_card_outside_the_named_keys_is_refused(self):
         good = {"slug": "a", "workflow": "dev", "options": [["A", "one"]], "steps": [
             {"id": "1", "time": "2026-12-10T00:00:00+00:00", "workflow": "dev", "card": "a", "event": "opened", "returned": True}]}
-        self.assertIsNone(de_watch.card_problem(good, de_watch.CARD_TEXT))
+        w = de_watch.load_watcher(ROOT)
+        self.assertIsNone(de_watch.card_problem(w, good, de_watch.CARD_TEXT))
         for bad in ({**good, "mood": "fine"}, {**good, "title": 3}, {**good, "archived": False}, {k: v for k, v in good.items() if k != "steps"},
                     {**good, "steps": [{**good["steps"][0], "event": "exploded"}]}, {**good, "steps": [{**good["steps"][0], "mood": "x"}]},
                     {**good, "options": [["A"]]}, "text"):
-            self.assertTrue(de_watch.card_problem(bad, de_watch.CARD_TEXT), bad)
+            self.assertTrue(de_watch.card_problem(w, bad, de_watch.CARD_TEXT), bad)
 
 
 if __name__ == "__main__":

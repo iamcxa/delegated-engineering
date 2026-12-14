@@ -177,7 +177,7 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
   const page = query.data;
   const source = page?.source;
   const [liveCatalog, setLiveCatalog] = useState<Catalog>([]);
-  const catalog = source === 'fixed' ? liveCatalog : (page?.catalog ?? []);
+  const catalog = source === 'fixed' || source === 'not-found' ? liveCatalog : (page?.catalog ?? []);
   const lastHealth = useRef(page?.health);
   if (page?.health) lastHealth.current = page.health;
   const health = page?.health ?? lastHealth.current;
@@ -202,6 +202,8 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
     ...scheduleQuery.data.schedules,
     items: scheduleQuery.data.schedules.items.filter(item => scheduleInScope(scheduleDerived.inScope, host.id, item.target)),
   };
+  // With no watcher folder the guide stays, and Paseo's own schedules are still listed when the host has any.
+  const schedulesShown = source !== 'not-found' || (!!scheduleQuery.data?.schedules && scheduleQuery.data.schedules.state !== 'missing');
   const healthTrigger = useRef<Control>(null);
   const healthBox = useRef<Control>(null);
   type PointerInput = { nativeEvent?: object };
@@ -344,15 +346,16 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
             </Pressable>
           ))}
         </View>
-        {view === 'schedules' && source !== 'not-found' && scopeControl}
+        {view === 'schedules' && schedulesShown && scopeControl}
       </View>
-      {source === 'fixed' && <LiveAgentNames hostId={host.id} targets={scheduleTargets} onCatalog={setLiveCatalog} />}
+      {(source === 'fixed' || source === 'not-found') && <LiveAgentNames hostId={host.id} targets={scheduleTargets} onCatalog={setLiveCatalog} />}
       {source === 'not-found' && view === 'schedules' && <View testID="watcher-not-found" style={{ padding, gap: 4 }}>
         <Text accessibilityRole="header" style={heading}>{t('sourceNotFound')}</Text>
         <Text style={muted}>{t('expectedPath', { path: page?.expectedPath ?? '' })}</Text>
         <Text style={muted}>{t('installWatcherHint')}</Text>
+        {scheduleQuery.data?.failed?.map(entry => <Text key={entry} testID="watcher-schedules-failed" style={{ ...muted, color: colors.statusWarning }}>{t('fleetReadFailed', { names: entry })}</Text>)}
       </View>}
-      {source !== 'not-found' && view === 'schedules' && <Schedules data={scheduleData} scoped={effectiveChoice !== 'all'} lookupFailed={effectiveChoice !== 'all' ? scheduleFailed : 0} retry={lookups.retry} catalog={catalog} loading={scheduleQuery.isPending || scheduleDerived.looking || schedulesLooking} error={scheduleQuery.isError} theme={theme} layout={layout} host={host} navigation={navigation} />}
+      {schedulesShown && view === 'schedules' && <Schedules data={scheduleData} scoped={effectiveChoice !== 'all'} lookupFailed={effectiveChoice !== 'all' ? scheduleFailed : 0} retry={lookups.retry} catalog={catalog} loading={scheduleQuery.isPending || scheduleDerived.looking || schedulesLooking} error={scheduleQuery.isError} theme={theme} layout={layout} host={host} navigation={navigation} />}
       {(view === 'councilTitle' || view === 'overview' || view === 'ledger') && !councilDetail && <View style={{ zIndex: 3, flexDirection: 'row', marginTop: 6, marginBottom: 10, paddingHorizontal: 16 }}>
         <Dropdown id="council-scope" value={effectiveChoice === 'all' ? 'all' : 'project'}
           label={t('scopeButton', { scope: t(effectiveChoice === 'all' ? 'councilScopeAll' : 'councilScopeHere') })}
@@ -364,7 +367,7 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
       {view === 'ledger' && <LedgerPanel theme={theme} workspaceId={workspaceId} all={effectiveChoice === 'all'} />}
       {(view === 'councilTitle' || councilDetail) && <CouncilPanel theme={theme} workspaceId={workspaceId}
         all={effectiveChoice === 'all'} selection={councilDetail} select={setCouncilDetail} />}
-      {source !== 'not-found' && <View ref={mainHint.surface} testID="watcher-tooltip-surface" collapsable={false} pointerEvents="none"
+      {(source !== 'not-found' || (view === 'schedules' && schedulesShown)) && <View ref={mainHint.surface} testID="watcher-tooltip-surface" collapsable={false} pointerEvents="none"
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
         {mainHint.tip && <Tooltip key={mainHint.tip.text} tip={mainHint.tip} colors={colors} />}
       </View>}

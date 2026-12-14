@@ -30,8 +30,8 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   const box = { borderWidth: 1, borderColor: colors.border, borderRadius: 8 } as const;
   const say = (key: string, args?: object) => (t as (key: string, args: object) => string)(key, args ?? {});
   const reason = (code: string) => say('bridgeReason_' + code);
-  const prText = (card: BridgeCard) => card.pr ? ['PR', `#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined,
-    card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? say('bridgePrUnavailable') : undefined].filter(Boolean).join(' ') : say('bridgeNoPr');
+  const prText = (card: BridgeCard) => card.pr ? ['PR', `#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ')
+    : card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? 'PR ' + say('bridgePrUnavailable') : say('bridgeNoPr');
   const quietParts = (minutes: number) => {
     const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), rest = minutes % 60;
     const parts: [number, string][] = days ? [[days, 'Day'], [hours, 'Hour']] : hours ? [[hours, 'Hour'], [rest, 'Minute']] : [[rest, 'Minute']];

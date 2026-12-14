@@ -18,6 +18,7 @@ SECTIONS = ("open", "closed", "schedules", "health", "council")
 USAGE = "usage: de fleet status [--json] [--only <%s>] [--root <absolute repo path>]" % "|".join(SECTIONS)
 
 # The formats this command reads, each named whole: a key outside its set is refused, never skipped.
+PROJECT_KEYS = {"root", "notify", "notify_host", "workflows", "stopped_minutes", "unacted_minutes", "progress_workspace"}
 HEARTBEAT_KEYS = {"started", "finished", "result", "program"}
 GAP_KEYS = {"from", "to", "minutes", "sent_at", "retired_at", "send_failures"}
 STEP_TEXT = {"id", "time", "workflow", "card", "event", "from", "to", "gate", "decision", "verdict", "choice", "ref", "detail"}
@@ -26,6 +27,7 @@ CARD_TEXT = {"slug", "title", "askedBy", "status", "verdict", "choice", "applied
              "fileUpdated", "treeUpdated"}
 CARD_FLAGS = {"removed", "hasWaiting", "archived"}
 PR_RE = re.compile(r"(?:#|pr-merge:)?([0-9]+)")
+STEP_AND_FILE_TIMES = {"time", "fileUpdated", "treeUpdated"}
 INSTANT_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})")
 
 
@@ -90,6 +92,9 @@ def read_projects(w, fail, asked_root=False):
         if w.stopped_limit(entry) != entry.get("stopped_minutes", w.STOPPED_DEFAULT_MIN):
             fail(where, "project %s: `stopped_minutes` must be a positive number; the tick judges its cards at %d minutes"
                  % (entry["root"], w.STOPPED_DEFAULT_MIN))
+        unknown = sorted(set(entry) - PROJECT_KEYS)
+        if unknown:
+            fail(where, "project %s: keys this command does not know: %s" % (entry["root"], ", ".join(unknown)[:160]))
         kept.append(entry)
     return kept
 
@@ -144,7 +149,7 @@ def instant(w, value):
         return None
 
 
-def card_problem(record, text_keys):
+def card_problem(w, record, text_keys):
     """Why a card row of timeline.py is outside the keys its mode prints, or None."""
     if not isinstance(record, dict):
         return "not an object"
@@ -165,6 +170,10 @@ def card_problem(record, text_keys):
             return "key %r is not one timeline.py prints" % str(key)[:40]
         if not good:
             return "key %r has an unexpected value" % key
+    times = [pair for step in record.get("steps", []) for pair in step.items()]
+    for key, value in times + list(record.items()):
+        if key in STEP_AND_FILE_TIMES and instant(w, value) is None:
+            return "%r is not a time with an offset" % key
     missing = [key for key in ("slug", "options", "steps") if key not in record]
     return "no %s" % missing[0] if missing else None
 
@@ -184,7 +193,7 @@ def read_timeline(w, root, mode, text_keys, top_keys):
         raise w.StepFailed("printed keys other than %s" % ", ".join(sorted(top_keys)))
     good, bad = [], []
     for record in data["cards"]:
-        problem = card_problem(record, text_keys)
+        problem = card_problem(w, record, text_keys)
         if problem:
             slug = record.get("slug") if isinstance(record, dict) else None
             bad.append((record.get("workflow") if isinstance(record, dict) else None, slug if isinstance(slug, str) else "?", problem))
@@ -247,18 +256,17 @@ def card_people(w, project, root, roots, slug, stage, worktree, owner, agents, s
 
 
 def read_pull_request(w, root, number):
-    """({number, state, draft}, None), or ({number, state: None, draft: None}, why) when gh cannot say."""
-    unknown = {"number": number, "state": None, "draft": None}
+    """({number, state, draft}, None, None), or (None, pr_missing, why) when gh cannot say."""
     rc, out, err = w.run_in(root, ["gh", "pr", "view", str(number), "--json", "number,state,isDraft"], timeout=20)
     if rc != 0:
-        return unknown, "prReadFailed", "exit %s: %s" % (rc, (err.strip().splitlines() or [""])[0][:160])
+        return None, "prReadFailed", "exit %s: %s" % (rc, (err.strip().splitlines() or [""])[0][:160])
     try:
         value = json.loads(out)
     except ValueError:
-        return unknown, "prNoState", "printed no JSON"
+        return None, "prNoState", "printed no JSON"
     if not isinstance(value, dict) or set(value) != {"number", "state", "isDraft"} or value["number"] != number \
             or not isinstance(value["state"], str) or not isinstance(value["isDraft"], bool):
-        return unknown, "prNoState", "printed keys other than number, state, isDraft for this pull request"
+        return None, "prNoState", "printed keys other than number, state, isDraft for this pull request"
     return {"number": number, "state": value["state"].lower(), "draft": value["isDraft"]}, None, None
 
 

@@ -62,7 +62,13 @@ export default function contribute(server: PluginServerContext) {
     (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
   server.handle(recent, async (request) => {
     const source = await resolveSource(fixtureDirectory);
-    if (source.kind === 'not-found') return { source: source.kind, expectedPath: source.expectedPath, catalog: [] };
+    if (source.kind === 'not-found') {
+      // Paseo's schedules do not live in the watcher's folder, so they are read without it.
+      const read = request?.schedules ? await fleet.read('schedules') : undefined;
+      return { source: source.kind, expectedPath: source.expectedPath, catalog: [], ...(!read ? {}
+        : 'failed' in read ? { failed: [failureText(read.failed)] }
+          : { schedules: read.fleet.schedules ?? undefined, failed: [...new Set(read.fleet.failed.map(said))] }) };
+    }
     const directory = source.directory;
     const scheduleRead = async () => {
       const delay = source.kind === 'fixture' ? await readFile(join(directory, '.schedule-delay'), 'utf8').catch(() => '') : '';

@@ -96,15 +96,19 @@ test('a command that fails, or prints anything outside the named keys, is a fail
   };
   const line = 'Unknown subcommand. Run de --help.';
   assert.deepEqual(await failed('', 1, line), { command, why: 'exit', exit: 1, detail: line });
-  assert.deepEqual(await failed('usage', 0), { command, why: 'json' });
+  assert.deepEqual(await failed('usage', 0), { command, why: 'json', exit: 0 });
+  assert.deepEqual(await failed('usage', 0, 'first\nsecond'), { command, why: 'json', exit: 0, stderr: 'first' });
+  // The line shown on the tab changes with the exit code and with the tool's own first error line.
+  const shown = async (stderr: string, exit = 0) => failureText({ ...await failed('usage', 0, stderr), exit });
+  assert.equal(new Set([await shown(''), await shown('first'), await shown('second'), await shown('first', 3)]).size, 4);
   const outside = async (value: unknown) => { const { why, detail } = await failed(value); return [why, detail?.split(':')[0]]; };
   assert.deepEqual(await outside({ ...health, mood: 'fine' }), ['keys', 'the top']);
   assert.deepEqual(await outside({ ...health, tick: { ...health.tick, mood: 'fine' } }), ['keys', 'tick']);
   assert.deepEqual(await outside({ ...health, projects: [{ ...health.projects[0], workflows: undefined }] }), ['keys', 'projects.0.workflows']);
-  assert.deepEqual(await failed({ ...health, schedules: { state: 'missing', source: 'default', zone: 'UTC', incomplete: false, items: [] } }),
-    { command, why: 'unasked', detail: 'schedules' });
-  assert.deepEqual(await failed({ ...health, projects: [{ ...health.projects[0], open: [] }] }), { command, why: 'unasked', detail: 'open' });
-  assert.deepEqual(await failed({ ...health, tick: null }), { command, why: 'missing', detail: 'health' });
+  assert.deepEqual(await failed({ ...health, schedules: { state: 'missing', source: 'default', zone: 'UTC', incomplete: false, items: [] } }, 0, 'note'),
+    { command, why: 'unasked', detail: 'schedules', exit: 0, stderr: 'note' });
+  assert.deepEqual(await failed({ ...health, projects: [{ ...health.projects[0], open: [] }] }), { command, why: 'unasked', detail: 'open', exit: 0 });
+  assert.deepEqual(await failed({ ...health, tick: null }), { command, why: 'missing', detail: 'health', exit: 0 });
   assert.deepEqual(await new FleetCommand(async () => ({ why: 'absent' })).read('health'), { failed: { command, why: 'tool', detail: 'absent' } });
 });
 
@@ -138,4 +142,30 @@ test('one section of one root runs the command once in 30 seconds, however many 
   now += 30_001;
   await fleet.read('health');
   assert.equal(fleet.runs, 3);
+});
+
+test('a command still running after 30 seconds is not started again', async t => {
+  const fleet = await fakeDe(t, '{}');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const first = fleet.read('health');
+  now += 30_001;
+  const second = fleet.read('health');
+  await Promise.all([first, second]);
+  assert.equal(fleet.runs, 1);
+});
+
+test('a host with a schedules folder and no watcher state folder gets the schedules the command prints', async t => {
+  await fleetTools(t);
+  const home = await mkdtemp(join(tmpdir(), 'fleet-no-watcher-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  setEnv(t, { HOME: home, PASEO_HOME: join(home, 'paseo'), WATCHER_PREVIEW_FIXTURES: undefined,
+    WATCHER_CONFIG_DIR: join(home, 'config'), WATCHER_INSTALL_STATE: join(home, 'state') });
+  await mkdir(join(home, 'paseo', 'schedules'), { recursive: true });
+  await writeFile(join(home, 'paseo', 'schedules', 'one.json'), JSON.stringify({ id: 's1', prompt: 'run',
+    target: { type: 'agent', agentId: 'a1' }, cadence: { type: 'every', everyMs: 60_000 }, status: 'active', runs: [] }));
+  const page = await endpoint([])(recent, { schedules: true });
+  // With no settings folder either, the command also names the missing project list, and the tab carries it.
+  assert.deepEqual([page.source, page.schedules?.items.map(item => item.id), page.failed?.map(entry => entry.includes('projects.json'))],
+    ['not-found', ['s1'], [true]]);
 });

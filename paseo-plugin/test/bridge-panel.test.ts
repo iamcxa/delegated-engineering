@@ -127,6 +127,11 @@ test('line two is workflow/slug, stage and the PR or no PR, and the time in stag
   const second = (slug: string) => flat(((byId(tree, 'bridge-row-dev-' + slug).props.children as Element[])[1].props.children as Element[])[1]).split(' · ');
   assert.deepEqual(second('a'), ['dev/a', 'build', 'PR #7 OPEN draft']);
   assert.deepEqual(second('b'), ['dev/b', 'verify', say('en', 'bridgeNoPr')]);
+  for (const prMissing of ['prReadFailed', 'prNoState']) {
+    const unread = (await mount(found({ cards: [stopped('a', 45, { pr: undefined, prMissing })] }))).render();
+    assert.equal(flat(((byId(unread, 'bridge-row-dev-a').props.children as Element[])[1].props.children as Element[])[1]).split(' · ')[2],
+      'PR ' + say('en', 'bridgePrUnavailable'), prMissing);
+  }
 });
 
 test('worker and FO each carry a filled dot when running, a hollow dot when idle, then name and state, and a dash when missing', async () => {
@@ -176,18 +181,20 @@ test('a card nobody judged is listed as not judged: never in the Stopped tile, n
   const unjudged = (slug: string) => ({ ...live(slug), stalled: null, quietMinutes: undefined });
   const only = await mount(found({ quietMinutes: null, cards: [unjudged('far'), unjudged('near')] }));
   const [count, label] = byId(only.render(), 'bridge-number-stalled').props.children as Element[];
-  assert.deepEqual([flat(count), flat(label)], ['0', 'cards stopped']);
+  assert.deepEqual([flat(count), flat(label)], ['0', say('en', 'bridgeStalledTileNoLimit')]);
   assert.equal(findElements(only.render(), el => el.props.testID === 'bridge-all-clear').length, 0);
   assert.deepEqual(rowIds(only.render()), []);
   const group = () => byId(only.render(), 'bridge-group-unjudged');
-  assert.equal(renderedText(group()), '▸ Cards not judged (2)');
+  const unjudgedRows = () => findElements(only.render(), el => String(el.props.testID ?? '').startsWith('bridge-unjudged-')).map(el => el.props.testID);
+  assert.deepEqual(unjudgedRows(), []);
   activate(group());
-  assert.equal(flat(byId(only.render(), 'bridge-unjudged-dev-far')), 'dev/far · build · not judged');
+  assert.deepEqual(unjudgedRows(), ['bridge-unjudged-dev-far', 'bridge-unjudged-dev-near']);
+  assert.deepEqual(flat(byId(only.render(), 'bridge-unjudged-dev-far')).split(' · '), ['dev/far', 'build', say('en', 'bridgeNotJudged')]);
 
   const mixed = (await mount(found({ cards: [stopped('a', 50), live('b'), unjudged('c')] }), { locale: 'zh-Hant' })).render();
   assert.equal(flat((byId(mixed, 'bridge-number-stalled').props.children as Element[])[0]), '1');
   assert.deepEqual(rowIds(mixed), ['bridge-row-dev-a']);
-  assert.equal(renderedText(byId(mixed, 'bridge-group-unjudged')), '▸ 未判定的卡片（1）');
+  assert.ok(flat(byId(mixed, 'bridge-group-unjudged')).endsWith(say('zh-Hant', 'bridgeNotJudgedGroup', { count: 1 })));
   const clear = (await mount(found({ cards: [live('b'), unjudged('c')] }))).render();
   assert.equal(findElements(clear, el => el.props.testID === 'bridge-all-clear').length, 1);
 });
@@ -207,7 +214,7 @@ test('Unreadable (N) counts unreadable cards and bad waiting fields, and opens o
     unreadableCards: [{ workflow: 'dev', slug: 'bad', reason: 'noFrontmatter' }] });
   const panel = await mount(data);
   const group = () => byId(panel.render(), 'bridge-group-unreadable');
-  assert.equal(renderedText(group()), '▸ Some cards could not be read (2)');
+  assert.ok(flat(group()).endsWith(say('en', 'bridgeUnreadable', { count: 2 })));
   assert.equal(findElements(panel.render(), el => el.props.testID === 'bridge-problem-w').length, 0);
   activate(group());
   const open = panel.render();
