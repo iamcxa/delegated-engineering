@@ -326,11 +326,12 @@ test('the picture of an unsaved change is the picture read back once the same co
   }
 });
 
-test('a return line with no limit is marked on its line, counted on the bar and listed before a save; its own panel does not repeat the heading', async t => {
+test('a return line with no limit is marked on its line, counted on the bar and listed before a save; its own panel names the exits before the tag', async t => {
   const { session, press, count, draw, type, pick } = await opened(t, lined);
   assert.deepEqual([count('flow-problem-release-check'), count('flow-bar-problems')], [1, 1]);
   await press('flow-bar-problem-goto');
-  assert.deepEqual([session.ui.sel, count('flow-exits-title'), count('flow-exits-open')], [{ t: 'ret', wf: 'release', stage: 'check' }, 0, 1]);
+  assert.deepEqual([session.ui.sel, count('flow-exits-title'), count('flow-exits-open')], [{ t: 'ret', wf: 'release', stage: 'check' }, 1, 1]);
+  assert.match(readable(byId(draw(), 'flow-exits-heading')[0]), /^\s*出口[\s\S]*退回線還沒答完/);
   assert.deepEqual(['fail', 'limit', 'pass', 'handover'].map(id => (byId(draw(), `flow-exit-${id}`)[0].props as { 'aria-current'?: boolean })['aria-current']), [true, true, undefined, undefined]);
   await press('flow-panel-whole');
   assert.deepEqual([session.ui.sel?.t, count('flow-exits-title'), count('flow-why')], ['stage', 1, 1]);
@@ -339,24 +340,26 @@ test('a return line with no limit is marked on its line, counted on the bar and 
   assert.deepEqual([count('flow-problem-release-check'), count('flow-bar-problems'), count('flow-exits-open'), count('flow-why')], [0, 0, 0, 0]);
 });
 
-test('every exit shows a limit, a dash where it has none, in the panel and in the full view', async t => {
+test('every exit shows a limit in the panel and in the full view: a dash where it has none, the reason while no count is set', async t => {
   const { press, draw, count, type, pick } = await opened(t, root => { lined(root); de(root, 'add', 'bare'); });
   const limits = () => ['pass', 'fail', 'limit', 'handover'].map(id => readable(byId(draw(), `flow-exit-limit-${id}`)).trim());
-  for (const stage of ['flow-stage-bare-start', 'flow-stage-release-check']) {
+  // 重試用完 says why it cannot be filled until a count is set, and its select is dimmed.
+  const dimmed = () => (byId(draw(), 'flow-limit-value')[0].props.style as { opacity: number }).opacity;
+  for (const [stage, why] of [['flow-stage-bare-start', '選了不過要退回哪裡，才能填'], ['flow-stage-release-check', '填了最多幾次就會生效']]) {
     await press(stage);
-    assert.ok(limits().every(Boolean), limits().join('|'));
     const dash = limits()[0];
-    assert.equal(limits()[2], dash);
+    assert.deepEqual([limits()[2], dimmed()], [why, 0.55]);
+    assert.equal(readable(byId(draw(), 'flow-why')[0]).trim(), why);
     await press('flow-panel-expand');
     assert.deepEqual([count('flow-full'), count('flow-exit-table'), count('flow-panel')], [1, 1, 0]);
     assert.ok(limits().every(Boolean), limits().join('|'));
-    assert.deepEqual([limits()[0], limits()[2]], [dash, dash]);
+    assert.deepEqual([limits()[0], limits()[2], dimmed()], [dash, why, 0.55]);
     await press('flow-full-close');
   }
   await type('flow-rounds', '2');
   await pick('flow-limit', 'ask');
   await press('flow-panel-expand');
-  assert.ok(limits().every(Boolean));
+  assert.deepEqual([limits()[2], dimmed()], [limits()[0], 1]);
   assert.deepEqual([count('flow-card-out-pass'), count('flow-card-out-fail'), count('flow-card-out-limit'), count('flow-card-out-handover'), count('flow-card-in-prev')], [1, 1, 1, 1, 1]);
 });
 
@@ -475,7 +478,13 @@ test('the canvas moves by the drag, grows about its middle, fits the whole pictu
   assert.deepEqual([Math.round(dragged.x - first.x), Math.round(dragged.y - first.y)], [80, 55]);
   await press('flow-zoom-out');
   assert.equal(Math.round(at('flow-stage-dev-build').k * 10), 9);
+  for (let i = 0; i < 8; i += 1) await press('flow-zoom-out');
+  assert.equal(session.ui.k, 0.6);
   await press('flow-zoom-fit');
+  const fitted = session.ui.k;
+  assert.ok(fitted < 0.6, `the five pages fit at ${fitted}`);
+  await press('flow-zoom-out');
+  assert.equal(session.ui.k, fitted, '－ after 適合大小 moved the zoom');
   const world = session.layout.world, k = session.ui.k;
   assert.ok(session.ui.tx >= 0 && session.ui.ty >= 0 && session.ui.tx + world.w * k <= session.size.w + 1 && session.ui.ty + world.h * k <= session.size.h + 1);
   await press('flow-stage-review-closed');

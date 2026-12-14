@@ -1,6 +1,6 @@
 import type { FlowWorkflow } from '../shared/flow.ts';
 
-export const K = { LX: 112, HW: 130, X0: 258, SW: 100, SH: 40, PITCH: 112, TOP: 38, ARC: 30, MH: 54, PADB: 8, HEADW: 740, HEADH: 52, TOP0: 12, TRK: 18, CHIP: 112, PANEL: 326, TAG: 18 } as const;
+export const K = { LX: 112, HW: 130, X0: 258, SW: 100, SH: 40, PITCH: 112, TOP: 38, ARC: 30, MH: 54, PADB: 8, HEADW: 740, HEADH: 52, TOP0: 12, TRK: 18, CHIP: 112, PANEL: 326, TAG: 18, MINZOOM: 0.6 } as const;
 
 export type Point = [number, number];
 export type Box = { x: number; y: number; w: number; h: number };

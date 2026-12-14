@@ -285,14 +285,14 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     return { lines: out, labels };
   }
 
-  function picker(id: string, options: Option[], value: string, onPick: (value: string) => void, off = false) {
+  function picker(id: string, options: Option[], value: string, onPick: (value: string) => void, off = false, dim = false) {
     const openNow = ui.menu === id && !off;
     return (
       <View testID={id}>
         <Pressable testID={`${id}-open`} disabled={off || locked} accessibilityRole="button" aria-expanded={openNow} onPress={() => session.toggleMenu(id)}
           style={{ minHeight: 26, flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: off ? c.border : c.foreground, borderStyle: off ? 'dashed' : 'solid', borderRadius: 4, paddingHorizontal: 8, backgroundColor: c.surface0 }}>
-          <Text testID={`${id}-value`} numberOfLines={1} style={{ ...small, flex: 1, color: off ? c.foregroundMuted : c.foreground }}>{options.find(option => option[0] === value)?.[1] ?? value}</Text>
-          <Text style={{ ...small, color: off ? c.foregroundMuted : c.foreground }}>▾</Text>
+          <Text testID={`${id}-value`} numberOfLines={1} style={{ ...small, flex: 1, color: off ? c.foregroundMuted : c.foreground, opacity: dim ? 0.55 : 1 }}>{options.find(option => option[0] === value)?.[1] ?? value}</Text>
+          <Text style={{ ...small, color: off ? c.foregroundMuted : c.foreground, opacity: dim ? 0.55 : 1 }}>▾</Text>
         </Pressable>
         {openNow && (
           <View style={{ borderWidth: 1.5, borderTopWidth: 0, borderColor: c.foreground, borderBottomLeftRadius: 4, borderBottomRightRadius: 4, backgroundColor: c.surface0 }}>
@@ -339,7 +339,8 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       </View>
     );
     const limPick = picker('flow-limit', [...(file?.['on-limit'] === undefined ? [['', '未設定'] as Option] : []), ['ask', limitWords.ask], ['close-rejected', limitWords['close-rejected']]],
-      stage['on-limit'] ?? '', value => session.pickLimit(value as '' | 'ask' | 'close-rejected'), noround);
+      stage['on-limit'] ?? '', value => session.pickLimit(value as '' | 'ask' | 'close-rejected'), noround, noround);
+    const limNote = noround ? <Text testID="flow-limit-why" style={quiet}>{why}</Text> : none;
     const handTo = picker('flow-hand', [['', '未設定'], ...(calls ? [[calls, flowTitle(calls)] as Option] : [])], calls ?? '', () => {}, true);
     const option = (on: boolean, label: string) => <Text style={{ ...quiet, paddingVertical: mode === 'full' ? 1 : 2 }}>{on ? '◉' : '◯'} {label}</Text>;
     const waitMode = <View testID="flow-wait">{option(!!calls && waits, '等結果')}{option(!!calls && !waits, '交出去就結束')}</View>;
@@ -360,7 +361,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     );
     const heading = (lit !== 'ret' || open) && (
       <View testID="flow-exits-heading" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 6, paddingBottom: 3, borderBottomWidth: 1, borderColor: c.border }}>
-        {lit !== 'ret' && <Text testID="flow-exits-title" style={strong}>出口</Text>}
+        <Text testID="flow-exits-title" style={strong}>出口</Text>
         {open && tag('退回線還沒答完', true, 'flow-exits-open')}
       </View>
     );
@@ -383,7 +384,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
             {row('head', '結果', '去哪裡', '限制', true)}
             {row('pass', '通過', <Text style={quiet}>{passTo}</Text>, none)}
             {row('fail', named('不過', mark('fail', 'ret', 'max')), retPick, max)}
-            {row('limit', named('重試用完', mark('limit', 'lim')), limPick, none)}
+            {row('limit', named('重試用完', mark('limit', 'lim')), limPick, limNote)}
             {row('handover', '交給別的流程', handTo, waitMode)}
             {results.map(result => row(`result-${result}`, <Text style={{ ...quiet, paddingLeft: 8 }}>回『{result}』</Text>, resultPick(result), none))}
           </View>
@@ -410,7 +411,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
         {hint}
         {block('pass', '通過', null, <Text style={quiet}>{passTo}</Text>, none, false)}
         {block('fail', '不過', mark('fail', 'ret', 'max'), retPick, max, lit === 'ret', [0, 3])}
-        {block('limit', '重試用完', mark('limit', 'lim'), limPick, none, lit === 'ret', [0, 3])}
+        {block('limit', '重試用完', mark('limit', 'lim'), limPick, limNote, lit === 'ret', [0, 3])}
         {block('handover', '交給別的流程', null, handTo, (
           <View>
             {waitMode}

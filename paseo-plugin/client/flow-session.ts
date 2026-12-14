@@ -440,7 +440,8 @@ export class FlowSession {
   setSize(w: number, h: number) { if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; this.changed(); } }
   private get clear() { return this.panelOpen ? this.size.w - K.PANEL : this.size.w; }
   zoomTo(k: number) {
-    const next = Math.max(0.3, Math.min(1.6, k)), cx = this.clear / 2, cy = this.size.h / 2;
+    // Below the floor only after 適合大小, and then － must not zoom in.
+    const next = Math.max(Math.min(K.MINZOOM, this.ui.k), Math.min(1.6, k)), cx = this.clear / 2, cy = this.size.h / 2;
     const wx = (cx - this.ui.tx) / this.ui.k, wy = (cy - this.ui.ty) / this.ui.k;
     this.set({ k: next, tx: cx - wx * next, ty: cy - wy * next });
   }
