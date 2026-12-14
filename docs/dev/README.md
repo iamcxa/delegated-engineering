@@ -166,8 +166,4 @@ Shortest path:
 Does not touch:
 Why not shorter:
 Models:
-
-## Past failures
-
-Searched:
 ```
