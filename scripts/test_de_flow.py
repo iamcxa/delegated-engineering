@@ -1422,7 +1422,7 @@ input-carries: ["title", "pr"]
 input-from: ["release/review", "person"]
 output-results: ["PASSED"]
 output-hands-back: "a report"
-description: "One report, read to its end."
+description: "a, b."
 load:
   - file: "${{ plugin }}/PROTOCOL.md"
 on:
@@ -1433,9 +1433,9 @@ on:
   workflow_dispatch: {}
 inputs:
   title:
-    description: "The task, in one line."
+    description: "c, d."
   pr:
-    description: "The pull request."
+    description: "e: f"
 outputs:
   results: ["PASSED"]
   description: "a report"
@@ -1482,12 +1482,12 @@ class FlowPageKeys(unittest.TestCase):
     def test_nested_blocks_are_read_as_data(self):
         root = self.project(passing("title", "pr"))
         flow = stages(root, "inspect")
-        self.assertEqual(flow["description"], "One report, read to its end.")
+        self.assertEqual(flow["description"], "a, b.")
         self.assertEqual(flow["load"], [{"file": "${{ plugin }}/PROTOCOL.md"}])
         self.assertEqual(flow["on"], {"workflow_call": {"from": [{"flow": "release", "step": "review"}]},
                                       "workflow_dispatch": {}})
-        self.assertEqual(flow["inputs"], {"title": {"description": "The task, in one line."},
-                                          "pr": {"description": "The pull request."}})
+        self.assertEqual(flow["inputs"], {"title": {"description": "c, d."},
+                                          "pr": {"description": "e: f"}})
         self.assertEqual(flow["outputs"], {"results": ["PASSED"], "description": "a report"})
         self.assertEqual((flow["stages"][0]["description"], flow["stages"][0]["skills"]),
                          ("Read it.", ["delegated-engineering:review-diff"]))
