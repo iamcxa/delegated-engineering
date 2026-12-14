@@ -179,6 +179,10 @@ class Settled(unittest.TestCase):
         put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\nQ9003 C was proposed.\nHis answer C to Q9003 was withdrawn.\n"
             "    quote: Q9003 C, no answer\nSee Q9003 C.\n")
         self.assertNotIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
+        put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\nThe Captain did not answer C to question Q9003.\n")
+        self.assertNotIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
+        put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\nHis answer C to Progress question Q9003 stands.\n")
+        self.assertIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
         put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\n    quote: Q9003 C\n")
         self.assertIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
 

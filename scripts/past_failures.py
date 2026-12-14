@@ -6,7 +6,7 @@
         Ruling lines come first, the card with the most joined answers first: a council card under `docs/council`
         (`status: done`, `verdict: ruled` or `his`, a `choice:`) that names a given path, with each `Q<n> <letter>`
         it cites that a closed development or review card records as answered (a `quote:` line or
-        `answer <letter> to ... Q<n>`, on a line not saying it was proposed, withdrawn or unanswered), and the
+        `his answer <letter> to ... Q<n>`, on a line not saying it was proposed, withdrawn or unanswered), and the
         cards recording it. Then, newest first: each `LEARNING.md` entry on the trunk whose
         merge commit changed a given file or a file under a given folder and whose `Hurt:` is not `nothing`
         (the first 200 characters of `Hurt:`), and each finding line `F<n> | <source> | <class> |
@@ -42,7 +42,7 @@ NONE = "Past failures: none relevant"
 QUOTED = re.compile(r"[ \t]*quote:[ \t]*['\"]?Q(\d+) ([A-Z])\b")
 UNGIVEN = re.compile(r"propos|withdr|unanswered|not answered|no answer", re.I)
 CITED = re.compile(r"\bQ(\d+) ([A-Z])\b")
-ANSWERED = re.compile(r"\banswer ([A-Z]) to\b[^.;]*?\bQ(\d+)\b")
+ANSWERED = re.compile(r"\b(?i:his) answer ([A-Z]) to\b[^.;]*?\bQ(\d+)\b")
 FINDING = re.compile(r"^(F\d+) \|")
 LOCATION = re.compile(r"([\w./ -]+?)(:\d+(?:-\d+)?)?")
 FINDING_REF = re.compile(r"(.+)/([^/]+)/(F\d+)")
@@ -187,7 +187,7 @@ def names(text, path):
 
 
 def given(line):
-    """The (question number, letter) pairs a line records as answered: a gate's `quote:`, or `answer <letter> to ... Q<n>`."""
+    """The (question number, letter) pairs a line records as answered: a gate's `quote:`, or `his answer <letter> to ... Q<n>`."""
     if UNGIVEN.search(line):
         return []
     quoted = QUOTED.match(line)
