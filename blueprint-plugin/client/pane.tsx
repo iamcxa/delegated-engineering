@@ -43,6 +43,10 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
       : { key, screen: 'own', search: '', selected: null, mode: stored.mode };
   useEffect(() => { if (state !== stored) store(state); }, [key]);
   const set = (change: Partial<PaneState>) => store({ ...state, ...change });
+  // A settling action reads the pane as it is now, not as it was when the action began.
+  const [latest] = useState({ key, state });
+  latest.key = key;
+  latest.state = state;
 
   const agent = useAgent(agentId ?? '', entity => ({ title: entity.title, parent: entity.parentAgentId }));
   const parentTitle = useAgent(agent?.parent ?? '', entity => entity.title);
@@ -112,12 +116,16 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
   };
 
   const change = async (ask: () => Promise<{ state: 'done' } | { state: 'refused'; error: string; next?: string }>, done: string, after: Partial<PaneState>) => {
+    const origin = key;
     setBusy(true);
     setConfirm(null);
     try {
       const result = await ask();
       if (result.state === 'refused') setNotice({ agent: agentId, tone: 'bad', text: result.error, next: result.next });
-      else { setNotice({ agent: agentId, tone: 'good', text: done }); set(after); }
+      else {
+        setNotice({ agent: agentId, tone: 'good', text: done });
+        if (latest.key === origin) store({ ...latest.state, ...after });
+      }
       await reread();
     } catch (error) {
       setNotice({ agent: agentId, tone: 'bad', text: error instanceof Error ? error.message : String(error) });

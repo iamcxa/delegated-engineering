@@ -402,6 +402,31 @@ test('a failed refresh shows its error and a retry while the cached record stays
   assert.equal(all(shown, 'card-card-b').length, 1);
 });
 
+test('a binding RPC that settles after focus moved leaves another agent’s open card detail in place', async () => {
+  let finish!: (value: unknown) => void;
+  const reply = new Promise(resolve => { finish = resolve; });
+  const pane = mount('pane.tsx', 'BlueprintPanel', {
+    layout: { focusedTabId: 'tab-one', tabs: [agentTab('one'), agentTab('two')] }, agents: { one: fo, two: fo },
+    reads: {
+      'blueprint/record/one/': { data: recordOf('card-a') },
+      'blueprint/record/two/': { data: { state: 'none', origin: 'none', error: 'No binding' } },
+      'blueprint/list/two': { data: { state: 'listed', map: 'Map', cards } },
+      'blueprint/record/two/card-c': { data: recordOf('card-c', {}, false) },
+    },
+    replies: { 'card.unbind': reply },
+  });
+  pane.render();
+  await pane.press('unbind');
+  const pending = pane.press('confirm-unbind');
+  focus(pane, 'two');
+  await pane.press('pick-card');
+  assert.equal(all(await pane.press('list-row-card-c'), 'card-card-c').length, 1);
+  finish({ state: 'done' });
+  const final = await pending;
+  assert.equal(pane.seen.rpc[0].input.agentId, 'one');
+  assert.equal(all(final, 'card-card-c').length, 1, 'a late success closed agent two’s open card detail');
+});
+
 test('a binding result shows only for the agent it was made for, even when it arrives after focus moved', async () => {
   const pane = twoAgents({ 'card.unbind': { state: 'refused', error: 'one-only-refusal', next: 'one-only-next' } });
   pane.render();
