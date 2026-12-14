@@ -1,0 +1,223 @@
+"""Score eval runs from ledgers and local provider records."""
+import collections
+import datetime as dt
+import glob
+import json
+import os
+from pathlib import Path
+
+FIELDS = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens')
+
+
+def lines(path):
+    with open(path, encoding='utf-8') as stream:
+        for number, line in enumerate(stream, 1):
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f'{path}:{number}: invalid JSON') from exc
+
+
+def one(pattern, what):
+    found = sorted(glob.glob(pattern, recursive=True))
+    if len(found) != 1:
+        raise ValueError(f'{what}: expected one record, found {len(found)}')
+    return Path(found[0])
+
+
+def price(usage, rates):
+    return sum(usage.get(k, 0) * rates[k] for k in FIELDS) / 1_000_000
+
+
+def rate(model, usage, prices):
+    matches = [v for k, v in prices['models'].items() if k in model.lower()]
+    if len(matches) != 1:
+        raise ValueError(f'no unique price for model {model}')
+    entry = matches[0]
+    if 'threshold' in entry:
+        n = sum(usage.get(k, 0) for k in FIELDS[:3])
+        return entry['above'] if n > entry['threshold'] else entry['at_or_below']
+    return entry
+
+
+def timestamp(value):
+    return dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+
+def merge_intervals(intervals):
+    merged = []
+    for start, end in sorted(intervals):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def session_events(files):
+    for path in files:
+        yield from lines(path)
+
+
+def session_time(events, provider):
+    times, pending, blocked = [], {}, []
+    for e in events:
+        if not e.get('timestamp'):
+            continue
+        t = timestamp(e['timestamp']); times.append(t)
+        m = e.get('message') or {}; p = e.get('payload') or {}
+        content = m.get('content') if isinstance(m, dict) else None
+        if provider == 'claude' and isinstance(content, list):
+            for c in content:
+                if c.get('type') == 'tool_use': pending[c['id']] = t
+                if c.get('type') == 'tool_result' and c.get('tool_use_id') in pending:
+                    blocked.append((pending.pop(c['tool_use_id']), t))
+        if provider == 'codex' and e.get('type') == 'response_item':
+            if p.get('type') in ('function_call', 'custom_tool_call'): pending[p['call_id']] = t
+            if p.get('type') in ('function_call_output', 'custom_tool_call_output') and p.get('call_id') in pending:
+                blocked.append((pending.pop(p['call_id']), t))
+    return times, [(a, b) for a, b in blocked if (b-a).total_seconds() > 60]
+
+
+def claude(files, prices):
+    messages = {}
+    for e in session_events(files):
+        m = e.get('message') or {}; u = m.get('usage') if isinstance(m, dict) else None
+        if u and m.get('model') != '<synthetic>':
+            key = m.get('id') or e.get('uuid')
+            if not key: raise ValueError('Claude usage has no message id')
+            messages[key] = (m.get('model'), u)
+    if not messages: raise ValueError('Claude transcript has no usage')
+    models = {}; base = advisor = 0.0
+    for model, u in messages.values():
+        if not model: raise ValueError('Claude usage has no model')
+        counter = models.setdefault(model, collections.Counter())
+        for k in FIELDS: counter[k] += u.get(k, 0)
+        base += price(u, rate(model, u, prices))
+        for iteration in u.get('iterations') or []:
+            if iteration.get('type') == 'advisor_message':
+                advisor += price(iteration, prices['advisor'])
+    return models, base, advisor
+
+
+def codex(files):
+    models = collections.defaultdict(collections.Counter)
+    for path in files:
+        model = None; last = None
+        for e in lines(path):
+            p = e.get('payload') or {}
+            if e.get('type') == 'turn_context' and p.get('model'): model = p['model']
+            usage = (p.get('info') or {}).get('total_token_usage')
+            if usage: last = usage
+        if last:
+            for key, value in last.items():
+                if isinstance(value, (int, float)): models[model or 'unknown'][key] += value
+    if not models: raise ValueError('Codex rollouts have no token usage')
+    return models
+
+
+def blocked_wall(sessions):
+    # A wall interval is blocked only while every session active then is waiting.
+    boundaries = sorted({t for start, end, waits in sessions for t in (start, end, *(v for pair in waits for v in pair))})
+    result = []
+    for a, b in zip(boundaries, boundaries[1:]):
+        active = [(start, end, waits) for start, end, waits in sessions if start <= a and b <= end]
+        if active and all(any(x <= a and b <= y for x, y in waits) for _, _, waits in active):
+            result.append((a, b))
+    return merge_intervals(result)
+
+
+def score_arm(ledger, extra, roots, prices, case):
+    entries = list(lines(ledger)); agents = {}
+    for e in entries:
+        if e.get('agentId') and (e.get('event') == 'dispatch' or (e.get('event') == 'done' and e.get('seat') in ('fo', 'first-officer'))):
+            agent = e['agentId']; seat = e.get('seat') or 'unknown'
+            if agent in agents and agents[agent] != seat: raise ValueError('agent has conflicting seats')
+            agents[agent] = seat
+    for item in extra:
+        if item['agentId'] in agents and agents[item['agentId']] != item['seat']: raise ValueError('agent has conflicting seats')
+        agents[item['agentId']] = item['seat']
+    if not agents: raise ValueError(f'{ledger}: no agents')
+    seats = {}; total = advisor = 0.0; all_times = []; sessions = []; missing = []
+    for agent, seat in agents.items():
+        record = json.loads(one(str(roots['paseo'] / '*' / (agent + '*.json')), 'agent').read_text())
+        provider = record['provider']; sid = record['persistence']['sessionId']
+        if provider == 'claude':
+            files = sorted(glob.glob(str(roots['claude'] / 'projects' / '*' / (sid + '.jsonl'))))
+            if not files: raise ValueError('Claude transcript missing')
+            models, base, adv = claude(files, prices); total += base; advisor += adv
+        elif provider == 'codex':
+            files = sorted(glob.glob(str(roots['codex'] / 'sessions' / '**' / ('*' + sid + '*.jsonl')), recursive=True))
+            if not files: missing.append(f'{seat}: Codex primary rollout missing')
+            # Guardian rollouts explicitly name the parent session in session_meta.
+            for path in glob.glob(str(roots['codex'] / 'sessions' / '**' / '*.jsonl'), recursive=True):
+                if path in files: continue
+                with open(path, encoding='utf-8') as stream:
+                    try: meta = json.loads(next(stream))
+                    except (StopIteration, json.JSONDecodeError): continue
+                p = meta.get('payload') or {}
+                if meta.get('type') == 'session_meta' and p.get('parent_thread_id') == sid and p.get('thread_source') == 'guardian_review': files.append(path)
+            models = codex(files) if files else {}
+        else:
+            missing.append(f'{seat}: unsupported provider {provider}')
+            continue
+        target = seats.setdefault(seat, {})
+        for model, counts in models.items():
+            counter = target.setdefault(model, collections.Counter()); counter.update(counts)
+        # Guardian work is accounted for in tokens, not the parent wall-time span.
+        primary = [p for p in files if sid in Path(p).name]
+        times, waits = session_time(session_events(primary), provider)
+        all_times.extend(times)
+        if times: sessions.append((min(times), max(times), merge_intervals(waits)))
+    if not all_times: raise ValueError('no session timestamps')
+    start, end = min(all_times), max(all_times)
+    waits = blocked_wall(sessions)
+    wall = (end-start).total_seconds(); wait = sum((b-a).total_seconds() for a, b in waits)
+    returns = {seat: [e.get('note', '') for e in entries if e.get('event') == 'verdict' and e.get('seat') == seat] for seat in ('verify', 'review')}
+    return {'tokens': seats, 'claude_usd_without_advisor': total, 'claude_usd_with_advisor': total+advisor,
+            'wall_minutes': wall/60, 'blocked_minutes': wait/60, 'net_minutes': (wall-wait)/60,
+            'check': case, 'returns': returns, 'review_findings': returns['review'], 'missing': missing}
+
+
+def score_eval(plugin_root, args):
+    if len(args) != 1: raise ValueError('usage: de eval score <run-dir>')
+    run = Path(args[0]); config = json.loads((run / 'run.json').read_text())
+    home = Path.home(); roots = {'paseo': home / '.paseo' / 'agents', 'claude': home / '.claude', 'codex': home / '.codex'}
+    for key, value in config.get('roots', {}).items():
+        if key not in roots: raise ValueError(f'unknown root {key}')
+        roots[key] = Path(value).expanduser()
+    prices = json.loads((plugin_root / 'evals' / 'prices.yaml').read_text())
+    result = {'price_date': prices['date'], 'case': config.get('case'), 'arms': {}}
+    for name, arm in config['arms'].items():
+        check = arm.get('check')
+        if arm.get('project'):
+            import contextlib, io
+            from de_eval import check_eval
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = check_eval(plugin_root, [str(run / config['case']), str(run / arm['project'])])
+            check = json.loads(output.getvalue())
+            check['exit_code'] = code
+        result['arms'][name] = score_arm(run / arm['ledger'], arm.get('agents', []), roots, prices, check)
+    (run / 'score.json').write_text(json.dumps(result, indent=2) + '\n')
+    return show_eval(plugin_root, [str(run)])
+
+
+def show_eval(plugin_root, args):
+    if len(args) not in (1, 2) or (len(args) == 2 and args[1] != '--learn'): raise ValueError('usage: de eval show <run-dir> [--learn]')
+    data = json.loads((Path(args[0]) / 'score.json').read_text())
+    print(f"Case: {data['case']} | prices: {data['price_date']}")
+    for name, arm in data['arms'].items():
+        print(f"\n{name}: Claude without advisor ${arm['claude_usd_without_advisor']:.2f}; with advisor ${arm['claude_usd_with_advisor']:.2f}")
+        print(f"  minutes: net {arm['net_minutes']:.1f}, wall {arm['wall_minutes']:.1f}, blocked {arm['blocked_minutes']:.1f}")
+        print('  tokens by seat and model: ' + json.dumps(arm['tokens'], sort_keys=True))
+        if arm['missing']: print('  INCOMPLETE: ' + '; '.join(arm['missing']))
+        print('  check: ' + json.dumps(arm['check']))
+        print('  returns: ' + json.dumps(arm['returns']))
+        print('  review findings: ' + json.dumps(arm['review_findings']))
+    if len(args) == 2:
+        print('\nLearning entry draft:')
+        print(f"- Case {data['case']}: compare cost, time and outcomes above; record the finding and its limits.")
+    return 0

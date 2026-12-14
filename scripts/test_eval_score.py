@@ -1,0 +1,85 @@
+import json
+import subprocess
+import tempfile
+import unittest
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+
+ROOT = Path(__file__).resolve().parents[1]
+DE = ROOT / 'bin' / 'de'
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+
+
+def jsonl(path, entries):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(json.dumps(e) + '\n' for e in entries))
+
+
+class Score(unittest.TestCase):
+    def test_score_and_show_from_synthetic_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); run = root / 'run'; run.mkdir()
+            paseo = root / 'agents'; claude = root / 'claude'; codex = root / 'codex'
+            write(paseo / 'workspace' / 'a.json', {'provider': 'claude', 'persistence': {'sessionId': 's1'}})
+            write(paseo / 'workspace' / 'b.json', {'provider': 'codex', 'persistence': {'sessionId': 's2'}})
+            usage = {'input_tokens': 1000000, 'output_tokens': 0, 'iterations': [{'type': 'advisor_message', 'input_tokens': 1000000, 'output_tokens': 0}]}
+            jsonl(claude / 'projects' / 'p' / 's1.jsonl', [
+                {'timestamp': '2026-01-01T00:00:00Z', 'message': {'id': 'm', 'model': 'sonnet', 'usage': usage}},
+                {'timestamp': '2026-01-01T00:01:00Z', 'message': {'id': 'm', 'model': 'opus', 'usage': usage}},
+            ])
+            jsonl(codex / 'sessions' / 'rollout-s2.jsonl', [
+                {'type': 'session_meta', 'timestamp': '2026-01-01T00:00:00Z', 'payload': {}},
+                {'type': 'turn_context', 'timestamp': '2026-01-01T00:00:01Z', 'payload': {'model': 'test-model'}},
+                {'type': 'event_msg', 'timestamp': '2026-01-01T00:01:00Z', 'payload': {'info': {'total_token_usage': {'input_tokens': 10}}}},
+                {'type': 'event_msg', 'timestamp': '2026-01-01T00:02:00Z', 'payload': {'info': {'total_token_usage': {'input_tokens': 20}}}},
+            ])
+            jsonl(codex / 'sessions' / 'guardian.jsonl', [
+                {'type': 'session_meta', 'payload': {'parent_thread_id': 's2', 'thread_source': 'guardian_review'}},
+                {'type': 'turn_context', 'payload': {'model': 'test-model'}},
+                {'type': 'event_msg', 'payload': {'info': {'total_token_usage': {'input_tokens': 7}}}},
+            ])
+            jsonl(run / 'one.jsonl', [{'event': 'dispatch', 'seat': 'build', 'agentId': 'a'}, {'event': 'dispatch', 'seat': 'review', 'agentId': 'b'}, {'event': 'verdict', 'seat': 'review', 'note': 'passed'}])
+            write(run / 'run.json', {'case': 'sample', 'roots': {'paseo': str(paseo), 'claude': str(claude), 'codex': str(codex)}, 'arms': {'one': {'ledger': 'one.jsonl', 'check': {'pass': True}}}})
+            result = subprocess.run([str(DE), 'eval', 'score', str(run)], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('without advisor $4.00; with advisor $12.00', result.stdout)
+            data = json.loads((run / 'score.json').read_text())['arms']['one']
+            self.assertEqual(data['tokens']['build']['opus']['input_tokens'], 1000000)
+            self.assertEqual(data['tokens']['review']['test-model']['input_tokens'], 27)
+            self.assertEqual(data['returns']['review'], ['passed'])
+            self.assertEqual(data['net_minutes'], 2)
+            shown = subprocess.run([str(DE), 'eval', 'show', str(run), '--learn'], text=True, capture_output=True)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn('Learning entry draft:', shown.stdout)
+            self.assertIn('with advisor $12.00', shown.stdout)
+
+    def test_only_simultaneous_blocked_time_is_subtracted(self):
+        from de_eval_score import blocked_wall, timestamp
+        t = [timestamp(f'2026-01-01T00:0{i}:00Z') for i in range(5)]
+        waits = blocked_wall([(t[0], t[4], [(t[1], t[3])]), (t[0], t[4], [(t[2], t[4])])])
+        self.assertEqual(waits, [(t[2], t[3])])
+
+    def test_price_threshold_is_per_message(self):
+        from de_eval_score import rate
+        prices = json.loads((ROOT / 'evals' / 'prices.yaml').read_text())
+        self.assertEqual(rate('haiku', {'input_tokens': 100000}, prices)['input_tokens'], 0.1)
+        self.assertEqual(rate('haiku', {'input_tokens': 100001}, prices)['input_tokens'], 0.5)
+
+    def test_missing_record_fails_without_writing_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            jsonl(run / 'one.jsonl', [{'event': 'dispatch', 'seat': 'build', 'agentId': 'missing'}])
+            write(run / 'run.json', {'roots': {'paseo': str(run / 'none')}, 'arms': {'one': {'ledger': 'one.jsonl'}}})
+            result = subprocess.run([str(DE), 'eval', 'score', str(run)], text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((run / 'score.json').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
