@@ -58,7 +58,7 @@ Desired Outcome
 
 **Tips:**
 - Opportunities come from research, not imagination. Every opportunity should trace back to evidence.
-- Compare solutions for the opportunity, then keep the fewest tasks that deliver the chosen result.
+- Compare solutions for the opportunity, then keep one task per context, as the plan's `cut` rule says.
 - Find the cheapest way to test before building. Update the tree as you learn.
 
 ## Assumption Testing
