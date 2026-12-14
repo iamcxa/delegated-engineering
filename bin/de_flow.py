@@ -1119,7 +1119,6 @@ SENTENCE_END = re.compile(r"(?<=[.!?])[ \t]+")
 
 
 def sentences_of(lines, inside, span):
-    """The sentences of a section: fenced lines left out, wrapped lines joined."""
     blocks, open_block = [], False
     for i in range(span[0] + 1, span[1]):
         line = lines[i].strip()

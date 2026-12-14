@@ -1406,8 +1406,6 @@ class FlowRoute(unittest.TestCase):
 
 
 class ProseAgreesWithTheRoutes(unittest.TestCase):
-    """`check` fails on a sentence that sends a result somewhere the fields do not."""
-
     project = FlowShow.project
     PAGE = ('---\nstages:\n  states:\n    - name: build\n    - name: verify\n      feedback-to: build\n'
             '    - name: learn\n---\n### `build`\n\n### `verify`\n\n%s\n\n### `learn`\n')
