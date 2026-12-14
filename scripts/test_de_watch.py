@@ -113,7 +113,7 @@ class Fleet(unittest.TestCase):
             entities, paths = [], {}
             for slug, stage, quiet, waiting in cards:
                 path = self.root / "docs" / workflow / (slug + ".md")
-                extra = {"stopped": "title: A stopped card\npr: '#7'\n", "moving": "pr: see 12\n", "ruling": "title: A ruling\n"}.get(slug, "")
+                extra = {"stopped": "title: Halted\npr: '#7'\n", "moving": "pr: see 12\n", "ruling": "title: A ruling\n"}.get(slug, "")
                 path.write_text("---\nstatus: %s\n%s%s---\n" % (stage, extra, "waiting: %s\n" % waiting if waiting else ""))
                 git(self.root, "add", str(path))
                 git(self.root, "commit", "-q", "-m", slug, when=NOW - timedelta(minutes=quiet))
@@ -374,7 +374,7 @@ class Fleet(unittest.TestCase):
         _, fleet = self.read()
         cards = self.cards(fleet)
         stopped = cards[("dev", "stopped")]
-        self.assertEqual(stopped["title"], "A stopped card")
+        self.assertEqual(stopped["title"], "Halted")
         self.assertEqual(de_watch.load_watcher(ROOT).parse(stopped["stage_since"]), NOW - timedelta(minutes=300))
         self.assertEqual(stopped["worker"], {"id": "workeragent", "name": "Worker", "status": "idle"})
         self.assertEqual(stopped["first_officer"], {"id": "officeragent", "name": "Officer", "status": "idle"})
@@ -452,7 +452,7 @@ class Fleet(unittest.TestCase):
                      ["--only", "open", "--only", "closed"], ["--all"], ["--json", "--json"]):
             done = subprocess.run([sys.executable, "-B", str(DE), "fleet", "status", *args], env=self.env, capture_output=True, text=True)
             self.assertEqual((done.returncode, done.stdout), (2, ""), args)
-            self.assertIn("usage: de fleet status", done.stderr)
+            self.assertEqual(done.stderr, de_watch.USAGE + "\n")
 
     def health(self, beat=None, gap=None):
         if beat is not None:
