@@ -91,16 +91,12 @@ jobs:
           install_path=$(python3 -c 'import json,sys; print([e["installPath"] for e in json.load(open(sys.argv[1])) if e["id"] == "delegated-engineering@de-next" and e["scope"] == "user"][0])' "$RUNNER_TEMP/previous.json")
           sample="$RUNNER_TEMP/sample"
           mkdir -p "$sample"
-          if [ -f "$install_path/bin/de_pages.py" ]; then
-            "$install_path/bin/de" pages write "$sample"
-          else
-            for w in plan dev review council learn; do
-              mkdir -p "$sample/docs/$w"
-              cp "$install_path/workflows/$w/workflow/README.md" "$sample/docs/$w/README.md"
-              echo ".spacedock-state/" > "$sample/docs/$w/.gitignore"
-            done
-            cp "$install_path/workflows/learn/LEARNING.template.md" "$sample/LEARNING.md"
-          fi
+          for w in plan dev review council learn; do
+            mkdir -p "$sample/docs/$w"
+            cp "$install_path/workflows/$w/workflow/README.md" "$sample/docs/$w/README.md"
+            echo ".spacedock-state/" > "$sample/docs/$w/.gitignore"
+          done
+          cp "$install_path/workflows/learn/LEARNING.template.md" "$sample/LEARNING.md"
           git -C "$sample" init -q -b main
           git -C "$sample" add -A
           git -C "$sample" config user.name ci
