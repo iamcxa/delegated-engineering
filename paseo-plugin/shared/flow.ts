@@ -5,6 +5,7 @@ export const flowNamePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 const name = z.string().regex(flowNamePattern);
 export const roundsPattern = /^[1-9][0-9]*$/;
 const workspaceId = z.string().min(1).max(200);
+const pageDigests = z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/));
 
 export const flowStage = z.looseObject({
   name: z.string(),
@@ -12,6 +13,9 @@ export const flowStage = z.looseObject({
   rounds: z.string().regex(roundsPattern).optional().catch(undefined),
   'on-limit': z.string().optional().catch(undefined),
   tell: z.string().optional().catch(undefined),
+  calls: z.string().optional().catch(undefined),
+  wait: z.boolean().optional().catch(undefined),
+  'on-result': z.array(z.string()).optional().catch(undefined),
 });
 export type FlowStage = z.infer<typeof flowStage>;
 
@@ -20,6 +24,10 @@ export const flowWorkflow = z.object({
   path: z.string(),
   stages: z.array(flowStage),
   lines: z.array(z.unknown()),
+  'input-carries': z.array(z.string()).optional().catch(undefined),
+  'input-from': z.array(z.string()).optional().catch(undefined),
+  'output-results': z.array(z.string()).optional().catch(undefined),
+  'output-hands-back': z.string().optional().catch(undefined),
 });
 export type FlowWorkflow = z.infer<typeof flowWorkflow>;
 
@@ -38,6 +46,8 @@ export const flowRead = defineRpc({
     z.object({
       state: z.literal('shown'), project: z.string(), workflows: z.array(flowWorkflow), unreadable: z.array(flowUnreadable),
       committed: z.array(z.string()),
+      // sha256 of each listed page's bytes as this listing read them, keyed by its path.
+      digests: pageDigests.optional(),
     }),
   ]),
 });
@@ -70,10 +80,11 @@ export const flowAct = defineRpc({
 
 export const flowSave = defineRpc({
   name: 'flow.save',
-  input: z.strictObject({ workspaceId, changes: z.array(flowAction), digests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)) }),
+  input: z.strictObject({ workspaceId, changes: z.array(flowAction), digests: pageDigests }),
   output: z.discriminatedUnion('state', [
     z.object({ state: z.literal('saved'), problems: z.array(z.object({ workflow: z.string(), lines: z.array(z.string()) })) }),
     z.object({ state: z.literal('refused-changed'), pages: z.array(z.object({ path: z.string(), text: z.string() })) }),
     z.object({ state: z.literal('refused-problem'), index: z.number().int(), refusal: flowRefusal }),
   ]),
 });
+export type FlowSaveResult = z.infer<typeof flowSave.output>;
