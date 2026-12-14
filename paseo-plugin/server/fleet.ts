@@ -13,6 +13,7 @@ export type Section = typeof sections[number];
 
 const failure = z.strictObject({ where: z.string(), why: z.string(), code: z.string().optional() });
 const agent = z.strictObject({ id: z.string(), name: z.string().nullable(), status: z.string().nullable() });
+const seat = z.strictObject({ workflow: z.string(), slug: z.string() });
 const openRow = z.strictObject({
   workflow: z.string(), slug: z.string(), stage: z.string(), owner: z.string().nullable(),
   quiet_minutes: z.number().int().nonnegative().nullable(), stopped: z.boolean().nullable(), waiting: z.boolean(),
@@ -37,7 +38,7 @@ const timelineCard = z.strictObject({
 const project = z.strictObject({
   root: z.string(), stopped_minutes: z.number().positive().nullable(), workflows: z.array(z.string()),
   open: z.array(openRow).nullable(), closed: z.array(closedRow).nullable(),
-  no_seat: z.array(z.strictObject({ workflow: z.string(), slug: z.string() })).nullable(),
+  no_seat: z.array(seat).nullable(),
   council: z.strictObject({ adopted: z.boolean(), unreadable: z.number().int().nonnegative(), cards: z.array(timelineCard) }).nullable(),
   failed: z.array(failure),
 });
@@ -67,18 +68,22 @@ function refuseRows(value: unknown) {
   if (!Array.isArray(projects)) return value;
   for (const entry of projects) {
     if (!entry || !Array.isArray(entry.failed)) continue;
-    const droppedClosed = new Set<string>();
-    const kept = (rows: unknown, schema: z.ZodType, workflow?: string, dropped?: Set<string>) => !Array.isArray(rows) ? rows : rows.filter(row => {
+    // A seat list outside its schema is left as printed, so the command's own schema refuses the read.
+    const seatsValid = Array.isArray(entry.no_seat) && z.array(seat).safeParse(entry.no_seat).success;
+    const kept = (rows: unknown, schema: z.ZodType, workflow?: string) => !Array.isArray(rows) ? rows : rows.filter(row => {
       const parsed = schema.safeParse(row);
       if (parsed.success) return true;
       const issue = parsed.error.issues[0];
       entry.failed.push({ where: `${workflow ?? row?.workflow ?? '?'}:${row?.slug ?? '?'}`, why: `${issue.path.join('.') || 'the card'}: ${issue.message}` });
-      dropped?.add(JSON.stringify([row?.workflow, row?.slug]));
       return false;
     });
     entry.open = kept(entry.open, openRow);
-    entry.closed = kept(entry.closed, closedRow, undefined, droppedClosed);
-    if (Array.isArray(entry.no_seat)) entry.no_seat = entry.no_seat.filter((seat: { workflow?: unknown; slug?: unknown } | null) => !droppedClosed.has(JSON.stringify([seat?.workflow, seat?.slug])));
+    entry.closed = kept(entry.closed, closedRow);
+    // The ownerless count is the accepted closed rows without an owner; a rejected row never counts.
+    if (seatsValid && Array.isArray(entry.closed)) {
+      entry.no_seat = entry.closed.filter((row: { owner: string | null }) => row.owner === null)
+        .map((row: { workflow: string; slug: string }) => ({ workflow: row.workflow, slug: row.slug }));
+    }
     // A container of the wrong type is left for the schema, which names it as this command's failure.
     if (entry.council && typeof entry.council === 'object') entry.council.cards = kept(entry.council.cards, timelineCard, 'council');
   }

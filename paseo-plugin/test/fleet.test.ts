@@ -225,3 +225,24 @@ test('no_seat counts only the closed rows that were accepted', async t => {
   assert.equal(ledger.failed.length, 1);
   assert.deepEqual([ledger.rows.length, ledger.noSeat], [1, 1]);
 });
+
+test('a rejected seated closure that shares an accepted ownerless closure\'s identity leaves that closure counted', async t => {
+  const root = await project(t, []);
+  const good = { workflow: 'dev', slug: 'first', owner: null, completed: '2025-01-01', pr: '', verdict: '', title: 'Good' };
+  const bad = { ...good, owner: 'reviewer', title: 77 };
+  const call = await fleetPrinting(t, root, { closed: [good, bad], no_seat: [{ workflow: 'dev', slug: 'first' }] });
+  const ledger = await call(fleetLedger);
+  assert.equal(ledger.failed.length, 1);
+  assert.deepEqual([ledger.rows.map(row => row.slug), ledger.noSeat], [['first'], 1]);
+});
+
+test('an unknown key in a no_seat entry refuses the read even when that entry names a rejected closed row', async t => {
+  const root = await project(t, []);
+  const good = { workflow: 'dev', slug: 'first', owner: null, completed: '2025-01-01', pr: '', verdict: '', title: 'Good' };
+  const bad = { ...good, slug: 'second', title: 77 };
+  const call = await fleetPrinting(t, root, { closed: [good, bad],
+    no_seat: [{ workflow: 'dev', slug: 'first' }, { workflow: 'dev', slug: 'second', unexpected: true }] });
+  const ledger = await call(fleetLedger);
+  assert.deepEqual([ledger.rows.length, ledger.noSeat], [0, 0]);
+  assert.equal(ledger.failed.length, 1);
+});
