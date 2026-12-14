@@ -72,6 +72,22 @@ test('an unbound agent whose map cannot be read is unreadable with the command\'
   assert.deepEqual({ error: (shown as any).error, next: (shown as any).next }, { error: direct.out!.error, next: direct.out!.next });
 });
 
+test('with no path set and no map at the default one the repo is absent; a set path or a broken map is a read failure', async () => {
+  const cwd = worktree();
+  const agents = { 'fo-none': { cwd: join(cwd, 'sub') } };
+  for (const setting of [DEFAULT_MAP, '']) {
+    assert.deepEqual(await server(agents, setting).call(cardRecord, { agentId: 'fo-none' }), { state: 'absent', looked: [join(cwd, DEFAULT_MAP)] });
+  }
+  assert.equal((await server(agents, 'elsewhere/map.json').call(cardRecord, { agentId: 'fo-none' })).state, 'unreadable');
+
+  mkdirSync(join(cwd, DEFAULT_MAP, '..'), { recursive: true });
+  writeFileSync(join(cwd, DEFAULT_MAP), 'not a map');
+  const broken = await server(agents, DEFAULT_MAP).call(cardRecord, { agentId: 'fo-none' });
+  const direct = cli(cwd, 'fo-none', ['card', 'show', '--json'], join(cwd, DEFAULT_MAP));
+  assert.equal(broken.state, 'unreadable');
+  assert.deepEqual({ error: (broken as any).error, next: (broken as any).next }, { error: direct.out!.error, next: direct.out!.next });
+});
+
 test('a bound card the map no longer holds is unreadable, not a missing card', async () => {
   const cwd = worktree();
   assert.equal(cli(cwd, 'fo-gone', ['card', 'use', 'card-c']).code, 0);

@@ -68,12 +68,30 @@ function mainCheckout(root: string) {
 }
 
 // The state checkout that holds the map lives in the main checkout only, so a linked worktree falls back to it.
+const places = (root: string, path: string) => [root, mainCheckout(root)].flatMap(folder => (folder ? [join(folder, path)] : []));
+
+// Anything but "not there" counts as there, so the command gets to say why it cannot read it.
+function present(file: string) {
+  try {
+    statSync(file);
+    return true;
+  } catch (error) {
+    return !['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+  }
+}
+
+// With no path set and no file at the default one the repo does not use Blueprint: returns where it looked.
+export function noMap(cwd: string, setting: string) {
+  if (setting.trim() && setting.trim() !== DEFAULT_MAP) return undefined;
+  const looked = places(gitRoot(cwd), DEFAULT_MAP);
+  return looked.some(present) ? undefined : looked;
+}
+
 export function mapFile(cwd: string, setting: string) {
   const path = setting.trim() || DEFAULT_MAP;
   if (isAbsolute(path)) return path;
   const root = gitRoot(cwd);
-  const main = mainCheckout(root);
-  return [root, main].flatMap(folder => (folder ? [join(folder, path)] : [])).find(file => existsSync(file)) ?? join(root, path);
+  return places(root, path).find(file => existsSync(file)) ?? join(root, path);
 }
 
 const binding = z.looseObject({ card: z.string() });
@@ -135,6 +153,8 @@ export class Cards {
 
   async record(paseo: Paseo, id: string, card?: string): Promise<CardRecord> {
     const agent = await this.agent(paseo, id);
+    const looked = noMap(agent.cwd, await this.machine.mapPath());
+    if (looked) return { state: 'absent', looked };
     const own = agent.dispatched ?? boundCard(this.machine.home, id);
     const origin = agent.dispatched ? 'dispatch' as const : own ? 'binding' as const : 'none' as const;
     const named = card ?? agent.dispatched;

@@ -125,7 +125,7 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
   };
 
   // A card of its own makes an agent a first officer whoever made it; only an agent with no card is read from its maker.
-  const worker = (read: CardRecord | undefined) => (read ? read.origin === 'dispatch' || (read.origin === 'none' && !!agent?.parent) : !!agent?.parent);
+  const worker = (read: CardRecord | undefined) => (read && read.state !== 'absent' ? read.origin === 'dispatch' || (read.origin === 'none' && !!agent?.parent) : !!agent?.parent);
   const ownCard = own.data?.state === 'record' ? own.data.record.card : own.data?.state === 'unreadable' ? own.data.card : undefined;
   const toParent = () => { if (agent?.parent) workspace.open({ panelId: 'paseo/agent', params: { agentId: agent.parent } }); };
   const parentName = parentTitle ?? agent?.parent ?? '';
@@ -137,11 +137,21 @@ export function BlueprintPanel({ theme, layout, workspaceId, params, revision, t
   if (!agentId) return frame(box(ui, words(ui, '先點一個 agent 的分頁，這裡會跟著它顯示它的卡片。', { muted: true }), { id: 'state-no-agent' }));
 
   const isWorker = worker(own.data);
+  const noMap = own.data?.state === 'absent' ? own.data : undefined;
   const agentLine = row(<>
     {words(ui, name, { bold: true, id: 'agent-title' })}
     {chip(ui, isWorker ? '工人' : 'FO', isWorker ? 'plain' : 'accent', 'agent-role')}
-    {isWorker && agent?.parent ? words(ui, `${own.data?.origin === 'dispatch' ? '派工卡片' : '沒有派工卡片'}，來自 ${parentName}`, { muted: true, small: true, id: 'agent-provenance' }) : null}
+    {!noMap && isWorker && agent?.parent ? words(ui, `${own.data && own.data.state !== 'absent' && own.data.origin === 'dispatch' ? '派工卡片' : '沒有派工卡片'}，來自 ${parentName}`, { muted: true, small: true, id: 'agent-provenance' }) : null}
   </>, 'agent-line');
+
+  if (noMap) return frame(<>
+    {agentLine}
+    {box(ui, <>
+      {words(ui, '這個 repo 沒有藍圖地圖', { bold: true })}
+      {words(ui, `找過：${noMap.looked.join('、')}`, { muted: true, small: true, id: 'no-map-looked' })}
+      {words(ui, '地圖放在別處的話，到 Paseo 設定裡的 Blueprint 填「地圖檔」路徑。', { muted: true, small: true })}
+    </>, { id: 'state-no-map' })}
+  </>);
 
   const noticeBox = notice ? box(ui, <>
     {words(ui, notice.text, { tone: notice.tone })}

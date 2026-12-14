@@ -340,3 +340,14 @@ test('an unbound agent whose map cannot be read is shown the failure with a retr
   assert.equal(pane.seen.refetched, 1);
   assert.equal(pill({ data: failed })!.ready, false);
 });
+
+test('a repo with no map is a plain statement in the pane, with no warning and no pill', () => {
+  const absent: CardRecord = { state: 'absent', looked: ['/repo/map.json'] };
+  const reads = { 'blueprint/record/one/': { data: absent } };
+  const pane = mount('pane.tsx', 'BlueprintPanel', { layout: { focusedTabId: 'tab-one', tabs: [agentTab('one')] }, agents: { one: fo }, reads });
+  const tree = pane.render();
+  assert.equal(one(tree, 'state-no-map').props.accessibilityRole, undefined);
+  assert.equal(said(one(tree, 'no-map-looked')).includes('/repo/map.json'), true);
+  for (const id of ['state-unreadable', 'state-empty', 'action-bar']) assert.equal(all(tree, id).length, 0);
+  assert.equal(mount('pill.tsx', 'CardPill', { params: { agentId: 'one' }, reads }).render(), null);
+});

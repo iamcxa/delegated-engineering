@@ -48,6 +48,8 @@ export const cardRecord = defineRpc({
   name: 'card.record',
   input: z.object({ agentId, cardId: cardId.optional() }),
   output: z.discriminatedUnion('state', [
+    // The repo has no map and none is set, so there is nothing to read and nothing wrong.
+    z.object({ state: z.literal('absent'), looked: z.array(z.string()) }),
     z.object({ state: z.literal('record'), origin, parent: z.string().optional(), own: z.boolean(), record: shown }),
     z.object({ state: z.literal('none'), origin: z.literal('none'), ...refused.shape }),
     z.object({ state: z.literal('unreadable'), origin, parent: z.string().optional(), ...refused.shape }),
