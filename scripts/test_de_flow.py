@@ -1444,6 +1444,10 @@ stages:
     - name: start
       description: "Read it."
       skills: ["delegated-engineering:review-diff"]
+      steps:
+        - uses: roborev
+          if: "extensions.roborev"
+          at: before-report
     - name: done
       terminal: true
 ---
@@ -1487,6 +1491,8 @@ class FlowPageKeys(unittest.TestCase):
         self.assertEqual(flow["outputs"], {"results": ["PASSED"], "description": "a report"})
         self.assertEqual((flow["stages"][0]["description"], flow["stages"][0]["skills"]),
                          ("Read it.", ["delegated-engineering:review-diff"]))
+        self.assertEqual(flow["stages"][0]["steps"],
+                         [{"uses": "roborev", "if": "extensions.roborev", "at": "before-report"}])
         self.assertEqual(stages(root)["stages"][1]["with"], {"title": "card title", "pr": "card pr"})
 
     def test_show_takes_a_workflow_name(self):
@@ -1544,12 +1550,17 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             return {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
 
-    def test_the_review_pages_new_keys_say_what_its_input_and_output_lines_say(self):
-        review = self.shipped()["review"]
-        self.assertEqual(sorted(de_flow.openers_of(review["on"])), sorted(review["input-from"]))
-        self.assertEqual(list(review["inputs"]), review["input-carries"])
-        self.assertEqual(review["outputs"], {"results": review["output-results"],
-                                             "description": review["output-hands-back"]})
+    def test_every_shipped_pages_keys_agree_with_its_lines_and_its_callers(self):
+        flows = self.shipped()
+        for name, flow in flows.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(list(flow["inputs"]), flow["input-carries"])
+                self.assertEqual(sorted(de_flow.openers_of(flow["on"])), sorted(flow["input-from"]))
+                self.assertEqual(flow["outputs"], {"results": flow["output-results"],
+                                                   "description": flow["output-hands-back"]})
+                for stage in flow["stages"]:
+                    if "calls" in stage:
+                        self.assertEqual(list(stage["with"]), list(flows[stage["calls"]]["inputs"]), stage["name"])
 
     def test_dev_review_results_go_on_and_back_to_the_build(self):
         dev = self.shipped()["dev"]

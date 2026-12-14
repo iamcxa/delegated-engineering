@@ -46,6 +46,8 @@ stages:
       description: "The findings disposed fix go back to whoever builds."
       calls: "dev"
       wait: false
+      with:
+        title: "the findings to fix, in one line"
     - name: closed
       description: "Verdict written after the comments are read once more; then merged or left for the Captain."
       terminal: true
