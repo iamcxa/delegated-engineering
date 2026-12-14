@@ -765,6 +765,12 @@ class FlowWrite(unittest.TestCase):
         root = self.damaged(no_field)
         self.assertIn("on-limit", run_bare(root, "flow", "check", "release").stdout)
 
+    def test_check_passes_loop_fields_that_have_no_clause(self):
+        root = self.damaged(lambda t: "\n".join(l for l in t.split("\n") if not l.startswith("- **")))
+        self.assertEqual((stages(root)["stages"][1]["rounds"], stages(root)["stages"][1]["on-limit"]), (2, "ask"))
+        result = run_bare(root, "flow", "check", "release")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ok\n", ""))
+
     def test_check_passes_a_feedback_field_with_no_clause_rounds_or_on_limit(self):
         def bare(text):
             kept = [line for line in text.split("\n")
