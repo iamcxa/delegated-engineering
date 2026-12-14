@@ -41,7 +41,7 @@ A repository adopts this file as `docs/plan/README.md`. One plan takes one goal 
 
 ### `intent`
 
-The first officer restates what he wants. Questions about what to build are as many as alignment needs. There is no gate at `intent`, and no separate confirmation is asked there. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
+The first officer restates what he wants. Questions about what to build are as many as alignment needs. No separate confirmation is asked at `intent`. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
 
 - **Inputs:** his words. Before intent read ADRs in force with `delegated-engineering:read-adr`; apply each relevant ruling as `Precedent: ADR <n> — 「<Words line>」`. Engage `delegated-engineering:shape` for Jobs-to-be-Done and The Mom Test.
 - **Outputs:** `## Intent` in the plan: the outcome in his words with where and when he said them; for whom and the example he gave; what he would do or see to say yes; the bound (time, cost, deadline) or "he set none"; what he does not want. Trace each statement to his words.
@@ -75,7 +75,7 @@ The goal is cut into the fewest tasks that each ship something he can accept.
 
 ### `try`
 
-A fresh worker on a model of another family than the one that cut, in its own worktree, runs the guesses before he is asked (`delegated-engineering:try`). A plan with no guess (every `Contract:` line has a `Tried:` line, or every task `Crosses:` none) passes `try` with nothing dispatched.
+A worker on a model of another family than the one that cut runs the guesses before he is asked (`delegated-engineering:try`). A plan with no guess (every `Contract:` line has a `Tried:` line, or every task `Crosses:` none) passes `try` with nothing dispatched.
 
 - **Inputs:** the cut and its untried contracts. The worker uses assumption testing from `shape` to rank the guesses and runs the least certain first.
 - **Labels:** a run that held is a `Tried:` line under its `Contract:` line; a run that did not hold is a `Failed: round <n>:` line under the `Contract:` it contradicts, never a `Tried:` line. Each holds the command, what it printed and the date.
@@ -99,14 +99,14 @@ A fresh worker on a model of another family than the one that cut, in its own wo
   Read progress with `de progress --map <map-file> --cards <dev-card-directory> --card <card-id>`; it prints the Blueprint state and status, joined to active and archived task cards.
 
   Then `spacedock merge guard <plan-slug> --verdict passed --workflow-dir <dir>` makes the plan `filed`; remove a try worktree that was made with the first two commands under Returns.
-- **Returns:** a guess that does not hold goes back to `cut`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.
+- **Returns:** a guess that does not hold is `REJECTED`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.
 - **Two rounds:** after the second failed round the first officer writes `Asked: <question ref>, <date>; both failed runs quoted` on the card, commits it, leaves the plan at `cut` and dispatches nothing until he answers: narrow or drop (PROTOCOL 5, 6).
 - **Good:** the least certain guess is tried first, its evidence reaches the package, and the intent, tasks and first scope go to him together.
 - **Bad:** a `Tried:` line written from reading the code; a guess run on the real repository; a failed run written as `Tried:`; a separate process question for a part of the package.
 
 ### `filed`
 
-Terminal. A filed plan is archived and leaves the plain listing: `spacedock status --workflow-dir <dir> --archived` shows it.
+A filed plan is archived and leaves the plain listing: `spacedock status --workflow-dir <dir> --archived` shows it.
 
 - **Inputs:** the approved signing package. Do not engage `shape` here.
 - **Outputs:** the tasks exist in the development workflow, and the plan card lists them by slug, not by path.

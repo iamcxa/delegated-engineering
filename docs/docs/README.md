@@ -44,7 +44,7 @@ The first officer opens the update when a reference page is found false or incom
 
 ### `run`
 
-A fresh worker that did not build the change updates the page from what is on the trunk.
+A worker that did not build the change updates the page from what is on the trunk.
 
 - **Inputs:** the page, the change's diff, the code and tests the page names.
 - **Outputs:** a pull request changing only that page (and the reference index when a page is added or renamed): each statement the change made false is corrected, each new behaviour the page governs is stated once, and each new behaviour either gets a command under the page's `## Checks` or is named in that section's `What no check covers` line. A check runs a program or a test; none searches a page for words. The pull request body names the page, the change it follows and each statement changed.
@@ -56,7 +56,7 @@ A fresh worker that did not build the change updates the page from what is on th
 A fresh worker that wrote neither the change nor the update checks it.
 
 - **Inputs:** the update's pull request at its head; the trunk.
-- **Outputs:** `Verdict: PASSED` or `Verdict: REJECTED` with the head; each changed statement checked against the code, with the symbol it was read against; every command under the page's `## Checks` run, with its exit status. A false statement, a failing check, or an update that does what a `Bad` line of `run` names sends the card back to `run`.
+- **Outputs:** `Verdict: PASSED` or `Verdict: REJECTED` with the head; each changed statement checked against the code, with the symbol it was read against; every command under the page's `## Checks` run, with its exit status. A false statement, a failing check, or an update that does what a `Bad` line of `run` names is `REJECTED`.
 - **Good:** the verifier reads the code first and the page second.
 - **Bad:** passing a statement because the pull request body says it is true.
 

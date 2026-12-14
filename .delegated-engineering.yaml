@@ -7,8 +7,8 @@ extensions:
   review: [progress]
   learn: [progress]
 pages:
-  plan: 94cc662441e7bf6704ace66c96935fb6a6133f1da5eefc50593aa1ab13d9db92
-  dev: cc5ea0291d3bbc11c65475fb6c88914e61c12068f2e5cc51bb3cd9b7c9ec64fd
-  review: d02abcdc8e4d4c6bc2a315714c0f8ced8a96f4d4bed6ba7f1286ff7e486a57ef
-  council: 0ef8f5e10582f377e96fa59a9fd2dc9de51aad8772e1ebb100e2aa8464ff3432
+  plan: 9c55f794dfb2201ae51e48ad3ebe6d212d481df3fe6df87e859ebc765c19129d
+  dev: 1d3ca83b225ff09a75a7e64c00e20cd65e3967357fb0407ad7ff6c4482eeb70b
+  review: 002bc1c259fc854f206ccc8e0c55ab1a27055f31baead085a406dce6fee2763d
+  council: 9c8e46d2ec377f4b300fd496032fa6ab104ffaeeb3c1f91ad0826760a4edf67d
   learn: dc658265fc9d1f4eac67ce810e0bb122665eac1f8fd6c2106a82abdf7f1a9d6b
