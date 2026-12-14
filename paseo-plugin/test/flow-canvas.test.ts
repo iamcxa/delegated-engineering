@@ -124,6 +124,8 @@ test('unsaved changes on a shipped page reach no server call and no file; undo t
   await type('flow-rounds', '3');
   await pick('flow-limit', 'close-rejected');
   assert.deepEqual([session.draft.map(action => action.kind), count('flow-arc-review-repair'), count('flow-dot-stage-review-repair')], [['back-to', 'rounds', 'on-limit'], 1, 1]);
+  // flow.read gives no digest for a page that exists, so a change to one cannot be saved yet and the screen says so.
+  assert.deepEqual([session.digests, session.canSave, count('flow-strip-missing')], [undefined, false, 1]);
   await press('flow-bar-undo');
   await press('flow-bar-list');
   assert.deepEqual([session.draft.map(action => action.kind), ids(draw(), 'flow-change-text-')], [['back-to', 'rounds'], ['flow-change-text-0', 'flow-change-text-1']]);
