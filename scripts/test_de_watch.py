@@ -176,6 +176,32 @@ class Fleet(unittest.TestCase):
         self.assertEqual(fleet["tick"]["result"], "ok")
         self.assertEqual(fleet["failed"], [])
 
+    def new_failures(self, before, after):
+        return [f for f in after["failed"] if f not in before["failed"]]
+
+    def test_a_non_object_card_row_names_its_workflow(self):
+        _, clean = self.read()
+        dev = str(self.root / "docs" / "dev")
+        self.fixture[dev]["entities"].append(None)
+        self.save_fixture()
+        _, fleet = self.read()
+        new = self.new_failures(clean["projects"][0], fleet["projects"][0])
+        self.assertTrue(any(f["where"].startswith(dev) for f in new), new)
+        self.assertEqual(fleet["projects"][0]["open"], clean["projects"][0]["open"])
+
+    def test_a_closed_row_with_an_empty_completion_names_workflow_and_slug(self):
+        _, clean = self.read()
+        dev = str(self.root / "docs" / "dev")
+        self.fixture[dev]["closed"].append({"slug": "bad-closed", "completed": "  "})
+        self.save_fixture()
+        _, fleet = self.read()
+        project = fleet["projects"][0]
+        new = self.new_failures(clean["projects"][0], project)
+        self.assertIn(dev, [f["where"] for f in new], new)
+        self.assertTrue(any("bad-closed" in f["why"] for f in new), new)
+        self.assertNotIn("bad-closed", [c["slug"] for c in project["closed"]])
+        self.assertNotIn("bad-closed", [c["slug"] for c in project["no_seat"]])
+
     def test_a_malformed_project_entry_or_closed_card_is_a_failure_with_its_place(self):
         self.projects([{"root": "relative", "notify": "notifyagent"},
                        {"root": str(self.root), "notify": "notifyagent", "workflows": [str(self.root / "docs" / "dev")],

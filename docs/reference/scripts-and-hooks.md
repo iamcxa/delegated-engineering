@@ -18,7 +18,7 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 
 ## What they need from the machine
 
-- Python 3, standard library only, for every `.py` file. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check blueprint`, `de progress` and `de blueprint sync`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
+- Python 3 for every `.py` file. `watcher/watcher`, `bin/de_watch.py` (`de fleet status`) and their tests (`scripts/test_de_watch.py`, `watcher/test_package.py`) need PyYAML (`python3 -m pip install pyyaml`): without it the watcher's stage and card reads fail. The other `.py` files here need only the standard library. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check blueprint`, `de progress` and `de blueprint sync`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
 - `git` for nearly all of them; `gh` for `pr_comments.py`, `repo_settings.py`, `de merge`, and (optionally, for the merge time) `learn.py`.
 - The `spacedock` command (or the path in `SPACEDOCK_BIN`) for everything that calls `state_root.resolve`: `learn.py`, `scope_check.py`, `close_cleanup.py` and `deferred.py` (when a folder holds a `README.md`), and `extensions/progress/sync.py`. `state_root.py` exits 2 when it is missing. CI installs Spacedock before it runs the tests (`.github/workflows/ci.yml`).
 - `bin/de check rulings` (see [de-command.md](de-command.md)) is run by `learn.py check`; it needs `paseo-progress` on PATH and, in the main checkout, `docs/plan/.spacedock-state/rulings.md`.

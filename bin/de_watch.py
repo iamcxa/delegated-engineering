@@ -91,6 +91,15 @@ def workflow_folders(root, judged):
     return found + [d for d in judged if d not in found]
 
 
+def card_rows(w, root, folder):
+    """The card rows spacedock prints, unfiltered: the tick's card_listing drops a non-object row before it returns,
+    and status must report it instead."""
+    listing = w.tool_json([w.SPACEDOCK, "status", "--json", "--all-fields", "--workflow-dir", folder], root)
+    if not isinstance(listing, dict) or not isinstance(listing.get("entities"), list):
+        raise w.StepFailed("spacedock printed no list of cards")
+    return listing["entities"]
+
+
 def read_project(w, project, t):
     root = os.path.realpath(project["root"])
     failed, open_cards, closed_cards = [], [], []
@@ -120,7 +129,7 @@ def read_project(w, project, t):
             except w.StepFailed as error:
                 fail(where, str(error))
         try:
-            listing = w.card_listing(root, folder)
+            listing = card_rows(w, root, folder)
         except w.StepFailed as error:
             fail(where, str(error))
             listing = []
@@ -131,6 +140,9 @@ def read_project(w, project, t):
             fail(where, "no terminal stages from the workflow page (%s: %s)" % (type(error).__name__, error))
             terminal = set()
         for card in listing:
+            if not isinstance(card, dict):
+                fail(where, "a card entry is not an object")
+                continue
             slug, stage = card.get("slug"), card.get("status")
             if not (isinstance(slug, str) and slug and isinstance(stage, str)):
                 fail(where, "a card entry has no slug or no stage")
@@ -161,9 +173,15 @@ def read_project(w, project, t):
             fail(where, "closed cards: %s" % error)
             rows = []
         for row in rows:
-            if not (isinstance(row, dict) and isinstance(row.get("slug"), str) and row["slug"]
-                    and isinstance(row.get("completed"), str)):
-                fail(where, "a closed card entry has no slug or no completion time")
+            if not isinstance(row, dict):
+                fail(where, "a closed card entry is not an object")
+                continue
+            slug, completed = row.get("slug"), row.get("completed")
+            if not (isinstance(slug, str) and slug and isinstance(completed, str) and completed.strip()):
+                if isinstance(slug, str) and slug:
+                    fail(where, "closed card %r has no completion time" % slug[:64])
+                else:
+                    fail(where, "a closed card entry has no slug")
                 continue
             closed_cards.append({"workflow": name, "slug": row["slug"], "title": as_text(row.get("title")),
                                  "owner": as_text(row.get("owner")) or None, "completed": row["completed"],
