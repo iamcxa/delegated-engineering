@@ -154,18 +154,22 @@ def blocked_wall(sessions):
 
 def score_arm(ledger, extra, roots, prices, case):
     entries = list(lines(ledger)); agents = {}
-    for e in entries:
-        if e.get('agentId') and (e.get('event') == 'dispatch' or (e.get('event') == 'done' and e.get('seat') in ('fo', 'first-officer'))):
-            agent = e['agentId']; seat = e.get('seat') or 'unknown'
-            if agent in agents and agents[agent] != seat: raise ValueError('agent has conflicting seats')
-            agents[agent] = seat
-    for item in extra:
-        if item['agentId'] in agents and agents[item['agentId']] != item['seat']: raise ValueError('agent has conflicting seats')
-        agents[item['agentId']] = item['seat']
+    listed = [(e['agentId'], e.get('seat') or 'unknown') for e in entries
+              if e.get('agentId') and (e.get('event') == 'dispatch' or
+                 (e.get('event') == 'done' and e.get('seat') in ('fo', 'first-officer')))]
+    listed.extend((item['agentId'], item['seat']) for item in extra)
+    for agent, seat in listed:
+        record_path = one(str(roots['paseo'] / '*' / (agent + '*.json')), 'agent')
+        identity = record_path.resolve()
+        if identity in agents and agents[identity][1] != seat:
+            raise ValueError('agent has conflicting seats')
+        agents.setdefault(identity, (record_path, seat))
     if not agents: raise ValueError(f'{ledger}: no agents')
     seats = {}; total = advisor = 0.0; all_times = []; sessions = []; missing = []
-    for agent, seat in agents.items():
-        record = json.loads(one(str(roots['paseo'] / '*' / (agent + '*.json')), 'agent').read_text())
+    for record_path, seat in agents.values():
+        # Resolve all spellings to the record before counting or matching waits.
+        agent = record_path.stem
+        record = json.loads(record_path.read_text())
         provider = record['provider']; sid = record['persistence']['sessionId']
         if provider == 'claude':
             files = sorted(glob.glob(str(roots['claude'] / 'projects' / '*' / (sid + '.jsonl'))))
