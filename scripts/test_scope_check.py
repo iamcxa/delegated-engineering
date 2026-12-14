@@ -550,6 +550,10 @@ class PastFailures(unittest.TestCase):
         self.assertEqual(self.check(self.section("Past failures: none relevant\n"), searched=""), (1, 1))
         self.assertEqual(self.check(self.section("Past failures: none relevant\n"), searched="Searched:\n"), (1, 1))
 
+    def test_searched_is_read_as_shell_quoted_paths(self):
+        self.assertEqual(self.check(self.section(QUOTED), searched="Searched: 'src/a.py' 'no such/file'\n"), (0, 1))
+        self.assertEqual(self.check(self.section("Past failures: none relevant\n"), searched="Searched: 'src/a.py\n"), (1, 1))
+
     def test_neither_form_or_both_forms_is_refused(self):
         self.assertEqual(self.check(self.section()), (1, 1))
         self.assertEqual(self.check(self.section(QUOTED, "Past failures: none relevant\n")), (1, 1))
