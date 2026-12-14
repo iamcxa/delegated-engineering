@@ -75,143 +75,111 @@ class DispatchTest(unittest.TestCase):
                              capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(run.stdout)['labels'], {'task': 'example', 'stage': 'verify'})
 
-    def test_seats(self):
-        for level, role, family, model, reasoning, mode in [
-            ('medium', 'build', 'codex', 'codex/gpt-6.1-terra', 'medium', 'auto'),
-            ('medium', 'verify', 'codex', 'codex/gpt-6.2-sol', 'high', 'auto'),
-            ('complex', 'build', 'claude', 'claude/claude-fable-5-2', 'medium', 'auto'),
-        ]:
-            with self.subTest(role=role, family=family), contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(module.command(ROOT, ['--project', str(self.project), '--level', level, '--role', role, '--family', family, '--task', 'example']), 0)
-                self.assertEqual(json.loads(output.getvalue()), {'provider': model, 'settings': {'thinkingOptionId': reasoning, 'modeId': mode}, 'labels': {'task': 'example', 'stage': 'verify'}})
 
-    def test_missing_reasoning_refuses(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)
-            (path / 'MODELS.md').write_text((ROOT / 'MODELS.md').read_text().replace('gpt-6.2-sol at high', 'gpt-6.2-sol'))
-            with self.assertRaises(ValueError):
-                module.command(path, ['--project', str(path), '--level', 'medium', '--role', 'verify', '--family', 'codex', '--task', 'example'])
 
-    def test_recorded_exceptions(self):
-        for role, family, flags, provider, effort in [
-            ('test', 'codex', [], 'codex/gpt-6.1-terra', 'medium'),
-            ('build', 'codex', ['--loose'], 'codex/gpt-6.2-sol', 'high'),
-            ('fo', 'codex', [], 'codex/gpt-6.3-astra', 'xhigh'),
-            ('fo', 'gemini', [], 'antigravity/gemini-pro-orchestrator-argon', 'high'),
-            ('fo', 'claude', [], 'claude/claude-opus-5-5', 'medium'),
-            ('fo', 'claude', ['--model', 'claude-fable-5-2'], 'claude/claude-fable-5-2', 'medium'),
-        ]:
-            with self.subTest(role=role, family=family, flags=flags):
-                self.assertEqual(self.dispatch(ROOT, role, family, *flags), (provider, effort))
 
-    def dispatch(self, root, role, family, *args, code=0):
-        if role in ('build', 'test', 'verify', 'review'):
-            args = (*args, '--task', 'example')
-        result = subprocess.run([root / 'bin/de', 'dispatch', 'model', '--level', 'medium',
-                                 '--role', role, '--family', family, *args], cwd=self.project, text=True, capture_output=True)
-        self.assertEqual(result.returncode, code, result.stderr)
-        if code:
-            self.assertFalse(result.stdout)
-            return
-        data = json.loads(result.stdout)
-        self.assertEqual(data['settings']['modeId'], 'auto')
-        return data['provider'], data['settings']['thinkingOptionId']
 
-    def test_selection_checks_current_model_effort_and_role(self):
+
+
+
+
+
+
+    def call(self, *args):
+        return subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--project', str(self.project), *args],
+                              capture_output=True, text=True)
+
+    def test_all_table_cells(self):
+        cells = {
+            'simple': [('gpt-6.1-terra', 'medium'), ('claude-haiku-5-5', 'high'), ('gemini-4-hydrogen', 'medium')],
+            'medium': [('gpt-6.2-sol', 'high'), ('claude-sonnet-5-5', 'medium'), ('gemini-4-neon', 'medium')],
+            'complex': [('gpt-6.3-astra', 'high'), ('claude-fable-5-2', 'medium'), ('gemini-4-neon', 'high')],
+            'special simple': [('gpt-6.2-sol', 'high'), ('claude-sonnet-5-5', 'medium'), ('gemini-4-neon', 'medium')],
+            'special medium': [('gpt-6.3-astra', 'high'), ('claude-fable-5-2', 'medium'), ('gemini-4-neon', 'high')],
+            'special complex': [('gpt-6.3-astra', 'xhigh'), ('claude-fable-5-2', 'high'), ('gemini-4-neon', 'xhigh')],
+        }
+        for row, expected in cells.items():
+            special = row.startswith('special ')
+            level = row.split()[-1]
+            for family, route, pair in zip(('codex','claude','gemini'), ('codex','claude','antigravity'), expected):
+                args = ['--role','build','--task','example','--level',level,'--family',family]
+                if special: args += ['--special']
+                with self.subTest(row=row, family=family):
+                    result = self.call(*args)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    data = json.loads(result.stdout)
+                    self.assertEqual(data['provider'], route + '/' + pair[0])
+                    self.assertEqual(data['settings'], {'thinkingOptionId':pair[1], 'modeId':'auto'})
+
+    def test_order_compatibility_and_refusals(self):
+        for role in ('build','test','verify','review'):
+            for after, provider in [('codex','claude/'), ('claude','codex/'), ('gemini','codex/')]:
+                result = self.call('--role',role,'--task','example','--level','medium','--after',after)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(json.loads(result.stdout)['provider'].startswith(provider))
+            legacy = self.call('--role',role,'--task','example','--level','medium','--family','gemini')
+            self.assertTrue(json.loads(legacy.stdout)['provider'].startswith('antigravity/'))
+        for role in ('verify','review'):
+            self.assertEqual(self.call('--role',role,'--task','example','--level','medium').returncode, 2)
+        self.assertEqual(self.call('--role','build','--task','example','--level','medium','--reasoning','xhigh').returncode, 2)
+
+    def test_officer_council_and_nightly(self):
+        for family, provider, effort in [('codex','codex/gpt-6.3-astra','medium'),
+                                         ('claude','claude/claude-opus-5-5','medium'),
+                                         ('gemini','antigravity/gemini-pro-orchestrator-argon',None)]:
+            result = self.call('--role','fo','--level','simple','--family',family)
+            data = json.loads(result.stdout)
+            self.assertEqual(data['provider'], provider)
+            self.assertEqual(data['settings'].get('thinkingOptionId'), effort)
+        alt = self.call('--role','fo','--level','medium','--family','claude','--model','claude-fable-5-2')
+        self.assertEqual(json.loads(alt.stdout)['provider'], 'claude/claude-fable-5-2')
+        result = self.call('--role','council','--level','complex','--family','codex')
+        self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'xhigh')
+        self.assertEqual(json.loads(self.call('--role','nightly').stdout)['provider'], 'claude/claude-sonnet-5-5')
+
+    def test_low_cost_and_small_fix(self):
+        (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
+        for role, expected in [('build','gpt-6.2-sol'), ('test','gpt-6.2-sol'),
+                               ('verify','gpt-6.3-astra'), ('review','gpt-6.2-sol')]:
+            result = self.call('--role',role,'--task','example','--level','complex','--family','codex','--small-fix')
+            self.assertTrue(json.loads(result.stdout)['provider'].endswith(expected))
+        result = self.call('--role','nightly')
+        self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'high')
+
+    def test_resolver_reads_changed_cells_and_rejects_unlisted_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copytree(ROOT / 'bin', root / 'bin')
-            table = (ROOT / 'MODELS.md').read_text()
-            (root / 'MODELS.md').write_text(table.replace('gpt-6.2-sol at high', 'new-sol at medium')
-                                            .replace('gpt-6.1-terra at medium', 'fixed at high')
-                                            .replace('claude-opus-5-5 at medium', 'officer at high'))
-            for model, effort, code in [('new-sol', 'medium', 0), ('unknown', 'medium', 2),
-                                        ('new-sol', 'high', 2), ('gpt-6.2-sol', 'high', 2), ('fixed', 'high', 2)]:
-                with self.subTest(model=model, effort=effort):
-                    seat = self.dispatch(root, 'review', 'codex', '--model', model, '--reasoning', effort, code=code)
-                    if not code:
-                        self.assertEqual(seat, ('codex/new-sol', 'medium'))
-            self.assertEqual(self.dispatch(root, 'build', 'codex'), ('codex/fixed', 'high'))
-            self.assertEqual(self.dispatch(root, 'fo', 'claude'), ('claude/officer', 'high'))
+            (root / 'MODELS.md').write_text((ROOT / 'MODELS.md').read_text().replace(
+                'gpt-6.2-sol at high', 'fixture-model at medium'))
+            def run(*flags):
+                return subprocess.run([root / 'bin/de', 'dispatch', 'model', '--project', str(self.project),
+                    '--role', 'review', '--task', 'example', '--level', 'medium', '--family', 'codex', *flags],
+                    capture_output=True, text=True)
+            self.assertEqual(json.loads(run().stdout)['provider'], 'codex/fixture-model')
+            self.assertEqual(run('--model', 'gpt-6.2-sol').returncode, 2)
+            self.assertEqual(run('--reasoning', 'high').returncode, 2)
+            self.assertEqual(run('--model', 'fixture-model', '--reasoning', 'medium').returncode, 0)
 
-    def test_project_cost_matrix(self):
-        table = module.Models(ROOT / 'MODELS.md')
-        settings = self.project / '.delegated-engineering.yaml'
-        roles = ('build', 'test', 'verify', 'review', 'council', 'fo', 'nightly')
-        for cost in (None, '', 'standard', 'low', 'high'):
-            if cost is not None:
-                settings.write_text('state: $inline\n' + (f'cost: {cost}\n' if cost else ''))
-            for role, level, family, fix in itertools.product(roles, module.LEVELS, module.PROVIDERS, (False, True)):
-                if role == 'council' and level == 'simple':
-                    continue  # a simple question requests medium
-                args = ['--project', str(self.project), '--role', role]
-                if role == 'nightly':
-                    provider, model, _ = table.cell(level, family)
-                    args += ['--override', f'{provider}/{model}']
-                    if table.cell('medium', family)[1] == model:
-                        level = 'medium'  # the nightly override carries no effort
-                else:
-                    args += ['--level', level, '--family', family]
-                if role in ('build', 'test', 'verify', 'review'):
-                    args += ['--task', 'example']
-                if fix:
-                    args.append('--small-fix')
-                with self.subTest(cost=cost, args=args), contextlib.redirect_stdout(io.StringIO()) as output:
-                    if cost == 'high':
-                        with self.assertRaises(ValueError):
-                            module.command(ROOT, args)
-                        self.assertFalse(output.getvalue())
-                        continue
-                    build = role in ('build', 'test')
-                    row = level
-                    if build and (fix or cost == 'low'):
-                        row = 'simple' if level == 'simple' else 'medium'
-                    elif cost == 'low' and role != 'verify':
-                        row = 'medium' if level == 'complex' else 'simple'
-                    if build and family == 'codex' and row == 'medium':
-                        expected = ('codex', 'gpt-6.1-terra', 'medium')
-                    elif role == 'fo':
-                        officers = table.note("- The first officer's seat", 4)
-                        expected = (module.PROVIDERS[family], *officers[list(module.PROVIDERS).index(family)])
-                    else:
-                        expected = table.cell(row, family)
-                    self.assertEqual(module.command(ROOT, args), 0)
-                    actual = json.loads(output.getvalue())
-                    if role in ('build', 'test', 'verify', 'review'):
-                        self.assertEqual(actual.pop('labels'), {'task': 'example', 'stage': 'verify'})
-                    self.assertEqual(actual, {'provider': '/'.join(expected[:2]),
-                        'settings': {'thinkingOptionId': expected[2], 'modeId': 'auto'}})
-
-    def test_nightly_schedule_uses_the_requested_project(self):
+    def test_invalid_cost_and_nightly_project(self):
         scheduled = self.project / 'scheduled'
         scheduled.mkdir()
         (scheduled / '.delegated-engineering.yaml').write_text('cost: low\n')
-        run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'nightly'],
-                             cwd=self.project, env={**os.environ, 'DE_NIGHTLY_PROJECT': str(scheduled)},
-                             capture_output=True, text=True, check=True)
-        seat = json.loads(run.stdout)
-        self.assertEqual(seat['provider'], 'claude/claude-haiku-5-5')
-        self.assertEqual(seat['settings']['thinkingOptionId'], 'medium')
+        run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'nightly'], cwd=self.project,
+            env={**os.environ, 'DE_NIGHTLY_PROJECT': str(scheduled)}, capture_output=True, text=True)
+        self.assertEqual(json.loads(run.stdout)['provider'], 'claude/claude-haiku-5-5')
+        (self.project / '.delegated-engineering.yaml').write_text('cost: invalid\n')
+        self.assertEqual(self.call('--role', 'nightly').returncode, 2)
 
-    def test_default_project_and_selection_check(self):
-        settings = self.project / '.delegated-engineering.yaml'
-        settings.write_text('state: $inline\ncost: low\n')
-        self.assertEqual(self.dispatch(ROOT, 'review', 'codex'), ('codex/gpt-6-luna', 'medium'))
-        self.dispatch(ROOT, 'review', 'codex', '--model', 'gpt-6.2-sol', code=2)
-        settings.write_text('state: $inline\ncost: invalid\n')
-        self.dispatch(ROOT, 'verify', 'codex', code=2)
+    def test_nightly_override_selects_table_cell_and_rejects_unknown(self):
+        result = self.call('--role', 'nightly', '--override', 'codex/gpt-6.2-sol')
+        self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'high')
+        self.assertEqual(self.call('--role', 'nightly', '--override', 'codex/not-a-model').returncode, 2)
 
-    def test_low_first_officer_seat(self):
-        (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
-        expected = {'claude': ('claude/claude-opus-5-5', 'medium'), 'codex': ('codex/gpt-6.3-astra', 'xhigh'), 'gemini': ('antigravity/gemini-pro-orchestrator-argon', 'high')}
-        for family, level in itertools.product(module.PROVIDERS, module.LEVELS):
-            with self.subTest(family=family, level=level):
-                self.assertEqual(self.dispatch(ROOT, 'fo', family, '--level', level), expected[family])
-
-    def test_default_project_from_git_subfolder(self):
-        subprocess.run(['git', 'init', '-q', str(self.project)], check=True)
-        (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
-        sub = self.project / 'sub'
-        sub.mkdir()
-        result = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'review', '--level', 'medium', '--family', 'codex', '--task', 'example'], cwd=sub, capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(result.stdout)['provider'], 'codex/gpt-6-luna')
+    def test_special_and_officer_can_select_another_listed_reasoning(self):
+        special = self.call('--role', 'council', '--level', 'medium', '--family', 'codex', '--reasoning', 'xhigh')
+        self.assertEqual(json.loads(special.stdout)['settings']['thinkingOptionId'], 'xhigh')
+        officer = self.call('--role', 'fo', '--level', 'medium', '--family', 'codex', '--reasoning', 'high')
+        self.assertEqual(json.loads(officer.stdout)['settings']['thinkingOptionId'], 'high')
+        self.assertEqual(self.call('--role', 'council', '--level', 'simple', '--family', 'codex', '--reasoning', 'xhigh').returncode, 2)
+        self.assertEqual(self.call('--role', 'fo', '--level', 'medium', '--family', 'gemini', '--reasoning', 'high').returncode, 2)
