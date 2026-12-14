@@ -7,7 +7,7 @@ from pathlib import Path
 
 INDEX = 'docs/ia/README.md'
 DESIGN_LINE = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]+)?Design:[ \t]*(`[^`\n]*|[^`\n]*)')
-SCREEN = re.compile(r'design/(?:([^/]+)/|([\w.-]+))')
+SCREEN = re.compile(r'design/([^/]+)')
 HEADING = re.compile(r'#{1,6}[ \t].*')
 TABLE_ROW = re.compile(r'\|.*\|[ \t]*')
 MEDIA = re.compile(r'@media[^{};]*\{', re.I)
@@ -95,6 +95,23 @@ def table_rows(text):
     return '\n'.join(rows)
 
 
+def row_tokens(rows):
+    """Each cell's comma-separated parts, backticks and spaces trimmed. Folder names may hold spaces, so no split on spaces."""
+    return [part.strip().strip('`').strip()
+            for row in rows.split('\n') for cell in row.split('|') for part in cell.split(',')]
+
+
+def holds(token, screen):
+    """True when `screen` (`design/<folder>`) is the token or a path under it: the match ends at `/` or the end."""
+    start = token.find(screen)
+    while start != -1:
+        end = start + len(screen)
+        if (start == 0 or token[start - 1] == '/') and (end == len(token) or token[end] == '/'):
+            return True
+        start = token.find(screen, start + 1)
+    return False
+
+
 def screens(root):
     found = set()
     for pattern in ('*.md', '*/index.md', '_archive/*.md', '_archive/*/index.md'):
@@ -102,7 +119,7 @@ def screens(root):
             for written in DESIGN_LINE.findall(read(card)):
                 screen = SCREEN.match(written.lstrip('`'))
                 if screen:
-                    found.add('design/' + (screen.group(1) or screen.group(2)).rstrip('.'))
+                    found.add('design/' + screen.group(1).strip().rstrip('.'))
     return sorted(found)
 
 
@@ -136,8 +153,9 @@ def findings(root):
     out = [('no-index',)] if index is None else []
     rows = table_rows(index or '')
     listed = {Decimal(width) for width in INDEX_WIDTH.findall(rows)}
+    tokens = row_tokens(rows)
     out.extend(('screen', screen) for screen in screens(root)
-               if not re.search(rf'(?<![\w-]){re.escape(screen)}(?![\w-]|\.\w)', rows))
+               if not any(holds(token, screen) for token in tokens))
     out.extend(('breakpoint', board, width) for board, width in breakpoints(root)
                if Decimal(width) not in listed)
     return out

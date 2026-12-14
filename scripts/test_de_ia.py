@@ -196,5 +196,36 @@ class IaTests(unittest.TestCase):
                 self.assertEqual(self.run_de(*args).returncode, 2)
 
 
+class IaScreenNames(unittest.TestCase):
+    TABLE = '| Pattern | Screens | Breakpoints |\n| --- | --- | --- |\n'
+
+    def check_missing(self, designs, indexed, missing):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for name, design in zip(('search', 'filters'), designs):
+                path = root / f'docs/dev/.spacedock-state/{name}.md'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f'Design: `{design}`\n', encoding='utf-8')
+            for screen in ('design/search', 'design/search filters'):
+                path = root / screen / 'board.css'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('@media (max-width: 680px) { main {} }\n', encoding='utf-8')
+            index = root / INDEX
+            index.parent.mkdir(parents=True, exist_ok=True)
+            index.write_text(self.TABLE + f'| Search | `{indexed}` | 680px |\n', encoding='utf-8')
+            run = subprocess.run([str(ROOT / 'bin/de'), 'check', 'ia', str(root)],
+                                 capture_output=True, text=True)
+            self.assertEqual((run.returncode, run.stdout.splitlines(), run.stderr),
+                             (1, [f'screen no entry: {missing}'], ''))
+
+    def test_index_entry_for_longer_name_does_not_cover_shorter_screen(self):
+        self.check_missing(('design/search/board.css', 'design/search filters/board.css'),
+                           indexed='design/search filters', missing='design/search')
+
+    def test_design_path_to_spaced_folder_preserves_whole_name(self):
+        self.check_missing(('design/search/board.css', 'design/search filters'),
+                           indexed='design/search', missing='design/search filters')
+
+
 if __name__ == '__main__':
     unittest.main()
