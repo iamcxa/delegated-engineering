@@ -260,8 +260,7 @@ function cardRecords(events, id) {
       case 'stuck.clear': stuck.delete(event.id); break
     }
   }
-  const wanted = sourceOf(id).toLowerCase()
-  const own = [...tickets.values()].filter((ticket) => ticket.source?.path?.split('/').at(-1).toLowerCase() === wanted)
+  const own = [...tickets.values()].filter((ticket) => ticket.source?.path === sourceOf(id))
   const mine = new Set(own.map((ticket) => ticket.id))
   const onCard = (items) => [...items.values()].filter((item) => mine.has(item.ticket))
   const waiting = (ticket) => tickets.has(ticket.waitsFor) && !settled(tickets.get(ticket.waitsFor).status)
@@ -1026,6 +1025,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const recommend = flags.has('recommend') ? [`--recommend=${flags.get('recommend')}`] : []
     const asked = progress(['question', 'ask', `--ticket=${ticket.id}`, ...options, ...recommend, '--', title, question], /^Asked (Q\d+) /)
     const about = { card: target, question: asked.id, ticket: ticket.id }
+    // paseo-progress checks only that the ticket id exists, and a run started since the read above hands ids out again.
+    if (!cardRecords(currentRun(root), target.id).questions.some((item) => item.id === asked.id)) {
+      const removed = spawnSync('paseo-progress', ['question', 'remove', asked.id], { cwd: root, encoding: 'utf8' })
+      const undone = removed.status === 0 ? `${asked.id} was withdrawn.` : `${asked.id} could not be withdrawn: ${`${removed.stdout}${removed.stderr}`.trim() || removed.error?.message}`
+      refuse(`A new run started while ${asked.id} was asked, so it is not on this card. ${undone} Add a ticket in this run, then ask again.`, cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`), 2, about)
+    }
     if (flags.get('wait') !== true) return { code: 0, out: { ...about, progress: asked.said, next: show } }
 
     console.error(`Asked ${asked.id} on ${target.name} (${target.id}); waiting up to ${seconds} seconds for the answer.`)

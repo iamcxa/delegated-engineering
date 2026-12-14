@@ -265,6 +265,45 @@ test('a subagent checkout under .claude/worktrees records into its agent\'s work
   assert.deepEqual(show(cwd, 'agent-sub', ['--card', 'card-a']).tickets.map((t) => t.title), ['from the checkout'])
 })
 
+test('a ticket whose source is a file named like the card is not the card\'s', () => {
+  const cwd = worktree()
+  assert.equal(progress(cwd, ['ticket', 'add', '--estimate=5', '--source=notes/blueprint:CARD-A', '--', 'a note file']).status, 0)
+  assert.deepEqual(show(cwd, 'agent-note', ['--card', 'card-a']).tickets, [])
+  assert.equal(cli(cwd, 'agent-note', ['ask', 'choose', 'Which?', '--recommend', 'yes', '--card', 'card-a']).code, 2)
+})
+
+// A PATH whose paseo-progress runs shell lines around "question ask", as another process could between Blueprint's steps.
+function interleaved(before, then = '') {
+  const dir = mkdtempSync(join(scratch, 'interleaved-'))
+  const real = `"${join(bin, 'paseo-progress')}"`
+  const around = (lines) => lines.map((args) => `  ${real} ${args} >/dev/null`).join('\n')
+  writeFileSync(join(dir, 'paseo-progress'), `#!/bin/sh\nset -e\nif [ "$1 $2" != "question ask" ]; then exec ${real} "$@"; fi\n${around(before)}\n${real} "$@"\n${around([].concat(then || []))}\n`)
+  chmodSync(join(dir, 'paseo-progress'), 0o755)
+  return { PATH: `${dir}${delimiter}${bin}${delimiter}${process.env.PATH}` }
+}
+const askA = (cwd, more) => cli(cwd, 'agent-roll', ['ask', 'choose', 'Which?', '--recommend', 'yes', '--card', 'card-a'], more)
+
+test('a question that a new run would put on another card is withdrawn, exit 2', () => {
+  const cwd = worktree()
+  cli(cwd, 'agent-roll', ['step', 'old', '--estimate', '5', '--card', 'card-a'])
+  const asked = askA(cwd, interleaved(["start 'next run'", 'ticket add --estimate=5 --source=blueprint:CARD-B -- other']))
+  assert.equal(asked.code, 2)
+  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-b']).questions, [])
+  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-a']).questions, [])
+  assert.equal(events(cwd).at(-1).type, 'question.remove')
+  assert.equal(spawnSync('sh', ['-c', asked.out.next], { cwd, env: env('agent-roll') }).status, 0)
+  assert.equal(askA(cwd).code, 0)
+})
+
+test('a question that a new run leaves behind right after it is asked exits 2', () => {
+  const cwd = worktree()
+  cli(cwd, 'agent-roll', ['step', 'old', '--estimate', '5', '--card', 'card-a'])
+  const asked = askA(cwd, interleaved([], "start 'next run'"))
+  assert.equal(asked.code, 2)
+  assert.equal(asked.out.question, 'Q1')
+  assert.deepEqual(show(cwd, 'agent-roll', ['--card', 'card-a']).questions, [])
+})
+
 // Ids under concurrent writes are Progress's lock, which the stand-in does not have.
 test('20 card steps at once give 20 tickets with their own ids', { skip: !plugin && 'needs PASEO_PROGRESS_PLUGIN_DIR' }, async () => {
   const cwd = worktree()
