@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from de_pages import project_cost
+from de_spacedock import binary as spacedock_binary
 
 LEVELS = ('simple', 'medium', 'complex')
 PROVIDERS = {'claude': 'claude', 'codex': 'codex', 'gemini': 'antigravity'}
@@ -103,8 +104,27 @@ class Models:
         raise ValueError(f'{override!r} does not identify a nightly cell in MODELS.md')
 
 
+def workflow_root(project):
+    """Find the main checkout that owns a linked worktree's workflow state."""
+    project = project.resolve()
+    top = subprocess.run(['git', '-C', str(project), 'rev-parse', '--show-toplevel'],
+                         capture_output=True, text=True)
+    if top.returncode or Path(top.stdout.strip()).resolve() != project:
+        return project
+    common = subprocess.run(['git', '-C', str(project), 'rev-parse', '--git-common-dir'],
+                            capture_output=True, text=True)
+    if common.returncode:
+        raise ValueError(f'cannot find git common directory: {common.stderr.strip()}')
+    directory = Path(common.stdout.strip())
+    if not directory.is_absolute():
+        directory = project / directory
+    directory = directory.resolve()
+    return directory.parent if directory.name == '.git' else project
+
+
 def command(plugin_root, args):
     parser = argparse.ArgumentParser(prog='de dispatch model')
+    parser.add_argument('--task', help='task slug for a worker seat')
     parser.add_argument('--project', type=Path, help='project root (default: DE_NIGHTLY_PROJECT or the current directory for nightly; otherwise the enclosing git worktree or the current directory)')
     parser.add_argument('--small-fix', action='store_true', help='later small build or test fix on a complex task')
     parser.add_argument('--level', choices=LEVELS)
@@ -115,6 +135,11 @@ def command(plugin_root, args):
     parser.add_argument('--reasoning', help='require this reasoning for the selected seat')
     parser.add_argument('--override', help='nightly provider/model from the table')
     options = parser.parse_args(args)
+    worker = options.role in ('build', 'test', 'verify', 'review')
+    if worker and not options.task:
+        parser.error('worker roles require --task')
+    if not worker and options.task is not None:
+        parser.error('this role does not take --task')
     if options.role == 'nightly':
         if options.family or options.level or options.loose:
             parser.error('nightly takes --override instead of --level, --family or --loose')
@@ -134,5 +159,28 @@ def command(plugin_root, args):
     provider, model, reasoning = models.resolve(
         options.level, options.family, options.role, cost=cost, small_fix=options.small_fix,
         loose=options.loose, model=options.model, reasoning=options.reasoning, override=options.override)
-    print(json.dumps({'provider': f'{provider}/{model}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}))
+    output = {'provider': f'{provider}/{model}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}
+    if worker:
+        state_project = workflow_root(project)
+        for name in ('dev', 'review', 'plan'):
+            workflow = state_project / 'docs' / name
+            if not workflow.is_dir():
+                continue
+            result = subprocess.run([spacedock_binary(), 'status', '--workflow-dir', str(workflow), '--where',
+                                     f'slug={options.task}', '--fields', 'status', '--json'],
+                                    capture_output=True, text=True)
+            if result.returncode:
+                raise ValueError(f'cannot query {workflow}: {result.stderr.strip() or result.stdout.strip() or f"spacedock exited {result.returncode} without a diagnostic"}')
+            try:
+                entities = json.loads(result.stdout)['entities']
+                if entities:
+                    if len(entities) != 1 or not isinstance(entities[0].get('status'), str) or not entities[0]['status']:
+                        raise ValueError(f'invalid task status in {workflow}')
+                    output['labels'] = {'task': options.task, 'stage': entities[0]['status']}
+                    break
+            except (KeyError, TypeError, json.JSONDecodeError) as error:
+                raise ValueError(f'invalid status output from {workflow}') from error
+        else:
+            raise ValueError(f'unknown task: {options.task}')
+    print(json.dumps(output))
     return 0
