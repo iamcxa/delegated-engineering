@@ -11,10 +11,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from test_past_failures import CARD_LINE, FINDING, HURT, NUMBERS, RULING, build, entry  # noqa: E402
+
 SCRIPT = ROOT / "scripts" / "scope_check.py"
 HEAD = "---\ntitle: T\nstatus: scope\n---\n\n"
+PAST = "\n## Past failures\nSearched: scripts\nPast failures: none relevant\n"
 PATH = "Shortest path: one change\nDoes not touch: the guard\nWhy not shorter: nothing is left to drop\n"
-FULL = "## Scope\n\nAn outcome.\n\nInputs: a card path\nOutputs: ok or a refusal\nCrosses: {crosses}\n{extra}\nProofs: x\n" + PATH
+FULL = "## Scope\n\nAn outcome.\n\nInputs: a card path\nOutputs: ok or a refusal\nCrosses: {crosses}\n{extra}\nProofs: x\n" + PATH + PAST
 NONE = HEAD + FULL.format(crosses="none", extra="")
 TWO = HEAD + FULL.format(crosses="plugin, Review Web", extra="")
 NO_INPUTS = HEAD + FULL.format(crosses="none", extra="").replace("Inputs: a card path\n", "")
@@ -73,12 +77,12 @@ class Check(unittest.TestCase):
             self.assertIn("Crosses:", out, crosses)
 
     def test_a_repeated_field_is_refused(self):
-        code, out = run(self.card(NONE + "Crosses: plugin, Review Web\n"))
+        code, out = run(self.card(NONE.replace(PAST, "Crosses: plugin, Review Web\n" + PAST)))
         self.assertEqual((code, out.strip()), (1, "Crosses: is stated more than once"))
 
     def test_fenced_blocks_are_not_scope(self):
         fence = "```\nInputs: a\nOutputs: b\nCrosses: none\n```\n"
-        code, out = run(self.card(HEAD + "## Scope\n\n" + fence + PATH))
+        code, out = run(self.card(HEAD + "## Scope\n\n" + fence + PATH + PAST))
         self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
         code, out = run(self.card(TWO.replace("Crosses: plugin, Review Web\n", "Crosses: plugin, Review Web\n```\nContract: plugin -> Review Web: x\n```\n")))
         self.assertEqual((code, out.strip()), (1, "Contract: plugin -> Review Web: is missing (a boundary named in Crosses:)"))
@@ -89,11 +93,11 @@ class Check(unittest.TestCase):
         self.assertEqual(run(self.card(HEAD + FULL.format(crosses="plugin, Review Web", extra=extra)))[0], 0)
 
     def test_a_level_one_heading_ends_the_scope(self):
-        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + "\n# Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
+        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + PAST + "\n# Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
         self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
 
     def test_a_blank_repeated_field_counts_as_repeated(self):
-        code, out = run(self.card(NONE + "Inputs:\n"))
+        code, out = run(self.card(NONE.replace(PAST, "Inputs:\n" + PAST)))
         self.assertEqual((code, out.strip()), (1, "Inputs: is stated more than once"))
 
     def test_the_two_places_must_differ(self):
@@ -112,7 +116,7 @@ class Check(unittest.TestCase):
         self.assertEqual((code, out.strip()), (1, "Why not shorter: is missing"))
 
     def test_a_path_line_stated_twice_is_named(self):
-        code, out = run(self.card(NONE + "- **Does not touch:** the plan page\n"))
+        code, out = run(self.card(NONE.replace(PAST, "- **Does not touch:** the plan page\n" + PAST)))
         self.assertEqual((code, out.strip()), (1, "Does not touch: is stated more than once"))
 
     def test_path_lines_in_a_fence_do_not_count(self):
@@ -125,7 +129,7 @@ class Check(unittest.TestCase):
         self.assertEqual(run(self.card(bold)), (0, "ok\n"))
 
     def test_lines_in_another_section_do_not_count(self):
-        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + "\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
+        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + PAST + "\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
         self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
 
     def test_a_proof_line_that_names_a_search_command_is_refused(self):
@@ -487,6 +491,102 @@ class SplitRoot(Repo):
             "command": "spacedock gate prepare t --question Q --workflow-dir docs/dev"}}))
         self.assertEqual(code, 2, out)
         self.assertIn("git clone -b spacedock-state/dev", out)
+
+    def test_a_quoted_section_with_no_state_checkout_exits_3(self):
+        self.split()
+        self.git("worktree", "remove", "--force", "docs/dev/.spacedock-state")
+        self.write("x.txt", "one\n")
+        self.commit("alpha")
+        self.write("LEARNING.md", "# Learning\n\n# Entries\n\n" + entry("alpha", 2, self.git("rev-parse", "HEAD").strip(), HURT))
+        self.commit("entries")
+        card = self.root / "card.md"
+        card.write_text(NONE.replace(PAST, "\n## Past failures\nSearched: x.txt\n" + QUOTED))
+        self.assertEqual(run(str(card), cwd=self.root)[0], 3)
+
+
+QUOTED = f"- docs/dev/alpha | {HURT[:60]}\n  Guards: the parser is not used\n"
+
+
+class PastFailures(unittest.TestCase):
+    """The `## Past failures` section, checked against the records of a throwaway repository."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp()).resolve()
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        build(cls.root)
+
+    def check(self, section, searched="Searched: src/a.py\n"):
+        card = self.root / "card.md"
+        card.write_text(NONE.replace(PAST, "\n" + section.replace("Searched: src/a.py\n", searched)))
+        code, out = run(str(card), cwd=self.root)
+        return code, len(out.strip().splitlines())
+
+    def section(self, *items):
+        return "## Past failures\nSearched: src/a.py\n" + "".join(items)
+
+    def item(self, ref, quote, guards="  Guards: the parser is not used\n"):
+        return f"- {ref} | {quote}\n{guards}"
+
+    def test_quotes_from_an_entry_its_card_a_finding_and_a_council_card_are_ok(self):
+        section = self.section(self.item("docs/dev/alpha", CARD_LINE), self.item("docs/review/rv-1/F1", FINDING[20:70]),
+                               self.item("docs/council/parse-or-read", RULING[:60]))
+        self.assertEqual(self.check(section), (0, 1))
+        self.assertEqual(self.check(self.section(QUOTED)), (0, 1))
+
+    def test_a_card_with_no_section_is_refused(self):
+        self.assertEqual(self.check(""), (1, 1))
+        self.assertEqual(self.check("```\n" + self.section("Past failures: none relevant\n") + "```\n"), (1, 1))
+
+    def test_a_section_stated_twice_is_refused(self):
+        self.assertEqual(self.check(self.section("Past failures: none relevant\n") * 2), (1, 1))
+
+    def test_a_section_without_its_searched_line_is_refused(self):
+        self.assertEqual(self.check(self.section("Past failures: none relevant\n"), searched=""), (1, 1))
+        self.assertEqual(self.check(self.section("Past failures: none relevant\n"), searched="Searched:\n"), (1, 1))
+
+    def test_neither_form_or_both_forms_is_refused(self):
+        self.assertEqual(self.check(self.section()), (1, 1))
+        self.assertEqual(self.check(self.section(QUOTED, "Past failures: none relevant\n")), (1, 1))
+
+    def test_four_quotes_are_refused(self):
+        three = [self.item("docs/dev/alpha", CARD_LINE), self.item("docs/review/rv-1/F1", FINDING[20:70]),
+                 self.item("docs/council/parse-or-read", RULING[:60])]
+        self.assertEqual(self.check(self.section(*three)), (0, 1))
+        self.assertEqual(self.check(self.section(*three, QUOTED)), (1, 1))
+
+    def test_a_quote_not_in_its_record_is_refused(self):
+        self.assertEqual(self.check(self.section(self.item("docs/dev/alpha", "a sentence of forty characters or more that no record holds"))), (1, 1))
+        self.assertEqual(self.check(self.section(self.item("docs/review/rv-1/F1", CARD_LINE))), (1, 1))
+
+    def test_a_quote_must_lie_within_one_line(self):
+        self.assertEqual(self.check(self.section(self.item("docs/dev/alpha", "Sources: none. Hurt: " + HURT[:40]))), (1, 1))
+
+    def test_a_quote_shorter_than_40_characters_is_refused(self):
+        self.assertEqual(self.check(self.section(self.item("docs/dev/alpha", HURT[:39]))), (1, 1))
+        self.assertEqual(self.check(self.section(self.item("docs/dev/alpha", HURT[:40]))), (0, 1))
+
+    def test_a_quote_with_no_guards_line_is_refused(self):
+        self.assertEqual(self.check(self.section(self.item("docs/dev/alpha", HURT[:60], guards=""))), (1, 1))
+        self.assertEqual(self.check(self.section(self.item("docs/dev/alpha", HURT[:60], guards="  Guards:\n"))), (1, 1))
+
+    def test_a_ref_the_lookup_does_not_return_for_the_searched_paths_is_refused(self):
+        self.assertEqual(self.check(self.section(QUOTED), searched="Searched: other.txt\n"), (1, 1))
+        self.assertEqual(self.check(self.section(self.item("docs/dev/delta", NUMBERS))), (1, 1))
+        self.assertEqual(self.check(self.section(self.item("docs/dev/absent", HURT[:60]))), (1, 1))
+
+    def test_an_extra_line_is_refused(self):
+        self.assertEqual(self.check(self.section("Past failures: none relevant\n", "A note the officer added.\n")), (1, 1))
+        self.assertEqual(self.check(self.section(QUOTED, "  Guards: a second guard for the same quote\n")), (1, 1))
+        self.assertEqual(self.check(self.section("Past failures: none relevant\n", "\n\n")), (0, 1))
+
+    def test_records_that_cannot_be_read_exit_2(self):
+        bare = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, bare, True)
+        subprocess.run(["git", "-C", str(bare), "init", "-q", "-b", "main", "."], check=True)
+        card = bare / "card.md"
+        card.write_text(NONE.replace("Past failures: none relevant", QUOTED))
+        self.assertEqual(run(str(card), cwd=bare)[0], 2)
 
 
 if __name__ == "__main__":

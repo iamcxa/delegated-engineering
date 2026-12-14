@@ -5,8 +5,13 @@
                                   `Does not touch:` and `Why not shorter:`, and a
                                   `Contract: <place> -> <place>: <text>` line for each pair of neighbouring places in
                                   `Crosses:` (anything but `none`), and no `Proved by:`, `Proofs:` or `Proof:` line names a search command
-                                  (`grep`, `rg`, `ripgrep`); exit 1 and one line per missing or refused item; exit 2 when
-                                  the file or its `## Scope` is missing
+                                  (`grep`, `rg`, `ripgrep`), and the card holds a valid `## Past failures` section
+                                  (`past_failures.problems`: `Searched: <paths>`, then `Past failures: none relevant` or one to
+                                  three `- <ref> | <quote>` lines each followed by a `Guards:` line, each ref one that
+                                  `past_failures.py list` returns for those paths and each quote 40 characters or more of
+                                  one line of its record); exit 1 and one line per missing or refused item; exit 2 when
+                                  the file or its `## Scope` is missing or the records cannot be read; exit 3, naming the
+                                  clone command, when a quoted section needs a state checkout that is missing
   scope_check.py guard            a host hook: one tool call as JSON on stdin; exit 2 refuses `spacedock gate prepare
                                   <slug>` on a task of the development workflow while the check refuses its card; exit 2 as well,
                                   naming the clone command, when the state checkout is missing
@@ -26,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import learn  # noqa: E402  (the guard finds trunk, workflow pages and cards the way learn.py does)
+import past_failures  # noqa: E402
 import state_root  # noqa: E402
 
 LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order|Shortest path|Does not touch|Why not shorter):(?:\*\*)?[ \t]*(.*)$", re.M)
@@ -86,13 +92,18 @@ def lacks(text):
     return out
 
 
-def check(path):
+def check(path, root="."):
     path = Path(path)
     if not path.is_file():
         return 2, f"{path}: no such card"
-    out = lacks(path.read_text(errors="replace"))
+    text = path.read_text(errors="replace")
+    out = lacks(text)
     if out is None:
         return 2, f"{path}: no ## Scope section"
+    try:
+        out += past_failures.problems(text, past_failures.project(root))
+    except past_failures.Unreadable as error:
+        return 2, f"{path}: {error}"
     return (1, "\n".join(out)) if out else (0, "ok")
 
 
@@ -156,7 +167,10 @@ def guard(call):
             except SystemExit:
                 return 2, ""
             card = find_card(entity, slug)
-            code, text = check(card) if card else (0, "")
+            try:
+                code, text = check(card, root) if card else (0, "")
+            except SystemExit:
+                return 2, ""
             if code:
                 why.append(f"{slug}: " + text.replace("\n", "; "))
     return (2, "; ".join(why) + ". State them in the card's `## Scope` (workflows/dev/workflow/README.md, `scope`), "
