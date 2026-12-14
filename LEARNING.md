@@ -1115,6 +1115,6 @@ Numbers against the records: The review card lacks the task field the helper use
 
 ## docs/dev/routing-fields-agree 2026-12-14T13:56+08:00 minutes=62 returns=1 gate_attempts=1 findings=1 fixed=0 declined=0 pr=305 merge=0059bfca84a11b17782e176b73facc34e6abb585
 
-Sources: returns: 1 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to first commit entering learn; gate_attempts: gate attempts on the card; findings: 1 finding line(s) on this task's review card(s).
+Sources: returns: 1 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 305 merged; gate_attempts: gate attempts on the card; findings: 1 finding line(s) on this task's review card(s).
 Hurt: The reference omitted the intermediate wait in the no-task repair path, causing a verify return; commit 2794fa34 corrected it. Four of seven scoped rows had no field value that could match the prose and went back to the first officer. The scope's proof named a `tests/` directory that does not exist. The `behaviour` CI job failed on the first push. The first learn dispatch was blocked by the archive requirement and unsupported ledger option, then redone.
 Skipped: nothing.
