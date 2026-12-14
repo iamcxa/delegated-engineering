@@ -1139,6 +1139,13 @@ Hurt: The first scope restated the rule as two fix rounds, a last round and the 
 Skipped: nothing.
 Numbers against the records: `returns=1` agrees with verify cycle 1. `findings=unknown` because the review card pr-312 has no `findings:` or finding line the helper reads; read by hand, it has one note, R1 (stale PR body bullet), fixed.
 
+## docs/dev/fleet-panel-reads-de 2026-12-14T17:26+08:00 minutes=285 returns=4 gate_attempts=1 findings=14 fixed=0 declined=0 pr=307 merge=482a5141db9d5deacc052a5608ce0bb67e1328cd
+
+Sources: returns: 2 rejected verify round(s) on the card, 2 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 307 merged; gate_attempts: gate attempts on the card; findings: 14 finding line(s) on this task's review card(s).
+Hurt: The Scope ruled a strict reader that returns no rows on a missing or unknown key, and did not say how much one refused row value takes with it. Verify cycle 2 rejected because "one timeline timestamp hide other cards from the Stopped tab" (task card, F7). Review round 1 found the same on another field (review card pr-307, F1: "one card the schema refuses must not drop the project, as dev F7"), round 2 found "two defects introduced by the row-filter repair" (F11, F12), and round 3 rejected on F12 and F13 until a council granted one more round (`pr-307-last-round-rejected`). Separately, the pull request's CI stayed red on a flow-screen test already broken on the trunk, where the plugin job had not run for the change that broke it (task card, `## Stage Report: build (fix round 1)`).
+Skipped: nothing the records show as a required step that changed nothing.
+Numbers against the records: `findings=14` counts F12 twice (stated in round 2, restated in round 3); there are 13 distinct findings. `fixed=0` because all 14 final fields begin with `disposition:`, while the helper counts fields beginning with `fix`; all 13 were dispositioned fix. `returns=4` leaves out review round 1, which raised ten findings and recorded no verdict line.
+
 ## docs/dev/stage-results-at-dispatch 2026-12-14T17:36+08:00 minutes=93 returns=3 gate_attempts=1 findings=3 fixed=3 declined=0 pr=313 merge=386dc1635e31b2cb7dba4079cd1e523612a03408
 
 Sources: returns: 3 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 313 merged; gate_attempts: gate attempts on the card; findings: 3 finding line(s) on this task's review card(s).
