@@ -61,6 +61,26 @@ export type Failure = {
 };
 export type FleetRead = { fleet: Fleet } | { failed: Failure };
 
+// A card row outside its schema is that card's failure; the other cards of its project still show.
+function refuseRows(value: unknown) {
+  const projects = (value as { projects?: unknown } | null)?.projects;
+  if (!Array.isArray(projects)) return value;
+  for (const entry of projects) {
+    if (!entry || !Array.isArray(entry.failed)) continue;
+    const kept = (rows: unknown, schema: z.ZodType, workflow?: string) => !Array.isArray(rows) ? rows : rows.filter(row => {
+      const parsed = schema.safeParse(row);
+      if (parsed.success) return true;
+      const issue = parsed.error.issues[0];
+      entry.failed.push({ where: `${workflow ?? row?.workflow ?? '?'}:${row?.slug ?? '?'}`, why: `${issue.path.join('.') || 'the card'}: ${issue.message}` });
+      return false;
+    });
+    entry.open = kept(entry.open, openRow);
+    entry.closed = kept(entry.closed, closedRow);
+    if (entry.council) entry.council.cards = kept(entry.council.cards, timelineCard, 'council');
+  }
+  return value;
+}
+
 // Each section and the keys that hold it: a key is null exactly when its section was not asked for.
 const held: Record<Section, (read: Fleet) => unknown[]> = {
   open: read => read.projects.map(entry => entry.open),
@@ -135,7 +155,7 @@ export class FleetCommand {
     } catch {
       return failed('json', said);
     }
-    const parsed = fleet.safeParse(value);
+    const parsed = fleet.safeParse(refuseRows(value));
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       return failed('keys', { ...said, detail: `${issue.path.join('.') || 'the top'}: ${issue.message}` });

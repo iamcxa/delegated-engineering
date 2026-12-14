@@ -74,7 +74,7 @@ export function CouncilPanel({ theme, workspaceId, all, selection, select }: Pro
           </View>;
         })() : query.data.state !== 'found' ? status(t('councilNotAdopted')) : <>
           {query.data.unreadable > 0 && <Text testID="council-unreadable" style={muted}>{t('councilUnreadable', { count: query.data.unreadable })}</Text>}
-          {!listed.length && status(t('councilEmpty'))}
+          {!listed.length && !query.data.failed.length && status(t('councilEmpty'))}
           {listed.map(card => {
             const row = councilRow(card, translate);
             const byline = [stamp(row.opened), row.askedBy].filter(Boolean).join(' · ');

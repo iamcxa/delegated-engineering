@@ -106,7 +106,7 @@ export default function contribute(server: PluginServerContext) {
     const time = (card: { steps: { time: string; event: string }[] }) =>
       Date.parse(card.steps.filter(step => ['opened', 'stage', 'council-ruled'].includes(step.event)).at(-1)?.time ?? '') || 0;
     return {
-      state: adopted.length ? 'found' as const : 'not-adopted' as const,
+      state: adopted.length || failed.size ? 'found' as const : 'not-adopted' as const,
       unreadable: adopted.reduce((total, { project }) => total + project.council!.unreadable, 0),
       cards: adopted.flatMap(({ key, project }) => project.council!.cards.map(card => ({ ...councilCard.parse(card), projectKey: key })))
         .sort((a, b) => time(b) - time(a) || a.slug.localeCompare(b.slug) || a.projectKey.localeCompare(b.projectKey)),

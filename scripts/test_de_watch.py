@@ -585,6 +585,53 @@ class Fleet(unittest.TestCase):
         (self.paseo_home / "schedules").write_text("not a folder")
         self.assertEqual(self.status("--only", "schedules")["schedules"]["state"], "unreadable")
 
+    def test_a_commit_ahead_of_the_clock_counts_as_no_quiet_time(self):
+        card = self.root / "docs" / "dev" / "moving.md"
+        card.write_text(card.read_text() + "later\n")
+        git(self.root, "commit", "-q", "-m", "ahead", str(card), when=NOW + timedelta(minutes=10))
+        _, fleet = self.read()
+        row = self.cards(fleet)["dev", "moving"]
+        self.assertEqual((row["quiet_minutes"], row["stopped"]), (0, False))
+
+    def test_a_schedule_removed_during_the_scan_leaves_the_others(self):
+        w, _ = self.read()
+        listdir = os.listdir
+
+        def listed(path):
+            names = listdir(path)
+            (self.paseo_home / "schedules" / "a.json").unlink()
+            return names
+
+        with patch.object(os, "listdir", listed):
+            schedules = de_watch.read_schedules(w)
+        self.assertEqual([item["id"] for item in schedules["items"]], ["s2"])
+
+    def test_a_card_does_not_take_the_worker_of_a_project_nested_inside_its_own(self):
+        w, _ = self.read()
+        inner = str(self.root / "nested")
+        agent = {"id": "nestedworker", "cwd": inner, "status": "running", "labels": {"task": "stopped", "stage": "build"}}
+        for root, roots, expected in ((str(self.root), [str(self.root), inner], None),
+                                      (inner, [str(self.root), inner], "nestedworker")):
+            worker, _ = de_watch.card_people(w, {"notify": "notifyagent"}, root, roots, "stopped", "build", None, None, [agent], {})
+            self.assertEqual(worker and worker["id"], expected, root)
+
+    def test_a_step_event_that_is_not_text_refuses_only_that_card(self):
+        w, _ = self.read()
+        run = w.run_in
+
+        def corrupt(cwd, argv, **kwargs):
+            rc, out, err = run(cwd, argv, **kwargs)
+            if "--cards" in argv:
+                data = json.loads(out)
+                next(c for c in data["cards"] if c["slug"] == "stopped")["steps"][-1]["event"] = []
+                out = json.dumps(data)
+            return rc, out, err
+
+        with patch.object(w, "run_in", corrupt):
+            fleet = de_watch.read_fleet(w, NOW, only="open")
+        self.assertIn("dev:stopped", [f["where"] for f in fleet["projects"][0]["failed"]])
+        self.assertIsNotNone(self.cards(fleet)["dev", "moving"]["stage_since"])
+
     def test_council_cards_come_from_the_timeline_script(self):
         council = self.status("--only", "council")["projects"][0]["council"]
         self.assertTrue(council["adopted"])

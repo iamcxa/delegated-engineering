@@ -166,7 +166,7 @@ def card_problem(w, record, text_keys):
                 isinstance(o, list) and len(o) == 2 and all(isinstance(part, str) for part in o) for o in value)
         elif key == "steps":
             good = isinstance(value, list) and all(
-                isinstance(step, dict) and step.get("event") in STEP_EVENTS
+                isinstance(step, dict) and isinstance(step.get("event"), str) and step["event"] in STEP_EVENTS
                 and all(k in STEP_TEXT and isinstance(v, str) or k == "returned" and v is True for k, v in step.items())
                 and all(k in step for k in ("id", "time", "workflow", "card")) for step in value)
         else:
@@ -246,8 +246,7 @@ def card_people(w, project, root, roots, slug, stage, worktree, owner, agents, s
     several, the one in the worktree, then at this stage, then not closed, then the newest. The first officer is the
     agent the tick would wake beside the worktree's own (`wake_targets`)."""
     in_tree = lambda a: bool(worktree) and a["cwd"] == worktree
-    inside = lambda a: bool(a["cwd"]) and (a["cwd"] == root or a["cwd"].startswith(root + os.sep))
-    related = [a for a in agents if in_tree(a) or a["labels"].get("task") == slug and inside(a)]
+    related = [a for a in agents if in_tree(a) or a["labels"].get("task") == slug and w.in_project(a, root, roots)]
     current = [a for a in related if a["labels"].get("stage") in (None, "", stage)]
     rank = lambda a: (in_tree(a) * 4 + (a["labels"].get("stage") == stage) * 2 + (a["status"] != "closed"),
                       shown.get(a["id"], {}).get("updated", ""))
@@ -362,7 +361,7 @@ def read_project(w, project, t, want=lambda section: True, agents=None, names=No
             record = timeline.get((name, slug))
             row = {
                 "workflow": name, "slug": slug, "stage": stage, "owner": owner,
-                "quiet_minutes": verdict[2] if verdict else None,
+                "quiet_minutes": max(0, verdict[2]) if verdict and verdict[2] is not None else None,
                 "stopped": (verdict[0] == "stopped") if verdict else None,
                 "waiting": state == "waiting",
                 "title": record.get("title") if record else None,
@@ -582,9 +581,11 @@ def read_schedules(w):
         return {**result, "state": "unreadable"}
     for name in names:
         path = os.path.join(folder, name)
-        if not name.endswith(".json") or not stat.S_ISREG(os.lstat(path).st_mode):
+        if not name.endswith(".json"):
             continue
         try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                continue
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd) as handle:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):

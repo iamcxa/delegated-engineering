@@ -31,7 +31,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
   const say = (key: string, args?: object) => (t as (key: string, args: object) => string)(key, args ?? {});
   const reason = (code: string) => say('bridgeReason_' + code);
   const prText = (card: BridgeCard) => card.pr ? ['PR', `#${card.pr.number}`, card.pr.state, card.pr.draft ? 'draft' : undefined].filter(Boolean).join(' ')
-    : card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? 'PR ' + say('bridgePrUnavailable') : say('bridgeNoPr');
+    : card.prMissing === 'prReadFailed' || card.prMissing === 'prNoState' ? 'PR ' + say('bridgePrUnavailable') : card.prMissing === 'prUnparsed' ? 'PR ' + say('bridgePrUnparsed') : say('bridgeNoPr');
   const quietParts = (minutes: number) => {
     const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), rest = minutes % 60;
     const parts: [number, string][] = days ? [[days, 'Day'], [hours, 'Hour']] : hours ? [[hours, 'Hour'], [rest, 'Minute']] : [[rest, 'Minute']];
@@ -100,7 +100,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
         </View>}
       </View>}
       {!data.cards.length && !data.failed.length && status(say('bridgeEmpty'))}
-      {stalled.length > 0 ? stalled.map(row) : judged.length > 0 && <Text testID="bridge-all-clear" style={{ ...text, color: colors.statusSuccess, marginBottom: 8 }}>{say('bridgeAllClear')}</Text>}
+      {stalled.length > 0 ? stalled.map(row) : judged.length > 0 && !data.failed.length && <Text testID="bridge-all-clear" style={{ ...text, color: colors.statusSuccess, marginBottom: 8 }}>{say('bridgeAllClear')}</Text>}
       {unjudged.length > 0 && <View>
         <Pressable testID="bridge-group-unjudged" accessibilityRole="button" accessibilityState={{ expanded: unjudgedOpen }}
           onPress={() => setUnjudgedOpen(!unjudgedOpen)} style={{ ...box, padding: 10, marginBottom: 8 }}>

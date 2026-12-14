@@ -169,6 +169,18 @@ test('when cards are open but none is stopped the tab says All clear, and with n
   assert.equal(findElements(none, el => el.props.testID === 'bridge-all-clear').length, 0);
 });
 
+test('a failed read of any project leaves no all clear beside a card that is moving', async () => {
+  const tree = (await mount(found({ cards: [live('moving')], failed: ['another project failed'] }))).render();
+  assert.equal(findElements(tree, el => el.props.testID === 'bridge-all-clear').length, 0);
+});
+
+test('an unparseable PR reference reads differently from no PR, in both languages', async () => {
+  for (const locale of ['en', 'zh-Hant'] as const) {
+    const row = async (prMissing?: string) => flat(byId((await mount(found({ cards: [stopped('a', 45, { pr: undefined, prMissing })] }), { locale })).render(), 'bridge-row-dev-a'));
+    assert.notEqual(await row('prUnparsed'), await row(), locale);
+  }
+});
+
 test('a failed read is named on the tab without a press, and the tab does not say there is no open card', async () => {
   const entry = 'de fleet status --json --only open: exit 1';
   const tree = (await mount(found({ failed: [entry] }))).render();

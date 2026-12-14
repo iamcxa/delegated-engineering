@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import * as jsxRuntime from 'react/jsx-runtime';
+import ts from 'typescript';
+import { compileFunction } from 'node:vm';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +50,39 @@ async function councilHistory(t: TestContext) {
   }
   return { root, record, git, dated };
 }
+
+async function councilScreen(data: unknown) {
+  const filename = fileURLToPath(new URL('../client/council.tsx', import.meta.url));
+  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
+    fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
+  const modules: Record<string, unknown> = {
+    'react/jsx-runtime': jsxRuntime,
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    '@tanstack/react-query': { useQuery: () => ({ data, isError: false }) },
+    '@getpaseo/plugin/client': { useRpc: () => () => data, useTranslation: () => ({ locale: 'en', t: (key: string) => key }) },
+    '../shared/council': { councilCards }, './council-rows': { cardEventLabel, councilRow }, './messages': { messages: {} },
+  };
+  const exports = {} as { CouncilPanel: (props: object) => unknown };
+  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => {
+    assert.ok(Object.hasOwn(modules, name), `Unexpected import: ${name}`);
+    return modules[name];
+  });
+  return exports.CouncilPanel({ theme: { colors: {} }, workspaceId: 'ws', all: false, selection: null, select: () => {} });
+}
+
+function testIds(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(testIds);
+  if (!node || typeof node !== 'object' || !('props' in node)) return [];
+  const { testID, children } = (node as { props: { testID?: string; children?: unknown } }).props;
+  return [...(testID ? [testID] : []), ...testIds(children)];
+}
+
+test('the council tab shows its empty state only when no read failed', async () => {
+  const empty = { state: 'found', cards: [], unreadable: 0 };
+  assert.ok(testIds(await councilScreen({ ...empty, failed: [] })).includes('council-status'));
+  const failed = testIds(await councilScreen({ ...empty, failed: ['one read failed'] }));
+  assert.deepEqual([failed.includes('council-failed'), failed.includes('council-status')], [true, false]);
+});
 
 const demoCard = (...fields: string[]) => ['---', ...fields, '---', ''].join('\n');
 

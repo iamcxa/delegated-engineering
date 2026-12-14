@@ -74,6 +74,31 @@ test('the Ledger, Council and health reads carry what their sections print', asy
   assert.deepEqual(page.failed, []);
 });
 
+test('a card row the schema refuses is that card\'s failure and the other rows are read', async t => {
+  const row = { workflow: 'dev', slug: 'kept', stage: 'build', owner: null, quiet_minutes: 90, stopped: true, waiting: false, title: null,
+    stage_since: null, worker: null, first_officer: null, pr: null, pr_missing: null, waiting_problem: null, waiting_unreadable: null };
+  const fleet = await fakeDe(t, JSON.stringify({ projects: [{ root: '/demo', stopped_minutes: 30, workflows: ['dev'], closed: null, no_seat: null,
+    council: null, failed: [], open: [row, { ...row, slug: 'refused', quiet_minutes: -10 }] }], tick: null, schedules: null, failed: [] }));
+  const result = await fleet.read('open');
+  assert.ok('fleet' in result, JSON.stringify(result));
+  assert.deepEqual(result.fleet.projects[0].open?.map(entry => entry.slug), ['kept']);
+  assert.deepEqual(result.fleet.projects[0].failed.map(entry => entry.where), ['dev:refused']);
+});
+
+test('a council read that fails is not reported as a project with no council', async t => {
+  const root = await project(t, []);
+  const folder = await mkdtemp(join(tmpdir(), 'fleet-council-fails-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, 'paseo-plugin'));
+  await mkdir(join(folder, 'bin'));
+  await writeFile(join(folder, 'paseo-plugin', 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
+  await writeFile(join(folder, 'bin', 'de'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  await fleetTools(t);
+  setEnv(t, { FLEET_TEST_PLUGIN: join(folder, 'paseo-plugin') });
+  const council = await endpoint([root])(councilCards);
+  assert.deepEqual([council.state, council.cards, council.failed.length], ['found', [], 1]);
+});
+
 async function fakeDe(t: TestContext, stdout: string, exit = 0, stderr = '') {
   const folder = await mkdtemp(join(tmpdir(), 'fleet-fake-de-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
