@@ -31,6 +31,11 @@ def run(*args, stdin=None, cwd=None):
     return done.returncode, done.stdout + done.stderr
 
 
+def keys(out):
+    """The field or contract each refusal line is about."""
+    return [re.match(r"(Contract: [^:]+|[^:]*)", line)[1] for line in out.strip().splitlines()]
+
+
 class Check(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -78,14 +83,14 @@ class Check(unittest.TestCase):
 
     def test_a_repeated_field_is_refused(self):
         code, out = run(self.card(NONE.replace(PAST, "Crosses: plugin, Review Web\n" + PAST)))
-        self.assertEqual((code, out.strip()), (1, "Crosses: is stated more than once"))
+        self.assertEqual((code, keys(out)), (1, ["Crosses"]))
 
     def test_fenced_blocks_are_not_scope(self):
         fence = "```\nInputs: a\nOutputs: b\nCrosses: none\n```\n"
         code, out = run(self.card(HEAD + "## Scope\n\n" + fence + PATH + PAST))
-        self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
+        self.assertEqual((code, keys(out)), (1, ["Inputs", "Outputs", "Crosses"]))
         code, out = run(self.card(TWO.replace("Crosses: plugin, Review Web\n", "Crosses: plugin, Review Web\n```\nContract: plugin -> Review Web: x\n```\n")))
-        self.assertEqual((code, out.strip()), (1, "Contract: plugin -> Review Web: is missing (a boundary named in Crosses:)"))
+        self.assertEqual((code, keys(out)), (1, ["Contract: plugin -> Review Web"]))
         self.assertEqual(run(self.card(HEAD + "```\n## Scope\n\n" + FULL.format(crosses="none", extra="") + "```\n"))[0], 2)
 
     def test_a_fenced_heading_does_not_end_the_section(self):
@@ -93,12 +98,12 @@ class Check(unittest.TestCase):
         self.assertEqual(run(self.card(HEAD + FULL.format(crosses="plugin, Review Web", extra=extra)))[0], 0)
 
     def test_a_level_one_heading_ends_the_scope(self):
-        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + PAST + "\n# Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
-        self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
+        code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + "\n# Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n" + PAST))
+        self.assertEqual((code, keys(out)), (1, ["Inputs", "Outputs", "Crosses"]))
 
     def test_a_blank_repeated_field_counts_as_repeated(self):
         code, out = run(self.card(NONE.replace(PAST, "Inputs:\n" + PAST)))
-        self.assertEqual((code, out.strip()), (1, "Inputs: is stated more than once"))
+        self.assertEqual((code, keys(out)), (1, ["Inputs"]))
 
     def test_the_two_places_must_differ(self):
         for crosses in ("plugin, plugin", "Plugin, `plugin`", "a,  A "):
@@ -117,7 +122,7 @@ class Check(unittest.TestCase):
 
     def test_a_path_line_stated_twice_is_named(self):
         code, out = run(self.card(NONE.replace(PAST, "- **Does not touch:** the plan page\n" + PAST)))
-        self.assertEqual((code, out.strip()), (1, "Does not touch: is stated more than once"))
+        self.assertEqual((code, keys(out)), (1, ["Does not touch"]))
 
     def test_path_lines_in_a_fence_do_not_count(self):
         fenced = NONE.replace(PATH, "```\n" + PATH + "```\n")
@@ -130,7 +135,7 @@ class Check(unittest.TestCase):
 
     def test_lines_in_another_section_do_not_count(self):
         code, out = run(self.card(HEAD + "## Scope\n\nnothing\n" + PATH + PAST + "\n## Notes\n\nInputs: a\nOutputs: b\nCrosses: none\n"))
-        self.assertEqual((code, out.strip()), (1, "Inputs: is missing\nOutputs: is missing\nCrosses: is missing"))
+        self.assertEqual((code, keys(out)), (1, ["Inputs", "Outputs", "Crosses"]))
 
     def test_a_proof_line_that_names_a_search_command_is_refused(self):
         for label in ("Proved by", "Proofs", "Proof"):

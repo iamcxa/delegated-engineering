@@ -67,9 +67,9 @@ def build(root):
     put(root, "docs/review/_archive/rv-1.md", "---\ntitle: Review one\nstatus: closed\ncompleted: 2026-01-03T10:00:00Z\n---\n\nApproved:\n    quote: Q9002 A\n\n"
         f"{FINDING}\nF2 | reviewer | bug | src/a.py parse.words | `x` | fixed\nF3 | reviewer | bug | other.txt | `a plain note in another file` | note\n")
     put(root, "docs/review/rv-open.md", f"---\ntitle: Review open\nstatus: review\n---\n\n{FINDING}\n")
-    put(root, "docs/council/parse-or-read.md", f"---\ntitle: Parse or read\ndecided: 2026-01-05\n---\n\n## Members\n\n{RULING}\n")
-    put(root, "docs/council/one-answer.md", "---\ntitle: One answer\ndecided: 2026-01-06\n---\n\nFor src/a.py only Q9001 B applies.\n")
-    put(root, "docs/council/elsewhere.md", "---\ntitle: Elsewhere\ndecided: 2026-01-07\n---\n\nFor src/a.pyc and lib/src/a.py see Q9001 B and Q9002 A.\n")
+    put(root, "docs/council/parse-or-read.md", f"---\ntitle: Parse or read\nstatus: done\nverdict: ruled\nchoice: B\ndecided: 2026-01-05\n---\n\n## Members\n\n{RULING}\n")
+    put(root, "docs/council/one-answer.md", "---\ntitle: One answer\nstatus: done\nverdict: his\nchoice: A\ndecided: 2026-01-06\n---\n\nFor src/a.py only Q9001 B applies.\n")
+    put(root, "docs/council/elsewhere.md", "---\ntitle: Elsewhere\nstatus: done\nverdict: ruled\nchoice: A\ndecided: 2026-01-07\n---\n\nFor src/a.pyc and lib/src/a.py see Q9001 B and Q9002 A.\n")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "records")
     return plain, merged
@@ -155,6 +155,50 @@ class Lookup(unittest.TestCase):
 
     def test_a_missing_review_folder_exits_2(self):
         self.assertEqual(run("list", "docs/absent", "src", cwd=self.root)[:2], (2, ""))
+
+
+class Settled(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        build(self.root)
+
+    def rows(self, path="src/a.py"):
+        code, out, err = run("list", "docs/review", path, cwd=self.root)
+        self.assertEqual(code, 0, err)
+        return {row.split(" | ")[0]: row for row in out.splitlines()}
+
+    def test_an_unsettled_council_card_is_not_a_ruling(self):
+        for name, head in (("deliberating", "status: deliberate\nverdict: ruled\nchoice: B"), ("unavailable", "status: done\nverdict: unavailable\nchoice: B"),
+                           ("unchosen", "status: done\nverdict: ruled\nchoice:")):
+            put(self.root, f"docs/council/{name}.md", f"---\n{head}\n---\n\nFor src/a.py consider Q9001 B.\n")
+            self.assertNotIn(f"docs/council/{name}", self.rows(), name)
+            self.assertEqual(run("show", f"docs/council/{name}", cwd=self.root)[0], 2, name)
+
+    def test_only_a_line_recording_an_answer_is_joined(self):
+        put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\nQ9003 C was proposed.\nHis answer C to Q9003 was withdrawn.\n"
+            "    quote: Q9003 C, no answer\nSee Q9003 C.\n")
+        self.assertNotIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
+        put(self.root, "docs/dev/later.md", "---\nstatus: done\n---\n\n    quote: Q9003 C\n")
+        self.assertIn("Q9003 C", self.rows()["docs/council/parse-or-read"])
+
+    def test_a_path_with_a_space_is_one_path(self):
+        put(self.root, "docs/review/_archive/rv-space.md", "---\nstatus: closed\n---\n\nF1 | r | bug | src/a file.py:3 | `q` | fixed\n")
+        self.assertIn("docs/review/rv-space/F1", self.rows("src/a file.py"))
+
+    def test_a_learning_path_that_is_not_a_file_exits_2(self):
+        (self.root / "LEARNING.md").unlink()
+        put(self.root, "LEARNING.md/file", "x")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "folder")
+        self.assertEqual(run("list", "docs/review", "src", cwd=self.root)[:2], (2, ""))
+
+    def test_section_keeps_crlf(self):
+        card = self.root / "card.md"
+        body = SECTION.replace("\n", "\r\n").encode()
+        card.write_bytes(b"## Scope\r\n" + body + b"## Notes\r\n")
+        got = subprocess.check_output([sys.executable, "-B", str(SCRIPT), "section", str(card)], cwd=self.root)
+        self.assertEqual(got, body)
 
 
 class Unreadable(unittest.TestCase):

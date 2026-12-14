@@ -4,8 +4,10 @@
   past_failures.py list <review workflow dir> <path> [<path> ...]
         one line per candidate, none cut: `<ref> | <matched files> | <card title> | <card path> | <text>`.
         Ruling lines come first, the card with the most joined answers first: a council card under `docs/council`
-        that names a given path, with each `Q<n> <letter>` it cites that a closed development or review card
-        records, and the cards recording it. Then, newest first: each `LEARNING.md` entry on the trunk whose
+        (`status: done`, `verdict: ruled` or `his`, a `choice:`) that names a given path, with each `Q<n> <letter>`
+        it cites that a closed development or review card records as answered (a `quote:` line or
+        `answer <letter> to ... Q<n>`, on a line not saying it was proposed, withdrawn or unanswered), and the
+        cards recording it. Then, newest first: each `LEARNING.md` entry on the trunk whose
         merge commit changed a given file or a file under a given folder and whose `Hurt:` is not `nothing`
         (the first 200 characters of `Hurt:`), and each finding line `F<n> | <source> | <class> |
         <path[:line[-line]]> | <quote> | <disposition>` of a closed or archived review card whose path is one of
@@ -17,11 +19,12 @@
   past_failures.py section <card>
         the card's `## Past failures` section, unchanged; exit 1 when it has none
 
-Paths are repository-relative and the project is the git root of the current directory. Exit 1 on bad usage,
+Paths are repository-relative, one per argument (`Searched:` shell-quotes a path with a space), and the project is the git root of the current directory. Exit 1 on bad usage,
 2 when `LEARNING.md` or the review folder cannot be read, 3 (naming the clone command) when a state checkout is
 not checked out.
 """
 import re
+import shlex
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -36,10 +39,12 @@ WHO = "past_failures.py"
 COUNCIL = "docs/council"
 HEADING = "## Past failures"
 NONE = "Past failures: none relevant"
+QUOTED = re.compile(r"[ \t]*quote:[ \t]*['\"]?Q(\d+) ([A-Z])\b")
+UNGIVEN = re.compile(r"propos|withdr|unanswered|not answered|no answer", re.I)
 CITED = re.compile(r"\bQ(\d+) ([A-Z])\b")
 ANSWERED = re.compile(r"\banswer ([A-Z]) to\b[^.;]*?\bQ(\d+)\b")
 FINDING = re.compile(r"^(F\d+) \|")
-LOCATION = re.compile(r"([\w./-]+?)(?::\d+(?:-\d+)?)?")
+LOCATION = re.compile(r"([\w./ -]+?)(:\d+(?:-\d+)?)?")
 FINDING_REF = re.compile(r"(.+)/([^/]+)/(F\d+)")
 
 
@@ -96,11 +101,11 @@ def entries(root):
     ref = next((r for r in (f"origin/{trunk}", trunk) if learn.git(root, "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}")), None)
     if ref is None:
         raise Unreadable(f"no trunk commit ({trunk}) to read LEARNING.md from")
+    listed = subprocess.run(["git", "-C", str(root), "ls-tree", ref, "--", "LEARNING.md"], capture_output=True, text=True)
+    if listed.returncode == 0 and not listed.stdout:
+        return [], 0
     got = subprocess.run(["git", "-C", str(root), "show", f"{ref}:LEARNING.md"], capture_output=True, text=True, errors="replace")
-    if got.returncode:
-        listed = subprocess.run(["git", "-C", str(root), "ls-tree", ref, "--", "LEARNING.md"], capture_output=True, text=True)
-        if listed.returncode == 0 and not listed.stdout:
-            return [], 0
+    if got.returncode or not listed.stdout.startswith(("100644 blob", "100755 blob")):
         raise Unreadable(f"{ref}:LEARNING.md cannot be read")
     found, unread = [], 0
     for block in learn.blocks_of(got.stdout):
@@ -143,21 +148,32 @@ def entry_rows(root, wanted):
     return rows, unread
 
 
-def finding_lines(card):
+def location(text, wanted):
+    """The file of a finding's location, or None. With a space in it, it needs a line number or to be an asked path."""
+    where = LOCATION.fullmatch(text)
+    if not where:
+        return None
+    path = deferred.norm(where.group(1))
+    if " " in path and (re.search(r"\.\w+ ", path) or not (where.group(2) or path in wanted)):
+        return None
+    return path
+
+
+def finding_lines(card, wanted=()):
     """[(id, file or None, quote, the line)] for each finding line of a card; no file when the line is in another shape."""
     for line in card.read_text(errors="replace").splitlines():
         if not FINDING.match(line):
             continue
         parts = [p.strip() for p in line.split(" | ")]
-        where = LOCATION.fullmatch(parts[3]) if len(parts) == 6 else None
-        yield parts[0], deferred.norm(where.group(1)) if where else None, parts[4] if where else "", line
+        file = location(parts[3], wanted) if len(parts) == 6 else None
+        yield parts[0], file, parts[4] if file else "", line
 
 
 def finding_rows(root, review, wanted):
     rows, unread = [], 0
     for card in closed_cards(root, review):
         head = learn.front(card)
-        for name, file, quote, _ in finding_lines(card):
+        for name, file, quote, _ in finding_lines(card, wanted):
             if file is None:
                 unread += 1
             elif deferred.matches(file, wanted):
@@ -170,6 +186,19 @@ def names(text, path):
     return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w-]|\.\w)", text) is not None
 
 
+def given(line):
+    """The (question number, letter) pairs a line records as answered: a gate's `quote:`, or `answer <letter> to ... Q<n>`."""
+    if UNGIVEN.search(line):
+        return []
+    quoted = QUOTED.match(line)
+    return ([quoted.groups()] if quoted else []) + [(n, a) for a, n in ANSWERED.findall(line)]
+
+
+def settled(head):
+    return (learn.field(head, "status") == "done" and learn.field(head, "verdict") in ("ruled", "his")
+            and bool(learn.field(head, "choice")))
+
+
 def recorded(root, reviews):
     """{(question number, letter): the closed development and review cards with a line recording that answer}."""
     out = {}
@@ -177,7 +206,7 @@ def recorded(root, reviews):
     for folder in folders:
         for card in closed_cards(root, folder):
             for line in card.read_text(errors="replace").splitlines():
-                for number, letter in [*CITED.findall(line), *((n, a) for a, n in ANSWERED.findall(line))]:
+                for number, letter in given(line):
                     out.setdefault((number, letter), set()).add(slug_of(card))
     return out
 
@@ -187,11 +216,13 @@ def ruling_rows(root, reviews, wanted):
         return []
     answers, rows = recorded(root, reviews), []
     for card in deferred.cards(cards_dir(root, COUNCIL)):
+        head = learn.front(card)
+        if not settled(head):
+            continue
         text = card.read_text(errors="replace")
         named = [p for p in wanted if names(text, p)]
         joined = [c for c in dict.fromkeys(CITED.findall(text)) if c in answers] if named else []
         if joined:
-            head = learn.front(card)
             cited = "; ".join(f"Q{n} {a} ({', '.join(sorted(answers[(n, a)]))})" for n, a in joined)
             rows.append((len(joined), when(learn.field(head, "decided")), f"{COUNCIL}/{slug_of(card)}", ",".join(named),
                          learn.field(head, "title"), shown(root, card), cited))
@@ -223,6 +254,7 @@ def record(root, ref):
             return block, block.splitlines() + (card.read_text(errors="replace").splitlines() if card else [])
     if ref.startswith(COUNCIL + "/"):
         card = find_card(root, COUNCIL, ref[len(COUNCIL) + 1:])
+        card = card if card and settled(learn.front(card)) else None
         lines = card.read_text(errors="replace").splitlines() if card else []
         return ("\n".join(line for line in lines if CITED.search(line)), lines) if card else None
     finding = FINDING_REF.fullmatch(ref)
@@ -256,8 +288,11 @@ def problems(card_text, project_root):
     lines = [line.rstrip() for line in found[0][1:] if line.strip()]
     out, searched, none, items = [], [], False, []
     if lines and lines[0].startswith("Searched:"):
-        searched = lines.pop(0)[len("Searched:"):].split()
-    if not searched:
+        try:
+            searched = shlex.split(lines.pop(0)[len("Searched:"):])
+        except ValueError:
+            out.append("Searched: has an unclosed quote")
+    if not searched and not out:
         out.append("Searched: is missing (the first line names the paths the lookup was run for)")
     for line in lines:
         item = re.fullmatch(r"- (\S+) \| (.+)", line)
@@ -307,8 +342,9 @@ def main(argv):
             print(known[0])
             return 0
         if args[:1] == ["section"] and len(args) == 2:
-            found = sections(Path(args[1]).read_text(errors="replace")) if Path(args[1]).is_file() else []
-            sys.stdout.write("".join(found[0]) if found else "")
+            card = Path(args[1])
+            found = sections(card.read_bytes().decode("utf-8", "surrogateescape")) if card.is_file() else []
+            sys.stdout.buffer.write(("".join(found[0]) if found else "").encode("utf-8", "surrogateescape"))
             return 0 if found else 1
     except Unreadable as error:
         print(f"{WHO}: {error}", file=sys.stderr)
