@@ -12,7 +12,7 @@ One entry per closed task, newest last, written by `delegated-engineering:learn`
 
 ## Reverted
 
-- build-body-carries-no-record-matter, 2026-12-09 to 2026-12-15: the build skill's step 6 asked the pull request body and every commit message to carry nothing taken from a private record. In the two-day hand readout 33 eligible public pull requests merged; private-record matter reached a body or commits on 4 (PRs 280, 284, 299, 307), all in the first two days and all caught in review; 0 on the last 8; 0 in any merged text. No like-for-like rate existed before the rule, so the expected drop in review findings could not be shown; closed REJECTED by council ruling A. Reverted by development task revert-build-body-sentence (PR 357, merged as d9db89a2); the review-stage private-matter check stays as the guard.
+- build-body-carries-no-record-matter, 2026-12-09 to 2026-12-15: the build skill's step 6 asked the pull request body and every commit message to carry nothing taken from a private record, except in a learning entry's own pull request. In the two-day hand readout 43 eligible public pull requests merged; private-record matter reached a body or commits on 5 (PRs 254, 280, 284, 299, 307), all in the first two days and all caught in review; 0 on the last 8; 0 in any merged text. No like-for-like rate existed before the rule, so the expected drop in review findings could not be shown; closed REJECTED by council ruling A. Reverted by development task revert-build-body-sentence (PR 357, merged as d9db89a2); the review-stage private-matter check stays as the guard.
 
 # Friction outside tasks
 
@@ -1274,6 +1274,8 @@ Numbers against the records: `returns=4` (three verify rejections, one review re
 
 ## docs/dev/revert-build-body-sentence 2026-12-15T01:58+08:00 minutes=unknown returns=2 gate_attempts=1 findings=1 fixed=0 declined=0 pr=none merge=unknown
 
+Corrected from records: pr=357, merge=d9db89a2489def1f3cfb02c39c9b986f00604066, minutes=58 (build entered at dev-state commit efb7c49b 2026-12-15T00:59:03+08:00, merged 2026-12-15T01:56:41+08:00), declined=1 (review card pr-357 F1 declined); the generator missed the pr field and the merge, and counts a decline only when the disposition text starts with "declined".
+
 Sources: returns: 2 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: 1 finding line(s) on this task's review card(s).
-Hurt: verify rejected twice. Cycle 1 found the build report lacked its `ADR: none owed` line and the card had no walk run line (`bin/de check walk` exit 1); cycle 2 found walk 1 ran with the builder limited to one file, so the walk was repeated (walk 2, passed at cycle 3). Records: `docs/dev/.spacedock-state/revert-build-body-sentence.md`, `## Stage Report: verify` cycles 1 and 2, `## Stage Report: build (cycle 2)`.
+Hurt: verify rejected twice. Cycle 1 found the build report lacked its `ADR: none owed` line and the scope lacked the required walk criterion (`bin/de check walk` exit 1); cycle 2 found walk 1 ran with the builder limited to one file, so the walk was repeated (walk 2 passed at verify cycle 3, with the linked instructions reachable). Records: `docs/dev/.spacedock-state/revert-build-body-sentence.md`, `## Stage Report: verify` cycles 1 and 2, `## Stage Report: build (cycle 2)`.
 Skipped: nothing
