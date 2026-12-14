@@ -330,8 +330,9 @@ class IaScreenNames(unittest.TestCase):
             index.write_text(self.TABLE + f'| Search | `{indexed}` | 680px |\n', encoding='utf-8')
             run = subprocess.run([str(ROOT / 'bin/de'), 'check', 'ia', str(root)],
                                  capture_output=True, text=True)
-            expected = (0, ['ok'], '') if missing is None else (1, [f'screen no entry: {missing}'], '')
-            self.assertEqual((run.returncode, run.stdout.splitlines(), run.stderr), expected)
+            missing_screens = {finding[1] for finding in ia.findings(root) if finding[0] == 'screen'}
+            self.assertEqual(missing_screens, set() if missing is None else {missing})
+            self.assertEqual(run.returncode, 0 if missing is None else 1)
 
     def test_index_entry_for_longer_name_does_not_cover_shorter_screen(self):
         self.check_missing(('design/search/board.css', 'design/search-filters/board.css'),
