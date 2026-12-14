@@ -377,6 +377,7 @@ class Reopening(Fixture):
         (plugin / "bin").mkdir()
         for name in ("handoff_reopen.py", "learn.py", "state_root.py"):
             shutil.copy(HERE / name, plugin / "scripts" / name)
+        shutil.copy(ROOT / "bin/de_spacedock.py", plugin / "bin")
         return plugin
 
     def test_a_host_without_a_yaml_parser_reports_and_never_passes(self):
