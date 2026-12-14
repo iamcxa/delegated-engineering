@@ -1118,3 +1118,9 @@ Numbers against the records: The review card lacks the task field the helper use
 Sources: returns: 1 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 305 merged; gate_attempts: gate attempts on the card; findings: 1 finding line(s) on this task's review card(s).
 Hurt: The reference omitted the intermediate wait in the no-task repair path, causing a verify return; commit 2794fa34 corrected it. Four of seven scoped rows had no field value that could match the prose and went back to the first officer. The scope's proof named a `tests/` directory that does not exist. The `behaviour` CI job failed on the first push. The first learn dispatch was blocked by the archive requirement and unsupported ledger option, then redone.
 Skipped: nothing.
+
+## docs/dev/flow-editor-canvas 2026-12-14T15:56+08:00 minutes=337 returns=1 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=301 merge=unknown
+
+Sources: returns: 1 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to first commit entering learn; gate_attempts: gate attempts on the card; findings: review pr-301 declares findings: 0 but lists 7.
+Hurt: The scope excluded changes to flow.read, yet saving an existing page required a digest it did not return. The first build could not save existing pages; commit 7167ac13 added the digest after the scope was clarified. A later repair changed approved display criteria and was reversed in 0889803d.
+Skipped: nothing the records show as a required step that changed nothing.
