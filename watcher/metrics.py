@@ -678,6 +678,17 @@ def slug_for(label, prompt, cards):
             or first(plain, prompt or "") or by_number(prompt or ""))
 
 
+def labels_of(labels, cards):
+    """(slug, stage) a Paseo agent's `task` and `stage` labels name, each None unless it is a non-empty string that
+    names a card (task) or a word in STAGE_WORDS (stage); the caller falls back to the title and work order."""
+    if not isinstance(labels, dict):
+        return None, None
+    task, stage = labels.get("task"), labels.get("stage")
+    task = task if isinstance(task, str) and task in cards else None
+    stage = stage if isinstance(stage, str) and stage in STAGE_WORDS else None
+    return task, stage
+
+
 def dispatch_id(provider, native):
     return "%s-%s" % (provider, hashlib.sha256(native.encode()).hexdigest()[:12])
 
@@ -800,9 +811,11 @@ def dispatches(cfg, skip=()):
     cards, out = card_slugs(cfg), []
     root = cfg["repo_root"].rstrip("/")
 
-    def entry(native, provider, at, label, order, model, effort, tokens, models):
+    def entry(native, provider, at, label, order, model, effort, tokens, models, labels=None):
         did = dispatch_id(provider, native)
-        out.append({"id": did, "at": at.isoformat(), "slug": slug_for(label, order, cards), "stage": stage_of(label, order),
+        task, stage = labels_of(labels, cards)
+        slug = task or slug_for(label, order, cards)
+        out.append({"id": did, "at": at.isoformat(), "slug": slug, "stage": stage or stage_of(label, order),
                     "provider": provider, "model": dominant(models) or model, "effort": effort,
                     "order_path": "work-orders/%s.txt" % did if order else None, "tokens": tokens,
                     "tokens_by_model": models or None, "order": order})
@@ -845,7 +858,8 @@ def dispatches(cfg, skip=()):
             if tokens:
                 tokens["spent"] = tokens["input"] + tokens["output"] + tokens["cache_creation"]
                 models = {model or "unknown": tokens["spent"]}
-        entry(sid, fam, created, str(rec.get("title") or ""), work_order(cfg, fam, sid), model, effort, tokens, models)
+        entry(sid, fam, created, str(rec.get("title") or ""), work_order(cfg, fam, sid), model, effort, tokens, models,
+              labels=rec.get("labels"))
     out.sort(key=lambda e: (e["at"], e["id"]))
     return out
 
