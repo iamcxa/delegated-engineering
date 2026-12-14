@@ -18,7 +18,7 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 
 ## What they need from the machine
 
-- Python 3, standard library only, for every `.py` file. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check blueprint`, `de progress` and `de blueprint sync`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
+- Python 3 for every `.py` file. `watcher/watcher`, `bin/de_watch.py` (`de fleet status`) and their tests (`scripts/test_de_watch.py`, `watcher/test_package.py`) need PyYAML (`python3 -m pip install pyyaml`): without it the watcher's stage and card reads fail. The other `.py` files here need only the standard library. `scripts/de_map.mjs` is Node and needs the `yaml` package from `product-map/node_modules` (`npm ci` there) and `product-map/cli/blueprint.mjs`; `bin/de` runs it for `de check blueprint`, `de progress` and `de blueprint sync`, and `scripts/map_check.mjs` is a wrapper that runs its `check`.
 - `git` for nearly all of them; `gh` for `pr_comments.py`, `repo_settings.py`, `de merge`, and (optionally, for the merge time) `learn.py`.
 - The `spacedock` command (or the path in `SPACEDOCK_BIN`) for everything that calls `state_root.resolve`: `learn.py`, `scope_check.py`, `close_cleanup.py` and `deferred.py` (when a folder holds a `README.md`), and `extensions/progress/sync.py`. `state_root.py` exits 2 when it is missing. CI installs Spacedock before it runs the tests (`.github/workflows/ci.yml`).
 - `bin/de check rulings` (see [de-command.md](de-command.md)) is run by `learn.py check`; it needs `paseo-progress` on PATH and, in the main checkout, `docs/plan/.spacedock-state/rulings.md`.
@@ -132,13 +132,14 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 ## Hooks
 
-`hooks/hooks.json` registers five commands with `CLAUDE_PLUGIN_ROOT` set.
+`hooks/hooks.json` registers six commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
 | PreToolUse | `Bash\|mcp__paseo__progress_question_ask\|mcp__paseo__paseo_progress` | `scripts/council.py guard` |
 | SessionStart | all | `scripts/learn.py check --hook` |
+| SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
 | PostToolUse | `Bash` | `extensions/progress/sync.py`, then `scripts/learn.py guard --after` |
 
 `scope_check.py guard` is not registered. A change to `hooks/`, `scripts/learn.py` or `workflows/learn/` needs the Captain's first-hand word (PROTOCOL 11). `.githooks/pre-push` is a git hook, enabled per clone with `git config core.hooksPath`; it runs `scripts/private-markers.sh` on every commit the push makes readable.
@@ -146,7 +147,7 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 ## Who calls whom
 
 - Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
-- Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py` (see Hooks).
+- Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn`; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py`, call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`) and run `bin/de check rulings` (`learn.py`).
 - `sync.py` also runs `paseo-progress`.
 - `bin/de` calls `gh` (`merge`) and `paseo-progress` (`check rulings`), and runs `scripts/de_map.mjs` (`check blueprint`, `progress`, `blueprint sync`), which imports `product-map/cli/blueprint.mjs`; `scripts/map_check.mjs` is a wrapper of `de_map.mjs`.

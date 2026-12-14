@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Accepted
+Superseded by 0010
 
 ## Context
 
@@ -20,8 +20,7 @@ The fleet needs one place that says which seat reached which goal, and when. Spa
 
 **Recommended:** first a `de fleet log` command, which the Captain declined, then the Bridge view he approved
 
-**Protects:**
-- `paseo-plugin/server/ledger.ts` — the reader that asks Spacedock for the closed cards
+**Protects:** none
 
 The fleet log is read from the cards through Spacedock's own query. It has no store of its own and no `de` verb; a fact the log needs is put on the card.
 

@@ -15,6 +15,7 @@ from de_rulings import check_rulings
 from de_bp import run_blueprint
 from de_check_map import check_map
 from de_progress import progress
+from de_watch import command as fleet
 from de_map_sync import map_sync
 from de_setup_blueprint import setup_blueprint
 from de_docs import check_docs
@@ -55,6 +56,7 @@ SUBCOMMANDS = {
     ("check", "design-size"): check_design_size,
     ("bp",): run_blueprint,
     ("progress",): progress,
+    ("fleet",): fleet,
     ("blueprint", "sync"): map_sync,
     ("setup", "blueprint"): setup_blueprint,
     **LEGACY,
@@ -78,6 +80,7 @@ def print_help(stream):
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
     print("de flow exit codes: 0 done, 1 check found a problem, 2 refused with nothing written (de flow --help)", file=stream)
+    print("de fleet status prints the fleet; every other de fleet verb is the watcher command with the same arguments and exit code", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
     print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
     print("de check blueprint, de progress and de blueprint sync exit 2 when the map packages are missing; de setup blueprint exits with npm's code", file=stream)
