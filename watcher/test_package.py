@@ -3962,6 +3962,31 @@ done('unknown command ' + command, 1)
                          "the requested model in the record gives way to the model the transcript says answered")
         self.assertEqual(p1["tokens_by_model"], {"claude-opus-5-5": 10})
 
+    def test_dispatches_a_paseo_task_and_stage_label_win_over_the_title_and_a_bad_label_falls_back(self):
+        cfg = self.dispatch_cfg()
+        repo = Path(cfg["repo_root"])
+
+        def paseo(name, labels):
+            (self.root / "agents" / "p" / (name + ".json")).write_text(json.dumps({
+                "id": name, "provider": "claude", "title": "verify: PR 5", "createdAt": iso_at(16, 0),
+                "cwd": str(repo / ".worktrees" / "w"), "config": None,
+                "labels": labels, "persistence": {"provider": "claude", "sessionId": "claude-session-" + name}}))
+            jsonl(self.root / "claude" / "p" / ("claude-session-" + name + ".jsonl"), [
+                {"type": "user", "timestamp": iso_at(16, 0), "message": {"role": "user", "content": "ORDER-" + name}}])
+        paseo("l1", {"task": "beta", "stage": "build"})
+        paseo("l2", {"task": "no-such-card", "stage": "dance"})
+        paseo("l3", {"task": 7, "stage": ["build"]})
+        paseo("l4", {})
+        ledger = self.ledger(cfg)
+        self.assertEqual((ledger["ORDER-l1"]["slug"], ledger["ORDER-l1"]["stage"]), ("beta", "build"),
+                         "a task label that names a card and a stage label in STAGE_WORDS win over the title 'verify: PR 5'")
+        self.assertEqual((ledger["ORDER-l2"]["slug"], ledger["ORDER-l2"]["stage"]), ("alpha", "verify"),
+                         "a task label naming no card and a stage label outside STAGE_WORDS fall back to the title's PR 5 and verify prefix")
+        self.assertEqual((ledger["ORDER-l3"]["slug"], ledger["ORDER-l3"]["stage"]), ("alpha", "verify"),
+                         "non-string labels are ignored and the guess is used")
+        self.assertEqual((ledger["ORDER-l4"]["slug"], ledger["ORDER-l4"]["stage"]), ("alpha", "verify"),
+                         "a record without labels gives the same line as before the labels were read")
+
     def test_dispatches_a_stage_word_followed_by_a_hyphen_is_not_a_stage(self):
         s9 = self.ledger(self.dispatch_cfg())["ORDER-S9"]
         self.assertEqual(s9["stage"], None, "'review-diff-learning-detail' names no stage")
