@@ -108,7 +108,6 @@ jobs:
           echo "SAMPLE=$sample" >> "$GITHUB_ENV"
 
       - name: Upgrade to the target with the target's installer
-        if: false
         run: DE_REF="$TARGET_REF" DE_PROJECT="$SAMPLE" bash install.sh
 
       - name: Check one plugin entry at the target's version
