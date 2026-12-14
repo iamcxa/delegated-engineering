@@ -56,6 +56,12 @@ def committed(base, name):
 def frontmatter(text):
     import yaml  # here, so a host without PyYAML reports each closed card instead of crashing the hook
     found = FRONT.match(text)
+    node = yaml.compose(found[2], Loader=yaml.BaseLoader) if found else None
+    if isinstance(node, yaml.MappingNode):
+        keys = [key.value for key, _ in node.value]
+        repeated = sorted({key for key in keys if keys.count(key) > 1})
+        if repeated:
+            raise ValueError(f"its frontmatter repeats the key {repeated[0]!r}")
     block = yaml.load(found[2], Loader=yaml.BaseLoader) if found else None
     if not isinstance(block, dict) or not block.get("status"):
         raise ValueError("its frontmatter cannot be read")
@@ -131,13 +137,14 @@ def reopen(base, slug, name):
 
 def push(base, owing):
     """Push what a reopen committed; `owing` stays, and every later call tries again, until the push lands."""
-    if "origin" in learn.git(base, "remote").split():
-        try:
-            run_git(base, "push", "-q", "origin", "HEAD", timeout=PUSH_TIMEOUT,
-                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        except (ValueError, subprocess.SubprocessError) as error:
-            return (f"{base}: a reopened task is committed but not pushed ({error}); pull with rebase and push "
-                    "the state checkout.")
+    if "origin" not in learn.git(base, "remote").split():
+        return f"{base}: a reopened task is committed but not pushed (no origin remote); add origin and the next call pushes."
+    try:
+        run_git(base, "push", "-q", "origin", "HEAD", timeout=PUSH_TIMEOUT,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (ValueError, subprocess.SubprocessError) as error:
+        return (f"{base}: a reopened task is committed but not pushed ({error}); pull with rebase and push "
+                "the state checkout.")
     owing.unlink(missing_ok=True)
     return ""
 

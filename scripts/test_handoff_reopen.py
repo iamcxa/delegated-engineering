@@ -251,6 +251,20 @@ class Reopening(Fixture):
         for slug in forms:
             self.assertFalse((self.cards / f"{slug}.md").exists())
 
+    def test_a_repeated_status_key_is_reported_and_nothing_moves(self):
+        self.card(CARD)
+        self.hook()
+        self.close()
+        archived = self.cards / "_archive/task-a.md"
+        archived.write_text(archived.read_text().replace("status: done", "status : done\nstatus: done"))
+        self.save(self.repo)
+        head = self.head()
+        code, err = self.hook()
+        self.assertEqual(code, 2)
+        self.assertIn("docs/dev/task-a", err)
+        self.assertTrue(archived.exists())
+        self.assertEqual(self.head(), head)
+
     def plugin_copy(self):
         plugin = self.tmp / "plugin"
         (plugin / "scripts").mkdir(parents=True)
@@ -360,6 +374,22 @@ class SplitState(Fixture):
         self.close()
         self.assertEqual(self.hook(cwd=worker)[0], 2)
         self.assert_reopened()
+        self.assertEqual(self.git(remote, "rev-parse", "spacedock-state/dev").strip(), self.head())
+
+    def test_a_pending_push_is_kept_while_origin_is_absent_and_lands_when_it_returns(self):
+        remote = self.tmp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git(self.cards, "remote", "add", "origin", str(remote))
+        self.card(CARD + HANDOFF)
+        self.git(self.cards, "push", "-q", "-u", "origin", "HEAD")
+        self.hook()
+        self.close()
+        self.git(self.cards, "remote", "remove", "origin")
+        self.assertEqual(self.hook()[0], 2)
+        self.assertEqual(self.hook()[0], 2)
+        self.assert_reopened()
+        self.git(self.cards, "remote", "add", "origin", str(remote))
+        self.assertEqual(self.hook(), (0, ""))
         self.assertEqual(self.git(remote, "rev-parse", "spacedock-state/dev").strip(), self.head())
 
 
