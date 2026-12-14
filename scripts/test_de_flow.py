@@ -1299,8 +1299,8 @@ class FlowRoute(unittest.TestCase):
         body = result.stdout.splitlines()[1:]
         lines = [line for line in body if line.startswith("- ")]
         self.assertEqual(len(lines), len(expected), result.stdout)
+        self.assertEqual(len(body), len(expected) + 1, result.stdout)
         if not expected:
-            self.assertEqual(len(body), 1, result.stdout)
             return []
         found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in lines]
         return [(line[1], line[2], line[3]) for line in found]
@@ -1356,13 +1356,6 @@ class FlowRoute(unittest.TestCase):
         self.assertIn("on-result", checked.stdout)
         self.assertEqual(self.derived(root, "review"), [])
 
-    def test_a_list_of_results_ends_with_the_line_that_outranks_the_page(self):
-        root = self.project(release=ROUTED)
-        listed = run(root, "flow", "route", "release", "judge").stdout.splitlines()
-        self.assertEqual(listed[-1], de_flow.ROUTE_WINS)  # reader: the stage worker's dispatch
-        empty = run(root, "flow", "route", "release", "draft").stdout.splitlines()
-        self.assertEqual(empty[1:], [de_flow.NO_ROUTES])  # reader: the stage worker's dispatch
-
     def test_an_escaped_line_break_stays_on_one_route_line(self):
         page = ROUTED.replace("findings to fix", r"needs\nwork")
         page = page.replace(r"label: needs\nwork", r'label: "needs\nwork"')
@@ -1410,6 +1403,9 @@ class ProseAgreesWithTheRoutes(unittest.TestCase):
     PAGE = ('---\nstages:\n  states:\n    - name: build\n    - name: verify\n      feedback-to: build\n'
             '    - name: learn\n---\n### `build`\n\n### `verify`\n\n%s\n\n### `learn`\n')
 
+    INSPECT = ('---\ninput-from: ["any"]\noutput-results: ["ok", "bad"]\nstages:\n  states:\n'
+               '    - name: done\n---\n')
+
     def status(self, prose):
         root = self.project(release=self.PAGE % prose)
         return run_bare(root, "flow", "check", "release").returncode
@@ -1438,6 +1434,20 @@ class ProseAgreesWithTheRoutes(unittest.TestCase):
             with self.subTest(passing=passing):
                 self.assertEqual(self.status(passing), 0)
         self.assertEqual(self.status("A REJECTED report returns to `learn`."), 1)
+
+    def test_listed_results_are_judged_and_unlisted_answers_are_not(self):
+        def status(page, stage, prose):
+            sections = "".join(f"### `{name}`\n\n{prose if name == stage else ''}\n\n"
+                               for name in ("draft", "build", "check", "judge", "limited",
+                                            "handoff", "sorted", "quiet", "unlisted", "done"))
+            root = self.project(release=page + sections, inspect=self.INSPECT)
+            found = de_flow.problems_of(root, "release")
+            return sum(line.startswith(f"docs/release/README.md: stage {stage}: prose ") for line in found)
+
+        self.assertEqual((status(ROUTED, "handoff", "A bad card goes to `draft`."),
+                          status(ROUTED, "handoff", "A bad card goes to `build`.")), (1, 0))
+        unlisted = ROUTED.replace('      results: ["ok", "bad"]\n', "")
+        self.assertEqual(status(unlisted, "handoff", "A bad card goes to `draft`."), 0)
 
 
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
