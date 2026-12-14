@@ -11,7 +11,6 @@ export default function contribute(client: PluginClientContext) {
       icon: 'Workflow',
       // The Explorer tab follows the agent tab in view; a tab opened with an agent is the center one.
       locations: ['explorer', 'workspace'],
-      minWidth: 320,
       params: paneParams,
       identity: params => (params.agentId === undefined ? 'side' : 'center'),
       Component: BlueprintPanel,
