@@ -1,0 +1,244 @@
+import { type PluginWorkspacePanelProps, useAgent, useRpc, useTabState, useWorkspaceLayout } from '@getpaseo/plugin/client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ScrollView, View } from 'react-native';
+import { z } from 'zod';
+import { cardList, cardRecord, cardUnbind, cardUse, questionAnswer, type CardRecord } from '../shared/card.ts';
+import { focusedAgent, matching, outline } from './model.ts';
+import { box, button, cardView, chip, listView, row, words, type Answering, type Ui } from './views.tsx';
+
+export const paneParams = z.object({ agentId: z.string().optional(), cardId: z.string().optional() });
+type Params = z.infer<typeof paneParams>;
+
+const paneState = z.object({
+  // The agent (side pane) or the opening (center tab) this state belongs to; another one starts again.
+  key: z.string(),
+  screen: z.enum(['own', 'list', 'detail']),
+  search: z.string(),
+  selected: z.string().nullable(),
+  mode: z.enum(['map', 'list']),
+});
+type PaneState = z.infer<typeof paneState>;
+
+type Notice = { tone: 'good' | 'bad'; text: string; next?: string };
+type Confirm = { kind: 'use'; card: string; name: string } | { kind: 'unbind' };
+
+export const QUERY = 'blueprint';
+
+export function BlueprintPanel({ theme, layout, workspaceId, params, revision, tab }: PluginWorkspacePanelProps<Params>) {
+  const ui: Ui = { theme, compact: layout.compact };
+  const workspace = useWorkspaceLayout(workspaceId);
+  const focused = useWorkspaceLayout(workspaceId, focusedAgent);
+  const center = params.agentId !== undefined;
+  const [last, setLast] = useState<string | null>(null);
+  if (!center && focused && focused !== last) setLast(focused);
+  const agentId = center ? params.agentId! : focused ?? last;
+
+  const key = center ? `center:${revision}` : `side:${agentId ?? ''}`;
+  const [stored, store] = useTabState<PaneState>(tab, paneState, { key: '', screen: 'own', search: '', selected: null, mode: 'map' });
+  const state: PaneState = stored.key === key ? stored
+    : center
+      ? { ...stored, key, screen: params.cardId ? 'detail' : 'list', selected: params.cardId ?? stored.selected }
+      : { key, screen: 'own', search: '', selected: null, mode: stored.mode };
+  useEffect(() => { if (state !== stored) store(state); }, [key]);
+  const set = (change: Partial<PaneState>) => store({ ...state, ...change });
+
+  const agent = useAgent(agentId ?? '', entity => ({ title: entity.title, parent: entity.parentAgentId }));
+  const parentTitle = useAgent(agent?.parent ?? '', entity => entity.title);
+  const name = agent?.title ?? agentId ?? '';
+
+  const readRecord = useRpc(cardRecord);
+  const readList = useRpc(cardList);
+  const sendUse = useRpc(cardUse);
+  const sendUnbind = useRpc(cardUnbind);
+  const sendAnswer = useRpc(questionAnswer);
+  const queries = useQueryClient();
+
+  const own = useQuery({
+    queryKey: [QUERY, 'record', agentId, ''], queryFn: () => readRecord({ agentId: agentId! }),
+    enabled: agentId !== null, refetchInterval: 5000,
+  });
+  const detail = useQuery({
+    queryKey: [QUERY, 'record', agentId, state.selected], queryFn: () => readRecord({ agentId: agentId!, cardId: state.selected! }),
+    enabled: agentId !== null && state.screen === 'detail' && state.selected !== null, refetchInterval: 5000,
+  });
+  const list = useQuery({
+    queryKey: [QUERY, 'list', agentId], queryFn: () => readList({ agentId: agentId! }),
+    enabled: agentId !== null && state.screen === 'list', refetchInterval: 15000,
+  });
+
+  const [form, setForm] = useState<Record<string, { picked?: string; typed?: string }>>({});
+  const [sending, setSending] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ question: string; error: string } | null>(null);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Two agents can hold one card, so every record on screen is read again.
+  const reread = () => queries.invalidateQueries({ queryKey: [QUERY] });
+
+  const answering: Answering = {
+    picked: question => form[question]?.picked,
+    typed: question => form[question]?.typed ?? '',
+    pick: (question, letter) => setForm({ ...form, [question]: { ...form[question], picked: letter } }),
+    type: (question, text) => setForm({ ...form, [question]: { ...form[question], typed: text } }),
+    sending,
+    refused,
+    send: async question => {
+      const picked = form[question]?.picked;
+      if (!picked || !agentId) return;
+      setSending(question);
+      setRefused(null);
+      try {
+        const result = await sendAnswer({ agentId, questionId: question, choice: picked, words: form[question]?.typed?.trim() || undefined });
+        if (result.state === 'refused') setRefused({ question, error: result.error });
+        await reread();
+      } catch (error) {
+        setRefused({ question, error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        setSending(null);
+      }
+    },
+  };
+
+  const change = async (ask: () => Promise<{ state: 'done' } | { state: 'refused'; error: string; next?: string }>, done: string, after: Partial<PaneState>) => {
+    setBusy(true);
+    setConfirm(null);
+    try {
+      const result = await ask();
+      if (result.state === 'refused') setNotice({ tone: 'bad', text: result.error, next: result.next });
+      else { setNotice({ tone: 'good', text: done }); set(after); }
+      await reread();
+    } catch (error) {
+      setNotice({ tone: 'bad', text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const worker = (read: CardRecord | undefined) => read?.origin === 'dispatch' || !!agent?.parent;
+  const ownCard = own.data?.state === 'record' ? own.data.record.card : own.data?.state === 'unreadable' ? own.data.card : undefined;
+  const toParent = () => { if (agent?.parent) workspace.open({ panelId: 'paseo/agent', params: { agentId: agent.parent } }); };
+  const parentName = parentTitle ?? agent?.parent ?? '';
+
+  const frame = (children: ReactNode) => (
+    <ScrollView testID="blueprint-pane" style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+      contentContainerStyle={{ padding: layout.compact ? 12 : 16, gap: 10 }}>{children}</ScrollView>
+  );
+  if (!agentId) return frame(box(ui, words(ui, '先點一個 agent 的分頁，這裡會跟著它顯示它的卡片。', { muted: true }), { id: 'state-no-agent' }));
+
+  const isWorker = worker(own.data);
+  const agentLine = row(<>
+    {words(ui, name, { bold: true, id: 'agent-title' })}
+    {chip(ui, isWorker ? '工人' : 'FO', isWorker ? 'plain' : 'accent', 'agent-role')}
+    {isWorker && agent?.parent ? words(ui, `${own.data?.origin === 'dispatch' ? '派工卡片' : '沒有派工卡片'}，來自 ${parentName}`, { muted: true, small: true, id: 'agent-provenance' }) : null}
+  </>, 'agent-line');
+
+  const noticeBox = notice ? box(ui, <>
+    {words(ui, notice.text, { tone: notice.tone })}
+    {notice.next ? words(ui, notice.next, { muted: true, small: true, id: 'notice-next' }) : null}
+    {button(ui, 'notice-close', '知道了', () => setNotice(null))}
+  </>, { id: `notice-${notice.tone}`, tone: notice.tone, alert: notice.tone === 'bad' }) : null;
+
+  const confirmBox = !confirm ? null : confirm.kind === 'unbind' ? box(ui, <>
+    {words(ui, `解除「${name}」和「${ownCard?.name ?? ownCard?.id ?? ''}」的綁定？`, { bold: true })}
+    {words(ui, `只解除 ${name} 這一個 agent 的目前卡片；卡片上的步驟、提問、紀錄都留著。`, { muted: true, small: true })}
+    {row(<>
+      {button(ui, 'confirm-cancel', '取消', () => setConfirm(null))}
+      {button(ui, 'confirm-unbind', '解除綁定', () => change(() => sendUnbind({ agentId }), `${name} 已解除綁定。`, { screen: center ? 'list' : 'own' }), { primary: true })}
+    </>)}
+  </>, { id: 'confirm-unbind-box', tone: 'warn' }) : box(ui, <>
+    {words(ui, `${ownCard ? '換掉' : '設定'}「${name}」的卡片？`, { bold: true })}
+    {words(ui, `現在：${ownCard?.name ?? ownCard?.id ?? '（還沒有卡片）'}`, { muted: true, small: true })}
+    {words(ui, `換成：${confirm.name}`, { small: true })}
+    {words(ui, `只換 ${name} 這一個 agent 的目前卡片；其他 agent 的卡片都不動。`, { muted: true, small: true, id: 'confirm-only-this' })}
+    {row(<>
+      {button(ui, 'confirm-cancel', '取消', () => setConfirm(null))}
+      {button(ui, 'confirm-use', '用這張', () => change(() => sendUse({ agentId, cardId: confirm.card }), `${name} 現在用「${confirm.name}」。`, center ? {} : { screen: 'own' }), { primary: true })}
+    </>)}
+  </>, { id: 'confirm-use-box', tone: 'accent' });
+
+  const unreadable = (read: { data?: CardRecord; error?: unknown; refetch: () => unknown }, id: string) => {
+    const said = read.data?.state === 'unreadable' ? read.data : undefined;
+    return box(ui, <>
+      {words(ui, `讀不到${isWorker && agent?.parent ? `${parentName} 派給 ${name}` : name}的卡片`, { bold: true })}
+      {words(ui, said?.error ?? (read.error instanceof Error ? read.error.message : '讀取失敗'), { muted: true, id: `${id}-error` })}
+      {said?.next ? words(ui, said.next, { muted: true, small: true, id: `${id}-next` }) : null}
+      {row(<>
+        {button(ui, `${id}-retry`, '重試', () => { void read.refetch(); }, { primary: true })}
+        {isWorker ? (agent?.parent ? button(ui, 'go-parent', `請 ${parentName} 處理`, toParent) : null) : button(ui, 'pick-other', '改挑別張', () => set({ screen: 'list' }))}
+      </>)}
+    </>, { id, tone: 'bad', alert: true });
+  };
+  const loading = (id: string) => box(ui, words(ui, `讀取 ${name} 的卡片…`, { muted: true }), { id });
+
+  if (state.screen === 'list') {
+    const cards = list.data?.state === 'listed' ? list.data.cards : [];
+    const found = matching(cards, state.search);
+    const rows = state.mode === 'map' && !state.search.trim() ? outline(cards) : found.map(card => ({ card, depth: 0 }));
+    return frame(<>
+      {agentLine}
+      {noticeBox}
+      {ownCard && !center ? row(button(ui, 'back-own', '← 回到目前的卡片', () => set({ screen: 'own' }))) : null}
+      {list.data?.state === 'unreadable' || list.isError ? box(ui, <>
+        {words(ui, '讀不到這張地圖', { bold: true })}
+        {words(ui, list.data?.state === 'unreadable' ? list.data.error : list.error instanceof Error ? list.error.message : '讀取失敗', { muted: true, id: 'list-error' })}
+        {list.data?.state === 'unreadable' && list.data.next ? words(ui, list.data.next, { muted: true, small: true }) : null}
+        {button(ui, 'list-retry', '重試', () => { void list.refetch(); }, { primary: true })}
+      </>, { id: 'list-unreadable', tone: 'bad', alert: true })
+        : !list.data ? loading('list-loading')
+          : listView(ui, {
+            cards: rows, search: state.search, selected: state.selected, current: ownCard?.id, mode: state.mode,
+            setSearch: text => set({ search: text }), setMode: mode => set({ mode }),
+            open: card => set({ screen: 'detail', selected: card }),
+          })}
+    </>);
+  }
+
+  if (state.screen === 'detail') {
+    const read = detail.data;
+    const mine = read?.state === 'record' && read.own;
+    return frame(<>
+      {agentLine}
+      {row(<>
+        {button(ui, 'back-list', '← 返回清單', () => set({ screen: 'list' }))}
+        {read?.state === 'record' && !center ? button(ui, 'open-center', '在中間開 ↗', () => workspace.open({ panelId: 'blueprint', params: { agentId, cardId: read.record.card.id } }, { placement: { type: 'focused' } })) : null}
+        {mine ? chip(ui, isWorker ? '派工卡片' : '目前的卡片', 'accent', 'detail-current') : null}
+        {read?.state === 'record' && !mine && !isWorker
+          ? button(ui, 'use-card', '用這張', () => setConfirm({ kind: 'use', card: read.record.card.id, name: read.record.card.name ?? read.record.card.id }), { primary: true, disabled: busy }) : null}
+      </>, 'detail-bar')}
+      {read?.state === 'record' && !mine ? words(ui, `只是在看，不是 ${name} 的${isWorker ? '派工卡片' : `目前卡片；按「用這張」才只換 ${name}`}。`, { muted: true, small: true, id: 'detail-viewing' }) : null}
+      {confirmBox}
+      {noticeBox}
+      {read?.state === 'record' ? cardView(ui, read.record, answering)
+        : detail.isError || read ? unreadable(detail, 'detail-unreadable') : loading('detail-loading')}
+    </>);
+  }
+
+  const read = own.data;
+  return frame(<>
+    {agentLine}
+    {read?.state === 'record' ? row(<>
+      {center ? button(ui, 'open-list', '卡片清單', () => set({ screen: 'list' }))
+        : button(ui, 'open-center', '在中間開 ↗', () => workspace.open({ panelId: 'blueprint', params: { agentId, cardId: read.record.card.id } }, { placement: { type: 'focused' } }))}
+      {isWorker ? (agent?.parent ? button(ui, 'go-parent', `到 ${parentName} 的分頁換卡片`, toParent) : null) : <>
+        {button(ui, 'switch-card', '換卡片', () => set({ screen: 'list' }), { disabled: busy })}
+        {button(ui, 'unbind', '解除綁定', () => setConfirm({ kind: 'unbind' }), { disabled: busy })}
+      </>}
+    </>, 'action-bar') : null}
+    {confirmBox}
+    {noticeBox}
+    {read?.state === 'record' ? cardView(ui, read.record, answering)
+      : read?.state === 'none' ? (isWorker ? box(ui, <>
+        {words(ui, `${name} 沒有派工卡片`, { bold: true })}
+        {words(ui, `${parentName} 派它的時候自己沒有卡片，所以沒有東西可以帶過來。工人不會自己選卡片，請問 ${parentName}。`, { muted: true })}
+        {agent?.parent ? button(ui, 'go-parent', `到 ${parentName} 的分頁`, toParent, { primary: true }) : null}
+      </>, { id: 'state-no-dispatch' }) : box(ui, <>
+        {words(ui, `${name} 還沒有藍圖卡片`, { bold: true })}
+        {words(ui, '這個 agent 沒有目前卡片，所以輸入框也沒有藥丸。', { muted: true })}
+        {button(ui, 'pick-card', '選一張卡', () => set({ screen: 'list' }), { primary: true })}
+        {words(ui, `選的卡片只會成為 ${name} 的目前卡片。`, { muted: true, small: true })}
+      </>, { id: 'state-empty' }))
+        : own.isError || read ? unreadable(own, 'state-unreadable') : loading('state-loading')}
+  </>);
+}

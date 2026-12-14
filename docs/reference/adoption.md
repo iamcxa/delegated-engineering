@@ -37,6 +37,7 @@ The plugin is this repository. Its name is `delegated-engineering`. The installe
 | `extensions/<name>/` | optional joins to a workflow (below) |
 | `watcher/` | the watcher skill, and a separate installer and runtime (`watcher/install.py`, `watcher/launch.py`, the `watcher/watcher` program); not described here |
 | `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
+| `blueprint-plugin/` | the Paseo plugin `blueprint`: each agent's Blueprint card in a side pane, a center tab and a composer pill; not described here |
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
 | `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel and optional nightly schedule |
 
