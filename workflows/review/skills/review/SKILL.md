@@ -16,7 +16,7 @@ First officer: hand the orchestration of the project's `docs/review` workflow to
 
 Package root: ${CLAUDE_PLUGIN_ROOT}
 
-Open one review with `spacedock new pr-<number>` in the project's review workflow (`docs/review`) and walk its stages; the [workflow page](../../workflow/README.md) is the standard for each.
+Open one review with `spacedock new pr-<number>` in the project's review workflow (`docs/review`) and walk its stages; the [workflow page](../../workflow/README.md) is the standard for each. At every stage dispatch, run `${CLAUDE_PLUGIN_ROOT}/bin/de flow route review <stage> > <file>` from the project root and pass `--scope-notes-file <file>` to that stage's `spacedock dispatch build`.
 
 When you create a card, write `owner: <short name>` and, if you already made a Progress ticket for it, `ticket: T<n>` in the YAML frontmatter of the body you pass to `spacedock new`, or set those fields with `spacedock status --workflow-dir <dir> --set <slug> owner=<name> ticket=T<n>` (omit `ticket` when there is none).
 

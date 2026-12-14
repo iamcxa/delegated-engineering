@@ -14,10 +14,11 @@ HELP = """Usage: de flow <command>
   show [--json] [--keep-going] [root]  print every workflow's stages and lines
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
-  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
+  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
   io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]  set a workflow's input and output
   call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... | --none) [root]  set a stage's hand-off
   check <workflow> [root]  print one line per problem, or ok
+  route <workflow> <stage> [root]  print the results a stage may report and where each goes
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.
@@ -50,7 +51,17 @@ goes on, the name of an earlier stage returns there. --none removes the hand-off
 The check command also reports a hand-off whose --to workflow does not exist; whose --to workflow
 has a --from holding neither <workflow>/<stage> of the caller nor any; whose --on names a result
 that is not in the --to workflow's --results; and which waits but leaves one of those --results
-without an --on.
+without an --on. It also reports a word in a stage's `results:` list that no field routes; an on-result
+on a stage with no call that waits; and a result word or transition label with a line break.
+
+The route command prints one line per result of the stage, its destination taken from the fields
+only, or one line saying none is defined. The results are the stage's `results:` list. A word goes
+where the stage's on-result (a call that waits) says, else along the transition labelled with it,
+else PASSED to the next stage (not when transitions leave the stage) and REJECTED to feedback-to.
+A line back to feedback-to also gives on-limit, and rounds, when the stage has on-limit. A stage
+without `results:` lists the words those fields route: its on-result words, its transition labels,
+and PASSED and REJECTED when it has feedback-to. A line break in a word prints as an escape,
+so each line stays one line. It writes nothing.
 
 Unquoted values in a page: true, false; integers and decimals, negative ones too (no +, leading zero
 or exponent); text of letters, digits, spaces and _ . / - starting with a letter
@@ -109,6 +120,7 @@ IO_KEYS = ("input-carries", "input-from", "output-results", "output-hands-back")
 CALL_KEYS = ("calls", "wait", "on-result")
 RESULT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 ANSWER = re.compile(r"(%s)=([a-z0-9][a-z0-9-]*)" % RESULT.pattern)
+LINE_BREAKS = re.compile(r"[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
 
 def scalar(text, nested=True):
@@ -237,7 +249,7 @@ def read_stages(lines, first_line, entries=None):
     for state, (number, line) in zip(out["states"], entry_lines["states"]):
         if not (isinstance(state.get("name"), str) and NAME.fullmatch(state["name"])):
             raise PageError((number, line))
-        if not call_fields_read(state):
+        if not (call_fields_read(state) and texts(state.get("results", []))):
             raise PageError((number, line))
     for move, (number, line) in zip(out.get("transitions", []), entry_lines["transitions"]):
         if "from" not in move or "to" not in move:
@@ -430,7 +442,7 @@ class Refuse(Exception):
 
 LOOP_KEYS = ("feedback-to", "rounds", "on-limit")
 LINK_KEYS = IO_KEYS + CALL_KEYS
-ON_LIMIT = ("ask", "close-rejected")
+ON_LIMIT = ("ask", "rethink", "close-rejected")
 FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
 STAGE_HEADING = re.compile(r"### `([^`]+)`[ \t]*")
@@ -439,11 +451,12 @@ USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
     "loop": "usage: de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] "
-            "[--on-limit ask|close-rejected] [--tell <text>] [root]",
+            "[--on-limit ask|rethink|close-rejected] [--tell <text>] [root]",
     "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
     "call": "usage: de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] "
             "[--on RESULT=stage|next]... | --none) [root]",
     "check": "usage: de flow check <workflow> [root]",
+    "route": "usage: de flow route <workflow> <stage> [root]",
 }
 
 
@@ -797,6 +810,10 @@ def clause_text(key, value, stage, tell):
         sentence = f"at most {value} returns; after that `on-limit` applies."
     elif value == "ask":
         sentence = "when the returns are used up, stop and ask before any further return."
+    elif value == "rethink":
+        sentence = ("when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one "
+                    "last round on findings that each name their fix, re-align the scope, ask (the council first, "
+                    "PROTOCOL 12) or close the card as rejected.")
     else:
         sentence = "when the returns are used up, close the card as rejected without asking."
     return f"- **{key}:** `{value}`: {sentence}"
@@ -817,7 +834,7 @@ def flow_loop(args):
     if rounds is not None and not re.fullmatch("[1-9][0-9]*", rounds):
         raise Refuse(f"--rounds {quote(rounds)} is not a whole number of 1 or more")
     if on_limit is not None and on_limit not in ON_LIMIT:
-        raise Refuse(f"--on-limit {quote(on_limit)} is not ask or close-rejected")
+        raise Refuse(f"--on-limit {quote(on_limit)} is not ask, rethink or close-rejected")
     if tell is not None:
         if tell.splitlines() != [tell] or not tell.strip():
             raise Refuse("--tell is empty or holds a line break")
@@ -1064,6 +1081,70 @@ def call_problems(root, name, state):
     return out
 
 
+ROUTE_HEAD = "Results you may report and where each goes:"
+NO_ROUTES = "None. No result routes are defined for this stage."
+
+
+def routes_of(states, moves, stage):
+    """One (result, destination stage or None) per result the stage may report."""
+    names = [state["name"] for state in states]
+    at = names.index(stage)
+    state = states[at]
+    after = names[at + 1] if at + 1 < len(names) else None
+    leaving = [move for move in moves if move["from"] == stage]
+    answers = {}
+    if "calls" in state and state.get("wait") is True:
+        for answer in state.get("on-result", []):
+            result, _, target = answer.partition("=")
+            answers[result] = after if target == "next" else target
+    labels = {move["label"]: move["to"] for move in leaving if isinstance(move.get("label"), str)}
+    implied = {} if leaving else {"PASSED": after}
+    if "feedback-to" in state:
+        implied["REJECTED"] = state["feedback-to"]
+    found = {word: target if target in names else None
+             for word, target in {**implied, **labels, **answers}.items()}
+    if "results" in state:
+        return [(word, found.get(word)) for word in dict.fromkeys(state["results"])]
+    words = [*(implied if "feedback-to" in state else ()), *labels, *answers]
+    return [(word, found[word]) for word in dict.fromkeys(words) if found.get(word) is not None]
+
+
+def one_line(text):
+    return LINE_BREAKS.sub(lambda found: {"\n": "\\n", "\r": "\\r"}.get(found[0], f"\\u{ord(found[0]):04x}"), text)
+
+
+def route_line(names, state, result, target):
+    if target is None:
+        return f"- {one_line(result)} -> no route is defined for this result"
+    at, there = names.index(state["name"]), names.index(target)
+    kind = "next stage" if there == at + 1 else "back to stage" if there < at else "stage"
+    line = f"- {one_line(result)} -> {kind} `{target}`"
+    if target == state.get("feedback-to") and "on-limit" in state:
+        used = f"all {state['rounds']} returns" if "rounds" in state else "the returns"
+        line += f"; when {used} are used up, on-limit is `{state['on-limit']}`"
+    return line
+
+
+@guarded
+def flow_route(args):
+    _, positional = parse_args(args, USAGE["route"], (), 2, 3)
+    name, stage = positional[:2]
+    check_name(name, "workflow name")
+    check_name(stage, "stage name")
+    page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, False)
+    names = page.names()
+    if stage not in names:
+        raise Refuse(f"no stage {stage} in {page.relative}")
+    state = page.states[names.index(stage)]
+    found = routes_of(page.states, page.data.get("transitions", []), stage)
+    print(ROUTE_HEAD)
+    for result, target in found:
+        print(route_line(names, state, result, target))
+    if not found:
+        print(NO_ROUTES)
+    return 0
+
+
 def problems_of(root, name):
     relative = f"docs/{name}/README.md"
     try:
@@ -1113,9 +1194,17 @@ def problems_of(root, name):
         if "rounds" in state and not (type(state["rounds"]) is int and state["rounds"] >= 1):
             out.append(f"{relative}: stage {stage}: rounds is not a whole number of 1 or more")
         if "on-limit" in state and state["on-limit"] not in ON_LIMIT:
-            out.append(f"{relative}: stage {stage}: on-limit is not ask or close-rejected")
+            out.append(f"{relative}: stage {stage}: on-limit is not ask, rethink or close-rejected")
         if "calls" in state:
             out += call_problems(root, name, state)
+        if "on-result" in state and not ("calls" in state and state.get("wait") is True):
+            out.append(f"{relative}: stage {stage}: on-result has no waiting call to answer")
+        if "results" in state:
+            out += [f"{relative}: stage {stage}: result {quote(result)} has a line break"
+                    for result in state["results"] if LINE_BREAKS.search(result)]
+            out += [f"{relative}: stage {stage}: no field routes result {quote(result)}"
+                    for result, target in routes_of(states, data.get("transitions", []), stage)
+                    if target is None]
         for key in LOOP_KEYS:
             clauses = found_clauses.get(key, [])
             if len(clauses) > 1:
@@ -1124,6 +1213,9 @@ def problems_of(root, name):
                 out.append(f"{relative}: stage {stage}: clause {key} has no field")
             elif clauses and not clause_holds(clauses[0], state[key]):
                 out.append(f"{relative}: stage {stage}: clause {key} does not hold the value {quote(state[key])}")
+    for move in data.get("transitions", []):
+        if isinstance(move.get("label"), str) and LINE_BREAKS.search(move["label"]):
+            out.append(f"{relative}: transition {quote(move['from'])} -> {quote(move['to'])}: label has a line break")
     for heading, spans in sections.items():
         for span in ([] if heading in names else spans):
             for i in range(span[0] + 1, span[1]):

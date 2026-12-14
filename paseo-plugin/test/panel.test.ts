@@ -191,7 +191,8 @@ const say = (locale: 'en' | 'zh-Hant', key: string, args?: Record<string, unknow
 const tabIds = (tree: unknown) => findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID);
 
 test('the panel opens on Stopped cards, then Schedules and Council, with no Activity tab or list controls, under the bilingual heading', async (t) => {
-  for (const [locale, heading] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
+  for (const locale of ['en', 'zh-Hant'] as const) {
+    const heading = say(locale, 'title');
     const panel = await mountPanel(baseSnapshot, t, locale);
     const tree = panel.render();
     assert.deepEqual(tabIds(tree), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council', 'watcher-tab-ledger']);
@@ -230,9 +231,9 @@ test('the workspace panels are the watcher, with its bilingual title, and the wo
     paseo: { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} } },
   });
   assert.deepEqual([...titles.keys()], ['activity', 'flow']);
-  for (const [locale, watcher] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
+  for (const locale of ['en', 'zh-Hant'] as const) {
     const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
-    assert.equal(runtime.resolve(titles.get('activity')!), watcher);
+    assert.equal(runtime.resolve(titles.get('activity')!), say(locale, 'title'));
     runtime.dispose();
   }
   stop();
@@ -273,6 +274,18 @@ test('a missing watcher folder shows the localized install guide on Schedules on
     assert.equal(findElements(tree, el => el.props.testID === 'watcher-health').length, 0);
     activate(byId(panel.render(), 'watcher-tab-council'));
     assert.equal(guide(panel.render()).length, 0, 'not on Council');
+  }
+});
+
+test('a missing watcher folder still lists the schedules the host has, under the same guide', async t => {
+  const schedules = { state: 'complete', source: 'default', zone: 'UTC', incomplete: false, items: [] };
+  for (const [read, listed] of [[schedules, 1], [{ ...schedules, state: 'missing' }, 0]] as const) {
+    const panel = await mountPanel(recent.output.parse({ source: 'not-found', expectedPath: '~/state', catalog: [], schedules: read }), t);
+    activate(byId(panel.render(), 'watcher-tab-schedules'));
+    const tree = panel.render();
+    assert.equal(findElements(tree, el => el.props.testID === 'watcher-not-found').length, 1);
+    assert.equal(findElements(tree, el => el.props.lookupFailed !== undefined).length, listed, read.state);
+    assert.equal(findElements(tree, el => el.props.id === 'scope').length, listed, read.state);
   }
 });
 

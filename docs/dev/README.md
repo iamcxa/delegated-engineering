@@ -9,7 +9,7 @@ adr-path: docs/adr
 migrations-path: none
 extensions: [progress]
 state: .spacedock-state
-generated-from: delegated-engineering@0.7.0
+generated-from: delegated-engineering@0.8.0
 input-carries: ["title"]
 input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
 output-results: ["PASSED"]
@@ -28,10 +28,13 @@ stages:
       worktree: true
       fresh: true
       feedback-to: build
+      rounds: 2
+      on-limit: rethink
     - name: review
       calls: "review"
       wait: true
       on-result: ["PASSED=next", "REJECTED=build"]
+      results: ["PASSED", "REJECTED"]
     - name: learn
       fresh: true
     - name: done

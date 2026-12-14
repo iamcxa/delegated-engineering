@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server.ts';
 import { fleetLedger } from '../shared/ledger.ts';
+import { fleetTools } from './fleet-harness.ts';
 
 const page = (...fields: string[]) => ['---', ...fields, '---', ''].join('\n');
 
@@ -32,6 +33,7 @@ test('the ledger read carries every closed card of every workflow under docs/ wi
   git('add', '.');
   git('-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', 'commit', '-m', 'demo');
 
+  await fleetTools(t);
   await write('watcher/.watcher-preview', 'synthetic\n');
   await write('watcher/alerts.log', '');
   const previous = process.env.WATCHER_PREVIEW_FIXTURES;

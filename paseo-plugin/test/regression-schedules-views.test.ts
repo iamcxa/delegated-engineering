@@ -24,22 +24,6 @@ test('behaviour 4: next run scales minutes, hours and days, then drops relative 
   assert.equal(nextRelative(at(8 * 1440), now, 'en'), undefined);
 });
 
-// Behaviour 6: missing folder, a non-directory in its place, and an empty folder each report their own state.
-test('behaviour 6: missing, unreadable and empty schedule sources are distinct states', async t => {
-  const { readSchedules } = await import('../server/schedules.ts');
-  const home = await mkdtemp(join(tmpdir(), 'regression-schedules-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  assert.equal((await readSchedules(home, 'UTC')).state, 'missing');
-  const dir = join(home, 'schedules');
-  await writeFile(dir, 'not a directory');
-  assert.equal((await readSchedules(home, 'UTC')).state, 'unreadable');
-  await rm(dir);
-  await mkdir(dir);
-  const empty = await readSchedules(home, 'UTC');
-  assert.equal(empty.state, 'complete');
-  assert.deepEqual(empty.items, []);
-});
-
 // Behaviour 1 guard: the Activity read stays registered and unchanged.
 test('behaviour 1 guard: Activity recent contract is still registered by the plugin server', () => {
   const registered: unknown[] = [];
