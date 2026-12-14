@@ -50,6 +50,7 @@ Holds:
 - A card with no `Handoff:` line, a passing check or a rejected verdict stays closed (`test_closes_that_owe_nothing_are_left_alone`).
 - The committed card is what is judged, never the working file; a card that owes but has uncommitted changes is reported and not moved until they are committed or discarded (`test_an_uncommitted_edit_does_not_stand_for_the_committed_card`).
 - Frontmatter is parsed with PyYAML. Malformed frontmatter, or a host whose `python3` has no PyYAML, is reported for each closed card and never passes (`test_malformed_frontmatter_is_reported_and_never_passes`, `test_a_host_without_a_yaml_parser_reports_and_never_passes`).
+- Only the form `spacedock` writes is rewritten: a closed card whose status line is not exactly `status: <stage>`, or whose closing fields would survive the rewrite, is reported and nothing changes (`test_closing_fields_in_another_form_are_reported_and_nothing_changes`).
 - A failed push is retried until it lands (`test_a_push_that_fails_is_tried_again_on_each_call_until_it_lands`).
 - A card that cannot be read, a check that fails to answer and a commit that fails leave the card where it is and are reported after every call until they pass (`test_a_card_that_cannot_be_read_is_reported_on_every_call_and_not_moved`, `test_a_check_that_fails_is_reported_and_the_card_is_not_moved`, `test_a_commit_that_fails_leaves_the_card_closed_and_is_retried`).
 - Only the card and its folder are committed (`test_folder_card_and_sidecar_come_back_without_sweeping_other_staged_work`).

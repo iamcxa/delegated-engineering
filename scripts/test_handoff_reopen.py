@@ -227,6 +227,30 @@ class Reopening(Fixture):
             self.assertIn("docs/dev/task-a", err)
         self.assertEqual(self.head(), head)
 
+    def test_closing_fields_in_another_form_are_reported_and_nothing_changes(self):
+        forms = {"spaced-status": ("status: done", "status : done"), "quoted-status": ("status: done", 'status: "done"'),
+                 "second-status": ("status: done", "status: done\nstatus : done"),
+                 "spaced-verdict": ("verdict: PASSED", "verdict : PASSED")}
+        for slug in forms:
+            self.card(CARD + HANDOFF, slug)
+        self.hook()
+        for slug, (written, other) in forms.items():
+            self.close(slug)
+            archived = self.cards / f"_archive/{slug}.md"
+            self.assertIn(written, archived.read_text())
+            archived.write_text(archived.read_text().replace(written, other))
+        self.save(self.repo)
+        head = self.head()
+        for _ in range(2):
+            code, err = self.hook()
+            self.assertEqual(code, 2)
+            for slug in forms:
+                self.assertIn(f"docs/dev/{slug}", err)
+        self.assertEqual(self.head(), head)
+        self.assertEqual(self.git(self.repo, "status", "--porcelain").strip(), "")
+        for slug in forms:
+            self.assertFalse((self.cards / f"{slug}.md").exists())
+
     def plugin_copy(self):
         plugin = self.tmp / "plugin"
         (plugin / "scripts").mkdir(parents=True)

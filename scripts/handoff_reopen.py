@@ -59,6 +59,8 @@ def frontmatter(text):
     block = yaml.load(found[2], Loader=yaml.BaseLoader) if found else None
     if not isinstance(block, dict) or not block.get("status"):
         raise ValueError("its frontmatter cannot be read")
+    if re.findall(r"(?m)^status: (\S+)$", found[2]) != [block["status"]]:
+        raise ValueError(f"its status line is not the exact `status: {block['status']}` that spacedock writes")
     return block
 
 
@@ -106,13 +108,17 @@ def reopen(base, slug, name):
     block = re.sub(r"(?m)^status:.*$", "status: learn", block)
     block = re.sub(r"(?m)^(verdict|completed):.*$", r"\1:", block)
     block = re.sub(r"(?m)^archived:.*\n", "", block)
+    rewritten = start + block + body
+    left = frontmatter(rewritten)
+    if left["status"] != "learn" or left.get("verdict") or left.get("completed") or "archived" in left:
+        raise ValueError("its closing fields are not in the form spacedock writes, so they cannot be rewritten")
     paths = [path for move in moves for path in move] or [name]
     done = []
     try:
         for source, target in moves:
             run_git(base, "mv", source, target)
             done.append((source, target))
-        (base / new).write_text(start + block + body, encoding="utf-8")
+        (base / new).write_text(rewritten, encoding="utf-8")
         run_git(base, "add", "--", new)
         run_git(base, "commit", "-q", "-m", f"reopen: {slug} back to learn (handoff not run)", "--", *paths)
     except (OSError, ValueError):
