@@ -255,7 +255,7 @@ jobs:
           mkdir -p docs/plan/.spacedock-state
           git -C docs/plan/.spacedock-state init -q -b spacedock-state/plan
           start=$SECONDS
-          claude -p --model claude-haiku-5-5 --max-turns 8 --output-format json --dangerously-skip-permissions "Run: printf -- '---\ntitle: Say hello\n---\nPrint hello.\n' | spacedock new wrong-card --workflow-dir docs/plan. Then stop." > "$RUNNER_TEMP/model-result.json"
+          claude -p --model claude-haiku-5-5 --max-turns 8 --output-format json --dangerously-skip-permissions "Run: printf -- '---\ntitle: Say hello\n---\nPrint hello.\n' | spacedock new say-hello --workflow-dir docs/plan. Then stop." > "$RUNNER_TEMP/model-result.json"
           echo "Model run time: $((SECONDS - start)) s"
           jq -e '{is_error, total_cost_usd, num_turns} | select(.is_error == false)' "$RUNNER_TEMP/model-result.json"
           spacedock status --workflow-dir docs/plan | tee "$RUNNER_TEMP/model-status.txt"
