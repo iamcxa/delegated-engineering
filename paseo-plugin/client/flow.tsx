@@ -340,7 +340,6 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     );
     const limPick = picker('flow-limit', [...(file?.['on-limit'] === undefined ? [['', '未設定'] as Option] : []), ['ask', limitWords.ask], ['close-rejected', limitWords['close-rejected']]],
       stage['on-limit'] ?? '', value => session.pickLimit(value as '' | 'ask' | 'close-rejected'), noround, noround);
-    const limNote = noround ? <Text testID="flow-limit-why" style={quiet}>{why}</Text> : none;
     const handTo = picker('flow-hand', [['', '未設定'], ...(calls ? [[calls, flowTitle(calls)] as Option] : [])], calls ?? '', () => {}, true);
     const option = (on: boolean, label: string) => <Text style={{ ...quiet, paddingVertical: mode === 'full' ? 1 : 2 }}>{on ? '◉' : '◯'} {label}</Text>;
     const waitMode = <View testID="flow-wait">{option(!!calls && waits, '等結果')}{option(!!calls && !waits, '交出去就結束')}</View>;
@@ -361,7 +360,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     );
     const heading = (lit !== 'ret' || open) && (
       <View testID="flow-exits-heading" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 6, paddingBottom: 3, borderBottomWidth: 1, borderColor: c.border }}>
-        <Text testID="flow-exits-title" style={strong}>出口</Text>
+        {lit !== 'ret' && <Text testID="flow-exits-title" style={strong}>出口</Text>}
         {open && tag('退回線還沒答完', true, 'flow-exits-open')}
       </View>
     );
@@ -384,7 +383,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
             {row('head', '結果', '去哪裡', '限制', true)}
             {row('pass', '通過', <Text style={quiet}>{passTo}</Text>, none)}
             {row('fail', named('不過', mark('fail', 'ret', 'max')), retPick, max)}
-            {row('limit', named('重試用完', mark('limit', 'lim')), limPick, limNote)}
+            {row('limit', named('重試用完', mark('limit', 'lim')), limPick, none)}
             {row('handover', '交給別的流程', handTo, waitMode)}
             {results.map(result => row(`result-${result}`, <Text style={{ ...quiet, paddingLeft: 8 }}>回『{result}』</Text>, resultPick(result), none))}
           </View>
@@ -411,7 +410,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
         {hint}
         {block('pass', '通過', null, <Text style={quiet}>{passTo}</Text>, none, false)}
         {block('fail', '不過', mark('fail', 'ret', 'max'), retPick, max, lit === 'ret', [0, 3])}
-        {block('limit', '重試用完', mark('limit', 'lim'), limPick, limNote, lit === 'ret', [0, 3])}
+        {block('limit', '重試用完', mark('limit', 'lim'), limPick, none, lit === 'ret', [0, 3])}
         {block('handover', '交給別的流程', null, handTo, (
           <View>
             {waitMode}
