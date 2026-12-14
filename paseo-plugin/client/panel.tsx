@@ -309,6 +309,7 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
             {healthState !== 'loading' && <Text style={muted}>{t('healthSource')}</Text>}
             {health?.gap ? <Text testID="watcher-health-gap" style={muted}>{t('healthGap', { count: health.gap.minutes })}</Text>
               : <Text style={muted}>{t('healthNoGap')}</Text>}
+            {[...new Set([...(page?.failed ?? []), ...(scheduleQuery.data?.failed ?? [])])].map(entry => <Text key={entry} testID="watcher-health-failed" style={{ ...muted, color: colors.statusWarning }}>{t('fleetReadFailed', { names: entry })}</Text>)}
             {query.isError && page && <Text style={muted}>{t('healthRefreshFailed')}</Text>}
           </View>}
           </View>

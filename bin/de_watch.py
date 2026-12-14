@@ -22,9 +22,8 @@ HEARTBEAT_KEYS = {"started", "finished", "result", "program"}
 GAP_KEYS = {"from", "to", "minutes", "sent_at", "retired_at", "send_failures"}
 STEP_TEXT = {"id", "time", "workflow", "card", "event", "from", "to", "gate", "decision", "verdict", "choice", "ref", "detail"}
 STEP_EVENTS = {"opened", "stage", "asked", "answered", "council-ruled", "closed", "removed", "pass-ran"}
-COUNCIL_TEXT = {"slug", "title", "askedBy", "status", "verdict", "choice", "appliedTo"}
-CARD_TEXT = COUNCIL_TEXT | {"workflow", "updated", "started", "pr", "worktree", "owner", "completed", "committedStatus",
-                            "fileUpdated", "treeUpdated"}
+CARD_TEXT = {"slug", "title", "askedBy", "status", "verdict", "choice", "appliedTo", "workflow", "updated", "started", "pr", "worktree", "owner", "completed", "committedStatus",
+             "fileUpdated", "treeUpdated"}
 CARD_FLAGS = {"removed", "hasWaiting", "archived"}
 PR_RE = re.compile(r"(?:#|pr-merge:)?([0-9]+)")
 INSTANT_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})")
@@ -58,14 +57,16 @@ def as_text(value):
     return value if isinstance(value, str) else ""
 
 
-def read_projects(w, fail):
+def read_projects(w, fail, asked_root=False):
     """The registered projects, each checked the way the tick reads them and more strictly: an entry the tick would
-    drop, or a field it would quietly replace, is a failure with its position."""
+    drop, or a field it would quietly replace, is a failure with its position. With one root asked for, no
+    projects.json only means that root is not watched."""
     try:
         with open(w.PROJECTS) as handle:
             raw = json.load(handle)
     except FileNotFoundError:
-        fail(w.PROJECTS, "no projects.json: the watcher has no project registered here")
+        if not asked_root:
+            fail(w.PROJECTS, "no projects.json: the watcher has no project registered here")
         return []
     except (OSError, ValueError) as error:
         fail(w.PROJECTS, "cannot read projects.json: %s" % error)
@@ -335,7 +336,7 @@ def read_project(w, project, t, want=lambda section: True, agents=None, names=No
             state = decision.get("state") if decision else None
             if state in ("malformed", "unreadable"):
                 fail("%s:%s" % (where, slug), "waiting field %s: %s" % (
-                    state, (decision.get("problem") or {}).get("cause") or decision.get("reason")))
+                    state, (decision.get("problem") or {}).get("cause") or decision.get("reason")), "waiting")
             verdict, worktree = verdicts.get(slug, (None, None))
             record = timeline.get((name, slug))
             row = {
@@ -399,8 +400,7 @@ def read_project(w, project, t, want=lambda section: True, agents=None, names=No
     if want("council"):
         result["council"] = {"adopted": False, "unreadable": 0, "cards": []}
         try:
-            data, good, bad = read_timeline(w, root, "--council", COUNCIL_TEXT | {"workflow", "updated", "started", "completed"},
-                                            {"adopted", "cards", "unreadable"})
+            data, good, bad = read_timeline(w, root, "--council", CARD_TEXT, {"adopted", "cards", "unreadable"})
             for workflow, slug, problem in bad:
                 fail("council:%s" % slug, "timeline.py --council: %s" % problem)
             result["council"] = {"adopted": data["adopted"], "unreadable": data["unreadable"], "cards": good}
@@ -409,12 +409,20 @@ def read_project(w, project, t, want=lambda section: True, agents=None, names=No
     return result
 
 
+def read_state_file(path):
+    """The JSON in one file of the watcher's state folder; a link in its place is refused, not followed."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        return json.load(handle)
+
+
 def read_tick(w, fail, t):
     """The tick's heartbeat and the gap it recorded. `state` is complete only for a finished time that is not in the future and a result."""
     tick = {"finished": None, "result": None, "state": "unreadable", "gap": None}
     try:
-        with open(w.HEARTBEAT) as handle:
-            beat = json.load(handle)
+        beat = read_state_file(w.HEARTBEAT)
         if not isinstance(beat, dict) or set(beat) - HEARTBEAT_KEYS:
             raise ValueError("keys other than %s" % ", ".join(sorted(HEARTBEAT_KEYS)))
         if not isinstance(beat["finished"], str) or not isinstance(beat["result"], str):
@@ -428,8 +436,7 @@ def read_tick(w, fail, t):
     except (OSError, ValueError, KeyError, TypeError) as error:
         fail(w.HEARTBEAT, "cannot read the heartbeat: %s" % error)
     try:
-        with open(w.GAP) as handle:
-            gap = json.load(handle)
+        gap = read_state_file(w.GAP)
     except FileNotFoundError:
         return tick
     except (OSError, ValueError) as error:
@@ -578,7 +585,7 @@ def read_fleet(w, t=None, only=None, root=None):
     want = lambda section: only in (None, section)
     fleet_failed = []
     fleet_fail = lambda where, why: fleet_failed.append({"where": where, "why": why})
-    entries = read_projects(w, fleet_fail)
+    entries = read_projects(w, fleet_fail, root is not None)
     roots = [os.path.realpath(p["root"]) for p in entries]
     if root is not None:
         real = os.path.realpath(root)

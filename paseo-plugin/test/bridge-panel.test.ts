@@ -40,7 +40,7 @@ function renderedText(node: unknown): string {
 type Data = z.infer<typeof bridgeCards.output>;
 const now = Date.parse('2026-12-02T16:05:00Z');
 const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
-const found = (extra: Partial<Data> = {}): Data => ({ state: 'found', cards: [], unreadable: 0, quietMinutes: 30, unreadableCards: [], unrootedNotices: [], missing: {}, ...extra });
+const found = (extra: Partial<Data> = {}): Data => ({ state: 'found', cards: [], unreadable: 0, quietMinutes: 30, unreadableCards: [], failed: [], missing: {}, ...extra });
 const stopped = (slug: string, quiet: number, extra: Record<string, unknown> = {}) => ({
   projectKey: 'p', workflow: 'dev', slug, title: 'Title of ' + slug, stage: 'build', stageSince: minutesAgo(quiet), quietMinutes: quiet, stalled: true,
   worker: { id: 'w-1', name: 'Worker One', status: 'running' }, firstOfficer: { id: 'f-1', status: 'idle' }, pr: { number: 7, state: 'OPEN', draft: true }, ...extra });
@@ -164,6 +164,26 @@ test('when cards are open but none is stopped the tab says All clear, and with n
   assert.equal(findElements(none, el => el.props.testID === 'bridge-all-clear').length, 0);
 });
 
+test('a card nobody judged is listed as not judged: never in the Stopped tile, never as All clear, and never as a stopped row', async () => {
+  const unjudged = (slug: string) => ({ ...live(slug), stalled: null, quietMinutes: undefined });
+  const only = await mount(found({ quietMinutes: null, cards: [unjudged('far'), unjudged('near')] }));
+  const [count, label] = byId(only.render(), 'bridge-number-stalled').props.children as Element[];
+  assert.deepEqual([flat(count), flat(label)], ['0', 'cards stopped']);
+  assert.equal(findElements(only.render(), el => el.props.testID === 'bridge-all-clear').length, 0);
+  assert.deepEqual(rowIds(only.render()), []);
+  const group = () => byId(only.render(), 'bridge-group-unjudged');
+  assert.equal(renderedText(group()), '▸ Cards not judged (2)');
+  activate(group());
+  assert.equal(flat(byId(only.render(), 'bridge-unjudged-dev-far')), 'dev/far · build · not judged');
+
+  const mixed = (await mount(found({ cards: [stopped('a', 50), live('b'), unjudged('c')] }), { locale: 'zh-Hant' })).render();
+  assert.equal(flat((byId(mixed, 'bridge-number-stalled').props.children as Element[])[0]), '1');
+  assert.deepEqual(rowIds(mixed), ['bridge-row-dev-a']);
+  assert.equal(renderedText(byId(mixed, 'bridge-group-unjudged')), '▸ 未判定的卡片（1）');
+  const clear = (await mount(found({ cards: [live('b'), unjudged('c')] }))).render();
+  assert.equal(findElements(clear, el => el.props.testID === 'bridge-all-clear').length, 1);
+});
+
 test('missing sources, an unadopted project, a failed read and loading each show their own line', async () => {
   const missing = (await mount(found({ missing: { agents: 'agentsFailed', journal: 'journalFailed' } }))).render();
   const line = renderedText(byId(missing, 'bridge-source-missing'));
@@ -173,11 +193,11 @@ test('missing sources, an unadopted project, a failed read and loading each show
   assert.equal(renderedText(byId((await mount(undefined)).render(), 'bridge-status')), 'Reading cards…');
 });
 
-test('Unreadable (N) counts unreadable cards, unrooted notices and bad waiting fields, and opens on press to list each reason', async () => {
+test('Unreadable (N) counts unreadable cards, failed reads and bad waiting fields, and opens on press to list each reason', async () => {
   // Blocks: a count that omits one source, or a group that cannot be opened.
   const data = found({ cards: [{ ...live('w'), waitingProblem: { cause: 'noUntil', value: 'x' } }], unreadable: 1,
     unreadableCards: [{ workflow: 'dev', slug: 'bad', reason: 'noFrontmatter' }],
-    unrootedNotices: [{ id: 'n1', kind: 'stalled', queuedAt: minutesAgo(5), reason: 'noRoot' }] });
+    failed: ['de fleet status --json --only open: exit 1: Unknown subcommand. Run de --help.'] });
   const panel = await mount(data);
   const group = () => byId(panel.render(), 'bridge-group-unreadable');
   assert.equal(renderedText(group()), '▸ Some cards could not be read (3)');
@@ -186,21 +206,22 @@ test('Unreadable (N) counts unreadable cards, unrooted notices and bad waiting f
   const open = panel.render();
   assert.match(renderedText(byId(open, 'bridge-problem-w')), /dev\/w/u);
   assert.match(renderedText(open), /dev\/bad.*without a front|dev\/bad/u);
+  assert.equal(renderedText(byId(open, 'bridge-failed')), 'Read failed: de fleet status --json --only open: exit 1: Unknown subcommand. Run de --help.');
   assert.equal(renderedText(group()).startsWith('▾'), true);
   assert.equal(findElements((await mount(found())).render(), el => el.props.testID === 'bridge-group-unreadable').length, 0);
 });
 
-test('a card whose waiting state is unknown is counted and listed under Unreadable with its cause, and the source line names a missing decision file', async () => {
-  const unknown = { ...live('u'), waitingUnknown: { cause: 'notListed', detail: 'status failed' } };
-  const panel = await mount(found({ cards: [stopped('a', 45), unknown], missing: { waiting: { cause: 'notWritten' } } } as Partial<Data>));
+test('a card whose waiting state is unknown is counted and listed under Unreadable with its cause, and the source line names its own', async () => {
+  const unknown = { ...live('u'), waitingUnknown: { cause: 'read', detail: 'status failed' } };
+  const panel = await mount(found({ cards: [stopped('a', 45), unknown], missing: { waiting: { cause: 'parse' } } }));
   const group = () => byId(panel.render(), 'bridge-group-unreadable');
   assert.equal(flat(group()).startsWith('▸'), true);
   assert.ok(flat(group()).endsWith('(1)'));
   activate(group());
   const tree = panel.render();
   const why = (cause: string, extra?: string) => say('en', 'bridgeWaitingMissing', { why: [say('en', 'bridgeWaitingWhy_' + cause), extra].filter(Boolean).join(' · ') });
-  assert.equal(flat(byId(tree, 'bridge-waiting-unknown-u')), why('notListed', 'status failed'));
-  assert.equal(flat(byId(tree, 'bridge-source-waiting-unknown')), why('notWritten'));
+  assert.equal(flat(byId(tree, 'bridge-waiting-unknown-u')), why('read', 'status failed'));
+  assert.equal(flat(byId(tree, 'bridge-source-waiting-unknown')), why('parse'));
   assert.deepEqual(rowIds(tree), ['bridge-row-dev-a']);
 });
 

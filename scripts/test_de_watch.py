@@ -438,6 +438,10 @@ class Fleet(unittest.TestCase):
         project = fleet["projects"][0]
         self.assertEqual([(c["slug"], c["stopped"], c["quiet_minutes"]) for c in project["open"]], [("far", None, None)])
         self.assertIsNone(project["stopped_minutes"])
+        (self.config / "projects.json").unlink()
+        self.assertEqual(self.status("--only", "open", "--root", str(self.other_root))["failed"], [])
+        self.assertTrue(self.status("--only", "health")["failed"])
+        self.projects([{"root": str(self.root), "notify": "notifyagent", "workflows": [str(self.root / "docs" / "dev")]}])
         os.environ.update(de_watch.fixed_env(os.environ))
         watched = de_watch.read_fleet(de_watch.load_watcher(ROOT), NOW, only="open", root=str(self.root))["projects"]
         self.assertEqual([p["root"] for p in watched], [str(self.root)])
@@ -479,6 +483,9 @@ class Fleet(unittest.TestCase):
         self.assertEqual(self.health({**beat, "finished": "2026-12-10T12:30:00Z"})["tick"]["state"], "unreadable")
         (self.state / "heartbeat.json").unlink()
         self.assertEqual(self.health()["tick"]["state"], "missing")
+        (self.state / "elsewhere.json").write_text(json.dumps(beat))
+        (self.state / "heartbeat.json").symlink_to(self.state / "elsewhere.json")
+        self.assertEqual(self.health()["tick"]["state"], "unreadable")
 
     def test_schedules_are_read_from_the_paseo_folder_and_a_file_outside_the_format_marks_it_incomplete(self):
         schedules = self.status("--only", "schedules")["schedules"]
@@ -490,8 +497,13 @@ class Fleet(unittest.TestCase):
         (self.paseo_home / "schedules" / "a.json").unlink()
         (self.paseo_home / "schedules" / "b.json").unlink()
         self.assertEqual(self.status("--only", "schedules")["schedules"]["state"], "unreadable")
+        (self.paseo_home / "schedules" / "c.json").unlink()
+        empty = self.status("--only", "schedules")["schedules"]
+        self.assertEqual((empty["state"], empty["items"]), ("complete", []))
         shutil.rmtree(self.paseo_home / "schedules")
         self.assertEqual(self.status("--only", "schedules")["schedules"]["state"], "missing")
+        (self.paseo_home / "schedules").write_text("not a folder")
+        self.assertEqual(self.status("--only", "schedules")["schedules"]["state"], "unreadable")
 
     def test_council_cards_come_from_the_timeline_script(self):
         council = self.status("--only", "council")["projects"][0]["council"]

@@ -23,5 +23,6 @@ export const councilCards = defineRpc({
     state: z.enum(['found', 'not-adopted', 'no-workspace']),
     cards: z.array(councilCard.extend({ projectKey: z.string() })),
     unreadable: z.number().int().nonnegative(),
+    failed: z.array(z.string()),
   }),
 });

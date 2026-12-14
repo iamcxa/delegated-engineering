@@ -191,7 +191,7 @@ const say = (locale: 'en' | 'zh-Hant', key: string, args?: Record<string, unknow
 const tabIds = (tree: unknown) => findElements(tree, el => String(el.props.testID ?? '').startsWith('watcher-tab-')).map(el => el.props.testID);
 
 test('the panel opens on Stopped cards, then Schedules and Council, with no Activity tab or list controls, under the bilingual heading', async (t) => {
-  for (const [locale, heading] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
+  for (const [locale, heading] of [['en', 'Fleet'], ['zh-Hant', 'Fleet']] as const) {
     const panel = await mountPanel(baseSnapshot, t, locale);
     const tree = panel.render();
     assert.deepEqual(tabIds(tree), ['watcher-tab-overview', 'watcher-tab-schedules', 'watcher-tab-council', 'watcher-tab-ledger']);
@@ -230,7 +230,7 @@ test('the workspace panels are the watcher, with its bilingual title, and the wo
     paseo: { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} } },
   });
   assert.deepEqual([...titles.keys()], ['activity', 'flow']);
-  for (const [locale, watcher] of [['en', 'Watcher'], ['zh-Hant', '值班']] as const) {
+  for (const [locale, watcher] of [['en', 'Fleet'], ['zh-Hant', 'Fleet']] as const) {
     const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
     assert.equal(runtime.resolve(titles.get('activity')!), watcher);
     runtime.dispose();

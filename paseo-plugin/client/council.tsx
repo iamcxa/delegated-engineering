@@ -55,6 +55,7 @@ export function CouncilPanel({ theme, workspaceId, all, selection, select }: Pro
           <Text style={{ ...text, color: colors.accent }}>{t('councilBack')}</Text>
         </Pressable>}
         {query.isError && status(t('councilError'))}
+        {query.data?.failed.map(entry => <Text key={entry} testID="council-failed" style={{ ...muted, color: colors.statusWarning }}>{translate('fleetReadFailed', { names: entry })}</Text>)}
         {!query.isError && (!query.data ? status(t('councilLoading')) : selection ? card && (() => {
           const row = councilRow(card, translate);
           return <View testID="council-detail" style={{ ...box, padding: 12 }}>

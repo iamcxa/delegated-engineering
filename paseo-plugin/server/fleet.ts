@@ -1,0 +1,123 @@
+import { join } from 'node:path';
+import { z } from 'zod';
+import { cardReadCauses, waitingProblemCauses } from '../shared/bridge.ts';
+import { councilCard } from '../shared/council.ts';
+import { scheduleResult } from '../shared/schedules.ts';
+import { cardEvent } from '../shared/timeline.ts';
+import { run } from './flow.ts';
+
+// see docs/adr/0010-fleet-tabs-show-what-de-fleet-prints.md
+
+export const sections = ['open', 'closed', 'schedules', 'health', 'council'] as const;
+export type Section = typeof sections[number];
+
+const failure = z.strictObject({ where: z.string(), why: z.string(), code: z.string().optional() });
+const agent = z.strictObject({ id: z.string(), name: z.string().nullable(), status: z.string().nullable() });
+const openRow = z.strictObject({
+  workflow: z.string(), slug: z.string(), stage: z.string(), owner: z.string().nullable(),
+  quiet_minutes: z.number().int().nonnegative().nullable(), stopped: z.boolean().nullable(), waiting: z.boolean(),
+  title: z.string().nullable(), stage_since: z.iso.datetime({ offset: true }).nullable(),
+  worker: agent.nullable(), first_officer: agent.nullable(),
+  pr: z.strictObject({ number: z.number().int(), state: z.string().nullable(), draft: z.boolean().nullable() }).nullable(),
+  pr_missing: z.string().nullable(),
+  waiting_problem: z.strictObject({ cause: z.enum(waitingProblemCauses), value: z.string() }).nullable(),
+  waiting_unreadable: z.strictObject({ cause: z.enum(cardReadCauses), detail: z.string().nullable() }).nullable(),
+});
+const closedRow = z.strictObject({
+  workflow: z.string(), slug: z.string(), title: z.string(), owner: z.string().nullable(),
+  completed: z.string(), pr: z.string(), verdict: z.string(),
+});
+const text = z.string().optional();
+const flag = z.literal(true).optional();
+const timelineCard = z.strictObject({
+  ...councilCard.shape, steps: z.array(z.strictObject(cardEvent.shape)),
+  workflow: text, updated: text, started: text, pr: text, worktree: text, owner: text, completed: text,
+  committedStatus: text, fileUpdated: text, treeUpdated: text, hasWaiting: flag, archived: flag,
+});
+const project = z.strictObject({
+  root: z.string(), stopped_minutes: z.number().positive().nullable(), workflows: z.array(z.string()),
+  open: z.array(openRow).nullable(), closed: z.array(closedRow).nullable(),
+  no_seat: z.array(z.strictObject({ workflow: z.string(), slug: z.string() })).nullable(),
+  council: z.strictObject({ adopted: z.boolean(), unreadable: z.number().int().nonnegative(), cards: z.array(timelineCard) }).nullable(),
+  failed: z.array(failure),
+});
+const fleet = z.strictObject({
+  projects: z.array(project),
+  tick: z.strictObject({
+    finished: z.string().nullable(), result: z.string().nullable(), state: z.enum(['complete', 'missing', 'unreadable']),
+    gap: z.strictObject({ from: z.string(), to: z.string(), minutes: z.number().int().nonnegative() }).nullable(),
+  }).nullable(),
+  schedules: scheduleResult.nullable(),
+  failed: z.array(failure),
+});
+export type Fleet = z.infer<typeof fleet>;
+export type FleetProject = Fleet['projects'][number];
+export type FleetRead = { fleet: Fleet } | { failed: string };
+
+// Each section and the keys that hold it: a key is null exactly when its section was not asked for.
+const held: Record<Section, (read: Fleet) => unknown[]> = {
+  open: read => read.projects.map(entry => entry.open),
+  closed: read => read.projects.flatMap(entry => [entry.closed, entry.no_seat]),
+  council: read => read.projects.map(entry => entry.council),
+  health: read => [read.tick],
+  schedules: read => [read.schedules],
+};
+
+export const said = (entry: { where: string; why: string }) => `${entry.where}: ${entry.why}`;
+
+type Tool = () => Promise<{ de: string } | { why: string }>;
+
+export class FleetCommand {
+  private tool: Tool;
+  private env: NodeJS.ProcessEnv | undefined;
+  private cache = new Map<string, { until: number; read: Promise<FleetRead> }>();
+  runs = 0;
+
+  constructor(tool: Tool, fixtureDirectory?: string) {
+    this.tool = tool;
+    this.env = fixtureDirectory
+      ? { ...process.env, WATCHER_INSTALL_STATE: fixtureDirectory, WATCHER_CONFIG_DIR: join(fixtureDirectory, 'config') } : undefined;
+  }
+
+  read(only: Section, root?: string): Promise<FleetRead> {
+    const key = JSON.stringify([root ?? null, only]);
+    const now = Date.now();
+    const cached = this.cache.get(key);
+    if (cached && cached.until > now) return cached.read;
+    for (const [entry, value] of this.cache) if (value.until <= now) this.cache.delete(entry);
+    const read = this.command(only, root);
+    this.cache.set(key, { until: now + 30_000, read });
+    return read;
+  }
+
+  private async command(only: Section, root?: string): Promise<FleetRead> {
+    const args = ['fleet', 'status', '--json', '--only', only, ...(root ? ['--root', root] : [])];
+    const failed = (why: string) => ({ failed: `de ${args.join(' ')}: ${why}` });
+    const tool = await this.tool();
+    if (!('de' in tool)) return failed(`the tool is not usable (${tool.why})`);
+    this.runs += 1;
+    let ran: Awaited<ReturnType<typeof run>>;
+    try {
+      ran = await run(tool.de, args, root, this.env);
+    } catch (error) {
+      return failed(error instanceof Error ? error.message.split('\n')[0] : String(error));
+    }
+    if (ran.exit !== 0) return failed(`exit ${ran.exit}: ${ran.stderr.trim().split('\n')[0] ?? ''}`);
+    let value: unknown;
+    try {
+      value = JSON.parse(ran.stdout);
+    } catch {
+      return failed('stdout is not JSON');
+    }
+    const parsed = fleet.safeParse(value);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return failed(`output outside the named keys at ${issue.path.join('.') || 'the top'}: ${issue.message}`);
+    }
+    for (const section of sections) {
+      if (held[section](parsed.data).some(part => (part === null) === (section === only)))
+        return failed(`section ${section} ${section === only ? 'is missing' : 'was printed without being asked for'}`);
+    }
+    return { fleet: parsed.data };
+  }
+}
