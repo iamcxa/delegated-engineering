@@ -1481,7 +1481,8 @@ class FlowPageKeys(unittest.TestCase):
 
     def test_nested_blocks_are_read_as_data(self):
         root = self.project(passing("title", "pr"))
-        flow = stages(root, "inspect")
+        shown = run(root, "flow", "show", "--json", "inspect")
+        flow = json.loads(shown.stdout)["workflows"][0]
         self.assertEqual(flow["description"], "a, b.")
         self.assertEqual(flow["load"], [{"file": "${{ plugin }}/PROTOCOL.md"}])
         self.assertEqual(flow["on"], {"workflow_call": {"from": [{"flow": "release", "step": "review"}]},
