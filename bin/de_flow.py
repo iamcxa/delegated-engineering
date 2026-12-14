@@ -11,7 +11,7 @@ from pathlib import Path
 
 HELP = """Usage: de flow <command>
 
-  show [--json] [--keep-going] [root]  print every workflow's stages and lines
+  show [--json] [--keep-going] [workflow | root]  print every workflow's stages and lines, or one's
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
   loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
@@ -26,6 +26,8 @@ page docs/<workflow>/README.md under it.
 The show command reads docs/*/README.md under root and prints every
 workflow that has a `stages:` block: its name and path, its stages in order with
 their fields, and its lines (order, feedback-to, transition). It writes nothing.
+An argument that is not a folder but names a page docs/<workflow>/README.md prints that
+workflow alone.
 
   --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}, with the
            input and output fields a page holds as further keys of its workflow; a stage
@@ -53,6 +55,10 @@ has a --from holding neither <workflow>/<stage> of the caller nor any; whose --o
 that is not in the --to workflow's --results; and which waits but leaves one of those --results
 without an --on. It also reports a word in a stage's `results:` list that no field routes; an on-result
 on a stage with no call that waits; and a result word or transition label with a line break.
+Where a stage states `with:` and the --to page states `inputs:`, it reports each name that only one
+of the two holds; a stage with no `with:` is not checked for this. Where a page states one thing
+twice (`on:` and input-from, `inputs:` and input-carries, `outputs:` and output-results or
+output-hands-back), it reports a pair that disagrees.
 
 The route command prints one line per result of the stage, its destination taken from the fields
 only, or one line saying none is defined. The results are the stage's `results:` list. A word goes
@@ -68,6 +74,11 @@ or exponent); text of letters, digits, spaces and _ . / - starting with a letter
 (label: the head is pinned); and a list in [ ] of these or of quoted texts, not nested
 (tools: [alpha, 2]). Words such as null, yes, no, on, off, y, n, nan, inf, True and FALSE, and
 dates and other symbols, must be quoted. Anything else is refused.
+
+The page keys description, load, on, inputs and outputs, and a stage's with, also take an indented
+block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
+there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
+a block that does not read is refused like any other. The commands above do not write these keys.
 
 The commands that edit a page do it as a line patch, after reading it with the same reader,
 and write it whole (a temporary file renamed over it) or not at all. Each field loop sets is
@@ -118,6 +129,9 @@ SPECIAL = {"null", "~", "yes", "no", "on", "off", "y", "n", "true", "false", "na
 PLAIN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 _./-]*")
 IO_KEYS = ("input-carries", "input-from", "output-results", "output-hands-back")
 CALL_KEYS = ("calls", "wait", "on-result")
+BLOCK_KEYS = ("description", "load", "on", "inputs", "outputs")
+MAP_KEYS = ("on", "inputs", "outputs")
+KEY_LINE = re.compile(r"([\w-]+):(?: +(.*))?")
 RESULT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 ANSWER = re.compile(r"(%s)=([a-z0-9][a-z0-9-]*)" % RESULT.pattern)
 LINE_BREAKS = re.compile(r"[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
@@ -169,19 +183,93 @@ def flow_list(inner):
         pos += 1
 
 
+def inline(text):
+    return {} if text.strip() == "{}" else scalar(text)
+
+
+def indent_of(line):
+    lead = line[:len(line) - len(line.lstrip())]
+    if "\t" in lead:
+        raise ValueError(line)
+    return len(lead)
+
+
+# see docs/adr/0012-workflow-pages-carry-github-actions-style-keys.md
+def read_block(rows, at):
+    """The map or list that starts at rows[at], and the first row after it."""
+    indent, listed = rows[at][0], rows[at][1].startswith("- ")
+    out = [] if listed else {}
+    while at < len(rows) and rows[at][0] >= indent:
+        depth, body, number, line = rows[at]
+        try:
+            if depth != indent or body.startswith("- ") != listed:
+                raise ValueError(line)
+            if listed and KEY_LINE.fullmatch(body[2:]):
+                rows[at] = (indent + 2, body[2:], number, line)
+                item, at = read_block(rows, at)
+                out.append(item)
+            elif listed:
+                out.append(inline(body[2:]))
+                at += 1
+            else:
+                pair = KEY_LINE.fullmatch(body)
+                if not pair or pair[1] in out:
+                    raise ValueError(line)
+                at += 1
+                if pair[2] is not None:
+                    out[pair[1]] = inline(pair[2])
+                elif at < len(rows) and rows[at][0] > indent:
+                    out[pair[1]], at = read_block(rows, at)
+                else:
+                    raise ValueError(line)
+        except PageError:
+            raise
+        except (ValueError, IndexError):
+            raise PageError((number, line))
+    return out, at
+
+
+def close_block(block):
+    """Put a key's value, written on its line or as the indented block under it, into its map."""
+    target, key, number, line, _, text, held = block
+    try:
+        if text is not None:
+            if held:
+                raise PageError(held[0])
+            value = inline(text)
+        else:
+            rows = [(indent_of(row), row.strip(), at, row) for at, row in held]
+            value, used = read_block(rows, 0)
+            if used < len(rows):
+                raise PageError(rows[used][2:])
+        if key in MAP_KEYS + ("with",) and not isinstance(value, dict):
+            raise ValueError(line)
+    except PageError:
+        raise
+    except (ValueError, IndexError):
+        raise PageError((number, line))
+    target[key] = value
+
+
 def read_stages(lines, first_line, entries=None):
     out, section, item, inside, seen, stages_line = {}, None, None, False, False, None
     section_line, entry_lines = {}, {"states": [], "transitions": []}
-    header_fields = {}
+    header_fields, block = {}, None
     for number, line in enumerate(lines, first_line):
         try:
             if not line.strip() or line.startswith(" ") and line.lstrip().startswith("#") or line.startswith("#"):
                 continue
+            if block:
+                if len(line) - len(line.lstrip()) > block[4]:
+                    block[6].append((number, line))
+                    continue
+                close_block(block)
+                block = None
             if not line.startswith(" "):
                 if line.startswith("\t") or not TOP_KEY.fullmatch(line):
                     if inside:
                         raise ValueError(line)
-                    if line.partition(":")[0] in IO_KEYS:
+                    if line.partition(":")[0] in IO_KEYS + BLOCK_KEYS:
                         raise ValueError(line)
                     continue
                 key = line.partition(":")[0]
@@ -193,6 +281,11 @@ def read_stages(lines, first_line, entries=None):
                     if not (isinstance(value, str) if key == "output-hands-back" else texts(value)):
                         raise ValueError(line)
                     header_fields[key] = value
+                if key in BLOCK_KEYS:
+                    pair = KEY_LINE.fullmatch(line.rstrip())
+                    if not pair or key in header_fields:
+                        raise ValueError(line)
+                    block = (header_fields, key, number, line, 0, pair[2], [])
                 inside = line.startswith("stages:")
                 if inside:
                     if line.rstrip() != "stages:" or seen:
@@ -234,11 +327,19 @@ def read_stages(lines, first_line, entries=None):
                 pair = re.fullmatch(r"([\w-]+):(?: (.*))?", body)
                 if not pair or pair[1] in item:
                     raise ValueError(line)
+                if section == "states" and pair[1] == "with":
+                    block = (item, "with", number, line, 6, pair[2], [])
+                    item["with"] = {}
+                    continue
                 item[pair[1]] = scalar(pair[2] or "")
                 continue
             raise ValueError(line)
+        except PageError:
+            raise
         except (ValueError, IndexError):
             raise PageError((number, line))
+    if block:
+        close_block(block)
     if not seen:
         raise PageError((first_line, "stages:"))
     for name, (number, line, empty) in section_line.items():
@@ -410,11 +511,13 @@ def flow_show(plugin_root, args):
     refused = [] if "--keep-going" in args else None
     rest = [a for a in args if a not in ("--json", "--keep-going")]
     if len(rest) > 1 or any(a.startswith("-") for a in rest):
-        print(f"usage: de flow show [--json] {'[--keep-going] ' if refused is not None else ''}[root]", file=sys.stderr)
+        print(f"usage: de flow show [--json] {'[--keep-going] ' if refused is not None else ''}[workflow | root]", file=sys.stderr)
         return 2
-    given = rest[0] if rest else "."
+    given, selected = rest[0] if rest else ".", None
+    if NAME.fullmatch(given) and not Path(given).is_dir() and Path("docs", given, "README.md").is_file():
+        given, selected = ".", given
     try:
-        flows = read_workflows(root_folder(given), refused)
+        flows = [flow for flow in read_workflows(root_folder(given), refused) if selected in (None, flow["name"])]
     except (FileNotFoundError, NotADirectoryError):
         print(f"{quote(given)} is not a folder", file=sys.stderr)
         return 2
@@ -1071,6 +1174,11 @@ def call_problems(root, name, state):
     if missing:
         return [f"{start} called workflow {target} {missing}"]
     out = []
+    wanted = header.get("inputs")
+    if "with" in state and wanted is not None:
+        passed = state["with"]
+        out += [f"{start} with passes {key}, which is not an input of {target}" for key in passed if key not in wanted]
+        out += [f"{start} input {key} of {target} is not passed by with" for key in wanted if key not in passed]
     if not {"any", f"{name}/{stage}"} & set(header.get("input-from", [])):
         out.append(f"{start} {target} does not admit {name}/{stage}")
     results = header.get("output-results", [])
@@ -1079,6 +1187,33 @@ def call_problems(root, name, state):
     if state.get("wait") is True:
         out += [f"{start} result {result} of {target} is unanswered" for result in results if result not in answered]
     return out
+
+
+def openers_of(on):
+    """The openers `on:` states, spelled as input-from spells them."""
+    call = on.get("workflow_call")
+    listed = call.get("from") if isinstance(call, dict) else None
+    out = [who if isinstance(who, str) else f"{who.get('flow')}/{who.get('step')}"
+           for who in (listed if isinstance(listed, list) else []) if isinstance(who, (str, dict))]
+    return out + (["person"] if "workflow_dispatch" in on else [])
+
+
+def restated_problems(relative, header):
+    said = {}
+    if "on" in header:
+        said["input-from"] = ("on", openers_of(header["on"]))
+    if "inputs" in header:
+        said["input-carries"] = ("inputs", list(header["inputs"]))
+    outputs = header.get("outputs", {})
+    for key, name in (("output-results", "results"), ("output-hands-back", "description")):
+        if name in outputs:
+            said[key] = (f"outputs.{name}", outputs[name])
+
+    def plain(value):
+        return sorted(map(str, value)) if isinstance(value, list) else value
+
+    return [f"{relative}: {name} and {key} disagree" for key, (name, value) in said.items()
+            if key in header and plain(header[key]) != plain(value)]
 
 
 ROUTE_HEAD = "Results you may report and where each goes:"
@@ -1163,7 +1298,7 @@ def problems_of(root, name):
     if parsed is None:
         raise Refuse(f"{relative} is not a workflow page: no stages block")
     found, data = parsed
-    out, states = [], data["states"]
+    out, states = restated_problems(relative, data.get("header", {})), data["states"]
     names = [state["name"] for state in states]
     lines = re.findall(r"[^\n]*\n|[^\n]+", normal)
     fence = normal[:found.end(1)].count("\n")
