@@ -188,7 +188,7 @@ jobs:
         env:
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ "$HEAD_REPOSITORY" != "simulated/fork-repository" ]; then
+          if [ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
             echo "Fork PR: bring the branch into this repository to run the model check"
             exit 1
           fi
