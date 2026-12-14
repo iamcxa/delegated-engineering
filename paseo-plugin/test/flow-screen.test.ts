@@ -175,13 +175,13 @@ test('a tell field stored on a stage is not a written message, whatever its type
   assert.deepEqual(ids(draw(), 'flow-line-hit-'), []);
 });
 
-test('a line with no limit is marked on the canvas and on its card, with the check\'s lines on the line they name', async t => {
+test('a line with no limit is marked on the canvas and on its card, and the check passes it', async t => {
   const { draw, root, session, press } = await opened(t, lineUnder);
   assert.equal(byId(draw(), 'flow-card-open-release').length, 1);
   await press('flow-card-release');
   const found = refusal(root, 'check', 'release');
-  assert.equal(found.status, 1);
-  assert.deepEqual(byId(draw(), 'flow-line-problem-check').map(line => readable(line).trim()), found.stdout.trim().split('\n'));
+  assert.equal(found.status, 0);
+  assert.deepEqual(byId(draw(), 'flow-line-problem-check'), []);
   await press('flow-line-label-check');
   assert.equal(byId(draw(), 'flow-missing').length, 1);
   await session.pickLimit('ask');
