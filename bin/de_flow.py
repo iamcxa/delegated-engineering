@@ -59,7 +59,7 @@ destination written after -> or =, as "to `stage`", or as "to `stage` on RESULT"
 
 The route command prints one line per result of the stage, its destination taken from the fields
 only, or one line saying none is defined. A list of results ends with one line saying the list is
-right where the page text differs. The results are the stage's `results:` list. A word goes
+right where the page text sends the same result to a different stage with no condition. The results are the stage's `results:` list. A word goes
 where the stage's on-result (a call that waits) says, else along the transition labelled with it,
 else PASSED to the next stage (not when transitions leave the stage) and REJECTED to feedback-to.
 A line back to feedback-to also gives on-limit, and rounds, when the stage has on-limit. A stage
@@ -1086,7 +1086,7 @@ def call_problems(root, name, state):
 
 
 ROUTE_HEAD = "Results you may report and where each goes:"
-ROUTE_WINS = "For the results listed, this list is right where the page text differs."
+ROUTE_WINS = "For the results listed, this list is right where the page text sends the same result to a different stage with no condition."
 NO_ROUTES = "None. No result routes are defined for this stage."
 
 
@@ -1144,21 +1144,20 @@ def prose_pairs(sentence, words, names):
         rf"|\bto[ \t]+(?:the[ \t]+)?(?:(?:next )?stage[ \t]+)?`(?P<to>{stage})`)(?![\w-])")
     after_it = re.compile(
         rf"`?(?:[ \t]+stage)?[ \t]+(?:on|when|if|for)[ \t]+(?:(?:a|an|the)[ \t]+)?`?(?:[Vv]erdict: )?"
-        rf"(?P<word>{word})(?![\w-])")
+        rf"(?P<words>(?:{word})(?:(?:[ \t]*,[ \t]*|[ \t]+(?:and|or)[ \t]+)(?:{word}))*)(?![\w-])")
     pairs = []
     for clause in sentence.split(";"):
-        results, forward = list(result_at.finditer(clause)), []
+        results, cursor = list(result_at.finditer(clause)), 0
         for found in destination.finditer(clause):
             target = found["arrow"] or found["to"]
             named = after_it.match(clause, found.end())
             if named:
-                pairs.append((named["word"], target))
+                pairs += [(result.group(0), target) for result in result_at.finditer(named["words"])]
+                cursor = named.end()
             else:
-                forward.append((found.start(), target))
-        for at, target in forward:
-            before = [result for result in results if result.end() <= at]
-            if before:
-                pairs.append((before[-1][0], target))
+                pairs += [(result.group(0), target) for result in results
+                          if cursor <= result.start() and result.end() <= found.start()]
+                cursor = found.end()
     return pairs
 
 

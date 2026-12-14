@@ -1450,6 +1450,13 @@ class ProseAgreesWithTheRoutes(unittest.TestCase):
         self.assertEqual(status(unlisted, "handoff", "A bad card goes to `draft`."), 0)
 
 
+    def test_every_result_a_destination_names_is_judged(self):
+        self.assertEqual(self.status("REJECTED and PASSED → `learn`"), 1)
+        self.assertEqual(self.status("The card goes to `build` on REJECTED and PASSED."), 1)
+        self.assertEqual(self.status("PASSED → `learn`, REJECTED → `build`."), 0)
+        self.assertEqual(self.status("The card goes to `build` on REJECTED."), 0)
+
+
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def shipped(self):
         with tempfile.TemporaryDirectory() as scratch:
