@@ -87,8 +87,8 @@ def board_css(path):
 
 
 SEPARATOR_CELL = re.compile(r'[ \t]*:?-+:?[ \t]*')
-SCREEN_ENTRIES = re.compile(r'[ \t]*`design/([^/`]+)`(?:[ \t]*,[ \t]*`design/([^/`]+)`)*[ \t]*')
-SCREEN_ENTRY = re.compile(r'`design/([^/`]+)`')
+SCREEN_ENTRIES = re.compile(r'[ \t]*`design/[A-Za-z0-9._-]+`(?:[ \t]*,[ \t]*`design/[A-Za-z0-9._-]+`)*[ \t]*')
+SCREEN_ENTRY = re.compile(r'`design/([A-Za-z0-9._-]+)`')
 
 
 def cells_of(row):

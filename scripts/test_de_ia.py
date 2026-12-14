@@ -109,12 +109,20 @@ class IaTests(unittest.TestCase):
                 self.assertEqual(self.run_de(str(self.root)).returncode, 2)
 
     def test_screens_entries_are_compared_as_a_set_of_folders(self):
-        self.write({INDEX: TABLE + '| Search | `design/search, filters`,`design/results page` | 680px |\n'
+        self.write({INDEX: TABLE + '| Search | `design/search-filters`,`design/results` | 680px |\n'
                                    '| Other | `design/list`  ,  `design/other` | |\n',
                     'docs/dev/.spacedock-state/a.md': 'Design: `design/search/board.css`\n'
-                                                       'Design: `design/results page/b.html`\n'
+                                                       'Design: `design/results/b.html`\n'
                                                        'Design: `design/list/b.html`\n'})
-        self.assertEqual(self.found(), [('screen', 'design/results'), ('screen', 'design/search')])
+        self.assertEqual(self.found(), [('screen', 'design/search')])
+
+    def test_an_index_entry_with_a_space_exits_two(self):
+        self.write(PRODUCT)
+        self.write({INDEX: TABLE + '| Search | `design/search filters` | 680px |\n'})
+        with self.assertRaises(ia.IndexLineError) as raised:
+            self.found()
+        self.assertEqual(raised.exception.line, 3)
+        self.assertEqual(self.run_de(str(self.root)).returncode, 2)
 
     def test_folder_with_trailing_period_is_its_own_screen(self):
         self.write({INDEX: TABLE + '| Search | `design/search.` | 680px |\n',
@@ -326,8 +334,8 @@ class IaScreenNames(unittest.TestCase):
             self.assertEqual((run.returncode, run.stdout.splitlines(), run.stderr), expected)
 
     def test_index_entry_for_longer_name_does_not_cover_shorter_screen(self):
-        self.check_missing(('design/search/board.css', 'design/search filters/board.css'),
-                           indexed='design/search filters', missing='design/search')
+        self.check_missing(('design/search/board.css', 'design/search-filters/board.css'),
+                           indexed='design/search-filters', missing='design/search')
 
     def test_a_card_folder_ends_at_its_first_space(self):
         self.check_missing(('design/search/board.css', 'design/search filters'),
