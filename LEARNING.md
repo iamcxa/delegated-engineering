@@ -1139,8 +1139,8 @@ Hurt: The first scope restated the rule as two fix rounds, a last round and the 
 Skipped: nothing.
 Numbers against the records: `returns=1` agrees with verify cycle 1. `findings=unknown` because the review card pr-312 has no `findings:` or finding line the helper reads; read by hand, it has one note, R1 (stale PR body bullet), fixed.
 
-## docs/dev/stage-results-at-dispatch 2026-12-14T17:31+08:00 minutes=unknown returns=3 gate_attempts=1 findings=unknown fixed=unknown declined=unknown pr=none merge=unknown
+## docs/dev/stage-results-at-dispatch 2026-12-14T17:36+08:00 minutes=93 returns=3 gate_attempts=1 findings=3 fixed=3 declined=0 pr=313 merge=386dc1635e31b2cb7dba4079cd1e523612a03408
 
-Sources: returns: 3 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: no commit entering build, or no merge and no commit entering learn; gate_attempts: gate attempts on the card; findings: review pr-313 lists no finding and does not declare `verdict: PASSED`, `findings: 0`.
+Sources: returns: 3 rejected verify round(s) on the card, 0 rejected review round(s) on its review card(s); minutes: first commit entering build to pull request 313 merged; gate_attempts: gate attempts on the card; findings: 3 finding line(s) on this task's review card(s).
 Hurt: The reference inventory omitted the new call, returning the change to build: "omits the new call from both skills" (state commit 7081273e).
 Skipped: nothing; the recorded number guards were not owed (state commit 7081273e).
