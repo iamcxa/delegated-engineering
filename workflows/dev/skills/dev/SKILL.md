@@ -31,4 +31,4 @@ You are the first officer; he works with you directly. Find or create the task i
 - Where the host has the Paseo Progress panel, keep one ticket for the task with its `estimate`, and ask him through `paseo-progress question ask`.
 - Before you ask him anything, run `delegated-engineering:council` (PROTOCOL 12). A question that reaches him names its council card (`Council: docs/council/<slug>.md`, verdict `his`) or the PROTOCOL item that keeps it his (`His: H2`); in a project that adopted the council workflow (`docs/council/README.md`), a hook refuses any other.
 
-Take the model, reasoning and mode from `de dispatch model`; never leave reasoning empty.
+Take the model, reasoning and mode from `de dispatch model --task <slug>` for worker seats; pass its `labels` to the agent and never leave reasoning empty.
