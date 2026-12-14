@@ -13,8 +13,8 @@ INDEX = 'docs/ia/README.md'
 CARD = 'docs/dev/.spacedock-state/card.md'
 BOARD = 'design/list/board.html'
 STYLE = 'design/list/board.css'
-FULL = '| list | design/list/board.html | 600px 1099px |\n'
 TABLE = '| Pattern | Screens | Breakpoints |\n| --- | --- | --- |\n'
+FULL = TABLE + '| list | `design/list` | 600px 1099px |\n'
 ORDERS = '| Order summary | `design/orders` | 960px |\n'
 SHARED = '| Order summary | `design/orders`, `design/shipping` | 960px, 680px |\n'
 CSS = 'design/shipping/layout.css'
@@ -50,12 +50,12 @@ class IaTests(unittest.TestCase):
         self.assertEqual(self.run_de(str(self.root)).returncode, 0)
 
     def test_screen_without_entry(self):
-        self.write({**PRODUCT, INDEX: '| list | design/list-two/ design/list.html | 600px 1099px |\n'})
+        self.write({**PRODUCT, INDEX: TABLE + '| list | `design/list-two` | 600px 1099px |\n'})
         self.assertEqual(self.found(), [('screen', 'design/list')])
         self.assertEqual(self.run_de(str(self.root)).returncode, 1)
 
     def test_unlisted_breakpoints_in_html_and_css(self):
-        self.write({**PRODUCT, INDEX: '| list | ../../design/list/ | 1600px 11099px |\n'})
+        self.write({**PRODUCT, INDEX: TABLE + '| list | `design/list` | 1600px 11099px |\n'})
         self.assertEqual(self.found(), [('breakpoint', STYLE, '1099'),
                                         ('breakpoint', BOARD, '600')])
 
@@ -66,20 +66,20 @@ class IaTests(unittest.TestCase):
 
     def test_anything_but_plain_table_rows_exits_two_naming_the_line(self):
         self.write(PRODUCT)
-        row = '| Search | design/search | 680px |\n'
+        row = '| Search | `design/search` | 680px |\n'
         for name, text, line in (
-            ('prose after the table', FULL + '\nTODO: add `design/search` and 650px.\n', 3),
+            ('prose after the table', FULL + '\nTODO: add `design/search` and 650px.\n', 5),
             ('fenced example', TABLE + '```md\n' + row + '```\n', 3),
             ('tilde fence', TABLE + '~~~\n' + row + '~~~\n', 3),
             ('fence inside a fence', TABLE + '~~~md\n```\n' + row + '```\n~~~\n', 3),
             ('fence in a list item', '1. Example:\n\n   ```md\n   ' + row + '   ```\n', 1),
             ('indented code row', TABLE + '    ' + row, 3),
-            ('list item', TABLE + '- Search | design/search | 680px\n', 3),
+            ('list item', TABLE + '- Search | `design/search` | 680px\n', 3),
             ('comment row', TABLE + '<!--\n' + row + '-->\n', 3),
-            ('comment inside a row', TABLE + '| Search | design/search | 680px <!-- why --> |\n', 3),
+            ('comment inside a row', TABLE + '| Search | `design/search` | 680px <!-- why --> |\n', 3),
             ('comment in a heading', '# Index <!-- draft -->\n' + TABLE, 1),
-            ('row without its opening pipe', TABLE + 'Search | design/search | 680px |\n', 3),
-            ('row without its closing pipe', TABLE + '| Search | design/search | 680px\n', 3),
+            ('row without its opening pipe', TABLE + 'Search | `design/search` | 680px |\n', 3),
+            ('row without its closing pipe', TABLE + '| Search | `design/search` | 680px\n', 3),
             ('line after a blank line', TABLE + '\n\n    \nnotes\n', 6),
         ):
             with self.subTest(name=name):
@@ -89,8 +89,53 @@ class IaTests(unittest.TestCase):
                 self.assertEqual(raised.exception.line, line)
                 self.assertEqual(self.run_de(str(self.root)).returncode, 2)
 
+    def test_a_screens_cell_holds_only_backticked_design_folders(self):
+        self.write(PRODUCT)
+        for name, cell, line in (
+            ('a sub-path', '`design/list/board.html`', 3),
+            ('a sub-path of an example folder', '`design/library/examples/a.html`', 3),
+            ('a bare name', 'design/list', 3),
+            ('prose around an entry', 'see `design/list`', 3),
+            ('a trailing word', '`design/list` too', 3),
+            ('a separator that is not a comma', '`design/list` `design/other`', 3),
+            ('an empty cell', '', 3),
+            ('no folder', '`design/`', 3),
+        ):
+            with self.subTest(name=name):
+                self.write({INDEX: TABLE + f'| list | {cell} | 600px |\n'})
+                with self.assertRaises(ia.IndexLineError) as raised:
+                    self.found()
+                self.assertEqual(raised.exception.line, line)
+                self.assertEqual(self.run_de(str(self.root)).returncode, 2)
+
+    def test_screens_entries_are_compared_as_a_set_of_folders(self):
+        self.write({INDEX: TABLE + '| Search | `design/search, filters`,`design/results page` | 680px |\n'
+                                   '| Other | `design/list`  ,  `design/other` | |\n',
+                    'docs/dev/.spacedock-state/a.md': 'Design: `design/search, filters/board.css`\n'
+                                                       'Design: `design/search/board.css`\n'
+                                                       'Design: `design/results page/b.html`\n'
+                                                       'Design: `design/list/b.html`\n'})
+        self.assertEqual(self.found(), [('screen', 'design/search')])
+
+    def test_a_table_without_a_screens_column_exits_two(self):
+        self.write(PRODUCT)
+        for name, text, line in (
+            ('no Screens header', '| Pattern | Breakpoints |\n| --- | --- |\n| list | 600px |\n', 1),
+            ('Screens only as a longer name', '| Pattern | Screens shown |\n| --- | --- |\n', 1),
+            ('rows with no header', '| list | `design/list` | 600px |\n', 1),
+            ('second table without Screens', FULL + '\n| Pattern | Notes |\n| --- | --- |\n', 5),
+            ('header without a separator', '| Pattern | Screens |\n| list | `design/list` |\n', 2),
+            ('header ending the file', '| Pattern | Screens |\n', 2),
+        ):
+            with self.subTest(name=name):
+                self.write({INDEX: text})
+                with self.assertRaises(ia.IndexLineError) as raised:
+                    self.found()
+                self.assertEqual(raised.exception.line, line)
+                self.assertEqual(self.run_de(str(self.root)).returncode, 2)
+
     def test_headings_and_blank_lines_are_allowed_in_the_index(self):
-        self.write({**PRODUCT, INDEX: '# Product IA\n\n## Screens\n\n' + TABLE + FULL + '\n'})
+        self.write({**PRODUCT, INDEX: '# Product IA\n\n## Screens\n\n' + FULL + '\n'})
         self.assertEqual(self.found(), [])
 
     def test_a_css_string_is_not_a_media_rule(self):
@@ -107,15 +152,15 @@ class IaTests(unittest.TestCase):
                                         ('breakpoint', STYLE, '900')])
 
     def test_widths_are_compared_as_numbers(self):
-        self.write({**PRODUCT, INDEX: '| list | design/list | 600.0px 1099.50px |\n',
+        self.write({**PRODUCT, INDEX: TABLE + '| list | `design/list` | 600.0px 1099.50px |\n',
                     STYLE: '@media (min-width: 1099.5px) { a {} }\n'})
         self.assertEqual(self.found(), [])
-        self.write({INDEX: '| list | design/list | 600px 1099px |\n',
+        self.write({INDEX: TABLE + '| list | `design/list` | 600px 1099px |\n',
                     STYLE: '@media (min-width: 1099.0px) { a {} }\n@media (min-width: 1099.5px) { a {} }\n'})
         self.assertEqual(self.found(), [('breakpoint', STYLE, '1099.5')])
 
     def test_a_design_path_is_read_whole_before_its_first_folder(self):
-        self.write({INDEX: TABLE + '| Search | design/search | 680px |\n',
+        self.write({INDEX: TABLE + '| Search | `design/search` | 680px |\n',
                     CARD: 'Design: `design/search filters/board.css`\n'
                           'Design: design/results page/mock.html#v1 (draft)\n'
                           'Design: `design/search/board.css` and `design/other/b.css`\n'
@@ -176,13 +221,13 @@ class IaTests(unittest.TestCase):
         self.write({
             'docs/dev/.spacedock-state/search.md': f'Design: {search}\n',
             search: board_head + f'<style>{RULE}</style>\n',
-            INDEX: TABLE + '| Navigation | design/orders | 800px |\n',
+            INDEX: TABLE + '| Navigation | `design/orders` | 800px |\n',
         })
         return search
 
     def test_html_text_and_comments_never_reach_the_css_scan(self):
         search = self.round_three_product('<title>Search: design/*</title>\n<p>see /* here</p>\n')
-        self.write({INDEX: TABLE + '| Board search | design/search | |\n'})
+        self.write({INDEX: TABLE + '| Board search | `design/search` | |\n'})
         self.assertEqual(self.found(), [('breakpoint', search, '680')])
         self.write({search: '<!-- /* --><style>/* a */' + RULE + '</style><div style="width: 700px"></div>\n'})
         self.assertEqual(self.found(), [('breakpoint', search, '680')])

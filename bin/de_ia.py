@@ -17,9 +17,9 @@ INDEX_WIDTH = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)px(?!\w)', re.I)
 
 
 class IndexLineError(ValueError):
-    def __init__(self, line):
+    def __init__(self, line, reason='the index must be plain table rows'):
         self.line = line
-        super().__init__(f'{INDEX} line {line}: the index must be plain table rows')
+        super().__init__(f'{INDEX} line {line}: {reason}')
 
 
 def read(path):
@@ -80,36 +80,53 @@ def board_css(path):
     return mask_css('\n'.join(collector.css))
 
 
-def table_rows(text):
-    """The index's table rows. It holds only headings, blank lines and `|...|` rows; any other line raises."""
+SEPARATOR_CELL = re.compile(r'[ \t]*:?-+:?[ \t]*')
+SCREEN_ENTRIES = re.compile(r'[ \t]*`design/([^/`]+)`(?:[ \t]*,[ \t]*`design/([^/`]+)`)*[ \t]*')
+SCREEN_ENTRY = re.compile(r'`design/([^/`]+)`')
+
+
+def cells_of(row):
+    return row.strip().split('|')[1:-1]
+
+
+def read_index(text):
+    """Returns (rows text, set of `design/<folder>` read from every Screens cell). It holds only headings, blank lines and tables."""
     rows = []
+    listed = set()
+    column = None
+    separator_due = False
     for number, line in enumerate(text.split('\n'), 1):
         line = line.rstrip('\r')
         if '<!--' in line:
             raise IndexLineError(number)
         if not line.strip() or HEADING.fullmatch(line):
+            if separator_due:
+                raise IndexLineError(number, 'a table header must be followed by its separator row')
+            column = None
             continue
         if not TABLE_ROW.fullmatch(line):
             raise IndexLineError(number)
         rows.append(line)
-    return '\n'.join(rows)
-
-
-def row_tokens(rows):
-    """Each cell's comma-separated parts, backticks and spaces trimmed. Folder names may hold spaces, so no split on spaces."""
-    return [part.strip().strip('`').strip()
-            for row in rows.split('\n') for cell in row.split('|') for part in cell.split(',')]
-
-
-def holds(token, screen):
-    """True when `screen` (`design/<folder>`) is the token or a path under it: the match ends at `/` or the end."""
-    start = token.find(screen)
-    while start != -1:
-        end = start + len(screen)
-        if (start == 0 or token[start - 1] == '/') and (end == len(token) or token[end] == '/'):
-            return True
-        start = token.find(screen, start + 1)
-    return False
+        cells = cells_of(line)
+        if column is None:
+            names = [cell.strip() for cell in cells]
+            if 'Screens' not in names:
+                raise IndexLineError(number, 'the table header has no Screens column')
+            column = names.index('Screens')
+            separator_due = True
+            continue
+        if separator_due:
+            if not all(SEPARATOR_CELL.fullmatch(cell) for cell in cells):
+                raise IndexLineError(number, 'a table header must be followed by its separator row')
+            separator_due = False
+            continue
+        if len(cells) <= column or not SCREEN_ENTRIES.fullmatch(cells[column]):
+            raise IndexLineError(number, 'a Screens cell holds only entries written as `design/<folder>`, '
+                                         'separated by commas')
+        listed.update('design/' + name for name in SCREEN_ENTRY.findall(cells[column]))
+    if separator_due:
+        raise IndexLineError(len(text.split('\n')), 'a table header must be followed by its separator row')
+    return '\n'.join(rows), listed
 
 
 def screens(root):
@@ -151,11 +168,9 @@ def findings(root):
     except FileNotFoundError:
         index = None
     out = [('no-index',)] if index is None else []
-    rows = table_rows(index or '')
+    rows, entries = read_index(index or '')
     listed = {Decimal(width) for width in INDEX_WIDTH.findall(rows)}
-    tokens = row_tokens(rows)
-    out.extend(('screen', screen) for screen in screens(root)
-               if not any(holds(token, screen) for token in tokens))
+    out.extend(('screen', screen) for screen in screens(root) if screen not in entries)
     out.extend(('breakpoint', board, width) for board, width in breakpoints(root)
                if Decimal(width) not in listed)
     return out
