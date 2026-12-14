@@ -163,34 +163,74 @@ def push(base, owing):
 
 def installed():
     """When this step reached the machine: the change time of this file, which copying it cannot set back."""
-    return datetime.fromtimestamp(Path(__file__).stat().st_ctime, timezone.utc).replace(microsecond=0)
+    return datetime.fromtimestamp(Path(__file__).stat().st_ctime, timezone.utc)
+
+
+def after_install(base, commit, second, nanoseconds):
+    """Whether a commit was written after this step arrived. Commit times have whole seconds only, so a commit in the
+    install second is ordered by when Git wrote its object; a packed object cannot be ordered and counts as after."""
+    if int(learn.git(base, "show", "-s", "--format=%ct", commit) or 0) != second:
+        return True
+    path = learn.git(base, "rev-parse", "--path-format=absolute", "--git-path", f"objects/{commit[:2]}/{commit[2:]}")
+    try:
+        return Path(path).stat().st_mtime_ns >= nanoseconds
+    except OSError:
+        return True
 
 
 def changed_since(base, since):
-    names = run_git(base, "log", f"--since={since.isoformat()}", "--format=", "--name-only", "--no-renames",
-                    "--relative", "-z", "--", ".")
-    return sorted({slug for name in re.split(r"[\0\n]+", names) if (slug := learn.card_slug(name))})
+    second = int(since.timestamp())
+    nanoseconds = Path(__file__).stat().st_ctime_ns
+    names = set()
+    for commit in run_git(base, "rev-list", f"--since={second}", "HEAD", "--", ".").split():
+        if after_install(base, commit, second, nanoseconds):
+            names.update(run_git(base, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z",
+                                 "--no-renames", "--relative", commit, "--", ".").split("\0"))
+    return sorted({slug for name in names if (slug := learn.card_slug(name))})
+
+
+def closes_between(base, old, last):
+    """The slugs that a commit after `old` took to the last stage, each commit judged against its own parent, so a
+    card that was closed, put back and closed again in between counts although it is closed at both ends."""
+    found = set()
+    commits = run_git(base, "log", "--reverse", "--format=%H", f"{old}..HEAD", "--", ".").split()
+    for commit in commits:
+        names = run_git(base, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames",
+                        "--relative", commit, "--", ".").split("\0")
+        for slug in {slug for name in names if (slug := learn.card_slug(name))}:
+            if learn.terminal_at(base, commit, slug, last) and not learn.terminal_at(base, f"{commit}^", slug, last):
+                found.add(slug)
+    return found
 
 
 def scan(base, marker, last):
     """(pending slugs, note): `learn.scan_state` on this step's own marker. A first run also takes the cards committed
     since this step was installed, so a close made by that very call is checked. A marker that cannot be trusted would
     list every closed card, so it is replaced by a new baseline instead."""
-    note, since, known = "", None, []
+    note, since, known, old = "", None, [], None
     try:
         saved = learn.saved_state(marker)
         if saved.get("last") != last or learn.git(base, "cat-file", "-t", saved["head"]) != "commit":
             raise ValueError("stale")
+        old = saved["head"]
     except FileNotFoundError:
         since = installed()
         known = changed_since(base, since)
     except (OSError, ValueError):
         marker.unlink(missing_ok=True)
-        since = datetime.now(timezone.utc).replace(microsecond=0)
+        since = datetime.now(timezone.utc)
         note = f"{base}: the baseline could not be read and was reset; cards closed before this call are not checked"
     if since:
-        marker.with_suffix(".since").write_text(since.isoformat())
-    return learn.scan_state(base, marker, last, known)["pending"], note
+        marker.with_suffix(".since").write_text(since.replace(microsecond=0).isoformat())
+    state = learn.scan_state(base, marker, last, known)
+    pending = state["pending"]
+    if old and old != learn.git(base, "rev-parse", "--verify", "HEAD"):
+        again = {slug for slug in closes_between(base, old, last)
+                 if learn.terminal_at(base, "HEAD", slug, last)} - set(pending)
+        if again:
+            pending = sorted({*pending, *again})
+            learn.write_json(marker, {**state, "pending": pending})
+    return pending, note
 
 
 def judge(base, key, last, split, marker):

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -145,6 +146,46 @@ class Reopening(Fixture):
         head = self.head()
         self.assertEqual(self.hook(), (0, ""))
         self.assertEqual(self.head(), head)
+
+    def test_a_card_closed_again_between_two_calls_is_checked_again(self):
+        self.card(CARD)
+        self.close()
+        self.assertEqual(self.hook(), (0, ""))
+        self.git(self.repo, "mv", str(self.cards / "_archive/task-a.md"), str(self.cards / "task-a.md"))
+        self.card(CARD + HANDOFF)
+        self.close()
+        self.assertEqual(self.hook()[0], 2)
+        self.assert_reopened()
+
+    def test_a_close_in_the_second_of_installation_but_before_it_stays_archived(self):
+        self.card(CARD + HANDOFF)
+        plugin = self.tmp / "installed"
+        shutil.copytree(ROOT / "bin", plugin / "bin")
+        shutil.copytree(ROOT / "scripts", plugin / "scripts")
+        script = plugin / "scripts/handoff_reopen.py"
+        script.unlink()
+        time.sleep(1.02 - time.time() % 1)
+        self.close()
+        shutil.copy(SCRIPT, script)
+        self.assertEqual(int(script.stat().st_ctime), int(self.git(self.repo, "log", "-1", "--format=%ct")))
+        head = self.head()
+        self.assertEqual(self.hook(script=script), (0, ""))
+        self.assertEqual(self.head(), head)
+        self.assertTrue((self.cards / "_archive/task-a.md").is_file())
+
+    def test_a_close_in_the_second_of_installation_but_after_it_is_reopened(self):
+        self.card(CARD + HANDOFF)
+        plugin = self.tmp / "installed"
+        shutil.copytree(ROOT / "bin", plugin / "bin")
+        shutil.copytree(ROOT / "scripts", plugin / "scripts")
+        script = plugin / "scripts/handoff_reopen.py"
+        script.unlink()
+        time.sleep(1.02 - time.time() % 1)
+        shutil.copy(SCRIPT, script)
+        self.close()
+        self.assertEqual(int(script.stat().st_ctime), int(self.git(self.repo, "log", "-1", "--format=%ct")))
+        self.assertEqual(self.hook(script=script)[0], 2)
+        self.assert_reopened()
 
     def test_a_card_closed_before_the_first_run_and_pulled_later_is_not_reopened(self):
         self.hook()
