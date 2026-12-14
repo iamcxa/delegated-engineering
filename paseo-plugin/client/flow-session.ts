@@ -1,15 +1,14 @@
-import { flowNamePattern, roundsPattern, type FlowAction, type FlowRefusal, type FlowReadResult, type FlowSaveResult, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
-import { K, layout, linksOf, type Box, type Layout } from './flow-layout.ts';
+import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern, type FlowAction, type FlowReadResult, type FlowRefusal, type FlowSaveResult, type FlowSkill, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
+import { LIMITS, flowName, graphOf, ordered, pageOf, skillTitle, skillsOf, stageName, type Graph } from './flow-model.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
   save: (changes: FlowAction[], digests: Record<string, string>) => Promise<FlowSaveResult>;
 };
 
-export const limitWords: Record<string, string> = { ask: '問你', 'close-rejected': '結束，算失敗' };
 // What flow.save takes as the digest of a page that is not there yet: sha256 of no bytes.
 export const absentDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-const pageOf = (workflow: string) => `docs/${workflow}/README.md`;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 // The same flows come back when the page already holds it, and a refusal kind when the tool would refuse.
 export function applyAction(flows: FlowWorkflow[], action: FlowAction): FlowWorkflow[] | FlowRefusal {
@@ -20,20 +19,58 @@ export function applyAction(flows: FlowWorkflow[], action: FlowAction): FlowWork
   }
   const flow = flows.find(item => item.name === action.workflow);
   if (!flow) return 'gone';
-  // The screen offers no edit of an input, an output or a hand-off, so a draft never holds one.
-  if (action.kind === 'io' || action.kind === 'call') return 'other';
+  // The screen offers no edit of a workflow's input and output, so a draft never holds one.
+  if (action.kind === 'io') return 'other';
   const names = flow.stages.map(stage => stage.name);
-  const put = (stages: FlowStage[]) => flows.map(item => (item === flow ? { ...flow, stages } : item));
+  const put = (patch: Partial<FlowWorkflow>) => flows.map(item => (item === flow ? { ...flow, ...patch } : item));
   if (action.kind === 'stage') {
     if (names.includes(action.stage)) return 'taken';
     const terminal = flow.stages.findIndex(stage => stage.terminal === true);
-    const at = terminal < 0 ? names.length : terminal;
-    return put([...flow.stages.slice(0, at), { name: action.stage }, ...flow.stages.slice(at)]);
+    let at = terminal < 0 ? names.length : terminal;
+    if (action.after !== undefined) {
+      const after = names.indexOf(action.after);
+      if (after < 0) return 'gone';
+      if (after === terminal) return 'other';
+      at = after + 1;
+    }
+    return put({ stages: [...flow.stages.slice(0, at), { name: action.stage }, ...flow.stages.slice(at)] });
   }
   const at = names.indexOf(action.stage);
   if (at < 0) return 'gone';
   const stage = flow.stages[at];
-  const set = (next: FlowStage) => put(flow.stages.map((item, index) => (index === at ? next : item)));
+  const set = (next: FlowStage) => (same(next, stage) ? flows : put({ stages: flow.stages.map((item, index) => (index === at ? next : item)) }));
+  if (action.kind === 'describe') return set({ ...stage, description: action.text.trim() });
+  if (action.kind === 'gate') {
+    const { gate: _, ...kept } = stage;
+    return action.on ? set({ ...stage, gate: true }) : stage.gate === true ? set(kept) : flows;
+  }
+  if (action.kind === 'skills') {
+    const { skills: _, ...kept } = stage;
+    return set(action.skills.length ? { ...stage, skills: action.skills.map(skill => (skill.if === undefined ? skill.name : { skill: skill.name, if: skill.if })) } : kept);
+  }
+  if (action.kind === 'branch') {
+    const line = flow.lines.find(item => item.kind === 'transition' && item.from === action.stage && item.to === action.to);
+    if (!line) return 'gone';
+    if (line.label === action.text.trim()) return flows;
+    return put({ lines: flow.lines.map(item => (item === line ? { ...line, label: action.text.trim() } : item)) });
+  }
+  if (action.kind === 'call') {
+    const { calls: _c, wait: _w, 'on-result': _o, ...kept } = stage;
+    if (action.none) { const { with: _, ...bare } = kept; return set(bare); }
+    if (!action.to) return 'other';
+    for (const pair of action.on ?? []) {
+      const target = pair.split('=')[1];
+      if (target !== 'next' && !names.slice(0, at).includes(target)) return 'forward';
+    }
+    const next: FlowStage = { ...kept, calls: action.to, wait: action.wait === true, ...(action.on ? { 'on-result': action.on } : {}) };
+    if (action.with) next.with = action.with;
+    else if (action.noWith) delete next.with;
+    return set(next);
+  }
+  if (action.kind === 'no-loop') {
+    const { 'feedback-to': _f, rounds: _r, 'on-limit': _l, tell: _t, ...kept } = stage;
+    return set(kept);
+  }
   if (action.kind === 'back-to') {
     const to = names.indexOf(action.to);
     if (to < 0) return 'gone';
@@ -44,10 +81,9 @@ export function applyAction(flows: FlowWorkflow[], action: FlowAction): FlowWork
     return set({ ...kept, 'feedback-to': action.to });
   }
   if (typeof stage['feedback-to'] !== 'string') return 'no-line';
-  if (action.kind === 'rounds') return stage.rounds === action.rounds ? flows : set({ ...stage, rounds: action.rounds });
-  if (action.kind === 'on-limit') return stage['on-limit'] === action.value ? flows : set({ ...stage, 'on-limit': action.value });
-  const text = action.text.trim();
-  return stage.tell === text ? flows : set({ ...stage, tell: text });
+  if (action.kind === 'rounds') return set({ ...stage, rounds: action.rounds });
+  if (action.kind === 'on-limit') return set({ ...stage, 'on-limit': action.value });
+  return set({ ...stage, tell: action.text.trim() });
 }
 
 // The draft over a reading: a change the pages already hold, or one the tool would refuse there, is dropped.
@@ -63,122 +99,71 @@ export function settle(base: FlowWorkflow[], draft: FlowAction[]) {
   return { model, kept };
 }
 
-export type FlowProblem = { wf: string; stage: string; kind: 'ret' | 'res' };
-export function problemsOf(flows: FlowWorkflow[]): FlowProblem[] {
-  const links = linksOf(flows);
-  return flows.flatMap(flow => flow.stages.flatMap((stage): FlowProblem[] => {
-    if (stage['feedback-to'] !== undefined && (stage.rounds === undefined || stage['on-limit'] === undefined)) return [{ wf: flow.name, stage: stage.name, kind: 'ret' }];
-    const link = links.find(item => item.wf === flow.name && item.stage === stage.name && item.wait);
-    const answered = (stage['on-result'] ?? []).map(pair => pair.split('=')[0]);
-    return link && link.results.some(result => !answered.includes(result)) ? [{ wf: flow.name, stage: stage.name, kind: 'res' }] : [];
-  }));
-}
-
-const fieldOf = { 'back-to': 'ret', rounds: 'max', 'on-limit': 'lim', tell: 'tell' } as const;
 export function describe(action: FlowAction) {
-  if (action.kind === 'add') return `新增流程：${action.workflow}`;
-  if (action.kind === 'stage') return `${action.workflow} 流程新增階段：${action.stage}`;
-  if (action.kind === 'back-to') return `${action.stage}：退回哪裡 改成 ${action.to}`;
-  if (action.kind === 'rounds') return `${action.stage}：最多幾次 改成 ${action.rounds}`;
-  if (action.kind === 'on-limit') return `${action.stage}：重試用完 改成 ${limitWords[action.value]}`;
-  if (action.kind === 'tell') return `${action.stage}：告訴工作者 改成 「${action.text}」`;
-  return `${action.workflow}：改了設定`;
-}
-export function marksOf(draft: FlowAction[]) {
-  return new Set(draft.map(action => (action.kind === 'add' ? action.workflow
-    : action.kind === 'stage' ? `${action.workflow}/${action.stage}`
-      : action.kind === 'io' || action.kind === 'call' ? action.workflow : `${action.workflow}/${action.stage}/${fieldOf[action.kind]}`)));
+  if (action.kind === 'add') return `新增流程 ${action.workflow}`;
+  if (action.kind === 'io') return `${flowName(action.workflow)}：改了流程的進出設定`;
+  const name = stageName(action.workflow, action.stage);
+  if (action.kind === 'stage') return `加一步 ${action.stage}${action.after ? `，在${stageName(action.workflow, action.after)}之後` : '，在最後'}`;
+  if (action.kind === 'gate') return `${name}：走下一步前${action.on ? '要先問你' : '不用問你'}`;
+  if (action.kind === 'describe') return `${name}：說明改成「${action.text}」`;
+  if (action.kind === 'skills') return `${name}：做法改成 ${action.skills.length ? action.skills.map(skill => skillTitle(skill.name) + (skill.if ? `（有條件）` : '')).join('、') : '不指定'}`;
+  if (action.kind === 'back-to') return `${name}：不過時回到${stageName(action.workflow, action.to)}`;
+  if (action.kind === 'no-loop') return `${name}：不過時不回頭`;
+  if (action.kind === 'rounds') return `${name}：最多重做 ${action.rounds} 次`;
+  if (action.kind === 'on-limit') return `${name}：次數用完時${LIMITS[action.value]}`;
+  if (action.kind === 'tell') return `${name}：退回時告訴工作者「${action.text}」`;
+  if (action.kind === 'branch') return `${name}：往${stageName(action.workflow, action.to)}的條件改成「${action.text}」`;
+  return action.none ? `${name}：不再交給別的流程` : `${name}：交給「${flowName(action.to ?? '')}」流程 · ${action.wait ? '等結果' : '不等'}`;
 }
 
-export function nameError(name: string, taken: string[], what: '流程' | '階段') {
-  if (!name) return `${what}名稱不能空白`;
-  if (!/^[a-z0-9-]+$/.test(name)) return '名稱只能用小寫英文字母、數字和連字號（-）';
-  if (!flowNamePattern.test(name)) return '名稱至少兩個字，開頭和結尾不能是連字號';
-  if (what === '階段' && (!/^[a-z]/.test(name) || ['true', 'false', 'yes', 'no', 'on', 'off', 'null', 'nan', 'inf'].includes(name))) return '階段名稱要用英文字母開頭，而且不能是 true、false、yes、no、on、off、null';
+export function nameError(name: string, taken: string[], what: '流程' | '步驟') {
+  if (!name) return `${what}的英文代號不能空白`;
+  if (!/^[a-z0-9-]+$/.test(name)) return '代號只能用小寫英文字母、數字和連字號（-）';
+  if (!flowNamePattern.test(name)) return '代號至少兩個字，開頭和結尾不能是連字號';
+  if (what === '步驟' && (!/^[a-z]/.test(name) || ['true', 'false', 'yes', 'no', 'on', 'off', 'null', 'nan', 'inf'].includes(name))) return '步驟代號要用英文字母開頭，而且不能是 true、false、yes、no、on、off、null';
   return taken.includes(name) ? `已經有叫 ${name} 的${what}` : '';
 }
 
-function refusalWords(kind: FlowRefusal, action: FlowAction): [string, string] {
+function refusalWords(kind: FlowRefusal, action: FlowAction): string {
   const page = pageOf(action.workflow);
-  const stage = 'stage' in action ? action.stage : undefined;
-  if (kind === 'no-line') return [`階段 ${stage} 沒有退回線`, '在這個階段的「不過」選要退回哪裡，再儲存一次。'];
-  if (kind === 'clauses') return [`階段 ${stage} 的退回線設定，在 ${page} 的說明裡重複了或放錯了位置`, `${page} 要先修好：自己打開檔案改，或請 agent 改，然後再儲存一次。`];
-  if (kind === 'taken') return ['這個名字不能用，或已經有了', '取消這一項，換一個名字再加一次。'];
-  if (kind === 'gone') return ['檔案裡找不到這個流程或階段', '按「重新讀取」，照檔案現在的樣子再改一次。'];
-  if (kind === 'forward') return ['退回線只能指向前面的階段', '在「不過」改選前面的階段。'];
-  if (kind === 'locked') return ['docs/ 底下現在不能寫入', '檢查 docs/ 和裡面檔案的寫入權限，或請 agent 處理，然後再儲存一次。'];
-  return ['工具拒絕了這一項，這個畫面分不出原因', '取消這一項再儲存；還是不行，就請 agent 在這個專案裡做同一個修改，看工具怎麼說。'];
+  if (kind === 'no-line') return '這一步沒有回頭的線。先選不過時回到哪，再存一次。';
+  if (kind === 'clauses') return `${page} 裡這一步的回頭規則寫重複了或放錯了位置。頁面要先修好，再存一次。`;
+  if (kind === 'taken') return '這個代號不能用，或已經有了。復原這一項，換一個代號。';
+  if (kind === 'gone') return '頁面裡找不到這個流程或步驟。重新載入，照頁面現在的樣子再改。';
+  if (kind === 'forward') return '只能回到前面的步驟。';
+  if (kind === 'locked') return `寫不進 ${page}：沒有寫入權限。`;
+  return '工具不接受這一項，這個畫面分不出原因。復原這一項再存；還是不行，請 agent 在這個專案裡做同一個修改。';
 }
 
-export type FlowSel = { t: 'stage' | 'ret' | 'link'; wf: string; stage: string } | { t: 'in' | 'out' | 'wf'; wf: string } | { t: 'outside'; wf: string; name: string };
-export type FlowNote = { kind: 'done' | 'refused' | 'unknown'; text: string; at?: number };
-export type FlowDialog = { t: 'flow' | 'stage'; wf: string; name: string; error: string };
+export type FlowSel = { t: 'step'; stage: string } | { t: 'flow' };
+export type SaveNote =
+  | { state: 'saved'; lines: string[]; pages: string[]; problems: string[] }
+  | { state: 'failed'; at: number; text: string }
+  | { state: 'stale'; pages: string[] }
+  | { state: 'unknown'; text: string };
 export type FlowUi = {
-  sel: FlowSel | null; full: boolean; shut: Record<string, boolean>; menu: string | null;
-  sheet: false | 'list' | 'save'; confirmDiscard: boolean; dialog: FlowDialog | null; legend: boolean; help: boolean;
-  typing: { field: 'rounds' | 'tell'; text: string } | null; rowError: { rounds?: string; tell?: string };
-  changed: boolean; compare: boolean; choice: Record<string, 'mine' | 'file'>; confirmReread: boolean;
-  k: number; tx: number; ty: number; note: FlowNote | null; busy: boolean; stale: boolean;
+  flow: string; sel: FlowSel | null; trouble: boolean; legend: boolean; flowMenu: boolean; menu: string | null;
+  pop: { after: string; name: string; error: string } | null; adding: { name: string; error: string } | null;
+  edit: { key: string; text: string } | null; errors: Record<string, string>; draftOpen: boolean; confirmDiscard: boolean;
+  save: SaveNote | null; busy: boolean; stale: boolean; highlight: string | null;
 };
-export type CompareRow = { index: number; key: string; what: string; mine: string; file: string; same: boolean; clash: boolean };
 
-const targetOf = (action: FlowAction) => `${action.kind}/${action.workflow}/${'stage' in action ? action.stage : ''}`;
-const stageIn = (flows: FlowWorkflow[], wf: string, stage: string) => flows.find(flow => flow.name === wf)?.stages.find(item => item.name === stage);
-function heldBy(flows: FlowWorkflow[], action: FlowAction): string | undefined {
-  if (action.kind === 'add') return flows.some(flow => flow.name === action.workflow) ? '有' : undefined;
-  if (action.kind === 'io' || action.kind === 'call') return undefined;
-  const stage = stageIn(flows, action.workflow, action.stage);
-  if (action.kind === 'stage') return stage ? '有' : undefined;
-  return action.kind === 'back-to' ? stage?.['feedback-to'] : action.kind === 'rounds' ? stage?.rounds : action.kind === 'on-limit' ? stage?.['on-limit'] : stage?.tell;
-}
-const tellOf = (flows: FlowWorkflow[], action: FlowAction) => {
-  const stage = 'stage' in action ? stageIn(flows, action.workflow, action.stage) : undefined;
-  return stage?.['feedback-to'] === undefined ? undefined : `${stage['feedback-to']}\n${stage.tell ?? ''}`;
-};
-const shownBack = (value: string | undefined) => {
-  if (value === undefined) return '未設定';
-  const [to, ...tell] = value.split('\n');
-  return tell.join('\n') ? `${to}，說明「${tell.join('\n')}」` : `${to}，沒有說明`;
-};
-const wantedBy = (action: FlowAction) => (action.kind === 'back-to' ? action.to : action.kind === 'rounds' ? action.rounds
-  : action.kind === 'on-limit' ? action.value : action.kind === 'tell' ? action.text.trim() : '有');
-const shown = (action: FlowAction, value: string | undefined) => (value === undefined ? (action.kind === 'add' || action.kind === 'stage' ? '檔案裡沒有' : '未設定')
-  : action.kind === 'on-limit' ? limitWords[value] ?? value : action.kind === 'tell' ? `「${value}」` : action.kind === 'add' || action.kind === 'stage' ? '檔案裡有' : value);
-
-// True when the pages hold every value the draft would leave on what it touched.
-function holds(file: FlowWorkflow[], left: FlowWorkflow[], draft: FlowAction[]) {
-  return draft.every(action => {
-    if (action.kind === 'add') return file.some(flow => flow.name === action.workflow);
-    if (!('stage' in action)) return false;
-    const want = stageIn(left, action.workflow, action.stage), has = stageIn(file, action.workflow, action.stage);
-    return !!has && (['feedback-to', 'rounds', 'on-limit', 'tell'] as const).every(key => want?.[key] === undefined || want[key] === has[key]);
-  });
-}
+const targetOf = (action: FlowAction) => `${action.kind}/${action.workflow}/${'stage' in action ? action.stage : ''}${action.kind === 'branch' ? `/${action.to}` : ''}`;
 
 export class FlowSession {
   ui: FlowUi = {
-    sel: null, full: false, shut: {}, menu: null, sheet: false, confirmDiscard: false, dialog: null, legend: false, help: false,
-    typing: null, rowError: {}, changed: false, compare: false, choice: {}, confirmReread: false, k: 1, tx: 12, ty: 12, note: null, busy: false, stale: false,
+    flow: '', sel: null, trouble: false, legend: false, flowMenu: false, menu: null, pop: null, adding: null, edit: null, errors: {},
+    draftOpen: false, confirmDiscard: false, save: null, busy: false, stale: false, highlight: null,
   };
   read: FlowReadResult | undefined;
   failed = false;
   draft: FlowAction[] = [];
-  size = { w: 1120, h: 776 };
-  private theirs: Extract<FlowReadResult, { state: 'shown' }> | undefined;
-  // The draft a save wrote, or may have written: then `left` is what it would leave in the pages.
-  private sent: { draft: FlowAction[]; left?: FlowWorkflow[] } | undefined;
+  width = 1280;
   private settled: { base: FlowWorkflow[]; draft: FlowAction[]; model: FlowWorkflow[] } | undefined;
-  private laid: { model: FlowWorkflow[]; shut: Record<string, boolean>; layout: Layout } | undefined;
+  private graphs = new Map<FlowWorkflow, Graph>();
   private rpc: FlowRpc;
   private changed: () => void;
-  private reading = false;
-  // A save was refused because a page changed, and the reading after it did not arrive.
-  private conflict = false;
   private loads = 0;
-  private placed = false;
-  private pan: { x: number; y: number; tx: number; ty: number; moved: boolean } | undefined;
-  private noteTimer: ReturnType<typeof setTimeout> | undefined;
-  private problemAt = 0;
 
   constructor(rpc: FlowRpc, changed: () => void = () => {}) {
     this.rpc = rpc;
@@ -190,101 +175,93 @@ export class FlowSession {
     this.changed();
   }
 
-  get base() { return this.read?.state === 'shown' ? this.read.workflows : []; }
-  get unreadable() { return this.read?.state === 'shown' ? this.read.unreadable : []; }
-  get ready() { return this.read?.state === 'shown'; }
+  get shown() { return this.read?.state === 'shown' ? this.read : undefined; }
+  get base() { return this.shown?.workflows ?? []; }
+  get unreadable() { return this.shown?.unreadable ?? []; }
+  get ready() { return !!this.shown; }
   get locked() { return this.ui.busy || this.ui.stale; }
+  get narrow() { return this.width < 760; }
   get workflows() {
-    if (this.settled?.base !== this.base || this.settled.draft !== this.draft) this.settled = { base: this.base, draft: this.draft, model: settle(this.base, this.draft).model };
+    if (this.settled?.base !== this.base || this.settled.draft !== this.draft) this.settled = { base: this.base, draft: this.draft, model: ordered(settle(this.base, this.draft).model) };
     return this.settled.model;
   }
-  get layout() {
-    const model = this.workflows;
-    if (this.laid?.model !== model || this.laid.shut !== this.ui.shut) this.laid = { model, shut: this.ui.shut, layout: layout(model, this.ui.shut) };
-    return this.laid.layout;
+  get flow() { return this.workflows.find(flow => flow.name === this.ui.flow); }
+  get unreadablePage() { return this.unreadable.find(page => page.path === pageOf(this.ui.flow)); }
+  graph(flow: FlowWorkflow) {
+    let graph = this.graphs.get(flow);
+    if (!graph) { graph = graphOf(flow); this.graphs.set(flow, graph); }
+    return graph;
   }
-  get links() { return this.layout.links; }
-  get problems() { return problemsOf(this.workflows); }
-  get marks() { return marksOf(this.draft); }
-  get flow() { const sel = this.ui.sel; return sel ? this.workflows.find(flow => flow.name === sel.wf) : undefined; }
-  get stage() { const sel = this.ui.sel; return sel && 'stage' in sel ? this.flow?.stages.find(stage => stage.name === sel.stage) : undefined; }
-  // The stage as the file holds it: a field the file has cannot be cleared from the screen.
-  get fileStage() { const sel = this.ui.sel; return sel && 'stage' in sel ? stageIn(this.base, sel.wf, sel.stage) : undefined; }
-  get panelOpen() { return !!this.ui.sel && !this.ui.full; }
+  get stage() {
+    const sel = this.ui.sel;
+    return sel?.t === 'step' ? this.flow?.stages.find(stage => stage.name === sel.stage) : undefined;
+  }
+  get fileStage() {
+    const sel = this.ui.sel;
+    return sel?.t === 'step' ? this.base.find(flow => flow.name === this.ui.flow)?.stages.find(stage => stage.name === sel.stage) : undefined;
+  }
+  // The extensions the project turns on for a workflow, or undefined when the project has no settings file.
+  extensionsOn(workflow: string) { return this.shown?.extensions ? this.shown.extensions[workflow] ?? [] : undefined; }
+  get skillChoices() {
+    const used = this.workflows.flatMap(flow => flow.stages.flatMap(stage => skillsOf(stage).map(skill => skill.name)));
+    return [...new Set([...(this.shown?.skills ?? []), ...used])].sort();
+  }
+  dirty(workflow: string) { return this.draft.some(action => action.workflow === workflow); }
+  isNewFlow(workflow: string) { return !this.base.some(flow => flow.name === workflow); }
+  isNew(stage: string) { return !this.base.find(flow => flow.name === this.ui.flow)?.stages.some(item => item.name === stage); }
+  touched(stage: string) { return this.draft.some(action => action.workflow === this.ui.flow && 'stage' in action && action.stage === stage); }
+  touchedBy(stage: string, kinds: FlowAction['kind'][]) {
+    return this.draft.some(action => action.workflow === this.ui.flow && 'stage' in action && action.stage === stage && kinds.includes(action.kind));
+  }
+  get lines() { return this.draft.map((action, index) => ({ index, workflow: action.workflow, text: describe(action) })); }
+  get draftPages() { return [...new Set(this.draft.map(action => pageOf(action.workflow)))]; }
 
   // The digests flow.save needs for the pages this draft touches, or undefined when the reading gave none for a page that exists.
   get digests(): Record<string, string> | undefined {
-    const read = this.read?.state === 'shown' ? this.read : undefined;
     const out: Record<string, string> = {};
     for (const workflow of new Set(this.draft.map(action => action.workflow))) {
       const path = pageOf(workflow);
-      const digest = read?.digests?.[path] ?? (this.base.some(flow => flow.name === workflow) ? undefined : absentDigest);
+      const digest = this.shown?.digests?.[path] ?? (this.base.some(flow => flow.name === workflow) ? undefined : absentDigest);
       if (!digest) return undefined;
       out[path] = digest;
     }
     return out;
   }
-  get canSave() { return this.ready && !this.locked && this.draft.length > 0 && !this.ui.changed && this.digests !== undefined; }
+  get canSave() { return this.ready && !this.locked && this.draft.length > 0 && this.ui.save?.state !== 'stale' && this.digests !== undefined; }
 
+  private fix() {
+    const flows = this.workflows;
+    let { flow, sel } = this.ui;
+    const known = flow === 'overview' || flows.some(item => item.name === flow) || this.unreadable.some(page => page.path === pageOf(flow));
+    if (!known) { flow = flows.find(item => item.name === 'dev')?.name ?? flows[0]?.name ?? this.unreadable[0]?.path.split('/')[1] ?? ''; sel = null; }
+    if (sel?.t === 'step' && !flows.find(item => item.name === flow)?.stages.some(stage => stage.name === (sel as { stage: string }).stage)) sel = null;
+    if (sel && !flows.some(item => item.name === flow)) sel = null;
+    if (flow !== this.ui.flow || sel !== this.ui.sel) this.ui = { ...this.ui, flow, sel };
+  }
   private setDraft(draft: FlowAction[], patch: Partial<FlowUi> = {}) {
     this.draft = settle(this.base, draft).kept;
-    this.ui = { ...this.ui, confirmDiscard: false, rowError: {}, ...patch };
-    if (this.ui.note?.kind !== 'done') this.ui.note = null;
-    if (!this.draft.length) this.ui.sheet = false;
-    this.fixSel();
+    this.ui = { ...this.ui, confirmDiscard: false, ...patch, save: null };
+    if (!this.draft.length) this.ui = { ...this.ui, draftOpen: false };
+    this.fix();
     this.changed();
-  }
-  private fixSel() {
-    const sel = this.ui.sel;
-    if (!sel) return;
-    const flow = this.workflows.find(item => item.name === sel.wf);
-    const stage = 'stage' in sel ? flow?.stages.find(item => item.name === sel.stage) : undefined;
-    const gone = !flow || ('stage' in sel && !stage) || (sel.t === 'link' && !this.links.some(link => link.wf === sel.wf && link.stage === sel.stage));
-    if (gone) this.ui = { ...this.ui, sel: null, full: false };
-    else if (sel.t === 'ret' && stage?.['feedback-to'] === undefined) this.ui = { ...this.ui, sel: { t: 'stage', wf: sel.wf, stage: sel.stage } };
-  }
-  private say(note: FlowNote) {
-    clearTimeout(this.noteTimer);
-    if (note.kind === 'done') {
-      this.noteTimer = setTimeout(() => { if (this.ui.note === note) this.set({ note: null }); }, 2500);
-      (this.noteTimer as { unref?: () => void }).unref?.();
-    }
-    return note;
   }
 
   // False when the pages could not be read again, or the listing came back refused where one was
   // shown before: the screen then holds an old reading, and nothing may be changed from it until
-  // a reading succeeds. A reading overtaken by a save or by a later reading changes nothing.
+  // a reading succeeds. A reading overtaken by a later one changes nothing.
   async load() {
     const mine = ++this.loads;
     try {
       const read = await this.rpc.read();
       if (this.read?.state === 'shown' && read.state !== 'shown') throw new Error('no listing');
       if (mine !== this.loads) return false;
-      if (this.conflict && read.state === 'shown' && this.read?.state === 'shown') {
-        this.conflict = false;
-        this.theirs = read;
-        this.failed = false;
-        this.ui = { ...this.ui, stale: false, busy: false, changed: true, compare: false, choice: {}, confirmReread: false, help: false, ...(this.ui.note?.kind === 'unknown' ? { note: null } : {}) };
-        this.changed();
-        return true;
-      }
       this.read = read;
-      this.theirs = undefined;
       this.failed = false;
-      // A written draft is not replayed over the pages: it would bring back the values it passed through.
-      const sent = this.sent;
-      if (sent?.draft === this.draft && (!sent.left || holds(this.base, sent.left, this.draft))) this.draft = [];
-      this.sent = undefined;
-      this.draft = settle(this.base, this.draft).kept;
-      this.ui = { ...this.ui, stale: false, changed: false, compare: false, choice: {}, confirmReread: false, help: false,
-        ...(this.ui.note?.kind === 'unknown' && this.ui.stale ? { note: null } : {}) };
-      this.fixSel();
-      if (read.state === 'shown' && !this.placed) {
-        this.placed = true;
-        const left = Math.min(K.LX, ...this.links.map(link => link.fpts[2][0]));
-        this.ui = { ...this.ui, k: 1, tx: 8 - (left - 6), ty: 12 };
-      }
+      const { kept, model } = settle(this.base, this.draft);
+      // A draft that leaves the pages as they are was written already, by this screen or by someone else.
+      this.draft = same(model, this.base) ? [] : kept;
+      this.ui = { ...this.ui, stale: false };
+      this.fix();
     } catch {
       if (mine !== this.loads) return false;
       this.failed = true;
@@ -294,243 +271,217 @@ export class FlowSession {
     return !this.failed;
   }
 
-  async reread() {
-    if (this.ui.busy || this.reading) return;
-    this.reading = true;
-    try { if (await this.load()) this.set({ note: this.say({ kind: 'done', text: '已重新讀取' }) }); } finally { this.reading = false; }
-  }
-
-  // One unsaved change. A typed field edited twice in a row is one item of the list; each pick of a
-  // picker is its own item, so undo takes back one pick.
+  // One unsaved change. Changing the same thing twice in a row is one item of the list.
   private change(action: FlowAction, patch: Partial<FlowUi> = {}) {
     if (!this.ready || this.locked) return false;
     const last = this.draft.at(-1);
-    const before = this.draft.length;
-    this.setDraft([...(last && action.kind !== 'back-to' && action.kind !== 'on-limit' && targetOf(last) === targetOf(action) ? this.draft.slice(0, -1) : this.draft), action], { menu: null, ...patch });
-    return this.draft.length >= before && this.draft.at(-1) === action;
+    this.setDraft([...(last && targetOf(last) === targetOf(action) ? this.draft.slice(0, -1) : this.draft), action], { menu: null, ...patch });
+    return this.draft.includes(action);
   }
-  private drop(kinds: FlowAction['kind'][]) {
+  private dropWhere(match: (action: FlowAction) => boolean) { this.setDraft(this.draft.filter(action => !match(action)), { menu: null }); }
+  private here(kinds: FlowAction['kind'][]) {
+    const sel = this.ui.sel, wf = this.ui.flow;
+    return (action: FlowAction) => sel?.t === 'step' && action.workflow === wf && 'stage' in action && action.stage === sel.stage && kinds.includes(action.kind);
+  }
+  private target() {
     const sel = this.ui.sel;
-    if (!sel || !('stage' in sel) || this.locked) return;
-    this.setDraft(this.draft.filter(action => !(kinds.includes(action.kind) && action.workflow === sel.wf && 'stage' in action && action.stage === sel.stage)), { menu: null });
+    return sel?.t === 'step' && this.stage ? { workflow: this.ui.flow, stage: sel.stage } : undefined;
   }
 
-  select(sel: FlowSel | null) {
-    this.set({ sel, full: false, menu: null, typing: null, rowError: {}, legend: false });
-    if (sel) this.reveal(sel);
+  setWidth(width: number) { if (width > 0 && width !== this.width) { this.width = width; this.changed(); } }
+  openFlow(flow: string, stage?: string) {
+    this.set({ flow, sel: stage ? { t: 'step', stage } : null, pop: null, menu: null, flowMenu: false, edit: null, errors: {}, adding: null, highlight: stage ? 'rounds' : null,
+      ...(this.ui.save?.state === 'saved' ? { save: null } : {}) });
   }
-  expand() { if (this.ui.sel?.t === 'stage') this.set({ full: true, menu: null }); }
-  closeFull() { this.set({ full: false, menu: null }); }
-  toggle(wf: string) {
-    const shut = { ...this.ui.shut, [wf]: !this.ui.shut[wf] };
-    const sel = this.ui.sel;
-    this.set({ shut, ...(sel && 'stage' in sel && sel.wf === wf && shut[wf] ? { sel: null, full: false } : {}) });
-  }
-  toggleMenu(id: string) { if (!this.locked) this.set({ menu: this.ui.menu === id ? null : id }); }
+  select(sel: FlowSel | null) { this.set({ sel, pop: null, menu: null, edit: null, errors: {}, highlight: null }); }
+  toggleTrouble() { if (this.workflows.length) this.set({ trouble: !this.ui.trouble }); }
   toggleLegend() { this.set({ legend: !this.ui.legend }); }
-  setHelp(help: boolean) { this.set({ help }); }
+  toggleFlowMenu() { this.set({ flowMenu: !this.ui.flowMenu, pop: null }); }
+  toggleMenu(id: string) { if (!this.locked) this.set({ menu: this.ui.menu === id ? null : id }); }
+  toggleDraft() { this.set({ draftOpen: !this.ui.draftOpen, confirmDiscard: false }); }
+  fixWarning() {
+    const flow = this.flow;
+    const warn = flow && this.graph(flow).warn;
+    if (warn) this.set({ sel: { t: 'step', stage: warn.step.id }, highlight: 'rounds' });
+  }
 
-  pickReturn(to: string) {
-    const sel = this.ui.sel;
-    if (!sel || !('stage' in sel)) return;
-    if (to) this.change({ kind: 'back-to', workflow: sel.wf, stage: sel.stage, to });
-    else if (this.fileStage?.['feedback-to'] === undefined) this.drop(['back-to', 'rounds', 'on-limit', 'tell']);
+  type(key: string, text: string) { if (!this.locked) this.set({ edit: { key, text } }); }
+  typed(key: string, current: string) { return this.ui.edit?.key === key ? this.ui.edit.text : current; }
+  private taken(key: string) {
+    const edit = this.ui.edit;
+    if (edit?.key !== key) return undefined;
+    this.ui = { ...this.ui, edit: null };
+    return edit.text.trim();
   }
-  pickLimit(value: '' | 'ask' | 'close-rejected') {
-    const sel = this.ui.sel;
-    if (!sel || !('stage' in sel)) return;
-    if (value) this.change({ kind: 'on-limit', workflow: sel.wf, stage: sel.stage, value });
-    else if (this.fileStage?.['on-limit'] === undefined) this.drop(['on-limit']);
-  }
-  setTyping(field: 'rounds' | 'tell', text: string) { if (!this.locked) this.set({ typing: { field, text } }); }
-  commitTyping() {
-    const { sel, typing } = this.ui;
-    const stage = this.stage;
-    if (!typing || !sel || !('stage' in sel) || !stage || this.locked) return;
-    const text = typing.text.trim();
-    const file = this.fileStage?.[typing.field === 'rounds' ? 'rounds' : 'tell'];
-    const kind = typing.field;
+  private fail(key: string, text: string) { this.set({ errors: { ...this.ui.errors, [key]: text } }); }
+  private clear(key: string) { if (key in this.ui.errors) { const { [key]: _, ...errors } = this.ui.errors; this.ui = { ...this.ui, errors }; } }
+
+  commitDescription() {
+    const target = this.target(), text = this.taken('description');
+    if (!target || text === undefined) return this.changed();
+    this.clear('description');
+    if (lineBreaks.test(text)) return this.fail('description', '只能寫一行');
     if (text === '') {
-      this.drop([kind]);
-      return this.set({ typing: null, rowError: file === undefined ? {} : { [kind]: kind === 'rounds' ? `這裡還不能清空。檔案裡還是 ${file}` : `這裡還不能清空。檔案裡還是「${file}」` } });
+      const held = this.fileStage?.description;
+      this.dropWhere(this.here(['describe']));
+      return held === undefined ? undefined : this.fail('description', '說明不能清空；頁面上還是原來那一句');
     }
-    if (kind === 'rounds' && !roundsPattern.test(text)) return this.set({ typing: null, rowError: { rounds: '要 1 以上的整數' } });
-    if (kind === 'tell' && /[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/.test(text)) return this.set({ rowError: { tell: '只能寫一行' } });
-    this.change(kind === 'rounds' ? { kind: 'rounds', workflow: sel.wf, stage: sel.stage, rounds: text } : { kind: 'tell', workflow: sel.wf, stage: sel.stage, text }, { typing: null });
-    if (this.ui.typing) this.set({ typing: null });
+    if (text === (this.stage?.description ?? '')) return this.changed();
+    this.change({ kind: 'describe', ...target, text });
+  }
+  private putSkills(skills: FlowSkill[]) {
+    const target = this.target();
+    if (target) this.change({ kind: 'skills', ...target, skills });
+  }
+  addSkill(name: string) {
+    const stage = this.stage;
+    if (!stage || skillsOf(stage).some(skill => skill.name === name)) return;
+    this.putSkills([...skillsOf(stage), { name }]);
+  }
+  commitSkillName() {
+    const text = this.taken('skill-name');
+    if (text === undefined || text === '') return this.changed();
+    this.clear('skill-name');
+    if (!skillNamePattern.test(text)) return this.fail('skill-name', '做法的名字只能用英文字母、數字和 _ . : -');
+    if (this.stage && skillsOf(this.stage).some(skill => skill.name === text)) return this.fail('skill-name', '這一步已經有這個做法');
+    this.addSkill(text);
+  }
+  removeSkill(name: string) { if (this.stage) this.putSkills(skillsOf(this.stage).filter(skill => skill.name !== name)); }
+  commitSkillIf(name: string) {
+    const key = `skill-if/${name}`, text = this.taken(key);
+    if (text === undefined || !this.stage) return this.changed();
+    this.clear(key);
+    if (lineBreaks.test(text)) return this.fail(key, '只能寫一行');
+    this.putSkills(skillsOf(this.stage).map(skill => (skill.name !== name ? skill : text ? { name, if: text } : { name })));
+  }
+  setGate(on: boolean) {
+    const target = this.target();
+    if (target && (this.stage?.gate === true) !== on) this.change({ kind: 'gate', ...target, on });
+  }
+  setBackTo(to: string) {
+    const target = this.target();
+    if (!target) return;
+    if (to) return void this.change({ kind: 'back-to', ...target, to });
+    const loopKinds: FlowAction['kind'][] = ['back-to', 'rounds', 'on-limit', 'tell', 'no-loop'];
+    const rest = this.draft.filter(action => !this.here(loopKinds)(action));
+    this.setDraft(this.fileStage?.['feedback-to'] === undefined ? rest : [...rest, { kind: 'no-loop', ...target }], { menu: null });
+  }
+  setRounds(rounds: string) {
+    const target = this.target();
+    if (target && roundsPattern.test(rounds)) this.change({ kind: 'rounds', ...target, rounds }, { highlight: null });
+  }
+  setOnLimit(value: string) {
+    const target = this.target();
+    if (target && (value === 'ask' || value === 'rethink' || value === 'close-rejected')) this.change({ kind: 'on-limit', ...target, value });
   }
 
-  undo() { if (!this.locked && this.draft.length) this.setDraft(this.draft.slice(0, -1)); }
-  cancelItem(index: number) { if (!this.locked) this.setDraft(this.draft.filter((_, at) => at !== index)); }
-  askDiscard() { if (this.draft.length && !this.locked) this.set({ confirmDiscard: true }); }
+  // A hand-off is stated whole each time, as the tool takes it: the target, whether it waits, what each result does, and what it passes.
+  private putCall(patch: { to?: string; wait?: boolean; on?: Record<string, string>; with?: Record<string, string> }) {
+    const target = this.target(), stage = this.stage;
+    if (!target || !stage) return;
+    const to = patch.to ?? stage.calls;
+    if (!to) return;
+    const callee = this.workflows.find(flow => flow.name === to);
+    const wait = patch.wait ?? stage.wait === true;
+    const answered = Object.fromEntries((stage['on-result'] ?? []).map(pair => pair.split('=') as [string, string]));
+    const results = callee?.['output-results'] ?? Object.keys(answered);
+    const on = wait ? results.map(result => `${result}=${patch.on?.[result] ?? answered[result] ?? 'next'}`) : undefined;
+    const held = Object.fromEntries(Object.entries(stage.with ?? {}).filter((pair): pair is [string, string] => typeof pair[1] === 'string'));
+    const inputs = callee?.inputs ? Object.keys(callee.inputs).filter(key => fieldNamePattern.test(key)) : Object.keys(held);
+    const passed = Object.fromEntries(inputs.map(key => [key, patch.with?.[key] ?? held[key] ?? `the ${key} of this card`]));
+    this.change({ kind: 'call', ...target, to, wait, ...(on?.length ? { on } : {}), ...(Object.keys(passed).length ? { with: passed } : stage.with ? { noWith: true } : {}) });
+  }
+  setCallTo(to: string) {
+    const target = this.target();
+    if (!target) return;
+    if (to) return this.putCall({ to });
+    const rest = this.draft.filter(action => !this.here(['call'])(action));
+    this.setDraft(this.fileStage?.calls === undefined ? rest : [...rest, { kind: 'call', ...target, none: true }], { menu: null });
+  }
+  setWait(wait: boolean) { if (this.stage?.calls && (this.stage.wait === true) !== wait) this.putCall({ wait }); }
+  setAnswer(result: string, to: string) { this.putCall({ on: { [result]: to } }); }
+  commitWith(field: string) {
+    const key = `with/${field}`, text = this.taken(key);
+    if (text === undefined) return this.changed();
+    this.clear(key);
+    if (text === '' || lineBreaks.test(text)) return this.fail(key, '要寫一行字，不能空白');
+    if (this.stage?.with?.[field] === text) return this.changed();
+    this.putCall({ with: { [field]: text } });
+  }
+  commitBranch(to: string) {
+    const key = `branch/${to}`, text = this.taken(key), target = this.target();
+    if (text === undefined || !target) return this.changed();
+    this.clear(key);
+    if (text === '' || lineBreaks.test(text)) return this.fail(key, '條件要寫一行字，不能空白');
+    this.change({ kind: 'branch', ...target, to, text });
+  }
+
+  openInsert(after: string) { if (this.ready && !this.locked) this.set({ pop: this.ui.pop?.after === after ? null : { after, name: '', error: '' }, menu: null }); }
+  typeInsert(name: string) { if (this.ui.pop) this.set({ pop: { ...this.ui.pop, name, error: '' } }); }
+  closeInsert() { this.set({ pop: null }); }
+  addStep(gate: boolean) {
+    const pop = this.ui.pop, flow = this.flow;
+    if (!pop || !flow || this.locked) return;
+    const name = pop.name.trim();
+    const error = nameError(name, flow.stages.map(stage => stage.name), '步驟');
+    if (error) return this.set({ pop: { ...pop, error } });
+    const made: FlowAction[] = [{ kind: 'stage', workflow: flow.name, stage: name, after: pop.after }];
+    if (gate) made.push({ kind: 'gate', workflow: flow.name, stage: name, on: true });
+    this.setDraft([...this.draft, ...made], { pop: null, sel: { t: 'step', stage: name }, highlight: null });
+  }
+  openAdding() { if (this.ready && !this.locked) this.set({ adding: { name: '', error: '' }, flowMenu: this.narrow && this.workflows.length + this.unreadable.length > 0, menu: null }); }
+  typeAdding(name: string) { if (this.ui.adding) this.set({ adding: { name, error: '' } }); }
+  closeAdding() { this.set({ adding: null }); }
+  addFlow() {
+    const adding = this.ui.adding;
+    if (!adding || this.locked) return;
+    const name = adding.name.trim();
+    const error = nameError(name, [...this.workflows.map(flow => flow.name), ...this.unreadable.map(page => page.path.split('/')[1])], '流程');
+    if (error) return this.set({ adding: { name: adding.name, error } });
+    if (this.change({ kind: 'add', workflow: name }, { adding: null, flowMenu: false })) this.set({ flow: name, sel: null });
+  }
+
+  revert(index: number) { if (!this.locked) this.setDraft(this.draft.filter((_, at) => at !== index)); }
+  askDiscard() { if (this.draft.length && !this.locked) this.set({ confirmDiscard: true, draftOpen: true }); }
   keep() { this.set({ confirmDiscard: false }); }
-  discard() { if (!this.locked) this.setDraft([], { sheet: false }); }
-  toggleList() { if (this.draft.length) this.set({ sheet: this.ui.sheet === 'list' ? false : 'list', confirmDiscard: false }); }
-  askSave() { if (this.canSave) this.set({ sheet: 'save', confirmDiscard: false }); }
-  closeSheet() { this.set({ sheet: false }); }
+  discard() { if (!this.locked) this.setDraft([], { sel: null }); }
+  dismiss() { this.set({ save: null }); }
 
-  private go(sel: FlowSel) {
-    this.ui = { ...this.ui, shut: { ...this.ui.shut, [sel.wf]: false }, sheet: false };
-    this.select(sel);
-  }
-  gotoChange(index: number) {
-    const action = this.draft[index];
-    if (action) this.go('stage' in action ? { t: 'stage', wf: action.workflow, stage: action.stage } : { t: 'wf', wf: action.workflow });
-  }
-  gotoProblem(index: number) {
-    const problems = this.problems;
-    const found = problems[((index % problems.length) + problems.length) % problems.length];
-    if (found) this.go({ t: found.kind === 'ret' ? 'ret' : 'stage', wf: found.wf, stage: found.stage });
-  }
-  nextProblem() { this.gotoProblem(this.problemAt++); }
-
-  openDialog(t: 'flow' | 'stage', wf = '') { if (this.ready && !this.locked) this.set({ dialog: { t, wf, name: '', error: '' }, menu: null }); }
-  setDialogName(name: string) { if (this.ui.dialog) this.set({ dialog: { ...this.ui.dialog, name } }); }
-  cancelDialog() { this.set({ dialog: null }); }
-  submitDialog() {
-    const dialog = this.ui.dialog;
-    if (!dialog || this.locked) return;
-    const name = dialog.name.trim();
-    const flow = this.workflows.find(item => item.name === dialog.wf);
-    const error = dialog.t === 'flow' ? nameError(name, [...this.workflows, ...this.unreadable].map(page => page.path.split('/').at(-2) ?? ''), '流程')
-      : nameError(name, flow?.stages.map(stage => stage.name) ?? [], '階段');
-    if (error) return this.set({ dialog: { ...dialog, error } });
-    const made = dialog.t === 'flow' ? this.change({ kind: 'add', workflow: name }, { dialog: null })
-      : this.change({ kind: 'stage', workflow: dialog.wf, stage: name }, { dialog: null });
-    if (made) this.go(dialog.t === 'flow' ? { t: 'wf', wf: name } : { t: 'stage', wf: dialog.wf, stage: name });
-  }
-
-  // The one write of this screen. Each answer of flow.save is read for what it says and no more:
-  // an answer that never arrives proves neither a save nor a refusal, so the pages are read again.
+  // The one write of this screen. All of a draft is written or none of it: the server puts every
+  // page back when the tool refuses one change. An answer that never arrives proves neither, so
+  // the pages are read again.
   async save() {
     const digests = this.digests;
     if (!this.canSave || !digests) return;
-    const changes = this.draft;
+    const changes = this.draft, lines = this.lines.map(line => line.text), pages = this.draftPages;
     this.loads += 1;
-    this.set({ busy: true, sheet: false, confirmDiscard: false, note: null, menu: null, typing: null });
+    this.set({ busy: true, confirmDiscard: false, save: null, menu: null, pop: null, edit: null });
     const done = await this.rpc.save(changes, digests).catch(() => undefined);
     if (done?.state === 'refused-problem') {
-      const [reason, step] = refusalWords(done.refusal, changes[done.index]);
-      return this.set({ busy: false, sheet: 'list', note: this.say({ kind: 'refused', at: done.index, text: `第 ${done.index + 1} 項沒有存進去：${reason}。檔案都沒有變。下一步：${step}` }) });
+      return this.set({ busy: false, draftOpen: true, save: { state: 'failed', at: done.index, text: refusalWords(done.refusal, changes[done.index]) } });
     }
-    if (done?.state === 'refused-changed') {
-      const theirs = await this.rpc.read().catch(() => undefined);
-      if (theirs?.state !== 'shown') {
-        this.conflict = true;
-        return this.set({ busy: false, stale: true });
-      }
-      this.theirs = theirs;
-      return this.set({ busy: false, changed: true, choice: {}, confirmReread: false });
-    }
-    if (done?.state === 'saved') this.sent = { draft: changes };
-    else if (!done) this.sent = { draft: changes, left: settle(this.base, changes).model };
+    if (done?.state === 'refused-changed') return this.set({ busy: false, draftOpen: true, save: { state: 'stale', pages: done.pages.map(page => page.path) } });
+    if (done?.state === 'saved') this.draft = [];
     const fresh = await this.load();
-    this.set({ busy: false, note: this.say(done?.state === 'saved' ? { kind: 'done', text: `已儲存 ${changes.length} 項修改` }
-      : { kind: 'unknown', text: fresh ? '這次儲存沒有收到回覆，不確定有沒有寫進去。畫面上是剛才重新讀到的檔案，還沒進檔案的修改留在清單裡。'
-        : '這次儲存沒有收到回覆，不確定有沒有寫進去。也沒有重新讀到檔案。' }) });
+    this.set({ busy: false, draftOpen: false, save: done?.state === 'saved'
+      ? { state: 'saved', lines, pages, problems: done.problems.flatMap(problem => problem.lines.map(() => pageOf(problem.workflow))) }
+      : { state: 'unknown', text: fresh ? '這次儲存沒有收到回覆，不確定有沒有寫進去。畫面上是剛才重新讀到的頁面，還沒進頁面的改動留在草稿裡。' : '這次儲存沒有收到回覆，不確定有沒有寫進去，也沒有重新讀到頁面。' } });
   }
-
-  get compareRows(): CompareRow[] {
-    const theirs = this.theirs?.workflows;
-    if (!theirs) return [];
-    return this.draft.map((action, index) => {
-      // Drawing a return line to another stage also clears its message, so the message is part of what is compared.
-      const withTell = action.kind === 'back-to';
-      const state = (flows: FlowWorkflow[]) => (withTell ? tellOf(flows, action) : heldBy(flows, action));
-      const was = state(this.base), file = state(theirs);
-      const left = applyAction(theirs, action);
-      const mine = withTell ? (typeof left === 'string' ? file : tellOf(left, action)) : wantedBy(action);
-      const show = (value: string | undefined) => (withTell ? shownBack(value) : shown(action, value));
-      return { index, key: `${targetOf(action)}|${was}|${mine}|${file}`, what: describe(action).replace(/ 改成 .*$/, ''), mine: show(mine), file: show(file), same: file === was, clash: file !== was && file !== mine };
-    });
-  }
-  openCompare() { if (this.theirs) this.set({ compare: true }); }
-  closeCompare() { this.set({ compare: false }); }
-  choice(row: CompareRow) { return this.ui.choice[row.key]; }
-  choose(index: number, pick: 'mine' | 'file') {
-    const row = this.compareRows[index];
-    if (row) this.set({ choice: { ...this.ui.choice, [row.key]: pick } });
-  }
-  private takeTheirs(draft: FlowAction[]) {
-    if (!this.theirs) return;
-    this.read = this.theirs;
-    this.theirs = undefined;
-    this.setDraft(draft, { changed: false, compare: false, choice: {}, confirmReread: false, sheet: false });
-  }
-  async applyCompare() {
-    const rows = this.compareRows;
-    if (rows.some(row => row.clash && !this.choice(row))) return;
-    this.takeTheirs(this.draft.filter((_, index) => !rows[index] || this.choice(rows[index]) !== 'file'));
-    await this.save();
-  }
-  askReread() { if (this.draft.length) this.set({ confirmReread: true }); else this.takeFile(); }
-  keepMine() { this.set({ confirmReread: false }); }
-  takeFile() {
-    this.takeTheirs([]);
-    this.set({ note: this.say({ kind: 'done', text: '已重新讀取' }) });
-  }
-
-  setSize(w: number, h: number) { if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; this.changed(); } }
-  private get clear() { return this.panelOpen ? this.size.w - K.PANEL : this.size.w; }
-  zoomTo(k: number) {
-    const next = Math.max(0.3, Math.min(1.6, k)), cx = this.clear / 2, cy = this.size.h / 2;
-    const wx = (cx - this.ui.tx) / this.ui.k, wy = (cy - this.ui.ty) / this.ui.k;
-    this.set({ k: next, tx: cx - wx * next, ty: cy - wy * next });
-  }
-  fit() {
-    const { w, h } = this.layout.world;
-    const k = Math.max(0.3, Math.min(1, (this.size.w - 28) / w, (this.size.h - 20) / h));
-    this.set({ k, tx: Math.round((this.size.w - w * k) / 2), ty: Math.round(Math.max(8, (this.size.h - h * k) / 2)) });
-  }
-  centerOn(wx: number, wy: number) { this.set({ tx: this.clear / 2 - wx * this.ui.k, ty: this.size.h / 2 - wy * this.ui.k }); }
-  panStart(x: number, y: number) { this.pan = { x, y, tx: this.ui.tx, ty: this.ui.ty, moved: false }; }
-  panMove(x: number, y: number) {
-    const pan = this.pan;
-    if (!pan) return;
-    const dx = x - pan.x, dy = y - pan.y;
-    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
-    pan.moved = true;
-    this.set({ tx: pan.tx + dx, ty: pan.ty + dy });
-  }
-  panEnd() {
-    const pan = this.pan;
-    this.pan = undefined;
-    if (pan && !pan.moved && (this.ui.sel || this.ui.menu || this.ui.legend)) this.set({ sel: null, full: false, menu: null, legend: false, typing: null });
-  }
-
-  private boxOf(sel: FlowSel): Box | undefined {
-    const lane = this.layout.lanes.find(item => item.flow.name === sel.wf);
-    if (!lane) return undefined;
-    const head = { x: K.LX, y: lane.T, w: lane.open ? K.HW : K.HEADW, h: lane.H };
-    if (!lane.open) return head;
-    if (sel.t === 'out') return lane.chip;
-    if (!('stage' in sel)) return head;
-    const port = sel.t === 'link' ? lane.out.find(link => link.stage === sel.stage)?.port : undefined;
-    return port ?? lane.pos[lane.flow.stages.findIndex(stage => stage.name === sel.stage)];
-  }
-  private reveal(sel: FlowSel) {
-    const box = this.boxOf(sel);
-    if (!box) return;
-    let { k, tx, ty } = this.ui;
-    if (k < 1) { tx = box.x * k + tx - box.x; ty = box.y * k + ty - box.y; k = 1; }
-    const right = this.panelOpen ? this.size.w - K.PANEL - 90 : this.size.w - 16, bottom = this.size.h - 86;
-    const x1 = box.x * k + tx, x2 = (box.x + box.w) * k + tx, y1 = box.y * k + ty, y2 = (box.y + box.h) * k + ty;
-    let dx = x2 > right ? right - x2 : 0, dy = y2 > bottom ? bottom - y2 : 0;
-    if (x1 + dx < 16) dx = 16 - x1;
-    if (y1 + dy < 16) dy = 16 - y1;
-    if (k !== this.ui.k || dx || dy) this.set({ k, tx: tx + dx, ty: ty + dy });
+  // After a page changed under the draft: read it again and keep what still applies.
+  async reload() {
+    if (this.ui.busy) return;
+    this.set({ busy: true });
+    await this.load();
+    this.set({ busy: false, save: null });
   }
 
   escape() {
     const ui = this.ui;
-    if (ui.help) return this.set({ help: false });
-    if (ui.legend) return this.set({ legend: false });
-    if (ui.confirmDiscard) return this.set({ confirmDiscard: false });
-    if (ui.dialog) return this.set({ dialog: null });
-    if (ui.compare) return this.set({ compare: false });
     if (ui.menu) return this.set({ menu: null });
-    if (ui.sheet) return this.set({ sheet: false });
-    if (ui.full) return this.set({ full: false });
-    if (ui.sel) return this.set({ sel: null, typing: null });
+    if (ui.pop) return this.set({ pop: null });
+    if (ui.adding) return this.set({ adding: null });
+    if (ui.flowMenu) return this.set({ flowMenu: false });
+    if (ui.confirmDiscard) return this.set({ confirmDiscard: false });
+    if (ui.sel) return this.set({ sel: null, edit: null });
   }
 }

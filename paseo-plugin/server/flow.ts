@@ -44,7 +44,7 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
 
 export function flowArguments(action: FlowAction) {
   if (action.kind === 'add') return ['flow', 'add', action.workflow];
-  if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage];
+  if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage, ...(action.after ? ['--after', action.after] : [])];
   if (action.kind === 'io') return ['flow', 'io', action.workflow,
     ...(action.carries ? ['--carries', action.carries.join(',')] : []),
     ...(action.from ?? []).flatMap(who => ['--from', who]),
@@ -53,10 +53,18 @@ export function flowArguments(action: FlowAction) {
   if (action.kind === 'call') return ['flow', 'call', action.workflow, action.stage,
     ...(action.none ? ['--none'] : []), ...(action.to ? ['--to', action.to] : []),
     ...(action.wait === undefined ? [] : [action.wait ? '--wait' : '--no-wait']),
-    ...(action.on ?? []).flatMap(pair => ['--on', pair])];
+    ...(action.on ?? []).flatMap(pair => ['--on', pair]),
+    ...Object.entries(action.with ?? {}).flatMap(([key, text]) => ['--with', `${key}=${text}`]),
+    ...(action.noWith ? ['--no-with'] : [])];
+  if (action.kind === 'describe') return ['flow', 'set', action.workflow, action.stage, '--description', action.text];
+  if (action.kind === 'gate') return ['flow', 'set', action.workflow, action.stage, action.on ? '--gate' : '--no-gate'];
+  if (action.kind === 'skills') return ['flow', 'set', action.workflow, action.stage,
+    ...(action.skills.length ? action.skills.flatMap(skill => ['--skill', skill.if === undefined ? skill.name : `${skill.name}=${skill.if}`]) : ['--no-skills'])];
+  if (action.kind === 'branch') return ['flow', 'branch', action.workflow, action.stage, '--to', action.to, '--if', action.text];
   const option = action.kind === 'back-to' ? ['--back-to', action.to]
     : action.kind === 'rounds' ? ['--rounds', action.rounds]
-      : action.kind === 'on-limit' ? ['--on-limit', action.value] : ['--tell', action.text];
+      : action.kind === 'on-limit' ? ['--on-limit', action.value]
+        : action.kind === 'no-loop' ? ['--none'] : ['--tell', action.text];
   return ['flow', 'loop', action.workflow, action.stage, ...option];
 }
 
@@ -69,7 +77,7 @@ function digits(this: unknown, key: string, value: unknown, context?: { source?:
 // The tool's refusal sentence stays on the server: the screen gets only which kind it was.
 // Each row is one whole refusal line of the tool and the actions that can draw it.
 const page = 'docs/[a-z0-9-]+/README\\.md';
-const loop = ['back-to', 'rounds', 'on-limit', 'tell'];
+const loop = ['back-to', 'rounds', 'on-limit', 'tell', 'no-loop', 'describe', 'skills', 'gate', 'branch', 'call'];
 const refusals: [FlowRefusal, string[], string][] = [
   ['locked', ['add', 'stage', ...loop], 'cannot do it: \\[Errno (1|13|30)\\] .*'],
   ['no-line', loop, 'stage \\S+ has no feedback-to: give --back-to'],
@@ -81,11 +89,39 @@ const refusals: [FlowRefusal, string[], string][] = [
   ['taken', ['stage'], 'stage name \\S+ is not text the reader takes unquoted: .*'],
   ['gone', ['stage', ...loop], 'no workflow \\S+ under docs/'],
   ['gone', loop, `no stage \\S+ in ${page}`],
+  ['gone', ['branch'], `${page}: no line from \\S+ to \\S+ under transitions`],
   ['forward', ['back-to'], '--back-to \\S+ is not earlier than \\S+'],
 ];
 function refusalOf(line: string, action: FlowAction): FlowRefusal {
   if (/README\.md:[0-9]+:/.test(line)) return 'other';
   return refusals.find(([, kinds, shape]) => kinds.includes(action.kind) && new RegExp(`^${shape}$`).test(line))?.[0] ?? 'other';
+}
+
+// The `extensions:` map of the project's settings file: which extensions are on, by workflow.
+export async function projectExtensions(root: string) {
+  const text = await readFile(join(root, '.delegated-engineering.yaml'), 'utf8').catch(() => undefined);
+  if (text === undefined) return undefined;
+  const out: Record<string, string[]> = {};
+  let inside = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\S/.test(line)) { inside = /^extensions:\s*$/.test(line); continue; }
+    const row = inside ? /^\s+([a-z0-9-]+):\s*\[(.*)\]\s*$/.exec(line) : null;
+    if (row) out[row[1]] = row[2].split(',').map(item => item.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+  }
+  return out;
+}
+
+async function shippedSkills(packageRoot: string) {
+  const manifest = await readFile(join(packageRoot, '.claude-plugin', 'plugin.json'), 'utf8').then(text => JSON.parse(text) as { name?: unknown }).catch(() => undefined);
+  if (typeof manifest?.name !== 'string') return [];
+  const folders = [join(packageRoot, 'skills'), ...(await readdir(join(packageRoot, 'workflows')).catch(() => [] as string[])).map(flow => join(packageRoot, 'workflows', flow, 'skills'))];
+  const names: string[] = [];
+  for (const folder of folders) {
+    for (const entry of await readdir(folder).catch(() => [] as string[])) {
+      if (await access(join(folder, entry, 'SKILL.md')).then(() => true, () => false)) names.push(`${manifest.name}:${entry}`);
+    }
+  }
+  return [...new Set(names)].sort();
 }
 
 const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
@@ -154,7 +190,9 @@ export class FlowTool {
     const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
       .catch(() => ({ exit: 1, stdout: '' }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
+    const [extensions, skills] = [await projectExtensions(root), await shippedSkills(join(tool.de, '..', '..'))];
     return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name),
+      ...(extensions ? { extensions } : {}), ...(skills.length ? { skills } : {}),
       digests: Object.fromEntries(workflows.flatMap(flow => { const digest = hashed.get(flow.path); return digest ? [[flow.path, digest]] : []; })) };
   }
 
