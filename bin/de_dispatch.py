@@ -141,6 +141,8 @@ def command(plugin_root, args):
     parser.add_argument('--reasoning', help='require this reasoning for the selected seat')
     parser.add_argument('--override', help='nightly provider/model from the table')
     options = parser.parse_args(args)
+    if options.role in ('verify', 'review') and not options.after:
+        parser.error('pass --after <family of the previous step>')
     worker = options.role in ('build', 'test', 'verify', 'review')
     if worker and not options.task:
         parser.error('worker roles require --task')
@@ -152,8 +154,6 @@ def command(plugin_root, args):
     else:
         if not options.level or options.override is not None:
             parser.error('supply --level without --override')
-        if options.role in ('verify', 'review') and not (options.after or options.family):
-            parser.error('checking requires --after')
         if options.after and options.family:
             parser.error('choose --after or --family')
         if options.after:

@@ -1,5 +1,7 @@
 # Models
 
+Every seat, at `cost: standard` and `cost: low`, is dispatched in Paseo permission mode `auto`.
+
 Family order: Codex, Claude, Gemini. New work takes the first; checking takes the first family that differs from the previous step's.
 
 | Seat | Codex | Claude | Gemini |
@@ -23,5 +25,9 @@ Family: council seats one per family at that level; any other special seat takes
 Tried: Paseo `list_models` (2026-12-15) lists every table cell's model with that reasoning option, except that `gemini-pro-orchestrator-argon` has no reasoning options at all, so its first-officer cell is the model with no reasoning setting. Codex models default to `xhigh` when no reasoning is passed, so every dispatch must pass the cell's reasoning.
 
 
+- Use `simple` for a version string or one line of text and `complex` for work across components or code the worker has not seen. The scope's `Models:` line names the level. Use `medium` when it names none.
+- The first build of a `complex` task runs at `complex`. A later small fix round on that task is dispatched one level down, at `medium`, under the same family rules.
+- The council starts with one seat per family in the special row for its question's level. For a seat that cannot run, try its Claude route below if applicable; otherwise replace it with an available cell from the other council row at that cell's reasoning, from a different family than the out seat and a model not already sitting. If no eligible cell can answer, leave that seat out.
+- When a family's quota is out, use another family's cell on the same level without putting build and verify or review in the same family.
 - Set `cost: low` in the project's `.delegated-engineering.yaml` to step every worker seat except verify down one row, using that row's reasoning. The first officer retains the first officer row at every level. The default is `standard`. Use the original level even with `--small-fix`: a later small build or test fix on a complex task and low cost together still give one step. Simple stays simple. Medium and complex builds and tests stay at least medium.
 - When Claude's quota is out, dispatch the `claude-sonnet-5-5` cell and the first officer's `claude-opus-5-5` seat through Paseo provider `antigravity` with the same model IDs. Both still count as Claude for family rules. The `claude-haiku-5-5` and `claude-fable-5-2` cells have no Antigravity route.

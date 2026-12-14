@@ -36,7 +36,7 @@ class DispatchTest(unittest.TestCase):
         self.addCleanup(lambda: os.environ.__setitem__('PATH', self.old_path))
 
     def test_required_and_unknown_task(self):
-        base = [ROOT / 'bin/de', 'dispatch', 'model', '--project', str(self.project), '--role', 'verify', '--level', 'medium', '--family', 'codex']
+        base = [ROOT / 'bin/de', 'dispatch', 'model', '--project', str(self.project), '--role', 'verify', '--level', 'medium', '--after', 'claude']
         self.assertNotEqual(subprocess.run(base, capture_output=True).returncode, 0)
         fake = self.project / 'spacedock'
         fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[]}'\n")
@@ -71,7 +71,7 @@ class DispatchTest(unittest.TestCase):
                         "print(json.dumps({'entities': [{'status': 'verify'}]}))\n")
         fake.chmod(0o755)
         run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'verify', '--level', 'medium',
-                              '--family', 'codex', '--task', 'example'], cwd=linked,
+                              '--after', 'claude', '--task', 'example'], cwd=linked,
                              capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(run.stdout)['labels'], {'task': 'example', 'stage': 'verify'})
 
@@ -117,8 +117,9 @@ class DispatchTest(unittest.TestCase):
                 result = self.call('--role',role,'--task','example','--level','medium','--after',after)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(json.loads(result.stdout)['provider'].startswith(provider))
-            legacy = self.call('--role',role,'--task','example','--level','medium','--family','gemini')
-            self.assertTrue(json.loads(legacy.stdout)['provider'].startswith('antigravity/'))
+            if role in ('build', 'test'):
+                legacy = self.call('--role',role,'--task','example','--level','medium','--family','gemini')
+                self.assertTrue(json.loads(legacy.stdout)['provider'].startswith('antigravity/'))
         for role in ('verify','review'):
             self.assertEqual(self.call('--role',role,'--task','example','--level','medium').returncode, 2)
         self.assertEqual(self.call('--role','build','--task','example','--level','medium','--reasoning','xhigh').returncode, 2)
@@ -141,7 +142,8 @@ class DispatchTest(unittest.TestCase):
         (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
         for role, expected in [('build','gpt-6.2-sol'), ('test','gpt-6.2-sol'),
                                ('verify','gpt-6.3-astra'), ('review','gpt-6.2-sol')]:
-            result = self.call('--role',role,'--task','example','--level','complex','--family','codex','--small-fix')
+            family_args = ('--after', 'claude') if role in ('verify', 'review') else ('--family', 'codex')
+            result = self.call('--role',role,'--task','example','--level','complex',*family_args,'--small-fix')
             self.assertTrue(json.loads(result.stdout)['provider'].endswith(expected))
         result = self.call('--role','nightly')
         self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'high')
@@ -154,7 +156,7 @@ class DispatchTest(unittest.TestCase):
                 'gpt-6.2-sol at high', 'fixture-model at medium'))
             def run(*flags):
                 return subprocess.run([root / 'bin/de', 'dispatch', 'model', '--project', str(self.project),
-                    '--role', 'review', '--task', 'example', '--level', 'medium', '--family', 'codex', *flags],
+                    '--role', 'review', '--task', 'example', '--level', 'medium', '--after', 'claude', *flags],
                     capture_output=True, text=True)
             self.assertEqual(json.loads(run().stdout)['provider'], 'codex/fixture-model')
             self.assertEqual(run('--model', 'gpt-6.2-sol').returncode, 2)
@@ -183,3 +185,11 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(json.loads(officer.stdout)['settings']['thinkingOptionId'], 'high')
         self.assertEqual(self.call('--role', 'council', '--level', 'simple', '--family', 'codex', '--reasoning', 'xhigh').returncode, 2)
         self.assertEqual(self.call('--role', 'fo', '--level', 'medium', '--family', 'gemini', '--reasoning', 'high').returncode, 2)
+
+    def test_checking_role_without_after_refuses(self):
+        for role in ('verify', 'review'):
+            for extra in ([], ['--family', 'codex'], ['--family', 'claude'], ['--family', 'gemini']):
+                with self.subTest(role=role, extra=extra):
+                    result = self.call('--role', role, '--task', 'example', '--level', 'medium', *extra)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertEqual(result.stdout, '')
