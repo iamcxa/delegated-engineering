@@ -22,6 +22,86 @@ case "${DE_CHANNEL:-stable}" in
 esac
 plugin="delegated-engineering@$marketplace"
 source_ref=${DE_REF:-$channel_ref}
+
+timer_label=com.iamcxa.delegated-engineering.edge-update
+timer_tag=de-edge-update-timer
+uid=$(id -u)
+case "$(uname -s)" in
+  Darwin)
+    timer_file="$HOME/Library/LaunchAgents/$timer_label.plist"
+    timer_log="$HOME/Library/Logs/delegated-engineering-edge-update.log"
+    ;;
+  Linux) timer_log="${XDG_STATE_HOME:-$HOME/.local/state}/delegated-engineering/edge-update.log" ;;
+  *) timer_log= ;;
+esac
+timer_job() {
+  python3 - "$1" "$2" <<'PY'
+import shlex, sys
+claude, path = sys.argv[1:]
+q = shlex.quote
+print("; ".join([
+    f"export PATH={q(path)}",
+    'echo "edge update $(date)"',
+    f"{q(claude)} plugin marketplace update de-edge 2>&1",
+    f"{q(claude)} plugin update delegated-engineering@de-edge --scope user 2>&1",
+]))
+PY
+}
+timer_install() {
+  local job line
+  job=$(timer_job "$(command -v claude)" "$PATH")
+  case "$(uname -s)" in
+    Darwin)
+      mkdir -p "$(dirname "$timer_file")" "$(dirname "$timer_log")"
+      python3 - "$timer_file" "$timer_label" "$job" "$timer_log" <<'PY'
+import plistlib, sys
+path, label, job, log = sys.argv[1:]
+with open(path, "wb") as f:
+    plistlib.dump({"Label": label, "ProgramArguments": ["/bin/sh", "-c", job], "StartInterval": 3600,
+                   "StandardOutPath": log, "StandardErrorPath": log}, f)
+PY
+      launchctl bootout "gui/$uid/$timer_label" 2>/dev/null || true
+      launchctl bootstrap "gui/$uid" "$timer_file"
+      echo "Edge update timer: hourly, log $timer_log"
+      printf 'To remove the timer by hand: launchctl bootout gui/%s/%s 2>/dev/null; rm -f %q\n' "$uid" "$timer_label" "$timer_file"
+      ;;
+    Linux)
+      mkdir -p "$(dirname "$timer_log")"
+      line=$(python3 - "$job" "$timer_tag" "$timer_log" <<'PY'
+import shlex, sys
+job, tag, log = sys.argv[1:]
+text = f"0 * * * * /bin/sh -c {shlex.quote(job)} {tag} >> {shlex.quote(log)} 2>&1"
+if "%" in text:
+    sys.exit("a % in the timer line must be escaped for cron")
+print(text)
+PY
+)
+      current=$({ crontab -l 2>/dev/null || true; })
+      { grep -v -F "$timer_tag" <<< "$current" || true; printf '%s\n' "$line"; } | crontab -
+      echo "Edge update timer: hourly, log $timer_log"
+      echo "To remove the timer by hand: crontab -l | grep -v -F $timer_tag | crontab -"
+      ;;
+    *) echo "No update timer for this system; run claude plugin update by hand." ;;
+  esac
+}
+timer_remove() {
+  case "$(uname -s)" in
+    Darwin)
+      if [ -e "$timer_file" ]; then
+        launchctl bootout "gui/$uid/$timer_label" 2>/dev/null || true
+        rm -f "$timer_file"
+        echo "Removed the edge update timer."
+      fi
+      ;;
+    Linux)
+      current=$({ crontab -l 2>/dev/null || true; })
+      if grep -q -F "$timer_tag" <<< "$current"; then
+        { grep -v -F "$timer_tag" <<< "$current" || true; } | crontab -
+        echo "Removed the edge update timer."
+      fi
+      ;;
+  esac
+}
 registered=$(claude plugin marketplace list --json | python3 -c '
 import json, sys
 entry = next((e for e in json.load(sys.stdin) if e.get("name") == sys.argv[1]), None)
@@ -65,6 +145,11 @@ print("yes" if any(e.get("id") == plugin and e.get("scope") == "user" for e in e
 if [ -n "$other_installed" ]; then
   claude plugin uninstall "$other_plugin" --scope user
   printf 'Removed user-scope plugin %s.\n' "$other_plugin"
+fi
+if [ "$marketplace" = de-edge ]; then
+  timer_install
+else
+  timer_remove
 fi
 
 user_install() {
