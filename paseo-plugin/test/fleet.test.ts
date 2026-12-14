@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { FleetCommand, type Fleet } from '../server/fleet.ts';
+import { FleetCommand, failureText, type Fleet } from '../server/fleet.ts';
 import { bridgeCards } from '../shared/bridge.ts';
 import { councilCards } from '../shared/council.ts';
 import { fleetLedger } from '../shared/ledger.ts';
@@ -88,21 +88,24 @@ test('a command that fails, or prints anything outside the named keys, is a fail
   const read = async (value: unknown, exit = 0, stderr = '') => (await fakeDe(t, typeof value === 'string' ? value : JSON.stringify(value), exit, stderr)).read('health');
   assert.deepEqual(await read(health), { fleet: health });
 
+  const command = ['fleet', 'status', '--json', '--only', 'health'];
   const failed = async (...args: Parameters<typeof read>) => {
     const result = await read(...args);
     assert.ok('failed' in result, JSON.stringify(result));
-    assert.ok(result.failed.startsWith('de fleet status --json --only health: '), result.failed);
     return result.failed;
   };
-  assert.match(await failed('', 1, 'Unknown subcommand. Run de --help.'), /exit 1: Unknown subcommand\. Run de --help\.$/u);
-  assert.match(await failed('usage', 0), /stdout is not JSON/u);
-  assert.match(await failed({ ...health, mood: 'fine' }), /outside the named keys at the top/u);
-  assert.match(await failed({ ...health, tick: { ...health.tick, mood: 'fine' } }), /outside the named keys at tick/u);
-  assert.match(await failed({ ...health, projects: [{ ...health.projects[0], workflows: undefined }] }), /outside the named keys at projects\.0\.workflows/u);
-  assert.match(await failed({ ...health, schedules: { state: 'missing', source: 'default', zone: 'UTC', incomplete: false, items: [] } }), /section schedules was printed without being asked for/u);
-  assert.match(await failed({ ...health, projects: [{ ...health.projects[0], open: [] }] }), /section open was printed without being asked for/u);
-  assert.match(await failed({ ...health, tick: null }), /section health is missing/u);
-  assert.match(await new FleetCommand(async () => ({ why: 'absent' })).read('health').then(result => 'failed' in result ? result.failed : ''), /the tool is not usable \(absent\)/u);
+  const line = 'Unknown subcommand. Run de --help.';
+  assert.deepEqual(await failed('', 1, line), { command, why: 'exit', exit: 1, detail: line });
+  assert.deepEqual(await failed('usage', 0), { command, why: 'json' });
+  const outside = async (value: unknown) => { const { why, detail } = await failed(value); return [why, detail?.split(':')[0]]; };
+  assert.deepEqual(await outside({ ...health, mood: 'fine' }), ['keys', 'the top']);
+  assert.deepEqual(await outside({ ...health, tick: { ...health.tick, mood: 'fine' } }), ['keys', 'tick']);
+  assert.deepEqual(await outside({ ...health, projects: [{ ...health.projects[0], workflows: undefined }] }), ['keys', 'projects.0.workflows']);
+  assert.deepEqual(await failed({ ...health, schedules: { state: 'missing', source: 'default', zone: 'UTC', incomplete: false, items: [] } }),
+    { command, why: 'unasked', detail: 'schedules' });
+  assert.deepEqual(await failed({ ...health, projects: [{ ...health.projects[0], open: [] }] }), { command, why: 'unasked', detail: 'open' });
+  assert.deepEqual(await failed({ ...health, tick: null }), { command, why: 'missing', detail: 'health' });
+  assert.deepEqual(await new FleetCommand(async () => ({ why: 'absent' })).read('health'), { failed: { command, why: 'tool', detail: 'absent' } });
 });
 
 test('a `de` with no fleet verb shows as a failed read on the tab, not as an empty fleet', async t => {
@@ -112,13 +115,13 @@ test('a `de` with no fleet verb shows as a failed read on the tab, not as an emp
   await mkdir(join(folder, 'paseo-plugin'));
   await mkdir(join(folder, 'bin'));
   await writeFile(join(folder, 'paseo-plugin', 'paseo-plugin.json'), JSON.stringify({ id: 'watcher-activity' }));
-  await writeFile(join(folder, 'bin', 'de'), '#!/bin/sh\necho "Unknown subcommand. Run de --help." >&2\nexit 1\n', { mode: 0o700 });
+  const line = 'Unknown subcommand. Run de --help.';
+  await writeFile(join(folder, 'bin', 'de'), `#!/bin/sh\necho "${line}" >&2\nexit 1\n`, { mode: 0o700 });
   await fleetTools(t);
   setEnv(t, { FLEET_TEST_PLUGIN: join(folder, 'paseo-plugin') });
   const read = await endpoint([root])(bridgeCards);
   assert.deepEqual([read.state, read.cards], ['found', []]);
-  assert.equal(read.failed.length, 1);
-  assert.match(read.failed[0], /^de fleet status --json --only open --root .*: exit 1: Unknown subcommand\. Run de --help\.$/u);
+  assert.deepEqual(read.failed, [failureText({ command: ['fleet', 'status', '--json', '--only', 'open', '--root', root], why: 'exit', exit: 1, detail: line })]);
   const ledger = await endpoint([root])(fleetLedger);
   assert.deepEqual([ledger.rows, ledger.failed.length], [[], 1]);
 });

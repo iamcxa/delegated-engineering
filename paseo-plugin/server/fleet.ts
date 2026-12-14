@@ -52,7 +52,13 @@ const fleet = z.strictObject({
 });
 export type Fleet = z.infer<typeof fleet>;
 export type FleetProject = Fleet['projects'][number];
-export type FleetRead = { fleet: Fleet } | { failed: string };
+export type Failure = {
+  command: string[];
+  why: 'tool' | 'run' | 'exit' | 'json' | 'keys' | 'unasked' | 'missing';
+  exit?: number;
+  detail?: string;
+};
+export type FleetRead = { fleet: Fleet } | { failed: Failure };
 
 // Each section and the keys that hold it: a key is null exactly when its section was not asked for.
 const held: Record<Section, (read: Fleet) => unknown[]> = {
@@ -64,6 +70,17 @@ const held: Record<Section, (read: Fleet) => unknown[]> = {
 };
 
 export const said = (entry: { where: string; why: string }) => `${entry.where}: ${entry.why}`;
+
+const sentences: Record<Failure['why'], (failure: Failure) => string> = {
+  tool: failure => `the tool is not usable (${failure.detail})`,
+  run: failure => failure.detail ?? '',
+  exit: failure => `exit ${failure.exit}: ${failure.detail}`,
+  json: () => 'stdout is not JSON',
+  keys: failure => `output outside the named keys at ${failure.detail}`,
+  unasked: failure => `section ${failure.detail} was printed without being asked for`,
+  missing: failure => `section ${failure.detail} is missing`,
+};
+export const failureText = (failure: Failure) => `de ${failure.command.join(' ')}: ${sentences[failure.why](failure)}`;
 
 type Tool = () => Promise<{ de: string } | { why: string }>;
 
@@ -92,31 +109,31 @@ export class FleetCommand {
 
   private async command(only: Section, root?: string): Promise<FleetRead> {
     const args = ['fleet', 'status', '--json', '--only', only, ...(root ? ['--root', root] : [])];
-    const failed = (why: string) => ({ failed: `de ${args.join(' ')}: ${why}` });
+    const failed = (why: Failure['why'], more: Pick<Failure, 'exit' | 'detail'> = {}) => ({ failed: { command: args, why, ...more } });
     const tool = await this.tool();
-    if (!('de' in tool)) return failed(`the tool is not usable (${tool.why})`);
+    if (!('de' in tool)) return failed('tool', { detail: tool.why });
     this.runs += 1;
     let ran: Awaited<ReturnType<typeof run>>;
     try {
       ran = await run(tool.de, args, root, this.env);
     } catch (error) {
-      return failed(error instanceof Error ? error.message.split('\n')[0] : String(error));
+      return failed('run', { detail: error instanceof Error ? error.message.split('\n')[0] : String(error) });
     }
-    if (ran.exit !== 0) return failed(`exit ${ran.exit}: ${ran.stderr.trim().split('\n')[0] ?? ''}`);
+    if (ran.exit !== 0) return failed('exit', { exit: ran.exit, detail: ran.stderr.trim().split('\n')[0] });
     let value: unknown;
     try {
       value = JSON.parse(ran.stdout);
     } catch {
-      return failed('stdout is not JSON');
+      return failed('json');
     }
     const parsed = fleet.safeParse(value);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      return failed(`output outside the named keys at ${issue.path.join('.') || 'the top'}: ${issue.message}`);
+      return failed('keys', { detail: `${issue.path.join('.') || 'the top'}: ${issue.message}` });
     }
     for (const section of sections) {
       if (held[section](parsed.data).some(part => (part === null) === (section === only)))
-        return failed(`section ${section} ${section === only ? 'is missing' : 'was printed without being asked for'}`);
+        return failed(section === only ? 'missing' : 'unasked', { detail: section });
     }
     return { fleet: parsed.data };
   }

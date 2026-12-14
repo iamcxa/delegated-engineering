@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { catalog, recent } from './shared/recent.ts';
 import { Membership } from './server/membership.ts';
 import { resolveSource } from './server/state-root.ts';
-import { FleetCommand, said, type Fleet, type FleetProject, type FleetRead } from './server/fleet.ts';
+import { FleetCommand, failureText, said, type Fleet, type FleetProject, type FleetRead } from './server/fleet.ts';
 import { fleetLedger, type Ledger } from './shared/ledger.ts';
 import { councilCard, councilCards } from './shared/council.ts';
 import { bridgeCards, type BridgeCard } from './shared/bridge.ts';
@@ -20,7 +20,7 @@ async function perProject(fleet: FleetCommand, section: 'open' | 'closed' | 'cou
   const failed = new Set<string>();
   const fleetFailed: Fleet['failed'] = [];
   for (const { entry, read } of reads) {
-    if ('failed' in read) { failed.add(read.failed); continue; }
+    if ('failed' in read) { failed.add(failureText(read.failed)); continue; }
     fleetFailed.push(...read.fleet.failed);
     for (const project of read.fleet.projects) found.push({ key: entry.key, project });
   }
@@ -74,7 +74,7 @@ export default function contribute(server: PluginServerContext) {
       fleet.read('health'),
       request?.schedules ? scheduleRead() : undefined,
     ]);
-    const failed = [health, schedules].flatMap(read => !read ? [] : 'failed' in read ? [read.failed] : read.fleet.failed.map(said));
+    const failed = [health, schedules].flatMap(read => !read ? [] : 'failed' in read ? [failureText(read.failed)] : read.fleet.failed.map(said));
     return {
       source: source.kind,
       schedules: schedules && 'fleet' in schedules ? schedules.fleet.schedules ?? undefined : undefined,
