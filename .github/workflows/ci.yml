@@ -86,6 +86,7 @@ jobs:
       map: ${{ steps.filter.outputs.map }}
       blueprint: ${{ steps.filter.outputs.blueprint }}
       plugin: ${{ steps.filter.outputs.plugin }}
+      panes: ${{ steps.filter.outputs.panes }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -99,20 +100,23 @@ jobs:
         run: |
           base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
           git diff --name-only --no-renames -z "$base..$HEAD_SHA" > "$RUNNER_TEMP/paths"
-          adr=false; watcher=false; map=false; blueprint=false; plugin=false
+          adr=false; watcher=false; map=false; blueprint=false; plugin=false; panes=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              .github/workflows/ci.yml|scripts/run_unit_shard.py) adr=true; watcher=true; map=true; blueprint=true; plugin=true ;;
+              .github/workflows/ci.yml) adr=true; watcher=true; map=true; blueprint=true; plugin=true; panes=true ;;
+              scripts/run_unit_shard.py) adr=true; watcher=true; map=true; blueprint=true; plugin=true ;;
               extensions/adr/*) adr=true ;;
               watcher/watcher) watcher=true; plugin=true ;;
               watcher/*) watcher=true ;;
               bin/de_watch.py) map=true; plugin=true ;;
               bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
+              product-map/cli/*|product-map/lib/*) map=true; blueprint=true; panes=true ;;
               product-map/*) map=true; blueprint=true ;;
+              blueprint-plugin/*) panes=true ;;
               paseo-plugin/*) plugin=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
-          for suite in adr watcher map blueprint plugin; do
+          for suite in adr watcher map blueprint plugin panes; do
             echo "$suite=${!suite}" >> "$GITHUB_OUTPUT"
           done
   adr:
@@ -214,3 +218,21 @@ jobs:
           npm ci --prefix paseo-plugin
           npm test --prefix paseo-plugin
           npm run typecheck --prefix paseo-plugin
+  panes:
+    needs: changes
+    if: needs.changes.outputs.panes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: |
+          npm ci --prefix product-map
+          npm ci --prefix blueprint-plugin
+          npm test --prefix blueprint-plugin
+          npm run typecheck --prefix blueprint-plugin
