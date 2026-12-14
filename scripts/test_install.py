@@ -178,7 +178,7 @@ class Install(unittest.TestCase):
         self.addCleanup(subprocess.run, ["rm", "-rf", str(config)])
         run, _ = self.run_script(extra={"DE_CHANNEL": "edge", "CLAUDE_CONFIG_DIR": str(config), "NO_DECLARATION": "1"})
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("auto-update was not turned on", run.stderr)
+        self.assertFalse((config / "settings.json").exists())
 
     def test_stable_leaves_auto_update_off(self):
         config = Path(tempfile.mkdtemp())
