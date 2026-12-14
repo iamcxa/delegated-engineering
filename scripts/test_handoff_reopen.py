@@ -200,6 +200,22 @@ class Reopening(Fixture):
         self.assertEqual(self.hook()[0], 2)
         self.assert_reopened()
 
+    def test_switching_back_to_the_packed_baseline_reopens_nothing(self):
+        self.card(CARD + HANDOFF)
+        self.git(self.repo, "branch", "before-close")
+        self.close()
+        self.git(self.repo, "repack", "-adq")
+        self.start()
+        head = self.head()
+        self.assertEqual(self.hook(), (0, ""))
+        self.git(self.repo, "switch", "-q", "before-close")
+        self.assertEqual(self.hook(), (0, ""))
+        self.git(self.repo, "switch", "-q", "main")
+        self.assertEqual(self.head(), head)
+        self.assertEqual(self.hook(), (0, ""))
+        self.assertEqual(self.head(), head)
+        self.assertTrue((self.cards / "_archive/task-a.md").is_file())
+
     def test_a_card_closed_before_the_first_run_and_pulled_later_is_not_reopened(self):
         self.hook()
         (self.cards / "_archive").mkdir()

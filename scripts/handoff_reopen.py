@@ -227,12 +227,18 @@ def scan(base, marker, last):
     known = sorted(closes_between(base, [first], last)) if old is None else []
     state = learn.scan_state(base, marker, last, known)
     pending = state["pending"]
-    if old and old != learn.git(base, "rev-parse", "--verify", "HEAD"):
+    head = learn.git(base, "rev-parse", "--verify", "HEAD")
+    if old and old != head:
         again = {slug for slug in closes_between(base, [old, first], last)
-                 if learn.terminal_at(base, "HEAD", slug, last)} - set(pending)
-        if again:
-            pending = sorted({*pending, *again})
-            learn.write_json(marker, {**state, "pending": pending})
+                 if learn.terminal_at(base, "HEAD", slug, last)}
+        pending = sorted({*pending, *again})
+    if first and head:
+        behind = subprocess.run(["git", "-C", str(base), "merge-base", "--is-ancestor", head, first]).returncode == 0
+        fresh = closes_between(base, [first], last)
+        pending = [] if behind else [
+            slug for slug in pending if slug in fresh or not learn.terminal_at(base, first, slug, last)]
+    if pending != state["pending"]:
+        learn.write_json(marker, {**state, "pending": pending})
     return pending, since, note
 
 
