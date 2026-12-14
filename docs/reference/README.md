@@ -19,4 +19,4 @@ These are the owner's rules. The [documentation workflow](../docs/README.md) tak
 
 ## Not covered yet
 
-No page claims `product-map/`, `paseo-plugin/`, `watcher/` beyond its skill, `extensions/*/skills/`, or `docs/adr/`.
+No page claims `product-map/`, `paseo-plugin/`, `blueprint-plugin/`, `watcher/` beyond its skill, `extensions/*/skills/`, or `docs/adr/`.
