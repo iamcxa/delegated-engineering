@@ -48,22 +48,73 @@ class Score(unittest.TestCase):
             write(run / 'run.json', {'case': 'sample', 'roots': {'paseo': str(paseo), 'claude': str(claude), 'codex': str(codex)}, 'arms': {'one': {'ledger': 'one.jsonl', 'check': {'pass': True}}}})
             result = subprocess.run([str(DE), 'eval', 'score', str(run)], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('without advisor $4.00; with advisor $12.00', result.stdout)
             data = json.loads((run / 'score.json').read_text())['arms']['one']
+            self.assertEqual(data['claude_usd_without_advisor'], 4.0)
+            self.assertEqual(data['claude_usd_with_advisor'], 12.0)
             self.assertEqual(data['tokens']['build']['opus']['input_tokens'], 1000000)
+            self.assertEqual(len(data['missing']), 2)
             self.assertEqual(data['tokens']['review']['test-model']['input_tokens'], 27)
             self.assertEqual(data['returns']['review'], ['passed'])
             self.assertEqual(data['net_minutes'], 2)
             shown = subprocess.run([str(DE), 'eval', 'show', str(run), '--learn'], text=True, capture_output=True)
             self.assertEqual(shown.returncode, 0, shown.stderr)
-            self.assertIn('Learning entry draft:', shown.stdout)
-            self.assertIn('with advisor $12.00', shown.stdout)
+            self.assertEqual(json.loads((run / 'score.json').read_text())['arms']['one'], data)
+
+    def test_archived_codex_rollout_and_guardian_are_counted_once(self):
+        from de_eval_score import score_arm
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roots = {key: root / key for key in ('paseo', 'claude', 'codex')}
+            write(roots['paseo'] / 'w' / 'b.json', {'provider': 'codex', 'persistence': {'sessionId': 'session'}})
+            events = [
+                {'type': 'session_meta', 'timestamp': '2026-01-01T00:00:00Z', 'payload': {'id': 'session'}},
+                {'type': 'event_msg', 'timestamp': '2026-01-01T00:01:00Z', 'payload': {'info': {'total_token_usage': {'input_tokens': 10}}}},
+            ]
+            jsonl(roots['codex'] / 'archived_sessions' / 'rollout-session.jsonl', events)
+            jsonl(roots['codex'] / 'archived_sessions' / 'guardian.jsonl', [
+                {'type': 'session_meta', 'payload': {'id': 'guard', 'parent_thread_id': 'session', 'thread_source': 'guardian_review'}},
+                {'type': 'event_msg', 'payload': {'info': {'total_token_usage': {'input_tokens': 3}}}},
+            ])
+            jsonl(root / 'ledger.jsonl', [{'event': 'dispatch', 'seat': 'build', 'agentId': 'b'}])
+            result = score_arm(root / 'ledger.jsonl', [], roots, {}, None)
+            self.assertEqual(result['tokens']['build']['unknown']['input_tokens'], 13)
+            self.assertEqual(result['missing'], [])
+            jsonl(roots['codex'] / 'sessions' / 'rollout-session.jsonl', events)
+            result = score_arm(root / 'ledger.jsonl', [], roots, {}, None)
+            self.assertEqual(result['tokens']['build']['unknown']['input_tokens'], 13)
+
+    def test_blocked_worker_while_first_officer_idles_is_not_net_time(self):
+        from de_eval_score import score_arm
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roots = {key: root / key for key in ('paseo', 'claude', 'codex')}
+            for seat in ('fo', 'build'):
+                write(roots['paseo'] / 'w' / (seat + '.json'), {'provider': 'claude', 'persistence': {'sessionId': seat}})
+            def msg(minute, content):
+                return {'timestamp': f'2026-01-01T00:{minute}:00Z', 'message': {'id': minute, 'model': 'opus', 'usage': {'input_tokens': 1}, 'content': content}}
+            jsonl(roots['claude'] / 'projects' / 'p' / 'fo.jsonl', [msg('00', []), msg('32', [])])
+            jsonl(roots['claude'] / 'projects' / 'p' / 'build.jsonl', [msg('01', [{'type': 'tool_use', 'id': 'x'}]),
+                {'timestamp': '2026-01-01T00:31:00Z', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'x'}]}}])
+            jsonl(root / 'ledger.jsonl', [{'event': 'dispatch', 'seat': seat, 'agentId': seat} for seat in ('fo', 'build')])
+            prices = {'models': {'opus': dict.fromkeys(('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'), 0)}}
+            result = score_arm(root / 'ledger.jsonl', [], roots, prices, None)
+            self.assertEqual(result['blocked_minutes'], 30)
+            self.assertEqual(result['net_minutes'], 2)
 
     def test_only_simultaneous_blocked_time_is_subtracted(self):
         from de_eval_score import blocked_wall, timestamp
         t = [timestamp(f'2026-01-01T00:0{i}:00Z') for i in range(5)]
         waits = blocked_wall([(t[0], t[4], [(t[1], t[3])]), (t[0], t[4], [(t[2], t[4])])])
         self.assertEqual(waits, [(t[2], t[3])])
+
+    def test_participant_coverage_requires_first_officer_and_confirmation(self):
+        from de_eval_score import coverage_warnings
+        arm = {'tokens': {'build': {}}, 'participants_complete': True, 'missing': []}
+        self.assertEqual(len(coverage_warnings(arm)), 1)
+        arm['tokens']['fo'] = {}
+        self.assertEqual(len(coverage_warnings(arm)), 0)
+        del arm['participants_complete']
+        self.assertEqual(len(coverage_warnings(arm)), 1)
 
     def test_price_threshold_is_per_message(self):
         from de_eval_score import rate

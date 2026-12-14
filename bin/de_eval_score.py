@@ -149,16 +149,26 @@ def score_arm(ledger, extra, roots, prices, case):
             if not files: raise ValueError('Claude transcript missing')
             models, base, adv = claude(files, prices); total += base; advisor += adv
         elif provider == 'codex':
-            files = sorted(glob.glob(str(roots['codex'] / 'sessions' / '**' / ('*' + sid + '*.jsonl')), recursive=True))
+            folders = ('sessions', 'archived_sessions')
+            files = [path for folder in folders for path in sorted(glob.glob(str(roots['codex'] / folder / '**' / ('*' + sid + '*.jsonl')), recursive=True))]
             if not files: missing.append(f'{seat}: Codex primary rollout missing')
             # Guardian rollouts explicitly name the parent session in session_meta.
-            for path in glob.glob(str(roots['codex'] / 'sessions' / '**' / '*.jsonl'), recursive=True):
+            for path in (path for folder in folders for path in glob.glob(str(roots['codex'] / folder / '**' / '*.jsonl'), recursive=True)):
                 if path in files: continue
                 with open(path, encoding='utf-8') as stream:
                     try: meta = json.loads(next(stream))
                     except (StopIteration, json.JSONDecodeError): continue
                 p = meta.get('payload') or {}
                 if meta.get('type') == 'session_meta' and p.get('parent_thread_id') == sid and p.get('thread_source') == 'guardian_review': files.append(path)
+            # A rollout may be copied between live and archive; count its ID once.
+            unique = {}
+            for path in files:
+                with open(path, encoding='utf-8') as stream:
+                    try: meta = json.loads(next(stream))
+                    except (StopIteration, json.JSONDecodeError): meta = {}
+                key = (meta.get('payload') or {}).get('id') or Path(path).name
+                unique.setdefault(key, path)
+            files = list(unique.values())
             models = codex(files) if files else {}
         else:
             missing.append(f'{seat}: unsupported provider {provider}')
@@ -173,12 +183,25 @@ def score_arm(ledger, extra, roots, prices, case):
         if times: sessions.append((min(times), max(times), merge_intervals(waits)))
     if not all_times: raise ValueError('no session timestamps')
     start, end = min(all_times), max(all_times)
-    waits = blocked_wall(sessions)
+    # A session with no observed long tool wait may be idle between events;
+    # its whole first-to-last span is not evidence that it was working.
+    waits = blocked_wall([session for session in sessions if session[2]])
     wall = (end-start).total_seconds(); wait = sum((b-a).total_seconds() for a, b in waits)
     returns = {seat: [e.get('note', '') for e in entries if e.get('event') == 'verdict' and e.get('seat') == seat] for seat in ('verify', 'review')}
     return {'tokens': seats, 'claude_usd_without_advisor': total, 'claude_usd_with_advisor': total+advisor,
             'wall_minutes': wall/60, 'blocked_minutes': wait/60, 'net_minutes': (wall-wait)/60,
             'check': case, 'returns': returns, 'review_findings': returns['review'], 'missing': missing}
+
+
+def coverage_warnings(arm):
+    warnings = list(arm.get('missing', []))
+    if not any(seat in arm.get('tokens', {}) for seat in ('fo', 'first-officer')):
+        warning = 'first-officer seat missing; Claude total may be partial'
+        if warning not in warnings: warnings.append(warning)
+    if arm.get('participants_complete') is not True:
+        warning = 'participant list not confirmed complete; totals may be partial'
+        if warning not in warnings: warnings.append(warning)
+    return warnings
 
 
 def score_eval(plugin_root, args):
@@ -200,7 +223,10 @@ def score_eval(plugin_root, args):
                 code = check_eval(plugin_root, [str(run / config['case']), str(run / arm['project'])])
             check = json.loads(output.getvalue())
             check['exit_code'] = code
-        result['arms'][name] = score_arm(run / arm['ledger'], arm.get('agents', []), roots, prices, check)
+        scored = score_arm(run / arm['ledger'], arm.get('agents', []), roots, prices, check)
+        scored['participants_complete'] = arm.get('participants_complete') is True
+        scored['missing'] = coverage_warnings(scored)
+        result['arms'][name] = scored
     (run / 'score.json').write_text(json.dumps(result, indent=2) + '\n')
     return show_eval(plugin_root, [str(run)])
 
@@ -210,10 +236,12 @@ def show_eval(plugin_root, args):
     data = json.loads((Path(args[0]) / 'score.json').read_text())
     print(f"Case: {data['case']} | prices: {data['price_date']}")
     for name, arm in data['arms'].items():
-        print(f"\n{name}: Claude without advisor ${arm['claude_usd_without_advisor']:.2f}; with advisor ${arm['claude_usd_with_advisor']:.2f}")
+        print(f"\n{name}:")
+        warnings = coverage_warnings(arm)
+        if warnings: print('  INCOMPLETE: ' + '; '.join(warnings))
+        print(f"  Claude without advisor ${arm['claude_usd_without_advisor']:.2f}; with advisor ${arm['claude_usd_with_advisor']:.2f}")
         print(f"  minutes: net {arm['net_minutes']:.1f}, wall {arm['wall_minutes']:.1f}, blocked {arm['blocked_minutes']:.1f}")
         print('  tokens by seat and model: ' + json.dumps(arm['tokens'], sort_keys=True))
-        if arm['missing']: print('  INCOMPLETE: ' + '; '.join(arm['missing']))
         print('  check: ' + json.dumps(arm['check']))
         print('  returns: ' + json.dumps(arm['returns']))
         print('  review findings: ' + json.dumps(arm['review_findings']))

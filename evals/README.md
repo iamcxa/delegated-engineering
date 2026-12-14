@@ -11,7 +11,11 @@ a mapping from arm name to an object with `ledger` (relative JSONL path).
 An arm may specify `project` (path relative to RUN) to run `de eval check`,
 or a previously recorded `check` value. If an agent did not appear in the
 ledger's dispatch or first-officer completion events, include it under the
-arm's `agents` array as `{ "seat": "fo", "agentId": "..." }`.
+arm's `agents` array as `{ "seat": "fo", "agentId": "..." }`. After checking
+that all participants are listed, set `participants_complete: true` on that
+arm. A missing first-officer seat or absent confirmation is reported as
+incomplete before the totals; unknown participants cannot be discovered from
+a ledger alone.
 Optional `roots` maps `paseo`, `claude`, and `codex` to the agent-record
 directory, Claude home, and Codex home respectively. Defaults are their
 standard local locations. Claude prices are the dated trial rates in
@@ -19,10 +23,14 @@ standard local locations. Claude prices are the dated trial rates in
 
 Each Claude message is deduplicated by message ID and charged at its own
 model's rate; advisor iterations are shown separately. Codex counts use the
-last cumulative usage in each rollout and include guardian children. Missing
+last cumulative usage in each live or archived rollout and include guardian
+children. Duplicate rollout IDs across both folders count once. Missing
 Codex rollouts and unsupported providers are explicitly marked incomplete.
 Wall time spans the first to last observed session event; blocked time counts
-paired tool calls longer than one minute only when all sessions active during
-that interval are blocked. Unobserved sessions, unpaired calls and gaps limit
-this estimate. Review returns are ledger text, not independently adjudicated
+paired tool calls longer than one minute. Sessions with no observed long
+wait are excluded from the blocked-time calculation: their first-to-last span
+does not prove they were active throughout. Of the remaining sessions, time
+counts as blocked only while all sessions whose spans overlap are blocked.
+This is an estimate: excluded sessions can be working, and unobserved
+sessions, unpaired calls and gaps can also change the result. Review returns are ledger text, not independently adjudicated
 findings. Unknown checks remain null rather than being treated as passes.
