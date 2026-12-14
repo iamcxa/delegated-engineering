@@ -132,13 +132,14 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 ## Hooks
 
-`hooks/hooks.json` registers five commands with `CLAUDE_PLUGIN_ROOT` set.
+`hooks/hooks.json` registers six commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
 | PreToolUse | `Bash\|mcp__paseo__progress_question_ask\|mcp__paseo__paseo_progress` | `scripts/council.py guard` |
 | SessionStart | all | `scripts/learn.py check --hook` |
+| SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
 | PostToolUse | `Bash` | `extensions/progress/sync.py`, then `scripts/learn.py guard --after` |
 
 `scope_check.py guard` is not registered. A change to `hooks/`, `scripts/learn.py` or `workflows/learn/` needs the Captain's first-hand word (PROTOCOL 11). `.githooks/pre-push` is a git hook, enabled per clone with `git config core.hooksPath`; it runs `scripts/private-markers.sh` on every commit the push makes readable.
