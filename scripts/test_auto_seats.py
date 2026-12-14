@@ -1,5 +1,6 @@
 import itertools
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +14,11 @@ class AutoSeatsTest(unittest.TestCase):
     def test_all_dispatch_and_council_seats_use_auto(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
+            (project / 'docs/dev').mkdir(parents=True)
+            fake = project / 'spacedock'
+            fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"entities\":[{\"status\":\"build\"}]}'\n")
+            fake.chmod(0o755)
+            env = {**os.environ, 'PATH': str(project) + os.pathsep + os.environ.get('PATH', '')}
             for cost in ('standard', 'low'):
                 (project / '.delegated-engineering.yaml').write_text(f'cost: {cost}\n')
                 for role, level, family in itertools.product(
@@ -22,8 +28,9 @@ class AutoSeatsTest(unittest.TestCase):
                     if role == 'council' and level == 'simple':
                         continue
                     with self.subTest(cost=cost, role=role, level=level, family=family):
+                        task = ['--task', 'example'] if role in ('build', 'test', 'verify', 'review') else []
                         run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', role,
-                                              '--level', level, '--family', family], cwd=project,
+                                              '--level', level, '--family', family, *task], cwd=project, env=env,
                                              text=True, capture_output=True, check=True)
                         self.assertEqual(json.loads(run.stdout)['settings']['modeId'], 'auto')
                 run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'nightly'],
