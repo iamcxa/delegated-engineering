@@ -23,6 +23,8 @@ stages:
       fresh: true
       gate: true
       feedback-to: cut
+      rounds: 2
+      on-limit: ask
     - name: filed
       terminal: true
       calls: "dev"
