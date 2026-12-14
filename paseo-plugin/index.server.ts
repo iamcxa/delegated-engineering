@@ -124,13 +124,14 @@ export default function contribute(server: PluginServerContext) {
         else failed.add(said(entry));
       }
     }
+    const limits = found.flatMap(({ project }) => project.stopped_minutes ?? []);
     return {
       state: found.some(({ project }) => project.workflows.length) || failed.size ? 'found' as const : 'not-adopted' as const,
       cards: found.flatMap(({ key, project }) => (project.open ?? []).map(row => bridgeCard(key, row))),
       unreadableCards,
       failed: [...failed].sort(),
       unreadable: unreadableCards.length,
-      quietMinutes: found[0]?.project.stopped_minutes ?? null,
+      quietMinutes: limits.length ? Math.min(...limits) : null,
       missing: { agents: agents?.why },
     };
   });
