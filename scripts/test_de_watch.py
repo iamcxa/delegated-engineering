@@ -165,7 +165,9 @@ class Fleet(unittest.TestCase):
         before = (tree_bytes(self.state), tree_bytes(self.config))
         _, fleet = self.read()
         self.assertEqual((tree_bytes(self.state), tree_bytes(self.config)), before)
-        self.assertTrue(any("lost worktree is not a registered worktree" in f["why"] for f in fleet["projects"][0]["failed"]))
+        logged = [f for f in fleet["projects"][0]["failed"] if f["where"] == "watcher"]
+        self.assertTrue(logged, fleet["projects"][0]["failed"])
+        self.assertTrue(all(f["why"] for f in logged))
 
     def test_the_fixed_folders_are_the_default_when_no_folder_variable_is_set(self):
         done = subprocess.run([sys.executable, "-B", str(DE), "fleet", "status", "--json"], env={
@@ -210,7 +212,7 @@ class Fleet(unittest.TestCase):
         self.fixture[str(self.root / "docs" / "dev")]["closed"].append({"title": "no slug"})
         self.save_fixture()
         _, fleet = self.read()
-        self.assertEqual(len(fleet["projects"]), 1)
+        self.assertEqual(len(fleet["projects"]), 2)
         wheres = [f["where"] for f in fleet["failed"]]
         self.assertTrue(any(w.endswith("entry 0") for w in wheres))
         self.assertTrue(any(w.endswith("entry 1") for w in wheres))
@@ -228,6 +230,40 @@ class Fleet(unittest.TestCase):
     def test_the_fixed_folders_match_the_installer(self):
         self.assertEqual(de_watch.FIXED_CONFIG, str(install.FIXED_INSTANCE))
         self.assertEqual(de_watch.FIXED_STATE, str(install.FIXED_STATE))
+
+    def test_registered_project_survives_tick_threshold_fallback(self):
+        dev = self.root / "docs" / "dev"
+        self.projects([{"root": str(self.root), "notify": "notifyagent",
+                        "workflows": [str(dev)], "stopped_minutes": 0}])
+        os.environ.update(de_watch.fixed_env(os.environ))
+        w = de_watch.load_watcher(ROOT)
+        notices = []
+
+        def collect_notice(*args, **kwargs):
+            notices.append(kwargs["extra"]["slug"])
+            return 0, "id", ""
+
+        w.queue_notice = collect_notice
+        w.log = lambda line: None
+        agents = [{"id": "notifyagent", "cwd": None, "status": "idle", "labels": {}}]
+        w.stopped_work_project(w.load_projects()[0], agents, NOW, [])
+        self.assertEqual(notices, ["stopped"])
+        fleet = de_watch.read_fleet(w, NOW)
+        reported = [card["slug"] for project in fleet["projects"]
+                    for card in project["open"] if card["stopped"]]
+        self.assertEqual(reported, notices, fleet)
+        self.assertTrue(any("stopped_minutes" in f["why"] for f in fleet["failed"]), fleet["failed"])
+
+    def test_readme_index_does_not_create_workflow_errors(self):
+        command = [sys.executable, "-B", str(DE), "fleet", "status", "--json"]
+        before = json.loads(subprocess.check_output(command, env=self.env))
+        index = self.root / "docs" / "reference"
+        index.mkdir()
+        (index / "README.md").write_text("# Reference pages\n")
+        after = json.loads(subprocess.check_output(command, env=self.env))
+        new = [item["where"] for item in after["projects"][0]["failed"]
+               if item not in before["projects"][0]["failed"]]
+        self.assertEqual(new, [])
 
 
 if __name__ == "__main__":

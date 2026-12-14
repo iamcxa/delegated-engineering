@@ -69,12 +69,19 @@ def read_projects(w, fail):
                 isinstance(d, str) and os.path.isabs(d) for d in listed)):
             fail(where, "`workflows` must be a list of absolute paths")
             continue
-        minutes = entry.get("stopped_minutes", w.STOPPED_DEFAULT_MIN)
-        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes <= 0:
-            fail(where, "`stopped_minutes` must be a positive number")
-            continue
+        if stopped_limit(w, entry) != entry.get("stopped_minutes", w.STOPPED_DEFAULT_MIN):
+            fail(where, "project %s: `stopped_minutes` must be a positive number; the tick judges its cards at %d minutes"
+                 % (entry["root"], w.STOPPED_DEFAULT_MIN))
         kept.append(entry)
     return kept
+
+
+def stopped_limit(w, project):
+    """The threshold the tick applies to a project: its `stopped_minutes` when that is a positive number, else the watcher's default."""
+    minutes = project.get("stopped_minutes", w.STOPPED_DEFAULT_MIN)
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes <= 0:
+        return w.STOPPED_DEFAULT_MIN
+    return minutes
 
 
 def terminal_stages(w, folder):
@@ -86,8 +93,21 @@ def terminal_stages(w, folder):
     return {s["name"] for s in states if str(s.get("terminal", "")).lower() == "true"}
 
 
+def is_workflow_page(page):
+    """A workflow definition is a README whose front matter has a top-level `stages:` key, the key the watcher
+    and spacedock read; a plain README index under docs/ has none and is not queried."""
+    import re
+    try:
+        with open(page) as handle:
+            head = re.match(r"---\r?\n(.*?)\r?\n---", handle.read(), re.S)
+    except OSError:
+        return False
+    return bool(head and re.search(r"^stages:", head.group(1), re.M))
+
+
 def workflow_folders(root, judged):
-    found = sorted(os.path.dirname(page) for page in glob.glob(os.path.join(root, "docs", "*", "README.md")))
+    pages = glob.glob(os.path.join(root, "docs", "*", "README.md"))
+    found = sorted(os.path.dirname(page) for page in pages if is_workflow_page(page))
     return found + [d for d in judged if d not in found]
 
 
@@ -108,7 +128,7 @@ def read_project(w, project, t):
         failed.append({"where": where, "why": why})
 
     w.log = lambda line: fail("watcher", line)
-    limit = project.get("stopped_minutes", w.STOPPED_DEFAULT_MIN)
+    limit = stopped_limit(w, project)
     try:
         judged = [os.path.normpath(d) for d in w.workflow_dirs(root, project)]
     except w.StepFailed as error:
