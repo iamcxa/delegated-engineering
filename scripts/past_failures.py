@@ -9,10 +9,13 @@
         `his answer <letter> to ... Q<n>`, on a line not saying it was proposed, withdrawn or unanswered), and the
         cards recording it. Then, newest first: each `LEARNING.md` entry on the trunk whose
         merge commit changed a given file or a file under a given folder and whose `Hurt:` is not `nothing`
-        (the first 200 characters of `Hurt:`), and each finding line `F<n> | <source> | <class> |
+        (the first 200 characters of `Hurt:`), each anchor of a task (`<slug>/learning.md` or
+        `_archive/<slug>/learning.md` committed in the task cards' folder) whose numbers line names such a merge
+        commit, with the first 200 characters of its `## Friction` and of its `## Mistakes` unless `nothing`
+        (an anchor whose key `LEARNING.md` already holds is left out), and each finding line `F<n> | <source> | <class> |
         <path[:line[-line]]> | <quote> | <disposition>` of a closed or archived review card whose path is one of
         them (the first 200 characters of the quote). stderr: `unread: <n> entries, <m> finding lines`, the
-        entries whose head or merge commit cannot be read and the finding lines in another shape. Exit 0, also
+        entries and anchors whose head or merge commit cannot be read and the finding lines in another shape. Exit 0, also
         with no candidate.
   past_failures.py show <ref>
         the whole entry, the finding line, or the citing lines of the council card; exit 2 for an unknown ref
@@ -229,6 +232,44 @@ def ruling_rows(root, reviews, wanted):
     return rows
 
 
+def anchors(root, held=()):
+    """([(key, time, merge commit, text)], anchors whose numbers line cannot be read) of the task workflows' committed
+    anchors; one whose key is in `held` is left out."""
+    found, unread = [], 0
+    for page in learn.task_pages(root):
+        base = cards_dir(root, page.parent.relative_to(root).as_posix())
+        for name in learn.anchors_at(base).values():
+            text = learn.git(base, "show", f"HEAD:./{name}")
+            entry = learn.numbers_line(text.split("\n", 1)[0].rstrip())[0]
+            if not entry:
+                unread += 1
+            elif entry["key"] not in held:
+                found.append((entry["key"], entry["when"], entry["merge"], text.strip("\n")))
+    return found, unread
+
+
+def anchor_rows(root, wanted, held):
+    found, unread = anchors(root, held)
+    rows = []
+    for key, time, sha, text in found:
+        told = {title: " ".join(" ".join(body).split()) for title, body in learn.sections(learn.prose_lines(text))}
+        parts = [f"{title}: {told[title][:200]}" for title in ("Friction", "Mistakes")
+                 if told.get(title) and told[title].lstrip("- ").rstrip(".").lower() != "nothing"]
+        if not parts:
+            continue
+        files = changed(root, sha)
+        if files is None:
+            unread += 1
+            continue
+        files = [f for f in files if deferred.matches(f, wanted)]
+        if files:
+            folder, _, slug = key.rpartition("/")
+            card = find_card(root, folder, slug)
+            rows.append((when(time), key, ",".join(files), learn.field(learn.front(card), "title") if card else "",
+                         shown(root, card) if card else "", "; ".join(parts)))
+    return rows, unread
+
+
 def candidates(root, reviews, paths):
     """(the lines of `list`, in its order, each a tuple starting with the ref; unread entries; unread finding lines)."""
     wanted = [p for p in map(deferred.norm, paths) if p and not p.startswith("/") and p != ".." and not p.startswith("../")]
@@ -237,7 +278,8 @@ def candidates(root, reviews, paths):
             raise Unreadable(f"not a folder: {review}")
     rulings = sorted(ruling_rows(root, reviews, wanted), key=lambda r: (-r[0], -r[1].timestamp(), r[2]))
     rows, unread = entry_rows(root, wanted)
-    bad = 0
+    more, missed = anchor_rows(root, wanted, {key for key, *_ in entries(root)[0]})
+    rows, unread, bad = rows + more, unread + missed, 0
     for review in reviews:
         more, missed = finding_rows(root, review, wanted)
         rows, bad = rows + more, bad + missed
@@ -248,6 +290,11 @@ def candidates(root, reviews, paths):
 def record(root, ref):
     """(what `show` prints, every line a quote may be taken from) for a ref; None when nothing is recorded under it."""
     for key, _, _, block in entries(root)[0]:
+        if key == ref:
+            folder, _, slug = key.rpartition("/")
+            card = find_card(root, folder, slug)
+            return block, block.splitlines() + (card.read_text(errors="replace").splitlines() if card else [])
+    for key, _, _, block in anchors(root)[0]:
         if key == ref:
             folder, _, slug = key.rpartition("/")
             card = find_card(root, folder, slug)

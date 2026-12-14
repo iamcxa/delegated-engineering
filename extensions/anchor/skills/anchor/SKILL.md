@@ -1,0 +1,26 @@
+---
+name: anchor
+description: Write a card's anchor, the file `<slug>/learning.md` beside the card, as the first officer that ran it. Use when a development task is about to be closed or a plan is about to be filed in a project that lists `anchor` under that workflow in `.delegated-engineering.yaml`.
+---
+Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this skill is invoked; on any other host open `PROTOCOL.md` at this plugin's root before you act).
+
+# Anchor
+
+Invocation: `delegated-engineering:anchor`
+
+You ran this card as its first officer, so you write its anchor yourself. Dispatch no learn worker and open no learning pull request. A later reader starts from this file and goes back to the records, so name the record behind a line wherever one exists: a stage report, a finding id, a commit, a question.
+
+1. Find the cards' folder: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state_root.py docs/<w>` prints it (`docs/dev` for a task, `docs/plan` for a plan). The anchor is `<that folder>/<slug>/learning.md`.
+2. For a development task only, after its pull request is merged: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/learn.py entry docs/dev <slug>` from the project's root. The first line it prints, starting `## docs/dev/<slug>`, is the numbers line. Make it the first line of the file and change none of its numbers; one it could not read stays `unknown`. The `Sources:` line under it says where each number was read; leave it and the lines after it out. A plan's anchor has no numbers line.
+3. Write five sections under these headings, in this order. Under each write what happened, or `nothing`:
+   - `## Friction`: what cost time, a return, a rejected round or a question to him.
+   - `## What solved what`: what removed each friction.
+   - `## Learned`: what this card showed that the next one can use.
+   - `## Mistakes`: the mistakes made, each with who made it, yours included.
+   - `## Next time`: what to do differently, or how a mistake is made good.
+4. Commit the file in the checkout that holds the cards, naming only its path, and push it where that checkout has a remote. The close check reads the committed file, not the one on disk.
+5. Close the card as its workflow page says: `spacedock merge guard <slug> --verdict passed --workflow-dir docs/<w>`. The folder moves to `_archive/<slug>/` with the card.
+
+When the hook refuses the close or asks for the card to be reopened, it names what the anchor lacks: correct the file, commit it and close again. Do not close the card another way.
+
+The anchor is a private record. It stays beside the card and never goes into a pull request, a commit message of the code repository or `LEARNING.md`. Propose no change of a skill, page or script from here; that is the learning workflow's work.

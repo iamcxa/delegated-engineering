@@ -16,6 +16,8 @@ Package root: ${CLAUDE_PLUGIN_ROOT}
 
 ## The entry (a dispatched worker, at every task's `learn` stage)
 
+In a project that lists `anchor` under `dev` in `.delegated-engineering.yaml`, this section is not used: no worker is dispatched to the `learn` stage, and the first officer writes the task's anchor with `delegated-engineering:anchor`.
+
 You did not build, verify or review this task. Work from records, not from anyone's account of what happened.
 
 1. Run `python3 <package>/scripts/learn.py entry <workflow dir> <slug>` and append what it prints at the end of the project's `LEARNING.md`, under `# Entries`. Change none of its numbers; a number it could not read stays `unknown`.
@@ -33,7 +35,7 @@ You did none of the work you read. Follow "The nightly pass" in the [learning wo
 
 ## The running trial (first officer)
 
-When the project has a change in `trial` with its `baseline` written (an empty `baseline` is approved and not yet built) and the count in its `after` is reached, run `python3 <package>/scripts/learn.py numbers LEARNING.md --since <the key in its baseline>`, set the result beside what it expected, and close it as the [learning workflow](../../workflow/README.md) says. A readout marked inconclusive shows no harm at best; say that, not that it improved. A task that came back counts against the change whatever the other numbers say.
+When the project has a change in `trial` with its `baseline` written (an empty `baseline` is approved and not yet built) and the count in its `after` is reached, run `python3 <package>/scripts/learn.py numbers LEARNING.md --since <the key in its baseline>`, set the result beside what it expected, and close it as the [learning workflow](../../workflow/README.md) says. The command reads the entries of `LEARNING.md` and then the numbers lines of the development anchors, so a baseline key from either is found. A readout marked inconclusive shows no harm at best; say that, not that it improved. A task that came back counts against the change whatever the other numbers say.
 
 ## One proposed change (first officer)
 
