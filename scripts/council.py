@@ -42,7 +42,7 @@ from de_dispatch import Models, PROVIDERS, effective_level  # noqa: E402
 from de_pages import project_cost  # noqa: E402
 
 TABLE = PLUGIN / "MODELS.md"
-CLASS_LEVEL = {"simple": "medium", "complex": "complex"}
+CLASS_LEVEL = {"simple": "simple", "complex": "complex"}
 
 
 # see docs/adr/0005-per-project-cost-level.md

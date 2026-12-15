@@ -29,8 +29,9 @@ class AutoSeatsTest(unittest.TestCase):
                         continue
                     with self.subTest(cost=cost, role=role, level=level, family=family):
                         task = ['--task', 'example'] if role in ('build', 'test', 'verify', 'review') else []
+                        family_arg = '--after' if role in ('verify', 'review') else '--family'
                         run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', role,
-                                              '--level', level, '--family', family, *task], cwd=project, env=env,
+                                              '--level', level, family_arg, family, *task], cwd=project, env=env,
                                              text=True, capture_output=True, check=True)
                         self.assertEqual(json.loads(run.stdout)['settings']['modeId'], 'auto')
                 run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'nightly'],
