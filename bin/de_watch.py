@@ -272,8 +272,9 @@ def read_pull_request(w, root, number):
     return {"number": number, "state": value["state"].lower(), "draft": value["isDraft"]}, None, None
 
 
-def read_project(w, project, t, want=lambda section: True, agents=None, names=None, roots=()):
-    """One project. `project` without `notify` is a root the tick does not watch: its cards are read and none is judged."""
+def read_project(w, project, t, want=lambda section: True, agents=None, names=None, roots=(), note=None):
+    """One project. `project` without `notify` is a root the tick does not watch: its cards are read and none is judged.
+    `note(folder, card, row)` is told each open row beside the card spacedock printed for it."""
     root = os.path.realpath(project["root"])
     watched = "notify" in project
     failed, open_cards, closed_cards = [], [], []
@@ -380,6 +381,8 @@ def read_project(w, project, t, want=lambda section: True, agents=None, names=No
                     row["pr_missing"] = "prUnparsed"
                     fail("%s:%s" % (where, slug), "pr %r is not <n>, #<n> or pr-merge:<n>" % text[:64])
             open_cards.append(row)
+            if note:
+                note(folder, card, row)
         if not want("closed"):
             continue
         try:
