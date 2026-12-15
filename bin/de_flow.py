@@ -13,6 +13,7 @@ SHOW_SCHEMA = 1
 HELP = """Usage: de flow <command>
 
   show [--json] [--keep-going] [workflow | root]  print every workflow's stages and lines, or one's
+  view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
   set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [root]  set a stage's description, skills and gate
@@ -22,7 +23,6 @@ HELP = """Usage: de flow <command>
   branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
   check <workflow> [root]  print one line per problem, or ok
   route <workflow> <stage> [root]  print the results a stage may report and where each goes
-  view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.

@@ -2,11 +2,11 @@ import { useEffect, useReducer, useRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import { backToChoices, endShortChoice } from '../../workflow-view/src/choices.js';
 import { flowRead, flowSave, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
 import { LIMITS, atWord, boardOf, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pageOf, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName,
   troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './flow-model.ts';
 import { FlowSession } from './flow-session.ts';
-import { backToChoices, endShortChoice } from '../../workflow-view/src/choices.js';
 
 type PluginTheme = PluginWorkspacePanelProps['theme'];
 type Option = [value: string, label: string, disabledReason?: string];
