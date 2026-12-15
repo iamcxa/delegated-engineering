@@ -1664,7 +1664,7 @@ class FlowStageFields(unittest.TestCase):
         self.assertEqual(self.page(root, "dev").read_bytes(), original)
         self.twice(root, *call, "--with", "pr=the pull request", "--with", "title=its title")
         self.assertEqual(self.stage(root, "review"), {**review, "with": {"pr": "the pull request", "title": "its title"}})
-        self.assertIn('      with:\n        pr: "the pull request"\n        title: "its title"\n    - name: land',
+        self.assertIn('      with:\n        pr: "the pull request"\n        title: "its title"\n    - name: decide',
                       self.page(root, "dev").read_text())
         self.twice(root, *call, "--no-with")
         self.assertEqual(self.stage(root, "review"), {key: value for key, value in review.items() if key != "with"})
@@ -1733,7 +1733,7 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def test_dev_review_results_go_on_and_back_to_the_build(self):
         dev = self.shipped()["dev"]
         self.assertEqual(de_flow.routes_of(dev["stages"], [], "review"),
-                         [("PASSED", "land"), ("REJECTED", "build")])
+                         [("PASSED", "decide"), ("REJECTED", "build")])
         self.assertEqual(next(s for s in dev["stages"] if s["name"] == "review")["results"], ["PASSED", "REJECTED"])
 
     def test_show_reads_the_hand_offs_and_the_councils_any(self):

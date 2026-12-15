@@ -12,7 +12,7 @@ input-carries: ["title"]
 input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
 output-results: ["PASSED"]
 output-hands-back: "the change merged on the trunk, with its learning record"
-description: "One intent he would land by itself. He admits its scope, then decides on the checked candidate."
+description: "One intent he would land by itself. He admits its scope, then decides on the checked and reviewed candidate."
 load:
   - file: "${{ plugin }}/PROTOCOL.md"
   - skill: "delegated-engineering:dev"
@@ -74,13 +74,6 @@ stages:
       feedback-to: build
       rounds: 2
       on-limit: rethink
-    - name: decide
-      title: "你決定"
-      description: "He tries the checked candidate and says: land it, use it somewhere, keep it or drop it."
-      gate: true
-      feedback-to: build
-      rounds: 3
-      on-limit: ask
     - name: review
       title: "審查"
       description: "A review of the pull request whose tree is the checked tree; findings to fix return to build."
@@ -92,6 +85,13 @@ stages:
       with:
         title: "the task's title"
         pr: "the task's pull request"
+    - name: decide
+      title: "你決定"
+      description: "He tries the checked and reviewed candidate and says: land it, use it somewhere, keep it or drop it."
+      gate: true
+      feedback-to: build
+      rounds: 3
+      on-limit: ask
     - name: land
       title: "合併"
       description: "Compare the landing tree with the checked tree, then merge through the pull request."
@@ -116,7 +116,7 @@ stages:
 
 Architecture decision records (ADRs) are core to this workflow. Not every task owes an ADR. One is owed when a ruling goes against an ADR in force, or sets a direction later work must respect that no ADR covers. A decision an ADR in force already settles is applied as `Precedent: ADR <n> — 「<Words line>」` and not asked again; a ruling that governs only this task stays on its card; authority, a gate approval, a merge, an outward action, an irreversible change and money are always asked. At every gate the first officer follows `delegated-engineering:decision-records`.
 
-A repository adopts this file as `docs/dev/README.md`. One task is one intent: the smallest thing he would land by itself. He is asked twice: what to admit (`scope`), and what happens to the checked candidate (`decide`). A closed task without a readable learning record is reported after the call. What binds: PROTOCOL.md at the plugin root.
+A repository adopts this file as `docs/dev/README.md`. One task is one intent: the smallest thing he would land by itself. He is asked twice: what to admit (`scope`), and what happens to the checked and reviewed candidate (`decide`). A closed task without a readable learning record is reported after the call. What binds: PROTOCOL.md at the plugin root.
 
 ## Schema
 
@@ -183,28 +183,28 @@ The report opens with `Candidate: <head commit> tree <tree hash>` (`git rev-pars
 
 A rejection returns to `build` without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
 
-### `decide`
-
-The one decision on the candidate. He tries it and reads its check.
-
-- **Gate content:** the `Candidate:` line and results of the verify report, the pinned cases, and how to try the candidate, each step run first (PROTOCOL 9). The question carries `His: 11`.
-- **Outputs:** his answer, recorded once, in the gate record. Land: approve, and the card goes to `review`. A change wanted: reject with what he saw, and it returns to `build`. Use it somewhere, or keep it: write the answer on the card and leave the gate open, so nothing lands; installing it elsewhere needs its own approval. Drop: close the card with `--verdict rejected`. An arc file, where the project keeps one, points to the gate record and holds no second copy.
-- **Bad:** asking him to judge a candidate that has no passing check; taking a passing check for his decision.
-
 ### `review`
 
-The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`. The pull request head's tree is the `Candidate:` tree; a head that moved goes back to `verify`.
+The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`, and the fixed tree is checked again by `verify` before it is reviewed. The pull request head's tree is the `Candidate:` tree; a head that moved goes back to `verify`. A pass goes to `decide`, so he decides once, on a tree that has passed both.
 
 - **Outputs:** the review's slug and its `verdict: PASSED`, with the pull request still open: the review does not merge a task's pull request, `land` does.
 - **Bad:** a review by the worker that built it, or on the builder's model family.
 
+### `decide`
+
+The one decision on the candidate. He tries the exact tree that passed `verify` and `review`, and reads both results.
+
+- **Gate content:** the `Candidate:` line and results of the verify report, the review's verdict, any `Project merge rule:` line the review card quotes (this answer covers it), the pinned cases, and how to try the candidate, each step run first (PROTOCOL 9). The question carries `His: 11`.
+- **Outputs:** his answer, recorded once, in the gate record. Land: approve, and the card goes to `land`. A change wanted: reject with what he saw, and it returns to `build`. Use it somewhere, or keep it: write the answer on the card and leave the gate open, so nothing lands; installing it elsewhere needs its own approval. Drop: close the card with `--verdict rejected`. An arc file, where the project keeps one, points to the gate record and holds no second copy.
+- **Bad:** asking him to judge a candidate that has no passing check and review; taking a passing check for his decision.
+
 ### `land`
 
-Before the trunk moves, the first officer compares the tree that would land with the checked tree: after `git fetch origin`, `git merge-tree --write-tree origin/<trunk> <head>` prints the landing tree. Auto-merge stays off on a task's pull request, so this comparison comes first.
+Before the trunk moves, the first officer compares the tree that would land with the tree he decided on, the `Candidate:` tree: after `git fetch origin`, `git merge-tree --write-tree origin/<trunk> <head>` prints the landing tree. Auto-merge stays off on a task's pull request, so this comparison comes first.
 
-The two are the same: merge the pull request under PROTOCOL 11, with `${CLAUDE_PLUGIN_ROOT}/bin/de merge <owner>/<repo> <n> <head>`, which refuses another head (a `Project merge rule:` the review card quotes is asked first), then confirm `git rev-parse origin/<trunk>^{tree}` after a fetch. They differ: reject back to `verify`. The branch takes the new trunk with no hand edit (a conflict is repaired in `build`), and the new tree gets a new check and a new decision.
+The two are the same: merge the pull request under PROTOCOL 11, with `${CLAUDE_PLUGIN_ROOT}/bin/de merge <owner>/<repo> <n> <head>`, which refuses another head, then confirm `git rev-parse origin/<trunk>^{tree}` after a fetch. They differ: reject back to `verify`. The branch takes the new trunk with no hand edit (a conflict is repaired in `build`), and the new tree gets a new check, a new review and a new decision.
 
-- **Outputs:** the landing tree, the checked tree and the merged commit.
+- **Outputs:** the landing tree, the decided tree and the merged commit.
 - **Bad:** comparing after the merge; merging a tree he did not decide on.
 
 ### `learn`

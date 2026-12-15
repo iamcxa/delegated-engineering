@@ -95,8 +95,8 @@ test('no state of the shipped pages shows a command or a flag, wide or narrow', 
 test('the flow picture comes from the page: steps, return lines, hand-offs and the end', async t => {
   const read = await shippedListing(t);
   const dev = graphOf(read.workflows.find(flow => flow.name === 'dev')!);
-  assert.deepEqual(dev.steps.map(step => [step.id, step.kind]), [['scope', 'gate'], ['build', 'step'], ['verify', 'step'], ['decide', 'gate'], ['review', 'handoff'], ['land', 'step'], ['learn', 'step']]);
-  assert.deepEqual(dev.steps.map(step => step.title), ['範圍', '建造', '驗證', '你決定', '審查', '合併', '學習']);
+  assert.deepEqual(dev.steps.map(step => [step.id, step.kind]), [['scope', 'gate'], ['build', 'step'], ['verify', 'step'], ['review', 'handoff'], ['decide', 'gate'], ['land', 'step'], ['learn', 'step']]);
+  assert.deepEqual(dev.steps.map(step => step.title), ['範圍', '建造', '驗證', '審查', '你決定', '合併', '學習']);
   assert.deepEqual(dev.steps.map(step => step.backs.map(back => back.to)), [[], [], ['build'], ['build'], ['build'], ['verify'], []]);
   for (const narrow of [false, true]) for (const trouble of [false, true]) {
     const laid = layoutOf(dev, { narrow, trouble });
