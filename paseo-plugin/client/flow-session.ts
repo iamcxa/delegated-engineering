@@ -1,5 +1,5 @@
 import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern, type FlowAction, type FlowReadResult, type FlowRefusal, type FlowSaveResult, type FlowSkill, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
-import { LIMITS, flowName, graphOf, ordered, pageOf, skillTitle, skillsOf, stageName, type Graph } from './flow-model.ts';
+import { LIMITS, flowName, graphOf, ordered, rememberTitles, pageOf, skillTitle, skillsOf, stageName, type Graph } from './flow-model.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
@@ -43,6 +43,11 @@ export function applyAction(flows: FlowWorkflow[], action: FlowAction): FlowWork
   if (action.kind === 'gate') {
     const { gate: _, ...kept } = stage;
     return action.on ? set({ ...stage, gate: true }) : stage.gate === true ? set(kept) : flows;
+  }
+  if (action.kind === 'if') {
+    const { if: _, ...kept } = stage;
+    const text = action.text?.trim();
+    return text ? set({ ...stage, if: text }) : stage.if === undefined ? flows : set(kept);
   }
   if (action.kind === 'skills') {
     const { skills: _, ...kept } = stage;
@@ -105,6 +110,7 @@ export function describe(action: FlowAction) {
   const name = stageName(action.workflow, action.stage);
   if (action.kind === 'stage') return `加一步 ${action.stage}${action.after ? `，在${stageName(action.workflow, action.after)}之後` : '，在最後'}`;
   if (action.kind === 'gate') return `${name}：走下一步前${action.on ? '要先問你' : '不用問你'}`;
+  if (action.kind === 'if') return action.text?.trim() ? `${name}：只在「${action.text.trim()}」時才跑` : `${name}：不再有條件，每次都跑`;
   if (action.kind === 'describe') return `${name}：說明改成「${action.text}」`;
   if (action.kind === 'skills') return `${name}：做法改成 ${action.skills.length ? action.skills.map(skill => skillTitle(skill.name) + (skill.if ? `（有條件）` : '')).join('、') : '不指定'}`;
   if (action.kind === 'back-to') return `${name}：不過時回到${stageName(action.workflow, action.to)}`;
@@ -143,7 +149,7 @@ export type SaveNote =
   | { state: 'unknown'; text: string };
 export type FlowUi = {
   flow: string; sel: FlowSel | null; trouble: boolean; legend: boolean; flowMenu: boolean; menu: string | null;
-  pop: { after: string; name: string; error: string } | null; adding: { name: string; error: string } | null;
+  pop: { after: string; name: string; cond: string; error: string } | null; adding: { name: string; error: string } | null;
   edit: { key: string; text: string } | null; errors: Record<string, string>; draftOpen: boolean; confirmDiscard: boolean;
   save: SaveNote | null; busy: boolean; stale: boolean; highlight: string | null;
 };
@@ -183,6 +189,7 @@ export class FlowSession {
   get narrow() { return this.width < 760; }
   get workflows() {
     if (this.settled?.base !== this.base || this.settled.draft !== this.draft) this.settled = { base: this.base, draft: this.draft, model: ordered(settle(this.base, this.draft).model) };
+    rememberTitles(this.settled.model);
     return this.settled.model;
   }
   get flow() { return this.workflows.find(flow => flow.name === this.ui.flow); }
@@ -329,6 +336,15 @@ export class FlowSession {
     if (text === (this.stage?.description ?? '')) return this.changed();
     this.change({ kind: 'describe', ...target, text });
   }
+  commitIf() {
+    const target = this.target(), text = this.taken('if');
+    if (!target || text === undefined) return this.changed();
+    this.clear('if');
+    if (lineBreaks.test(text)) return this.fail('if', '只能寫一行');
+    const next = text.trim();
+    if (next === (this.stage?.if ?? '')) return this.changed();
+    this.change({ kind: 'if', ...target, ...(next ? { text: next } : {}) });
+  }
   private putSkills(skills: FlowSkill[]) {
     const target = this.target();
     if (target) this.change({ kind: 'skills', ...target, skills });
@@ -416,16 +432,20 @@ export class FlowSession {
     this.change({ kind: 'branch', ...target, to, text });
   }
 
-  openInsert(after: string) { if (this.ready && !this.locked) this.set({ pop: this.ui.pop?.after === after ? null : { after, name: '', error: '' }, menu: null }); }
+  openInsert(after: string) { if (this.ready && !this.locked) this.set({ pop: this.ui.pop?.after === after ? null : { after, name: '', cond: '', error: '' }, menu: null }); }
   typeInsert(name: string) { if (this.ui.pop) this.set({ pop: { ...this.ui.pop, name, error: '' } }); }
+  typeCond(cond: string) { if (this.ui.pop) this.set({ pop: { ...this.ui.pop, cond, error: '' } }); }
   closeInsert() { this.set({ pop: null }); }
-  addStep(gate: boolean) {
+  addStep(gate: boolean, branch = false) {
     const pop = this.ui.pop, flow = this.flow;
     if (!pop || !flow || this.locked) return;
     const name = pop.name.trim();
     const error = nameError(name, flow.stages.map(stage => stage.name), '步驟');
     if (error) return this.set({ pop: { ...pop, error } });
+    const cond = pop.cond.trim();
+    if (branch && !cond) return this.set({ pop: { ...pop, error: '寫一句條件，例如「方向還沒定」' } });
     const made: FlowAction[] = [{ kind: 'stage', workflow: flow.name, stage: name, after: pop.after }];
+    if (branch) made.push({ kind: 'if', workflow: flow.name, stage: name, text: cond });
     if (gate) made.push({ kind: 'gate', workflow: flow.name, stage: name, on: true });
     this.setDraft([...this.draft, ...made], { pop: null, sel: { t: 'step', stage: name }, highlight: null });
   }

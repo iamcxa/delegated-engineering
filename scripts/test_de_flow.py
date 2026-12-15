@@ -1581,6 +1581,17 @@ class FlowStageFields(unittest.TestCase):
                                                      if key not in ("skills", "gate")})
         self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
 
+    def test_set_writes_and_removes_a_stage_condition(self):
+        root = self.shipped()
+        before = self.stage(root, "build")
+        self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is not settled")
+        self.assertEqual(self.stage(root, "build"), {**before, "if": "the direction is not settled"})
+        self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is open")
+        self.assertEqual(self.stage(root, "build")["if"], "the direction is open")
+        self.twice(root, "flow", "set", "dev", "build", "--no-if")
+        self.assertEqual(self.stage(root, "build"), before)
+        self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
+
     def test_set_restores_the_shipped_bytes(self):
         root = self.shipped()
         original = self.page(root, "dev").read_bytes()

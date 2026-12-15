@@ -151,7 +151,7 @@ test('changes made on a step sheet are saved as the same commands write them', a
   await type('in-skill-if/delegated-engineering:verify', 'the change touches a page');
   await press('skill-x-delegated-engineering:number-guards');
   await press('ins-build');
-  session.typeInsert('you-try');
+  session.typeInsert('smoke-check');
   await press('pop-gate');
   await pick('fail-to', 'build');
   assert.equal(count('uncapped'), 1);
@@ -172,12 +172,33 @@ test('changes made on a step sheet are saved as the same commands write them', a
   de(other, 'loop', 'dev', 'verify', '--rounds', '3');
   de(other, 'loop', 'dev', 'verify', '--on-limit', 'ask');
   de(other, 'set', 'dev', 'build', '--skill', 'delegated-engineering:build', '--skill', 'delegated-engineering:verify=the change touches a page');
-  de(other, 'stage', 'add', 'dev', 'you-try', '--after', 'build');
-  de(other, 'set', 'dev', 'you-try', '--gate');
-  de(other, 'loop', 'dev', 'you-try', '--back-to', 'build');
+  de(other, 'stage', 'add', 'dev', 'smoke-check', '--after', 'build');
+  de(other, 'set', 'dev', 'smoke-check', '--gate');
+  de(other, 'loop', 'dev', 'smoke-check', '--back-to', 'build');
   de(other, 'set', 'dev', 'learn', '--gate');
   de(other, 'call', 'dev', 'review', '--to', 'review', '--no-wait');
   de(other, 'branch', 'review', 'intake', '--to', 'review', '--if', 'the head is pinned and read');
+  assert.deepEqual(await pages(root), await pages(other));
+});
+
+test('a branch inserted on the screen is saved as the same commands write it, and its step shows the condition', async t => {
+  const { root, folder, session, press, type, count } = await opened(t, fivePages);
+  const other = join(folder, 'other');
+  await cp(root, other, { recursive: true });
+
+  session.openFlow('dev');
+  await press('ins-build');
+  session.typeInsert('deploy-check');
+  await press('pop-branch');
+  assert.equal(session.ui.pop?.error, '寫一句條件，例如「方向還沒定」');
+  session.typeCond('the change touches a deploy file');
+  await press('pop-branch');
+  assert.equal(count('cond-deploy-check'), 1);
+  await press('draft-save');
+  assert.equal(session.ui.save?.state, 'saved');
+
+  de(other, 'stage', 'add', 'dev', 'deploy-check', '--after', 'build');
+  de(other, 'set', 'dev', 'deploy-check', '--if', 'the change touches a deploy file');
   assert.deepEqual(await pages(root), await pages(other));
 });
 

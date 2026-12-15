@@ -574,7 +574,7 @@ USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
     "set": "usage: de flow set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... "
-           "[--no-skills] [--gate | --no-gate] [root]",
+           "[--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]",
     "loop": "usage: de flow loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] "
             "[--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]",
     "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
@@ -1010,9 +1010,10 @@ def skill_lines(skills):
 
 @guarded
 def flow_set(args):
-    options, positional = parse_args(args, USAGE["set"], ("--description",), 2, 3, repeated=("--skill",),
-                                     flags=("--no-skills", "--gate", "--no-gate"))
-    if not options or "--skill" in options and "--no-skills" in options or "--gate" in options and "--no-gate" in options:
+    options, positional = parse_args(args, USAGE["set"], ("--description", "--if"), 2, 3, repeated=("--skill",),
+                                     flags=("--no-skills", "--gate", "--no-gate", "--no-if"))
+    if (not options or "--skill" in options and "--no-skills" in options or "--gate" in options and "--no-gate" in options
+            or "--if" in options and "--no-if" in options):
         raise Refuse(USAGE["set"])
     name, stage = positional[:2]
     check_name(name, "workflow name")
@@ -1036,13 +1037,16 @@ def flow_set(args):
     if "--gate" in options:
         values["gate"] = True
         sets["gate"] = ["gate: true"]
+    if "--if" in options:
+        values["if"] = one_line_text(options["--if"], "--if")
+        sets["if"] = [f"if: {quote(values['if'])}"]
     page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
     names = page.names()
     if stage not in names:
         raise Refuse(f"no stage {stage} in {page.relative}")
     at = names.index(stage)
     state = page.states[at]
-    for key in ("skills", "gate"):
+    for key in ("skills", "gate", "if"):
         if f"--no-{key}" in options and key in state and (key != "gate" or state[key] is True):
             removes.append(key)
     for key in list(sets):
