@@ -1,4 +1,5 @@
 import * as choices from '../../workflow-view/src/choices.js';
+import * as operations from '../../workflow-view/src/operations.ts';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -134,7 +135,7 @@ export async function loadView() {
     return output;
   };
   const common = {
-    'react/jsx-runtime': jsx, react: {}, './choices.js': choices, './model.ts': model, './session.ts': session,
+    'react/jsx-runtime': jsx, react: {}, './choices.js': choices, './operations.ts': operations, './model.ts': model, './session.ts': session,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
   const viewer = await compile('../../workflow-view/src/viewer.tsx', common);

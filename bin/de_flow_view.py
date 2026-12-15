@@ -1,3 +1,4 @@
+import html
 import json
 import subprocess
 import sys
@@ -15,10 +16,11 @@ def page(plugin_root, shown, workflow):
         script = (folder / "viewer.js").read_text(encoding="utf-8")
     except FileNotFoundError:
         raise Refuse("workflow-view/dist/viewer.js is missing; build it with DE_VIEW_DEPS=<folder> node workflow-view/build.mjs")
+    name = html.escape(workflow, quote=True)
     data = json.dumps(shown, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     return (f'<!doctype html>\n<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
-            f"<title>{workflow} · de flow view</title>\n<style>html,body{{height:100%}}#root{{display:flex;height:100dvh}}</style></head>\n"
-            f'<body><div id="root"></div>\n<script type="application/json" id="flow-data" data-workflow="{workflow}">{data}</script>\n'
+            f"<title>{name} · de flow view</title>\n<style>html,body{{height:100%}}#root{{display:flex;height:100dvh}}</style></head>\n"
+            f'<body><div id="root"></div>\n<script type="application/json" id="flow-data" data-workflow="{name}">{data}</script>\n'
             f"<script>\n{script.replace('</script', '<' + chr(92) + '/script')}\n</script></body></html>\n")
 
 
