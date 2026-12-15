@@ -1,3 +1,2 @@
 state: .spacedock-state
-extensions:
-  content: []
+extensions: {}

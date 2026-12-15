@@ -1,6 +1,6 @@
 ---
 commissioned-by: spacedock@0.28.0
-entity-type: piece
+entity-type: batch
 id-style: slug
 entity-label: batch
 entity-label-plural: batches
@@ -51,7 +51,7 @@ stages:
       skills: ["content:target"]
     - name: split
       title: "分配題目"
-      description: "提出哪個題目放哪個頻道的分法，等人核准。(inferred: 這裡要人核准)"
+      description: "提出哪個題目放哪個頻道的分法，等人核准。(inferred)"
       skills: ["content:split"]
       gate: true
     - name: draft
@@ -60,14 +60,14 @@ stages:
       skills: ["content:draft"]
     - name: review
       title: "審稿"
-      description: "人讀稿；不行就退回寫初稿，次數用完就問人。(inferred: 人審稿和退稿次數)"
+      description: "人讀稿；不行就退回寫初稿，次數用完就問人。(inferred)"
       gate: true
       feedback-to: draft
       rounds: 3
       on-limit: ask
     - name: done
-      title: "交給發佈"
-      description: "核准的稿件交給發佈流程。發佈流程是另一個流程，還沒做。"
+      title: "結束"
+      description: "這批到此為止；核准的稿件交給另一個發佈流程，那個流程還沒做。(inferred)"
       terminal: true
   transitions:
     - from: intake
@@ -86,7 +86,7 @@ stages:
 
 ### `intake`
 
-收這次活動的素材：錄音、照片、與會者貼文。列出收到什麼、缺什麼。缺到寫不了定好的篇數就停在這裡，結束為「素材缺」；補齊素材後從這一步重來。
+收這次活動的素材：錄音、照片、與會者貼文。列出收到什麼、缺什麼。缺到寫不了定好的篇數就停在這裡，結束為「素材缺」(inferred)；補齊素材後從這一步重來 (inferred)。
 
 ### `target`
 
@@ -110,4 +110,4 @@ stages:
 
 ### `done`
 
-核准的稿件交給發佈流程。發佈流程有自己的頻道串接和金鑰放哪裡的問題，這裡沒做。
+整批停在這裡 (inferred)。核准的稿件交給發佈流程。發佈流程有自己的頻道串接和金鑰放哪裡的問題，這裡沒做。
