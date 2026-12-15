@@ -7,12 +7,12 @@ const FLOW_SUMMARY: Record<string, string> = {
   council: '三個模型代你決定一個問題。', learn: '試一個方法改動，決定留下或撤回。', docs: '更新說明頁。',
 };
 const FLOW_HANDS: Record<string, string> = {
-  plan: '開發流程裡的任務', dev: '合併到主幹的改動，和 LEARNING.md 的一條', review: '讀過的 PR，和一份處理過的問題清單',
+  plan: '開發流程裡的任務', dev: '合併到主幹的改動，和一份學習紀錄', review: '讀過的 PR，和一份處理過的問題清單',
   council: '裁決，或交給你的問題', learn: '留下或撤回這個改動',
 };
 const STAGE_NAMES: Record<string, string> = {
   'plan/intent': '意圖', 'plan/cut': '切任務', 'plan/try': '試', 'plan/filed': '交出任務',
-  'dev/scope': '範圍', 'dev/build': '建造', 'dev/verify': '驗證', 'dev/review': '審查', 'dev/learn': '學習', 'dev/done': '完成',
+  'dev/scope': '範圍', 'dev/build': '建造', 'dev/verify': '驗證', 'dev/decide': '你決定', 'dev/review': '審查', 'dev/land': '合併', 'dev/learn': '學習', 'dev/done': '完成',
   'review/intake': '收下', 'review/review': '審查', 'review/repair': '要修', 'review/closed': '結案',
   'council/frame': '定題', 'council/check': '查證', 'council/deliberate': '討論', 'council/rule': '裁決', 'council/done': '完成',
   'learn/proposed': '提案', 'learn/trial': '試用', 'learn/closed': '結案',
@@ -20,7 +20,7 @@ const STAGE_NAMES: Record<string, string> = {
 };
 const STAGE_SUMMARY: Record<string, string> = {
   'plan/intent': '問清楚你要什麼', 'plan/cut': '切成幾個小任務', 'plan/try': '在草稿副本上試猜測', 'plan/filed': '任務交給開發流程',
-  'dev/scope': '先寫清楚要做什麼', 'dev/build': '寫程式、開 PR', 'dev/verify': '另一個人照範圍檢查', 'dev/review': '交給「審查」流程',
+  'dev/scope': '一次收一個要做的事', 'dev/build': '在自己的分支做到終點', 'dev/verify': '另一個人檢查同一個版本', 'dev/decide': '試過再決定要不要收', 'dev/review': '交給「審查」流程', 'dev/land': '比對版本一致才合併',
   'dev/learn': '把這次學到的寫下來', 'dev/done': '合併後收尾',
   'review/intake': '釘住 PR 的 head', 'review/review': '讀改動、列問題', 'review/repair': '交給開發去修', 'review/closed': '寫下結論',
   'council/frame': '把要決定的問題寫清楚', 'council/check': '先查證事實', 'council/deliberate': '三個模型各自想', 'council/rule': '合起來裁決',
@@ -29,8 +29,8 @@ const STAGE_SUMMARY: Record<string, string> = {
 };
 const SKILL_NAMES: Record<string, string> = {
   shape: '問清楚要做什麼', plan: '切成小任務', try: '先在草稿上試', build: '標準建造', verify: '照範圍驗證', review: '審查 PR',
-  'review-diff': '讀改動、列問題', learn: '寫下學到的', 'decision-records': '查過去的決定', 'read-adr': '讀過去的裁決',
-  'design-align': '先對齊設計', wave: 'Wave：全部一起做', arc: 'Arc：先做幾版給你挑', 'design-director': '設計審查', 'number-guards': '編號防撞', 'council-member': '議會成員',
+  'review-diff': '讀改動、列問題', learn: '寫下學到的', anchor: '寫學習紀錄', 'decision-records': '查過去的決定', 'read-adr': '讀過去的裁決',
+  'design-align': '先對齊設計', wave: 'Wave：全部一起做', 'design-director': '設計審查', 'number-guards': '編號防撞', 'council-member': '議會成員',
   council: '開議會', dev: '帶一件開發任務', triage: '分流', watcher: '看守',
 };
 const MOVE_WORDS: Record<string, string> = {

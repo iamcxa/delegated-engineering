@@ -32,7 +32,7 @@ export function tokensOf(c: PluginTheme['colors']) {
       tintBranch: 'rgba(180,23,90,0.07)', tintGate: 'rgba(180,83,9,0.08)', tintHandoff: 'rgba(109,63,214,0.07)', tintWarn: 'rgba(194,42,42,0.07)', tintOk: 'rgba(20,122,58,0.08)', scrim: 'rgba(0,0,0,0.25)' };
 }
 
-const METHODS = ['wave', 'arc'];
+const METHODS = ['wave'];
 const methodWord = (name: string) => { const id = name.split(':').at(-1) ?? name; return id.charAt(0).toUpperCase() + id.slice(1); };
 
 export function FlowView({ theme, session }: { theme: PluginTheme; session: FlowSession }) {

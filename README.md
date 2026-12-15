@@ -6,7 +6,7 @@ The Captain works with one first officer. Four workflows form one loop, a fifth,
 
 ```mermaid
 flowchart LR
-  P[plan: intent, cut, try] -->|tasks| D[dev: scope, build, verify, review, learn]
+  P[plan: intent, cut, try] -->|tasks| D[dev: scope, build, verify, review, decide, land, learn]
   D <-->|findings and verdict| R[review: intake, review, repair, closed]
   D -->|one entry per task in LEARNING.md| L[learn: proposed, trial, closed]
   L -->|an accepted change is planned and built like any work| P

@@ -1597,13 +1597,13 @@ class FlowStageFields(unittest.TestCase):
         original = self.page(root, "dev").read_bytes()
         self.ok(root, "flow", "set", "dev", "scope", "--no-gate", "--skill", "one")
         self.assertNotIn("gate", self.stage(root, "scope"))
-        self.ok(root, "flow", "set", "dev", "scope", "--skill", "delegated-engineering:decision-records",
+        self.ok(root, "flow", "set", "dev", "scope", "--skill", "delegated-engineering:shape", "--skill", "delegated-engineering:decision-records",
                 "--skill", "delegated-engineering:design-align=a ui task with no design he said yes to")
         self.ok(root, "flow", "set", "dev", "scope", "--gate")
-        self.ok(root, "flow", "set", "dev", "build", "--skill", "delegated-engineering:build",
+        self.ok(root, "flow", "set", "dev", "build", "--skill", "wave", "--skill", "delegated-engineering:build",
                 "--skill", "delegated-engineering:number-guards=the task adds a migration or an ADR")
         self.ok(root, "flow", "set", "dev", "scope", "--description",
-                "The first officer states the task and its proof, and he confirms it.")
+                "Admit one intent: its name, purpose, branch, end point and pinned cases; he confirms it.")
         self.assertEqual(self.page(root, "dev").read_bytes(), original)
 
     def test_set_on_a_stage_of_one_line_and_on_its_first_line(self):
@@ -1664,7 +1664,7 @@ class FlowStageFields(unittest.TestCase):
         self.assertEqual(self.page(root, "dev").read_bytes(), original)
         self.twice(root, *call, "--with", "pr=the pull request", "--with", "title=its title")
         self.assertEqual(self.stage(root, "review"), {**review, "with": {"pr": "the pull request", "title": "its title"}})
-        self.assertIn('      with:\n        pr: "the pull request"\n        title: "its title"\n    - name: learn',
+        self.assertIn('      with:\n        pr: "the pull request"\n        title: "its title"\n    - name: decide',
                       self.page(root, "dev").read_text())
         self.twice(root, *call, "--no-with")
         self.assertEqual(self.stage(root, "review"), {key: value for key, value in review.items() if key != "with"})
@@ -1733,7 +1733,7 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def test_dev_review_results_go_on_and_back_to_the_build(self):
         dev = self.shipped()["dev"]
         self.assertEqual(de_flow.routes_of(dev["stages"], [], "review"),
-                         [("PASSED", "learn"), ("REJECTED", "build")])
+                         [("PASSED", "decide"), ("REJECTED", "build")])
         self.assertEqual(next(s for s in dev["stages"] if s["name"] == "review")["results"], ["PASSED", "REJECTED"])
 
     def test_show_reads_the_hand_offs_and_the_councils_any(self):
