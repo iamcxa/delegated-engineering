@@ -115,7 +115,7 @@ Holds:
 
 Holds:
 - The slug is lowercase letters, digits and dashes, else exit 2; so are a path that is not a git repository, a missing `--tmp`, and an unreadable `--agents` file. A state checkout that is not checked out exits 3. Exit 1 only when a removal failed; otherwise 0.
-- Nothing is removed while the task's card is at `scope`, `build`, `verify`, `review`, `intake` or `repair` (`test_a_task_still_before_learn_keeps_everything`).
+- Nothing is removed while the task's card is at `scope`, `build`, `verify`, `decide`, `review`, `land`, `intake` or `repair` (`test_a_task_still_before_learn_keeps_everything`).
 - Anything another open task's card names (slug, path or branch) is kept (`test_a_branch_another_open_task_names_is_kept_and_named`, `test_f3_f6_an_open_task_naming_the_folder_by_full_path_keeps_it`); a closed task's card holds nothing (`test_a_closed_task_that_names_the_branch_does_not_hold_it`).
 - "Pushed" means the commit is inside a branch tip of `git ls-remote origin` now, or inside a `--pr` head listed there, and present locally; unreachable remote means nothing is removed (`test_a_worktree_with_an_unpushed_commit_is_kept_and_named`, `test_a_remote_that_cannot_be_reached_removes_nothing`, `test_squash_with_pr_removes_worktree_and_branch`, `test_squash_without_pr_keeps_worktree_and_branch`).
 - Dirty means uncommitted, untracked or ignored files, a stash, or an unpushed branch in a clone; rebuilt folders such as `node_modules` do not count (`test_a_worktree_with_uncommitted_or_untracked_files_is_kept_and_named`, `test_f2_a_stash_keeps_its_clone`, `test_f2_files_rebuilt_from_a_lockfile_do_not_hold_a_clone`).
