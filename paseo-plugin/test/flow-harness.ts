@@ -12,7 +12,7 @@ import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import type { z } from 'zod';
 import contribute from '../index.server.ts';
-import * as layout from '../client/flow-layout.ts';
+import * as model from '../client/flow-model.ts';
 import * as session from '../client/flow-session.ts';
 import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
@@ -27,6 +27,13 @@ export const walk: FlowAction[] = [
   { kind: 'rounds', workflow: 'release', stage: 'check', rounds: '2' },
   { kind: 'on-limit', workflow: 'release', stage: 'check', value: 'ask' },
   { kind: 'tell', workflow: 'release', stage: 'check', text: 'fix what "check" found, then send it back' },
+  { kind: 'stage', workflow: 'release', stage: 'try', after: 'start' },
+  { kind: 'describe', workflow: 'release', stage: 'try', text: 'The owner tries it by hand.' },
+  { kind: 'skills', workflow: 'release', stage: 'try', skills: [{ name: 'demo:build' }, { name: 'demo:guard', if: 'the scope names a number' }] },
+  { kind: 'gate', workflow: 'release', stage: 'try', on: true },
+  { kind: 'call', workflow: 'release', stage: 'check', to: 'review', wait: true, on: ['REJECTED=start'], with: { pr: 'the pull request under review' } },
+  { kind: 'no-loop', workflow: 'release', stage: 'check' },
+  { kind: 'call', workflow: 'release', stage: 'check', none: true },
 ];
 export const byHand = [
   ['flow', 'add', 'release'],
@@ -35,6 +42,13 @@ export const byHand = [
   ['flow', 'loop', 'release', 'check', '--rounds', '2'],
   ['flow', 'loop', 'release', 'check', '--on-limit', 'ask'],
   ['flow', 'loop', 'release', 'check', '--tell', 'fix what "check" found, then send it back'],
+  ['flow', 'stage', 'add', 'release', 'try', '--after', 'start'],
+  ['flow', 'set', 'release', 'try', '--description', 'The owner tries it by hand.'],
+  ['flow', 'set', 'release', 'try', '--skill', 'demo:build', '--skill', 'demo:guard=the scope names a number'],
+  ['flow', 'set', 'release', 'try', '--gate'],
+  ['flow', 'call', 'release', 'check', '--to', 'review', '--wait', '--on', 'REJECTED=start', '--with', 'pr=the pull request under review'],
+  ['flow', 'loop', 'release', 'check', '--none'],
+  ['flow', 'call', 'release', 'check', '--none'],
 ];
 
 export async function scratch(t: TestContext) {
@@ -111,7 +125,7 @@ export async function loadView() {
   const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
   const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-layout.ts': layout,
+    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-model.ts': model,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
   const output = {} as { FlowView: View };

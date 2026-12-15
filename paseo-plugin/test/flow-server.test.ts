@@ -71,7 +71,8 @@ test('a page counts as committed only once it is in the last commit', async t =>
   const git = (...args: string[]) => execFileSync('git', ['-C', project, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
   git('init', '-b', 'main');
   const panel = panelServer(project);
-  assert.deepEqual(await panel.read(), { state: 'shown', project: 'project', workflows: [], unreadable: [], committed: [], digests: {} });
+  const { skills: _skills, ...empty } = await panel.read() as Record<string, unknown>;
+  assert.deepEqual(empty, { state: 'shown', project: 'project', workflows: [], unreadable: [], committed: [], digests: {} });
   await panel.act(walk[0]);
   const fresh = await panel.read();
   assert.ok(fresh.state === 'shown');

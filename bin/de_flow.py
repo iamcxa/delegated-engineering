@@ -14,9 +14,11 @@ HELP = """Usage: de flow <command>
   show [--json] [--keep-going] [workflow | root]  print every workflow's stages and lines, or one's
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
-  loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] [root]  set a stage's loop fields and clauses
+  set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [root]  set a stage's description, skills and gate
+  loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]  set a stage's loop fields and clauses, or remove them
   io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]  set a workflow's input and output
-  call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... | --none) [root]  set a stage's hand-off
+  call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]  set a stage's hand-off
+  branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
   check <workflow> [root]  print one line per problem, or ok
   route <workflow> <stage> [root]  print the results a stage may report and where each goes
 
@@ -40,6 +42,14 @@ workflow alone.
            "unreadable": [{"path", "line"}]) and the exit code is 0; with --json a stage's
            "tell" is then only that sentence, never a `tell:` field the stage stores itself
 
+The set command sets each field it is given and leaves the others. --description: one line saying
+what the stage does. --skill, once per skill and in order, states the stage's whole list of skills;
+<name>=<condition> adds the condition under which that skill is used; --no-skills removes the list.
+--gate makes the stage wait for an approval before the card goes on; --no-gate removes that.
+
+The loop command with --none removes the stage's feedback-to, rounds and on-limit, a tell field the
+stage stores, and their clauses in the stage's section.
+
 The io command sets each field it is given and leaves the others. --carries: the card fields a new
 card must have. --from, once per opener: <workflow>/<stage>, person, any, or "outside: <name>".
 --results: the result values a card can end with. --hands-back: what a card leaves when it ends.
@@ -48,7 +58,12 @@ card must have. --from, once per opener: <workflow>/<stage>, person, any, or "ou
 The call command states a stage's whole hand-off each time: the stage opens a card in the --to
 workflow. With --wait it holds until that card ends and reads its result; without it, or with
 --no-wait, it is done once the card is opened. --on, only with --wait, says what a result does: next
-goes on, the name of an earlier stage returns there. --none removes the hand-off.
+goes on, the name of an earlier stage returns there. --with, once per input of the --to workflow,
+states the whole of what the stage passes as key=text; --no-with removes it; with neither, what the
+stage passes is left as it is. --none removes the hand-off and what it passes.
+
+The branch command writes the label of a line the page already holds under transitions: the condition
+under which a card goes from the stage to --to. It refuses a line the page does not hold.
 
 The check command also reports a hand-off whose --to workflow does not exist; whose --to workflow
 has a --from holding neither <workflow>/<stage> of the caller nor any; whose --on names a result
@@ -78,12 +93,14 @@ dates and other symbols, must be quoted. Anything else is refused.
 The page keys description, load, on, inputs and outputs, and a stage's skills, steps and with, also take
 an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
 there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
-a block that does not read is refused like any other. The commands above do not write these keys.
+a block that does not read is refused like any other. Of these keys, set writes a stage's description
+and skills and call writes a stage's with; no command writes load, on, inputs, outputs, steps or a
+workflow's description.
 
 The commands that edit a page do it as a line patch, after reading it with the same reader,
 and write it whole (a temporary file renamed over it) or not at all. Each field loop sets is
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
-stage's section. io and call write fields only. Names are lower case letters, digits and hyphens.
+stage's section. set, io, call and branch write fields only. Names are lower case letters, digits and hyphens.
 A command given the same arguments again changes nothing, except the two that create something,
 which refuse a name that exists.
 
@@ -445,7 +462,8 @@ def read_workflows(root, refused=None):
                 entry["label"] = move["label"]
             lines.append(entry)
         flows.append({"name": page.parent.name, "path": relative, "stages": states, "lines": lines,
-                      "tells": tells_of(text, parsed[0], states), "header": data.get("header", {})})
+                      "tells": tells_of(text, parsed[0], states), "header": data.get("header", {}),
+                      **({"defaults": data["defaults"]} if "defaults" in data else {})})
     return flows
 
 
@@ -461,7 +479,8 @@ def with_tells(flow, only_written):
         if stage["name"] in flow["tells"] and "tell" not in stage:
             stage = dict(stage, tell=flow["tells"][stage["name"]])
         stages.append(stage)
-    return {"name": flow["name"], "path": flow["path"], **flow["header"], "stages": stages, "lines": flow["lines"]}
+    return {"name": flow["name"], "path": flow["path"], **flow["header"],
+            **({"defaults": flow["defaults"]} if "defaults" in flow else {}), "stages": stages, "lines": flow["lines"]}
 
 
 def show(value):
@@ -554,11 +573,14 @@ START_DONE = [{"name": "start", "initial": True}, {"name": "done", "terminal": T
 USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
-    "loop": "usage: de flow loop <workflow> <stage> [--back-to <stage>] [--rounds <n>] "
-            "[--on-limit ask|rethink|close-rejected] [--tell <text>] [root]",
+    "set": "usage: de flow set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... "
+           "[--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]",
+    "loop": "usage: de flow loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] "
+            "[--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]",
     "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
     "call": "usage: de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] "
-            "[--on RESULT=stage|next]... | --none) [root]",
+            "[--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]",
+    "branch": "usage: de flow branch <workflow> <stage> --to <stage> --if <text> [root]",
     "check": "usage: de flow check <workflow> [root]",
     "route": "usage: de flow route <workflow> <stage> [root]",
 }
@@ -748,6 +770,54 @@ def patch_ops(inserts, replaces):
     return [(i, int(i in replaces), inserts.get(i, []) + replaces.get(i, [])) for i in sorted({*inserts, *replaces})]
 
 
+def one_line_text(text, option):
+    if text.splitlines() != [text] or not text.strip() or any(ord(c) < 32 and c != "\t" for c in text):
+        raise Refuse(f"{option} is empty or holds a line break")
+    return text.strip()
+
+
+def entry_op(page, at, removes=(), sets=None):
+    """One edit that rewrites a stage's entry: the keys in removes go, each key in sets is written as its lines."""
+    start, last = page.spans[at]
+    rows, sets, i = [], dict(sets or {}), start
+    while i <= last:
+        match = re.match(r"( *(?:- )?)([\w-]+):", page.lines[i])
+        key = match[2] if match and len(match[1]) == 6 else None
+        if key is None or key not in sets and key not in removes:
+            rows.append(page.lines[i])
+            i += 1
+            continue
+        end = i + 1
+        for j in range(i + 1, last + 1):
+            text = page.lines[j].rstrip("\r\n")
+            if text.strip() and not text.lstrip().startswith("#"):
+                if len(text) - len(text.lstrip(" ")) <= 6:
+                    break
+                end = j + 1
+        if key in sets:
+            first, *rest = sets.pop(key)
+            rows.append(page.line(match[1] + first))
+            rows += [page.line(text) for text in rest]
+        i = end
+    for first, *rest in sets.values():
+        rows.append(page.line("      " + first))
+        rows += [page.line(text) for text in rest]
+    if not rows or not re.match(r" *- ", rows[0]):
+        for k, text in enumerate(rows):
+            if text.strip() and not text.lstrip().startswith("#"):
+                if len(text) - len(text.lstrip(" ")) != 6:
+                    raise Refuse(f"{page.relative}: the stage's entry would not read")
+                rows[k] = "    - " + text[6:]
+                break
+        else:
+            raise Refuse(f"{page.relative}: stage {page.states[at]['name']} would have no field left")
+    return (start, last + 1 - start, rows)
+
+
+def with_stage(page, at, state):
+    return dict(page.data, states=page.states[:at] + [state] + page.states[at + 1:])
+
+
 def write_whole(path, data, replace_mode):
     if replace_mode:
         fd = os.open(path, os.O_RDWR)
@@ -923,14 +993,109 @@ def clause_text(key, value, stage, tell):
     return f"- **{key}:** `{value}`: {sentence}"
 
 
+SKILL_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*")
+
+
+def skill_lines(skills):
+    if all(isinstance(skill, str) for skill in skills):
+        return ["skills: [%s]" % ", ".join(quote(skill) for skill in skills)]
+    out = ["skills:"]
+    for skill in skills:
+        if isinstance(skill, str):
+            out.append(f"        - {quote(skill)}")
+        else:
+            out += [f"        - skill: {quote(skill['skill'])}", f"          if: {quote(skill['if'])}"]
+    return out
+
+
+@guarded
+def flow_set(args):
+    options, positional = parse_args(args, USAGE["set"], ("--description", "--if"), 2, 3, repeated=("--skill",),
+                                     flags=("--no-skills", "--gate", "--no-gate", "--no-if"))
+    if (not options or "--skill" in options and "--no-skills" in options or "--gate" in options and "--no-gate" in options
+            or "--if" in options and "--no-if" in options):
+        raise Refuse(USAGE["set"])
+    name, stage = positional[:2]
+    check_name(name, "workflow name")
+    check_name(stage, "stage name")
+    sets, removes, values = {}, [], {}
+    if "--description" in options:
+        values["description"] = one_line_text(options["--description"], "--description")
+        sets["description"] = [f"description: {quote(values['description'])}"]
+    if "--skill" in options:
+        skills = []
+        for given in options["--skill"]:
+            skill, equals, condition = given.partition("=")
+            if not SKILL_NAME.fullmatch(skill):
+                raise Refuse(f"--skill {quote(given)} is not <name> or <name>=<condition>")
+            skills.append({"skill": skill, "if": one_line_text(condition, "--skill condition")} if equals else skill)
+        named = [skill if isinstance(skill, str) else skill["skill"] for skill in skills]
+        if len(set(named)) != len(named):
+            raise Refuse("--skill names one skill twice")
+        values["skills"] = skills
+        sets["skills"] = skill_lines(skills)
+    if "--gate" in options:
+        values["gate"] = True
+        sets["gate"] = ["gate: true"]
+    if "--if" in options:
+        values["if"] = one_line_text(options["--if"], "--if")
+        sets["if"] = [f"if: {quote(values['if'])}"]
+    page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
+    names = page.names()
+    if stage not in names:
+        raise Refuse(f"no stage {stage} in {page.relative}")
+    at = names.index(stage)
+    state = page.states[at]
+    for key in ("skills", "gate", "if"):
+        if f"--no-{key}" in options and key in state and (key != "gate" or state[key] is True):
+            removes.append(key)
+    for key in list(sets):
+        if key in state and type(state[key]) is type(values[key]) and state[key] == values[key]:
+            del sets[key], values[key]
+    if sets or removes:
+        changed = {**{key: value for key, value in state.items() if key not in removes}, **values}
+        page.save([entry_op(page, at, removes, sets)], with_stage(page, at, changed))
+    return 0
+
+
+def loop_none(page, stage):
+    names = page.names()
+    if stage not in names:
+        raise Refuse(f"no stage {stage} in {page.relative}")
+    at = names.index(stage)
+    state = page.states[at]
+    removes = [key for key in LOOP_KEYS + ("tell",) if key in state]
+    if "feedback-to" not in state and "tell" in removes:
+        removes.remove("tell")
+    ops = [entry_op(page, at, removes)] if removes else []
+    gone = []
+    if stage in page.sections:
+        span = page.section(stage)
+        gone = sorted(i for found in page.clauses(span).values() for i, _ in found)
+        for i in list(gone):
+            first = i - 1 not in gone and i - 1 > span[0] and not page.lines[i - 1].strip()
+            run_end = i
+            while run_end + 1 in gone:
+                run_end += 1
+            if first and (run_end + 1 >= span[1] or not page.lines[run_end + 1].strip()):
+                gone.append(i - 1)
+        ops += [(i, 1, []) for i in sorted(set(gone))]
+    if ops:
+        page.save(ops, with_stage(page, at, {key: value for key, value in state.items() if key not in removes}))
+    return 0
+
+
 @guarded
 def flow_loop(args):
-    options, positional = parse_args(args, USAGE["loop"], ("--back-to", "--rounds", "--on-limit", "--tell"), 2, 3)
-    if not options:
+    options, positional = parse_args(args, USAGE["loop"], ("--back-to", "--rounds", "--on-limit", "--tell"), 2, 3,
+                                     flags=("--none",))
+    if not options or "--none" in options and len(options) > 1:
         raise Refuse(USAGE["loop"])
     name, stage = positional[:2]
     check_name(name, "workflow name")
     check_name(stage, "stage name")
+    if "--none" in options:
+        return loop_none(Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True), stage)
     back_to, rounds = options.get("--back-to"), options.get("--rounds")
     on_limit, tell = options.get("--on-limit"), options.get("--tell")
     if back_to is not None:
@@ -1082,10 +1247,10 @@ def flow_io(args):
 
 @guarded
 def flow_call(args):
-    options, positional = parse_args(args, USAGE["call"], ("--to",), 2, 3, repeated=("--on",),
-                                     flags=("--wait", "--no-wait", "--none"))
+    options, positional = parse_args(args, USAGE["call"], ("--to",), 2, 3, repeated=("--on", "--with"),
+                                     flags=("--wait", "--no-wait", "--none", "--no-with"))
     if "--none" in options and len(options) > 1 or "--none" not in options and "--to" not in options \
-            or "--wait" in options and "--no-wait" in options:
+            or "--wait" in options and "--no-wait" in options or "--with" in options and "--no-with" in options:
         raise Refuse(USAGE["call"])
     name, stage = positional[:2]
     check_name(name, "workflow name")
@@ -1094,6 +1259,16 @@ def flow_call(args):
         check_name(options["--to"], "workflow name")
     if "--on" in options and "--wait" not in options:
         raise Refuse("--on needs --wait")
+    passed = None
+    if "--with" in options:
+        passed = {}
+        for pair in options["--with"]:
+            key, equals, text = pair.partition("=")
+            if not equals or not FIELD_NAME.fullmatch(key):
+                raise Refuse(f"--with {quote(pair)} is not key=text")
+            if key in passed:
+                raise Refuse(f"--with passes {key} twice")
+            passed[key] = one_line_text(text, "--with text")
     page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
     names = page.names()
     if stage not in names:
@@ -1139,6 +1314,28 @@ def flow_call(args):
             replaces[j] = [f"{lead}{key}: {written}" + line[len(line.rstrip("\r\n")):]]
         else:
             inserts.setdefault(end, []).append(page.line(f"      {key}: {written}"))
+    drops_with = "with" in state and ("--none" in options or "--no-with" in options)
+    if drops_with or passed is not None and state.get("with") != passed:
+        block = [] if passed is None else ["with:"] + [f"        {key}: {quote(text)}" for key, text in passed.items()]
+        held = None
+        for j in range(entry_start, entry_last + 1):
+            match = re.match(r"( *(?:- )?)with:", page.lines[j])
+            if match and len(match[1]) == 6:
+                held = (j, match[1])
+                break
+        if held is None:
+            inserts.setdefault(entry_last + 1, []).extend(
+                [page.line("      " + block[0])] + [page.line(text) for text in block[1:]])
+        else:
+            j, lead = held
+            replaces[j] = [page.line(lead + block[0])] + [page.line(text) for text in block[1:]] if block else []
+            for k in range(j + 1, entry_last + 1):
+                text = page.lines[k].rstrip("\r\n")
+                if not text.strip() or text.lstrip().startswith("#"):
+                    continue
+                if len(text) - len(text.lstrip(" ")) <= 6:
+                    break
+                replaces[k] = []
     marker = re.match(r" *- ", page.lines[entry_start])
     if marker and replaces.get(entry_start) == []:
         for k in range(entry_start + 1, entry_last + 1):
@@ -1147,11 +1344,54 @@ def flow_call(args):
                 break
         else:
             raise Refuse(f"{page.relative}: stage {stage} would have no field left")
-        replaces[k] = [marker[0] + text[0].lstrip(" ")]
+        replaces[k] = [marker[0] + text[0].lstrip(" ")] + text[1:]
     if inserts or replaces:
         changed = {**{k: v for k, v in state.items() if k not in CALL_KEYS}, **values}
+        if drops_with:
+            del changed["with"]
+        elif passed is not None:
+            changed["with"] = passed
         page.save(patch_ops(inserts, replaces),
                   dict(page.data, states=page.states[:at] + [changed] + page.states[at + 1:]))
+    return 0
+
+
+@guarded
+def flow_branch(args):
+    options, positional = parse_args(args, USAGE["branch"], ("--to", "--if"), 2, 3)
+    if "--to" not in options or "--if" not in options:
+        raise Refuse(USAGE["branch"])
+    name, stage = positional[:2]
+    check_name(name, "workflow name")
+    check_name(stage, "stage name")
+    check_name(options["--to"], "stage name")
+    label = one_line_text(options["--if"], "--if")
+    page = Page(root_folder(positional[2] if len(positional) > 2 else "."), name, True)
+    moves = page.data.get("transitions", [])
+    at = next((i for i, move in enumerate(moves) if move["from"] == stage and move["to"] == options["--to"]), None)
+    if at is None:
+        raise Refuse(f"{page.relative}: no line from {stage} to {options['--to']} under transitions")
+    if moves[at].get("label") == label:
+        return 0
+    start = last = page.entries["transitions"][at][0] - 1
+    held = None
+    for j in range(start, page.fence):
+        text = page.lines[j].rstrip("\r\n")
+        if not text.strip() or text.lstrip().startswith("#"):
+            continue
+        if j > start and len(text) - len(text.lstrip(" ")) < 6:
+            break
+        last = j
+        match = re.fullmatch(r"( *(?:- )?)label:(?: .*)?", text)
+        if match and held is None:
+            held = (j, match[1], len(text))
+    if held is None:
+        ops = [(last + 1, 0, [page.line(f"      label: {quote(label)}")])]
+    else:
+        j, lead, size = held
+        ops = [(j, 1, [f"{lead}label: {quote(label)}" + page.lines[j][size:]])]
+    changed = moves[:at] + [dict(moves[at], label=label)] + moves[at + 1:]
+    page.save(ops, dict(page.data, transitions=changed))
     return 0
 
 
