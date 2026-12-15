@@ -4,11 +4,27 @@ import { z } from 'zod';
 export const flowNamePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 const name = z.string().regex(flowNamePattern);
 export const roundsPattern = /^[1-9][0-9]*$/;
+export const skillNamePattern = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
+export const fieldNamePattern = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+export const lineBreaks = new RegExp(`[\\n\\r\\v\\f\\x1c-\\x1e\\x85${String.fromCharCode(0x2028, 0x2029)}]`);
+const oneLine = z.string().refine(text => text.trim() !== '' && !lineBreaks.test(text));
 const workspaceId = z.string().min(1).max(200);
 const pageDigests = z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/));
 
+const skillEntry = z.union([z.string(), z.looseObject({ skill: z.string(), if: z.string().optional().catch(undefined) })]);
+const joinEntry = z.looseObject({ uses: z.string(), if: z.string().optional().catch(undefined), at: z.string().optional().catch(undefined) });
+
 export const flowStage = z.looseObject({
   name: z.string(),
+  title: z.string().optional().catch(undefined),
+  if: z.string().optional().catch(undefined),
+  description: z.string().optional().catch(undefined),
+  skills: z.array(skillEntry).optional().catch(undefined),
+  gate: z.boolean().optional().catch(undefined),
+  fresh: z.boolean().optional().catch(undefined),
+  worktree: z.boolean().optional().catch(undefined),
+  initial: z.boolean().optional().catch(undefined),
+  terminal: z.boolean().optional().catch(undefined),
   'feedback-to': z.string().optional().catch(undefined),
   rounds: z.string().regex(roundsPattern).optional().catch(undefined),
   'on-limit': z.string().optional().catch(undefined),
@@ -16,18 +32,30 @@ export const flowStage = z.looseObject({
   calls: z.string().optional().catch(undefined),
   wait: z.boolean().optional().catch(undefined),
   'on-result': z.array(z.string()).optional().catch(undefined),
+  results: z.array(z.string()).optional().catch(undefined),
+  with: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  steps: z.array(joinEntry).optional().catch(undefined),
 });
 export type FlowStage = z.infer<typeof flowStage>;
+
+export const flowLine = z.looseObject({ from: z.string(), to: z.string(), kind: z.string(), label: z.string().optional().catch(undefined) });
+export type FlowLine = z.infer<typeof flowLine>;
 
 export const flowWorkflow = z.object({
   name: z.string(),
   path: z.string(),
   stages: z.array(flowStage),
-  lines: z.array(z.unknown()),
+  lines: z.array(flowLine).catch([]),
   'input-carries': z.array(z.string()).optional().catch(undefined),
   'input-from': z.array(z.string()).optional().catch(undefined),
   'output-results': z.array(z.string()).optional().catch(undefined),
   'output-hands-back': z.string().optional().catch(undefined),
+  description: z.string().optional().catch(undefined),
+  load: z.array(z.unknown()).optional().catch(undefined),
+  on: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  inputs: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  outputs: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  defaults: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 export type FlowWorkflow = z.infer<typeof flowWorkflow>;
 
@@ -48,6 +76,10 @@ export const flowRead = defineRpc({
       committed: z.array(z.string()),
       // sha256 of each listed page's bytes as this listing read them, keyed by its path.
       digests: pageDigests.optional(),
+      // The extensions the project's settings file turns on, by workflow; absent when the project has no settings file.
+      extensions: z.record(z.string(), z.array(z.string())).optional(),
+      // The skills the installed package ships, as a stage's `skills:` names them.
+      skills: z.array(z.string()).optional(),
     }),
   ]),
 });
@@ -60,15 +92,24 @@ export const flowCheck = defineRpc({
 });
 
 const loopTarget = { workflow: name, stage: name };
+export const flowSkill = z.strictObject({ name: z.string().regex(skillNamePattern), if: oneLine.optional() });
+export type FlowSkill = z.infer<typeof flowSkill>;
 export const flowAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('add'), workflow: name }),
-  z.strictObject({ kind: z.literal('stage'), ...loopTarget }),
+  z.strictObject({ kind: z.literal('stage'), ...loopTarget, after: name.optional() }),
   z.strictObject({ kind: z.literal('back-to'), ...loopTarget, to: name }),
   z.strictObject({ kind: z.literal('rounds'), ...loopTarget, rounds: z.string().regex(roundsPattern) }),
-  z.strictObject({ kind: z.literal('on-limit'), ...loopTarget, value: z.enum(['ask', 'close-rejected']) }),
+  z.strictObject({ kind: z.literal('on-limit'), ...loopTarget, value: z.enum(['ask', 'rethink', 'close-rejected']) }),
   z.strictObject({ kind: z.literal('tell'), ...loopTarget, text: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('no-loop'), ...loopTarget }),
+  z.strictObject({ kind: z.literal('describe'), ...loopTarget, text: oneLine }),
+  z.strictObject({ kind: z.literal('skills'), ...loopTarget, skills: z.array(flowSkill) }),
+  z.strictObject({ kind: z.literal('gate'), ...loopTarget, on: z.boolean() }),
+  z.strictObject({ kind: z.literal('if'), ...loopTarget, text: oneLine.optional() }),
+  z.strictObject({ kind: z.literal('branch'), ...loopTarget, to: name, text: oneLine }),
   z.strictObject({ kind: z.literal('io'), workflow: name, carries: z.array(z.string()).optional(), from: z.array(z.string()).optional(), results: z.array(z.string()).optional(), handsBack: z.string().optional() }),
-  z.strictObject({ kind: z.literal('call'), ...loopTarget, to: name.optional(), wait: z.boolean().optional(), on: z.array(z.string()).optional(), none: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal('call'), ...loopTarget, to: name.optional(), wait: z.boolean().optional(), on: z.array(z.string()).optional(), none: z.boolean().optional(),
+    with: z.record(z.string().regex(fieldNamePattern), oneLine).optional(), noWith: z.boolean().optional() }),
 ]);
 export type FlowAction = z.infer<typeof flowAction>;
 

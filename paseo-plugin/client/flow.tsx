@@ -1,72 +1,133 @@
 import { useEffect, useReducer, useRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
+import { Icon } from '@getpaseo/plugin/client/ui';
 import { flowRead, flowSave, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
-import { K, flowTitle, textWide, type Lane, type PlacedLink, type Point } from './flow-layout.ts';
-import { FlowSession, describe, limitWords, type FlowSel } from './flow-session.ts';
+import { LIMITS, atWord, boardOf, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pageOf, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName,
+  troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './flow-model.ts';
+import { FlowSession } from './flow-session.ts';
 
 type PluginTheme = PluginWorkspacePanelProps['theme'];
-type KeyEvent = { nativeEvent: { key: string } };
-type Touch = { nativeEvent: { pageX: number; pageY: number; locationX: number; locationY: number } };
-type Stroke = { w: number; color: string; style: 'solid' | 'dashed' | 'dotted' };
 type Option = [value: string, label: string];
+type Tone = 'line' | 'loop' | 'handoff';
 
 const web = Platform.OS === 'web';
-const same = (a: FlowSel | null, b: FlowSel) => !!a && a.t === b.t && a.wf === b.wf && ('stage' in a ? a.stage : '') === ('stage' in b ? b.stage : '');
+const ICONS: Record<string, string> = {
+  step: 'CircleDot', gate: 'OctagonPause', handoff: 'ExternalLink', hourglass: 'Hourglass', loop: 'RotateCcw', branch: 'Diamond', info: 'Info',
+  warn: 'TriangleAlert', plus: 'Plus', x: 'X', chev: 'ChevronDown', check: 'Check', play: 'CirclePlay', flag: 'Flag', eye: 'Eye', layers: 'Layers',
+  book: 'BookOpen', arrowR: 'ArrowRight', file: 'File', refresh: 'RefreshCw', puzzle: 'Puzzle', sliders: 'SlidersHorizontal',
+};
+
+// The host theme names surfaces and text only; the colours that carry a meaning here (his decision,
+// a hand-off, a return, a warning) are this screen's own, one set for a dark host and one for a light one.
+export function tokensOf(c: PluginTheme['colors']) {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c.surface0);
+  const dark = !hex || (0.299 * parseInt(hex[1], 16) + 0.587 * parseInt(hex[2], 16) + 0.114 * parseInt(hex[3], 16)) < 128;
+  const base = { bg: c.surface0, rail: c.surface1, card: c.surface1, field: c.surface2, border: c.border, fg: c.foreground, muted: c.foregroundMuted,
+    accent: c.accent, onAccent: c.accentForeground, unsaved: c.accent, ok: c.statusSuccess };
+  return dark
+    ? { ...base, dark, strong: '#52525b', line: '#8b8b94', gate: '#f5a524', handoff: '#b39dff', loop: '#3fc7c0', branch: '#f38ec4', warn: '#ff7b72',
+      tintBranch: 'rgba(243,142,196,0.10)', tintGate: 'rgba(245,165,36,0.10)', tintHandoff: 'rgba(179,157,255,0.10)', tintWarn: 'rgba(255,123,114,0.10)', tintOk: 'rgba(62,207,142,0.10)', scrim: 'rgba(0,0,0,0.45)' }
+    : { ...base, dark, strong: '#b8b8b3', line: '#85858c', gate: '#a8530a', handoff: '#6d3fd6', loop: '#0f7069', branch: '#b4175a', warn: '#c22a2a',
+      tintBranch: 'rgba(180,23,90,0.07)', tintGate: 'rgba(180,83,9,0.08)', tintHandoff: 'rgba(109,63,214,0.07)', tintWarn: 'rgba(194,42,42,0.07)', tintOk: 'rgba(20,122,58,0.08)', scrim: 'rgba(0,0,0,0.25)' };
+}
+
+const METHODS = ['wave', 'arc'];
+const methodWord = (name: string) => { const id = name.split(':').at(-1) ?? name; return id.charAt(0).toUpperCase() + id.slice(1); };
 
 export function FlowView({ theme, session }: { theme: PluginTheme; session: FlowSession }) {
-  const c = theme.colors;
+  const t = tokensOf(theme.colors);
   const { ui, read } = session;
   const locked = session.locked;
+  const narrow = session.narrow;
   const font = web ? { fontFamily: 'system-ui' } : {};
-  const text = { ...font, color: c.foreground, fontSize: 13, lineHeight: 19 } as const;
-  const small = { ...text, fontSize: 12, lineHeight: 16 } as const;
-  const muted = { ...small, color: c.foregroundMuted } as const;
-  const strong = { ...text, fontWeight: '600' } as const;
-  const ink: Stroke = { w: 1.5, color: c.foreground, style: 'solid' };
+  const mono = web ? { fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace' } : { fontFamily: 'Menlo' };
+  const text = { ...font, color: t.fg, fontSize: 13, lineHeight: 19 } as const;
+  const small = { ...text, fontSize: 12, lineHeight: 17 } as const;
+  const muted = { ...small, color: t.muted } as const;
+  const raw = { ...muted, ...mono } as const;
   const abs = { position: 'absolute' } as const;
-  const escape = (event: KeyEvent) => { if (event.nativeEvent.key === 'Escape') session.escape(); };
+  const row = { flexDirection: 'row', alignItems: 'center' } as const;
+  const clip = (value: string) => (web ? ({ clipPath: value } as object) : {});
 
-  const button = (id: string, label: string, onPress: () => unknown, kind: 'plain' | 'primary' | 'off' = 'plain', size: 'sm' | 'md' | 'lg' = 'md', bold = false) => (
-    <Pressable key={id} testID={id} disabled={kind === 'off' || locked} accessibilityRole="button" onPress={() => onPress()}
-      style={{ minHeight: size === 'lg' ? 36 : 28, justifyContent: 'center', borderWidth: 1.5, borderRadius: 99, paddingHorizontal: size === 'sm' ? 12 : 14,
-        borderColor: kind === 'off' ? c.border : c.foreground, borderStyle: kind === 'off' ? 'dashed' : 'solid', backgroundColor: kind === 'primary' ? c.foreground : c.surface0 }}>
-      <Text numberOfLines={1} style={{ ...(size === 'sm' ? small : text), fontSize: size === 'lg' ? 14 : size === 'sm' ? 12 : 13, fontWeight: bold ? '600' : '400', color: kind === 'primary' ? c.surface0 : kind === 'off' ? c.foregroundMuted : c.foreground }}>{label}</Text>
-    </Pressable>
+  const icon = (name: string, color: string = t.muted, size = 14) => <Icon name={ICONS[name]} size={size} color={color} />;
+  const dot = (id: string | undefined, size = 8, style: object = {}) => <View testID={id} pointerEvents="none" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: t.unsaved, ...style }} />;
+  const press = (id: string, onPress: () => unknown, child: ReactNode, style: object = {}, disabled = false) => (
+    <Pressable key={id} testID={id} disabled={disabled} accessibilityRole="button" onPress={() => onPress()} style={style}>{child}</Pressable>
   );
-  const underlined = (id: string, label: string, onPress: () => unknown) => (
-    <Pressable key={id} testID={id} disabled={locked} accessibilityRole="button" onPress={() => onPress()}><Text style={{ ...text, textDecorationLine: 'underline' }}>{label}</Text></Pressable>
-  );
-  const dot = (id: string, on: boolean, place: object = {}) => on && <View key={id} testID={id} pointerEvents="none" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.statusWarning, ...place }} />;
-  const corner = { ...abs, top: -5, right: -5 } as const;
-  const tag = (label: string, attn = false, id?: string) => (
-    <View testID={id} style={{ borderWidth: attn ? 2 : 1, borderColor: attn ? c.foreground : c.foregroundMuted, borderRadius: 3, paddingHorizontal: 5, backgroundColor: c.surface0, alignSelf: 'flex-start' }}>
-      <Text numberOfLines={1} style={{ ...small, lineHeight: 17, color: attn ? c.foreground : c.foregroundMuted, fontWeight: attn ? '600' : '400' }}>{label}</Text>
+  const btn = (id: string, label: string, onPress: () => unknown, kind: 'plain' | 'primary' = 'plain', disabled = false) => press(id, onPress,
+    <Text numberOfLines={1} style={{ ...text, fontWeight: kind === 'primary' ? '600' : '400', color: kind === 'primary' ? t.onAccent : t.fg }}>{label}</Text>,
+    { borderWidth: 1, borderRadius: 8, paddingVertical: 5, paddingHorizontal: 14, borderColor: kind === 'primary' ? t.accent : t.strong,
+      backgroundColor: kind === 'primary' ? t.accent : 'transparent', opacity: disabled ? 0.45 : 1 }, disabled || locked);
+  const iconBtn = (id: string, name: string | null, label: string, onPress: () => unknown) => press(id, onPress,
+    <View style={{ ...row, gap: 4 }}>{name && icon(name, t.muted, 13)}<Text numberOfLines={1} style={muted}>{label}</Text></View>,
+    { borderWidth: 1, borderColor: t.border, borderRadius: 6, paddingVertical: 2, paddingHorizontal: 6 });
+  const link = (id: string, label: string, onPress: () => unknown, color: string = t.accent) => press(id, onPress, <Text style={{ ...small, color, textDecorationLine: 'underline' }}>{label}</Text>);
+  const chip = (label: string, color: string, tint: string, name?: string, id?: string) => (
+    <View testID={id} style={{ ...row, gap: 4, borderRadius: 999, paddingHorizontal: 7, backgroundColor: tint, alignSelf: 'flex-start' }}>
+      {name && icon(name, color, 12)}<Text numberOfLines={1} style={{ ...small, lineHeight: 18, color }}>{label}</Text>
     </View>
   );
-  const ring = (on: boolean, gap = 5, radius = 12) => on && <View pointerEvents="none" style={{ ...abs, left: -gap, top: -gap, right: -gap, bottom: -gap, borderWidth: 3, borderColor: c.foreground, borderRadius: radius }} />;
-  const pin = (key: string, x: number, y: number, label: string, child: ReactNode) => {
-    const wide = textWide(label) + 80;
-    return <View key={key} pointerEvents="box-none" style={{ ...abs, left: x - wide / 2, top: y - 14, width: wide, height: 28, alignItems: 'center', justifyContent: 'center' }}>{child}</View>;
+  const input = (key: string, current: string, commit: () => unknown, placeholder: string, code = false) => (
+    <View>
+      <TextInput testID={`in-${key}`} value={session.typed(key, current)} editable={!locked} placeholder={placeholder} placeholderTextColor={t.muted}
+        onChangeText={value => session.type(key, value)} onBlur={() => commit()} onSubmitEditing={() => commit()}
+        style={{ ...(code ? { ...small, ...mono } : text), borderWidth: 1, borderColor: ui.errors[key] ? t.warn : t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }} />
+      {!!ui.errors[key] && <Text testID={`err-${key}`} style={{ ...small, color: t.warn, marginTop: 3 }}>{ui.errors[key]}</Text>}
+    </View>
+  );
+  // A picker drawn in place: the button, and under it the choices while it is open.
+  const dropdown = (id: string, value: string, options: Option[], pick: (value: string) => unknown, flags: { changed?: boolean; missing?: boolean } = {}) => {
+    const open = ui.menu === id;
+    const label = options.find(option => option[0] === value)?.[1] ?? value;
+    return (
+      <View key={id} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
+        {press(`${id}-open`, () => session.toggleMenu(id),
+          <View style={{ ...row, gap: 6 }}><Text numberOfLines={1} style={{ ...text, flexShrink: 1 }}>{label}</Text>{flags.changed && dot(`${id}-changed`, 7)}{icon('chev', t.muted, 12)}</View>,
+          { borderWidth: flags.missing ? 2 : 1, borderColor: flags.missing ? t.warn : open ? t.accent : t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 2, paddingHorizontal: 8 }, locked)}
+        {open && <View testID={`${id}-list`} style={{ marginTop: 4, borderWidth: 1, borderColor: t.strong, borderRadius: 8, backgroundColor: t.card, padding: 4 }}>
+          {options.map(([option, name]) => press(`${id}-opt-${option}`, () => pick(option),
+            <View style={{ ...row, gap: 6 }}><View style={{ width: 14 }}>{option === value && icon('check', t.fg, 12)}</View><Text style={text}>{name}</Text></View>,
+            { borderRadius: 6, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: option === value ? t.field : 'transparent' }))}
+        </View>}
+      </View>
+    );
   };
+  const seg = (items: [id: string, label: string, on: boolean, pick: () => unknown, gate?: boolean][]) => (
+    <View style={{ ...row, alignSelf: 'flex-start', borderWidth: 1, borderColor: t.line, borderRadius: 8, overflow: 'hidden' }}>
+      {items.map(([id, label, on, pick, gate], index) => press(id, pick,
+        <View style={{ ...row, gap: 4 }}>{gate && icon('gate', on ? t.gate : t.muted, 13)}<Text style={{ ...text, color: on ? (gate ? t.gate : t.fg) : t.muted, fontWeight: on ? '600' : '400' }}>{label}</Text></View>,
+        { paddingVertical: 4, paddingHorizontal: 12, borderLeftWidth: index ? 1 : 0, borderLeftColor: t.line, backgroundColor: on ? (gate ? t.tintGate : t.field) : 'transparent',
+          ...(on ? { borderWidth: 2, borderColor: gate ? t.gate : t.line, borderLeftWidth: 2, borderLeftColor: gate ? t.gate : t.line } : {}) }, locked))}
+    </View>
+  );
+  const section = (id: string, label: string, children: ReactNode, changed = false) => (
+    <View key={id} testID={`sec-${id}`} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, gap: 6 }}>
+      <View style={{ ...row, gap: 6 }}><Text style={muted}>{label}</Text>{changed && dot(`sec-${id}-changed`)}</View>
+      {children}
+    </View>
+  );
+  const hint = (value: string, color: string = t.muted) => <Text style={{ ...small, color }}>{value}</Text>;
+  const readOnly = (rows: ReactNode) => <View style={{ borderRadius: 8, backgroundColor: t.field, paddingVertical: 8, paddingHorizontal: 10, gap: 4 }}>{rows}</View>;
+  const fact = (label: string) => <View key={label} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 }}><Text style={muted}>{label}</Text></View>;
 
-  function line(key: string, points: Point[], stroke: Stroke, press?: () => void, hitId?: string) {
+  // A polyline of level and upright runs with rounded corners, drawn with borders, and an arrowhead on its last point.
+  function line(key: string, points: Pt[], tone: Tone, faint = false, wide = 1.5, arrow = true) {
+    const color = tone === 'loop' ? t.loop : tone === 'handoff' ? t.handoff : t.line;
+    const style = tone === 'loop' ? 'dashed' : 'solid';
     const path = points.filter((point, index) => index === 0 || point[0] !== points[index - 1][0] || point[1] !== points[index - 1][1]);
     const out: ReactNode[] = [];
-    const half = stroke.w / 2;
-    const long = (a: Point, b: Point) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+    const half = wide / 2;
+    const long = (a: Pt, b: Pt) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
     const round = path.map((point, index) => (index === 0 || index === path.length - 1 ? 0 : Math.min(8, long(path[index - 1], point) / 2, long(point, path[index + 1]) / 2)));
+    const look = { borderColor: color, borderStyle: style, opacity: faint ? 0.75 : 1 } as const;
     for (let i = 0; i < path.length - 1; i += 1) {
       const [a, b] = [path[i], path[i + 1]];
       const level = a[1] === b[1];
       const from = level ? Math.min(a[0], b[0]) + (a[0] < b[0] ? round[i] : round[i + 1]) : Math.min(a[1], b[1]) + (a[1] < b[1] ? round[i] : round[i + 1]);
       const size = Math.max(0, long(a, b) - round[i] - round[i + 1]);
-      const box = level ? { left: from, top: a[1] - half, width: size, height: 0, borderTopWidth: stroke.w } : { left: a[0] - half, top: from, width: 0, height: size, borderLeftWidth: stroke.w };
-      out.push(<View key={`${key}-s${i}`} testID={i === 0 && hitId ? `${hitId}-line` : undefined} pointerEvents="none" style={{ ...abs, ...box, borderColor: stroke.color, borderStyle: stroke.style }} />);
-      if (press) {
-        out.push(<Pressable key={`${key}-h${i}`} testID={i === 0 ? hitId : undefined} disabled={locked} accessibilityRole="button" onPress={press}
-          style={{ ...abs, ...(level ? { left: from, top: a[1] - 7, width: size, height: 14 } : { left: a[0] - 7, top: from, width: 14, height: size }) }} />);
-      }
+      const box = level ? { left: from, top: a[1] - half, width: size, height: 0, borderTopWidth: wide } : { left: a[0] - half, top: from, width: 0, height: size, borderLeftWidth: wide };
+      out.push(<View key={`${key}-s${i}`} pointerEvents="none" style={{ ...abs, ...box, ...look }} />);
     }
     for (let i = 1; i < path.length - 1; i += 1) {
       const r = round[i];
@@ -74,830 +135,633 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       const [a, b, n] = [path[i - 1], path[i], path[i + 1]];
       const beside = a[1] === b[1] ? a : n, above = a[1] === b[1] ? n : a;
       const leftward = beside[0] < b[0], upward = above[1] < b[1];
-      out.push(<View key={`${key}-c${i}`} pointerEvents="none" style={{ ...abs, left: leftward ? b[0] - r : b[0] - half, top: upward ? b[1] - r : b[1] - half, width: r + half, height: r + half,
-        borderColor: stroke.color, borderStyle: stroke.style,
-        ...(leftward ? { borderRightWidth: stroke.w } : { borderLeftWidth: stroke.w }), ...(upward ? { borderBottomWidth: stroke.w } : { borderTopWidth: stroke.w }),
+      out.push(<View key={`${key}-c${i}`} pointerEvents="none" style={{ ...abs, left: leftward ? b[0] - r : b[0] - half, top: upward ? b[1] - r : b[1] - half, width: r + half, height: r + half, ...look,
+        ...(leftward ? { borderRightWidth: wide } : { borderLeftWidth: wide }), ...(upward ? { borderBottomWidth: wide } : { borderTopWidth: wide }),
         ...(leftward && upward ? { borderBottomRightRadius: r } : leftward ? { borderTopRightRadius: r } : upward ? { borderBottomLeftRadius: r } : { borderTopLeftRadius: r }) }} />);
     }
-    const [tail, tip] = [path[path.length - 2], path[path.length - 1]];
-    if (tail && tip) out.push(head(`${key}-a`, tip, tip[0] > tail[0] ? 'right' : tip[0] < tail[0] ? 'left' : tip[1] > tail[1] ? 'down' : 'up', stroke.color));
+    if (arrow && path.length > 1) {
+      const [a, b] = [path[path.length - 2], path[path.length - 1]];
+      const clear = { borderColor: 'transparent', width: 0, height: 0, opacity: faint ? 0.75 : 1 } as const;
+      const head = a[0] === b[0]
+        ? (b[1] > a[1] ? { left: b[0] - 4.5, top: b[1] - 6, borderLeftWidth: 4.5, borderRightWidth: 4.5, borderTopWidth: 7, borderTopColor: color }
+          : { left: b[0] - 4.5, top: b[1] - 1, borderLeftWidth: 4.5, borderRightWidth: 4.5, borderBottomWidth: 7, borderBottomColor: color })
+        : (b[0] > a[0] ? { left: b[0] - 6, top: b[1] - 4.5, borderTopWidth: 4.5, borderBottomWidth: 4.5, borderLeftWidth: 7, borderLeftColor: color }
+          : { left: b[0] - 1, top: b[1] - 4.5, borderTopWidth: 4.5, borderBottomWidth: 4.5, borderRightWidth: 7, borderRightColor: color });
+      out.push(<View key={`${key}-a`} pointerEvents="none" style={{ ...abs, ...clear, ...head }} />);
+    }
     return out;
   }
-  function head(key: string, [x, y]: Point, to: 'right' | 'left' | 'down' | 'up', color: string) {
-    const clear = 'transparent';
-    const shape = to === 'right' ? { left: x - 9, top: y - 5, borderTopWidth: 5, borderBottomWidth: 5, borderLeftWidth: 9, borderTopColor: clear, borderBottomColor: clear, borderLeftColor: color }
-      : to === 'left' ? { left: x, top: y - 5, borderTopWidth: 5, borderBottomWidth: 5, borderRightWidth: 9, borderTopColor: clear, borderBottomColor: clear, borderRightColor: color }
-        : to === 'down' ? { left: x - 5, top: y - 9, borderLeftWidth: 5, borderRightWidth: 5, borderTopWidth: 9, borderLeftColor: clear, borderRightColor: clear, borderTopColor: color }
-          : { left: x - 5, top: y, borderLeftWidth: 5, borderRightWidth: 5, borderBottomWidth: 9, borderLeftColor: clear, borderRightColor: clear, borderBottomColor: color };
-    return <View key={key} pointerEvents="none" style={{ ...abs, width: 0, height: 0, ...shape }} />;
-  }
 
-  const plan = session.layout;
-  const marks = session.marks;
-  const problems = session.problems;
-  const lowz = ui.k < 0.8;
-  const sel = ui.sel;
-  const marked = (wf: string, stage: string, ...fields: string[]) => marks.has(`${wf}/${stage}`) || fields.some(field => marks.has(`${wf}/${stage}/${field}`));
-  const related = (link: PlacedLink) => !sel || (sel.t === 'stage' || sel.t === 'link' ? link.wf === sel.wf && link.stage === sel.stage
-    : sel.t === 'in' ? link.to === sel.wf : sel.t === 'out' ? link.wf === sel.wf || (link.to === sel.wf && link.wait) : sel.t === 'wf' ? link.wf === sel.wf || link.to === sel.wf : false);
-  const carried = (flow: FlowWorkflow) => `進來：${(flow['input-carries'] ?? []).join('、') || '沒有'}`;
-  const handed = (flow: FlowWorkflow) => `出去：${flow['output-hands-back'] ?? '沒有'}`;
-  const open = (flow: FlowWorkflow) => (flow['input-from'] ?? []).includes('any');
-  const outside = (flow: FlowWorkflow) => (flow['input-from'] ?? []).filter(who => who.startsWith('outside:')).map(who => who.slice(8).trim());
-  const chip = (id: string, label: string, picked: boolean, onPress: () => void, lines = 2) => (
-    <Pressable testID={id} disabled={locked} accessibilityRole="button" onPress={onPress}
-      style={{ borderWidth: 1, borderColor: c.foregroundMuted, borderRadius: 4, paddingVertical: 2, paddingHorizontal: 5, backgroundColor: c.surface2, flexShrink: 1 }}>
-      <Text numberOfLines={lines} style={small}>{label}</Text>
-      {ring(picked, 4, 7)}
-    </Pressable>
+  /* ---------- states with no flow to draw ---------- */
+  const centred = (id: string, head: string, body: string, action?: ReactNode, art?: ReactNode) => (
+    <View testID={id} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <View style={{ maxWidth: 440, alignItems: 'center', gap: 8 }}>
+        {art}
+        <Text style={{ ...text, fontSize: 18, lineHeight: 24, fontWeight: '600', textAlign: 'center' }}>{head}</Text>
+        <Text style={{ ...text, color: t.muted, textAlign: 'center' }}>{body}</Text>
+        {action}
+      </View>
+    </View>
   );
+  const frame = (children: ReactNode) => <View testID="flow-screen" onLayout={event => session.setWidth(event.nativeEvent.layout.width)} style={{ flex: 1, minHeight: 0, backgroundColor: t.bg }}>{children}</View>;
+  if (!read) return frame(centred('flow-loading', session.failed ? '讀不到流程' : '正在讀流程…', session.failed ? '沒有讀到這個專案的流程頁。' : '', session.failed ? btn('flow-retry', '再讀一次', () => session.load()) : undefined));
+  if (read.state === 'no-workspace') return frame(centred('flow-no-workspace', '這個工作區沒有專案資料夾', '流程頁放在專案的 docs/ 底下；這個工作區沒有對應的資料夾，所以沒有東西可以畫。'));
+  if (read.state === 'no-tool') {
+    return frame(centred('flow-no-tool', '找不到讀寫流程頁的工具', read.why === 'absent' ? '外掛資料夾旁邊沒有它的工具。這個外掛要連同整個套件一起安裝。'
+      : read.why === 'unusable' ? '工具在，但不能執行。請檢查它的執行權限。' : '從 Paseo 的外掛清單認不出這個外掛裝在哪裡，所以找不到工具。'));
+  }
+  if (read.state === 'refused') return frame(centred('flow-refused', '讀不到這個專案的流程', 'docs/ 底下的流程頁現在讀不出來。頁面修好後再讀一次。', btn('flow-retry', '再讀一次', () => session.load())));
 
-  function lane(item: Lane) {
-    const flow = item.flow, id = flow.name, top = item.T;
-    const pick = (next: FlowSel) => () => session.select(next);
-    const name = (
-      <Pressable testID={`flow-lane-name-${id}`} disabled={locked} accessibilityRole="button" onPress={pick({ t: 'wf', wf: id })} style={{ alignSelf: 'flex-start' }}>
-        <Text numberOfLines={1} style={{ ...strong, fontSize: lowz ? 26 : 13.5, lineHeight: lowz ? 32 : 19 }}>{id}</Text>
-        {ring(same(sel, { t: 'wf', wf: id }), 3, 5)}
-      </Pressable>
-    );
-    if (!item.open) {
-      return { bed: null, nodes: (
-        <View key={id} testID={`flow-lane-${id}`} style={{ ...abs, left: K.LX, top, width: K.HEADW, height: K.HEADH, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, backgroundColor: c.surface0,
-          flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10 }}>
-          {name}
-          {!lowz && chip(`flow-in-${id}`, carried(flow), same(sel, { t: 'in', wf: id }), pick({ t: 'in', wf: id }), 1)}
-          {open(flow) && tag('接受任何人')}
-          {tag(`${flow.stages.length} 個階段`)}
-          {!lowz && chip(`flow-out-${id}`, handed(flow), same(sel, { t: 'out', wf: id }), pick({ t: 'out', wf: id }), 1)}
-          <View style={{ flex: 1 }} />
-          {button(`flow-toggle-${id}`, '打開這個流程 ▾', () => session.toggle(id), 'plain', 'sm')}
-          {dot(`flow-dot-lane-${id}`, marks.has(id), corner)}
+  const flows = session.workflows;
+  const flow = session.flow;
+  const graph = flow ? session.graph(flow) : undefined;
+  const empty = !flows.length && !session.unreadable.length;
+  const overview = ui.flow === 'overview';
+  const selected = ui.sel?.t === 'step' ? session.stage : undefined;
+  const sheetOpen = !!flow && !!ui.sel && (ui.sel.t === 'flow' || !!selected);
+  const title = (name: string) => stageName(ui.flow, name);
+
+  /* ---------- top bar and rail ---------- */
+  const troubleSwitch = press('trouble-toggle', () => session.toggleTrouble(),
+    <View style={{ ...row, gap: 8 }}>
+      <View style={{ width: 28, height: 16, borderRadius: 8, backgroundColor: ui.trouble ? t.accent : t.line }}>
+        <View style={{ ...abs, top: 2, left: ui.trouble ? 14 : 2, width: 12, height: 12, borderRadius: 6, backgroundColor: ui.trouble ? t.onAccent : t.card }} />
+      </View>
+      <Text style={small}>{narrow ? '出問題時' : '顯示出問題時的處理'}</Text>
+    </View>,
+    { borderWidth: 1, borderColor: t.border, borderRadius: 999, paddingVertical: 5, paddingLeft: 6, paddingRight: 10, opacity: flows.length ? 1 : 0.45 }, !flows.length);
+  const current = empty ? '還沒有流程' : overview ? '整體' : flowName(ui.flow);
+  const top = (
+    <View testID="flow-top" style={{ ...row, height: 48, gap: narrow ? 8 : 12, paddingHorizontal: 16, backgroundColor: t.rail, borderBottomWidth: 1, borderBottomColor: t.border }}>
+      {narrow ? press('flow-menu-button', () => session.toggleFlowMenu(), <View style={{ ...row, gap: 6 }}><Text style={{ ...text, fontWeight: '600' }}>{current}</Text>{icon('chev', t.muted, 12)}</View>,
+        { borderWidth: 1, borderColor: t.border, backgroundColor: t.card, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10 })
+        : <><Text style={{ ...text, fontSize: 15, fontWeight: '600' }}>流程</Text><Text style={muted}>{read.project}</Text></>}
+      <View style={{ flex: 1 }} />
+      {troubleSwitch}
+      {narrow && iconBtn('legend-button', 'info', '圖例', () => session.toggleLegend())}
+    </View>
+  );
+  const warnRow = (name: string, value: string, fix?: () => unknown) => (
+    <View style={{ flexDirection: 'row', gap: 6, marginTop: 2 }}>
+      <View style={{ marginTop: 2 }}>{icon('warn', t.warn, 13)}</View>
+      <Text style={{ ...small, color: t.warn, flex: 1 }}>{value}{fix ? ' ' : ''}{fix && <Text testID={`fix-${name}`} onPress={() => fix()} style={{ textDecorationLine: 'underline' }}>去補</Text>}</Text>
+    </View>
+  );
+  const flowRow = (item: FlowWorkflow) => {
+    const itemGraph = session.graph(item), on = ui.flow === item.name;
+    return press(`rail-${item.name}`, () => session.openFlow(item.name),
+      <View>
+        {on && <View style={{ ...abs, left: -10, top: 1, bottom: 1, width: 3, borderRadius: 2, backgroundColor: t.fg }} />}
+        <View style={{ ...row, gap: 8 }}>
+          <Text style={{ ...text, fontSize: 14, fontWeight: '600', flex: 1, ...(flowHasName(item.name) ? {} : mono) }}>{flowName(item.name)}</Text>
+          {flowHasName(item.name) && <Text style={raw}>{item.name}</Text>}
         </View>
-      ) };
-    }
-    const mid = top + K.TOP + K.SH / 2, under = top + K.TOP + K.SH, count = flow.stages.length;
-    const names = flow.stages.map(stage => stage.name);
-    const out: ReactNode[] = [];
-    const bed = (<View key={id} testID={`flow-lane-${id}`} pointerEvents="none" style={{ ...abs, left: K.LX, top, width: plan.RX - K.LX, height: item.H, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface2 }} />);
-    const hits: { span: number; node: ReactNode }[] = [];
-    if (count) out.push(...line('enter', [[K.LX + K.HW, mid], [item.xs[0], mid]], ink));
-    flow.stages.forEach((stage, j) => {
-      const box = item.pos[j], last = j === count - 1;
-      const dashed: Stroke = { ...ink, color: c.foregroundMuted, style: 'dashed' };
-      if (last) out.push(...line(`leave-${j}`, [[box.x + box.w, mid], [item.chip.x, mid]], ink));
-      else if (j === count - 2) out.push(...line(`order-${j}`, [[box.x + box.w, mid], [item.slotX, mid]], dashed), ...line(`slot-${j}`, [[item.slotX + 30, mid], [item.xs[count - 1], mid]], dashed));
-      else out.push(...line(`order-${j}`, [[box.x + box.w, mid], [item.xs[j + 1], mid]], ink));
-      const back = stage['feedback-to'] === undefined ? -1 : names.indexOf(stage['feedback-to']);
-      if (back >= 0) {
-        const from = box.x + K.SW * 0.78, to = item.pos[back].x + K.SW * 0.22, centre = (from + to) / 2;
-        const open = problems.some(problem => problem.wf === id && problem.stage === stage.name && problem.kind === 'ret');
-        const picked = same(sel, { t: 'ret', wf: id, stage: stage.name });
-        const near = !sel || (sel.wf === id && 'stage' in sel && sel.stage === stage.name);
-        const w = picked ? 4.5 : open ? 2.5 : 1.5, color = open || near ? c.foreground : c.border;
-        hits.push({ span: from - to, node:
-          <Pressable key={`arc-${j}`} testID={`flow-arc-${id}-${stage.name}`} disabled={locked} accessibilityRole="button" accessibilityLabel={`${stage.name} 不過就退回 ${stage['feedback-to']}`}
-            onPress={pick({ t: 'ret', wf: id, stage: stage.name })}
-            style={{ ...abs, left: to - w / 2, top: under + 9, width: from - to + w, height: 12, borderLeftWidth: w, borderRightWidth: w, borderBottomWidth: w, borderColor: color,
-              borderStyle: open ? 'dashed' : 'solid', borderBottomLeftRadius: 12, borderBottomRightRadius: 12 }} /> });
-        out.push(
-          <View key={`arc-from-${j}`} pointerEvents="none" style={{ ...abs, left: from - w / 2, top: under, width: 0, height: 9, borderLeftWidth: w, borderColor: color, borderStyle: open ? 'dashed' : 'solid' }} />,
-          head(`arc-tip-${j}`, [to, under], 'up', color),
-        );
-        if (open) out.push(pin(`arc-open-${j}`, centre, under + 20, '⚠ 退回線還沒答完', <Pressable testID={`flow-problem-${id}-${stage.name}`} disabled={locked} accessibilityRole="button" onPress={pick({ t: 'ret', wf: id, stage: stage.name })}>{tag('⚠ 退回線還沒答完', true)}</Pressable>));
-        if (picked) {
-          const label = `退回 ${stage['feedback-to']}`;
-          out.push(pin(`arc-label-${j}`, centre, under + (open ? 46 : 36), label, <View testID={`flow-arc-label-${id}-${stage.name}`} style={{ borderWidth: 2, borderColor: c.foreground, borderRadius: 3, paddingHorizontal: 6, backgroundColor: c.surface0 }}><Text numberOfLines={1} style={small}>{label}</Text></View>));
-        }
-        out.push(dot(`flow-dot-arc-${id}-${stage.name}`, marked(id, stage.name, 'ret', 'max', 'lim', 'tell'), { ...abs, left: to + 9, top: under + 11 }));
-      }
-      if (problems.some(problem => problem.wf === id && problem.stage === stage.name && problem.kind === 'res')) {
-        out.push(pin(`res-open-${j}`, box.x + K.SW / 2, under + 14, '⚠ 退回線還沒答完', <Pressable testID={`flow-problem-${id}-${stage.name}`} disabled={locked} accessibilityRole="button" onPress={pick({ t: 'stage', wf: id, stage: stage.name })}>{tag('⚠ 退回線還沒答完', true)}</Pressable>));
-      }
-      for (const link of item.out.filter(other => other.stage === stage.name)) {
-        const port = link.port!;
-        out.push(<View key={`tie-${link.id}`} pointerEvents="none" style={{ ...abs, left: Math.min(box.x + box.w / 2, port.cx), top: under, width: Math.abs(port.cx - (box.x + box.w / 2)) + 1.5, height: port.y - under,
-          borderLeftWidth: 1.5, borderColor: c.foregroundMuted, borderStyle: 'dashed' }} />);
-      }
-      out.push(
-        <Pressable key={`stage-${j}`} testID={`flow-stage-${id}-${stage.name}`} disabled={locked} accessibilityRole="button" onPress={pick({ t: 'stage', wf: id, stage: stage.name })}
-          style={{ ...abs, left: box.x, top: box.y, width: box.w, height: box.h, flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: c.foreground, borderRadius: 10, backgroundColor: c.surface0, paddingHorizontal: 7 }}>
-          <Text numberOfLines={1} accessibilityLabel={stage.name} style={{ ...strong, lineHeight: 15, flexShrink: 1 }}>{stage.name}</Text>
-          {[-5, box.w - 6.5].map(left => <View key={left} pointerEvents="none" style={{ ...abs, left, top: box.h / 2 - 5.5, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: c.foreground, backgroundColor: c.surface0 }} />)}
-          {ring(same(sel, { t: 'stage', wf: id, stage: stage.name }))}
-          {dot(`flow-dot-stage-${id}-${stage.name}`, marked(id, stage.name, 'ret', 'max', 'lim', 'tell'), corner)}
-        </Pressable>,
-      );
-    });
-    // Arcs ending on one stage share their left end: the longer is drawn first so each shorter one stays clickable above it.
-    out.unshift(...hits.sort((a, b) => b.span - a.span).map(hit => hit.node));
-    if (count) {
-      out.push(
-        <Pressable key="slot" testID={`flow-slot-${id}`} disabled={locked} accessibilityRole="button" accessibilityLabel="新增階段" onPress={() => session.openDialog('stage', id)}
-          style={{ ...abs, left: item.slotX, top: top + K.TOP, width: 30, height: K.SH, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.foregroundMuted, borderRadius: 8, backgroundColor: c.surface0 }}>
-          <Text style={{ ...text, fontSize: 14, color: c.foregroundMuted }}>＋</Text>
-        </Pressable>,
-      );
-    }
-    out.push(
-      <Pressable key="out" testID={`flow-out-${id}`} disabled={locked} accessibilityRole="button" onPress={pick({ t: 'out', wf: id })}
-        style={{ ...abs, left: item.chip.x, top: item.chip.y, width: item.chip.w, height: item.chip.h, justifyContent: 'center', borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, backgroundColor: c.surface0, paddingVertical: 4, paddingHorizontal: 7 }}>
-        <Text numberOfLines={3} style={small}>{handed(flow)}</Text>
-        {ring(same(sel, { t: 'out', wf: id }), 5, 12)}
-      </Pressable>,
-    );
-    const outer = outside(flow)[0];
-    if (outer !== undefined && count && !lowz) {
-      const at = { t: 'outside', wf: id, name: outer } as const;
-      out.push(
-        <Pressable key="outside" testID={`flow-outside-${id}`} disabled={locked} accessibilityRole="button" onPress={pick(at)}
-          style={{ ...abs, left: item.xs[0], top: top + 8, height: 22, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.foreground, borderRadius: 99, backgroundColor: c.surface0, paddingHorizontal: 10 }}>
-          <Text numberOfLines={1} style={small}>從外面進來：{outer}</Text>
-          {tag('尚未接上')}
-          {ring(sel?.t === 'outside' && sel.wf === id, 4, 15)}
-        </Pressable>,
-        ...line('outside-in', [[item.xs[0] + 54, top + 30], [item.xs[0] + 54, top + K.TOP]], { ...ink, color: c.foregroundMuted, style: 'dashed' }),
-      );
-    }
-    for (const link of item.out) {
-      const port = link.port!, picked = same(sel, { t: 'link', wf: link.wf, stage: link.stage }), lite = !related(link);
-      const shownChip = !!sel && 'stage' in sel && sel.wf === link.wf && sel.stage === link.stage && (sel.t === 'stage' || sel.t === 'link');
-      out.push(
-        <Pressable key={`port-${link.id}`} testID={`flow-port-${link.wf}-${link.stage}`} disabled={locked} accessibilityRole="button" accessibilityLabel={`交給 ${flowTitle(link.to)}`} onPress={pick({ t: 'link', wf: link.wf, stage: link.stage })}
-          style={{ ...abs, left: port.x, top: port.y, width: port.w, height: port.h, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: lite ? c.border : c.foreground, borderRadius: 6, backgroundColor: c.surface0 }}>
-          <Text style={{ ...text, fontSize: 14, lineHeight: 16, color: lite ? c.foregroundMuted : c.foreground }}>↗</Text>
-          {ring(picked, 4, 9)}
-        </Pressable>,
-      );
-      if (shownChip) {
-        out.push(
-          <Pressable key={`exit-${link.id}`} testID={`flow-exit-chip-${link.wf}-${link.stage}`} disabled={locked} accessibilityRole="button" onPress={pick({ t: 'link', wf: link.wf, stage: link.stage })}
-            style={{ ...abs, left: link.chipX, top: port.y, width: 118, height: K.MH, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.foreground, borderRadius: 6, backgroundColor: c.surface0, paddingHorizontal: 5 }}>
-            <Text numberOfLines={3} style={{ ...small, textAlign: 'center' }}>交給 {flowTitle(link.to)}，{'\n'}{link.wait ? '等結果' : '交出去就結束'} ↗</Text>
-            {ring(picked, 4, 9)}
-          </Pressable>,
-        );
-      }
-    }
-    out.push(
-      <View key="head" testID={`flow-lane-head-${id}`} style={{ ...abs, left: K.LX, top, width: K.HW, height: item.H, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, backgroundColor: c.surface0, paddingVertical: 6, paddingHorizontal: 7, gap: 3 }}>
-        {name}
-        {open(flow) && !lowz && tag('接受任何人')}
-        {!lowz && chip(`flow-in-${id}`, carried(flow), same(sel, { t: 'in', wf: id }), pick({ t: 'in', wf: id }))}
-        <View style={{ ...abs, left: 7, bottom: 8 }}>{button(`flow-toggle-${id}`, '收起 ▴', () => session.toggle(id), 'plain', 'sm')}</View>
-        {dot(`flow-dot-lane-${id}`, marks.has(id), corner)}
+        <View style={{ ...row, gap: 6 }}><Text style={muted}>{itemGraph.counts}</Text>
+          {session.dirty(item.name) && <><Text style={muted}>·</Text>{dot(`rail-${item.name}-unsaved`, 7)}<Text style={muted}>未存</Text></>}</View>
+        {itemGraph.warn && warnRow(item.name, itemGraph.warn.text, () => session.openFlow(item.name, itemGraph.warn?.step.id))}
       </View>,
-    );
-    return { bed, nodes: out };
-  }
-
-  function between(link: PlacedLink) {
-    const lite = !related(link), picked = same(sel, { t: 'link', wf: link.wf, stage: link.stage });
-    const press = () => session.select({ t: 'link', wf: link.wf, stage: link.stage });
-    const w = picked ? 4.5 : 2;
-    const labels: ReactNode[] = [];
-    const out: ReactNode[] = line(`f-${link.id}`, link.fpts, { w, color: lite ? c.border : c.foreground, style: link.wait ? 'solid' : 'dashed' }, press, `flow-link-${link.wf}-${link.stage}`);
-    const hidden = lowz && (!sel || lite);
-    const label = (key: string, id: string, at: { x: number; y: number }, words: string, bold: boolean) => pin(key, at.x, at.y, words, (
-      <Pressable testID={id} disabled={locked} accessibilityRole="button" onPress={press}
-        style={{ borderWidth: bold ? 2 : 1, borderColor: lite ? c.border : c.foregroundMuted, borderRadius: 3, paddingHorizontal: 6, backgroundColor: c.surface0 }}>
-        <Text numberOfLines={1} style={{ ...small, color: lite ? c.foregroundMuted : c.foreground }}>{words}</Text>
-      </Pressable>
-    ));
-    if (!hidden) labels.push(label(`fl-${link.id}`, `flow-label-${link.wf}-${link.stage}`, link.fl, link.label, picked));
-    if (link.rpts && link.rl) {
-      out.push(...line(`r-${link.id}`, link.rpts, { w, color: lite ? c.border : c.foregroundMuted, style: 'dotted' }, press));
-      if (!hidden) labels.push(label(`rl-${link.id}`, `flow-result-label-${link.wf}-${link.stage}`, link.rl, link.resultLabel, false));
-    }
-    const from = plan.lanes.find(item => item.flow.name === link.wf)!;
-    const stage = from.flow.stages.find(item => item.name === link.stage);
-    if (from.open && link.wait) {
-      for (const pair of stage?.['on-result'] ?? []) {
-        const [result, target] = pair.split('=');
-        const a = from.pos[from.flow.stages.findIndex(item => item.name === link.stage)], b = from.pos[from.flow.stages.findIndex(item => item.name === target)];
-        if (target === 'next' || !a || !b) continue;
-        const sx = a.x + K.SW / 2, tx = b.x + K.SW / 2, y = a.y, words = `${flowTitle(link.to)}回『${result}』時`;
-        out.push(
-          <Pressable key={`back-${link.id}-${result}`} testID={`flow-result-arc-${link.wf}-${link.stage}-${result}`} disabled={locked} accessibilityRole="button" onPress={press}
-            style={{ ...abs, left: Math.min(sx, tx) - 1, top: y - 24, width: Math.abs(sx - tx) + 2, height: 15, borderLeftWidth: 2, borderRightWidth: 2, borderTopWidth: 2,
-              borderColor: lite ? c.border : c.foregroundMuted, borderStyle: 'dotted', borderTopLeftRadius: 12, borderTopRightRadius: 12 }} />,
-          head(`back-tip-${link.id}-${result}`, [tx, y], 'down', lite ? c.border : c.foregroundMuted),
-        );
-        if (!hidden) labels.push(label(`back-label-${link.id}-${result}`, `flow-result-arc-label-${link.wf}-${link.stage}-${result}`, { x: (sx + tx) / 2, y: y - 25 }, words, false));
-      }
-    }
-    return { lines: out, labels };
-  }
-
-  function picker(id: string, options: Option[], value: string, onPick: (value: string) => void, off = false, dim = false) {
-    const openNow = ui.menu === id && !off;
+      { borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: on ? t.field : 'transparent' });
+  };
+  const addFlow = ui.adding
+    ? <View testID="add-flow-form" style={{ margin: 8, gap: 6, borderWidth: 1, borderColor: t.strong, borderRadius: 8, backgroundColor: t.card, padding: 10 }}>
+      <Text style={muted}>新流程的英文代號（流程頁的資料夾名）</Text>
+      <TextInput testID="add-flow-name" value={ui.adding.name} autoFocus placeholder="例如 release" placeholderTextColor={t.muted} onChangeText={value => session.typeAdding(value)} onSubmitEditing={() => session.addFlow()}
+        style={{ ...small, ...mono, borderWidth: 1, borderColor: ui.adding.error ? t.warn : t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }} />
+      {!!ui.adding.error && <Text testID="add-flow-error" style={{ ...small, color: t.warn }}>{ui.adding.error}</Text>}
+      {hint(`儲存後才建立流程頁 ${pageOf(ui.adding.name.trim() || '…')}；新流程先有開頭和結尾兩步。`)}
+      <View style={{ ...row, gap: 8, justifyContent: 'flex-end' }}>{btn('add-flow-cancel', '取消', () => session.closeAdding())}{btn('add-flow-make', '加進草稿', () => session.addFlow(), 'primary')}</View>
+    </View>
+    : press('add-flow', () => session.openAdding(), <View style={{ ...row, gap: 6 }}>{icon('plus', t.muted, 13)}<Text style={{ ...text, color: t.muted }}>新增流程</Text></View>,
+      { margin: 8, borderWidth: 1, borderColor: t.border, borderRadius: 8, backgroundColor: t.card, paddingVertical: 8, paddingHorizontal: 10 }, locked);
+  const railList = (
+    <>
+      <Text style={{ ...muted, paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 }}>這個專案的流程</Text>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 8 }}>
+        {empty ? <Text style={{ ...muted, paddingVertical: 8, paddingHorizontal: 10 }}>還沒有流程</Text> : <>
+          {press('rail-overview', () => session.openFlow('overview'),
+            <View>{overview && <View style={{ ...abs, left: -10, top: 1, bottom: 1, width: 3, borderRadius: 2, backgroundColor: t.fg }} />}
+              <View style={{ ...row, gap: 6 }}>{icon('layers', t.fg, 14)}<Text style={{ ...text, fontSize: 14, fontWeight: '600' }}>整體</Text></View>
+              <Text style={muted}>流程之間怎麼交接</Text></View>,
+            { borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: overview ? t.field : 'transparent' })}
+          <View style={{ height: 1, backgroundColor: t.border, marginVertical: 6, marginHorizontal: 10 }} />
+          {flows.map(flowRow)}
+          {session.unreadable.map(page => {
+            const name = page.path.split('/')[1], on = ui.flow === name;
+            return press(`rail-${name}`, () => session.openFlow(name),
+              <View><Text style={{ ...text, fontSize: 14, fontWeight: '600' }}>{flowName(name)}</Text>{warnRow(name, `${page.path} 的設定讀不懂`)}</View>,
+              { borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: on ? t.field : 'transparent' });
+          })}
+        </>}
+      </ScrollView>
+      {!empty && addFlow}
+    </>
+  );
+  const board = (size: { cw: number; ch: number; gx: number; gy: number }) => boardOf(flows, size);
+  const mini = () => {
+    const laid = board({ cw: 76, ch: 24, gx: 56, gy: 22 });
     return (
-      <View testID={id}>
-        <Pressable testID={`${id}-open`} disabled={off || locked} accessibilityRole="button" aria-expanded={openNow} onPress={() => session.toggleMenu(id)}
-          style={{ minHeight: 26, flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: off ? c.border : c.foreground, borderStyle: off ? 'dashed' : 'solid', borderRadius: 4, paddingHorizontal: 8, backgroundColor: c.surface0 }}>
-          <Text testID={`${id}-value`} numberOfLines={1} style={{ ...small, flex: 1, color: off ? c.foregroundMuted : c.foreground, opacity: dim ? 0.55 : 1 }}>{options.find(option => option[0] === value)?.[1] ?? value}</Text>
-          <Text style={{ ...small, color: off ? c.foregroundMuted : c.foreground, opacity: dim ? 0.55 : 1 }}>▾</Text>
-        </Pressable>
-        {openNow && (
-          <View style={{ borderWidth: 1.5, borderTopWidth: 0, borderColor: c.foreground, borderBottomLeftRadius: 4, borderBottomRightRadius: 4, backgroundColor: c.surface0 }}>
-            {options.map(([key, label]) => (
-              <Pressable key={key} testID={`${id}-opt-${key || 'none'}`} accessibilityRole="menuitem" onPress={() => onPick(key)} style={{ minHeight: 26, justifyContent: 'center', paddingHorizontal: 8, backgroundColor: key === value ? c.surface2 : c.surface0 }}>
-                <Text numberOfLines={1} style={{ ...small, fontWeight: key === value ? '600' : '400' }}>{label}</Text>
-              </Pressable>
-            ))}
+      <View testID="minimap" style={{ marginTop: 'auto', marginHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: t.border, borderRadius: 10, padding: 10, backgroundColor: t.bg }}>
+        <View style={{ ...row, justifyContent: 'space-between', marginBottom: 6 }}><Text style={muted}>整體</Text>{iconBtn('minimap-open', null, '展開', () => session.openFlow('overview'))}</View>
+        <View style={{ width: laid.width, height: laid.height, alignSelf: 'center' }}>
+          {laid.lines.flatMap((item, index) => line(`mini-${index}`, item.pts, item.kind === 'back' ? 'loop' : 'handoff', false, item.kind === 'wait' ? 2.5 : 1.3))}
+          {laid.cards.map(card => press(`mini-${card.name}`, () => session.openFlow(card.name),
+            <Text numberOfLines={1} style={{ ...small, textAlign: 'center', lineHeight: 22, color: ui.flow === card.name ? t.bg : t.fg, fontWeight: ui.flow === card.name ? '600' : '400' }}>{flowName(card.name)}</Text>,
+            { ...abs, left: card.x, top: card.y, width: card.w, height: card.h, borderRadius: 6, borderWidth: 1, borderColor: ui.flow === card.name ? t.fg : t.strong, backgroundColor: ui.flow === card.name ? t.fg : t.card }))}
+        </View>
+      </View>
+    );
+  };
+  const rail = <View testID="flow-rail" style={{ width: 264, backgroundColor: t.rail, borderRightWidth: 1, borderRightColor: t.border }}>{railList}{!empty && !overview && flows.length > 1 && mini()}</View>;
+
+  /* ---------- the graph of one flow ---------- */
+  const legend = (!narrow || ui.legend) && (
+    <View testID="legend" style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 4, maxWidth: narrow ? undefined : 380, marginLeft: narrow ? 0 : 'auto' }}>
+      {([['step', t.muted, '步驟'], ['gate', t.gate, '問你（你決定）'], ['branch', t.branch, '有條件才跑'], ['handoff', t.handoff, '交給別的流程']] as const).map(([name, color, label]) => (
+        <View key={name} style={{ ...row, gap: 6 }}>{icon(name, color, 13)}<Text style={muted}>{label}</Text></View>))}
+      <View style={{ ...row, gap: 6 }}><View style={{ width: 20, borderTopWidth: 1.6, borderStyle: 'dashed', borderColor: t.loop }} /><Text style={muted}>不過時回頭</Text></View>
+      <View style={{ ...row, gap: 6 }}>{icon('puzzle', t.muted, 13)}<Text style={muted}>有擴充加入</Text></View>
+      <View style={{ ...row, gap: 6 }}>{dot(undefined, 8)}<Text style={muted}>還沒存</Text></View>
+    </View>
+  );
+  const handTag = (stage: FlowStage, id?: string) => chip(`${flowName(stage.calls ?? '')} · ${stage.wait ? '等結果' : '不等'}`, t.handoff, t.tintHandoff, stage.wait ? 'hourglass' : 'arrowR', id);
+  function node(step: Step, box: { x: number; y: number; w: number; h: number }) {
+    const { stage } = step;
+    const on = ui.sel?.t === 'step' && ui.sel.stage === step.id;
+    const skills = skillsOf(stage);
+    const methods = skills.filter(skill => METHODS.includes(skill.name.split(':').at(-1) ?? ''));
+    const others = skills.filter(skill => !methods.includes(skill));
+    const joins = stage.steps?.length ?? 0;
+    const branch = step.kind === 'branch';
+    const inner = (
+      <>
+        <View style={{ ...row, gap: 7 }}>
+          {icon(step.kind, step.kind === 'gate' ? t.gate : step.kind === 'handoff' ? t.handoff : step.kind === 'branch' ? t.branch : t.muted, 14)}
+          <Text numberOfLines={1} style={{ ...text, fontSize: step.raw ? 13 : 14, fontWeight: '600', flexShrink: 1, ...(step.raw ? mono : {}) }}>{step.title}</Text>
+          <View style={{ flex: 1 }} />
+          {stage.gate === true && <View style={{ ...row, gap: 4, borderWidth: 1, borderColor: t.gate, borderRadius: 999, paddingHorizontal: 7 }}>{icon('gate', t.gate, 12)}<Text style={{ ...small, lineHeight: 16, color: t.gate }}>問你</Text></View>}
+          {!!stage.calls && stage.gate !== true && handTag(stage)}
+        </View>
+        <View style={{ ...row, gap: 8, marginTop: 2 }}>
+          <Text numberOfLines={1} testID={branch ? `cond-${step.id}` : undefined} style={{ ...muted, flex: 1 }}>{branch ? `若「${stage.if}」` : step.summary || (step.raw ? '沒有中文名，顯示原名' : '還沒寫做什麼')}</Text>
+          {joins > 0 && icon('puzzle', t.muted, 12)}
+          {!stage.calls && methods.map(skill => (
+            <View key={skill.name} testID={`method-${step.id}-${skill.name}`} style={{ ...row, gap: 3, borderWidth: 1, borderColor: t.accent, borderRadius: 999, paddingHorizontal: 6 }}>
+              {icon('book', t.accent, 12)}<Text style={{ ...small, lineHeight: 16, color: t.accent, fontWeight: '600' }}>{methodWord(skill.name)}</Text></View>))}
+          {others.length > 0 && !stage.calls && <View style={{ ...row, gap: 3, borderWidth: 1, borderColor: t.border, borderRadius: 5, paddingHorizontal: 5 }}>
+            {icon('book', t.muted, 12)}<Text numberOfLines={1} style={{ ...muted, lineHeight: 16 }}>{skillTitle(others[0].name)}{others.length > 1 ? ` +${others.length - 1}` : ''}</Text></View>}
+          {!!stage.calls && stage.gate === true && handTag(stage)}
+        </View>
+      </>
+    );
+    const place = { ...abs, left: box.x, top: box.y, width: box.w, height: box.h } as const;
+    const hexa = 'polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%)';
+        const body = branch
+      ? <View style={{ flex: 1, backgroundColor: on ? t.fg : t.branch, borderRadius: web ? 0 : 10, ...clip(hexa) }}>
+        <View style={{ flex: 1, margin: on ? 2.5 : 1.5, backgroundColor: t.card, borderRadius: web ? 0 : 9, ...clip(hexa) }}>
+          <View style={{ flex: 1, backgroundColor: t.tintBranch, paddingVertical: on ? 7 : 8, paddingLeft: 20, paddingRight: 18 }}>{inner}</View>
+        </View>
+      </View>
+      : step.kind === 'gate'
+      ? <View style={{ flex: 1, backgroundColor: on ? t.fg : t.gate, borderRadius: web ? 0 : 10, ...clip('polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px)') }}>
+        <View style={{ flex: 1, margin: on ? 2.5 : 1.5, backgroundColor: t.card, borderRadius: web ? 0 : 9, ...clip('polygon(9.4px 0, calc(100% - 9.4px) 0, 100% 9.4px, 100% calc(100% - 9.4px), calc(100% - 9.4px) 100%, 9.4px 100%, 0 calc(100% - 9.4px), 0 9.4px)') }}>
+          <View style={{ flex: 1, backgroundColor: t.tintGate, paddingVertical: on ? 7 : 8, paddingHorizontal: on ? 10 : 11 }}>{inner}</View>
+        </View>
+      </View>
+      : <View style={{ flex: 1, borderRadius: 10, backgroundColor: t.card, borderWidth: on ? 2 : 1, borderColor: on ? t.fg : t.border, paddingVertical: on ? 8 : 9, paddingHorizontal: on ? 11 : 12,
+        ...(step.kind === 'handoff' ? { borderLeftWidth: 3, borderLeftColor: t.handoff, paddingLeft: 10 } : {}) }}>{inner}</View>;
+    return [
+      press(`node-${step.id}`, () => session.select({ t: 'step', stage: step.id }), body, place),
+      session.touched(step.id) && dot(`node-${step.id}-unsaved`, 10, { ...abs, left: box.x + box.w - 6, top: box.y - 4, borderWidth: 2, borderColor: t.bg }),
+    ];
+  }
+  function pill(which: 'start' | 'end', box: { x: number; y: number; w: number; h: number }, drawn: Graph) {
+    const { sub, hand } = pillText(drawn, which);
+    const end = which === 'end' ? drawn.end : undefined;
+    const on = which === 'end' ? !!end && ui.sel?.t === 'step' && ui.sel.stage === end.name : ui.sel?.t === 'flow';
+    return press(`${which}-pill`, () => (which === 'start' ? session.select({ t: 'flow' }) : end ? session.select({ t: 'step', stage: end.name }) : undefined),
+      <View style={{ ...row, gap: 8, flex: 1 }}>
+        {icon(which === 'start' ? 'play' : 'flag', t.muted, 14)}
+        <Text style={{ ...text, fontSize: 14, fontWeight: '600' }}>{which === 'start' ? '開始' : '結束'}</Text>
+        <Text numberOfLines={1} style={{ ...muted, flexShrink: 1 }}>{sub}</Text>
+        {!!hand && end && handTag(end, 'end-hand')}
+      </View>,
+      { ...abs, left: box.x, top: box.y, width: box.w, height: box.h, borderRadius: 23, borderWidth: on ? 2 : 1, borderColor: on ? t.fg : t.strong, backgroundColor: t.card, paddingHorizontal: on ? 15 : 16 });
+  }
+  function drawGraph(drawn: Graph) {
+    const laid = layoutOf(drawn, { narrow, trouble: ui.trouble });
+    const pop = ui.pop && laid.inserts.find(item => item.after === ui.pop?.after);
+    return (
+      <View testID="graph" style={{ width: laid.width, height: laid.height }}>
+        {laid.edges.flatMap((edge, index) => line(`e${index}`, edge.pts, edge.tone, edge.tone === 'loop' && ui.trouble))}
+        {!narrow && laid.troubles.map(item => <View key={`tc-${item.step}`} pointerEvents="none" style={{ ...abs, left: item.from + 4, top: item.mid, width: item.x - item.from - 8, borderTopWidth: 1, borderColor: t.line }} />)}
+        {laid.troubles.map(item => {
+          const trouble = troubleOf(drawn, drawn.steps.find(step => step.id === item.step) as Step);
+          const tone = trouble.tone === 'gate' ? t.gate : trouble.tone === 'loop' ? t.loop : trouble.tone === 'warn' ? t.warn : t.muted;
+          return (
+            <View key={`t-${item.step}`} testID={`trouble-${item.step}`} style={{ ...abs, left: item.x, top: item.y, width: item.w, borderWidth: 1, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10,
+              borderColor: trouble.tone === 'warn' ? t.warn : trouble.tone === 'none' ? 'transparent' : t.border, backgroundColor: trouble.tone === 'warn' ? t.tintWarn : trouble.tone === 'none' ? 'transparent' : t.card }}>
+              <View style={{ ...row, gap: 6 }}>{icon(trouble.icon, tone, 13)}<Text style={{ ...small, flex: 1, fontWeight: trouble.tone === 'none' ? '400' : '600', color: trouble.tone === 'warn' ? t.warn : trouble.tone === 'none' ? t.muted : t.fg }}>{trouble.head}</Text></View>
+              {trouble.tone !== 'none' && trouble.lines.map(item2 => <Text key={item2} style={muted}>{item2}</Text>)}
+              {trouble.fix && link(`trouble-fix-${item.step}`, '去補：設定最多幾次', () => { session.select({ t: 'step', stage: item.step }); session.fixWarning(); })}
+            </View>
+          );
+        })}
+        {pill('start', laid.pills.start, drawn)}
+        {drawn.steps.flatMap(step => node(step, laid.boxes[step.id]))}
+        {pill('end', laid.pills.end, drawn)}
+        {laid.passes.map(item => <View key={`p-${item.text}-${item.y}`} pointerEvents="none" style={{ ...abs, left: item.x, top: item.y, backgroundColor: t.bg, paddingHorizontal: 4 }}><Text numberOfLines={1} style={{ ...muted, lineHeight: 18 }}>{item.text}</Text></View>)}
+        {!ui.trouble && laid.loops.map(item => (
+          <View key={`l-${item.step}-${item.text}`} testID={`loop-${item.limit ? 'limit-' : ''}${item.step}`} pointerEvents="none"
+            style={{ ...abs, left: item.x, top: item.y, width: item.w, backgroundColor: t.bg, paddingVertical: 2, paddingHorizontal: 4, alignItems: item.side === 'left' ? 'flex-end' : 'flex-start' }}>
+            <View style={{ ...row, gap: 5 }}>{icon('loop', t.loop, 13)}<Text numberOfLines={1} style={small}>{item.text}</Text>
+              {!item.limit && session.touchedBy(item.step, ['back-to', 'rounds', 'on-limit', 'no-loop', 'call']) && dot(`loop-${item.step}-unsaved`, 8)}</View>
+            {!!item.rounds && <View style={{ ...row, gap: 4, marginTop: 2, borderWidth: 1, borderColor: t.loop, borderRadius: 999, paddingHorizontal: 6 }}>{icon('loop', t.loop, 12)}<Text style={{ ...small, lineHeight: 16, color: t.loop }}>{item.rounds}</Text></View>}
+            {!!item.lim && <Text numberOfLines={1} style={muted}>{item.lim}</Text>}
+          </View>
+        ))}
+        {laid.inserts.map(item => press(`ins-${item.after}`, () => session.openInsert(item.after),
+          <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 1, borderColor: ui.pop?.after === item.after ? t.accent : t.line, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', opacity: ui.pop?.after === item.after ? 1 : 0.75 }}>{icon('plus', t.fg, 12)}</View>,
+          { ...abs, left: item.x - 22, top: item.y - 15, width: 44, height: 30, alignItems: 'center', justifyContent: 'center' }, locked))}
+        {pop && ui.pop && (
+          <View testID="insert-menu" style={{ ...abs, left: Math.max(8, Math.min(pop.x + 18, laid.width - 256)), top: pop.y - 16, width: 248, backgroundColor: t.card, borderWidth: 1, borderColor: t.strong, borderRadius: 10, padding: 8, gap: 6, zIndex: 20 }}>
+            <Text style={muted}>在{title(ui.pop.after)}之後加一步</Text>
+            <TextInput testID="pop-name" value={ui.pop.name} autoFocus placeholder="英文代號，例如 deploy-check" placeholderTextColor={t.muted} onChangeText={value => session.typeInsert(value)}
+              style={{ ...small, ...mono, borderWidth: 1, borderColor: ui.pop.error ? t.warn : t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }} />
+            {!!ui.pop.error && <Text testID="pop-error" style={{ ...small, color: t.warn }}>{ui.pop.error}</Text>}
+            {press('pop-step', () => session.addStep(false), <View style={{ flexDirection: 'row', gap: 10 }}>{icon('step', t.muted, 16)}<View><Text style={text}>一般的一步</Text><Text style={muted}>工作者做完就往下走</Text></View></View>, { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 })}
+            {press('pop-branch', () => session.addStep(false, true), <View style={{ flexDirection: 'row', gap: 10 }}>{icon('branch', t.branch, 16)}<View><Text style={text}>有條件才跑的一步</Text><Text style={muted}>條件不成立就跳過</Text></View></View>, { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 })}
+            <TextInput testID="pop-cond" value={ui.pop.cond} placeholder="有條件的一步：條件寫一句，例如 方向還沒定" placeholderTextColor={t.muted} onChangeText={value => session.typeCond(value)}
+              style={{ ...small, borderWidth: 1, borderColor: t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }} />
+            {press('pop-gate', () => session.addStep(true), <View style={{ flexDirection: 'row', gap: 10 }}>{icon('gate', t.gate, 16)}<View><Text style={text}>要問你的一步</Text><Text style={muted}>停下來，等你說可以</Text></View></View>, { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 })}
           </View>
         )}
       </View>
     );
   }
 
-  function exits(flow: FlowWorkflow, stage: FlowStage, mode: 'panel' | 'full', lit: '' | 'ret' | 'h') {
-    const names = flow.stages.map(item => item.name), at = names.indexOf(stage.name);
-    const earlier: Option[] = names.slice(0, at).map(name => [name, name]);
-    const file = session.fileStage;
-    const back = stage['feedback-to'], nojudge = back === undefined, noround = nojudge || stage.rounds === undefined;
-    const open = problems.some(problem => problem.wf === flow.name && problem.stage === stage.name);
-    const link = session.links.find(item => item.wf === flow.name && item.stage === stage.name);
-    const calls = stage.calls, waits = stage.wait === true;
-    // The board sets a line height of 1.45: 18 in the settings panel, 17 in the full view's table.
-    const line = mode === 'full' ? 17 : 18;
-    const quiet = { ...muted, lineHeight: line } as const;
-    const why = nojudge ? '選了不過要退回哪裡，才能填' : '填了最多幾次就會生效';
-    const passTo = at < names.length - 1 ? `下一個階段 ${names[at + 1]}` : '結束';
-    const mark = (id: string, ...fields: string[]) => dot(`flow-dot-row-${id}`, fields.some(field => marks.has(`${flow.name}/${stage.name}/${field}`)));
-    const none = <Text style={quiet}>—</Text>;
-    const typing = (field: 'rounds' | 'tell') => (ui.typing?.field === field ? ui.typing.text : undefined);
-    const retPick = picker('flow-ret', [...(file?.['feedback-to'] === undefined ? [['', '未設定'] as Option] : []), ...earlier], back ?? '', value => session.pickReturn(value), !earlier.length);
-    const rounds = typing('rounds') ?? stage.rounds ?? '';
-    const max = (
-      <View testID="flow-max">
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text style={small}>最多</Text>
-          <TextInput testID="flow-rounds" value={rounds} onChangeText={value => session.setTyping('rounds', value)} placeholder="未設定" placeholderTextColor={c.foregroundMuted}
-            inputMode="numeric" editable={!nojudge && !locked} onSubmitEditing={() => session.commitTyping()} onBlur={() => session.commitTyping()} onKeyPress={web ? undefined : escape}
-            style={{ ...small, width: 72, minHeight: 26, borderWidth: 1.5, borderColor: nojudge ? c.border : c.foreground, borderStyle: rounds === '' ? 'dashed' : 'solid', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: c.surface0 }} />
-          <Text style={small}>次</Text>
-        </View>
-        {!!ui.rowError.rounds && <Text testID="flow-rounds-error" style={{ ...small, color: c.statusWarning }}>{ui.rowError.rounds}</Text>}
-        {noround && <Text testID="flow-why" style={quiet}>{why}</Text>}
-      </View>
-    );
-    const limPick = picker('flow-limit', [...(file?.['on-limit'] === undefined ? [['', '未設定'] as Option] : []), ['ask', limitWords.ask], ['close-rejected', limitWords['close-rejected']]],
-      stage['on-limit'] ?? '', value => session.pickLimit(value as '' | 'ask' | 'close-rejected'), noround, noround);
-    const handTo = picker('flow-hand', [['', '未設定'], ...(calls ? [[calls, flowTitle(calls)] as Option] : [])], calls ?? '', () => {}, true);
-    const option = (on: boolean, label: string) => <Text style={{ ...quiet, paddingVertical: mode === 'full' ? 1 : 2 }}>{on ? '◉' : '◯'} {label}</Text>;
-    const waitMode = <View testID="flow-wait">{option(!!calls && waits, '等結果')}{option(!!calls && !waits, '交出去就結束')}</View>;
-    const answers = new Map((stage['on-result'] ?? []).map(pair => pair.split('=') as [string, string]));
-    const results = calls && waits ? link?.results ?? [] : [];
-    const goes = (result: string) => { const to = answers.get(result); return to === 'next' ? '往下走' : to ? `回到 ${to}` : '未設定'; };
-    const resultPick = (result: string) => picker(`flow-result-${result}`, [[goes(result), goes(result)]], goes(result), () => {}, true);
-    const hint = nojudge && stage['on-limit'] === undefined && !calls && <Text testID="flow-exit-hint" style={{ ...muted, marginVertical: 4 }}>不過、重試用完、交給別的流程都還沒設定。</Text>;
-    const tellValue = typing('tell') ?? stage.tell ?? '';
-    const tell = (
-      <View testID="flow-tell-field" style={{ marginVertical: 7 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}><Text style={muted}>告訴工作者</Text>{mark('tell', 'tell')}</View>
-        <TextInput testID="flow-tell" value={tellValue} onChangeText={value => session.setTyping('tell', value)} placeholder={nojudge ? '選了不過要退回哪裡，才能填' : '一行說明（可以不填）'} placeholderTextColor={c.foregroundMuted}
-          editable={!nojudge && !locked} onSubmitEditing={() => session.commitTyping()} onBlur={() => session.commitTyping()} onKeyPress={web ? undefined : escape}
-          style={{ ...small, minHeight: 26, borderWidth: 1.5, borderColor: nojudge ? c.border : c.foreground, borderStyle: tellValue === '' ? 'dashed' : 'solid', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: c.surface0 }} />
-        {!!ui.rowError.tell && <Text testID="flow-tell-error" style={{ ...small, color: c.statusWarning }}>{ui.rowError.tell}</Text>}
-      </View>
-    );
-    const heading = (lit !== 'ret' || open) && (
-      <View testID="flow-exits-heading" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 6, paddingBottom: 3, borderBottomWidth: 1, borderColor: c.border }}>
-        {lit !== 'ret' && <Text testID="flow-exits-title" style={strong}>出口</Text>}
-        {open && tag('退回線還沒答完', true, 'flow-exits-open')}
-      </View>
-    );
-    if (mode === 'full') {
-      const cell = (key: string, child: ReactNode, wide: 'a' | 'b' | 'c', head = false, id?: string) => (
-        <View key={key} testID={id} style={{ ...(wide === 'a' ? { width: 84 } : { flex: wide === 'b' ? 1 : 1.1 }), paddingVertical: 5, paddingHorizontal: 6, paddingLeft: wide === 'c' ? 12 : 6, minWidth: 0, backgroundColor: head ? c.surface2 : c.surface0 }}>
-          {typeof child === 'string' ? <Text style={{ ...(head ? muted : small), lineHeight: line }}>{child}</Text> : child}
-        </View>
-      );
-      const row = (id: string, a: ReactNode, b: ReactNode, limit: ReactNode, head = false) => (
-        <View key={id} testID={`flow-exit-${id}`} style={{ flexDirection: 'row', borderTopWidth: head ? 0 : 1, borderColor: c.border }}>
-          {cell('a', a, 'a', head)}{cell('b', b, 'b', head)}{cell('c', limit, 'c', head, `flow-exit-limit-${id}`)}
-        </View>
-      );
-      const named = (label: string, ...rest: ReactNode[]) => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={{ ...small, lineHeight: line }}>{label}</Text>{rest}</View>;
-      return (
-        <View>
-          {heading}
-          <View testID="flow-exit-table" style={{ borderWidth: 1.5, borderColor: c.foreground, borderRadius: 6, overflow: 'hidden', marginVertical: 6 }}>
-            {row('head', '結果', '去哪裡', '限制', true)}
-            {row('pass', '通過', <Text style={quiet}>{passTo}</Text>, none)}
-            {row('fail', named('不過', mark('fail', 'ret', 'max')), retPick, max)}
-            {row('limit', named('重試用完', mark('limit', 'lim')), limPick, none)}
-            {row('handover', '交給別的流程', handTo, waitMode)}
-            {results.map(result => row(`result-${result}`, <Text style={{ ...quiet, paddingLeft: 8 }}>回『{result}』</Text>, resultPick(result), none))}
-          </View>
-          {hint}
-          {tell}
-        </View>
-      );
-    }
-    // A picker starts at the top of its row; everything else sits 3 below it, level with the row's name.
-    const block = (id: string, title: string, marker: ReactNode, where: ReactNode, limit: ReactNode, on: boolean, pad: [number, number] = [3, 3]) => (
-      <View key={id} testID={`flow-exit-${id}`} aria-current={on || undefined} style={{ borderWidth: on ? 2 : 1, borderColor: on ? c.foreground : c.border, borderRadius: 6, padding: on ? 7 : 8, paddingTop: on ? 5 : 6, marginVertical: 6, backgroundColor: on ? c.surface2 : c.surface0 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={strong}>{title}</Text>{marker}</View>
-        {[['去哪裡', where], ['限制', limit]].map(([key, value], at) => (
-          <View key={key as string} style={{ flexDirection: 'row', gap: 8, marginTop: 5, alignItems: 'flex-start' }}>
-            <Text style={{ ...quiet, width: 44, paddingTop: 4 }}>{key}</Text>
-            <View testID={key === '限制' ? `flow-exit-limit-${id}` : undefined} style={{ flex: 1, minWidth: 0, paddingTop: pad[at] }}>{value}</View>
+  /* ---------- the draft bar ---------- */
+  function draftBar(floating: boolean) {
+    const lines = session.lines, save = ui.save;
+    if (!lines.length && !save) return null;
+    const pages = session.draftPages;
+    const tone = save?.state === 'saved' ? t.ok : save?.state === 'failed' || save?.state === 'unknown' ? t.warn : save?.state === 'stale' ? t.gate : t.fg;
+    const tint = save?.state === 'saved' ? t.tintOk : save?.state === 'failed' || save?.state === 'unknown' ? t.tintWarn : save?.state === 'stale' ? t.tintGate : 'transparent';
+    const list = (open: boolean) => open && (
+      <View testID="draft-lines" style={{ gap: 4, marginTop: 8 }}>
+        {lines.map(item => (
+          <View key={item.index} style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start' }}>
+            <Text style={{ ...small, color: save?.state === 'failed' && save.at === item.index ? t.warn : t.unsaved }}>{save?.state === 'failed' && save.at === item.index ? '✕' : '●'}</Text>
+            <Text style={{ ...small, flex: 1 }}>{item.workflow !== ui.flow ? `${flowName(item.workflow)} · ` : ''}{item.text}</Text>
+            {press(`undo-${item.index}`, () => session.revert(item.index), <Text style={{ ...small, lineHeight: 20 }}>復原</Text>, { borderWidth: 1, borderColor: t.border, borderRadius: 6, paddingHorizontal: 8 }, locked)}
           </View>
         ))}
       </View>
     );
-    return (
-      <View>
-        {heading}
-        {hint}
-        {block('pass', '通過', null, <Text style={quiet}>{passTo}</Text>, none, false)}
-        {block('fail', '不過', mark('fail', 'ret', 'max'), retPick, max, lit === 'ret', [0, 3])}
-        {block('limit', '重試用完', mark('limit', 'lim'), limPick, none, lit === 'ret', [0, 3])}
-        {block('handover', '交給別的流程', null, handTo, (
-          <View>
-            {waitMode}
-            {results.map(result => <View key={result} testID={`flow-exit-result-${result}`} style={{ marginTop: 6 }}><Text style={{ ...quiet, marginBottom: 2 }}>對方回『{result}』</Text>{resultPick(result)}</View>)}
-          </View>
-        ), lit === 'h', [0, 3])}
-        {tell}
-      </View>
-    );
-  }
-
-  const heading = (title: string, extra: ReactNode, sub: string) => (
-    <View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-        <Text testID="flow-panel-title" accessibilityRole="header" numberOfLines={2} style={{ ...strong, fontSize: 16, lineHeight: 22, flex: 1 }}>{title}</Text>
-        <View style={{ flexDirection: 'row', gap: 6 }}>{extra}{button('flow-panel-close', '關閉', () => session.select(null), 'plain', 'sm', true)}</View>
-      </View>
-      {!!sub && <Text testID="flow-panel-context" style={{ ...muted, fontSize: 12.5 }}>{sub}</Text>}
-    </View>
-  );
-  const section = (title: string) => <Text style={{ ...strong, marginTop: 12, marginBottom: 6, paddingBottom: 3, borderBottomWidth: 1, borderColor: c.border }}>{title}</Text>;
-  const list = (id: string, items: ReactNode[], none: string) => (
-    <View testID={id} style={{ marginVertical: 4, gap: 4 }}>
-      {(items.length ? items : [<Text key="none" style={muted}>{none}</Text>]).map((item, index) => (
-        <View key={index} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, borderWidth: 1, borderColor: c.border, borderRadius: 4, paddingVertical: 2, paddingHorizontal: 8, backgroundColor: items.length ? c.surface0 : c.surface2 }}>
-          {typeof item === 'string' ? <Text style={small}>{item}</Text> : item}
-        </View>
-      ))}
-    </View>
-  );
-
-  function panel() {
-    const flow = session.flow;
-    if (!sel || !flow || ui.full) return null;
-    const stage = session.stage;
-    const link = 'stage' in sel ? session.links.find(item => item.wf === sel.wf && item.stage === sel.stage) : undefined;
-    let body: ReactNode = null;
-    if ((sel.t === 'stage' || sel.t === 'ret') && stage) {
-      body = (
-        <View>
-          {heading(sel.t === 'ret' ? `${stage.name} 的出口` : stage.name, sel.t === 'ret' ? button('flow-panel-whole', '看整個階段', () => session.select({ t: 'stage', wf: sel.wf, stage: sel.stage }), 'plain', 'sm', true)
-            : button('flow-panel-expand', '展開', () => session.expand(), 'plain', 'sm', true), `${flowTitle(flow.name)}的階段`)}
-          {exits(flow, stage, 'panel', sel.t === 'ret' ? 'ret' : '')}
-        </View>
-      );
-    } else if (sel.t === 'link' && stage && link) {
-      body = (
-        <View>
-          {heading(`${flow.name} 的 ${stage.name} → ${flowTitle(link.to)}`, null, `這個階段的工作交給 ${flowTitle(link.to)}。`)}
-          {section('這條線')}
-          <Text style={small}>從：{flowTitle(flow.name)}的 {stage.name} 階段</Text>
-          <Text style={small}>到：{flowTitle(link.to)}</Text>
-          <Text style={{ ...muted, marginTop: 7 }}>線的樣子</Text>
-          <Text style={small}>{link.wait ? '實線：等對方的結果回來，結果回來用點線畫' : '虛線：交出去就結束'}</Text>
-          {exits(flow, stage, 'panel', 'h')}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
-            {button('flow-link-target', `到 ${flowTitle(link.to)} 的畫布`, () => session.select({ t: 'wf', wf: link.to }), 'plain', 'sm')}
-            {button('flow-link-source', '到出發的階段', () => session.select({ t: 'stage', wf: sel.wf, stage: sel.stage }), 'plain', 'sm')}
-          </View>
-        </View>
-      );
-    } else if (sel.t === 'in') {
-      const callers = session.links.filter(item => item.to === flow.name).map(item => <View key={item.id} style={{ flexDirection: 'row', flex: 1, justifyContent: 'space-between', gap: 6 }}><Text style={{ ...muted, flexShrink: 1 }}>{flowTitle(item.wf)}的 {item.stage} 階段</Text>{tag('由線決定')}</View>);
-      const drawn = session.links.filter(item => item.to === flow.name).map(item => `${item.wf}/${item.stage}`);
-      body = (
-        <View>
-          {heading(`${flowTitle(flow.name)}的輸入`, null, '開一張新卡要帶什麼、誰可以開')}
-          {section('開一張新卡要帶什麼')}
-          {list('flow-carries', flow['input-carries'] ?? [], '沒有')}
-          {section('誰可以開')}
-          {list('flow-from', [...callers, ...(flow['input-from'] ?? []).filter(who => who !== 'any' && !drawn.includes(who))], '沒有')}
-          <Text testID="flow-open-entrance" style={{ ...muted, marginTop: 10 }}>{open(flow) ? '☑' : '☐'} 接受任何人</Text>
-          <Text style={{ ...muted, marginLeft: 20 }}>打勾後，不用畫線，任何階段都能對它開卡</Text>
-        </View>
-      );
-    } else if (sel.t === 'out') {
-      body = (
-        <View>
-          {heading(`${flowTitle(flow.name)}的輸出`, null, '結束時留下什麼、結果是什麼')}
-          {section('結束時的結果')}
-          {list('flow-results', flow['output-results'] ?? [], '沒有結果值')}
-          {section('結束時交回什麼')}
-          {list('flow-hands-back', flow['output-hands-back'] ? [flow['output-hands-back']] : [], '沒有')}
-        </View>
-      );
-    } else if (sel.t === 'wf') {
-      const lines = session.links.filter(item => item.to === flow.name || item.wf === flow.name);
-      body = (
-        <View>
-          {heading(flowTitle(flow.name), null, '這一版還不能改名或刪除流程')}
-          {section('它的樣子')}
-          <Text style={small}>{flow.stages.length} 個階段{open(flow) ? '，接受任何人' : ''}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 7 }}>
-            {button('flow-wf-toggle', ui.shut[flow.name] ? '打開這個流程' : '收起這個流程', () => session.toggle(flow.name), 'plain', 'sm')}
-            {button('flow-wf-in', '看輸入', () => session.select({ t: 'in', wf: flow.name }), 'plain', 'sm')}
-            {button('flow-wf-out', '看輸出', () => session.select({ t: 'out', wf: flow.name }), 'plain', 'sm')}
-          </View>
-          {section('階段')}
-          {list('flow-wf-stages', flow.stages.map(item => <Pressable key={item.name} testID={`flow-wf-stage-${item.name}`} accessibilityRole="button" onPress={() => session.select({ t: 'stage', wf: flow.name, stage: item.name })} style={{ flex: 1 }}><Text style={small}>{item.name}</Text></Pressable>), '沒有')}
-          {section('線')}
-          {list('flow-wf-links', lines.map(item => (
-            <Pressable key={item.id} testID={`flow-wf-link-${item.wf}-${item.stage}`} accessibilityRole="button" onPress={() => session.select({ t: 'link', wf: item.wf, stage: item.stage })} style={{ flex: 1, gap: 2 }}>
-              <Text style={small}>{item.label}</Text>
-              {tag(item.to === flow.name ? `來自 ${item.wf}` : `去 ${item.to}`)}
-            </Pressable>
-          )), '沒有')}
-        </View>
-      );
-    } else if (sel.t === 'outside') {
-      body = (
-        <View>
-          {heading('從外面進來', null, '專案對外的入口與出口')}
-          {section('還沒接上')}
-          <Text style={small}>這個地方只標了名字（{sel.name}），還沒有接到外面的任何東西。這一版不能建立，也不能改。</Text>
-          <View style={{ marginTop: 8 }}>{tag('尚未接上')}</View>
-        </View>
-      );
+    let body: ReactNode;
+    if (save?.state === 'saved') {
+      body = <>
+        <View style={{ ...row, gap: 8 }}>{icon('check', t.ok, 14)}<Text style={{ ...text, fontWeight: '600', color: t.ok, flex: 1 }}>已寫進 {save.lines.length} 處到 <Text style={mono}>{save.pages.join('、')}</Text></Text></View>
+        <View testID="saved-lines" style={{ gap: 4, marginTop: 8 }}>{save.lines.map((item, index) => <View key={index} style={{ flexDirection: 'row', gap: 6 }}><Text style={{ ...small, color: t.ok }}>✓</Text><Text style={{ ...small, flex: 1 }}>{item}</Text></View>)}</View>
+        {save.problems.length > 0 && <Text testID="saved-problems" style={{ ...small, color: t.warn, marginTop: 6 }}>存進去了，但檢查在 {[...new Set(save.problems)].join('、')} 找到 {save.problems.length} 個問題，例如兩個流程的交接對不上。請 agent 檢查這一頁。</Text>}
+        <View style={{ ...row, justifyContent: 'flex-end', marginTop: 10 }}>{btn('saved-ok', '好', () => session.dismiss())}</View>
+      </>;
+    } else if (save?.state === 'stale') {
+      body = <>
+        <View style={{ ...row, gap: 8 }}>{icon('refresh', t.gate, 14)}<Text style={{ ...text, fontWeight: '600', color: t.gate }}>頁面在你編輯時被改過</Text></View>
+        <Text style={{ ...small, marginTop: 6 }}>有人（或另一個 agent）改了 <Text style={mono}>{save.pages.join('、')}</Text>，跟你打開時不一樣了，所以一處都沒寫入。重新載入後，還對得上的改動會留在草稿裡。</Text>
+        {list(true)}
+        <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>{btn('draft-discard', '放棄我的草稿', () => session.discard())}{btn('draft-reload', '重新載入，保留草稿', () => session.reload(), 'primary')}</View>
+      </>;
+    } else if (save?.state === 'failed' || save?.state === 'unknown') {
+      body = <>
+        <View style={{ ...row, gap: 8 }}>{icon('warn', t.warn, 14)}<Text style={{ ...text, fontWeight: '600', color: t.warn }}>{save.state === 'failed' ? '沒存成' : '不確定有沒有存成'}</Text></View>
+        <Text testID="save-problem" style={{ ...small, marginTop: 6 }}>{save.state === 'failed' ? `第 ${save.at + 1} 項：${save.text}一處都沒寫入，${lines.length} 處改動都還在草稿裡。` : save.text}</Text>
+        {list(true)}
+        <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>
+          {lines.length > 0 ? <>{btn('draft-discard', '放棄…', () => session.askDiscard())}{btn('draft-save', '再試一次', () => session.save(), 'primary', !session.canSave)}</> : btn('saved-ok', '好', () => session.dismiss())}</View>
+      </>;
+    } else {
+      body = <>
+        <View style={{ ...row, gap: 8 }}>{dot(undefined, 8)}<Text style={{ ...text, fontWeight: '600', flex: 1 }}>{lines.length} 處改動還沒存</Text>
+          {iconBtn('draft-expand', null, ui.draftOpen ? '收起' : '看改了什麼', () => session.toggleDraft())}</View>
+        {list(ui.draftOpen)}
+        <Text style={{ ...muted, marginTop: 6 }}>按儲存寫 {lines.length} 處到 <Text style={{ ...mono, color: t.fg }}>{pages.join('、')}</Text>。</Text>
+        {ui.confirmDiscard
+          ? <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}><Text style={{ ...small, flex: 1, color: t.warn }}>放棄後 {lines.length} 處改動都會不見。</Text>{btn('discard-keep', '留著', () => session.keep())}{btn('discard-yes', '放棄草稿', () => session.discard())}</View>
+          : <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>{btn('draft-discard', '放棄…', () => session.askDiscard())}{btn('draft-save', ui.busy ? '儲存中…' : '儲存', () => session.save(), 'primary', !session.canSave)}</View>}
+      </>;
     }
     return (
-      <View testID="flow-panel" onStartShouldSetResponder={() => true} style={{ ...abs, right: 0, top: 0, bottom: 0, width: K.PANEL, backgroundColor: c.surface0, borderLeftWidth: 1.5, borderColor: c.foreground, zIndex: 8 }}>
-        <ScrollView contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 16 }}>{body}</ScrollView>
+      <View testID="draft-bar" style={{ backgroundColor: t.card, ...(floating ? { alignSelf: 'center', width: '100%', maxWidth: 720, borderWidth: 1, borderColor: save ? tone : t.strong, borderRadius: 12, marginTop: 4, marginBottom: 8 } : { borderTopWidth: 1, borderTopColor: t.border }) }}>
+        <View style={{ backgroundColor: tint, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14, borderRadius: floating ? 12 : 0 }}>{body}</View>
       </View>
     );
   }
 
-  const dim = (key: string, onPress?: () => void) => <Pressable key={key} testID="flow-dim" accessibilityRole="none" onPress={onPress} style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, backgroundColor: c.foreground, opacity: 0.45, zIndex: 10 }} />;
-  const sheetBox = { ...abs, backgroundColor: c.surface0, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 10, paddingVertical: 14, paddingHorizontal: 18, zIndex: 11 } as const;
-
-  function full() {
-    const flow = session.flow, stage = session.stage;
-    if (!ui.full || !flow || !stage || !sel) return null;
-    const names = flow.stages.map(item => item.name), at = names.indexOf(stage.name), last = at === names.length - 1;
-    const wide = Math.max(900, session.size.w - 60), settings = wide - 580, cardHigh = 56, firstCard = 12 + 31;
-    const card = (id: string, title: string, sub: string, faint = false, marker: ReactNode = null) => (
-      <View key={id} testID={`flow-card-${id}`} style={{ height: cardHigh, justifyContent: 'center', borderWidth: 1.5, borderColor: faint ? c.border : c.foreground, borderRadius: 10, backgroundColor: c.surface0, paddingHorizontal: 10, marginBottom: 12 }}>
-        <Text numberOfLines={1} style={{ ...strong, color: faint ? c.foregroundMuted : c.foreground }}>{title}</Text>
-        <Text numberOfLines={2} style={muted}>{sub}</Text>
-        {marker}
-      </View>
-    );
-    const ins = at === 0 ? [card('in-new', '開一張新卡', `${flowTitle(flow.name)}的輸入：${(flow['input-carries'] ?? []).join('、') || '沒有'}`),
-      ...session.links.filter(item => item.to === flow.name).map(item => card(`in-link-${item.wf}-${item.stage}`, `${item.wf} 的 ${item.stage}`, item.wait ? '交來，並等這裡的結果' : '交來就結束'))]
-      : [card('in-prev', names[at - 1], `上一個階段 ${names[at - 1]} 的成果`)];
-    for (const other of flow.stages) if (other['feedback-to'] === stage.name) ins.push(card(`in-back-${other.name}`, other.name, '不過就退回到這裡'));
-    const back = stage['feedback-to'], limit = stage['on-limit'], calls = session.links.find(item => item.wf === flow.name && item.stage === stage.name);
-    const answers = new Map((stage['on-result'] ?? []).map(pair => pair.split('=') as [string, string]));
-    const outs = [
-      card('out-pass', '通過', last ? `→ 結束：${flow['output-hands-back'] ?? '沒有'}` : `→ 下一個階段 ${names[at + 1]}`),
-      card('out-fail', '不過', back ? `→ 退回 ${back}，${stage.rounds === undefined ? '最多幾次還沒定' : `最多 ${stage.rounds} 次`}` : '→ 未設定', !back, dot('flow-dot-card-fail', marked(flow.name, stage.name, 'ret', 'max') && !marks.has(`${flow.name}/${stage.name}`), corner)),
-      card('out-limit', '重試用完', `→ ${limit ? limitWords[limit] ?? limit : '未設定'}${limit && (!back || stage.rounds === undefined) ? '（填了最多幾次才生效）' : ''}`, !limit, dot('flow-dot-card-limit', marks.has(`${flow.name}/${stage.name}/lim`), corner)),
-      card('out-handover', '交給別的流程', calls ? `→ 交給 ${flowTitle(calls.to)}，${calls.wait ? '等結果' : '交出去就結束'}` : '→ 未設定', !calls),
-      ...(calls?.wait ? calls.results.map(result => { const to = answers.get(result); return card(`out-result-${result}`, `對方回『${result}』時`, `→ ${to === 'next' ? '往下走' : to ? `回到 ${to}` : '未設定'}`); }) : []),
-    ];
-    const colTop = 70, colBox = { ...abs, top: colTop, bottom: 16, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface1, paddingVertical: 12, paddingHorizontal: 14, overflow: 'hidden' } as const;
-    const title = { ...strong, fontSize: 14, marginBottom: 10 } as const;
-    const y = (index: number) => colTop + firstCard + index * (cardHigh + 12) + cardHigh / 2;
-    return (
-      <View testID="flow-full" pointerEvents="box-none" style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, zIndex: 10 }}>
-        {dim('dim', () => session.closeFull())}
-        <View testID="flow-full-sheet" onStartShouldSetResponder={() => true} style={{ ...sheetBox, left: 30, top: 20, width: wide, bottom: 20 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}><Text testID="flow-full-title" accessibilityRole="header" style={{ ...strong, fontSize: 17, lineHeight: 23 }}>{stage.name} 的階段設定</Text>{tag(flowTitle(flow.name))}</View>
-            {button('flow-full-close', '關閉，回到設定欄', () => session.closeFull(), 'plain', 'sm', true)}
-          </View>
-          <Text style={{ ...muted, fontSize: 12.5, marginTop: 2 }}>{flowTitle(flow.name)}的輸入：{(flow['input-carries'] ?? []).join('、') || '沒有'}{at > 0 ? `（從 ${names[0]} 階段進來）` : ''}</Text>
-          <View testID="flow-full-in" style={{ ...colBox, left: 16, width: 236 }}><Text style={title}>進來的</Text>{ins}</View>
-          <View testID="flow-full-settings" style={{ ...colBox, left: 292, width: settings, backgroundColor: c.surface0, borderWidth: 2, borderColor: c.foreground }}>
-            <ScrollView><Text style={title}>{stage.name} 的設定</Text>{exits(flow, stage, 'full', '')}</ScrollView>
-          </View>
-          <View testID="flow-full-out" style={{ ...colBox, left: 292 + settings + 40, width: 232 }}><Text style={title}>出去的</Text>{outs}</View>
-          {ins.flatMap((_, index) => line(`in-${index}`, [[252, y(index)], [292, y(index)]], ink))}
-          {outs.flatMap((item, index) => line(`out-${index}`, [[292 + settings, y(index)], [292 + settings + 40, y(index)]], { ...ink, w: /out-(limit|handover)$/.test(String(item.key)) ? 4 : 1.5 }))}
-        </View>
-      </View>
-    );
-  }
-
-  function dialog() {
-    const box = ui.dialog;
-    if (!box) return null;
-    const flow = session.workflows.find(item => item.name === box.wf);
-    return (
-      <View testID="flow-dialog" pointerEvents="box-none" style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 12 }}>
-        {dim('dim', () => session.cancelDialog())}
-        <View onStartShouldSetResponder={() => true} style={{ ...sheetBox, position: 'relative', width: 440, zIndex: 12 }}>
-          <Text accessibilityRole="header" style={{ ...strong, fontSize: 16, lineHeight: 22, marginBottom: 8 }}>{box.t === 'flow' ? '新增流程' : '新增階段'}</Text>
-          {box.t === 'stage' && !!flow && <Text style={{ ...muted, fontSize: 12.5 }}>會放在 {flowTitle(flow.name)}的最後一個階段 {flow.stages.at(-1)?.name} 前面。</Text>}
-          <Text style={{ ...muted, marginTop: 7, marginBottom: 2 }}>{box.t === 'flow' ? '流程叫什麼名字' : '階段叫什麼名字'}</Text>
-          <TextInput testID="flow-dialog-name" value={box.name} onChangeText={value => session.setDialogName(value)} placeholder="寫下名字" placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus
-            blurOnSubmit={false} submitBehavior="submit" onSubmitEditing={() => session.submitDialog()} onKeyPress={web ? undefined : escape}
-            style={{ ...text, minHeight: 26, borderWidth: 1.5, borderColor: c.foreground, borderStyle: box.name ? 'solid' : 'dashed', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: c.surface0 }} />
-          <Text style={{ ...muted, marginTop: 2 }}>小寫英文字母、數字、連字號。</Text>
-          <Text testID="flow-dialog-error" style={{ ...small, color: c.statusWarning, minHeight: 16 }}>{box.error}</Text>
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
-            {button('flow-dialog-cancel', '取消', () => session.cancelDialog())}
-            {button('flow-dialog-ok', '新增', () => session.submitDialog(), 'primary')}
+  /* ---------- the sheet of a step, and of the flow ---------- */
+  function extensionRows(drawn: FlowWorkflow, stages: FlowStage[]) {
+    const on = session.extensionsOn(drawn.name);
+    const joins = stages.flatMap(stage => (stage.steps ?? []).map(join => ({ stage: stage.name, join })));
+    if (!joins.length) return null;
+    return joins.map(({ stage, join }) => {
+      const state = on === undefined ? '專案沒有設定檔，看不出開或關' : on.includes(join.uses) ? '開著' : '關著';
+      const off = on !== undefined && !on.includes(join.uses);
+      return (
+        <View key={`${stage}/${join.uses}`} testID={`ext-${stage}-${join.uses}`} style={{ flexDirection: 'row', gap: 6, opacity: off ? 0.5 : 1 }}>
+          <View style={{ marginTop: 2 }}>{icon('puzzle', t.muted, 13)}</View>
+          <View style={{ flex: 1 }}>
+            <Text style={small}><Text style={mono}>{join.uses}</Text> · {state}</Text>
+            <Text style={muted}>在{stages.length > 1 ? `${title(stage)}的` : ''}{atWord(join.at) || '這一步'}加入{join.if ? `；條件：${join.if}` : ''}</Text>
           </View>
         </View>
-      </View>
-    );
+      );
+    });
   }
-
-  function help() {
-    if (!ui.help) return null;
-    const why = read?.state === 'no-tool' ? noTool[read.why] : undefined;
+  function stepSheet(drawn: Graph, stage: FlowStage) {
+    const step = drawn.steps.find(item => item.id === stage.name);
+    const isEnd = drawn.end?.name === stage.name;
+    const index = drawn.flow.stages.indexOf(stage);
+    const names = drawn.flow.stages.map(item => item.name);
+    const earlier = drawn.flow.stages.slice(0, index);
+    const next = drawn.flow.stages[index + 1];
+    const kind = kindOf(stage);
+    const fresh = session.isNew(stage.name);
+    const file = session.fileStage;
+    const named = stageName(ui.flow, stage.name) !== stage.name;
+    const skills = skillsOf(stage);
+    const loop = stage['feedback-to'];
+    const failWord = stage.gate ? '你說不行' : '不過';
+    const passWord = stage.gate ? '你說可以' : stage.calls && stage.wait ? '結果回來' : loop !== undefined ? '通過' : '做完就往下走';
+    const callee = stage.calls ? flows.find(item => item.name === stage.calls) : undefined;
+    const answers = Object.fromEntries((stage['on-result'] ?? []).map(pair => pair.split('=') as [string, string]));
+    const results = stage.calls && stage.wait ? callee?.['output-results'] ?? Object.keys(answers) : [];
+    const passed = Object.entries(stage.with ?? {}).filter((pair): pair is [string, string] => typeof pair[1] === 'string');
+    const inputs = (callee?.inputs ?? {}) as Record<string, { description?: unknown } | undefined>;
+    const others = flows.filter(item => item.name !== ui.flow);
+    const kindChip = { step: ['step', '一般的一步', t.muted, t.field], gate: ['gate', '要問你', t.gate, t.tintGate], branch: ['branch', '有條件才跑', t.branch, t.tintBranch], handoff: ['handoff', '交給別的流程', t.handoff, t.tintHandoff] }[kind] as [string, string, string, string];
+    const choices = session.skillChoices.filter(name => !skills.some(skill => skill.name === name));
+    const ext = extensionRows(drawn.flow, [stage]);
     return (
-      <View testID="flow-help" pointerEvents="box-none" style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 12 }}>
-        {dim('dim', () => session.setHelp(false))}
-        <View onStartShouldSetResponder={() => true} style={{ ...sheetBox, position: 'relative', width: 440, zIndex: 12 }}>
-          <Text accessibilityRole="header" style={{ ...strong, fontSize: 16, lineHeight: 22, marginBottom: 8 }}>怎麼補上缺的程式</Text>
-          {why ? <View style={{ gap: 4 }}><Text style={text}>{why[0]}</Text><Text style={text}>下一步：{why[1]}</Text></View>
-            : <Text style={text}>請負責安裝的人更新這個工具，裝好後按「重新檢查」。</Text>}
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
-            {button('flow-help-close', '關閉', () => session.setHelp(false))}
-            {button('flow-help-recheck', '重新檢查', () => session.reread(), 'primary')}
+      <>
+        <View style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: t.border, gap: 6 }}>
+          <View style={{ ...row, justifyContent: 'space-between' }}>
+            <Text style={muted}>{flowName(ui.flow)} · {isEnd ? '結束' : `第 ${(step?.index ?? index) + 1} 步`}{fresh ? ' · 還沒存' : ''}</Text>
+            {iconBtn('sheet-close', 'x', narrow ? '關閉' : '關閉 Esc', () => session.select(null))}
           </View>
+          <View style={{ ...row, gap: 8, alignItems: 'baseline' }}>
+            <Text testID="sheet-title" style={{ ...text, fontSize: named ? 18 : 16, lineHeight: 24, fontWeight: '600', ...(named ? {} : mono) }}>{stageName(ui.flow, stage.name)}</Text>
+            {named && <Text style={raw}>{stage.name}</Text>}
+          </View>
+          {!named && hint(fresh ? '這一步是新加的，只有英文代號；步驟的中文名在流程頁沒有欄位。' : '這一步是專案自己加的，標籤表裡沒有它的中文名，所以顯示原名。')}
+          {chip(kindChip[1], kindChip[2], kindChip[3], kindChip[0], 'sheet-kind')}
         </View>
-      </View>
-    );
-  }
-
-  function compare() {
-    if (!ui.compare) return null;
-    const rows = session.compareRows, waiting = rows.filter(row => row.clash && !session.choice(row)).length;
-    const cell = (child: ReactNode, flex: number, head = false) => <View style={{ flex, paddingVertical: head ? 5 : 6, paddingHorizontal: 8, borderWidth: 0.5, borderColor: c.border, backgroundColor: head ? c.surface2 : undefined }}>{typeof child === 'string' ? <Text style={head ? { ...small, fontWeight: '600' } : small}>{child}</Text> : child}</View>;
-    const pickOne = (row: (typeof rows)[number], pick: 'mine' | 'file', label: string) => (
-      <Pressable testID={`flow-compare-${pick}-${row.index}`} accessibilityRole="radio" aria-checked={session.choice(row) === pick} onPress={() => session.choose(row.index, pick)}><Text style={small}>{session.choice(row) === pick ? '◉' : '◯'} {label}</Text></Pressable>
-    );
-    return (
-      <View testID="flow-compare" pointerEvents="box-none" style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, zIndex: 12 }}>
-        {dim('dim')}
-        <View onStartShouldSetResponder={() => true} style={{ ...sheetBox, left: 30, top: 20, right: 30, maxHeight: session.size.h - 40, zIndex: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Text accessibilityRole="header" style={{ ...strong, fontSize: 17, lineHeight: 23 }}>看差別</Text>{tag('你的修改 和 檔案現在的樣子')}</View>
-          <ScrollView style={{ marginTop: 10 }}>
-            <View style={{ flexDirection: 'row' }}>{cell('項目', 1.2, true)}{cell('你改成', 1, true)}{cell('檔案現在是', 1.2, true)}{cell('怎麼處理', 1.2, true)}</View>
-            {rows.map(row => (
-              <View key={row.index} testID={`flow-compare-row-${row.index}`} aria-invalid={row.clash || undefined} style={{ flexDirection: 'row', backgroundColor: row.clash ? c.surface2 : undefined }}>
-                {cell(row.what, 1.2)}{cell(row.mine, 1)}
-                {cell(<View style={{ gap: 2 }}><Text style={small}>{row.same ? `和你改之前一樣：${row.file}` : row.file}</Text>{row.clash && tag('撞在一起', true)}</View>, 1.2)}
-                {cell(row.clash ? <View>{pickOne(row, 'mine', '用我的')}{pickOne(row, 'file', '用檔案的')}</View> : '沒有撞到，會照你的修改儲存', 1.2)}
+        <ScrollView testID="sheet-body" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}>
+          {section('what', '做什麼', <>
+            {!!step?.summary && step.summary !== stage.description && <Text style={text}>{step.summary}</Text>}
+            {input('description', stage.description ?? '', () => session.commitDescription(), '一句話說這一步做什麼')}
+            {hint('流程頁上的說明；agent 讀的是這一句。')}
+          </>, session.touchedBy(stage.name, ['describe']))}
+          {(stage.if !== undefined || session.touchedBy(stage.name, ['if'])) && section('if', '什麼時候跑', <>
+            {input('if', stage.if ?? '', () => session.commitIf(), '條件，例如：方向還沒定')}
+            {hint('條件成立才做這一步，不成立就跳過；清空就是每次都做。由負責的 agent（FO）照這句話判斷。')}
+          </>, session.touchedBy(stage.name, ['if']))}
+          {section('method', '用哪套做法', stage.calls && !skills.length ? <Text style={{ ...text, color: t.muted }}>做法由「{flowName(stage.calls)}」流程裡的步驟決定。</Text> : <>
+            {skills.length === 0 && <Text style={{ ...text, color: t.muted }}>不指定</Text>}
+            {skills.map(skill => (
+              <View key={skill.name} testID={`skill-${skill.name}`} style={{ borderWidth: 1, borderColor: t.line, backgroundColor: t.field, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, gap: 6 }}>
+                <View style={{ ...row, gap: 8 }}>{icon('book', t.muted, 14)}
+                  <Text numberOfLines={1} style={{ ...text, fontWeight: '600', flexShrink: 1, ...(skillHasName(skill.name) ? {} : mono) }}>{skillTitle(skill.name)}</Text>
+                  <Text numberOfLines={1} style={{ ...raw, flex: 1, textAlign: 'right' }}>{skill.name}</Text>
+                  {press(`skill-x-${skill.name}`, () => session.removeSkill(skill.name), icon('x', t.muted, 13), { padding: 2 }, locked)}</View>
+                {input(`skill-if/${skill.name}`, skill.if ?? '', () => session.commitSkillIf(skill.name), '只在這個條件下用（選填）')}
               </View>
             ))}
-            {!rows.length && <Text style={{ ...small, padding: 8 }}>兩邊沒有差別</Text>}
-          </ScrollView>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18 }}>
-            <Text style={{ ...muted, flex: 1 }}>{waiting ? '先選好撞在一起的那一項' : '都處理好了'}</Text>
-            {button('flow-compare-back', '回去繼續改', () => session.closeCompare())}
-            {button('flow-compare-apply', '套用後儲存', () => session.applyCompare(), waiting ? 'off' : 'primary')}
+            {press('skill-add-open', () => session.toggleMenu('skill-add'), <View style={{ ...row, gap: 6 }}>{icon('plus', t.muted, 13)}<Text style={{ ...text, color: t.muted }}>加一套做法</Text></View>,
+              { alignSelf: 'flex-start', borderWidth: 1, borderColor: ui.menu === 'skill-add' ? t.accent : t.border, borderRadius: 6, paddingVertical: 3, paddingHorizontal: 8 }, locked)}
+            {ui.menu === 'skill-add' && <View testID="skill-list" style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 10, backgroundColor: t.card, padding: 6, gap: 2 }}>
+              {choices.map(name => press(`skill-opt-${name}`, () => session.addSkill(name),
+                <View style={{ ...row, gap: 8 }}><Text style={{ ...text, flexShrink: 1, ...(skillHasName(name) ? {} : mono) }}>{skillTitle(name)}</Text><Text numberOfLines={1} style={{ ...raw, flex: 1, textAlign: 'right' }}>{name}</Text></View>,
+                { borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }))}
+              <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>{input('skill-name', '', () => session.commitSkillName(), '其他做法的名字', true)}</View>
+            </View>}
+          </>, session.touchedBy(stage.name, ['skills']))}
+          {section('who', '誰做', <Text style={text}>{whoText(stage)}</Text>)}
+          {section('next', '結果去哪', <>
+            {!isEnd && !step?.moves.length && <View style={{ ...row, gap: 8 }}><Text style={{ ...text, color: t.muted }}>{passWord} →</Text><Text style={text}>{next ? title(next.name) : '結束'}</Text></View>}
+            {step?.moves.map(move => (
+              <View key={move.to} testID={`move-${move.to}`} style={{ gap: 4 }}>
+                <View style={{ ...row, gap: 8 }}><Text style={{ ...text, color: t.muted }}>{moveWord(move.label) || '走這條'} →</Text><Text style={text}>{names.indexOf(move.to) === names.length - 1 && drawn.end?.name === move.to ? '結束' : title(move.to)}</Text></View>
+                {input(`branch/${move.to}`, move.label, () => session.commitBranch(move.to), '走這條路的條件')}
+              </View>
+            ))}
+            {!!step?.moves.length && hint('條件是流程頁上的原文；由負責的 agent（FO）照這句話判斷走哪邊。')}
+            {!isEnd && !step?.moves.length && !(stage.calls && stage.wait) && (
+              <View style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>{failWord} →</Text>
+                {dropdown('fail-to', loop ?? '', [['', '不回頭（停下來問你）'], ...earlier.map((item): Option => [item.name, `回到${title(item.name)}`])], value => session.setBackTo(value),
+                  { changed: (file?.['feedback-to'] ?? '') !== (loop ?? '') })}</View>
+            )}
+            {isEnd && !stage.calls && <Text style={{ ...text, color: t.muted }}>這是最後一步，做完就結束。</Text>}
+          </>, session.touchedBy(stage.name, ['back-to', 'no-loop', 'branch']))}
+          {section('handoff', '交給別的流程', <>
+            <View style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>交給</Text>
+              {dropdown('call-to', stage.calls ?? '', [['', '不交給別的流程'], ...others.map((item): Option => [item.name, `「${flowName(item.name)}」流程`]),
+                ...(stage.calls && !callee ? [[stage.calls, `${stage.calls}（找不到這個流程）`] as Option] : [])], value => session.setCallTo(value), { changed: (file?.calls ?? '') !== (stage.calls ?? '') })}</View>
+            {!!stage.calls && seg([['wait-yes', '等結果回來', stage.wait === true, () => session.setWait(true)], ['wait-no', '不等，直接往下', stage.wait !== true, () => session.setWait(false)]])}
+            {results.map(result => (
+              <View key={result} style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>結果「{resultWord(result)}」→</Text>
+                {dropdown(`answer-${result}`, answers[result] ?? 'next', [['next', next ? `往下：${title(next.name)}` : '往下：結束'], ...earlier.map((item): Option => [item.name, `回到${title(item.name)}`])],
+                  value => session.setAnswer(result, value), { changed: !!file && (Object.fromEntries((file['on-result'] ?? []).map(pair => pair.split('=')))[result] ?? 'next') !== (answers[result] ?? 'next') })}</View>
+            ))}
+            {passed.length > 0 && <Text style={muted}>交過去的東西（流程頁上的原文）</Text>}
+            {passed.map(([field, value]) => (
+              <View key={field} testID={`with-${field}`} style={{ gap: 3 }}>
+                <Text style={small}><Text style={mono}>{field}</Text>{typeof inputs[field]?.description === 'string' ? <Text style={{ color: t.muted }}> · 對方要的：{String(inputs[field]?.description)}</Text> : null}</Text>
+                {input(`with/${field}`, value, () => session.commitWith(field), '這一步交過去什麼')}
+              </View>
+            ))}
+          </>, session.touchedBy(stage.name, ['call']))}
+          {!isEnd && section('trouble', '出問題時', <>
+            {loop !== undefined ? <>
+              <View style={{ ...row, gap: 6, flexWrap: 'wrap' }}><Text style={text}>{failWord}時最多重做</Text>
+                {dropdown('rounds', stage.rounds ?? '', [...(stage.rounds === undefined ? [['', '不限'] as Option] : []), ...['1', '2', '3', '4', '5'].map((count): Option => [count, `${count} 次`]),
+                  ...(stage.rounds && Number(stage.rounds) > 5 ? [[stage.rounds, `${stage.rounds} 次`] as Option] : [])], value => (value ? session.setRounds(value) : session.toggleMenu('rounds')),
+                { changed: file?.rounds !== stage.rounds, missing: stage.rounds === undefined || ui.highlight === 'rounds' })}</View>
+              {stage.rounds !== undefined && <View style={{ ...row, gap: 6, flexWrap: 'wrap' }}><Text style={text}>用完就</Text>
+                {dropdown('on-limit', stage['on-limit'] ?? '', [...(stage['on-limit'] === undefined ? [['', '還沒選'] as Option] : []), ...Object.entries(LIMITS).map(([value, label]): Option => [value, label])],
+                  value => (value ? session.setOnLimit(value) : session.toggleMenu('on-limit')), { changed: file?.['on-limit'] !== stage['on-limit'], missing: stage['on-limit'] === undefined })}</View>}
+              {uncapped(stage) && <View style={{ ...row, gap: 6 }}>{icon('warn', t.warn, 13)}<Text testID="uncapped" style={{ ...small, color: t.warn, flex: 1 }}>沒有上限：會一直回到{title(loop)}。</Text></View>}
+            </> : stage.gate ? <Text style={text}>卡在你這裡：等你回答，不會自己往下走。</Text>
+              : stage.calls && stage.wait ? <Text style={text}>等「{flowName(stage.calls)}」流程的結果，回來才往下。</Text> : <Text style={{ ...text, color: t.muted }}>這一步沒有特別規則。</Text>}
+            {readOnly(<>
+              <View style={{ flexDirection: 'row', gap: 6 }}><View style={{ marginTop: 2 }}>{icon('eye', t.muted, 13)}</View><Text style={{ ...small, flex: 1 }}>太久沒動靜：看守叫醒負責的 agent（多久算久：依看守設定）</Text></View>
+              <View style={{ flexDirection: 'row', gap: 6 }}><View style={{ marginTop: 2 }}>{icon('warn', t.muted, 13)}</View><Text style={{ ...small, flex: 1 }}>模型額度用完：每次都先問你</Text></View>
+              <Text style={muted}>這兩條這裡只能看，要改請到看守設定。</Text>
+            </>)}
+          </>, session.touchedBy(stage.name, ['rounds', 'on-limit']))}
+          {!isEnd && section('ask', '走下一步前要問我嗎', seg([['ask-no', '不用，直接往下', stage.gate !== true, () => session.setGate(false)], ['ask-yes', '要，先問我', stage.gate === true, () => session.setGate(true), true]]),
+            session.touchedBy(stage.name, ['gate']))}
+          {ext && section('ext', '擴充', <>{ext}{hint('開或關寫在專案的設定檔，這裡只能看。')}</>)}
+        </ScrollView>
+      </>
+    );
+  }
+  function flowSheet(drawn: FlowWorkflow) {
+    const on = (drawn.on ?? {}) as Record<string, unknown>;
+    const call = on.workflow_call as { from?: unknown } | undefined;
+    const callers = Array.isArray(call?.from) ? call.from.map(who => (typeof who === 'string' ? who : `${(who as { flow?: string }).flow}/${(who as { step?: string }).step}`)) : [];
+    const timed = Array.isArray(on.schedule) ? (on.schedule as { name?: string; cron?: string }[]) : [];
+    const openers = drawn.on ? [...('workflow_dispatch' in on ? ['你手動開一張'] : []), ...callers.map(who => `${openerWord(who)}交過來`), ...timed.map(item => `排程：${item.name ?? ''}${item.cron ? `（${item.cron}）` : ''}`)]
+      : (drawn['input-from'] ?? []).map(openerWord);
+    const inputs = Object.entries((drawn.inputs ?? {}) as Record<string, { description?: unknown }>);
+    const carried = inputs.length ? inputs.map(([key, value]) => [key, typeof value?.description === 'string' ? value.description : ''] as const) : (drawn['input-carries'] ?? []).map(key => [key, ''] as const);
+    const outputs = (drawn.outputs ?? {}) as { results?: unknown; description?: unknown };
+    const results = Array.isArray(outputs.results) ? outputs.results.map(String) : drawn['output-results'] ?? [];
+    const handsBack = typeof outputs.description === 'string' ? outputs.description : drawn['output-hands-back'];
+    const load = (drawn.load ?? []).map(item => (item && typeof item === 'object' ? Object.entries(item as Record<string, unknown>).map(([key, value]) => `${key === 'file' ? '檔案' : key === 'skill' ? '做法' : key}：${String(value)}`).join('，') : String(item)));
+    const enabled = session.extensionsOn(drawn.name);
+    const ext = extensionRows(drawn, drawn.stages);
+    const list = (items: string[], none: string) => (items.length ? items.map(item => <Text key={item} style={text}>· {item}</Text>) : <Text style={{ ...text, color: t.muted }}>{none}</Text>);
+    return (
+      <>
+        <View style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: t.border, gap: 6 }}>
+          <View style={{ ...row, justifyContent: 'space-between' }}><Text style={muted}>流程的進出</Text>{iconBtn('sheet-close', 'x', narrow ? '關閉' : '關閉 Esc', () => session.select(null))}</View>
+          <View style={{ ...row, gap: 8, alignItems: 'baseline' }}><Text testID="sheet-title" style={{ ...text, fontSize: 18, lineHeight: 24, fontWeight: '600' }}>{flowName(drawn.name)}</Text>{flowHasName(drawn.name) && <Text style={raw}>{drawn.name}</Text>}</View>
+          {hint('這一張只能看；要改，到流程頁改。')}
+        </View>
+        <ScrollView testID="sheet-body" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}>
+          {section('desc', '這個流程做什麼', <Text style={text}>{drawn.description ?? '頁面沒寫'}</Text>)}
+          {section('on', '誰可以開一張卡', list(openers, '頁面沒寫從哪來'))}
+          {section('inputs', '開卡時要帶什麼', carried.length ? carried.map(([key, note]) => <Text key={key} style={text}><Text style={mono}>{key}</Text>{note ? <Text style={{ color: t.muted }}> · {note}</Text> : null}</Text>) : <Text style={{ ...text, color: t.muted }}>頁面沒寫</Text>)}
+          {section('outputs', '結束時交出什麼', <>
+            <Text style={text}>{handsBack ?? '頁面沒寫交出什麼'}</Text>
+            {results.length > 0 && <Text style={muted}>可能的結果：{results.map(result => (resultWord(result) === result ? result : `${resultWord(result)}（${result}）`)).join('、')}</Text>}
+          </>)}
+          {section('load', '開始前先讀', list(load, '頁面沒寫'))}
+          {section('ext', '擴充', <>
+            {enabled === undefined ? <Text style={{ ...text, color: t.muted }}>專案沒有設定檔，看不出哪些擴充開著。</Text> : <Text style={text}>這個流程開著的：{enabled.length ? enabled.join('、') : '沒有'}</Text>}
+            {ext}{hint('開或關寫在專案的設定檔，這裡只能看。')}
+          </>)}
+        </ScrollView>
+      </>
+    );
+  }
+  const sheet = sheetOpen && flow && graph && (
+    <View testID="sheet" style={narrow
+      ? { ...abs, left: 0, right: 0, bottom: 0, height: '74%', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.strong, borderTopLeftRadius: 16, borderTopRightRadius: 16, zIndex: 26 }
+      : { width: 340, backgroundColor: t.card, borderLeftWidth: 1, borderLeftColor: t.border }}>
+      {narrow && <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: t.strong, alignSelf: 'center', marginTop: 8 }} />}
+      {ui.sel?.t === 'flow' ? flowSheet(flow) : selected ? stepSheet(graph, selected) : null}
+      {draftBar(false)}
+    </View>
+  );
+
+  /* ---------- the main area ---------- */
+  const note = (name: string, children: ReactNode, id: string) => (
+    <View testID={id} style={{ flexDirection: 'row', gap: 8, marginHorizontal: narrow ? 16 : 24, marginBottom: 12, borderWidth: 1, borderColor: t.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: t.card }}>
+      <View style={{ marginTop: 2 }}>{icon(name, t.muted, 14)}</View><Text style={{ ...small, flex: 1 }}>{children}</Text>
+    </View>
+  );
+  let main: ReactNode;
+  if (empty) {
+    main = centred('empty-state', '這個專案還沒有流程', '流程說的是一件工作怎麼走：收到什麼、經過哪幾步、不過時回到哪、最後交出什麼。',
+      ui.adding ? <View style={{ width: 320 }}>{addFlow}</View> : press('empty-new', () => session.openAdding(), <View style={{ ...row, gap: 6 }}>{icon('plus', t.onAccent, 13)}<Text style={{ ...text, fontWeight: '600', color: t.onAccent }}>新增第一個流程</Text></View>,
+        { borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14, backgroundColor: t.accent, marginTop: 8 }),
+      <View style={{ ...row, gap: 8 }}><View style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 999, paddingVertical: 3, paddingHorizontal: 12 }}><Text style={muted}>開始</Text></View>{icon('arrowR', t.muted, 13)}
+        <View style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 }}><Text style={muted}>？</Text></View>{icon('arrowR', t.muted, 13)}
+        <View style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 999, paddingVertical: 3, paddingHorizontal: 12 }}><Text style={muted}>結束</Text></View></View>);
+  } else if (overview) {
+    const laid = board(narrow ? { cw: 200, ch: 96, gx: 150, gy: 96 } : { cw: 210, ch: 96, gx: 230, gy: 114 });
+    main = (
+      <View testID="overview" style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingTop: 16, paddingHorizontal: narrow ? 16 : 24, paddingBottom: 8 }}>
+          <View><Text style={{ ...text, fontSize: 20, lineHeight: 26, fontWeight: '600' }}>整體</Text><Text style={{ ...text, color: t.muted }}>流程之間怎麼交接。點一個流程進去。</Text></View>
+          <View style={{ ...row, gap: 16, marginLeft: narrow ? 0 : 'auto', flexWrap: 'wrap' }}>
+            <View style={{ ...row, gap: 6 }}><View style={{ width: 24, borderTopWidth: 1.5, borderColor: t.handoff }} /><Text style={muted}>交出去，不等</Text></View>
+            <View style={{ ...row, gap: 6 }}><View style={{ width: 24, borderTopWidth: 3, borderColor: t.handoff }} /><Text style={muted}>等結果</Text></View>
+            <View style={{ ...row, gap: 6 }}><View style={{ width: 24, borderTopWidth: 1.5, borderStyle: 'dashed', borderColor: t.loop }} /><Text style={muted}>結果回來</Text></View>
           </View>
         </View>
-      </View>
-    );
-  }
-
-  function strips() {
-    const strip = (id: string, title: string, words: string, actions: ReactNode) => (
-      <View key={id} testID={id} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 6, paddingHorizontal: 16, borderBottomWidth: 1.5, borderColor: c.foreground, backgroundColor: c.surface2 }}>
-        <Text style={strong}>{title}</Text>
-        <Text style={{ ...text, flex: 1, minWidth: 200 }}>{words}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>{actions}</View>
-      </View>
-    );
-    const out: ReactNode[] = [];
-    const count = session.draft.length;
-    const unreadable = session.unreadable;
-    if (read?.state === 'no-tool') {
-      out.push(strip('flow-strip-missing', '這個工具缺少它需要的程式', '存不了檔，先把缺的程式補上。', button('flow-strip-help', '看怎麼補上', () => session.setHelp(true), 'plain', 'sm')));
-    }
-    if (unreadable.length) {
-      out.push(strip('flow-strip-unreadable', '這一頁流程檔打不開', `${unreadable.map(page => `${page.path}${page.row ? ` 第 ${page.row} 行讀不懂` : ' 打不開或讀不懂'}`).join('；')}，所以這一頁暫時畫不出來。`,
-        button('flow-strip-reload', '重新讀取', () => session.reread(), 'plain', 'sm')));
-    }
-    if (ui.changed) {
-      out.push(strip('flow-strip-changed', '檔案被別人改過', '你編輯的時候，這個流程的檔案被別人改過了。', [
-        button('flow-strip-compare', '看差別', () => session.openCompare(), 'plain', 'sm'),
-        ui.confirmReread ? (
-          <View key="confirm" testID="flow-strip-confirm" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, paddingVertical: 2, paddingHorizontal: 8, backgroundColor: c.surface0 }}>
-            <Text style={text}>放棄 {count} 項修改？</Text>
-            {button('flow-strip-confirm-yes', '放棄', () => session.takeFile(), 'plain', 'sm')}
-            {button('flow-strip-confirm-no', '留著', () => session.keepMine(), 'plain', 'sm')}
-          </View>
-        ) : button('flow-strip-reread', count ? `放棄我的 ${count} 項修改，重新讀取…` : '重新讀取', () => session.askReread(), 'plain', 'sm'),
-      ]));
-    }
-    if (ui.stale && !ui.busy) {
-      out.push(
-        <View key="flow-stale" testID="flow-stale" style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 6, paddingHorizontal: 16, borderBottomWidth: 1.5, borderColor: c.foreground, backgroundColor: c.surface2 }}>
-          <Text style={{ ...strong, flex: 1 }}>畫面沒有重新讀到檔案，現在顯示的可能是舊的，所以先不能改。</Text>
-          <Pressable testID="flow-reread" accessibilityRole="button" onPress={() => session.reread()} style={{ minHeight: 28, justifyContent: 'center', borderWidth: 1.5, borderRadius: 99, borderColor: c.foreground, paddingHorizontal: 12, backgroundColor: c.surface0 }}>
-            <Text style={small}>重新讀取</Text>
-          </Pressable>
-        </View>,
-      );
-    }
-    return out;
-  }
-
-  function bar() {
-    const count = session.draft.length, rest = count === 0;
-    return (
-      <View testID="flow-bar" style={{ height: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, borderTopWidth: 1, borderColor: c.foreground, backgroundColor: c.surface0 }}>
-        {button('flow-bar-discard', '放棄全部', () => session.askDiscard(), rest ? 'off' : 'plain')}
-        <View testID="flow-bar-message" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-          {rest ? <Text style={{ ...text, color: c.foregroundMuted }}>沒有未儲存的修改</Text> : (
-            <>
-              {dot('flow-bar-dot', true)}
-              <Text style={text}>未儲存的修改 <Text testID="flow-bar-count" style={strong}>{count}</Text> 項</Text>
-              {underlined('flow-bar-list', ui.sheet === 'list' ? '收合 ▾' : '看清單 ▴', () => session.toggleList())}
-            </>
-          )}
-          {problems.length > 0 && (
-            <View testID="flow-bar-problems" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 16 }}>
-              <Text style={text}>⚠ 問題 {problems.length} 個</Text>
-              {underlined('flow-bar-problem-goto', '帶我去', () => session.nextProblem())}
-            </View>
-          )}
-        </View>
-        {button('flow-bar-undo', '復原上一項', () => session.undo(), rest ? 'off' : 'plain')}
-        {button('flow-bar-save', '儲存', () => session.askSave(), session.canSave ? 'primary' : 'off')}
-      </View>
-    );
-  }
-
-  function sheet() {
-    if (!ui.sheet || !session.draft.length) return null;
-    const saving = ui.sheet === 'save';
-    const where = (problem: (typeof problems)[number]) => `${flowTitle(problem.wf)}的 ${problem.stage} 階段，退回線還沒答完`;
-    return (
-      <View testID="flow-sheet" onStartShouldSetResponder={() => true} style={{ ...abs, left: 0, right: 0, bottom: 0, maxHeight: 440, backgroundColor: c.surface0, borderTopWidth: 1.5, borderColor: c.foreground, zIndex: 9 }}>
-        <ScrollView contentContainerStyle={{ paddingTop: 10, paddingBottom: 12, paddingHorizontal: 16 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <Text accessibilityRole="header" style={{ ...strong, fontSize: 14 }}>未儲存的修改 {session.draft.length} 項</Text>
-            {!saving && underlined('flow-sheet-collapse', '收合 ▾', () => session.toggleList())}
-          </View>
-          {session.draft.map((action, index) => (
-            <View key={index} testID={`flow-change-${index}`} aria-invalid={ui.note?.at === index || undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: ui.note?.at === index ? 2 : 1, borderColor: ui.note?.at === index ? c.foreground : c.border, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 10, marginBottom: 5 }}>
-              {dot(`flow-change-dot-${index}`, true)}
-              <Text testID={`flow-change-text-${index}`} style={{ ...text, flex: 1 }}>{describe(action)}</Text>
-              {underlined(`flow-change-goto-${index}`, '帶我去', () => session.gotoChange(index))}
-              {underlined(`flow-change-cancel-${index}`, '取消這一項', () => session.cancelItem(index))}
-            </View>
-          ))}
-          {problems.length ? (
-            <View style={{ marginTop: 8 }}>
-              <Text style={strong}>{saving ? '儲存前' : ''}還有 {problems.length} 個問題</Text>
-              {problems.map((problem, index) => (
-                <View key={index} testID={`flow-sheet-problem-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 2, borderColor: c.foreground, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 10, marginVertical: 3 }}>
-                  {tag('⚠ 退回線還沒答完', true)}
-                  <Text style={{ ...text, flex: 1 }}>{where(problem)}{saving ? '　可以先儲存，這個問題不擋' : ''}</Text>
-                  {underlined(`flow-sheet-problem-goto-${index}`, '帶我去', () => session.gotoProblem(index))}
-                </View>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 24, paddingTop: 8 }}>
+          <ScrollView horizontal contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+            <View testID="overview-board" style={{ width: laid.width, height: laid.height + 8 }}>
+              {laid.lines.flatMap((item, index) => line(`o${index}`, item.pts, item.kind === 'back' ? 'loop' : 'handoff', false, item.kind === 'wait' ? 3 : 1.5))}
+              {laid.cards.map(card => {
+                const item = flows.find(found => found.name === card.name) as FlowWorkflow, cardGraph = session.graph(item);
+                return press(`ov-${card.name}`, () => session.openFlow(card.name),
+                  <View>
+                    <View style={{ ...row, gap: 6 }}><Text style={{ ...text, fontSize: 14, fontWeight: '600', ...(flowHasName(card.name) ? {} : mono) }}>{flowName(card.name)}</Text>{flowHasName(card.name) && <Text style={raw}>{card.name}</Text>}</View>
+                    <Text numberOfLines={1} style={muted}>{flowSummary(item)}</Text>
+                    <Text style={muted}>{cardGraph.counts}</Text>
+                    {cardGraph.warn && <Text numberOfLines={1} style={{ ...small, color: t.warn }}>{cardGraph.warn.text}</Text>}
+                    {(laid.far[card.name] ?? []).map(hand => <Text key={`${hand.stage}-${hand.to}`} numberOfLines={1} style={{ ...small, color: t.handoff }}>→ {flowName(hand.to)} · {hand.wait ? '等結果' : '不等'}</Text>)}
+                  </View>,
+                  { ...abs, left: card.x, top: card.y, width: card.w, minHeight: card.h, borderWidth: 1, borderColor: t.border, borderRadius: 10, backgroundColor: t.card, paddingVertical: 10, paddingHorizontal: 12 });
+              })}
+              {laid.lines.map((item, index) => (
+                <View key={`ol${index}`} pointerEvents="none" style={{ ...abs, left: item.at[0], top: item.at[1], backgroundColor: t.bg, paddingHorizontal: 4 }}>
+                  <Text numberOfLines={1} style={{ ...small, lineHeight: 18 }}>{item.label}{item.note ? <Text style={{ color: t.muted }}> · {item.note}</Text> : null}</Text></View>
               ))}
             </View>
-          ) : <Text testID="flow-sheet-no-problems" style={{ ...text, color: c.foregroundMuted, marginTop: 8 }}>沒有問題</Text>}
-          {saving && (
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-              {button('flow-sheet-back', '回去繼續改', () => session.closeSheet())}
-              {button('flow-sheet-save', '確定儲存', () => session.save(), session.canSave ? 'primary' : 'off')}
-            </View>
-          )}
+          </ScrollView>
         </ScrollView>
+        {flows.some(item => item['input-from']?.includes('any')) && note('gate', `任何流程要問你之前，都可以先交給${flows.filter(item => item['input-from']?.includes('any')).map(item => flowName(item.name)).join('、')}（它收「任何流程」的問題）。`, 'overview-note')}
+        {draftBar(true)}
       </View>
     );
+  } else if (session.unreadablePage) {
+    const page = session.unreadablePage;
+    main = (
+      <View testID="unreadable" style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ paddingTop: 16, paddingHorizontal: 24, paddingBottom: 8 }}><Text style={{ ...text, fontSize: 20, lineHeight: 26, fontWeight: '600' }}>{flowName(ui.flow)}</Text><Text style={{ ...text, color: t.muted }}>流程頁 {page.path}</Text></View>
+        <View testID="unreadable-banner" style={{ ...row, gap: 8, marginHorizontal: 24, borderWidth: 1, borderColor: t.warn, backgroundColor: t.tintWarn, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 }}>
+          {icon('warn', t.warn, 14)}<Text style={{ ...small, flex: 1 }}>讀不懂 <Text style={mono}>{page.path}</Text> 開頭的流程設定{page.row ? `（第 ${page.row} 行）` : ''}，所以這裡先不畫圖，也不能改。頁面修好後，再讀一次就會出現。</Text>
+        </View>
+        {centred('unreadable-body', '這一頁現在讀不懂', '可能是有人手改時打錯了格式。其他流程不受影響。', btn('flow-retry', '再讀一次', () => session.load()), icon('file', t.muted, 28))}
+      </View>
+    );
+  } else if (flow && graph) {
+    const concurrency = flow.defaults?.concurrency;
+    main = (
+      <View testID="flow-canvas" style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: narrow ? 8 : 16, paddingTop: narrow ? 12 : 16, paddingHorizontal: narrow ? 16 : 24, paddingBottom: 8 }}>
+          <View style={{ flexShrink: 1 }}>
+            <View style={{ ...row, gap: 8 }}><Text testID="flow-title" style={{ ...text, fontSize: narrow ? 18 : 20, lineHeight: 26, fontWeight: '600', ...(flowHasName(flow.name) ? {} : mono) }}>{flowName(flow.name)}</Text>{flowHasName(flow.name) && <Text style={raw}>{flow.name}</Text>}
+              {session.isNewFlow(flow.name) && chip('還沒存', t.unsaved, 'transparent', undefined, 'flow-new')}</View>
+            <Text style={{ ...text, color: t.muted, marginTop: 2 }}>{flowSummary(flow)}</Text>
+            <View style={{ ...row, gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              {typeof concurrency === 'number' && fact(`同時最多 ${concurrency} 件`)}{fact(`流程頁 ${flow.path}`)}
+              {press('flow-info', () => session.select({ t: 'flow' }), <View style={{ ...row, gap: 4 }}>{icon('info', t.muted, 12)}<Text style={muted}>流程的進出與擴充</Text></View>,
+                { borderWidth: 1, borderColor: ui.sel?.t === 'flow' ? t.fg : t.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 })}
+            </View>
+            {!narrow && <Text style={{ ...muted, marginTop: 6 }}>按兩步之間的 ＋，可以加一步。</Text>}
+          </View>
+          {legend}
+        </View>
+        <ScrollView testID="graph-scroll" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }}>
+          <ScrollView horizontal contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>{drawGraph(graph)}</ScrollView>
+        </ScrollView>
+        {!sheetOpen && <View style={{ paddingHorizontal: narrow ? 16 : 24 }}>{draftBar(true)}</View>}
+        {ui.trouble && note('eye', '每一步都適用：太久沒動靜（多久算久：依看守設定），看守叫醒負責這個流程的 agent（FO）。模型額度用完，每次都先問你。', 'trouble-footer')}
+      </View>
+    );
+  } else {
+    main = centred('flow-none', '選一個流程', '從左邊的清單選一個流程。');
   }
 
-  const lanes = plan.lanes.map(lane), links = plan.links.map(between);
-  const state = (id: string, words: string) => <Text testID={id} style={{ ...text, padding: 24 }}>{words}</Text>;
-  const waitingFor = !read ? state('flow-status', session.failed ? '讀不到這個專案的流程，請關掉這個分頁再開一次。' : '正在讀取流程…')
-    : read.state === 'no-workspace' ? state('flow-status', '這個 workspace 沒有專案資料夾，沒有流程可以編輯。')
-      : read.state === 'refused' ? ListingRefused({ theme }) : null;
-  const ready = session.ready;
-  const empty = ready && !session.workflows.length;
-  const covered = ui.full || ui.compare || !!ui.dialog || ui.help;
-  const { w, h } = plan.world;
-  const mini = (() => {
-    const small = session.panelOpen, wide = small ? 96 : 130, high = small ? 50 : 66, scale = Math.min((wide - 10) / w, (high - 10) / h);
-    return (
-      <Pressable testID="flow-mini" accessibilityRole="button" accessibilityLabel="小地圖" onPress={(event: Touch) => session.centerOn((event.nativeEvent.locationX - 5) / scale, (event.nativeEvent.locationY - 5) / scale)}
-        style={{ ...abs, right: small ? K.PANEL + 12 : 12, bottom: 10, width: wide, height: high, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 6, backgroundColor: c.surface0, overflow: 'hidden', zIndex: 5 }}>
-        {plan.lanes.map(item => <View key={item.flow.name} pointerEvents="none" style={{ ...abs, left: 5 + K.LX * scale, top: 5 + item.T * scale, width: (plan.RX - K.LX) * scale, height: Math.max(3, item.H * scale * 0.8), borderRadius: 2, backgroundColor: c.border }} />)}
-        <View testID="flow-mini-view" pointerEvents="none" style={{ ...abs, left: 5 + (-ui.tx / ui.k) * scale, top: 5 + (-ui.ty / ui.k) * scale, width: (session.size.w / ui.k) * scale, height: (session.size.h / ui.k) * scale, borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.foreground }} />
-      </Pressable>
-    );
-  })();
-  const zoomCell = (id: string, label: string, onPress: (() => void) | undefined, last = false) => (
-    <Pressable key={id} testID={id} disabled={!onPress} accessibilityRole={onPress ? 'button' : 'text'} onPress={onPress} style={{ paddingVertical: 4, paddingHorizontal: 12, borderRightWidth: last ? 0 : 1, borderColor: c.border }}><Text style={text}>{label}</Text></Pressable>
-  );
-  const cluster = { ...abs, bottom: 10, flexDirection: 'row', borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, backgroundColor: c.surface0, overflow: 'hidden', zIndex: 5 } as const;
-  const sample = (stroke: Stroke) => <View style={{ width: 56, height: 0, borderTopWidth: stroke.w, borderColor: stroke.color, borderStyle: stroke.style }} />;
-  const grid = web ? { backgroundImage: `radial-gradient(${c.border} 1px, transparent 1px)`, backgroundSize: '20px 20px', userSelect: 'none' } as object : {};
-
-  return (
-    <View testID="flow-screen" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface0 }}>
-      <View testID="flow-path" style={{ height: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, borderBottomWidth: 1, borderColor: c.foreground }}>
-        {read && 'project' in read ? <Text testID="flow-crumb" style={{ ...text, color: c.foregroundMuted }}><Text style={strong}>{read.project}</Text> › 流程</Text> : <Text accessibilityRole="header" style={strong}>流程編輯器</Text>}
-        <View style={{ flex: 1 }} />
-        {ready && !empty && button('flow-add', '＋ 新增流程', () => session.openDialog('flow'))}
+  return frame(
+    <>
+      {top}
+      {ui.stale && <View testID="flow-stale" style={{ ...row, gap: 8, paddingVertical: 6, paddingHorizontal: 16, backgroundColor: t.tintWarn }}>{icon('warn', t.warn, 13)}<Text style={{ ...small, flex: 1 }}>沒有重新讀到流程頁；畫面上是上一次讀到的樣子，現在不能改。</Text>{link('flow-retry', '再讀一次', () => session.load())}</View>}
+      <View style={{ flex: 1, minHeight: 0, flexDirection: 'row' }}>
+        {!narrow && rail}
+        <View testID="flow-main" style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'row' }}>{main}{!narrow && sheet}</View>
       </View>
-      {strips()}
-      <View testID="flow-canvas" onLayout={event => session.setSize(event.nativeEvent.layout.width, event.nativeEvent.layout.height)}
-        onStartShouldSetResponder={() => ready} onResponderGrant={(event: Touch) => session.panStart(event.nativeEvent.pageX, event.nativeEvent.pageY)}
-        onResponderMove={(event: Touch) => session.panMove(event.nativeEvent.pageX, event.nativeEvent.pageY)} onResponderRelease={() => session.panEnd()}
-        style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: c.surface1, ...grid }}>
-        {waitingFor}
-        {ready && (
-          <View testID="flow-world" pointerEvents={locked ? 'none' : 'box-none'} style={{ ...abs, left: 0, top: 0, width: w, height: h, opacity: locked ? 0.5 : 1,
-            transform: [{ translateX: ui.tx - (w / 2) * (1 - ui.k) }, { translateY: ui.ty - (h / 2) * (1 - ui.k) }, { scale: ui.k }] }}>
-            {lanes.map(item => item.bed)}
-            {links.map(item => item.lines)}
-            {lanes.map(item => item.nodes)}
-            {links.map(item => item.labels)}
-          </View>
-        )}
-        {ready && !empty && !covered && mini}
-        {ready && !empty && !covered && (
-          <View testID="flow-zoom" style={{ ...cluster, left: 12 }}>
-            {zoomCell('flow-zoom-out', '－', () => session.zoomTo(ui.k - 0.1))}
-            {zoomCell('flow-zoom-level', `${Math.round(ui.k * 100)}%`, undefined)}
-            {zoomCell('flow-zoom-in', '＋', () => session.zoomTo(ui.k + 0.1))}
-            {zoomCell('flow-zoom-fit', '適合大小', () => session.fit(), true)}
-          </View>
-        )}
-        {ready && !empty && !covered && <View style={{ ...cluster, left: 236 }}>{zoomCell('flow-legend-open', '線的樣子', () => session.toggleLegend(), true)}</View>}
-        {ui.legend && !covered && (
-          <View testID="flow-legend" onStartShouldSetResponder={() => true} style={{ ...abs, left: 236, bottom: 54, width: 330, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, backgroundColor: c.surface0, paddingVertical: 10, paddingHorizontal: 14, gap: 6, zIndex: 12 }}>
-            <Text style={{ ...strong, fontSize: 14 }}>線的樣子</Text>
-            {([[{ ...ink, w: 2 }, '實線：等對方的結果回來'], [{ ...ink, w: 2, style: 'dashed' }, '虛線：交出去就結束'], [{ w: 2, color: c.foregroundMuted, style: 'dotted' }, '點線：結果回來'], [{ ...ink, w: 4.5 }, '變粗：選到的線']] as [Stroke, string][])
-              .map(([stroke, words]) => <View key={words} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>{sample(stroke)}<Text style={text}>{words}</Text></View>)}
-          </View>
-        )}
-        {empty && (
-          <View testID="flow-empty" pointerEvents="box-none" style={{ ...abs, left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-            <Text accessibilityRole="header" style={{ ...strong, fontSize: 18, lineHeight: 24 }}>{session.unreadable.length ? '這一頁讀不出來' : '這個專案還沒有流程'}</Text>
-            <Text style={{ ...text, color: c.foregroundMuted }}>{session.unreadable.length ? '讀得出來以後，流程才會顯示在這裡。' : '流程是一串一串的階段。先新增第一個流程，再往裡面加階段。'}</Text>
-            {!session.unreadable.length && button('flow-add-first', '＋ 新增第一個流程', () => session.openDialog('flow'), 'primary', 'lg')}
-          </View>
-        )}
-        {panel()}
-        {full()}
-        {compare()}
-        {dialog()}
-        {help()}
-        {sheet()}
-        {ui.confirmDiscard && session.draft.length > 0 && (
-          <View testID="flow-discard-confirm" onStartShouldSetResponder={() => true} style={{ ...abs, left: 16, bottom: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1.5, borderColor: c.foreground, borderRadius: 8, backgroundColor: c.surface0, paddingVertical: 8, paddingHorizontal: 12, zIndex: 13 }}>
-            <Text style={text}>放棄 {session.draft.length} 項修改？</Text>
-            {button('flow-discard-yes', '放棄', () => session.discard(), 'plain', 'sm')}
-            {button('flow-discard-no', '留著', () => session.keep(), 'plain', 'sm')}
-          </View>
-        )}
-        {ui.note?.kind === 'done' && (
-          <View testID="flow-toast" pointerEvents="none" style={{ ...abs, left: 0, right: 0, bottom: 16, alignItems: 'center', zIndex: 30 }}>
-            <View style={{ borderRadius: 99, backgroundColor: c.foreground, paddingVertical: 5, paddingHorizontal: 18 }}><Text style={{ ...text, color: c.surface0 }}>{ui.note.text}</Text></View>
-          </View>
-        )}
-      </View>
-      {!!ui.note && ui.note.kind !== 'done' && (
-        <View testID={`flow-note-${ui.note.kind}`} style={{ paddingVertical: 6, paddingHorizontal: 16, borderTopWidth: 1.5, borderColor: c.foreground, backgroundColor: c.surface2 }}><Text style={strong}>⚠ {ui.note.text}</Text></View>
-      )}
-      {ui.busy && <Text testID="flow-busy" style={{ ...muted, paddingHorizontal: 16, paddingVertical: 4 }}>儲存中…</Text>}
-      {ready && bar()}
-    </View>
-  );
-}
-
-const reinstall = '重新安裝這個外掛（整個 repo 一起裝，不能只複製外掛資料夾），再打開這個分頁。';
-const noTool: Record<'absent' | 'unusable' | 'list' | 'copies' | 'unsure', [string, string]> = {
-  absent: ['缺的是：外掛安裝位置旁邊的 bin/de。', reinstall],
-  unusable: ['無法使用外掛安裝位置旁邊的 bin/de。', reinstall],
-  list: ['Paseo 的外掛清單這次沒有讀到。', '關掉這個分頁再開一次；還是不行，就重新啟動 Paseo。'],
-  copies: ['Paseo 的外掛清單裡，這個外掛開著的不是剛好一份。', '在 Paseo 裡讓這個外掛只開著一份，再打開這個分頁。'],
-  unsure: ['Paseo 的外掛清單裡有讀不懂的外掛資料，所以認不出這個外掛裝在哪裡。', '修好或移除那個讀不懂的外掛，再打開這個分頁。'],
-};
-
-export function ListingRefused({ theme }: { theme: PluginTheme }) {
-  const font = web ? { fontFamily: 'system-ui' } : {};
-  const text = { ...font, color: theme.colors.foreground, fontSize: 13, lineHeight: 19 } as const;
-  return (
-    <View testID="flow-refused" style={{ padding: 24, gap: 6 }}>
-      <Text style={{ ...text, fontWeight: '600' }}>！ 現在列不出這個專案的流程。</Text>
-      <Text testID="flow-refused-line" style={text}>這次沒有拿到這個專案的流程清單。</Text>
-      <Text style={text}>下一步：關掉這個分頁再開一次；還是不行，就請 agent 查這個專案的流程清單為什麼拿不到。</Text>
-    </View>
+      {narrow && ui.flowMenu && <>
+        {press('flow-menu-scrim', () => session.toggleFlowMenu(), null, { ...abs, left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.scrim, zIndex: 25 })}
+        <View testID="flow-menu" style={{ ...abs, left: 12, top: 52, width: 300, maxHeight: '80%', zIndex: 30, backgroundColor: t.rail, borderWidth: 1, borderColor: t.strong, borderRadius: 12, paddingBottom: 4 }}>{railList}</View>
+      </>}
+      {narrow && sheetOpen && <>{press('sheet-scrim', () => session.select(null), null, { ...abs, left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.scrim, zIndex: 25 })}{sheet}</>}
+    </>,
   );
 }
 
