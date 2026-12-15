@@ -73,7 +73,10 @@ on a stage with no call that waits; and a result word or transition label with a
 Where a stage states `with:` and the --to page states `inputs:`, it reports each name that only one
 of the two holds; a stage with no `with:` is not checked for this. Where a page states one thing
 twice (`on:` and input-from, `inputs:` and input-carries, `outputs:` and output-results or
-output-hands-back), it reports a pair that disagrees.
+output-hands-back), it reports a pair that disagrees. Where a page states `end:`, it wants a `good:` text
+and a `bad:` list, each with `when:` (why it stops), `at:` (the stage it stops at), `exit:` (gate: that
+stage waits for a person; limit: it has feedback-to, rounds and on-limit; line: a line goes from it to the
+terminal stage) and `resume:` (the stage a new run starts from, `at` or one before it).
 
 The route command prints one line per result of the stage, its destination taken from the fields
 only, or one line saying none is defined. The results are the stage's `results:` list. A word goes
@@ -90,11 +93,11 @@ or exponent); text of letters, digits, spaces and _ . / - starting with a letter
 (tools: [alpha, 2]). Words such as null, yes, no, on, off, y, n, nan, inf, True and FALSE, and
 dates and other symbols, must be quoted. Anything else is refused.
 
-The page keys description, load, on, inputs and outputs, and a stage's skills, steps and with, also take
+The page keys description, load, on, inputs, outputs and end, and a stage's skills, steps and with, also take
 an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
-there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
+there is read as above, or is the empty map {}. on, inputs, outputs, end and with must be maps. A line of
 a block that does not read is refused like any other. Of these keys, set writes a stage's description
-and skills and call writes a stage's with; no command writes load, on, inputs, outputs, steps or a
+and skills and call writes a stage's with; no command writes load, on, inputs, outputs, end, steps or a
 workflow's description.
 
 The commands that edit a page do it as a line patch, after reading it with the same reader,
@@ -146,8 +149,8 @@ SPECIAL = {"null", "~", "yes", "no", "on", "off", "y", "n", "true", "false", "na
 PLAIN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 _./-]*")
 IO_KEYS = ("input-carries", "input-from", "output-results", "output-hands-back")
 CALL_KEYS = ("calls", "wait", "on-result")
-BLOCK_KEYS = ("description", "load", "on", "inputs", "outputs")
-MAP_KEYS = ("on", "inputs", "outputs")
+BLOCK_KEYS = ("description", "load", "on", "inputs", "outputs", "end")
+MAP_KEYS = ("on", "inputs", "outputs", "end")
 KEY_LINE = re.compile(r"([\w-]+):(?: +(.*))?")
 RESULT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 ANSWER = re.compile(r"(%s)=([a-z0-9][a-z0-9-]*)" % RESULT.pattern)
@@ -1459,6 +1462,51 @@ def restated_problems(relative, header):
             if key in header and plain(header[key]) != plain(value)]
 
 
+END_EXITS = {"gate": "has no gate", "limit": "has no feedback-to with rounds and on-limit",
+             "line": "has no line to a terminal stage"}
+
+
+def end_problems(relative, data):
+    """What `end:` says stops the workflow short must be something one of its stages can do."""
+    end = data.get("header", {}).get("end")
+    if end is None:
+        return []
+    start = f"{relative}: end:"
+    states, moves = data["states"], data.get("transitions", [])
+    names = [state["name"] for state in states]
+    terminal = [state["name"] for state in states if state.get("terminal") is True]
+    stages = [name for name in names if name not in terminal]
+
+    def said(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    out = [f"{start} unknown key {key}" for key in end if key not in ("good", "bad")]
+    if not said(end.get("good")):
+        out.append(f"{start} good is not a text saying what reached means")
+    bad = end.get("bad")
+    if not isinstance(bad, list) or not bad:
+        return out + [f"{start} bad is not a list of ways the workflow stops short"]
+    for number, entry in enumerate(bad, 1):
+        here = f"{start} bad {number}:"
+        if not isinstance(entry, dict) or set(entry) != {"when", "at", "exit", "resume"} or not said(entry["when"]):
+            out.append(f"{here} needs when, at, exit and resume, and no other key")
+            continue
+        at, kind, resume = entry["at"], entry["exit"], entry["resume"]
+        if at not in stages:
+            out.append(f"{here} at {quote(at)} is not a stage that can stop")
+            continue
+        state = states[names.index(at)]
+        if kind not in ("gate", "limit", "line"):
+            out.append(f"{here} exit {quote(kind)} is not gate, limit or line")
+        elif not (state.get("gate") is True if kind == "gate"
+                  else all(key in state for key in LOOP_KEYS) if kind == "limit"
+                  else any(move["from"] == at and move["to"] in terminal for move in moves)):
+            out.append(f"{here} stage {at} {END_EXITS[kind]}")
+        if resume not in stages or names.index(resume) > names.index(at):
+            out.append(f"{here} resume {quote(resume)} is not {at} or a stage before it")
+    return out
+
+
 ROUTE_HEAD = "Results you may report and where each goes:"
 NO_ROUTES = "None. No result routes are defined for this stage."
 
@@ -1541,7 +1589,7 @@ def problems_of(root, name):
     if parsed is None:
         raise Refuse(f"{relative} is not a workflow page: no stages block")
     found, data = parsed
-    out, states = restated_problems(relative, data.get("header", {})), data["states"]
+    out, states = restated_problems(relative, data.get("header", {})) + end_problems(relative, data), data["states"]
     names = [state["name"] for state in states]
     lines = re.findall(r"[^\n]*\n|[^\n]+", normal)
     fence = normal[:found.end(1)].count("\n")
