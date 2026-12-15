@@ -47,7 +47,7 @@ An edge install also adds one user-level timer that updates `de-edge` every hour
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
 | `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel and optional nightly schedule |
 
-The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/` and `skills/`; the Codex manifest lists the same except `skills/`.
+The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/`, `extensions/anchor/skills/` and `skills/`; the Codex manifest lists the same except `skills/`.
 
 ## What a project copies
 
@@ -102,6 +102,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 | --- | --- | --- |
 | `adr` | no join of its own: the reading, writing and lint joins are in the core `plan` and `dev` pages and need no `extensions:` listing; the folder holds the `read-adr` skill, the ADR template and `extensions/adr/scripts/adr_lint.py` | none beyond the plugin |
 | `roborev` | dev `build` and small changes: a per-commit review | `roborev` on PATH and its daemon |
+| `anchor` | the dev `learn` stage and plan filing: the first officer writes `<slug>/learning.md` beside the card with `delegated-engineering:anchor`, no learn worker is dispatched, and the close checks of `scripts/learn.py` read that file; this repository lists it for `dev` and `plan` | none beyond the plugin; the checks run from Claude Code hooks |
 | `progress` | plan, dev, learn: mirrors cards to the Paseo Progress panel after each Bash call | `paseo-progress`, Claude Code hooks |
 | `product-map` | plan filing: draws plans and tasks on a Blueprint map | Node 22.13 or later, `npm ci` in `product-map/` |
 | `design-canvas` | plan `cut`: draws wireframes, then mock-ups with two or three options and identity toggles, on the Paseo Design canvas; before showing a design, `de check design-size` must print `ok`; no project lists it | the Paseo `design_create` tool |

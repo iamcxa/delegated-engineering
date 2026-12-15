@@ -5,7 +5,7 @@ id-style: slug
 entity-label: plan
 entity-label-plural: plans
 trunk: main
-extensions: [progress, product-map]
+extensions: [progress, product-map, anchor]
 state: .spacedock-state
 generated-from: delegated-engineering@0.8.0
 input-carries: ["title"]
@@ -100,6 +100,8 @@ A fresh worker on a model of another family than the one that cut, in its own wo
   When filing against a Blueprint map, use the `product-map` extension's filing steps (`npm ci` in the package's `product-map` directory first). For each task in `## Tasks`, take the `card.id` returned by `blueprint --map <map-file> add --parent <parent-id> --text <task-title> --key <task-slug> --apply`. Write it and any other Blueprint card IDs the task serves by hand in the task card's YAML frontmatter as `map: [<id>, ...]`, instead of adding a `Blueprint:` line to its scope. The `spacedock status --set` command writes a string, not a list. Run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check blueprint --map <map-file> <task-card> [<task-card> ...]` on all the filed task cards. It prints `ok` for each card whose IDs Blueprint can read. On a nonzero exit, correct the task cards or map reference and rerun the check. Commit the task cards with their checked lists.
 
   Read progress with `de progress --map <map-file> --cards <dev-card-directory> --card <card-id>`; it prints the Blueprint state and status, joined to active and archived task cards.
+
+  Where the project lists `anchor` under this workflow in `.delegated-engineering.yaml` (`extensions/anchor/EXTENSION.md` at the plugin root), the first officer then writes the plan's anchor, `<plan-slug>/learning.md` beside the plan card, with `delegated-engineering:anchor` and commits it: five sections (`## Friction`, `## What solved what`, `## Learned`, `## Mistakes`, `## Next time`) and no numbers line. A plan filed without it is refused before an Edit or Write sets `filed`, and reported after the call for reopening.
 
   Then `spacedock merge guard <plan-slug> --verdict passed --workflow-dir <dir>` makes the plan `filed`; remove a try worktree that was made with the first two commands under Returns.
 - **Returns:** a guess that does not hold goes back to `cut`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.

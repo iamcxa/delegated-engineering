@@ -255,5 +255,60 @@ class Unreadable(unittest.TestCase):
         self.assertEqual(run("show", "docs/review/rv-1/F1", cwd=self.root)[:2], (3, ""))
 
 
+NOTES = "## What solved what\n- a fixture\n\n## Learned\n- nothing\n\n## Next time\n- read the fixture first\n"
+
+
+def anchor(slug, day, merge, friction, mistakes):
+    return (f"## docs/dev/{slug} 2026-01-{day:02d}T10:00+00:00 {NUMBERS} pr={day} merge={merge}\n\n"
+            f"## Friction\n{friction}\n\n## Mistakes\n{mistakes}\n\n" + NOTES)
+
+
+class Anchors(unittest.TestCase):
+    """A task's anchor is read for the files its merge commit changed, beside the entries of the book."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp()).resolve()
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        plain, merged = build(cls.root)
+        fault = "- Builder: trusted a stale base and built on it, so three tests failed before the base was merged in. "
+        put(cls.root, "docs/dev/_archive/eta/learning.md", anchor("eta", 8, plain, "- nothing", fault * 3))
+        put(cls.root, "docs/dev/_archive/eta.md", "---\ntitle: Eta task\nstatus: done\n---\n")
+        put(cls.root, "docs/dev/theta/learning.md", anchor("theta", 9, merged, "- the walk was given one file only", "- nothing"))
+        put(cls.root, "docs/dev/iota/learning.md", anchor("iota", 10, plain, "- nothing", "nothing"))
+        put(cls.root, "docs/dev/kappa/learning.md", anchor("kappa", 11, "unknown", "- a friction with no merge commit", "- nothing"))
+        put(cls.root, "docs/dev/alpha/learning.md", anchor("alpha", 12, plain, "- an anchor of a task the book already holds", "- nothing"))
+        put(cls.root, "docs/dev/lambda/learning.md", "## Friction\n- an anchor with no numbers line\n")
+        git(cls.root, "add", "-A")
+        git(cls.root, "commit", "-q", "-m", "anchors")
+        put(cls.root, "docs/dev/mu/learning.md", anchor("mu", 13, plain, "- an anchor nobody committed", "- nothing"))
+
+    def rows(self, *paths):
+        code, out, err = run("list", "docs/review", *paths, cwd=self.root)
+        self.assertEqual(code, 0, err)
+        return {line.split(" | ")[0]: line.split(" | ") for line in out.splitlines()}, [int(n) for n in re.findall(r"\d+", err)]
+
+    def test_an_anchor_is_listed_for_a_file_its_merge_commit_changed_and_not_for_another(self):
+        rows, _ = self.rows("src/a.py")
+        self.assertEqual(rows["docs/dev/eta"][1:4], ["src/a.py", "Eta task", "docs/dev/_archive/eta.md"])
+        self.assertNotIn("docs/dev/theta", rows)
+        self.assertEqual(self.rows("src/lib")[0]["docs/dev/theta"][1], "src/lib/b.py")
+
+    def test_the_line_holds_200_characters_of_each_section_that_says_something(self):
+        name, text = self.rows("src/a.py")[0]["docs/dev/eta"][4].split(": ", 1)
+        self.assertEqual((name, len(text)), ("Mistakes", 200))
+
+    def test_what_says_nothing_or_cannot_be_read_is_left_out_and_counted(self):
+        rows, unread = self.rows("src/a.py")
+        self.assertEqual({"docs/dev/iota", "docs/dev/kappa", "docs/dev/lambda", "docs/dev/mu"} & set(rows), set())
+        self.assertEqual(rows["docs/dev/alpha"][4], HURT[:200])
+        self.assertEqual(unread[0], 5)
+
+    def test_show_prints_the_anchor(self):
+        code, out, _ = run("show", "docs/dev/eta", cwd=self.root)
+        heads = [line for line in out.splitlines() if line.startswith("## ")]
+        self.assertEqual((code, heads[0].split()[1], heads[1:3]), (0, "docs/dev/eta", ["## Friction", "## Mistakes"]))
+
+
 if __name__ == "__main__":
     unittest.main()

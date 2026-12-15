@@ -7,7 +7,7 @@ entity-label-plural: tasks
 trunk: main
 adr-path: docs/adr
 migrations-path: none
-extensions: [progress]
+extensions: [progress, anchor]
 state: .spacedock-state
 generated-from: delegated-engineering@0.8.0
 input-carries: ["title"]
@@ -115,9 +115,11 @@ The first officer opens a review of the task's pull request in the review workfl
 
 ### `learn`
 
-After the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh worker with `delegated-engineering:learn`, recording its dispatch stamp before any state commit. Once its entry is merged on the trunk, close the task. Run one command per call. The Bash post-call hook reports a closed task without a readable trunk entry and asks for it to be reopened. Before an Edit or Write sets the last-stage status, the pre-call hook refuses it if the fetched trunk has no readable entry. Session start checks the same proof. The dispatch subject dates the learn stage but is not proof of learning. These checks do not prove who wrote the entry. On a host without hooks, run `scripts/learn.py check` by hand.
+Where the project lists `anchor` under this workflow in `.delegated-engineering.yaml` (`extensions/anchor/EXTENSION.md` at the plugin root), no learn worker is dispatched and no learning pull request is opened. After the merge the first officer sets the task card’s `pr` field, writes the task's anchor, `<slug>/learning.md` beside the card, with `delegated-engineering:anchor`, commits it and closes the task. The three checks below then read the committed anchor in place of the trunk entry.
 
-- **Outputs:** one entry appended under `# Entries` of the project's `LEARNING.md`, its numbers printed by `scripts/learn.py entry`, its `Hurt:` and `Skipped:` lines each resting on a quoted record. The worker also runs `python3 <package>/scripts/decision_ledger.py <state dir> --gaps <slug>` (`<state dir>` from `scripts/state_root.py docs/<w>`; the ADR folder is the page's `adr-path:`) and reports each gap it prints: a ruling with no `Ruling:` mark naming it, a Captain gate reason with no usable declaration line, a `Precedent:` that does not quote its ADR's Words line; it also reads each Captain resolution against its gate question and reports an `Override:` missing where his choice differs from the stated recommendation. It also reads the card's sections that carry his words outside gates and reports a binding ruling there with neither an ADR nor a `Ruling:` mark.
+In any other project: after the merge, set the task card’s `pr` field. Dispatch `learn` to a fresh worker with `delegated-engineering:learn`, recording its dispatch stamp before any state commit. Once its entry is merged on the trunk, close the task. Run one command per call. The Bash post-call hook reports a closed task without a readable trunk entry and asks for it to be reopened. Before an Edit or Write sets the last-stage status, the pre-call hook refuses it if the fetched trunk has no readable entry. Session start checks the same proof. The dispatch subject dates the learn stage but is not proof of learning. These checks do not prove who wrote the entry. On a host without hooks, run `scripts/learn.py check` by hand.
+
+- **Outputs:** one entry appended under `# Entries` of the project's `LEARNING.md`, its numbers printed by `scripts/learn.py entry`, its `Hurt:` and `Skipped:` lines each resting on a quoted record; where `anchor` is on, the anchor in its place: the numbers line `scripts/learn.py entry` prints, then `## Friction`, `## What solved what`, `## Learned`, `## Mistakes` and `## Next time`, written by the first officer. The worker also runs `python3 <package>/scripts/decision_ledger.py <state dir> --gaps <slug>` (`<state dir>` from `scripts/state_root.py docs/<w>`; the ADR folder is the page's `adr-path:`) and reports each gap it prints: a ruling with no `Ruling:` mark naming it, a Captain gate reason with no usable declaration line, a `Precedent:` that does not quote its ADR's Words line; it also reads each Captain resolution against its gate question and reports an `Override:` missing where his choice differs from the stated recommendation. It also reads the card's sections that carry his words outside gates and reports a binding ruling there with neither an ADR nor a `Ruling:` mark.
 - **Bad:** a number typed by hand; `Hurt:` written from the first officer's account instead of the records; an entry for a task whose pull request is not merged.
 
 ### `done`

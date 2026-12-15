@@ -6,9 +6,10 @@
   learn.py numbers <LEARNING.md> [--since <key>]
                                             every entry after <key> (a `<workflow dir>/<slug>`), the median of each
                                             number, and how many tasks came back; exit 1 on an entry after <key> that
-                                            cannot be read, or on a <key> that is not there
-  learn.py check [<project root>]           every closed task has a readable entry on the trunk; exit 1 lists
-                                            the ones that do not. `--hook` prints the same for a session start and exits 0
+                                            cannot be read, or on a <key> that is not there. The entries are the book's,
+                                            then the numbers lines of the anchors of each task workflow with `anchor` on
+  learn.py check [<project root>]           every closed task has its close proof; exit 1 lists the ones that do
+                                            not. `--hook` prints the same for a session start and exits 0
   learn.py guard [--after]                  host hooks: before a direct edit or after a Bash call; exit 2 reports
                                             a close whose learning is missing
 
@@ -18,11 +19,20 @@ first commit `dispatch|advance: <slug> entering build` to the pull request's mer
 report or verify-<N>.md, a `- Verifier REJECTED` line in a `## Verify` section, a REJECTED round of the task's review
 card, found by `task:` or by its pull request's number); where they show none, entries into build after the first (a
 reused worker's `advance` counts, as a fresh one's `dispatch` does). gate_attempts: gate attempts recorded on the card by the engine. findings,
-fixed, declined: the `F<n> |` lines of the closed review cards whose `task:` is this slug, `unknown` when a card is
-open or its `findings:` disagrees with its lines; 0 only from a card with no line, `verdict: PASSED` and `findings: 0`.
+fixed, declined: the `F<n> |` rows under `## Findings` of the closed review cards whose `task:` is this slug, each
+finding once however many rows repeat its id, fixed or declined by the word after `disposition:` in a row, else by
+the row's last cell; `unknown` when a card is open or its `findings:` disagrees with its findings; 0 only from a card
+with no row, `verdict: PASSED` and `findings: 0`. pr: the card's `pr:`, else the `pr:` of a review card naming the task.
 A number that cannot be read is `unknown`, never 0. Questions put to him in chat are in no record and are not counted.
 came back: a commit on the trunk that reverts the task's merge commit. Close proof is a readable entry in the
 trunk's LEARNING.md. The learn dispatch subject dates the stage for the measure, not the close proof.
+
+Where the project's `.delegated-engineering.yaml` lists `anchor` under a workflow, that workflow's close proof is the
+card's anchor instead: `<slug>/learning.md` (or `_archive/<slug>/learning.md`) committed in its state checkout, holding
+the five sections of ANCHOR_SECTIONS, each with text, and for a task workflow the numbers line of `entry` as its first
+line. A workflow that is not a task workflow (a plan) is judged only while `anchor` is on for it. `check` holds a card
+to its anchor when it was completed after the trunk first listed `anchor` for its workflow; an older task keeps the
+LEARNING.md proof and an older card of another workflow is not judged.
 """
 import json
 import fcntl
@@ -34,7 +44,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stderr
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -44,6 +54,8 @@ import state_root  # noqa: E402
 FIELDS = ("minutes", "returns", "gate_attempts", "findings", "fixed", "declined")
 ENTRY = re.compile(r"^## (\S+/\S+) (\S+) " + " ".join(rf"{f}=(\S+)" for f in FIELDS) + r" pr=(\S+) merge=(\S+)$")
 ENTERING = "^({kinds}): {slug} entering {stage}( |$)"
+SETTINGS = ".delegated-engineering.yaml"
+ANCHOR_SECTIONS = ("Friction", "What solved what", "Learned", "Mistakes", "Next time")
 MIN_N = 5
 FETCH_TIMEOUT = 3
 
@@ -226,6 +238,41 @@ def review_rejections(card):
     return len(keys)
 
 
+def review_cards(folder):
+    """(the last stage of its page, card) of every card of the project's review workflows."""
+    for page in sorted(folder.parent.glob("*/README.md")):
+        if field(front(page), "entity-type") == "review":
+            last = (stages(page) or ["closed"])[-1]
+            for card in cards_folder(page.parent).rglob("*.md"):
+                if card.name != "README.md":
+                    yield last, card
+
+
+def findings_of(text):
+    """{finding id: `fixed`, `declined` or ``} of a review card: the `F<n> |` rows under `## Findings` (of the whole card
+    when it has no such heading), a finding once however many rows repeat its id."""
+    under = re.search(r"^## Findings[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    found = {}
+    for number, row in re.findall(r"^(F\d+) \|(.*)$", under.group(1) if under else text, re.M):
+        named = re.findall(r"\bdisposition:\s*([A-Za-z]+)", row)
+        word = (named[-1] if named else row.rsplit("|", 1)[-1].strip()).lower()
+        found[number] = "fixed" if word.startswith("fix") else "declined" if word.startswith("declin") else found.get(number, "")
+    return found
+
+
+def reviewed_pr(folder, slug):
+    """The `pr:` of a review card naming this task, a passed one first; '' when none names one or a card cannot be read."""
+    named = []
+    try:
+        for _, card in review_cards(folder):
+            head = front(card)
+            if field(head, "task") == slug and pr_ref(field(head, "pr"))[0]:
+                named.append((field(head, "verdict") == "PASSED", card.as_posix(), field(head, "pr")))
+    except OSError:
+        return ""
+    return max(named)[2] if named else ""
+
+
 def evidence(folder, slug):
     folder = in_trunk(folder)[0]
     card = find_card(folder, slug)
@@ -234,7 +281,7 @@ def evidence(folder, slug):
     body = card.read_text(errors="replace")
     out, src = {}, {}
     builds, learns = enterings(folder, slug, "build"), enterings(folder, slug, "learn", "dispatch")
-    number, repository = pr_ref(field(front(card), "pr"))
+    number, repository = pr_ref(field(front(card), "pr") or reviewed_pr(folder, slug))
     named_repo = lambda text: re.sub(r"\s*\(.*\)\s*$", "", text).strip()
     origin = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git(folder, "remote", "get-url", "origin"))
     linked_repo = repository or (origin.group(1) if origin else "")  # only to link review cards, never for the pull request lookup
@@ -289,32 +336,26 @@ def evidence(folder, slug):
     out["gate_attempts"] = str(len(re.findall(r"^\s*- id: gate-attempt:", body, re.M)))
     src["gate_attempts"] = "gate attempts on the card"
     lines, named, doubt = [], False, ""
-    for page in sorted(folder.parent.glob("*/README.md")):
-        if field(front(page), "entity-type") != "review":
-            continue
-        last = (stages(page) or ["closed"])[-1]
-        for review in [*cards_folder(page.parent).rglob("*.md")]:
-            try:
-                if review.name == "README.md" or field(front(review), "task") != slug:
-                    continue
-                named, head = True, front(review)
-                mine = re.findall(r"^F\d+ \|.*$", review.read_text(errors="replace"), re.M)
-            except OSError:
-                named, doubt = True, doubt or f"review {review.stem} could not be read"
+    for last, review in [*review_cards(folder)]:
+        try:
+            if field(front(review), "task") != slug:
                 continue
-            declared = field(head, "findings")
-            if field(head, "status") != last and "_archive" not in review.parts:
-                doubt = doubt or f"review {review.stem} is not {last}"
-            elif declared and declared != str(len(mine)):
-                doubt = doubt or f"review {review.stem} declares findings: {declared} but lists {len(mine)}"
-            elif not mine and not (field(head, "verdict") == "PASSED" and declared == "0"):
-                doubt = doubt or f"review {review.stem} lists no finding and does not declare `verdict: PASSED`, `findings: 0`"
-            lines += mine
+            named, head = True, front(review)
+            mine = list(findings_of(review.read_text(errors="replace")).values())
+        except OSError:
+            named, doubt = True, doubt or f"review {review.stem} could not be read"
+            continue
+        declared = field(head, "findings")
+        if field(head, "status") != last and "_archive" not in review.parts:
+            doubt = doubt or f"review {review.stem} is not {last}"
+        elif declared and declared != str(len(mine)):
+            doubt = doubt or f"review {review.stem} declares findings: {declared} but lists {len(mine)}"
+        elif not mine and not (field(head, "verdict") == "PASSED" and declared == "0"):
+            doubt = doubt or f"review {review.stem} lists no finding and does not declare `verdict: PASSED`, `findings: 0`"
+        lines += mine
     if named and not doubt:
-        last = [line.rsplit("|", 1)[-1].strip() for line in lines]
-        out.update(findings=str(len(lines)), fixed=str(sum(x.startswith("fix") for x in last)),
-                   declined=str(sum(x.startswith("declined") for x in last)))
-        src["findings"] = f"{len(lines)} finding line(s) on this task's review card(s)"
+        out.update(findings=str(len(lines)), fixed=str(lines.count("fixed")), declined=str(lines.count("declined")))
+        src["findings"] = f"{len(lines)} finding(s) on this task's review card(s)"
     else:
         out.update(findings="unknown", fixed="unknown", declined="unknown")
         src["findings"] = doubt or "no review card names this task"
@@ -346,11 +387,11 @@ def read_entries(text):
         head = block.split("\n", 1)[0]
         if not head.startswith("## "):
             continue
-        found = ENTRY.match(head)
+        found, wrong = numbers_line(head)
         if not found:
             problems.append((at, f"cannot read entry: {head[:90]}"))
             continue
-        key = found.group(1)
+        key = found["key"]
         if key in seen:
             problems.append((at, f"entered twice: {key}"))
             continue
@@ -358,12 +399,152 @@ def read_entries(text):
         for label in ("Hurt:", "Skipped:"):
             if not re.search(rf"^{label}[ \t]*\S", block, re.M):
                 problems.append((at, f"{key}: `{label}` is empty; write what happened, or `nothing`"))
-        values = dict(zip(FIELDS, found.groups()[2:2 + len(FIELDS)]))
-        for name, value in values.items():
-            if value != "unknown" and not re.fullmatch(r"\d+", value):
-                problems.append((at, f"{key}: {name}={value} is neither a count nor `unknown`"))
-        entries.append({"key": key, "at": at, "when": found.group(2), **values, "pr": found.group(9), "merge": found.group(10)})
+        problems += [(at, text) for text in wrong]
+        entries.append({**found, "at": at})
     return entries, problems
+
+
+def numbers_line(head):
+    """(the entry a numbers line states, what is wrong with its values); (None, []) when it is not one."""
+    found = ENTRY.match(head)
+    if not found:
+        return None, []
+    key, values = found.group(1), dict(zip(FIELDS, found.groups()[2:2 + len(FIELDS)]))
+    wrong = [f"{key}: {name}={value} is neither a count nor `unknown`" for name, value in values.items()
+             if value != "unknown" and not re.fullmatch(r"\d+", value)]
+    return {"key": key, "when": found.group(2), **values, "pr": found.group(9), "merge": found.group(10)}, wrong
+
+
+def anchor_on(root, folder):
+    """Whether the project's settings file lists `anchor` under this workflow; a missing or unreadable file lists nothing."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+    import de_pages  # the one reader of the settings file; a copy of scripts/ alone has no bin/
+
+    try:
+        listed = de_pages.read_settings(Path(root) / SETTINGS, require_state=False)["extensions"]
+    except (OSError, ValueError):
+        return False
+    return "anchor" in names_listed(listed.get(Path(folder).name, ""))
+
+
+def names_listed(value):
+    """The extension names a settings value lists; a trailing `# comment` lists nothing."""
+    return re.findall(r"[\w-]+", re.sub(r"(^|\s)#.*", "", value))
+
+
+def proof_pages(root):
+    """[(page, whether its close proof is the anchor)]: every task workflow, and any other workflow with `anchor` on."""
+    found = []
+    for kind, pages in workflow_pages(root).items():
+        for page in pages:
+            on = anchor_on(root, page.parent)
+            if kind == "task" or on:
+                found.append((page, on))
+    return sorted(found)
+
+
+def anchors_at(base):
+    """{slug: the path of its committed anchor} in a workflow's cards folder; an archived card's anchor moves with it."""
+    names = git(base, "ls-tree", "-r", "--name-only", "HEAD", "--", ".").splitlines()
+    found = {}
+    for shape in (r"_archive/([^/]+)/learning\.md", r"([^/]+)/learning\.md"):
+        found.update({here.group(1): name for name in names if (here := re.fullmatch(shape, name))})
+    return found
+
+
+def anchor_missing(key, base, slug, numbered):
+    """Why this card has no anchor that proves its close; '' when it has one."""
+    name = anchors_at(base).get(slug)
+    if not name:
+        return f"{key}: no anchor; write {slug}/learning.md beside its card and commit it"
+    text = git(base, "show", f"HEAD:./{name}")
+    lines = prose_lines(text)
+    if numbered:
+        first = text.splitlines()
+        found, wrong = numbers_line(first[0] if first else "")
+        if not found or found["key"] != key or wrong:
+            return f"{key}: {name} does not start with the numbers line `learn.py entry` prints for it"
+    filled = {title for title, body in sections(lines) if any(line.strip() for line in body)}
+    lacking = [title for title in ANCHOR_SECTIONS if title not in filled]
+    return f"{key}: {name} lacks " + ", ".join(f"`## {title}`" for title in lacking) + \
+        "; write what happened under each, or `nothing`" if lacking else ""
+
+
+def lists_anchor(text, name):
+    """Whether this settings text lists `anchor` under `extensions:` for the workflow `name`."""
+    section = None
+    for line in text.splitlines():
+        item = re.fullmatch(r"( *)([\w-]+):(?: +(.*?))? *", line)
+        if not item:
+            continue
+        indent, key, value = item.groups()
+        if not indent:
+            section = key
+        elif section == "extensions" and key == name:
+            return "anchor" in names_listed(value or "")
+    return False
+
+
+def anchored_since(root, folder):
+    """When the trunk first listed `anchor` for this workflow in the settings file (a merge counts at its own time);
+    None when no trunk commit does."""
+    trunk, name = trunk_of(folder), Path(folder).name
+    for ref in ([f"origin/{trunk}"] if trunk != "HEAD" else []) + [trunk]:
+        rows = git(root, "log", ref, "--first-parent", "--reverse", "--format=%H %cI", "--", SETTINGS)
+        for row in rows.splitlines():
+            sha, _, when = row.partition(" ")
+            if lists_anchor(git(root, "show", f"{sha}:{SETTINGS}"), name):
+                return stamp(when)
+    return None
+
+
+def judged_by(done, since, task):
+    """`anchor`, `old` or `either`: which proof holds a card closed at `done` (the `completed:` text) to account;
+    a date alone on the cutover's own day (UTC) is `either` for a task and `old` for any other card."""
+    when = stamp(done)
+    if since is None:
+        return "either" if task else "old"
+    if when is None:
+        return "old"
+    cutover = since.astimezone(timezone.utc)
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", done.strip()):
+        if when.date() == cutover.date():
+            return "either" if task else "old"
+        return "anchor" if when.date() > cutover.date() else "old"
+    when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    return "anchor" if when > cutover else "old"
+
+
+def completed_of(base, slug):
+    """The `completed:` text of a card in a workflow's cards folder, live or archived; '' when it has none."""
+    for name in (f"{slug}.md", f"{slug}/index.md", f"_archive/{slug}.md", f"_archive/{slug}/index.md"):
+        if (card := base / name).is_file():
+            return field(front(card), "completed")
+    return ""
+
+
+def anchor_entries(root, seen, at):
+    """(entries, problems) of the numbers lines of the anchors of each task workflow with `anchor` on, oldest first,
+    placed from position `at`; an anchor whose key the book already holds is left out."""
+    found, problems = [], []
+    for page, on in proof_pages(root):
+        if not on or field(front(page), "entity-type") != "task":
+            continue
+        try:
+            base = cards_folder(page.parent)
+        except SystemExit:
+            problems.append(f"{page.parent.relative_to(root).as_posix()}: its cards cannot be read, so its anchors were not read")
+            continue
+        for slug, name in anchors_at(base).items():
+            lines = git(base, "show", f"HEAD:./{name}").splitlines()
+            entry, wrong = numbers_line(lines[0] if lines else "")
+            if not entry:
+                problems.append(f"cannot read the numbers line of {page.parent.relative_to(root).as_posix()}/{name}")
+            elif entry["key"] not in seen:
+                found.append(entry)
+                problems += wrong
+    found.sort(key=lambda e: ((when := stamp(e["when"])) is None, when.timestamp() if when else 0, e["key"]))
+    return [{**e, "at": at + i} for i, e in enumerate(found)], [(at + len(found), text) for text in problems]
 
 
 def came_back(root, entry):
@@ -377,14 +558,19 @@ def numbers(path, since=None):
 
     text = Path(path).read_text(errors="replace")
     entries, problems = read_entries(text)
+    root = main_root(Path(path).resolve().parent)
+    blocks = blocks_of(text)
+    more, unread = anchor_entries(root, {e["key"] for e in entries}, len(blocks))
+    entries, problems = entries + more, problems + unread
     if since:
-        start = next((at for at, block in enumerate(blocks_of(text)) if block.startswith(f"## {since} ")), None)
+        start = next((at for at, block in enumerate(blocks) if block.startswith(f"## {since} ")), None)
+        if start is None:
+            start = next((e["at"] for e in more if e["key"] == since), None)
         if start is None:
             return f"PROBLEM --since {since}: no entry has that key; nothing is read", 1
         entries = [e for e in entries if e["at"] > start]
         problems = [p for p in problems if p[0] > start]
     problems = [p[1] for p in problems]
-    root = main_root(Path(path).resolve().parent)
     lines = [f"entries read: {len(entries)}" + (f" (after {since})" if since else "")]
     for e in entries:
         lines.append("  " + e["key"] + " " + " ".join(f"{f}={e[f]}" for f in FIELDS))
@@ -447,10 +633,10 @@ def warm(root):
         list(pool.map(look, pages))
 
 
-def task_project(start):
+def task_project(start, pages_of=task_pages):
     root = main_root(Path(start).resolve())
     for candidate in (root, *(p for p in root.parents if (p / ".git").exists())):
-        pages = task_pages(candidate)
+        pages = pages_of(candidate)
         if pages:
             return candidate, pages
     return root, []
@@ -523,13 +709,13 @@ def missing(root, folder, slug, proof):
 
 
 def check(root):
-    root, pages = task_project(root)
+    root, pages = task_project(root, proof_pages)
     found, proofs = [], {}
     note = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") or root) / "de-learn-errors.log"
     lines = note.read_text(errors="replace").splitlines() if note.is_file() else []
     if lines:
         found.append(f"the closing guard failed {len(lines)} time(s) and let the call through; last: {lines[-1][:160]} ({note})")
-    for page in pages:
+    for page, anchored in pages:
         names = stages(page)
         last = names[-1] if names else "done"
         folder = page.parent
@@ -540,37 +726,57 @@ def check(root):
             continue
         cards = [c for c in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"),
                  *base.glob("_archive/*/index.md")] if c.name != "README.md"]
+        task = field(front(page), "entity-type") == "task"
+        since = anchored_since(root, folder) if anchored else None
         trunk = trunk_of(folder)
-        if trunk not in proofs:
-            proofs[trunk] = trunk_proof(root, folder)
-        proof = proofs[trunk]
-        if proof[0] is None:
-            if proof[1] not in found:
-                found.append(proof[1])
-            continue
         for card in cards:
             slug = card.stem if card.name != "index.md" else card.parent.name
-            if "_archive" in card.parts or field(front(card), "status") == last:
-                why = missing(root, folder, slug, proof)
-                if why:
-                    found.append(why)
+            if "_archive" not in card.parts and field(front(card), "status") != last:
+                continue
+            by = judged_by(field(front(card), "completed"), since, task) if anchored else "old"
+            why = ""
+            if by in ("anchor", "either"):
+                why = anchor_missing(f"{folder.relative_to(root).as_posix()}/{slug}", base, slug, task)
+            if task and by != "anchor" and (by == "old" or why):
+                if trunk not in proofs:
+                    proofs[trunk] = trunk_proof(root, folder)
+                proof = proofs[trunk]
+                if proof[0] is None:
+                    if proof[1] not in found:
+                        found.append(proof[1])
+                    continue
+                gap = missing(root, folder, slug, proof)
+                why = gap if by == "old" else why if gap else ""
+            if why:
+                found.append(why)
     return found
 
 
+def state_of(folder):
+    """The folder holding a workflow's cards (its state checkout), or None when it cannot be read."""
+    try:
+        return cards_folder(folder)
+    except SystemExit:
+        return None
+
+
 def closing(call, root):
-    """[(workflow folder, slug)] for each task card this tool call would close."""
+    """[(workflow folder, slug, whether its proof is the anchor)] for each card this tool call would close."""
     tool, data = call.get("tool_name", "Bash"), call.get("tool_input") or {}
-    pages = task_pages(root)
+    pages = proof_pages(root)
     hits = []
     if tool in ("Edit", "Write", "MultiEdit"):
         path = Path(data.get("file_path") or "")
         text = " ".join(str(v) for v in [data.get("new_string"), data.get("content"),
                                          *[e.get("new_string") for e in data.get("edits") or []]] if v)
-        for page in pages:
+        for page, anchored in pages:
             last = (stages(page) or ["done"])[-1]
-            if page.parent.resolve() in [p.resolve() for p in path.parents] and path.name != "README.md" and \
-                    re.search(rf"^status:[ \t]*{last}[ \t]*$", text, re.M):
-                hits.append((page.parent, path.stem if path.name != "index.md" else path.parent.name))
+            slug = None
+            for place in (page.parent, state_of(page.parent)):
+                inside = [p for p in path.parents if place and p.resolve() == place.resolve()]
+                slug = slug or (card_slug(path.relative_to(inside[0]).as_posix()) if inside else None)
+            if slug and re.search(rf"^status:[ \t]*{last}[ \t]*$", text, re.M):
+                hits.append((page.parent, slug, anchored))
         return hits
     return hits
 
@@ -582,18 +788,23 @@ def guard(call):
     if call.get("tool_name", "Bash") not in ("Edit", "Write", "MultiEdit") or "status:" not in quick:
         return 0, ""
     root = main_root(call.get("cwd") or ".")
-    why = []
-    for folder, slug in closing(call, root):
+    why, skill = [], "learn"
+    for folder, slug, anchored in closing(call, root):
         try:
-            cards_folder(folder)
+            base = cards_folder(folder)
         except SystemExit:
             return 2, f"{folder}: its cards cannot be read"
+        if anchored:
+            task = field(front(folder / "README.md"), "entity-type") == "task"
+            if reason := anchor_missing(f"{folder.relative_to(root).as_posix()}/{slug}", base, slug, task):
+                why, skill = why + [reason], "anchor"
+            continue
         proof = trunk_proof(root, folder)
         if proof[0] is None:
             return 0, proof[1]
         if reason := missing(root, folder, slug, proof):
             why.append(reason)
-    return (2, "; ".join(why) + ". Run delegated-engineering:learn; do not close the task another way.") if why else (0, "")
+    return (2, "; ".join(why) + f". Run delegated-engineering:{skill}; do not close the card another way.") if why else (0, "")
 
 
 def read_json(path):
@@ -731,8 +942,23 @@ def unreadable(key, token, previous, reason):
     return row, reason if row != previous else ""
 
 
+def gap_after(root, folder, key, base, slug, task, anchored, since, proof):
+    """Why a closed card still lacks its proof; '' when it has one. An anchored workflow holds a card closed before
+    its cutover to the old proof only."""
+    if not anchored:
+        return missing(root, folder, slug, proof)
+    done = completed_of(base, slug)
+    by = judged_by(done, since, task) if stamp(done) else "either" if task else "anchor"
+    if by == "old":
+        return "" if not task else proof[1] if proof[0] is None else missing(root, folder, slug, proof)
+    why = anchor_missing(f"{key}/{slug}", base, slug, task)
+    if why and by == "either" and proof[0] is not None and not missing(root, folder, slug, proof):
+        return ""
+    return why
+
+
 def after(root):
-    root, pages = task_project(root)
+    root, pages = task_project(root, proof_pages)
     if not pages:
         return [], []
     common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -744,7 +970,7 @@ def after(root):
     except (OSError, ValueError):
         cached = {}
     updated, proofs, problems, unavailable, scans = {}, {}, [], [], []
-    for page in pages:
+    for page, anchored in pages:
         folder = page.parent
         key = folder.relative_to(root).as_posix()
         token = hashlib.sha256(key.encode()).hexdigest()[:16]
@@ -765,28 +991,32 @@ def after(root):
                 pending = scan_state(base, marker, last, cached_pending(previous))["pending"]
             updated[key] = {"location": row, "marker": str(marker), "pending": pending}
             if pending:
-                scans.append((folder, key, base, marker, lock, last, set(pending)))
+                scans.append((folder, key, base, marker, lock, last, set(pending), anchored))
         except (SystemExit, OSError, ValueError) as error:
             reason = stderr.getvalue().strip() or f"{key}: its cards cannot be read ({error})"
             updated[key], message = unreadable(key, token, previous, reason)
             if message:
                 unavailable.append(message)
-    for folder, key, base, marker, lock, last, first_pending in scans:
+    for folder, key, base, marker, lock, last, first_pending, anchored in scans:
         try:
             trunk = trunk_of(folder)
-            if trunk not in proofs:
-                proofs[trunk] = trunk_proof(root, folder)
-            proof = proofs[trunk]
-            if proof[0] is None:
-                unavailable.append(proof[1])
-                continue
+            task = field(front(folder / "README.md"), "entity-type") == "task"
+            since = anchored_since(root, folder) if anchored else None
+            proof = None
+            if task:
+                if trunk not in proofs:
+                    proofs[trunk] = trunk_proof(root, folder)
+                proof = proofs[trunk]
+                if proof[0] is None and not anchored:
+                    unavailable.append(proof[1])
+                    continue
             with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX)
                 saved = scan_state(base, marker, last, updated[key]["pending"])
                 resolved = set()
                 for slug in saved["pending"]:
                     if slug in first_pending:
-                        if why := missing(root, folder, slug, proof):
+                        if why := gap_after(root, folder, key, base, slug, task, anchored, since, proof):
                             problems.append(why + "; reopen it")
                         else:
                             resolved.add(slug)

@@ -9,7 +9,8 @@
     "./workflows/learn/skills/",
     "./workflows/council/skills/",
     "./watcher/skills/",
-    "./extensions/adr/skills/"
+    "./extensions/adr/skills/",
+    "./extensions/anchor/skills/"
   ],
   "interface": {
     "displayName": "Delegated Engineering",

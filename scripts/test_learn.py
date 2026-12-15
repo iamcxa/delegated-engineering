@@ -1304,5 +1304,325 @@ class ReturnRounds(Fixture):
         self.assertEqual(self.result(), "1")
 
 
+SECTIONS = ("Friction", "What solved what", "Learned", "Mistakes", "Next time")
+NOTES = "".join(f"## {title}\n- nothing\n\n" for title in SECTIONS)
+LINE = "## docs/dev/{slug} {when} minutes={m} returns=0 gate_attempts=1 findings=0 fixed=0 declined=0 pr=none merge=unknown\n\n"
+
+
+class Anchored(Fixture):
+    """A scratch project whose pages `de pages write` made, with the `anchor` extension switched in its settings file."""
+
+    def switch(self, when="2026-12-06T09:30:00+08:00", **on):
+        listed = "".join(f"  {workflow}: [progress, {'anchor' if on[workflow] else 'roborev'}]\n" for workflow in on)
+        (self.root / ".delegated-engineering.yaml").write_text("version: 0.0.0\nstate: $inline\nextensions:\n" + listed)
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "de"), "pages", "write", str(self.root)],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.git("add", "-A")
+        self.commit("pages", when)
+
+    def anchor(self, slug, text, workflow="dev", commit=True, archived=False):
+        path = self.root / "docs" / workflow / ("_archive" if archived else "") / slug / "learning.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if commit:
+            self.git("add", str(path))
+            self.commit(f"anchor: {slug}")
+        return path
+
+    def closes(self, workflow="dev", slug="add-item", last="done"):
+        card = str(self.root / "docs" / workflow / f"{slug}.md")
+        return self.guard(tool_name="Edit", tool_input={"file_path": card, "new_string": f"status: {last}"})
+
+    def card(self, workflow, slug, status, completed=""):
+        path = f"docs/{workflow}/{slug}.md"
+        (self.root / path).write_text(f"---\ntitle: z\nstatus: {status}\n" + (f"completed: {completed}\n" if completed else "") + "---\n")
+        self.commit(f"card {slug}", card=path)
+
+    def listed(self):
+        code, out = self.learn("check", ".")
+        return code, set(re.findall(r"^- (docs/\S+?):", out, re.M))
+
+
+class AnchorCloses(Anchored):
+    def test_a_dev_close_is_refused_without_its_anchor_and_goes_through_with_it(self):
+        self.switch(dev=True, plan=True)
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.closes(), 2)
+        self.card("dev", "add-item", "done", "2026-12-07T00:00:00Z")
+        self.assertEqual(self.after()[0], 2)
+        self.assertEqual(self.listed(), (1, {"docs/dev/add-item"}))
+        self.anchor("add-item", LINE.format(slug="add-item", when="2026-12-07T08:00+08:00", m=10) + NOTES)
+        self.assertEqual(self.closes(), 0)
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.listed(), (0, set()))
+
+    def test_an_anchor_that_is_not_whole_is_refused(self):
+        self.switch(dev=True)
+        line = LINE.format(slug="add-item", when="2026-12-07T08:00+08:00", m=10)
+        for name, text in (("one section gone", line + NOTES.replace("## Mistakes\n- nothing\n\n", "")),
+                           ("a heading with nothing under it", line + NOTES.replace("## Learned\n- nothing\n", "## Learned\n")),
+                           ("no numbers line", NOTES),
+                           ("another task's numbers line", LINE.format(slug="other", when="2026-12-07T08:00+08:00", m=10) + NOTES),
+                           ("a number that is no count", line.replace("minutes=10", "minutes=soon") + NOTES),
+                           ("a section only inside a fence", line + NOTES.replace("## Friction\n- nothing\n", "```\n## Friction\n- nothing\n```\n"))):
+            with self.subTest(name):
+                self.anchor("add-item", text)
+                self.assertEqual(self.closes(), 2)
+        self.anchor("add-item", line + NOTES)
+        self.assertEqual(self.closes(), 0)
+
+    def test_an_anchor_that_is_not_committed_does_not_count(self):
+        self.switch(dev=True)
+        self.anchor("add-item", LINE.format(slug="add-item", when="2026-12-07T08:00+08:00", m=10) + NOTES, commit=False)
+        self.assertEqual(self.closes(), 2)
+
+    def test_a_real_close_archives_the_anchor_with_its_card_and_passes(self):
+        self.switch(dev=True)
+        for key, value in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        for slug, anchored in (("with-anchor", True), ("without-anchor", False)):
+            self.card("dev", slug, "learn")
+            if anchored:
+                self.anchor(slug, LINE.format(slug=slug, when="2026-12-07T08:00+08:00", m=10) + NOTES)
+            self.assertEqual(self.after()[0], 0)
+            done = subprocess.run(["spacedock", "merge", "guard", slug, "--verdict", "passed", "--workflow-dir", "docs/dev"],
+                                  cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual((self.root / "docs/dev/_archive" / slug / "learning.md").is_file(), anchored)
+            self.assertEqual(self.after()[0], 0 if anchored else 2)
+        self.assertEqual(self.listed(), (1, {"docs/dev/without-anchor"}))
+
+    def test_a_plan_is_refused_without_its_anchor_and_filed_with_it(self):
+        self.switch(dev=True, plan=True)
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.closes("plan", "a-plan", "filed"), 2)
+        self.card("plan", "a-plan", "filed", "2026-12-07T00:00:00Z")
+        self.assertEqual(self.after()[0], 2)
+        self.assertEqual(self.listed()[1], {"docs/plan/a-plan"})
+        self.anchor("a-plan", NOTES.replace("## Next time\n- nothing\n\n", ""), workflow="plan")
+        self.assertEqual(self.closes("plan", "a-plan", "filed"), 2)
+        self.anchor("a-plan", NOTES, workflow="plan")
+        self.assertEqual(self.closes("plan", "a-plan", "filed"), 0)
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.listed()[1], set())
+
+    def test_with_anchor_off_a_workflow_keeps_the_proof_it_had(self):
+        self.switch(dev=False, plan=True)
+        self.anchor("add-item", LINE.format(slug="add-item", when="2026-12-07T08:00+08:00", m=10) + NOTES)
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.closes(), 2)
+        self.card("dev", "add-item", "done", "2026-12-07T00:00:00Z")
+        self.assertEqual(self.after()[0], 2)
+        self.assertEqual(self.listed(), (1, {"docs/dev/add-item"}))
+        self.book(ROW.format(slug="add-item", m=10))
+        self.assertEqual(self.closes(), 0)
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.listed(), (0, set()))
+
+    def test_without_the_switch_a_plan_is_not_judged(self):
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.closes("plan", "a-plan", "filed"), 0)
+        self.card("plan", "a-plan", "filed", "2026-12-07T00:00:00Z")
+        self.assertEqual(self.after()[0], 0)
+        self.assertEqual(self.listed(), (0, set()))
+        self.switch(dev=True, plan=False)
+        self.assertEqual(self.closes("plan", "a-plan", "filed"), 0)
+        self.assertEqual(self.listed(), (0, set()))
+
+    def test_a_settings_file_that_cannot_be_read_turns_nothing_on(self):
+        self.switch(dev=True)
+        self.anchor("add-item", LINE.format(slug="add-item", when="2026-12-07T08:00+08:00", m=10) + NOTES)
+        self.assertEqual(self.closes(), 0)
+        (self.root / ".delegated-engineering.yaml").write_text("extensions: [anchor\n")
+        self.assertEqual(self.closes(), 2)
+
+    def test_check_holds_to_the_anchor_only_cards_completed_after_the_switch(self):
+        self.card("dev", "old-learned", "done", "2026-12-05T00:00:00Z")
+        self.card("dev", "old-unlearned", "done", "2026-12-05T00:00:00Z")
+        self.card("plan", "old-plan", "filed", "2026-12-05T00:00:00Z")
+        self.book(ROW.format(slug="old-learned", m=10))
+        self.switch(dev=True, plan=True)
+        self.card("dev", "new-task", "done", "2026-12-07T00:00:00Z")
+        self.card("dev", "new-learned-the-old-way", "done", "2026-12-07T00:00:00Z")
+        self.card("plan", "new-plan", "filed", "2026-12-07T00:00:00Z")
+        self.book(ROW.format(slug="new-learned-the-old-way", m=10))
+        self.assertEqual(self.listed(), (1, {"docs/dev/old-unlearned", "docs/dev/new-task",
+                                             "docs/dev/new-learned-the-old-way", "docs/plan/new-plan"}))
+
+    def test_the_anchor_is_read_from_a_state_checkout_and_from_a_worker(self):
+        self.switch(dev=True)
+        state = Checkouts.split(self)
+        self.commit("open", card="add-item.md", where=state)
+        worker = Checkouts.worker(self)
+        self.assertEqual(self.after(cwd=worker)[0], 0)
+        (state / "add-item.md").write_text(CARD.replace("status: review", "status: done"))
+        self.commit("close", card="add-item.md", where=state)
+        self.assertEqual(self.after(cwd=worker)[0], 2)
+        edit = {"tool_name": "Edit", "tool_input": {"file_path": str(state / "add-item.md"), "new_string": "status: done"}}
+        self.assertEqual(self.guard(**edit), 2)
+        (state / "add-item").mkdir()
+        (state / "add-item/learning.md").write_text(LINE.format(slug="add-item", when="2026-12-07T08:00+08:00", m=10) + NOTES)
+        self.assertEqual(self.guard(**edit), 2, "an anchor on disk only")
+        self.commit("anchor", card="add-item/learning.md", where=state)
+        self.assertEqual(self.guard(**edit), 0)
+        self.assertEqual(self.after(cwd=worker)[0], 0)
+
+
+class AnchorCutover(Anchored):
+    def on(self, when):
+        return {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+
+    def test_f1_a_merge_counts_at_its_own_time_and_a_comment_lists_nothing(self):
+        self.git("checkout", "-q", "-b", "enable")
+        self.switch("2026-12-10T10:00:00Z", dev=True, plan=True)
+        self.git("checkout", "-q", "main")
+        self.card("dev", "mid-task", "done", "2026-12-10T12:00:00Z")
+        self.card("plan", "mid-plan", "filed", "2026-12-10T12:00:00Z")
+        self.book(ROW.format(slug="mid-task", m=10))
+        self.git("merge", "-q", "--no-ff", "enable", "-m", "merge enable", env=self.on("2026-12-10T15:00:00Z"))
+        self.assertEqual(self.listed(), (0, set()))
+        (self.root / ".delegated-engineering.yaml").write_text(
+            "version: 0.0.0\nstate: $inline\nextensions:\n  dev: [progress] # anchor later\n  plan: [progress]\n")
+        self.git("add", "-A")
+        self.commit("a comment about anchor", "2026-12-11T10:00:00Z")
+        self.card("dev", "dec11-task", "done", "2026-12-11T12:00:00Z")
+        self.book(ROW.format(slug="dec11-task", m=10))
+        self.assertEqual(self.listed(), (0, set()))
+
+    def test_f2_an_old_card_passes_before_the_switch_reaches_the_trunk(self):
+        self.card("dev", "old-task", "done", "2026-12-02T12:00:00Z")
+        self.card("plan", "old-plan", "filed", "2026-12-02T12:00:00Z")
+        self.book(ROW.format(slug="old-task", m=10))
+        self.git("checkout", "-q", "-b", "enable")
+        self.switch("2026-12-10T10:00:00Z", dev=True, plan=True)
+        self.assertEqual(self.listed(), (0, set()))
+        self.card("dev", "neither", "done", "2026-12-02T12:00:00Z")
+        self.assertEqual(self.listed(), (1, {"docs/dev/neither"}))
+
+    def test_f3_a_date_alone_is_judged_the_same_in_every_time_zone(self):
+        self.switch("2026-12-15T09:00:00+08:00", dev=True, plan=True)
+        self.card("dev", "same-day", "done", "2026-12-15")
+        self.anchor("same-day", LINE.format(slug="same-day", when="2026-12-15T14:00+08:00", m=10) + NOTES)
+        self.card("plan", "same-day-plan", "filed", "2026-12-15")
+        seen = {zone: self.learn("check", ".", env={"TZ": zone}) for zone in ("Asia/Taipei", "America/New_York")}
+        self.assertEqual(seen["Asia/Taipei"], seen["America/New_York"])
+        self.assertEqual(seen["Asia/Taipei"][0], 0, seen)
+
+    def test_f4_writing_the_anchor_itself_is_not_a_close(self):
+        self.switch(dev=True)
+        text = LINE.format(slug="my-task", when="2026-12-07T08:00+08:00", m=10) + \
+            "## Friction\nEdit wrote:\n```yaml\nstatus: done\n```\n\n" + "".join(f"## {t}\n- nothing\n\n" for t in SECTIONS[1:])
+        path = str(self.root / "docs/dev/my-task/learning.md")
+        self.assertEqual(self.guard(tool_name="Write", tool_input={"file_path": path, "content": text}), 0)
+
+    def test_f5_an_anchor_numbers_cannot_read_is_not_a_close_proof(self):
+        self.switch(dev=True)
+        self.card("dev", "q-task", "done", "2026-12-07T10:00:00Z")
+        self.anchor("q-task", "> Private note\n" + LINE.format(slug="q-task", when="2026-12-07T10:00+08:00", m=10) + NOTES)
+        self.assertEqual(self.listed(), (1, {"docs/dev/q-task"}))
+        self.assertEqual(self.learn("numbers", "LEARNING.md")[0], 1)
+
+    def test_f6_after_lets_a_task_closed_before_the_switch_prove_itself_by_its_entry(self):
+        self.assertEqual(self.after()[0], 0)
+        self.card("dev", "pre-task", "done", "2026-12-05T12:00:00Z")
+        self.assertEqual(self.after()[0], 2)
+        self.switch("2026-12-10T10:00:00Z", dev=True)
+        self.book(ROW.format(slug="pre-task", m=10))
+        self.assertEqual(self.listed(), (0, set()))
+        self.assertEqual(self.after()[0], 0)
+
+
+class AnchorNumbers(Anchored):
+    def read(self, *since):
+        code, out = self.learn("numbers", "LEARNING.md", *since)
+        return code, re.findall(r"^  (\S+) ", out, re.M), out
+
+    def test_two_anchors_read_as_the_same_two_entries_in_the_book(self):
+        self.switch(dev=True)
+        rows = [("first", "2026-12-07T08:00+08:00", 30), ("second", "2026-12-08T08:00+08:00", 90)]
+        for slug, when, m in reversed(rows):
+            self.anchor(slug, LINE.format(slug=slug, when=when, m=m) + NOTES, archived=slug == "first")
+        code, keys, from_anchors = self.read()
+        self.assertEqual((code, keys), (0, ["docs/dev/first", "docs/dev/second"]), from_anchors)
+        self.git("rm", "-rq", "docs/dev/second", "docs/dev/_archive/first")
+        for slug, when, m in rows:
+            self.book(LINE.format(slug=slug, when=when, m=m) + "Hurt: nothing\nSkipped: nothing\n\n")
+        self.assertEqual(self.read()[2], from_anchors)
+
+    def test_a_baseline_in_the_book_still_reads_the_anchors_after_it(self):
+        self.switch(dev=True)
+        for n in range(2):
+            self.book(ROW.format(slug=f"base-{n}", m=100))
+        self.anchor("later", LINE.format(slug="later", when="2026-12-09T08:00+08:00", m=5) + NOTES)
+        self.anchor("sooner", LINE.format(slug="sooner", when="2026-12-08T08:00+08:00", m=7) + NOTES)
+        self.anchor("base-1", LINE.format(slug="base-1", when="2026-12-08T09:00+08:00", m=1) + NOTES)
+        self.assertEqual(self.read("--since", "docs/dev/base-1")[:2], (0, ["docs/dev/sooner", "docs/dev/later"]))
+        self.assertEqual(self.read("--since", "docs/dev/sooner")[:2], (0, ["docs/dev/later"]))
+        self.assertEqual(self.read()[1], ["docs/dev/base-0", "docs/dev/base-1", "docs/dev/sooner", "docs/dev/later"])
+
+    def test_an_anchor_whose_numbers_line_cannot_be_read_fails_the_readout(self):
+        self.switch(dev=True)
+        self.anchor("good", LINE.format(slug="good", when="2026-12-08T08:00+08:00", m=7) + NOTES)
+        self.assertEqual(self.read()[0], 0)
+        self.anchor("bad", NOTES)
+        self.assertEqual(self.read()[:2], (1, ["docs/dev/good"]))
+
+    def test_with_anchor_off_the_anchors_are_not_read(self):
+        self.switch(dev=False)
+        self.anchor("stray", LINE.format(slug="stray", when="2026-12-08T08:00+08:00", m=7) + NOTES)
+        self.assertEqual(self.read()[:2], (0, []))
+
+
+class NumbersLine(Anchored):
+    """The numbers line read from review cards shaped like the two the old line got wrong."""
+
+    def numbers(self, review, reply):
+        (self.root / "docs/review/pr-1.md").write_text(review)
+        bin_dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        (bin_dir / "git").write_text(f"#!/bin/sh\nexec {shutil.which('git')} \"$@\"\n")
+        (bin_dir / "spacedock").write_text(f"#!/bin/sh\nPATH={os.environ['PATH']} exec {shutil.which('spacedock')} \"$@\"\n")
+        (bin_dir / "gh").write_text(f"#!/bin/sh\necho \"$@\" >> {bin_dir}/calls\necho '{reply}'\n")
+        for tool in bin_dir.iterdir():
+            tool.chmod(0o755)
+        code, out = self.learn("entry", "docs/dev", "add-item", env={"PATH": str(bin_dir)})
+        self.assertEqual(code, 0, out)
+        asked = (bin_dir / "calls").read_text().split()[:3]
+        return asked, {name: value for name, value in re.findall(r"\b(pr|merge|findings|fixed|declined)=(\S+)", out.splitlines()[0])}
+
+    def test_repair_rows_are_not_findings_and_the_pull_request_comes_from_the_review_card(self):
+        review = ("---\ntitle: r\npr: 41\ntask: add-item\nstatus: closed\nverdict: PASSED\n---\n\n## Findings\n\n"
+                  "F1 | high | blocks | a.py:3 | loses a name | read it whole | disposition: fix\n"
+                  "F2 | medium | blocks | a.py:9 | drops a line | keep the count | disposition: fix\n"
+                  "F3 | medium | blocks | pr-body:4 | names a scratch file | drop it | disposition: fix\n\n"
+                  "F4 | reviewer | note | a.py:7 | a rare name is not matched | round 2 case | disposition: decline (known limit)\n\n"
+                  "## Repair (round 1)\n\nF1 | fixed in abc1234 | reads whole names\nF2 | fixed in abc1234 | keeps the count\n"
+                  "F3 | fixed in the body | the line is gone\n")
+        asked, read = self.numbers(review, '{"mergedAt": "2026-12-06T11:00:00+08:00", "mergeCommit": {"oid": "fedcba9"}}')
+        self.assertEqual(asked, ["pr", "view", "41"])
+        self.assertEqual(read, {"pr": "41", "merge": "fedcba9", "findings": "4", "fixed": "3", "declined": "1"})
+
+    def test_a_disposition_inside_the_last_cell_is_read_and_an_unmerged_pull_request_has_no_merge(self):
+        review = ("---\ntitle: r\npr: 57\ntask: add-item\nverdict: PASSED\nstatus: closed\n---\n\n## Findings\n\n### Round 1\n\n"
+                  "F1 | Note | `docs/a.md:9` still says the old sentence. Cases: none | The gap is between two pages. "
+                  "disposition: decline (outside the pull request's purpose)\n")
+        asked, read = self.numbers(review, '{"mergedAt": null, "mergeCommit": null}')
+        self.assertEqual(asked, ["pr", "view", "57"])
+        self.assertEqual(read, {"pr": "57", "merge": "unknown", "findings": "1", "fixed": "0", "declined": "1"})
+
+    def test_a_finding_restated_in_a_later_round_counts_once_with_its_last_disposition(self):
+        review = ("---\ntitle: r\npr: 9\ntask: add-item\nstatus: closed\nfindings: 2\n---\n\n## Findings\n\n"
+                  "F1 | reviewer | bug | a.py:3 | x | disposition?\nF2 | reviewer | bug | a.py:4 | y | fix\n\n### Round 2\n\n"
+                  "F1 | reviewer | bug | a.py:3 | x, still there | declined: preference\n")
+        read = self.numbers(review, "{}")[1]
+        self.assertEqual(read, {"pr": "9", "merge": "unknown", "findings": "2", "fixed": "1", "declined": "1"})
+
+    def test_the_task_cards_own_pull_request_comes_first(self):
+        (self.root / "docs/dev/add-item.md").write_text(CARD.replace("pr:\n", "pr: 12\n"))
+        asked, read = self.numbers(REVIEW.replace("task: add-item", "task: add-item\npr: 41"), "{}")
+        self.assertEqual((asked, read["pr"]), (["pr", "view", "12"], "12"))
+
+
 if __name__ == "__main__":
     unittest.main()

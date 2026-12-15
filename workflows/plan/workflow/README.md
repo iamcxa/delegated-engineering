@@ -99,6 +99,8 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 
   Read progress with `de progress --map <map-file> --cards <dev-card-directory> --card <card-id>`; it prints the Blueprint state and status, joined to active and archived task cards.
 
+  Where the project lists `anchor` under this workflow in `.delegated-engineering.yaml` (`extensions/anchor/EXTENSION.md` at the plugin root), the first officer then writes the plan's anchor, `<plan-slug>/learning.md` beside the plan card, with `delegated-engineering:anchor` and commits it: five sections (`## Friction`, `## What solved what`, `## Learned`, `## Mistakes`, `## Next time`) and no numbers line. A plan filed without it is refused before an Edit or Write sets `filed`, and reported after the call for reopening.
+
   Then `spacedock merge guard <plan-slug> --verdict passed --workflow-dir <dir>` makes the plan `filed`; remove a try worktree that was made with the first two commands under Returns.
 - **Returns:** a guess that does not hold goes back to `cut`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.
 - **Two rounds:** after the second failed round the first officer writes `Asked: <question ref>, <date>; both failed runs quoted` on the card, commits it, leaves the plan at `cut` and dispatches nothing until he answers: narrow or drop (PROTOCOL 5, 6).

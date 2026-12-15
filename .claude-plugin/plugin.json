@@ -10,6 +10,7 @@
     "./workflows/council/skills/",
     "./watcher/skills/",
     "./extensions/adr/skills/",
+    "./extensions/anchor/skills/",
     "./skills/"
   ]
 }

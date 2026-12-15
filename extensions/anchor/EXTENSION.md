@@ -1,0 +1,14 @@
+# anchor extension
+
+When a card reaches its workflow's last stage, the first officer that ran it writes what it met into the card's own folder: `<slug>/learning.md`, the card's anchor. It dispatched the work, so it knows the friction best; a later reader starts from the anchor and goes back to the records behind it. Where this is on, no learn worker is dispatched and no per-task learning pull request is opened.
+
+A project turns it on by listing `anchor` under each workflow it wants anchored (`dev`, `plan`) in `.delegated-engineering.yaml`.
+
+- **Needs:** nothing beyond the plugin. The close check runs from the hooks of Claude Code (hooks/hooks.json); on a host without hooks, run `scripts/learn.py check` by hand.
+- **Joins (1), the `learn` stage of a development task:** after the merge, the first officer writes the task's anchor with `delegated-engineering:anchor` in place of dispatching a learn worker, commits it, then closes the task.
+- **Joins (2), the filing of a plan:** after the task cards are filed and before `spacedock merge guard` makes the plan `filed`, the first officer writes the plan's anchor with the same skill and commits it.
+- **The file:** `<slug>/learning.md` beside the card, in the folder that holds the cards (the state checkout when the project keeps its records apart from the code). A development task's anchor starts with the numbers line `scripts/learn.py entry` prints; a plan's has none. Both then hold five headed sections, each with text or `nothing`: `## Friction`, `## What solved what`, `## Learned`, `## Mistakes`, `## Next time`.
+- **Close check:** `scripts/learn.py` reads the anchor committed in the cards' folder, at `<slug>/learning.md` or, once the card is archived, `_archive/<slug>/learning.md`. Before an Edit or Write sets the last stage, the pre-call hook refuses a card without a whole anchor; after a Bash call the hook reports a card closed without one and asks for it to be reopened; session start lists the same. For a workflow that does not list `anchor`, each of the three behaves as it did.
+- **Measure:** `scripts/learn.py numbers LEARNING.md` reads the entries of `LEARNING.md` and then the numbers lines of the development anchors, oldest first, so a trial's `--since <key>` reads across both.
+- **Read before the next scope:** `scripts/past_failures.py list` returns a development task's anchor, the first 200 characters of its `## Friction` and of its `## Mistakes`, for each file the task's merge commit changed, beside the entries of `LEARNING.md`.
+- **Limits:** the check proves the file's shape, not that what it says is true or who wrote it. A card completed before the trunk first listed `anchor` for its workflow is not held to an anchor: such a task keeps its `LEARNING.md` entry as proof, and such a plan is not judged. An anchor on disk that is not committed does not count.
