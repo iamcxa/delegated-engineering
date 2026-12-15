@@ -44,7 +44,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stderr
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -424,7 +424,12 @@ def anchor_on(root, folder):
         listed = de_pages.read_settings(Path(root) / SETTINGS, require_state=False)["extensions"]
     except (OSError, ValueError):
         return False
-    return "anchor" in re.findall(r"[\w-]+", listed.get(Path(folder).name, ""))
+    return "anchor" in names_listed(listed.get(Path(folder).name, ""))
+
+
+def names_listed(value):
+    """The extension names a settings value lists; a trailing `# comment` lists nothing."""
+    return re.findall(r"[\w-]+", re.sub(r"(^|\s)#.*", "", value))
 
 
 def proof_pages(root):
@@ -452,9 +457,11 @@ def anchor_missing(key, base, slug, numbered):
     name = anchors_at(base).get(slug)
     if not name:
         return f"{key}: no anchor; write {slug}/learning.md beside its card and commit it"
-    lines = prose_lines(git(base, "show", f"HEAD:./{name}"))
+    text = git(base, "show", f"HEAD:./{name}")
+    lines = prose_lines(text)
     if numbered:
-        found, wrong = numbers_line(lines[0] if lines else "")
+        first = text.splitlines()
+        found, wrong = numbers_line(first[0] if first else "")
         if not found or found["key"] != key or wrong:
             return f"{key}: {name} does not start with the numbers line `learn.py entry` prints for it"
     filled = {title for title, body in sections(lines) if any(line.strip() for line in body)}
@@ -463,15 +470,57 @@ def anchor_missing(key, base, slug, numbered):
         "; write what happened under each, or `nothing`" if lacking else ""
 
 
+def lists_anchor(text, name):
+    """Whether this settings text lists `anchor` under `extensions:` for the workflow `name`."""
+    section = None
+    for line in text.splitlines():
+        item = re.fullmatch(r"( *)([\w-]+):(?: +(.*?))? *", line)
+        if not item:
+            continue
+        indent, key, value = item.groups()
+        if not indent:
+            section = key
+        elif section == "extensions" and key == name:
+            return "anchor" in names_listed(value or "")
+    return False
+
+
 def anchored_since(root, folder):
-    """When the trunk first listed `anchor` for this workflow in the settings file; None when no commit of it does."""
-    trunk = trunk_of(folder)
+    """When the trunk first listed `anchor` for this workflow in the settings file (a merge counts at its own time);
+    None when no trunk commit does."""
+    trunk, name = trunk_of(folder), Path(folder).name
     for ref in ([f"origin/{trunk}"] if trunk != "HEAD" else []) + [trunk]:
-        out = git(root, "log", ref, "--reverse", "--format=%cI", "-E", "-G", rf"^ +{Path(folder).name}:.*anchor",
-                  "--", SETTINGS)
-        if out:
-            return stamp(out.splitlines()[0])
+        rows = git(root, "log", ref, "--first-parent", "--reverse", "--format=%H %cI", "--", SETTINGS)
+        for row in rows.splitlines():
+            sha, _, when = row.partition(" ")
+            if lists_anchor(git(root, "show", f"{sha}:{SETTINGS}"), name):
+                return stamp(when)
     return None
+
+
+def judged_by(done, since, task):
+    """`anchor`, `old` or `either`: which proof holds a card closed at `done` (the `completed:` text) to account;
+    a date alone on the cutover's own day (UTC) is `either` for a task and `old` for any other card."""
+    when = stamp(done)
+    if since is None:
+        return "either" if task else "old"
+    if when is None:
+        return "old"
+    cutover = since.astimezone(timezone.utc)
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", done.strip()):
+        if when.date() == cutover.date():
+            return "either" if task else "old"
+        return "anchor" if when.date() > cutover.date() else "old"
+    when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    return "anchor" if when > cutover else "old"
+
+
+def completed_of(base, slug):
+    """The `completed:` text of a card in a workflow's cards folder, live or archived; '' when it has none."""
+    for name in (f"{slug}.md", f"{slug}/index.md", f"_archive/{slug}.md", f"_archive/{slug}/index.md"):
+        if (card := base / name).is_file():
+            return field(front(card), "completed")
+    return ""
 
 
 def anchor_entries(root, seen, at):
@@ -684,10 +733,11 @@ def check(root):
             slug = card.stem if card.name != "index.md" else card.parent.name
             if "_archive" not in card.parts and field(front(card), "status") != last:
                 continue
-            done = stamp(field(front(card), "completed"))
-            if anchored and (since is None or (done is not None and done.timestamp() > since.timestamp())):
+            by = judged_by(field(front(card), "completed"), since, task) if anchored else "old"
+            why = ""
+            if by in ("anchor", "either"):
                 why = anchor_missing(f"{folder.relative_to(root).as_posix()}/{slug}", base, slug, task)
-            elif task:
+            if task and by != "anchor" and (by == "old" or why):
                 if trunk not in proofs:
                     proofs[trunk] = trunk_proof(root, folder)
                 proof = proofs[trunk]
@@ -695,12 +745,19 @@ def check(root):
                     if proof[1] not in found:
                         found.append(proof[1])
                     continue
-                why = missing(root, folder, slug, proof)
-            else:
-                continue
+                gap = missing(root, folder, slug, proof)
+                why = gap if by == "old" else why if gap else ""
             if why:
                 found.append(why)
     return found
+
+
+def state_of(folder):
+    """The folder holding a workflow's cards (its state checkout), or None when it cannot be read."""
+    try:
+        return cards_folder(folder)
+    except SystemExit:
+        return None
 
 
 def closing(call, root):
@@ -714,9 +771,12 @@ def closing(call, root):
                                          *[e.get("new_string") for e in data.get("edits") or []]] if v)
         for page, anchored in pages:
             last = (stages(page) or ["done"])[-1]
-            if page.parent.resolve() in [p.resolve() for p in path.parents] and path.name != "README.md" and \
-                    re.search(rf"^status:[ \t]*{last}[ \t]*$", text, re.M):
-                hits.append((page.parent, path.stem if path.name != "index.md" else path.parent.name, anchored))
+            slug = None
+            for place in (page.parent, state_of(page.parent)):
+                inside = [p for p in path.parents if place and p.resolve() == place.resolve()]
+                slug = slug or (card_slug(path.relative_to(inside[0]).as_posix()) if inside else None)
+            if slug and re.search(rf"^status:[ \t]*{last}[ \t]*$", text, re.M):
+                hits.append((page.parent, slug, anchored))
         return hits
     return hits
 
@@ -882,6 +942,21 @@ def unreadable(key, token, previous, reason):
     return row, reason if row != previous else ""
 
 
+def gap_after(root, folder, key, base, slug, task, anchored, since, proof):
+    """Why a closed card still lacks its proof; '' when it has one. An anchored workflow holds a card closed before
+    its cutover to the old proof only."""
+    if not anchored:
+        return missing(root, folder, slug, proof)
+    done = completed_of(base, slug)
+    by = judged_by(done, since, task) if stamp(done) else "either" if task else "anchor"
+    if by == "old":
+        return "" if not task else proof[1] if proof[0] is None else missing(root, folder, slug, proof)
+    why = anchor_missing(f"{key}/{slug}", base, slug, task)
+    if why and by == "either" and proof[0] is not None and not missing(root, folder, slug, proof):
+        return ""
+    return why
+
+
 def after(root):
     root, pages = task_project(root, proof_pages)
     if not pages:
@@ -925,14 +1000,14 @@ def after(root):
     for folder, key, base, marker, lock, last, first_pending, anchored in scans:
         try:
             trunk = trunk_of(folder)
-            if anchored:
-                task = field(front(folder / "README.md"), "entity-type") == "task"
-                proof = None
-            else:
+            task = field(front(folder / "README.md"), "entity-type") == "task"
+            since = anchored_since(root, folder) if anchored else None
+            proof = None
+            if task:
                 if trunk not in proofs:
                     proofs[trunk] = trunk_proof(root, folder)
                 proof = proofs[trunk]
-                if proof[0] is None:
+                if proof[0] is None and not anchored:
                     unavailable.append(proof[1])
                     continue
             with lock.open("a") as handle:
@@ -941,7 +1016,7 @@ def after(root):
                 resolved = set()
                 for slug in saved["pending"]:
                     if slug in first_pending:
-                        if why := anchor_missing(f"{key}/{slug}", base, slug, task) if anchored else missing(root, folder, slug, proof):
+                        if why := gap_after(root, folder, key, base, slug, task, anchored, since, proof):
                             problems.append(why + "; reopen it")
                         else:
                             resolved.add(slug)

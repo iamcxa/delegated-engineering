@@ -1469,6 +1469,70 @@ class AnchorCloses(Anchored):
         self.assertEqual(self.after(cwd=worker)[0], 0)
 
 
+class AnchorCutover(Anchored):
+    def on(self, when):
+        return {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+
+    def test_f1_a_merge_counts_at_its_own_time_and_a_comment_lists_nothing(self):
+        self.git("checkout", "-q", "-b", "enable")
+        self.switch("2026-12-10T10:00:00Z", dev=True, plan=True)
+        self.git("checkout", "-q", "main")
+        self.card("dev", "mid-task", "done", "2026-12-10T12:00:00Z")
+        self.card("plan", "mid-plan", "filed", "2026-12-10T12:00:00Z")
+        self.book(ROW.format(slug="mid-task", m=10))
+        self.git("merge", "-q", "--no-ff", "enable", "-m", "merge enable", env=self.on("2026-12-10T15:00:00Z"))
+        self.assertEqual(self.listed(), (0, set()))
+        (self.root / ".delegated-engineering.yaml").write_text(
+            "version: 0.0.0\nstate: $inline\nextensions:\n  dev: [progress] # anchor later\n  plan: [progress]\n")
+        self.git("add", "-A")
+        self.commit("a comment about anchor", "2026-12-11T10:00:00Z")
+        self.card("dev", "dec11-task", "done", "2026-12-11T12:00:00Z")
+        self.book(ROW.format(slug="dec11-task", m=10))
+        self.assertEqual(self.listed(), (0, set()))
+
+    def test_f2_an_old_card_passes_before_the_switch_reaches_the_trunk(self):
+        self.card("dev", "old-task", "done", "2026-12-02T12:00:00Z")
+        self.card("plan", "old-plan", "filed", "2026-12-02T12:00:00Z")
+        self.book(ROW.format(slug="old-task", m=10))
+        self.git("checkout", "-q", "-b", "enable")
+        self.switch("2026-12-10T10:00:00Z", dev=True, plan=True)
+        self.assertEqual(self.listed(), (0, set()))
+        self.card("dev", "neither", "done", "2026-12-02T12:00:00Z")
+        self.assertEqual(self.listed(), (1, {"docs/dev/neither"}))
+
+    def test_f3_a_date_alone_is_judged_the_same_in_every_time_zone(self):
+        self.switch("2026-12-15T09:00:00+08:00", dev=True, plan=True)
+        self.card("dev", "same-day", "done", "2026-12-15")
+        self.anchor("same-day", LINE.format(slug="same-day", when="2026-12-15T14:00+08:00", m=10) + NOTES)
+        self.card("plan", "same-day-plan", "filed", "2026-12-15")
+        seen = {zone: self.learn("check", ".", env={"TZ": zone}) for zone in ("Asia/Taipei", "America/New_York")}
+        self.assertEqual(seen["Asia/Taipei"], seen["America/New_York"])
+        self.assertEqual(seen["Asia/Taipei"][0], 0, seen)
+
+    def test_f4_writing_the_anchor_itself_is_not_a_close(self):
+        self.switch(dev=True)
+        text = LINE.format(slug="my-task", when="2026-12-07T08:00+08:00", m=10) + \
+            "## Friction\nEdit wrote:\n```yaml\nstatus: done\n```\n\n" + "".join(f"## {t}\n- nothing\n\n" for t in SECTIONS[1:])
+        path = str(self.root / "docs/dev/my-task/learning.md")
+        self.assertEqual(self.guard(tool_name="Write", tool_input={"file_path": path, "content": text}), 0)
+
+    def test_f5_an_anchor_numbers_cannot_read_is_not_a_close_proof(self):
+        self.switch(dev=True)
+        self.card("dev", "q-task", "done", "2026-12-07T10:00:00Z")
+        self.anchor("q-task", "> Private note\n" + LINE.format(slug="q-task", when="2026-12-07T10:00+08:00", m=10) + NOTES)
+        self.assertEqual(self.listed(), (1, {"docs/dev/q-task"}))
+        self.assertEqual(self.learn("numbers", "LEARNING.md")[0], 1)
+
+    def test_f6_after_lets_a_task_closed_before_the_switch_prove_itself_by_its_entry(self):
+        self.assertEqual(self.after()[0], 0)
+        self.card("dev", "pre-task", "done", "2026-12-05T12:00:00Z")
+        self.assertEqual(self.after()[0], 2)
+        self.switch("2026-12-10T10:00:00Z", dev=True)
+        self.book(ROW.format(slug="pre-task", m=10))
+        self.assertEqual(self.listed(), (0, set()))
+        self.assertEqual(self.after()[0], 0)
+
+
 class AnchorNumbers(Anchored):
     def read(self, *since):
         code, out = self.learn("numbers", "LEARNING.md", *since)
