@@ -165,6 +165,21 @@ try {
     };
 
     {
+      const { node, shot, start, closeSheet, done } = await open('dev-arc', realPages);
+      await start();
+      await node('node-decide').waitFor();
+      await node('node-land').waitFor();
+      await node('method-build-wave').waitFor();
+      assert.equal(await node('node-decide').innerText().then(text => text.includes('你決定')), true);
+      await shot('dev-arc-01-dev-at-rest');
+      await node('node-decide').click();
+      await node('sheet').waitFor();
+      await shot('dev-arc-02-decide-sheet');
+      await closeSheet();
+      await done();
+    }
+
+    {
       const { node, shot, start, flow, fill, pick, closeSheet, done } = await open('real', realPages);
       await start();
       await node('node-verify').waitFor();

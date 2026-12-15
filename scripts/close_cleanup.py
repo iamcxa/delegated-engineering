@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state_root  # noqa: E402
 
-OPEN_FROM = ("scope", "build", "verify", "review", "intake", "repair")
+OPEN_FROM = ("scope", "build", "verify", "decide", "review", "land", "intake", "repair")
 REBUILT = {"node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 

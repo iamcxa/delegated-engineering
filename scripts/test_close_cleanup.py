@@ -125,6 +125,14 @@ class Worktrees(Fixture):
         self.assertTrue(path.is_dir())
         self.assertIn("its card is at build, before learn", done.stdout)
 
+    def test_a_task_waiting_for_his_decision_or_its_merge_keeps_everything(self):
+        path = self.worktree("beta")
+        for status in ("decide", "land"):
+            (self.repo / "docs/dev/beta.md").write_text(card(status))
+            done = self.run_cmd("beta", "--remove")
+            self.assertTrue(path.is_dir())
+            self.assertIn(f"its card is at {status}, before learn", done.stdout)
+
     def test_the_command_does_not_remove_the_folder_it_runs_in(self):
         path = self.worktree("beta")
         done = self.run_cmd("beta", "--remove", cwd=path)

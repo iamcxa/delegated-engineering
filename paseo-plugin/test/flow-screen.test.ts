@@ -95,8 +95,9 @@ test('no state of the shipped pages shows a command or a flag, wide or narrow', 
 test('the flow picture comes from the page: steps, return lines, hand-offs and the end', async t => {
   const read = await shippedListing(t);
   const dev = graphOf(read.workflows.find(flow => flow.name === 'dev')!);
-  assert.deepEqual(dev.steps.map(step => [step.id, step.kind]), [['scope', 'gate'], ['build', 'step'], ['verify', 'step'], ['review', 'handoff'], ['learn', 'step']]);
-  assert.deepEqual(dev.steps.map(step => step.backs.map(back => back.to)), [[], [], ['build'], ['build'], []]);
+  assert.deepEqual(dev.steps.map(step => [step.id, step.kind]), [['scope', 'gate'], ['build', 'step'], ['verify', 'step'], ['decide', 'gate'], ['review', 'handoff'], ['land', 'step'], ['learn', 'step']]);
+  assert.deepEqual(dev.steps.map(step => step.title), ['範圍', '建造', '驗證', '你決定', '審查', '合併', '學習']);
+  assert.deepEqual(dev.steps.map(step => step.backs.map(back => back.to)), [[], [], ['build'], ['build'], ['build'], ['verify'], []]);
   for (const narrow of [false, true]) for (const trouble of [false, true]) {
     const laid = layoutOf(dev, { narrow, trouble });
     assert.ok(laid.width > 0 && laid.height > 0);
@@ -171,7 +172,7 @@ test('changes made on a step sheet are saved as the same commands write them', a
   de(other, 'set', 'dev', 'verify', '--description', 'Checks the head against the scope.');
   de(other, 'loop', 'dev', 'verify', '--rounds', '3');
   de(other, 'loop', 'dev', 'verify', '--on-limit', 'ask');
-  de(other, 'set', 'dev', 'build', '--skill', 'delegated-engineering:build', '--skill', 'delegated-engineering:verify=the change touches a page');
+  de(other, 'set', 'dev', 'build', '--skill', 'wave', '--skill', 'delegated-engineering:build', '--skill', 'delegated-engineering:verify=the change touches a page');
   de(other, 'stage', 'add', 'dev', 'smoke-check', '--after', 'build');
   de(other, 'set', 'dev', 'smoke-check', '--gate');
   de(other, 'loop', 'dev', 'smoke-check', '--back-to', 'build');
@@ -187,6 +188,7 @@ test('a branch inserted on the screen is saved as the same commands write it, an
   await cp(root, other, { recursive: true });
 
   session.openFlow('dev');
+  assert.equal(count('method-build-wave'), 1);
   await press('ins-build');
   session.typeInsert('deploy-check');
   await press('pop-branch');

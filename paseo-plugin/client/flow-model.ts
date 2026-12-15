@@ -12,7 +12,7 @@ const FLOW_HANDS: Record<string, string> = {
 };
 const STAGE_NAMES: Record<string, string> = {
   'plan/intent': '意圖', 'plan/cut': '切任務', 'plan/try': '試', 'plan/filed': '交出任務',
-  'dev/scope': '範圍', 'dev/build': '建造', 'dev/verify': '驗證', 'dev/review': '審查', 'dev/learn': '學習', 'dev/done': '完成',
+  'dev/scope': '範圍', 'dev/build': '建造', 'dev/verify': '驗證', 'dev/decide': '你決定', 'dev/review': '審查', 'dev/land': '合併', 'dev/learn': '學習', 'dev/done': '完成',
   'review/intake': '收下', 'review/review': '審查', 'review/repair': '要修', 'review/closed': '結案',
   'council/frame': '定題', 'council/check': '查證', 'council/deliberate': '討論', 'council/rule': '裁決', 'council/done': '完成',
   'learn/proposed': '提案', 'learn/trial': '試用', 'learn/closed': '結案',
@@ -20,7 +20,7 @@ const STAGE_NAMES: Record<string, string> = {
 };
 const STAGE_SUMMARY: Record<string, string> = {
   'plan/intent': '問清楚你要什麼', 'plan/cut': '切成幾個小任務', 'plan/try': '在草稿副本上試猜測', 'plan/filed': '任務交給開發流程',
-  'dev/scope': '先寫清楚要做什麼', 'dev/build': '寫程式、開 PR', 'dev/verify': '另一個人照範圍檢查', 'dev/review': '交給「審查」流程',
+  'dev/scope': '一次收一個要做的事', 'dev/build': '在自己的分支做到終點', 'dev/verify': '另一個人檢查同一個版本', 'dev/decide': '試過再決定要不要收', 'dev/review': '交給「審查」流程', 'dev/land': '比對版本一致才合併',
   'dev/learn': '把這次學到的寫下來', 'dev/done': '合併後收尾',
   'review/intake': '釘住 PR 的 head', 'review/review': '讀改動、列問題', 'review/repair': '交給開發去修', 'review/closed': '寫下結論',
   'council/frame': '把要決定的問題寫清楚', 'council/check': '先查證事實', 'council/deliberate': '三個模型各自想', 'council/rule': '合起來裁決',

@@ -1597,10 +1597,10 @@ class FlowStageFields(unittest.TestCase):
         original = self.page(root, "dev").read_bytes()
         self.ok(root, "flow", "set", "dev", "scope", "--no-gate", "--skill", "one")
         self.assertNotIn("gate", self.stage(root, "scope"))
-        self.ok(root, "flow", "set", "dev", "scope", "--skill", "delegated-engineering:decision-records",
+        self.ok(root, "flow", "set", "dev", "scope", "--skill", "delegated-engineering:shape", "--skill", "delegated-engineering:decision-records",
                 "--skill", "delegated-engineering:design-align=a ui task with no design he said yes to")
         self.ok(root, "flow", "set", "dev", "scope", "--gate")
-        self.ok(root, "flow", "set", "dev", "build", "--skill", "delegated-engineering:build",
+        self.ok(root, "flow", "set", "dev", "build", "--skill", "wave", "--skill", "delegated-engineering:build",
                 "--skill", "delegated-engineering:number-guards=the task adds a migration or an ADR")
         self.ok(root, "flow", "set", "dev", "scope", "--description",
                 "The first officer states the task and its proof, and he confirms it.")
