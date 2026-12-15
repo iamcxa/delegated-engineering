@@ -7,7 +7,7 @@ entity-label-plural: plans
 trunk: main
 extensions: [progress, product-map, anchor]
 state: .spacedock-state
-generated-from: delegated-engineering@0.8.0
+generated-from: delegated-engineering@0.9.0
 input-carries: ["title"]
 input-from: ["person", "learn/proposed"]
 output-results: ["PASSED"]
@@ -92,9 +92,9 @@ A fresh worker on a model of another family than the one that cut, in its own wo
   - `## Tasks` with each result and its `Tried:` lines. Keep the plan-wide `Shortest path:`, `Does not touch:`, `Why not shorter:` and any `Split:` lines above the list, except on a plan already past `cut` when those lines became required.
   - The first task’s whole `## Scope`, with its own shortest-path lines and `Tried:` lines as it will be filed.
   - Something he can play: a screen, a command or a file he can open, whatever the plan builds.
-  - `## QA` with at least three questions he would ask and their answers. Aim for three to five, and add more as needed. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
+  - `## PR FAQ`: from his seat, what happens once he signs (what starts, what it costs, what it closes off, how to undo it) and the questions he would ask about what could go wrong, each answered in a few lines; three to five, enough to decide on and to ask on from. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
 
-  He may take it away and answer later. His approval after seeing the QA passes the intent, the task list and the first task’s scope. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
+  He may take it away and answer later. His approval after seeing the PR FAQ passes the intent, the task list and the first task’s scope. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
 - **File:** file each approved task (`spacedock new <task-slug> --workflow-dir <dev-dir> < <body>`, committed). Copy the first task’s whole `## Scope` unchanged and use the plan’s `try` answer at its development `scope` stage. For later tasks copy each contract, `Tried:`, `Handoff:` and `Walk: user` line verbatim into its `## Scope`; those tasks still have their own scope question.
 
   When filing against a Blueprint map, use the `product-map` extension's filing steps (`npm ci` in the package's `product-map` directory first). For each task in `## Tasks`, take the `card.id` returned by `blueprint --map <map-file> add --parent <parent-id> --text <task-title> --key <task-slug> --apply`. Write it and any other Blueprint card IDs the task serves by hand in the task card's YAML frontmatter as `map: [<id>, ...]`, instead of adding a `Blueprint:` line to its scope. The `spacedock status --set` command writes a string, not a list. Run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check blueprint --map <map-file> <task-card> [<task-card> ...]` on all the filed task cards. It prints `ok` for each card whose IDs Blueprint can read. On a nonzero exit, correct the task cards or map reference and rerun the check. Commit the task cards with their checked lists.
