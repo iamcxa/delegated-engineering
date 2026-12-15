@@ -109,7 +109,7 @@ test('the server reads the runs through the command, once in 30 seconds, and kee
   const [first, second] = [await runs.read(folder), await runs.read(folder)];
   assert.deepEqual(first, { state: 'shown', watched: true, limit: 30, runs: [held[0]], unread: 1 });
   assert.equal(second, first);
-  assert.equal((await readFile(log, 'utf8')).trim(), `flow runs --json --root ${folder}`);
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split(' '), ['flow', 'runs', '--json', '--root', folder]);
   assert.deepEqual(await new RunsCommand(async () => ({ why: 'gone' })).read(folder), { state: 'failed' });
 });
 

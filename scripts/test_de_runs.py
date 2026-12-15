@@ -108,7 +108,7 @@ class Runs(unittest.TestCase):
     def test_a_card_past_the_limit_is_stuck_with_its_worker(self):
         ship = self.run_of(self.read(), "ship")
         self.assertEqual(ship["reasons"], [{"code": "quiet", "minutes": 90}])
-        self.assertEqual(ship["worker"]["name"], "worker one")
+        self.assertEqual(ship["worker"], {"id": "aaaaaaaa-1", "name": "worker one", "status": "running"})
 
     def test_a_notice_not_sent_is_named_from_its_first_queueing(self):
         self.notice("a" * 32, 60)
@@ -138,7 +138,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(lines.returncode, 0, lines.stderr)
         for run in runs:
             self.assertIn("dev/%s" % run["slug"], lines.stdout)
-        self.assertIn("a gate waits on the Captain", lines.stdout)
+        self.assertIn(de_runs.why({"code": "gate"}, 30), lines.stdout)
 
     def test_an_unknown_workflow_or_argument_is_refused(self):
         env = {**os.environ, **self.env}
