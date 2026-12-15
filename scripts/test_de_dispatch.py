@@ -193,3 +193,18 @@ class DispatchTest(unittest.TestCase):
                     result = self.call('--role', role, '--task', 'example', '--level', 'medium', *extra)
                     self.assertEqual(result.returncode, 2, result.stdout)
                     self.assertEqual(result.stdout, '')
+
+    def test_checking_family_override_requires_a_different_previous_family(self):
+        routes = {'codex': 'codex/', 'claude': 'claude/', 'gemini': 'antigravity/'}
+        for role in ('verify', 'review'):
+            for after in routes:
+                for family, route in routes.items():
+                    with self.subTest(role=role, after=after, family=family):
+                        result = self.call('--role', role, '--task', 'example', '--level', 'medium',
+                                           '--after', after, '--family', family)
+                        if family == after:
+                            self.assertEqual(result.returncode, 2)
+                            self.assertEqual(result.stdout, '')
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertTrue(json.loads(result.stdout)['provider'].startswith(route))

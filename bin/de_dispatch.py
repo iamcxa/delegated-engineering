@@ -155,8 +155,11 @@ def command(plugin_root, args):
         if not options.level or options.override is not None:
             parser.error('supply --level without --override')
         if options.after and options.family:
-            parser.error('choose --after or --family')
-        if options.after:
+            if options.role not in ('verify', 'review'):
+                parser.error('choose --after or --family')
+            if options.family == options.after:
+                parser.error('--family must differ from --after')
+        if options.after and not options.family:
             options.family = next(f for f in ('codex', 'claude', 'gemini') if f != options.after)
         elif not options.family:
             options.family = 'codex'
