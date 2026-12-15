@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+SHOW_SCHEMA = 1
 HELP = """Usage: de flow <command>
 
   show [--json] [--keep-going] [workflow | root]  print every workflow's stages and lines, or one's
@@ -21,6 +22,7 @@ HELP = """Usage: de flow <command>
   branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
   check <workflow> [root]  print one line per problem, or ok
   route <workflow> <stage> [root]  print the results a stage may report and where each goes
+  view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.
@@ -31,7 +33,7 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
 An argument that is not a folder but names a page docs/<workflow>/README.md prints that
 workflow alone.
 
-  --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]}, with the
+  --json   print the same as data: {"schema": 1, "workflows": [{"name", "path", "stages", "lines"}]}, with the
            input and output fields a page holds as further keys of its workflow; a stage
            with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
            "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`
@@ -74,6 +76,10 @@ Where a stage states `with:` and the --to page states `inputs:`, it reports each
 of the two holds; a stage with no `with:` is not checked for this. Where a page states one thing
 twice (`on:` and input-from, `inputs:` and input-carries, `outputs:` and output-results or
 output-hands-back), it reports a pair that disagrees.
+
+The view command writes the workflow, as `show --json` prints it, into one self-contained page that a plain
+browser opens (no Paseo needed), prints the page's path and opens it; --no-open only writes it, --out names the file.
+Edits made on the page are listed there as the `de flow` commands that make them; the page writes nothing.
 
 The route command prints one line per result of the stage, its destination taken from the fields
 only, or one line saying none is defined. The results are the stage's `results:` list. A word goes
@@ -548,7 +554,7 @@ def flow_show(plugin_root, args):
         print(cannot_read(error), file=sys.stderr)
         return 2
     if as_json:
-        listed = {"workflows": [with_tells(flow, refused is not None) for flow in flows]}
+        listed = {"schema": SHOW_SCHEMA, "workflows": [with_tells(flow, refused is not None) for flow in flows]}
         if refused is not None:
             listed["unreadable"] = refused
         print(json.dumps(listed, ensure_ascii=False, allow_nan=False))

@@ -1,3 +1,4 @@
+import * as choices from '../../workflow-view/src/choices.js';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -125,7 +126,7 @@ export async function loadView() {
   const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
   const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-model.ts': model,
+    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-model.ts': model, '../../workflow-view/src/choices.js': choices,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
   const output = {} as { FlowView: View };

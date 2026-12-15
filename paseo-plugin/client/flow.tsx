@@ -6,9 +6,10 @@ import { flowRead, flowSave, type FlowStage, type FlowWorkflow } from '../shared
 import { LIMITS, atWord, boardOf, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pageOf, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName,
   troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './flow-model.ts';
 import { FlowSession } from './flow-session.ts';
+import { backToChoices, endShortChoice } from '../../workflow-view/src/choices.js';
 
 type PluginTheme = PluginWorkspacePanelProps['theme'];
-type Option = [value: string, label: string];
+type Option = [value: string, label: string, disabledReason?: string];
 type Tone = 'line' | 'loop' | 'handoff';
 
 const web = Platform.OS === 'web';
@@ -86,7 +87,12 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
           <View style={{ ...row, gap: 6 }}><Text numberOfLines={1} style={{ ...text, flexShrink: 1 }}>{label}</Text>{flags.changed && dot(`${id}-changed`, 7)}{icon('chev', t.muted, 12)}</View>,
           { borderWidth: flags.missing ? 2 : 1, borderColor: flags.missing ? t.warn : open ? t.accent : t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 2, paddingHorizontal: 8 }, locked)}
         {open && <View testID={`${id}-list`} style={{ marginTop: 4, borderWidth: 1, borderColor: t.strong, borderRadius: 8, backgroundColor: t.card, padding: 4 }}>
-          {options.map(([option, name]) => press(`${id}-opt-${option}`, () => pick(option),
+          {options.map(([option, name, why]) => why !== undefined ? (
+            <View key={`${id}-opt-${option}`} testID={`${id}-opt-${option}`} accessibilityState={{ disabled: true }} style={{ borderRadius: 6, paddingVertical: 4, paddingHorizontal: 6, opacity: 0.55 }}>
+              <View style={{ ...row, gap: 6 }}><View style={{ width: 14 }} /><Text style={text}>{name}</Text></View>
+              <View style={{ paddingLeft: 20 }}><Text testID={`${id}-why-${option}`} style={small}>{why}</Text></View>
+            </View>
+          ) : press(`${id}-opt-${option}`, () => pick(option),
             <View style={{ ...row, gap: 6 }}><View style={{ width: 14 }}>{option === value && icon('check', t.fg, 12)}</View><Text style={text}>{name}</Text></View>,
             { borderRadius: 6, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: option === value ? t.field : 'transparent' }))}
         </View>}
@@ -557,7 +563,8 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
             {!!step?.moves.length && hint('條件是流程頁上的原文；由負責的 agent（FO）照這句話判斷走哪邊。')}
             {!isEnd && !step?.moves.length && !(stage.calls && stage.wait) && (
               <View style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>{failWord} →</Text>
-                {dropdown('fail-to', loop ?? '', [['', '不回頭（停下來問你）'], ...earlier.map((item): Option => [item.name, `回到${title(item.name)}`])], value => session.setBackTo(value),
+                {dropdown('fail-to', loop ?? '', [...backToChoices(names, index, title).map((choice): Option => [choice.value, choice.label, choice.disabled ? choice.reason ?? '' : undefined]),
+                  ...[endShortChoice(drawn.flow.end, stage.name)].flatMap(choice => (choice ? [[choice.value, choice.label, choice.reason ?? ''] as Option] : []))], value => session.setBackTo(value),
                   { changed: (file?.['feedback-to'] ?? '') !== (loop ?? '') })}</View>
             )}
             {isEnd && !stage.calls && <Text style={{ ...text, color: t.muted }}>這是最後一步，做完就結束。</Text>}

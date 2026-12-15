@@ -85,7 +85,7 @@ class FlowShow(unittest.TestCase):
         self.assertEqual((text.returncode, text.stdout, text.stderr), (0, "no workflow under docs/\n", ""))
         data = run(root, "flow", "show", "--json")
         self.assertEqual(data.returncode, 0)
-        self.assertEqual(json.loads(data.stdout), {"workflows": []})
+        self.assertEqual(json.loads(data.stdout), {"schema": 1, "workflows": []})
 
     def test_page_without_stages_is_skipped(self):
         root = self.project(notes="---\ntitle: x\n---\n")
@@ -365,7 +365,7 @@ class FlowShow(unittest.TestCase):
 
     def test_adjacent_fences_end_the_frontmatter(self):
         root = self.project(p="---\n---\nbody\nstages:\n  states:\n    - name: aa\n---\n")
-        self.assertEqual(json.loads(run(root, "flow", "show", "--json").stdout), {"workflows": []})
+        self.assertEqual(json.loads(run(root, "flow", "show", "--json").stdout), {"schema": 1, "workflows": []})
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads everything")
     def test_unreadable_folder_refuses_without_partial_output(self):
@@ -1759,5 +1759,26 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
         self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
 
 
+class FlowViewTests(unittest.TestCase):
+    def test_view_writes_one_self_contained_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, "dev.html")
+            done = run(ROOT, "flow", "view", "dev", "--no-open", "--out", str(target))
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, str(target.resolve())), done.stderr)
+            page = target.read_text(encoding="utf-8")
+            self.assertIn('id="flow-data"', page)
+            self.assertNotRegex(page, r"""(src|href)=["']https?:""")
+            data = json.loads(re.search(r'id="flow-data">(.*?)</script>', page, re.S).group(1))
+            self.assertEqual((data["schema"], [flow["name"] for flow in data["workflows"]]), (1, ["dev"]))
+            script = re.search(r"<script>\n(.*)</script>", page, re.S).group(1)
+            check = subprocess.run(["node", "--check", "/dev/stdin"], input=script, text=True, capture_output=True)
+            self.assertEqual(check.returncode, 0, check.stderr)
+
+    def test_view_refuses_what_it_cannot_show(self):
+        self.assertEqual(run(ROOT, "flow", "view", "nosuch", "--no-open").returncode, 2)
+        self.assertEqual(run(ROOT, "flow", "view").returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
+
