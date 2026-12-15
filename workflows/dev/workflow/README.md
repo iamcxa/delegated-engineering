@@ -12,7 +12,7 @@ input-carries: ["title"]
 input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
 output-results: ["PASSED"]
 output-hands-back: "the change merged on the trunk, with its learning record"
-description: "One outcome he can accept. He decides once, on the scope; the mechanism carries it to the merge."
+description: "One intent he would land by itself. He admits its scope, then decides on the checked candidate."
 load:
   - file: "${{ plugin }}/PROTOCOL.md"
   - skill: "delegated-engineering:dev"
