@@ -41,6 +41,8 @@ export type FlowStage = z.infer<typeof flowStage>;
 export const flowLine = z.looseObject({ from: z.string(), to: z.string(), kind: z.string(), label: z.string().optional().catch(undefined) });
 export type FlowLine = z.infer<typeof flowLine>;
 
+const flowEnd = z.object({ good: z.string(), bad: z.array(z.object({ when: z.string(), at: z.string(), resume: z.string() })) });
+
 export const flowWorkflow = z.object({
   name: z.string(),
   path: z.string(),
@@ -55,6 +57,7 @@ export const flowWorkflow = z.object({
   on: z.record(z.string(), z.unknown()).optional().catch(undefined),
   inputs: z.record(z.string(), z.unknown()).optional().catch(undefined),
   outputs: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  end: flowEnd.optional().catch(undefined),
   defaults: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 export type FlowWorkflow = z.infer<typeof flowWorkflow>;

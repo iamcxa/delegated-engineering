@@ -206,6 +206,14 @@ export function pillText(graph: Graph, which: 'start' | 'end') {
   return { sub, hand };
 }
 
+/** The page's `end:`, as the lines the end node and the flow sheet show. */
+export function endLines(flow: FlowWorkflow) {
+  if (!flow.end) return [];
+  return [{ good: true, text: `達成：${flow.end.good}` },
+    ...flow.end.bad.map(item => ({ good: false, text: `沒達成：${item.when}（停在${stageName(flow.name, item.at)}），從${stageName(flow.name, item.resume)}重來` }))];
+}
+export const END_LINE = 17;
+
 export function layoutOf(graph: Graph, option: { narrow: boolean; trouble: boolean }): GraphLayout {
   const { narrow } = option;
   const W = narrow ? 204 : 240, NH = 60, PH = 46, G = narrow ? 34 : 36, TW = 268;
@@ -217,7 +225,7 @@ export function layoutOf(graph: Graph, option: { narrow: boolean; trouble: boole
     const { sub, hand } = pillText(graph, which);
     const subWide = Math.min(textWide(sub), narrow ? 150 : 420);
     const handWide = hand ? textWide(hand) + 14 + 4 + 14 : 0;
-    const wide = 16 + 14 + 8 + textWide('開始', 14) + 8 + subWide + (hand ? 8 + handWide : 0) + 16;
+    const wide = 16 + 14 + 8 + textWide('開始', 14) + 8 + subWide + (hand ? 8 + handWide : 0) + 16 + 2;
     return { wide, handWide };
   };
   const troubles: GraphLayout['troubles'] = [];
@@ -237,9 +245,12 @@ export function layoutOf(graph: Graph, option: { narrow: boolean; trouble: boole
     under[step.id] = y;
     y += G;
   }
-  boxes[':end'] = { x: -endPill.wide / 2, y, w: endPill.wide, h: PH };
-  reach(-endPill.wide / 2, endPill.wide / 2);
-  const height = y + PH + 24;
+  const states = endLines(graph.flow);
+  const endWide = states.length ? Math.max(endPill.wide, narrow ? W + 60 : 420) : endPill.wide;
+  const endHigh = states.length ? PH + 6 + states.reduce((sum, state) => sum + wrapLines(state.text, endWide - 40) * END_LINE, 0) : PH;
+  boxes[':end'] = { x: -endWide / 2, y, w: endWide, h: endHigh };
+  reach(-endWide / 2, endWide / 2);
+  const height = y + endHigh + 24;
 
   const edges: Edge[] = [], inserts: GraphLayout['inserts'] = [], passes: GraphLayout['passes'] = [], loops: LoopLabel[] = [];
   const first = graph.steps[0];
