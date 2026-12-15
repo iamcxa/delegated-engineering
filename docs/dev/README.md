@@ -197,14 +197,14 @@ The one decision on the candidate. He tries it and reads its check.
 
 The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`. The pull request head's tree is the `Candidate:` tree; a head that moved goes back to `verify`.
 
-- **Outputs:** the review's slug and its `verdict: PASSED`.
+- **Outputs:** the review's slug and its `verdict: PASSED`, with the pull request still open: the review does not merge a task's pull request, `land` does.
 - **Bad:** a review by the worker that built it, or on the builder's model family.
 
 ### `land`
 
 Before the trunk moves, the first officer compares the tree that would land with the checked tree: after `git fetch origin`, `git merge-tree --write-tree origin/<trunk> <head>` prints the landing tree. Auto-merge stays off on a task's pull request, so this comparison comes first.
 
-The two are the same: merge the pull request under PROTOCOL 11, holding it to that head (`gh pr merge --match-head-commit <head>`), then confirm `git rev-parse origin/<trunk>^{tree}` after a fetch. They differ: reject back to `verify`. The branch takes the new trunk with no hand edit (a conflict is repaired in `build`), and the new tree gets a new check and a new decision.
+The two are the same: merge the pull request under PROTOCOL 11, with `${CLAUDE_PLUGIN_ROOT}/bin/de merge <owner>/<repo> <n> <head>`, which refuses another head (a `Project merge rule:` the review card quotes is asked first), then confirm `git rev-parse origin/<trunk>^{tree}` after a fetch. They differ: reject back to `verify`. The branch takes the new trunk with no hand edit (a conflict is repaired in `build`), and the new tree gets a new check and a new decision.
 
 - **Outputs:** the landing tree, the checked tree and the merged commit.
 - **Bad:** comparing after the merge; merging a tree he did not decide on.

@@ -30,7 +30,7 @@ const STAGE_SUMMARY: Record<string, string> = {
 const SKILL_NAMES: Record<string, string> = {
   shape: '問清楚要做什麼', plan: '切成小任務', try: '先在草稿上試', build: '標準建造', verify: '照範圍驗證', review: '審查 PR',
   'review-diff': '讀改動、列問題', learn: '寫下學到的', anchor: '寫學習紀錄', 'decision-records': '查過去的決定', 'read-adr': '讀過去的裁決',
-  'design-align': '先對齊設計', wave: 'Wave：全部一起做', arc: 'Arc：先做幾版給你挑', 'design-director': '設計審查', 'number-guards': '編號防撞', 'council-member': '議會成員',
+  'design-align': '先對齊設計', wave: 'Wave：全部一起做', 'design-director': '設計審查', 'number-guards': '編號防撞', 'council-member': '議會成員',
   council: '開議會', dev: '帶一件開發任務', triage: '分流', watcher: '看守',
 };
 const MOVE_WORDS: Record<string, string> = {
