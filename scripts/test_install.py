@@ -464,7 +464,7 @@ class Install(unittest.TestCase):
             ("codex/gpt-6.3-astra", ("codex/gpt-6.3-astra", "high")),
             ("antigravity/gemini-4-neon", ("antigravity/gemini-4-neon", "medium")),
             ("codex/unknown", None), ("claude/gpt-6.2-sol", None),
-            ("codex/gpt-6.1-terra", None), ("claude/claude-opus-5-5", None),
+            ("codex/gpt-6.1-terra", ("codex/gpt-6.1-terra", "medium")), ("claude/claude-opus-5-5", None),
             ("claude/claude-sonnet-5-5", None),
         ]:
             with self.subTest(override=override):
