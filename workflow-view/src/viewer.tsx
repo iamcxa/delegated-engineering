@@ -1,12 +1,14 @@
 import type { ComponentType, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { backToChoices, endShortChoice } from './choices.js';
+import { answerChoices, backToChoices, endShortChoice, firstStepNote } from './choices.js';
 import { LIMITS, atWord, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName, troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './model.ts';
 import type { FlowSession } from './session.ts';
+import { commandLine } from './operations.ts';
 import type { FlowStage, FlowWorkflow } from './types.ts';
 
 type Colors = Record<'surface0' | 'surface1' | 'surface2' | 'border' | 'foreground' | 'foregroundMuted' | 'accent' | 'accentForeground' | 'statusSuccess', string>;
 type Option = [value: string, label: string, disabledReason?: string];
+const asOptions = (choices: import('./choices.js').Choice[]): Option[] => choices.map((choice): Option => [choice.value, choice.label, choice.disabled ? choice.reason ?? '' : undefined]);
 type Tone = 'line' | 'loop' | 'handoff';
 export type IconView = ComponentType<{ name: string; size?: number; color?: string }>;
 const web = Platform.OS === 'web';
@@ -35,7 +37,7 @@ const methodWord = (name: string) => { const id = name.split(':').at(-1) ?? name
 
 // The drawing of one workflow: the graph of its steps, the sheet of a step and of the flow, and the bar of unsaved edits.
 // It is given the session (the data and the edits made so far) and an icon component, and imports nothing from the host.
-export function viewerOf({ t, session, Icon }: { t: ReturnType<typeof tokensOf>; session: FlowSession; Icon: IconView }) {
+export function viewerOf({ t, session, Icon, commands = false }: { t: ReturnType<typeof tokensOf>; session: FlowSession; Icon: IconView; commands?: boolean }) {
   const { ui, read } = session;
   const locked = session.locked;
   const narrow = session.narrow;
@@ -76,7 +78,7 @@ export function viewerOf({ t, session, Icon }: { t: ReturnType<typeof tokensOf>;
     </View>
   );
   // A picker drawn in place: the button, and under it the choices while it is open.
-  const dropdown = (id: string, value: string, options: Option[], pick: (value: string) => unknown, flags: { changed?: boolean; missing?: boolean } = {}) => {
+  const dropdown = (id: string, value: string, options: Option[], pick: (value: string) => unknown, flags: { changed?: boolean; missing?: boolean; note?: string } = {}) => {
     const open = ui.menu === id;
     const label = options.find(option => option[0] === value)?.[1] ?? value;
     return (
@@ -93,6 +95,7 @@ export function viewerOf({ t, session, Icon }: { t: ReturnType<typeof tokensOf>;
           ) : press(`${id}-opt-${option}`, () => pick(option),
             <View style={{ ...row, gap: 6 }}><View style={{ width: 14 }}>{option === value && icon('check', t.fg, 12)}</View><Text style={text}>{name}</Text></View>,
             { borderRadius: 6, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: option === value ? t.field : 'transparent' }))}
+          {!!flags.note && <Text testID={`${id}-note`} style={{ ...small, paddingHorizontal: 6, paddingTop: 4 }}>{flags.note}</Text>}
         </View>}
       </View>
     );
@@ -336,11 +339,11 @@ export function viewerOf({ t, session, Icon }: { t: ReturnType<typeof tokensOf>;
       body = <>
         <View style={{ ...row, gap: 8 }}>{dot(undefined, 8)}<Text style={{ ...text, fontWeight: '600', flex: 1 }}>{lines.length} 處改動還沒存</Text>
           {iconBtn('draft-expand', null, ui.draftOpen ? '收起' : '看改了什麼', () => session.toggleDraft())}</View>
-        {list(ui.draftOpen)}
-        <Text style={{ ...muted, marginTop: 6 }}>按儲存寫 {lines.length} 處到 <Text style={{ ...mono, color: t.fg }}>{pages.join('、')}</Text>。</Text>
+        {commands ? <View testID="draft-commands" style={{ marginTop: 8, borderRadius: 8, backgroundColor: t.field, padding: 10, gap: 2 }}>{session.draft.map((action, index) => <Text key={index} selectable style={{ ...small, ...mono }}>{commandLine(action)}</Text>)}</View> : list(ui.draftOpen)}
+        {commands ? <Text style={{ ...muted, marginTop: 6 }}>在專案資料夾執行這些指令，流程頁就會改成這樣；這個頁面本身不寫檔。</Text> : <Text style={{ ...muted, marginTop: 6 }}>按儲存寫 {lines.length} 處到 <Text style={{ ...mono, color: t.fg }}>{pages.join('、')}</Text>。</Text>}
         {ui.confirmDiscard
           ? <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}><Text style={{ ...small, flex: 1, color: t.warn }}>放棄後 {lines.length} 處改動都會不見。</Text>{btn('discard-keep', '留著', () => session.keep())}{btn('discard-yes', '放棄草稿', () => session.discard())}</View>
-          : <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>{btn('draft-discard', '放棄…', () => session.askDiscard())}{btn('draft-save', ui.busy ? '儲存中…' : '儲存', () => session.save(), 'primary', !session.canSave)}</View>}
+          : <View style={{ ...row, gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>{btn('draft-discard', '放棄…', () => session.askDiscard())}{commands ? btn('draft-copy', '複製指令', () => (globalThis as { navigator?: { clipboard?: { writeText: (text: string) => unknown } } }).navigator?.clipboard?.writeText(session.draft.map(action => commandLine(action)).join('\n')), 'primary') : btn('draft-save', ui.busy ? '儲存中…' : '儲存', () => session.save(), 'primary', !session.canSave)}</View>}
       </>;
     }
     return (
@@ -449,9 +452,8 @@ export function viewerOf({ t, session, Icon }: { t: ReturnType<typeof tokensOf>;
             {!!step?.moves.length && hint('條件是流程頁上的原文；由負責的 agent（FO）照這句話判斷走哪邊。')}
             {!isEnd && !step?.moves.length && !(stage.calls && stage.wait) && (
               <View style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>{failWord} →</Text>
-                {dropdown('fail-to', loop ?? '', [...backToChoices(names, index, title).map((choice): Option => [choice.value, choice.label, choice.disabled ? choice.reason ?? '' : undefined]),
-                  ...[endShortChoice(drawn.flow.end, stage.name)].flatMap(choice => (choice ? [[choice.value, choice.label, choice.reason ?? ''] as Option] : []))], value => session.setBackTo(value),
-                  { changed: (file?.['feedback-to'] ?? '') !== (loop ?? '') })}</View>
+                {dropdown('fail-to', loop ?? '', asOptions([...backToChoices(names, index, title), ...[endShortChoice(drawn.flow.end, stage.name)].flatMap(choice => (choice ? [choice] : []))]), value => session.setBackTo(value),
+                  { changed: (file?.['feedback-to'] ?? '') !== (loop ?? ''), note: firstStepNote(index) })}</View>
             )}
             {isEnd && !stage.calls && <Text style={{ ...text, color: t.muted }}>這是最後一步，做完就結束。</Text>}
           </>, session.touchedBy(stage.name, ['back-to', 'no-loop', 'branch']))}
@@ -462,8 +464,8 @@ export function viewerOf({ t, session, Icon }: { t: ReturnType<typeof tokensOf>;
             {!!stage.calls && seg([['wait-yes', '等結果回來', stage.wait === true, () => session.setWait(true)], ['wait-no', '不等，直接往下', stage.wait !== true, () => session.setWait(false)]])}
             {results.map(result => (
               <View key={result} style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>結果「{resultWord(result)}」→</Text>
-                {dropdown(`answer-${result}`, answers[result] ?? 'next', [['next', next ? `往下：${title(next.name)}` : '往下：結束'], ...earlier.map((item): Option => [item.name, `回到${title(item.name)}`])],
-                  value => session.setAnswer(result, value), { changed: !!file && (Object.fromEntries((file['on-result'] ?? []).map(pair => pair.split('=')))[result] ?? 'next') !== (answers[result] ?? 'next') })}</View>
+                {dropdown(`answer-${result}`, answers[result] ?? 'next', asOptions(answerChoices(names, index, title, next ? `往下：${title(next.name)}` : '往下：結束')),
+                  value => session.setAnswer(result, value), { note: firstStepNote(index), changed: !!file && (Object.fromEntries((file['on-result'] ?? []).map(pair => pair.split('=')))[result] ?? 'next') !== (answers[result] ?? 'next') })}</View>
             ))}
             {passed.length > 0 && <Text style={muted}>交過去的東西（流程頁上的原文）</Text>}
             {passed.map(([field, value]) => (

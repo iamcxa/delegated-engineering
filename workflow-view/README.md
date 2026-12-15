@@ -1,37 +1,44 @@
 # workflow-view
 
-A pure frontend for one workflow: it reads the data `de flow show --json <workflow>` prints, draws the steps and a sheet for each, and turns every edit into one `de flow` command. No Paseo import, no dependency, no build step.
+The viewer and editor of one workflow: the graph of its steps (nodes, loop lines, branch nodes, labels, start and end) and the sheet of a step. The Paseo plugin draws the same component in the middle of its flow screen; `de flow view` draws it alone in a plain browser.
 
 ```sh
-de flow view dev            # writes one self-contained HTML page and opens it
+de flow view dev                     # writes one self-contained HTML page and opens it
 de flow view dev --no-open --out dev.html
 ```
 
-The page writes nothing. An edit is kept as an operation and listed at the bottom as the exact command line (`de flow loop dev verify --back-to build`); run the lines in the project folder. The page takes `?theme=dark` or `?theme=light`; with neither it follows the browser.
+The page writes nothing. An edit is a draft; the draft bar lists it as the exact command lines (`de flow loop dev verify --back-to build`) with a copy button. Run the lines in the project folder. `?theme=dark` or `?theme=light` picks the colours; with neither, the browser's choice.
 
-## Data: `de flow show --json`, schema 1
+## Data in: `de flow show --json`, schema 1
 
 ```
 { "schema": 1, "workflows": [ <workflow> ], "unreadable"?: [{ "path", "line" }] }
 ```
 
-`schema` is the constant `SHOW_SCHEMA` in `bin/de_flow.py` and `SCHEMA` in `src/schema.js`; a change to a field's meaning raises it, and `readShown` refuses any other value.
+`schema` is `SHOW_SCHEMA` in `bin/de_flow.py` and `SCHEMA` in `src/schema.js`; `readShown` refuses any other value. `de flow view <name>` embeds every workflow of the project (a hand-off shows what the other workflow takes and returns) and opens the one named.
 
-A workflow: `name`, `path`, `stages`, `lines`, and, when its page states them, `description`, `input-carries`, `input-from`, `output-results`, `output-hands-back`, `load`, `on`, `inputs`, `outputs`, `defaults` and `end` (`{ good, bad: [{ when, at, resume }] }`).
+A workflow: `name`, `path`, `stages`, `lines` and, when its page states them, `description`, `input-carries`, `input-from`, `output-results`, `output-hands-back`, `load`, `on`, `inputs`, `outputs`, `defaults`, `end` (`{ good, bad: [{ when, at, resume }] }`).
 A stage: `name` and, when stated, `title`, `description`, `skills` (a name or `{ skill, if }`), `if`, `gate`, `fresh`, `worktree`, `initial`, `terminal`, `feedback-to`, `rounds`, `on-limit`, `tell`, `calls`, `wait`, `on-result`, `results`, `with`, `steps`.
 A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a transition, `label`.
+`src/types.ts` states these as types; the plugin's zod schemas are checked against them at compile time (`sameTypes` in `paseo-plugin/shared/flow.ts`).
 
-## Operations
+## Events out: operations
 
-`src/operations.js` lists the operations; `operationArgs` gives the arguments of the one command each stands for, `commandLine` the shell line. The Paseo plugin saves with the same function.
+Every edit is a `FlowAction` (`src/types.ts`). `operationArgs` gives the arguments of the one `de flow` command each stands for, `commandLine` the shell line. The plugin saves with the same function.
 
-## What is shared
+## Files
 
-- `src/labels.js`: the Chinese names of the shipped workflows, steps and skills (the plugin imports them).
-- `src/choices.js`: the "where does a step go when it does not pass" menu. Every step is listed; a step `de flow loop --back-to` would refuse is disabled with the reason. `end:` bad exits add 結束（沒達成） as a disabled row, because no command writes `end:`.
-- `src/operations.js`: operation to command.
-- `src/draft.js`, `src/render.js`, `src/style.css`: the standalone page only.
+- `src/viewer.tsx`: `viewerOf({ t, session, Icon, commands })`, the drawing. Imports only `react` and `react-native`; the host gives it the icon component.
+- `src/session.ts`: the data in, the draft of edits, what the screen has selected and opened.
+- `src/model.ts`, `src/labels.js`, `src/choices.js`: the graph and its layout, the Chinese names, the "where does a step go" menus.
+- `src/operations.ts`, `src/types.ts`, `src/schema.js`: operations, types, the schema check.
+- `src/standalone.tsx`, `src/icons.tsx`: the page that `de flow view` writes.
+- `dist/viewer.js`: the standalone page's script, built from `src/` by `DE_VIEW_DEPS=<folder with esbuild, react, react-dom, react-native-web> node build.mjs`; `dist/viewer.sources.sha256` is the hash of the sources it was built from, and a test fails when they differ.
+
+## The menus
+
+Where a failing step goes, and what a waited-for result does, list every step. A step the tool would refuse (`de flow loop --back-to`, `de flow call --on` take only an earlier step) is disabled with its own reason: 就是這一步, or 只能回到前面的步驟. The first step has one line under the menu: 這是第一步，前面沒有步驟可以回. When a page states `end:` bad exits, 結束（沒達成） is listed as a disabled row, because no command writes `end:`.
 
 ## Tests
 
-`npm test` here; `test/cli-agrees.test.js` runs `de flow loop` on a scratch copy of `docs/dev` and checks that the enabled menu entries are exactly the ones the command accepts. `test/shots.mjs` takes the screenshots (needs playwright-core and Chrome).
+`npm test` here: the menus, the operations, the bundle's freshness, and `test/cli-agrees.test.js`, which runs `de flow loop` and `de flow call` on a scratch copy of `docs/dev` and checks that the enabled menu entries are exactly the ones the commands accept. `test/shots.mjs` takes screenshots (needs playwright-core and Chrome).

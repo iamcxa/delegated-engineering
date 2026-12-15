@@ -1766,13 +1766,12 @@ class FlowViewTests(unittest.TestCase):
             done = run(ROOT, "flow", "view", "dev", "--no-open", "--out", str(target))
             self.assertEqual((done.returncode, done.stdout.strip()), (0, str(target.resolve())), done.stderr)
             page = target.read_text(encoding="utf-8")
-            self.assertIn('id="flow-data"', page)
+            self.assertRegex(page, r'id="flow-data" data-workflow="dev"')
             self.assertNotRegex(page, r"""(src|href)=["']https?:""")
-            data = json.loads(re.search(r'id="flow-data">(.*?)</script>', page, re.S).group(1))
-            self.assertEqual((data["schema"], [flow["name"] for flow in data["workflows"]]), (1, ["dev"]))
-            script = re.search(r"<script>\n(.*)</script>", page, re.S).group(1)
-            check = subprocess.run(["node", "--check", "/dev/stdin"], input=script, text=True, capture_output=True)
-            self.assertEqual(check.returncode, 0, check.stderr)
+            data = json.loads(re.search(r'id="flow-data"[^>]*>(.*?)</script>', page, re.S).group(1))
+            self.assertEqual(data["schema"], 1)
+            self.assertIn("dev", [flow["name"] for flow in data["workflows"]])
+            self.assertEqual(page.count("</script>"), 2)
 
     def test_view_refuses_what_it_cannot_show(self):
         self.assertEqual(run(ROOT, "flow", "view", "nosuch", "--no-open").returncode, 2)

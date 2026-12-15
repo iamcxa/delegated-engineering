@@ -9,20 +9,29 @@
  * @param {string[]} names the workflow's stages in order
  * @param {number} index the stage whose menu this is
  * @param {(stage: string) => string} title the display name of a stage
+ * @returns {Choice[]} one choice for every step
+ */
+function stepChoices(names, index, title) {
+  return names.map((name, at) => {
+    const label = `回到${title(name)}`;
+    if (at < index) return { value: name, label };
+    return { value: name, label, disabled: true, reason: at === index ? '就是這一步' : '只能回到前面的步驟' };
+  });
+}
+
+/** @returns {Choice[]} */
+export const backToChoices = (/** @type {string[]} */ names, /** @type {number} */ index, /** @type {(stage: string) => string} */ title) =>
+  [{ value: '', label: '不回頭（停下來問你）' }, ...stepChoices(names, index, title)];
+
+/**
+ * The menu of what a waited-for result does: go on, or return to an earlier step (`de flow call --on RESULT=stage|next`).
  * @returns {Choice[]}
  */
-export function backToChoices(names, index, title) {
-  return [
-    { value: '', label: '不回頭（停下來問你）' },
-    ...names.map((name, at) => {
-      const label = `回到${title(name)}`;
-      if (at < index) return { value: name, label };
-      const reason = index === 0 ? '這是第一步，前面沒有步驟可以回'
-        : at === index ? '不能回到自己，只能回到前面的步驟' : '只能回到前面的步驟';
-      return { value: name, label, disabled: true, reason };
-    }),
-  ];
-}
+export const answerChoices = (/** @type {string[]} */ names, /** @type {number} */ index, /** @type {(stage: string) => string} */ title, /** @type {string} */ next) =>
+  [{ value: 'next', label: next }, ...stepChoices(names, index, title)];
+
+/** The one line under a menu that lists every step, for the step that has none before it. */
+export const firstStepNote = (/** @type {number} */ index) => (index === 0 ? '這是第一步，前面沒有步驟可以回' : undefined);
 
 /**
  * The page's `end:` states ways the workflow stops short. No command writes it, so the choice is shown

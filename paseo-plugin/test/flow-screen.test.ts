@@ -134,22 +134,29 @@ test('a first flow and its first step made on the empty screen are saved as the 
   assert.deepEqual(await readFile(join(root, 'docs/release/README.md')), await readFile(join(other, 'docs/release/README.md')));
 });
 
-test('the result menu lists every step; steps that cannot be taken are disabled with the reason, and taking one does nothing', async t => {
+test('the result menus list every step; each step that cannot be taken is disabled with its own reason, and taking one does nothing', async t => {
   const { session, press, count, text, draw } = await opened(t, fivePages);
   session.openFlow('dev');
   await press('node-scope');
   await press('fail-to-open');
-  for (const step of ['scope', 'build', 'verify', 'review']) {
-    assert.equal(count(`fail-to-opt-${step}`), 1, `${step} is listed on the first step`);
-    assert.match(text(`fail-to-why-${step}`), /第一步/);
+  assert.match(text('fail-to-why-scope'), /就是這一步/);
+  for (const step of ['build', 'verify', 'review']) {
+    assert.match(text(`fail-to-why-${step}`), /^\s*只能回到前面的步驟$/);
     assert.equal(byId(draw(), `fail-to-opt-${step}`)[0].props.onPress, undefined);
   }
+  assert.match(text('fail-to-note'), /這是第一步，前面沒有步驟可以回/);
   await press('node-verify');
   await press('fail-to-open');
-  assert.match(text('fail-to-why-verify'), /不能回到自己/);
-  assert.match(text('fail-to-why-review'), /^\s*只能回到前面的步驟$/);
+  assert.match(text('fail-to-why-verify'), /就是這一步/);
   assert.equal(count('fail-to-why-build'), 0);
+  assert.equal(count('fail-to-note'), 0);
   assert.equal(typeof byId(draw(), 'fail-to-opt-build')[0].props.onPress, 'function');
+  await press('node-review');
+  await press('answer-REJECTED-open');
+  for (const step of ['scope', 'build', 'verify', 'review']) assert.equal(count(`answer-REJECTED-opt-${step}`), 1);
+  assert.match(text('answer-REJECTED-why-review'), /就是這一步/);
+  assert.match(text('answer-REJECTED-why-learn'), /只能回到前面的步驟/);
+  assert.equal(typeof byId(draw(), 'answer-REJECTED-opt-build')[0].props.onPress, 'function');
 });
 
 test('changes made on a step sheet are saved as the same commands write them', async t => {

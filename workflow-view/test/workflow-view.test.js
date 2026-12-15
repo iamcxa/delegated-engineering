@@ -1,21 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backToChoices, endShortChoice } from '../src/choices.js';
-import { addOperation, applyOperations } from '../src/draft.js';
-import { commandLine, operationArgs } from '../src/operations.js';
+import { answerChoices, backToChoices, endShortChoice, firstStepNote } from '../src/choices.js';
+import { commandLine, operationArgs } from '../src/operations.ts';
 import { readShown } from '../src/schema.js';
 
 const names = ['scope', 'build', 'verify', 'done'];
 const title = name => name;
 
-test('every step is a choice; only earlier steps can be taken', () => {
+test('every step is a choice with its own reason; only earlier steps can be taken', () => {
   const at = index => backToChoices(names, index, title).filter(choice => choice.value);
-  assert.deepEqual(at(0).map(choice => choice.disabled), [true, true, true, true]);
-  assert.match(at(0)[0].reason, /第一步/);
+  assert.deepEqual(at(0).map(choice => choice.reason), ['就是這一步', '只能回到前面的步驟', '只能回到前面的步驟', '只能回到前面的步驟']);
   assert.deepEqual(at(2).map(choice => choice.disabled ?? false), [false, false, true, true]);
-  assert.equal(at(2)[2].reason, '不能回到自己，只能回到前面的步驟');
+  assert.equal(at(2)[2].reason, '就是這一步');
   assert.equal(at(2)[3].reason, '只能回到前面的步驟');
   assert.equal(backToChoices(names, 2, title)[0].value, '');
+  assert.equal(firstStepNote(0), '這是第一步，前面沒有步驟可以回');
+  assert.equal(firstStepNote(1), undefined);
+});
+
+test('a waited-for result may go on or return to an earlier step, and every step is listed', () => {
+  const menu = answerChoices(names, 2, title, '往下：結束');
+  assert.deepEqual(menu.map(choice => choice.value), ['next', ...names]);
+  assert.deepEqual(menu.map(choice => choice.disabled ?? false), [false, false, false, true, true]);
 });
 
 test('the end-short choice appears only when the page states bad exits, and cannot be taken', () => {
@@ -32,20 +38,14 @@ test('an operation is one de flow command', () => {
   assert.equal(commandLine({ kind: 'gate', workflow: 'dev', stage: 'build', on: false }), 'de flow set dev build --no-gate');
 });
 
-test('a later edit of the same slot replaces the earlier one', () => {
-  const t = { workflow: 'dev', stage: 'verify' };
-  let ops = addOperation([], { kind: 'back-to', ...t, to: 'scope' });
-  ops = addOperation(ops, { kind: 'no-loop', ...t });
-  ops = addOperation(ops, { kind: 'gate', ...t, on: true });
-  assert.deepEqual(ops.map(op => op.kind), ['no-loop', 'gate']);
-  const flow = { name: 'dev', stages: [{ name: 'verify', 'feedback-to': 'build', rounds: '2' }] };
-  const after = applyOperations(flow, ops);
-  assert.equal(after.stages[0]['feedback-to'], undefined);
-  assert.equal(after.stages[0].gate, true);
-  assert.equal(flow.stages[0]['feedback-to'], 'build');
-});
-
 test('the reader refuses data of another schema', () => {
   assert.throws(() => readShown('{"workflows": []}'), /schema/);
   assert.equal(readShown('{"schema": 1, "workflows": []}').workflows.length, 0);
+});
+
+test('the committed bundle was built from the sources that are here', async () => {
+  const { sourceHash } = await import('../build.mjs');
+  const { readFileSync } = await import('node:fs');
+  const recorded = readFileSync(new URL('../dist/viewer.sources.sha256', import.meta.url), 'utf8').trim();
+  assert.equal(sourceHash(), recorded, 'run: DE_VIEW_DEPS=<folder> node workflow-view/build.mjs');
 });
