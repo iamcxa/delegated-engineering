@@ -10,6 +10,8 @@ import { councilCard, councilCards } from './shared/council.ts';
 import { bridgeCards, type BridgeCard } from './shared/bridge.ts';
 import { FlowTool } from './server/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
+import { RunsCommand } from './server/runs.ts';
+import { flowRuns } from './shared/runs.ts';
 
 type Project = { root: string; key: string };
 const unreadableReasons = ['noFrontmatter', 'unreadFile', 'noStateCheckout'];
@@ -58,6 +60,8 @@ export default function contribute(server: PluginServerContext) {
   let membership: Membership | undefined;
   const flow = new FlowTool();
   const fleet = new FleetCommand(() => flow.tool(), fixtureDirectory);
+  const runs = new RunsCommand(() => flow.tool(), fixtureDirectory
+    ? { ...process.env, WATCHER_INSTALL_STATE: fixtureDirectory, WATCHER_CONFIG_DIR: join(fixtureDirectory, 'config') } : undefined);
   const rootsOf = async (context: PluginHandlerContext, workspaceId: string, all: boolean | undefined) =>
     (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
   server.handle(recent, async (request) => {
@@ -146,6 +150,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(flowRead, async ({ workspaceId }, context) => {
     const root = await flowRoot(workspaceId, context.paseo);
     return root ? flow.read(root) : { state: 'no-workspace' as const };
+  });
+  server.handle(flowRuns, async ({ workspaceId }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    return root ? runs.read(root) : { state: 'no-workspace' as const };
   });
   server.handle(flowCheck, async ({ workspaceId, workflow }, context) => {
     const root = await flowRoot(workspaceId, context.paseo);

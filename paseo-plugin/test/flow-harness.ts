@@ -14,6 +14,8 @@ import type { z } from 'zod';
 import contribute from '../index.server.ts';
 import * as model from '../client/flow-model.ts';
 import * as session from '../client/flow-session.ts';
+import * as runsModel from '../client/runs-model.ts';
+import * as sharedRuns from '../shared/runs.ts';
 import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
@@ -121,18 +123,25 @@ export const de = (root: string, ...args: string[]) => execFileSync(realDe, ['fl
 type Element = ReactElement<Record<string, unknown>>;
 export type View = (props: { theme: { colors: Record<string, string> }; session: session.FlowSession }) => unknown;
 
-export async function loadView() {
-  const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
+async function compiled(name: string, modules: Record<string, unknown>) {
+  const file = fileURLToPath(new URL(`../client/${name}`, import.meta.url));
   const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-model.ts': model,
-    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
-  };
-  const output = {} as { FlowView: View };
+  const output = {};
   compileFunction(code, ['exports', 'require'])(output, (key: string) => {
     if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
     return modules[key];
   });
+  return output;
+}
+
+export async function loadView() {
+  const modules: Record<string, unknown> = {
+    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-model.ts': model,
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
+  };
+  Object.assign(modules, { '../shared/runs.ts': sharedRuns, './runs-model.ts': runsModel });
+  modules['./runs.tsx'] = await compiled('runs.tsx', modules);
+  const output = await compiled('flow.tsx', modules) as { FlowView: View };
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
   return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });
