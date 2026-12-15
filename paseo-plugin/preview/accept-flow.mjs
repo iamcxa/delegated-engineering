@@ -99,6 +99,8 @@ try {
   const calls = [];
   const invoke = async ({ name, input }) => {
     const { contract, run } = handlers.get(name);
+    // The walk is about the pages: the runs are answered here, so no watcher folder or agent list is read.
+    if (name === 'flow.runs') return contract.output.parse({ state: 'shown', watched: true, limit: 30, runs: [], unread: 0 });
     if (name !== 'flow.read') calls.push(name === 'flow.save' ? `save ${input.changes.length}` : name);
     return contract.output.parse(await run(contract.input.parse(input), context));
   };

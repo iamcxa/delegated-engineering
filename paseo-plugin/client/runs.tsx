@@ -75,7 +75,8 @@ export function runList(kit: Kit, session: FlowSession, workflow: string, stage:
           {kit.press('runs-close', () => session.openRuns(null), <View style={{ ...row, gap: 4 }}>{kit.icon('x', kit.t.muted, 13)}<Text style={kit.muted}>{kit.narrow ? '關閉' : '關閉 Esc'}</Text></View>,
             { borderWidth: 1, borderColor: kit.t.border, borderRadius: 6, paddingVertical: 2, paddingHorizontal: 6 })}
         </View>
-        <Text testID="runs-title" style={{ ...kit.text, fontSize: 18, lineHeight: 24, fontWeight: '600' }}>{stageName(workflow, stage)}</Text>
+        <Text testID="runs-title" style={{ ...kit.text, fontSize: 18, lineHeight: 24, fontWeight: '600' }}>{stage ? stageName(workflow, stage) : '沒有步驟'}</Text>
+        {!session.flow?.stages.some(item => item.name === stage) && <Text testID="runs-off-page" style={kit.muted}>流程圖上沒有這一步。</Text>}
         {!!read && <Text style={kit.small}>{runs.length} 件{stuck ? <Text style={{ color: kit.t.warn }}>，其中 {stuck} 件卡住</Text> : ''}</Text>}
         {notes(kit, session)}
       </View>

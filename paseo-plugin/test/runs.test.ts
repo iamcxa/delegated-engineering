@@ -20,6 +20,7 @@ const held = [
   run('asks', { stage: 'scope', stuck: true, reasons: [{ code: 'gate' }] }),
   run('later', { stage: 'scope', started: false, judged: false, worker: null, pr: null }),
   run('lost', { stage: 'backlog' }),
+  run('bare', { stage: '' }),
 ];
 const shown: FlowRunsResult = { state: 'shown', watched: true, limit: 30, runs: held, unread: 2 };
 
@@ -48,7 +49,7 @@ test('each step says how many runs sit in it and lights the one holding a stuck 
   assert.match(text('count-scope'), /卡住 1 · 共 2/);
   assert.match(text('count-verify'), /0 件/);
   assert.deepEqual(ids(draw(), 'lit-').sort(), ['lit-build', 'lit-scope']);
-  assert.match(text('runs-off'), /另有 1 件/);
+  assert.match(text('runs-off'), /另有 2 件/);
 });
 
 test('a step count opens its runs with time, people, pull request and why they are stuck', async t => {
@@ -63,8 +64,8 @@ test('a step count opens its runs with time, people, pull request and why they a
 test('the table lists every running run, stuck first, and a row opens its flow with the step outlined', async t => {
   const { session, draw, press, text } = await screen(t, async () => shown);
   press('runs-open');
-  assert.match(text('runs-summary'), /進行中 4 件，.*卡住 2 件.*還沒開始 1 件/);
-  assert.deepEqual(ids(draw(), 'row-'), ['row-dev/late', 'row-dev/fine', 'row-dev/asks', 'row-dev/lost']);
+  assert.match(text('runs-summary'), /進行中 5 件，.*卡住 2 件.*還沒開始 1 件/);
+  assert.deepEqual(ids(draw(), 'row-'), ['row-dev/late', 'row-dev/fine', 'row-dev/asks', 'row-dev/lost', 'row-dev/bare']);
   press('runs-unstarted');
   assert.ok(ids(draw(), 'row-').includes('row-dev/later'));
   press('row-dev/asks');
@@ -73,6 +74,15 @@ test('the table lists every running run, stuck first, and a row opens its flow w
   assert.match(text('runs-title'), /範圍/);
   press('runs-off');
   assert.ok(ids(draw(), 'row-').includes('row-dev/later'));
+});
+
+test('a run whose step is not on the drawing opens a list that says so', async t => {
+  const { press, text } = await screen(t, async () => shown);
+  press('runs-open');
+  press('row-dev/bare');
+  assert.match(text('runs-title'), /沒有步驟/);
+  assert.match(text('runs-off-page'), /沒有這一步/);
+  assert.match(text('runs-body'), /Task bare/);
 });
 
 test('a read that fails is said, and the last good counts stay', async t => {

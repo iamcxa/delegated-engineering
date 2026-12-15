@@ -813,7 +813,7 @@ export function FlowPanel({ theme, workspaceId }: PluginWorkspacePanelProps) {
   useEffect(() => {
     void session.current?.load();
     void session.current?.loadRuns();
-    const again = setInterval(() => void session.current?.loadRuns(), 60_000);
+    const again = setInterval(() => void session.current?.loadRuns(), 120_000);
     const page = globalThis as { addEventListener?: (type: string, run: (event: { key: string }) => void) => void; removeEventListener?: (type: string, run: (event: { key: string }) => void) => void };
     const key = (event: { key: string }) => { if (event.key === 'Escape') session.current?.escape(); };
     page.addEventListener?.('keydown', key);
