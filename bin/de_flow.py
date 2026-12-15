@@ -21,6 +21,7 @@ HELP = """Usage: de flow <command>
   branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
   check <workflow> [root]  print one line per problem, or ok
   route <workflow> <stage> [root]  print the results a stage may report and where each goes
+  runs [<workflow>] [--json] [--root <path>]  print every open card: its stage, time in it, people, pull request and why it is stuck
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.

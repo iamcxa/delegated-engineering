@@ -1,9 +1,12 @@
 import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern, type FlowAction, type FlowReadResult, type FlowRefusal, type FlowSaveResult, type FlowSkill, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
+import type { FlowRunsResult } from '../shared/runs.ts';
+import { RUNS_VIEW } from './runs-model.ts';
 import { LIMITS, flowName, graphOf, ordered, rememberTitles, pageOf, skillTitle, skillsOf, stageName, type Graph } from './flow-model.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
   save: (changes: FlowAction[], digests: Record<string, string>) => Promise<FlowSaveResult>;
+  runs?: () => Promise<FlowRunsResult>;
 };
 
 // What flow.save takes as the digest of a page that is not there yet: sha256 of no bytes.
@@ -152,6 +155,8 @@ export type FlowUi = {
   pop: { after: string; name: string; cond: string; error: string } | null; adding: { name: string; error: string } | null;
   edit: { key: string; text: string } | null; errors: Record<string, string>; draftOpen: boolean; confirmDiscard: boolean;
   save: SaveNote | null; busy: boolean; stale: boolean; highlight: string | null;
+  // The step whose runs are listed beside the drawing, and whether the table shows the runs nobody has started.
+  runs: string | null; unstarted: boolean;
 };
 
 const targetOf = (action: FlowAction) => `${action.kind}/${action.workflow}/${'stage' in action ? action.stage : ''}${action.kind === 'branch' ? `/${action.to}` : ''}`;
@@ -159,7 +164,7 @@ const targetOf = (action: FlowAction) => `${action.kind}/${action.workflow}/${'s
 export class FlowSession {
   ui: FlowUi = {
     flow: '', sel: null, trouble: false, legend: false, flowMenu: false, menu: null, pop: null, adding: null, edit: null, errors: {},
-    draftOpen: false, confirmDiscard: false, save: null, busy: false, stale: false, highlight: null,
+    draftOpen: false, confirmDiscard: false, save: null, busy: false, stale: false, highlight: null, runs: null, unstarted: false,
   };
   read: FlowReadResult | undefined;
   failed = false;
@@ -170,6 +175,10 @@ export class FlowSession {
   private rpc: FlowRpc;
   private changed: () => void;
   private loads = 0;
+  // What is running; `runsFailed` with runs held means the newest read failed and these are the last ones read.
+  running: Extract<FlowRunsResult, { state: 'shown' }> | undefined;
+  runsFailed = false;
+  runsReading = false;
 
   constructor(rpc: FlowRpc, changed: () => void = () => {}) {
     this.rpc = rpc;
@@ -239,7 +248,7 @@ export class FlowSession {
   private fix() {
     const flows = this.workflows;
     let { flow, sel } = this.ui;
-    const known = flow === 'overview' || flows.some(item => item.name === flow) || this.unreadable.some(page => page.path === pageOf(flow));
+    const known = flow === 'overview' || flow === RUNS_VIEW || flows.some(item => item.name === flow) || this.unreadable.some(page => page.path === pageOf(flow));
     if (!known) { flow = flows.find(item => item.name === 'dev')?.name ?? flows[0]?.name ?? this.unreadable[0]?.path.split('/')[1] ?? ''; sel = null; }
     if (sel?.t === 'step' && !flows.find(item => item.name === flow)?.stages.some(stage => stage.name === (sel as { stage: string }).stage)) sel = null;
     if (sel && !flows.some(item => item.name === flow)) sel = null;
@@ -297,10 +306,26 @@ export class FlowSession {
 
   setWidth(width: number) { if (width > 0 && width !== this.width) { this.width = width; this.changed(); } }
   openFlow(flow: string, stage?: string) {
-    this.set({ flow, sel: stage ? { t: 'step', stage } : null, pop: null, menu: null, flowMenu: false, edit: null, errors: {}, adding: null, highlight: stage ? 'rounds' : null,
+    this.set({ flow, sel: stage ? { t: 'step', stage } : null, runs: null, pop: null, menu: null, flowMenu: false, edit: null, errors: {}, adding: null, highlight: stage ? 'rounds' : null,
       ...(this.ui.save?.state === 'saved' ? { save: null } : {}) });
   }
-  select(sel: FlowSel | null) { this.set({ sel, pop: null, menu: null, edit: null, errors: {}, highlight: null }); }
+  select(sel: FlowSel | null) { this.set({ sel, runs: null, pop: null, menu: null, edit: null, errors: {}, highlight: null }); }
+  // Read only: the runs never touch the draft or the pages.
+  async loadRuns() {
+    if (!this.rpc.runs || this.runsReading) return;
+    this.runsReading = true;
+    this.changed();
+    const read = await this.rpc.runs().catch(() => undefined);
+    this.runsReading = false;
+    this.runsFailed = read?.state !== 'shown';
+    if (read?.state === 'shown') this.running = read;
+    this.changed();
+  }
+  openRuns(stage: string | null) { this.set({ runs: stage, sel: null, pop: null, menu: null, edit: null, errors: {}, highlight: null }); }
+  openRun(workflow: string, stage: string) { this.openFlow(workflow); this.openRuns(stage); }
+  openAllRuns() { this.openFlow(RUNS_VIEW); this.set({ unstarted: true }); }
+  toggleUnstarted() { this.set({ unstarted: !this.ui.unstarted }); }
+
   toggleTrouble() { if (this.workflows.length) this.set({ trouble: !this.ui.trouble }); }
   toggleLegend() { this.set({ legend: !this.ui.legend }); }
   toggleFlowMenu() { this.set({ flowMenu: !this.ui.flowMenu, pop: null }); }
@@ -503,5 +528,6 @@ export class FlowSession {
     if (ui.flowMenu) return this.set({ flowMenu: false });
     if (ui.confirmDiscard) return this.set({ confirmDiscard: false });
     if (ui.sel) return this.set({ sel: null, edit: null });
+    if (ui.runs !== null) return this.set({ runs: null });
   }
 }

@@ -6,6 +6,9 @@ import { flowRead, flowSave, type FlowStage, type FlowWorkflow } from '../shared
 import { LIMITS, atWord, boardOf, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pageOf, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName,
   troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './flow-model.ts';
 import { FlowSession } from './flow-session.ts';
+import { flowRuns } from '../shared/runs.ts';
+import { runList, runTable } from './runs.tsx';
+import { RUNS_VIEW, badgeWord, countsOf } from './runs-model.ts';
 
 type PluginTheme = PluginWorkspacePanelProps['theme'];
 type Option = [value: string, label: string];
@@ -180,6 +183,12 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
   const selected = ui.sel?.t === 'step' ? session.stage : undefined;
   const sheetOpen = !!flow && !!ui.sel && (ui.sel.t === 'flow' || !!selected);
   const title = (name: string) => stageName(ui.flow, name);
+  const runsView = ui.flow === RUNS_VIEW;
+  const kit = { t, text, small, muted, raw, icon, press, narrow };
+  const running = session.running;
+  const counts = running && flow ? countsOf(running.runs, flow.name) : undefined;
+  const stuckNow = running?.runs.filter(run => run.stuck).length ?? 0;
+  const listOpen = !!flow && !!graph && ui.runs !== null;
 
   /* ---------- top bar and rail ---------- */
   const troubleSwitch = press('trouble-toggle', () => session.toggleTrouble(),
@@ -190,13 +199,17 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       <Text style={small}>{narrow ? '出問題時' : '顯示出問題時的處理'}</Text>
     </View>,
     { borderWidth: 1, borderColor: t.border, borderRadius: 999, paddingVertical: 5, paddingLeft: 6, paddingRight: 10, opacity: flows.length ? 1 : 0.45 }, !flows.length);
-  const current = empty ? '還沒有流程' : overview ? '整體' : flowName(ui.flow);
+  const current = empty ? '還沒有流程' : overview ? '整體' : runsView ? '進行中總表' : flowName(ui.flow);
   const top = (
     <View testID="flow-top" style={{ ...row, height: 48, gap: narrow ? 8 : 12, paddingHorizontal: 16, backgroundColor: t.rail, borderBottomWidth: 1, borderBottomColor: t.border }}>
       {narrow ? press('flow-menu-button', () => session.toggleFlowMenu(), <View style={{ ...row, gap: 6 }}><Text style={{ ...text, fontWeight: '600' }}>{current}</Text>{icon('chev', t.muted, 12)}</View>,
         { borderWidth: 1, borderColor: t.border, backgroundColor: t.card, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10 })
         : <><Text style={{ ...text, fontSize: 15, fontWeight: '600' }}>流程</Text><Text style={muted}>{read.project}</Text></>}
       <View style={{ flex: 1 }} />
+      {!empty && press('runs-open', () => session.openFlow(RUNS_VIEW),
+        <View style={{ ...row, gap: 6 }}>{icon('layers', runsView ? t.fg : t.muted, 13)}<Text numberOfLines={1} style={{ ...small, fontWeight: runsView ? '600' : '400' }}>{narrow ? '總表' : '進行中總表'}</Text>
+          {stuckNow > 0 && <Text testID="runs-stuck" numberOfLines={1} style={{ ...small, color: t.warn }}>卡住 {stuckNow}</Text>}</View>,
+        { borderWidth: 1, borderColor: runsView ? t.fg : t.border, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 })}
       {troubleSwitch}
       {narrow && iconBtn('legend-button', 'info', '圖例', () => session.toggleLegend())}
     </View>
@@ -329,8 +342,16 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       </View>
       : <View style={{ flex: 1, borderRadius: 10, backgroundColor: t.card, borderWidth: on ? 2 : 1, borderColor: on ? t.fg : t.border, paddingVertical: on ? 8 : 9, paddingHorizontal: on ? 11 : 12,
         ...(step.kind === 'handoff' ? { borderLeftWidth: 3, borderLeftColor: t.handoff, paddingLeft: 10 } : {}) }}>{inner}</View>;
+    const count = counts?.[step.id];
+    const ring = (id: string, color: string, gap: number) => <View key={id} testID={id} pointerEvents="none"
+      style={{ ...abs, left: box.x - gap, top: box.y - gap, width: box.w + gap * 2, height: box.h + gap * 2, borderWidth: 2, borderColor: color, borderRadius: 10 + gap }} />;
     return [
+      !!count?.stuck && ring(`lit-${step.id}`, t.warn, 3),
+      ui.runs === step.id && ring(`listed-${step.id}`, t.accent, 7),
       press(`node-${step.id}`, () => session.select({ t: 'step', stage: step.id }), body, place),
+      counts && press(`count-${step.id}`, () => session.openRuns(step.id),
+        <Text numberOfLines={1} style={{ ...small, lineHeight: 16, fontWeight: count?.stuck ? '600' : '400', color: count?.stuck ? t.warn : count ? t.fg : t.muted }}>{badgeWord(count)}</Text>,
+        { ...abs, left: box.x - 6, top: box.y - 11, borderWidth: 1, borderColor: count?.stuck ? t.warn : t.strong, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1, backgroundColor: t.bg }),
       session.touched(step.id) && dot(`node-${step.id}-unsaved`, 10, { ...abs, left: box.x + box.w - 6, top: box.y - 4, borderWidth: 2, borderColor: t.bg }),
     ];
   }
@@ -645,6 +666,14 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       </>
     );
   }
+  const listed = listOpen && !sheetOpen && (
+    <View testID="runs-panel" style={narrow
+      ? { ...abs, left: 0, right: 0, bottom: 0, height: '74%', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.strong, borderTopLeftRadius: 16, borderTopRightRadius: 16, zIndex: 26 }
+      : { width: 340, backgroundColor: t.card, borderLeftWidth: 1, borderLeftColor: t.border }}>
+      {runList(kit, session, flow.name, ui.runs as string)}
+    </View>
+  );
+  const offDiagram = running && flow && graph ? running.runs.filter(run => run.workflow === flow.name && !graph.steps.some(step => step.id === run.stage)).length : 0;
   const sheet = sheetOpen && flow && graph && (
     <View testID="sheet" style={narrow
       ? { ...abs, left: 0, right: 0, bottom: 0, height: '74%', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.strong, borderTopLeftRadius: 16, borderTopRightRadius: 16, zIndex: 26 }
@@ -669,6 +698,8 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       <View style={{ ...row, gap: 8 }}><View style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 999, paddingVertical: 3, paddingHorizontal: 12 }}><Text style={muted}>開始</Text></View>{icon('arrowR', t.muted, 13)}
         <View style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14 }}><Text style={muted}>？</Text></View>{icon('arrowR', t.muted, 13)}
         <View style={{ borderWidth: 1, borderColor: t.strong, borderRadius: 999, paddingVertical: 3, paddingHorizontal: 12 }}><Text style={muted}>結束</Text></View></View>);
+  } else if (runsView) {
+    main = runTable(kit, session);
   } else if (overview) {
     const laid = board(narrow ? { cw: 200, ch: 96, gx: 150, gy: 96 } : { cw: 210, ch: 96, gx: 230, gy: 114 });
     main = (
@@ -729,6 +760,10 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
               {session.isNewFlow(flow.name) && chip('還沒存', t.unsaved, 'transparent', undefined, 'flow-new')}</View>
             <Text style={{ ...text, color: t.muted, marginTop: 2 }}>{flowSummary(flow)}</Text>
             <View style={{ ...row, gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              {!running && <Text testID="runs-line" style={muted}>{session.runsFailed && !session.runsReading ? '讀不到進行中的工作' : '正在讀進行中的工作…'}</Text>}
+              {!!running && session.runsFailed && <Text testID="runs-stale" style={{ ...muted, color: t.warn }}>進行中的數字是上一次讀到的</Text>}
+              {!!running && !running.watched && <Text style={{ ...muted, color: t.warn }}>看守沒有看這個專案</Text>}
+              {offDiagram > 0 && link('runs-off', `另有 ${offDiagram} 件停在圖上沒有的步驟`, () => session.openAllRuns())}
               {typeof concurrency === 'number' && fact(`同時最多 ${concurrency} 件`)}{fact(`流程頁 ${flow.path}`)}
               {press('flow-info', () => session.select({ t: 'flow' }), <View style={{ ...row, gap: 4 }}>{icon('info', t.muted, 12)}<Text style={muted}>流程的進出與擴充</Text></View>,
                 { borderWidth: 1, borderColor: ui.sel?.t === 'flow' ? t.fg : t.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 })}
@@ -754,31 +789,35 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
       {ui.stale && <View testID="flow-stale" style={{ ...row, gap: 8, paddingVertical: 6, paddingHorizontal: 16, backgroundColor: t.tintWarn }}>{icon('warn', t.warn, 13)}<Text style={{ ...small, flex: 1 }}>沒有重新讀到流程頁；畫面上是上一次讀到的樣子，現在不能改。</Text>{link('flow-retry', '再讀一次', () => session.load())}</View>}
       <View style={{ flex: 1, minHeight: 0, flexDirection: 'row' }}>
         {!narrow && rail}
-        <View testID="flow-main" style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'row' }}>{main}{!narrow && sheet}</View>
+        <View testID="flow-main" style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'row' }}>{main}{!narrow && sheet}{!narrow && listed}</View>
       </View>
       {narrow && ui.flowMenu && <>
         {press('flow-menu-scrim', () => session.toggleFlowMenu(), null, { ...abs, left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.scrim, zIndex: 25 })}
         <View testID="flow-menu" style={{ ...abs, left: 12, top: 52, width: 300, maxHeight: '80%', zIndex: 30, backgroundColor: t.rail, borderWidth: 1, borderColor: t.strong, borderRadius: 12, paddingBottom: 4 }}>{railList}</View>
       </>}
+      {narrow && !!listed && <>{press('runs-scrim', () => session.openRuns(null), null, { ...abs, left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.scrim, zIndex: 25 })}{listed}</>}
       {narrow && sheetOpen && <>{press('sheet-scrim', () => session.select(null), null, { ...abs, left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.scrim, zIndex: 25 })}{sheet}</>}
     </>,
   );
 }
 
 export function FlowPanel({ theme, workspaceId }: PluginWorkspacePanelProps) {
-  const [read, save] = [useRpc(flowRead), useRpc(flowSave)];
+  const [read, save, runs] = [useRpc(flowRead), useRpc(flowSave), useRpc(flowRuns)];
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const session = useRef<FlowSession | null>(null);
   session.current ??= new FlowSession({
     read: () => read({ workspaceId }),
     save: (changes, digests) => save({ workspaceId, changes, digests }),
+    runs: () => runs({ workspaceId }),
   }, redraw);
   useEffect(() => {
     void session.current?.load();
+    void session.current?.loadRuns();
+    const again = setInterval(() => void session.current?.loadRuns(), 60_000);
     const page = globalThis as { addEventListener?: (type: string, run: (event: { key: string }) => void) => void; removeEventListener?: (type: string, run: (event: { key: string }) => void) => void };
     const key = (event: { key: string }) => { if (event.key === 'Escape') session.current?.escape(); };
     page.addEventListener?.('keydown', key);
-    return () => page.removeEventListener?.('keydown', key);
+    return () => { clearInterval(again); page.removeEventListener?.('keydown', key); };
   }, []);
   return <View style={{ flex: 1, minHeight: 0 }}><FlowView theme={theme} session={session.current} /></View>;
 }
