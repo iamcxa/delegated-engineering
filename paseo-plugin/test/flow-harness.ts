@@ -13,8 +13,8 @@ import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import type { z } from 'zod';
 import contribute from '../index.server.ts';
-import * as model from '../client/flow-model.ts';
-import * as session from '../client/flow-session.ts';
+import * as model from '../../workflow-view/src/model.ts';
+import * as session from '../../workflow-view/src/session.ts';
 import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
@@ -123,17 +123,23 @@ type Element = ReactElement<Record<string, unknown>>;
 export type View = (props: { theme: { colors: Record<string, string> }; session: session.FlowSession }) => unknown;
 
 export async function loadView() {
-  const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
-  const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-model.ts': model, '../../workflow-view/src/choices.js': choices,
+  const compile = async (name: string, modules: Record<string, unknown>) => {
+    const file = fileURLToPath(new URL(name, import.meta.url));
+    const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    const output = {} as Record<string, unknown>;
+    compileFunction(code, ['exports', 'require'])(output, (key: string) => {
+      if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
+      return modules[key];
+    });
+    return output;
+  };
+  const common = {
+    'react/jsx-runtime': jsx, react: {}, './choices.js': choices, './model.ts': model, './session.ts': session,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
-  const output = {} as { FlowView: View };
-  compileFunction(code, ['exports', 'require'])(output, (key: string) => {
-    if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
-    return modules[key];
-  });
+  const viewer = await compile('../../workflow-view/src/viewer.tsx', common);
+  const output = await compile('../client/flow.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
+    '../../workflow-view/src/model.ts': model, '../../workflow-view/src/session.ts': session, '../../workflow-view/src/viewer.tsx': viewer }) as { FlowView: View };
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
   return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });

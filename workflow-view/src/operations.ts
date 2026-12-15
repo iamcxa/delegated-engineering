@@ -1,33 +1,9 @@
 // An edit is an operation; each operation is exactly one `de flow` command. The editor lists the
 // operations it holds and prints their command lines, so a person or an agent can run the same edit.
+import type { FlowAction } from './types.ts';
 
-/**
- * @typedef {{ workflow: string, stage: string }} Target
- * @typedef {{ name: string, if?: string }} SkillUse
- * @typedef {(
- *   { kind: 'add', workflow: string }
- *   | ({ kind: 'stage', after?: string } & Target)
- *   | ({ kind: 'back-to', to: string } & Target)
- *   | ({ kind: 'rounds', rounds: string } & Target)
- *   | ({ kind: 'on-limit', value: 'ask' | 'rethink' | 'close-rejected' } & Target)
- *   | ({ kind: 'tell', text: string } & Target)
- *   | ({ kind: 'no-loop' } & Target)
- *   | ({ kind: 'describe', text: string } & Target)
- *   | ({ kind: 'skills', skills: SkillUse[] } & Target)
- *   | ({ kind: 'gate', on: boolean } & Target)
- *   | ({ kind: 'if', text?: string } & Target)
- *   | ({ kind: 'branch', to: string, text: string } & Target)
- *   | { kind: 'io', workflow: string, carries?: string[], from?: string[], results?: string[], handsBack?: string }
- *   | ({ kind: 'call', to?: string, wait?: boolean, on?: string[], none?: boolean, with?: Record<string, string>, noWith?: boolean } & Target)
- * )} Operation
- */
-
-/**
- * The arguments after `de` for one operation.
- * @param {Operation} action
- * @returns {string[]}
- */
-export function operationArgs(action) {
+/** The arguments after `de` for one operation. */
+export function operationArgs(action: FlowAction): string[] {
   if (action.kind === 'add') return ['flow', 'add', action.workflow];
   if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage, ...(action.after ? ['--after', action.after] : [])];
   if (action.kind === 'io') return ['flow', 'io', action.workflow,
@@ -55,11 +31,7 @@ export function operationArgs(action) {
 }
 
 const plain = /^[A-Za-z0-9_@%+=:,./-]+$/;
-/** @param {string} word */
-const quoted = word => (plain.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+const quoted = (word: string) => (plain.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
 
-/**
- * The command line a shell runs for one operation.
- * @param {Operation} action
- */
-export const commandLine = action => ['de', ...operationArgs(action)].map(quoted).join(' ');
+/** The command line a shell runs for one operation. */
+export const commandLine = (action: FlowAction) => ['de', ...operationArgs(action)].map(quoted).join(' ');

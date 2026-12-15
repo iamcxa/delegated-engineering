@@ -1,12 +1,11 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern } from '../../workflow-view/src/types.ts';
+import type * as Viewer from '../../workflow-view/src/types.ts';
 
-export const flowNamePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
+export { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern };
+
 const name = z.string().regex(flowNamePattern);
-export const roundsPattern = /^[1-9][0-9]*$/;
-export const skillNamePattern = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
-export const fieldNamePattern = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-export const lineBreaks = new RegExp(`[\\n\\r\\v\\f\\x1c-\\x1e\\x85${String.fromCharCode(0x2028, 0x2029)}]`);
 const oneLine = z.string().refine(text => text.trim() !== '' && !lineBreaks.test(text));
 const workspaceId = z.string().min(1).max(200);
 const pageDigests = z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/));
@@ -132,3 +131,8 @@ export const flowSave = defineRpc({
   ]),
 });
 export type FlowSaveResult = z.infer<typeof flowSave.output>;
+
+// The viewer package states these types by hand; each line fails to compile when the schema above stops matching it.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+export const sameTypes: [Same<FlowWorkflow, Viewer.FlowWorkflow>, Same<FlowStage, Viewer.FlowStage>, Same<FlowAction, Viewer.FlowAction>,
+  Same<FlowReadResult, Viewer.FlowReadResult>, Same<FlowSaveResult, Viewer.FlowSaveResult>, Same<FlowRefusal, Viewer.FlowRefusal>] = [true, true, true, true, true, true];

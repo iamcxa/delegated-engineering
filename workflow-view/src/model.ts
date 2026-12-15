@@ -1,5 +1,5 @@
-import type { FlowSkill, FlowStage, FlowWorkflow } from '../shared/flow.ts';
-import { AT_WORDS, FLOW_HANDS, FLOW_NAMES, FLOW_SUMMARY, LIMITS, LIMIT_LONG, MOVE_WORDS, OPENER_WORDS, ORDER, RESULT_WORDS, SKILL_NAMES, STAGE_NAMES, STAGE_SUMMARY } from '../../workflow-view/src/labels.js';
+import type { FlowSkill, FlowStage, FlowWorkflow } from './types.ts';
+import { AT_WORDS, FLOW_HANDS, FLOW_NAMES, FLOW_SUMMARY, LIMITS, LIMIT_LONG, MOVE_WORDS, OPENER_WORDS, ORDER, RESULT_WORDS, SKILL_NAMES, STAGE_NAMES, STAGE_SUMMARY } from './labels.js';
 
 export { LIMITS, LIMIT_LONG };
 

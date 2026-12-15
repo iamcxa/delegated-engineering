@@ -1,5 +1,5 @@
-import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern, type FlowAction, type FlowReadResult, type FlowRefusal, type FlowSaveResult, type FlowSkill, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
-import { LIMITS, flowName, graphOf, ordered, rememberTitles, pageOf, skillTitle, skillsOf, stageName, type Graph } from './flow-model.ts';
+import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern, type FlowAction, type FlowReadResult, type FlowRefusal, type FlowSaveResult, type FlowSkill, type FlowStage, type FlowWorkflow } from './types.ts';
+import { LIMITS, flowName, graphOf, ordered, rememberTitles, pageOf, skillTitle, skillsOf, stageName, type Graph } from './model.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
