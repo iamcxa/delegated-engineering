@@ -3,7 +3,7 @@ import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-na
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { flowRead, flowSave, type FlowStage, type FlowWorkflow } from '../shared/flow.ts';
-import { LIMITS, atWord, boardOf, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pageOf, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName,
+import { END_LINE, LIMITS, atWord, boardOf, endLines, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pageOf, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName,
   troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './flow-model.ts';
 import { FlowSession } from './flow-session.ts';
 import { flowRuns } from '../shared/runs.ts';
@@ -359,14 +359,22 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     const { sub, hand } = pillText(drawn, which);
     const end = which === 'end' ? drawn.end : undefined;
     const on = which === 'end' ? !!end && ui.sel?.t === 'step' && ui.sel.stage === end.name : ui.sel?.t === 'flow';
-    return press(`${which}-pill`, () => (which === 'start' ? session.select({ t: 'flow' }) : end ? session.select({ t: 'step', stage: end.name }) : undefined),
-      <View style={{ ...row, gap: 8, flex: 1 }}>
+    const states = which === 'end' ? endLines(drawn.flow) : [];
+    const head = (
+      <View style={{ ...row, gap: 8, ...(states.length ? { height: 44 } : { flex: 1 }) }}>
         {icon(which === 'start' ? 'play' : 'flag', t.muted, 14)}
         <Text style={{ ...text, fontSize: 14, fontWeight: '600' }}>{which === 'start' ? '開始' : '結束'}</Text>
         <Text numberOfLines={1} style={{ ...muted, flexShrink: 1 }}>{sub}</Text>
         {!!hand && end && handTag(end, 'end-hand')}
-      </View>,
-      { ...abs, left: box.x, top: box.y, width: box.w, height: box.h, borderRadius: 23, borderWidth: on ? 2 : 1, borderColor: on ? t.fg : t.strong, backgroundColor: t.card, paddingHorizontal: on ? 15 : 16 });
+      </View>
+    );
+    return press(`${which}-pill`, () => (which === 'start' ? session.select({ t: 'flow' }) : end ? session.select({ t: 'step', stage: end.name }) : undefined),
+      states.length ? <View>{head}{endRows(drawn.flow, 'end-node')}</View> : head,
+      { ...abs, left: box.x, top: box.y, width: box.w, height: box.h, borderRadius: states.length ? 16 : 23, borderWidth: on ? 2 : 1, borderColor: on ? t.fg : t.strong, backgroundColor: t.card, paddingHorizontal: on ? 15 : 16 });
+  }
+  function endRows(drawn: FlowWorkflow, id: string) {
+    return <View testID={id}>{endLines(drawn).map((state, index) => (
+      <Text key={index} testID={`${id}-${state.good ? 'good' : `bad-${index}`}`} style={{ ...small, lineHeight: END_LINE, color: state.good ? t.ok : t.warn }}>{state.text}</Text>))}</View>;
   }
   function drawGraph(drawn: Graph) {
     const laid = layoutOf(drawn, { narrow, trouble: ui.trouble });
@@ -657,6 +665,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
             <Text style={text}>{handsBack ?? '頁面沒寫交出什麼'}</Text>
             {results.length > 0 && <Text style={muted}>可能的結果：{results.map(result => (resultWord(result) === result ? result : `${resultWord(result)}（${result}）`)).join('、')}</Text>}
           </>)}
+          {!!drawn.end && section('end', '什麼時候算結束', endRows(drawn, 'sheet-end'))}
           {section('load', '開始前先讀', list(load, '頁面沒寫'))}
           {section('ext', '擴充', <>
             {enabled === undefined ? <Text style={{ ...text, color: t.muted }}>專案沒有設定檔，看不出哪些擴充開著。</Text> : <Text style={text}>這個流程開著的：{enabled.length ? enabled.join('、') : '沒有'}</Text>}

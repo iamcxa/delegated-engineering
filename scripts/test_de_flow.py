@@ -1707,6 +1707,57 @@ class FlowStageFields(unittest.TestCase):
         self.assertNotIn("defaults", stages(root))
 
 
+EXAMPLE = ROOT / "examples" / "content-writing"
+END = {"good": "approved", "bad": [
+    {"when": "missing", "at": "intake", "exit": "line", "resume": "intake"},
+    {"when": "dropped", "at": "split", "exit": "gate", "resume": "target"},
+    {"when": "used up", "at": "review", "exit": "limit", "resume": "draft"}]}
+
+
+class FlowEndStates(unittest.TestCase):
+    def project(self, old=None, new=None):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name) / "project"
+        shutil.copytree(EXAMPLE, root)
+        page = root / "docs" / "content" / "README.md"
+        if old is not None:
+            text = page.read_text(encoding="utf-8")
+            self.assertEqual(text.count(old), 1, old)
+            page.write_text(text.replace(old, new), encoding="utf-8")
+        return root
+
+    def test_the_example_reads_and_each_way_to_stop_short_is_a_real_exit(self):
+        root = self.project()
+        done = run(root, "flow", "check", "content")
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        flow, = json.loads(run(root, "flow", "show", "--json").stdout)["workflows"]
+        self.assertEqual([(item["at"], item["exit"], item["resume"]) for item in flow["end"]["bad"]],
+                         [("intake", "line", "intake"), ("split", "gate", "target"), ("review", "limit", "draft")])
+
+    def test_check_refuses_an_end_that_names_no_exit(self):
+        cases = {
+            "the line is gone": ('      to: done\n      label: "素材缺"', '      to: split\n      label: "素材缺"', 1),
+            "the gate is gone": ('skills: ["content:split"]\n      gate: true\n', 'skills: ["content:split"]\n', 1),
+            "the limit is gone": ("      rounds: 3\n", "", 1),
+            "no such stage": ("      at: split\n", "      at: publish\n", 1),
+            "the terminal stage": ("      at: split\n", "      at: done\n", 1),
+            "resume is later": ("      resume: target\n", "      resume: draft\n", 1),
+            "no such exit": ("      exit: gate\n", "      exit: magic\n", 1),
+            "a key is missing": ("      resume: target\n", "", 1),
+            "an unknown key": ("  good: ", "  fine: ", 2),
+        }
+        for name, (old, new, count) in cases.items():
+            with self.subTest(name):
+                done = run(self.project(old, new), "flow", "check", "content")
+                ours = [line for line in done.stdout.splitlines() if ": end:" in line]
+                self.assertEqual((done.returncode, len(ours)), (1, count), done.stdout)
+
+    def test_a_page_without_end_is_not_asked_for_one(self):
+        self.assertEqual(de_flow.end_problems("docs/x/README.md", {"states": []}), [])
+        self.assertEqual(de_flow.end_problems("docs/x/README.md", {"states": [], "header": {"end": END}})[0].split(": ")[1], "end")
+
+
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def shipped(self):
         with tempfile.TemporaryDirectory() as scratch:

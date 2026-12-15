@@ -314,3 +314,19 @@ test('a name the tool would refuse is refused on the screen', () => {
   for (const bad of ['', 'Bad Name', 'a_b', '-a']) assert.notEqual(nameError(bad, [], '流程'), '', bad);
   assert.notEqual(nameError('dev', ['dev'], '流程'), '');
 });
+
+test('the end node and the flow sheet show each end state the page states', async t => {
+  const example = join(pluginFolder, '..', 'examples', 'content-writing');
+  const { session, press, count, text } = await opened(t, root => cp(example, root, { recursive: true }));
+  const { end } = session.workflows[0];
+  assert.equal(end?.bad.length, 3);
+  for (const where of ['end-node', 'sheet-end']) {
+    if (where === 'sheet-end') await press('start-pill');
+    assert.equal(count(where), 1, where);
+    assert.match(text(`${where}-good`), new RegExp(end.good.slice(0, 6)));
+    end.bad.forEach((_, index) => assert.equal(count(`${where}-bad-${index + 1}`), 1, `${where} ${index}`));
+  }
+  const graph = graphOf(session.workflows[0]);
+  const high = (flow: typeof graph) => layoutOf(flow, { narrow: false, trouble: false }).pills.end.h;
+  assert.ok(high(graph) > high({ ...graph, flow: { ...graph.flow, end: undefined } }));
+});
