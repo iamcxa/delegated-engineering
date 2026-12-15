@@ -27,10 +27,13 @@ export function tokensOf(c: PluginTheme['colors']) {
     accent: c.accent, onAccent: c.accentForeground, unsaved: c.accent, ok: c.statusSuccess };
   return dark
     ? { ...base, dark, strong: '#52525b', line: '#8b8b94', gate: '#f5a524', handoff: '#b39dff', loop: '#3fc7c0', branch: '#f38ec4', warn: '#ff7b72',
-      tintGate: 'rgba(245,165,36,0.10)', tintHandoff: 'rgba(179,157,255,0.10)', tintWarn: 'rgba(255,123,114,0.10)', tintOk: 'rgba(62,207,142,0.10)', scrim: 'rgba(0,0,0,0.45)' }
+      tintBranch: 'rgba(243,142,196,0.10)', tintGate: 'rgba(245,165,36,0.10)', tintHandoff: 'rgba(179,157,255,0.10)', tintWarn: 'rgba(255,123,114,0.10)', tintOk: 'rgba(62,207,142,0.10)', scrim: 'rgba(0,0,0,0.45)' }
     : { ...base, dark, strong: '#b8b8b3', line: '#85858c', gate: '#a8530a', handoff: '#6d3fd6', loop: '#0f7069', branch: '#b4175a', warn: '#c22a2a',
-      tintGate: 'rgba(180,83,9,0.08)', tintHandoff: 'rgba(109,63,214,0.07)', tintWarn: 'rgba(194,42,42,0.07)', tintOk: 'rgba(20,122,58,0.08)', scrim: 'rgba(0,0,0,0.25)' };
+      tintBranch: 'rgba(180,23,90,0.07)', tintGate: 'rgba(180,83,9,0.08)', tintHandoff: 'rgba(109,63,214,0.07)', tintWarn: 'rgba(194,42,42,0.07)', tintOk: 'rgba(20,122,58,0.08)', scrim: 'rgba(0,0,0,0.25)' };
 }
+
+const METHODS = ['wave', 'arc'];
+const methodWord = (name: string) => { const id = name.split(':').at(-1) ?? name; return id.charAt(0).toUpperCase() + id.slice(1); };
 
 export function FlowView({ theme, session }: { theme: PluginTheme; session: FlowSession }) {
   const t = tokensOf(theme.colors);
@@ -273,7 +276,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
   /* ---------- the graph of one flow ---------- */
   const legend = (!narrow || ui.legend) && (
     <View testID="legend" style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 4, maxWidth: narrow ? undefined : 380, marginLeft: narrow ? 0 : 'auto' }}>
-      {([['step', t.muted, '步驟'], ['gate', t.gate, '問你（你決定）'], ['handoff', t.handoff, '交給別的流程']] as const).map(([name, color, label]) => (
+      {([['step', t.muted, '步驟'], ['gate', t.gate, '問你（你決定）'], ['branch', t.branch, '有條件才跑'], ['handoff', t.handoff, '交給別的流程']] as const).map(([name, color, label]) => (
         <View key={name} style={{ ...row, gap: 6 }}>{icon(name, color, 13)}<Text style={muted}>{label}</Text></View>))}
       <View style={{ ...row, gap: 6 }}><View style={{ width: 20, borderTopWidth: 1.6, borderStyle: 'dashed', borderColor: t.loop }} /><Text style={muted}>不過時回頭</Text></View>
       <View style={{ ...row, gap: 6 }}>{icon('puzzle', t.muted, 13)}<Text style={muted}>有擴充加入</Text></View>
@@ -285,27 +288,40 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     const { stage } = step;
     const on = ui.sel?.t === 'step' && ui.sel.stage === step.id;
     const skills = skillsOf(stage);
+    const methods = skills.filter(skill => METHODS.includes(skill.name.split(':').at(-1) ?? ''));
+    const others = skills.filter(skill => !methods.includes(skill));
     const joins = stage.steps?.length ?? 0;
+    const branch = step.kind === 'branch';
     const inner = (
       <>
         <View style={{ ...row, gap: 7 }}>
-          {icon(step.kind, step.kind === 'gate' ? t.gate : step.kind === 'handoff' ? t.handoff : t.muted, 14)}
+          {icon(step.kind, step.kind === 'gate' ? t.gate : step.kind === 'handoff' ? t.handoff : step.kind === 'branch' ? t.branch : t.muted, 14)}
           <Text numberOfLines={1} style={{ ...text, fontSize: step.raw ? 13 : 14, fontWeight: '600', flexShrink: 1, ...(step.raw ? mono : {}) }}>{step.title}</Text>
           <View style={{ flex: 1 }} />
           {stage.gate === true && <View style={{ ...row, gap: 4, borderWidth: 1, borderColor: t.gate, borderRadius: 999, paddingHorizontal: 7 }}>{icon('gate', t.gate, 12)}<Text style={{ ...small, lineHeight: 16, color: t.gate }}>問你</Text></View>}
           {!!stage.calls && stage.gate !== true && handTag(stage)}
         </View>
         <View style={{ ...row, gap: 8, marginTop: 2 }}>
-          <Text numberOfLines={1} style={{ ...muted, flex: 1 }}>{step.summary || (step.raw ? '沒有中文名，顯示原名' : '還沒寫做什麼')}</Text>
+          <Text numberOfLines={1} testID={branch ? `cond-${step.id}` : undefined} style={{ ...muted, flex: 1 }}>{branch ? `若「${stage.if}」` : step.summary || (step.raw ? '沒有中文名，顯示原名' : '還沒寫做什麼')}</Text>
           {joins > 0 && icon('puzzle', t.muted, 12)}
-          {skills.length > 0 && !stage.calls && <View style={{ ...row, gap: 3, borderWidth: 1, borderColor: t.border, borderRadius: 5, paddingHorizontal: 5 }}>
-            {icon('book', t.muted, 12)}<Text numberOfLines={1} style={{ ...muted, lineHeight: 16 }}>{skillTitle(skills[0].name)}{skills.length > 1 ? ` +${skills.length - 1}` : ''}</Text></View>}
+          {!stage.calls && methods.map(skill => (
+            <View key={skill.name} testID={`method-${step.id}-${skill.name}`} style={{ ...row, gap: 3, borderWidth: 1, borderColor: t.accent, borderRadius: 999, paddingHorizontal: 6 }}>
+              {icon('book', t.accent, 12)}<Text style={{ ...small, lineHeight: 16, color: t.accent, fontWeight: '600' }}>{methodWord(skill.name)}</Text></View>))}
+          {others.length > 0 && !stage.calls && <View style={{ ...row, gap: 3, borderWidth: 1, borderColor: t.border, borderRadius: 5, paddingHorizontal: 5 }}>
+            {icon('book', t.muted, 12)}<Text numberOfLines={1} style={{ ...muted, lineHeight: 16 }}>{skillTitle(others[0].name)}{others.length > 1 ? ` +${others.length - 1}` : ''}</Text></View>}
           {!!stage.calls && stage.gate === true && handTag(stage)}
         </View>
       </>
     );
     const place = { ...abs, left: box.x, top: box.y, width: box.w, height: box.h } as const;
-    const body = step.kind === 'gate'
+    const hexa = 'polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%)';
+        const body = branch
+      ? <View style={{ flex: 1, backgroundColor: on ? t.fg : t.branch, borderRadius: web ? 0 : 10, ...clip(hexa) }}>
+        <View style={{ flex: 1, margin: on ? 2.5 : 1.5, backgroundColor: t.card, borderRadius: web ? 0 : 9, ...clip(hexa) }}>
+          <View style={{ flex: 1, backgroundColor: t.tintBranch, paddingVertical: on ? 7 : 8, paddingLeft: 20, paddingRight: 18 }}>{inner}</View>
+        </View>
+      </View>
+      : step.kind === 'gate'
       ? <View style={{ flex: 1, backgroundColor: on ? t.fg : t.gate, borderRadius: web ? 0 : 10, ...clip('polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px)') }}>
         <View style={{ flex: 1, margin: on ? 2.5 : 1.5, backgroundColor: t.card, borderRadius: web ? 0 : 9, ...clip('polygon(9.4px 0, calc(100% - 9.4px) 0, 100% 9.4px, 100% calc(100% - 9.4px), calc(100% - 9.4px) 100%, 9.4px 100%, 0 calc(100% - 9.4px), 0 9.4px)') }}>
           <View style={{ flex: 1, backgroundColor: t.tintGate, paddingVertical: on ? 7 : 8, paddingHorizontal: on ? 10 : 11 }}>{inner}</View>
@@ -373,6 +389,9 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
               style={{ ...small, ...mono, borderWidth: 1, borderColor: ui.pop.error ? t.warn : t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }} />
             {!!ui.pop.error && <Text testID="pop-error" style={{ ...small, color: t.warn }}>{ui.pop.error}</Text>}
             {press('pop-step', () => session.addStep(false), <View style={{ flexDirection: 'row', gap: 10 }}>{icon('step', t.muted, 16)}<View><Text style={text}>一般的一步</Text><Text style={muted}>工作者做完就往下走</Text></View></View>, { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 })}
+            {press('pop-branch', () => session.addStep(false, true), <View style={{ flexDirection: 'row', gap: 10 }}>{icon('branch', t.branch, 16)}<View><Text style={text}>有條件才跑的一步</Text><Text style={muted}>條件不成立就跳過</Text></View></View>, { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 })}
+            <TextInput testID="pop-cond" value={ui.pop.cond} placeholder="有條件的一步：條件寫一句，例如 方向還沒定" placeholderTextColor={t.muted} onChangeText={value => session.typeCond(value)}
+              style={{ ...small, borderWidth: 1, borderColor: t.line, backgroundColor: t.field, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 8 }} />
             {press('pop-gate', () => session.addStep(true), <View style={{ flexDirection: 'row', gap: 10 }}>{icon('gate', t.gate, 16)}<View><Text style={text}>要問你的一步</Text><Text style={muted}>停下來，等你說可以</Text></View></View>, { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 })}
           </View>
         )}
@@ -479,7 +498,7 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     const passed = Object.entries(stage.with ?? {}).filter((pair): pair is [string, string] => typeof pair[1] === 'string');
     const inputs = (callee?.inputs ?? {}) as Record<string, { description?: unknown } | undefined>;
     const others = flows.filter(item => item.name !== ui.flow);
-    const kindChip = { step: ['step', '一般的一步', t.muted, t.field], gate: ['gate', '要問你', t.gate, t.tintGate], handoff: ['handoff', '交給別的流程', t.handoff, t.tintHandoff] }[kind] as [string, string, string, string];
+    const kindChip = { step: ['step', '一般的一步', t.muted, t.field], gate: ['gate', '要問你', t.gate, t.tintGate], branch: ['branch', '有條件才跑', t.branch, t.tintBranch], handoff: ['handoff', '交給別的流程', t.handoff, t.tintHandoff] }[kind] as [string, string, string, string];
     const choices = session.skillChoices.filter(name => !skills.some(skill => skill.name === name));
     const ext = extensionRows(drawn.flow, [stage]);
     return (
@@ -502,6 +521,10 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
             {input('description', stage.description ?? '', () => session.commitDescription(), '一句話說這一步做什麼')}
             {hint('流程頁上的說明；agent 讀的是這一句。')}
           </>, session.touchedBy(stage.name, ['describe']))}
+          {(stage.if !== undefined || session.touchedBy(stage.name, ['if'])) && section('if', '什麼時候跑', <>
+            {input('if', stage.if ?? '', () => session.commitIf(), '條件，例如：方向還沒定')}
+            {hint('條件成立才做這一步，不成立就跳過；清空就是每次都做。由負責的 agent（FO）照這句話判斷。')}
+          </>, session.touchedBy(stage.name, ['if']))}
           {section('method', '用哪套做法', stage.calls && !skills.length ? <Text style={{ ...text, color: t.muted }}>做法由「{flowName(stage.calls)}」流程裡的步驟決定。</Text> : <>
             {skills.length === 0 && <Text style={{ ...text, color: t.muted }}>不指定</Text>}
             {skills.map(skill => (

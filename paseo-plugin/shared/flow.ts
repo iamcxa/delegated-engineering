@@ -16,6 +16,8 @@ const joinEntry = z.looseObject({ uses: z.string(), if: z.string().optional().ca
 
 export const flowStage = z.looseObject({
   name: z.string(),
+  title: z.string().optional().catch(undefined),
+  if: z.string().optional().catch(undefined),
   description: z.string().optional().catch(undefined),
   skills: z.array(skillEntry).optional().catch(undefined),
   gate: z.boolean().optional().catch(undefined),
@@ -103,6 +105,7 @@ export const flowAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('describe'), ...loopTarget, text: oneLine }),
   z.strictObject({ kind: z.literal('skills'), ...loopTarget, skills: z.array(flowSkill) }),
   z.strictObject({ kind: z.literal('gate'), ...loopTarget, on: z.boolean() }),
+  z.strictObject({ kind: z.literal('if'), ...loopTarget, text: oneLine.optional() }),
   z.strictObject({ kind: z.literal('branch'), ...loopTarget, to: name, text: oneLine }),
   z.strictObject({ kind: z.literal('io'), workflow: name, carries: z.array(z.string()).optional(), from: z.array(z.string()).optional(), results: z.array(z.string()).optional(), handsBack: z.string().optional() }),
   z.strictObject({ kind: z.literal('call'), ...loopTarget, to: name.optional(), wait: z.boolean().optional(), on: z.array(z.string()).optional(), none: z.boolean().optional(),

@@ -165,6 +165,26 @@ try {
     };
 
     {
+      const { node, shot, start, closeSheet, done } = await open('wave-arc', realPages);
+      await start();
+      await node('node-direction').waitFor();
+      await node('cond-direction').waitFor();
+      await node('method-direction-arc').waitFor();
+      await node('method-build-wave').waitFor();
+      assert.equal(await node('node-you-try').innerText().then(text => text.includes('你試用')), true);
+      await shot('wave-arc-01-dev-at-rest');
+      await node('node-direction').click();
+      await node('sheet').waitFor();
+      await shot('wave-arc-02-direction-sheet');
+      await closeSheet();
+      await node('node-you-try').click();
+      await node('sheet').waitFor();
+      await shot('wave-arc-03-you-try-sheet');
+      await closeSheet();
+      await done();
+    }
+
+    {
       const { node, shot, start, flow, fill, pick, closeSheet, done } = await open('real', realPages);
       await start();
       await node('node-verify').waitFor();

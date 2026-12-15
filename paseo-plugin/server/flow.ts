@@ -58,6 +58,7 @@ export function flowArguments(action: FlowAction) {
     ...(action.noWith ? ['--no-with'] : [])];
   if (action.kind === 'describe') return ['flow', 'set', action.workflow, action.stage, '--description', action.text];
   if (action.kind === 'gate') return ['flow', 'set', action.workflow, action.stage, action.on ? '--gate' : '--no-gate'];
+  if (action.kind === 'if') return ['flow', 'set', action.workflow, action.stage, ...(action.text === undefined ? ['--no-if'] : ['--if', action.text])];
   if (action.kind === 'skills') return ['flow', 'set', action.workflow, action.stage,
     ...(action.skills.length ? action.skills.flatMap(skill => ['--skill', skill.if === undefined ? skill.name : `${skill.name}=${skill.if}`]) : ['--no-skills'])];
   if (action.kind === 'branch') return ['flow', 'branch', action.workflow, action.stage, '--to', action.to, '--if', action.text];
@@ -77,7 +78,7 @@ function digits(this: unknown, key: string, value: unknown, context?: { source?:
 // The tool's refusal sentence stays on the server: the screen gets only which kind it was.
 // Each row is one whole refusal line of the tool and the actions that can draw it.
 const page = 'docs/[a-z0-9-]+/README\\.md';
-const loop = ['back-to', 'rounds', 'on-limit', 'tell', 'no-loop', 'describe', 'skills', 'gate', 'branch', 'call'];
+const loop = ['back-to', 'rounds', 'on-limit', 'tell', 'no-loop', 'describe', 'skills', 'gate', 'if', 'branch', 'call'];
 const refusals: [FlowRefusal, string[], string][] = [
   ['locked', ['add', 'stage', ...loop], 'cannot do it: \\[Errno (1|13|30)\\] .*'],
   ['no-line', loop, 'stage \\S+ has no feedback-to: give --back-to'],

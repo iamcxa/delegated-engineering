@@ -12,7 +12,7 @@ const FLOW_HANDS: Record<string, string> = {
 };
 const STAGE_NAMES: Record<string, string> = {
   'plan/intent': '意圖', 'plan/cut': '切任務', 'plan/try': '試', 'plan/filed': '交出任務',
-  'dev/scope': '範圍', 'dev/build': '建造', 'dev/verify': '驗證', 'dev/review': '審查', 'dev/learn': '學習', 'dev/done': '完成',
+  'dev/direction': '方向', 'dev/you-try': '你試用', 'dev/cut': '切成 PR', 'dev/scope': '範圍', 'dev/build': '建造', 'dev/verify': '驗證', 'dev/review': '審查', 'dev/learn': '學習', 'dev/done': '完成',
   'review/intake': '收下', 'review/review': '審查', 'review/repair': '要修', 'review/closed': '結案',
   'council/frame': '定題', 'council/check': '查證', 'council/deliberate': '討論', 'council/rule': '裁決', 'council/done': '完成',
   'learn/proposed': '提案', 'learn/trial': '試用', 'learn/closed': '結案',
@@ -20,7 +20,8 @@ const STAGE_NAMES: Record<string, string> = {
 };
 const STAGE_SUMMARY: Record<string, string> = {
   'plan/intent': '問清楚你要什麼', 'plan/cut': '切成幾個小任務', 'plan/try': '在草稿副本上試猜測', 'plan/filed': '任務交給開發流程',
-  'dev/scope': '先寫清楚要做什麼', 'dev/build': '寫程式、開 PR', 'dev/verify': '另一個人照範圍檢查', 'dev/review': '交給「審查」流程',
+  'dev/direction': '兩三種做法，你挑一個', 'dev/you-try': '你親手用一遍這個版本', 'dev/cut': '把整條改動切成合規的 PR',
+  'dev/scope': '先寫清楚要做什麼', 'dev/build': '全部一起做到終點', 'dev/verify': '另一個人照同樣的案例檢查', 'dev/review': '交給「審查」流程',
   'dev/learn': '把這次學到的寫下來', 'dev/done': '合併後收尾',
   'review/intake': '釘住 PR 的 head', 'review/review': '讀改動、列問題', 'review/repair': '交給開發去修', 'review/closed': '寫下結論',
   'council/frame': '把要決定的問題寫清楚', 'council/check': '先查證事實', 'council/deliberate': '三個模型各自想', 'council/rule': '合起來裁決',
@@ -30,7 +31,7 @@ const STAGE_SUMMARY: Record<string, string> = {
 const SKILL_NAMES: Record<string, string> = {
   shape: '問清楚要做什麼', plan: '切成小任務', try: '先在草稿上試', build: '標準建造', verify: '照範圍驗證', review: '審查 PR',
   'review-diff': '讀改動、列問題', learn: '寫下學到的', 'decision-records': '查過去的決定', 'read-adr': '讀過去的裁決',
-  'design-align': '先對齊設計', 'design-director': '設計審查', 'number-guards': '編號防撞', 'council-member': '議會成員',
+  'design-align': '先對齊設計', wave: 'Wave：全部一起做', arc: 'Arc：先做幾版給你挑', 'design-director': '設計審查', 'number-guards': '編號防撞', 'council-member': '議會成員',
   council: '開議會', dev: '帶一件開發任務', triage: '分流', watcher: '看守',
 };
 const MOVE_WORDS: Record<string, string> = {
@@ -46,8 +47,14 @@ const ORDER = ['plan', 'dev', 'review', 'council', 'learn', 'docs'];
 export const flowName = (name: string) => FLOW_NAMES[name] ?? name;
 export const flowHasName = (name: string) => name in FLOW_NAMES;
 export const flowSummary = (flow: FlowWorkflow) => FLOW_SUMMARY[flow.name] ?? flow.description ?? '頁面沒寫這個流程做什麼';
-export const stageName = (flow: string, stage: string) => STAGE_NAMES[`${flow}/${stage}`] ?? stage;
-export const stageHasName = (flow: string, stage: string) => `${flow}/${stage}` in STAGE_NAMES;
+// The display names a page writes as `title:` on a stage; filled from each reading, so every place that names a step by its id shows the page's name.
+const PAGE_TITLES = new Map<string, string>();
+export function rememberTitles(flows: FlowWorkflow[]) {
+  PAGE_TITLES.clear();
+  for (const flow of flows) for (const stage of flow.stages) if (stage.title?.trim()) PAGE_TITLES.set(`${flow.name}/${stage.name}`, stage.title.trim());
+}
+export const stageName = (flow: string, stage: string) => PAGE_TITLES.get(`${flow}/${stage}`) ?? STAGE_NAMES[`${flow}/${stage}`] ?? stage;
+export const stageHasName = (flow: string, stage: string) => PAGE_TITLES.has(`${flow}/${stage}`) || `${flow}/${stage}` in STAGE_NAMES;
 export const resultWord = (word: string) => RESULT_WORDS[word] ?? word;
 export const moveWord = (label: string) => MOVE_WORDS[label] ?? label;
 export const atWord = (at: string | undefined) => (at ? AT_WORDS[at] ?? at : '');
@@ -77,7 +84,7 @@ function fromText(flow: FlowWorkflow) {
 
 export type Back = { to: string; fail: string; text: string; short: string; side: 'left' | 'right'; kind: 'loop' | 'result' | 'move'; rounds?: string; onLimit?: string; limitTo?: string };
 export type Step = {
-  id: string; stage: FlowStage; index: number; kind: 'gate' | 'handoff' | 'step';
+  id: string; stage: FlowStage; index: number; kind: 'gate' | 'handoff' | 'step' | 'branch';
   title: string; raw: boolean; summary: string; pass?: string; noNext: boolean; backs: Back[];
   skips: { to: string; text: string }[]; moves: { to: string; label: string }[];
 };
@@ -86,7 +93,7 @@ export type Graph = {
   counts: string; warn: { step: Step; text: string } | null;
 };
 
-export const kindOf = (stage: FlowStage): Step['kind'] => (stage.gate === true ? 'gate' : stage.calls ? 'handoff' : 'step');
+export const kindOf = (stage: FlowStage): Step['kind'] => (typeof stage.if === 'string' && stage.if.trim() ? 'branch' : stage.gate === true ? 'gate' : stage.calls ? 'handoff' : 'step');
 export const uncapped = (stage: FlowStage) => stage['feedback-to'] !== undefined && stage.rounds === undefined;
 
 export function graphOf(flow: FlowWorkflow): Graph {
@@ -103,6 +110,7 @@ export function graphOf(flow: FlowWorkflow): Graph {
     const backs: Back[] = [], skips: Step['skips'] = [];
     let pass: string | undefined;
     const gate = stage.gate === true;
+    if (kindOf(stage) === 'branch' && after !== undefined && index + 1 !== terminalAt) skips.push({ to: after, text: '不是 → 跳過' });
     for (const move of leaving) {
       const at = names.indexOf(move.to), word = move.label ? moveWord(move.label) : '';
       if (at === index + 1) pass = word || undefined;
@@ -168,7 +176,7 @@ export function troubleOf(graph: Graph, step: Step): Trouble {
 
 export function whoText(stage: FlowStage) {
   const kind = kindOf(stage);
-  const who = kind === 'gate' ? '你決定；主 agent（FO）先把要給你看的東西備好' : kind === 'handoff' ? `「${flowName(stage.calls ?? '')}」流程接手`
+  const who = kind === 'branch' ? '條件成立才跑；不成立就跳過' : kind === 'gate' ? '你決定；主 agent（FO）先把要給你看的東西備好' : kind === 'handoff' ? `「${flowName(stage.calls ?? '')}」流程接手`
     : stage.fresh ? '新的工作者（沒碰過這件事的人）' : '這件工作的工作者接著做';
   return stage.worktree ? `${who} · 在自己的工作副本裡做` : who;
 }

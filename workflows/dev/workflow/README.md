@@ -39,17 +39,27 @@ stages:
     concurrency: 2
     worktree: false
   states:
+    - name: direction
+      title: "方向"
+      description: "Runs only when the direction is not settled: the first officer makes two or three candidates and he picks one."
+      if: "the direction is not settled"
+      skills: ["arc"]
+      initial: true
+      gate: true
     - name: scope
+      title: "範圍"
       description: "The first officer states the task and its proof, and he confirms it."
       skills:
+        - "shape"
         - "delegated-engineering:decision-records"
         - skill: "delegated-engineering:design-align"
           if: "a ui task with no design he said yes to"
-      initial: true
       gate: true
     - name: build
-      description: "A worker builds the outcome in its own worktree and opens a Draft pull request."
+      title: "建造"
+      description: "A worker builds everything for the bundle together, on one integration branch, to the end point."
       skills:
+        - "wave"
         - "delegated-engineering:build"
         - skill: "delegated-engineering:number-guards"
           if: "the task adds a migration or an ADR"
@@ -58,18 +68,31 @@ stages:
         - uses: roborev
           if: "extensions.roborev"
           at: before-report
+    - name: you-try
+      title: "你試用"
+      description: "He tries the exact commit; on no it goes back to build."
+      gate: true
+      feedback-to: build
+      rounds: 3
+      on-limit: ask
+    - name: cut
+      title: "切成 PR"
+      description: "A worker cuts the tried result into compliant pull request(s)."
+      worktree: true
     - name: verify
-      description: "A fresh worker of another model family checks the exact head against the scope."
+      title: "驗證"
+      description: "A fresh worker of another model family checks the pull request head against the same pinned cases."
       skills:
         - "delegated-engineering:verify"
         - skill: "delegated-engineering:design-director"
           if: "the scope has a Design line"
       worktree: true
       fresh: true
-      feedback-to: build
+      feedback-to: cut
       rounds: 2
       on-limit: rethink
     - name: review
+      title: "審查"
       description: "A review of the pull request; findings to fix return to build. Then it is merged."
       skills: ["delegated-engineering:review"]
       calls: "review"
@@ -80,10 +103,12 @@ stages:
         title: "the task's title"
         pr: "the task's pull request"
     - name: learn
+      title: "學習"
       description: "A fresh worker appends the task's entry to LEARNING.md."
       skills: ["delegated-engineering:learn"]
       fresh: true
     - name: done
+      title: "完成"
       description: "Closed with merge guard; scratch and agents are cleaned up."
       terminal: true
 ---
@@ -100,9 +125,15 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minute
 
 ## Stages
 
+### `direction`
+
+Runs only when the direction is not settled (`if:`). The first officer makes two or three candidates with the `arc` skill, each one a way the outcome could go, and he picks one. A settled direction skips this stage and the card starts at `scope`.
+
 ### `scope`
 
 Before scope, read ADRs in force with `delegated-engineering:read-adr` and apply relevant rulings as `Precedent: ADR <n> — 「<Words line>」`. A scope that owes an ADR carries `ADR: <short title>`, copied verbatim from its plan task when present; one that owes none carries no `ADR:` line. A scope `ADR:` line means the ADR is owed: at build dispatch the first officer reserves its number with `delegated-engineering:number-guards`, and verify runs the lint with `--require` for it (see `delegated-engineering:decision-records`).
+
+A scope is one bundle, one task. It ends with an `End point:` (what the finished bundle does when he uses it) and `Pinned cases:` (the cases `you-try` and `verify` both check, written before the build). When a design is involved, it is aligned here with `delegated-engineering:design-align`, before anything is built.
 
 The first officer states the task and he confirms it (PROTOCOL 4), unless he already approved the first task’s whole, unchanged `## Scope` in the plan’s signing package.
 
@@ -119,7 +150,7 @@ At `scope`, group requests by context: a request in the same context as an open 
 
 When the build is dispatched, the first officer writes `builder: <the dispatched worker's name>` and `captain_tried: no` in the card's frontmatter; if a later round is built by a different worker, it updates `builder:` to that worker. When the task adds a migration or an architecture decision record (ADR), the first officer follows `delegated-engineering:number-guards` at build dispatch and records the printed `Migration: NNNN` or `ADR: NNNN` under the card's `## Number guards`. For a binding ruling, follow `delegated-engineering:decision-records`. Set `migrations-path:` to the project's migration directory when it has one.
 
-A worker writes an owed ADR with its reserved number following `delegated-engineering:read-adr` `writing.md`, and reports `ADR: <number>` and its path or `ADR: none owed`. The worker builds the outcome in its own worktree and opens a Draft pull request.
+A worker writes an owed ADR with its reserved number following `delegated-engineering:read-adr` `writing.md`, and reports `ADR: <number>` and its path or `ADR: none owed`. The worker builds everything for the bundle together in its own worktree, on one integration branch, with the `wave` skill, to the scope's `End point:`; the first officer compares the running result with the design itself before `you-try`.
 
 - **Outputs:** the change; the proof from `## Scope` run and its output recorded; `pr` set; on a return, the `Cases:` of the verify and review reports run, and `Case declined: <why>` for one it judges wrong, which the first officer rules on, not the checker.
 - **Evidence:** process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. A pull request body carries what changed and the tests run. An image is attached only when the change is seen on a screen, is made with demo data, and at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card).
@@ -129,13 +160,21 @@ A worker writes an owed ADR with its reserved number following `delegated-engine
 - **Past failures:** the dispatch carries the card's `## Past failures` section word for word (`past_failures.py section <card>`).
 - **Bad:** work outside the scope; a proof described and not run.
 
+### `you-try`
+
+He tries the exact commit the build produced, against the `Pinned cases:` of the scope. On yes the card goes to `cut`; on no it goes back to `build` with what he saw.
+
+### `cut`
+
+A worker cuts the tried result into compliant pull request(s) and opens them as Draft. It records the commit he tried, so that `verify` can list the difference between that tree and the pull request head.
+
 ### `verify`
 
 For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
 
 Run `python3 <package>/extensions/adr/scripts/adr_lint.py <adr folder> --since <base>`; add `--require <number>` for an owed ADR. Missing owed records or a missing build report ADR line return to build. Exit 1 returns to build; exit 2 is not a pass. No ADR folder is not applicable only when none is owed.
 
-A fresh worker on a model of another family checks the exact head against `## Scope` (PROTOCOL 9).
+A fresh worker on a model of another family checks the exact pull request head against `## Scope` and its `Pinned cases:` (PROTOCOL 9), and lists the tree difference from the commit he tried.
 
 - **Outputs:** `Verdict: PASSED` or `Verdict: REJECTED` with the head it checked and each finding quoted from the code or the output; a finding carries `Cases: <test file or test patch> | <command and its failing output>`, tests that fail on the current head and cover what a fix must hold (for a design choice, what the design must hold, not one patch), or `Cases: none | <why>` when no test can show it, never a test that greps page words; the checker pushes nothing, and its next round runs those cases and attacks only the code the fix added. It tests each `Inputs:` case against `Outputs:` and each `Contract:` line of the scope, one by one; on a build that came back, it runs the whole list again, not only the lines the fix touched. The report also carries the unchanged lines from `${CLAUDE_PLUGIN_ROOT}/bin/de check docs <base>..<head>` for the pull request base to its head. Read each page that `${CLAUDE_PLUGIN_ROOT}/bin/de check docs <base>..<head>` names against the code at the head: every sentence of that page that the change makes false, and every fact the change introduced that the page's own sections should state and do not, is a blocking finding, quoted with the code or output that shows it; the builder fixes it in the same pull request. `Docs: none`, and a named page with nothing false or missing, need nothing. Such a finding blocks whatever rule 1 of the review workflow page's "Rules of a round" says about notes; review's own rules are unchanged.
 - **Walk:** for each `Walk: agent | <criterion>` line of the scope, the first officer dispatches, before the verifier, a new worker on the `medium` level (MODELS.md), not higher, given only what a real agent would get: the thing to be walked as installed, at a named commit or at its published address, and the request as its user would put it. It saves that worker's whole report as `<task slug>/walk/<N>.md` beside the task card and gives the verifier the path. The verify report then carries `Walk run: agent | <the version, commit or address walked> | <evidence path> | <the criterion>`, or `Walk run: none | <reason> | <the criterion>` when no walk was made. For each `Walk: user | <criterion>` line the verifier walks it itself as he would meet it, signed in where that is needed, on the preview and never on production (for this method the preview is the plugin as installed, named by its version), saves what it met beside the task card as `<task slug>/walk/<N>.md`, and its report carries `Walk run: user | <the version, commit or address walked> | <evidence path> | <the criterion>`. Before the task leaves `verify` the first officer runs, from the task's worktree, `${CLAUDE_PLUGIN_ROOT}/bin/de check walk <card> <branch-point>..<head>` (`<branch-point>` is `git merge-base <trunk> HEAD`); anything but `ok` holds it. It also holds a task whose pull request changes a skill or workflow page (a `SKILL.md`, `AGENTS.md`, `CLAUDE.md` or `PROTOCOL.md`, a `workflows/<name>/workflow/README.md`, a `docs/<name>/README.md`) while its scope owes no walk. A task held because its scope owes no walk gets the missing walk line: the first officer adds `Walk: agent | <criterion>` or `Walk: user | <criterion>` to `## Scope`. The Captain is not asked again; this is the only exception to the scope stage's rule that a scope changed after his answer is asked again. With `Walk: agent | <criterion>` the walk is dispatched and its report goes to the verifier; with `Walk: user | <criterion>` the verifier makes the walk itself; in both the new verify report carries the `Walk run:` line and the check is run again. A task whose scope has a `Handoff:` line has the plan's criteria walked here through the `Walk: user` lines the plan filed. A `Walk: none (<reason>)` line is outside the exception: the first officer asks him before adding it. Exit 2 means the card or the range could not be read, the range is not `<base>..<head>`, or it changes no file: correct the card path, the range or the working directory (the check runs from the task's worktree), then run the check again.
@@ -151,7 +190,7 @@ A fresh worker on a model of another family checks the exact head against `## Sc
 - **Past failures:** the dispatch carries the card's `## Past failures` section word for word (`past_failures.py section <card>`).
 - **Bad:** a verdict from reading the builder's report.
 
-A rejection returns to `build` without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
+A rejection returns to `cut` (or to `build` when the finding is in the built result) without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
 
 ### `review`
 

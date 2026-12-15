@@ -596,8 +596,8 @@ class FlowWrite(unittest.TestCase):
         head_end = next(i for i in range(head + 1, len(new)) if new[i].startswith("### "))
         for _, _, _, start, end in ops:
             self.assertTrue(entry < start and end <= entry_end or head < start and end <= head_end, (start, end))
-        fields = stages(root, "dev")["stages"][2]
-        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("build", 2, "rethink"))
+        fields = next(state for state in stages(root, "dev")["stages"] if state["name"] == "verify")
+        self.assertEqual((fields["feedback-to"], fields["rounds"], fields["on-limit"]), ("cut", 2, "rethink"))
         self.assertEqual(len(run_bare(root, "flow", "check", "dev").stdout.splitlines()), 1)
 
     @unittest.skipUnless(shutil.which("spacedock") and shutil.which("git"), "spacedock or git is absent")
@@ -1581,15 +1581,26 @@ class FlowStageFields(unittest.TestCase):
                                                      if key not in ("skills", "gate")})
         self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
 
+    def test_set_writes_and_removes_a_stage_condition(self):
+        root = self.shipped()
+        before = self.stage(root, "build")
+        self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is not settled")
+        self.assertEqual(self.stage(root, "build"), {**before, "if": "the direction is not settled"})
+        self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is open")
+        self.assertEqual(self.stage(root, "build")["if"], "the direction is open")
+        self.twice(root, "flow", "set", "dev", "build", "--no-if")
+        self.assertEqual(self.stage(root, "build"), before)
+        self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
+
     def test_set_restores_the_shipped_bytes(self):
         root = self.shipped()
         original = self.page(root, "dev").read_bytes()
         self.ok(root, "flow", "set", "dev", "scope", "--no-gate", "--skill", "one")
         self.assertNotIn("gate", self.stage(root, "scope"))
-        self.ok(root, "flow", "set", "dev", "scope", "--skill", "delegated-engineering:decision-records",
+        self.ok(root, "flow", "set", "dev", "scope", "--skill", "shape", "--skill", "delegated-engineering:decision-records",
                 "--skill", "delegated-engineering:design-align=a ui task with no design he said yes to")
         self.ok(root, "flow", "set", "dev", "scope", "--gate")
-        self.ok(root, "flow", "set", "dev", "build", "--skill", "delegated-engineering:build",
+        self.ok(root, "flow", "set", "dev", "build", "--skill", "wave", "--skill", "delegated-engineering:build",
                 "--skill", "delegated-engineering:number-guards=the task adds a migration or an ADR")
         self.ok(root, "flow", "set", "dev", "scope", "--description",
                 "The first officer states the task and its proof, and he confirms it.")
