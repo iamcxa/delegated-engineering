@@ -135,12 +135,14 @@ export async function loadView() {
     return output;
   };
   const common = {
-    'react/jsx-runtime': jsx, react: {}, '../shared/workflow-view/choices.js': choices, '../shared/workflow-view/operations.ts': operations,
+    'react/jsx-runtime': jsx, react: {},
+    '../shared/workflow-view/choices.js': choices, '../shared/workflow-view/operations.ts': operations,
+    '../shared/workflow-view/model.ts': model, '../shared/workflow-view/session.ts': session,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
   const viewer = await compile('../client/workflow-view.tsx', common);
   const output = await compile('../client/flow.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
-    '../shared/workflow-view/model.ts': model, '../shared/workflow-view/session.ts': session, './workflow-view.tsx': viewer }) as { FlowView: View };
+    './workflow-view.tsx': viewer }) as { FlowView: View };
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
   return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });
