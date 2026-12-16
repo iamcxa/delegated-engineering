@@ -7,7 +7,7 @@ entity-label-plural: changes
 trunk: main
 extensions: [progress]
 state: .spacedock-state
-generated-from: delegated-engineering@0.9.0
+generated-from: delegated-engineering@0.10.0
 input-carries: ["title", "rests_on", "expects"]
 input-from: ["person", "outside: nightly pass"]
 output-results: ["PASSED", "REJECTED"]

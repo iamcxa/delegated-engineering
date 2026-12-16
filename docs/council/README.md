@@ -6,7 +6,7 @@ entity-label: council
 entity-label-plural: councils
 trunk: main
 state: .spacedock-state
-generated-from: delegated-engineering@0.9.0
+generated-from: delegated-engineering@0.10.0
 input-carries: ["title", "asked_by"]
 input-from: ["any"]
 output-results: ["ruled", "his", "unavailable"]
