@@ -1,7 +1,7 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
-import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern } from '../../workflow-view/src/types.ts';
-import type * as Viewer from '../../workflow-view/src/types.ts';
+import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern } from './workflow-view/types.ts';
+import type * as Viewer from './workflow-view/types.ts';
 
 export { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern };
 

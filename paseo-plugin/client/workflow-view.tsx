@@ -1,14 +1,14 @@
 import type { ComponentType, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { answerChoices, backToChoices, endShortChoice, firstStepNote } from './choices.js';
-import { LIMITS, atWord, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName, troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from './model.ts';
-import type { FlowSession } from './session.ts';
-import { commandLine } from './operations.ts';
-import type { FlowStage, FlowWorkflow } from './types.ts';
+import { answerChoices, backToChoices, endShortChoice, firstStepNote } from '../shared/workflow-view/choices.js';
+import { LIMITS, atWord, flowHasName, flowName, flowSummary, kindOf, layoutOf, moveWord, openerWord, pillText, resultWord, skillHasName, skillTitle, skillsOf, stageName, troubleOf, uncapped, whoText, type Graph, type Pt, type Step } from '../shared/workflow-view/model.ts';
+import type { FlowSession } from '../shared/workflow-view/session.ts';
+import { commandLine } from '../shared/workflow-view/operations.ts';
+import type { FlowStage, FlowWorkflow } from '../shared/workflow-view/types.ts';
 
 type Colors = Record<'surface0' | 'surface1' | 'surface2' | 'border' | 'foreground' | 'foregroundMuted' | 'accent' | 'accentForeground' | 'statusSuccess', string>;
 type Option = [value: string, label: string, disabledReason?: string];
-const asOptions = (choices: import('./choices.js').Choice[]): Option[] => choices.map((choice): Option => [choice.value, choice.label, choice.disabled ? choice.reason ?? '' : undefined]);
+const asOptions = (choices: import('../shared/workflow-view/choices.js').Choice[]): Option[] => choices.map((choice): Option => [choice.value, choice.label, choice.disabled ? choice.reason ?? '' : undefined]);
 type Tone = 'line' | 'loop' | 'handoff';
 export type IconView = ComponentType<{ name: string; size?: number; color?: string }>;
 const web = Platform.OS === 'web';

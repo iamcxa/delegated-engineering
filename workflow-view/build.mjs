@@ -3,15 +3,23 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const repository = resolve(here, '..');
 const src = join(here, 'src');
+const plugin = join(repository, 'paseo-plugin');
+const shared = join(plugin, 'shared', 'workflow-view');
 
 export function sourceHash() {
   const hash = createHash('sha256');
-  for (const name of readdirSync(src).sort()) hash.update(name).update(readFileSync(join(src, name)));
+  const sources = [
+    ...readdirSync(src).map(name => join(src, name)),
+    ...readdirSync(shared).map(name => join(shared, name)),
+    join(plugin, 'client', 'workflow-view.tsx'),
+  ];
+  for (const source of sources.sort()) hash.update(relative(repository, source)).update(readFileSync(source));
   return hash.digest('hex');
 }
 

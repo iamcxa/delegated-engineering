@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { graphOf, layoutOf, boardOf } from '../../workflow-view/src/model.ts';
-import { FlowSession, applyAction, nameError, type FlowRpc } from '../../workflow-view/src/session.ts';
+import { graphOf, layoutOf, boardOf } from '../shared/workflow-view/model.ts';
+import { FlowSession, applyAction, nameError, type FlowRpc } from '../shared/workflow-view/session.ts';
 import type { FlowAction, FlowReadResult, FlowSaveResult, FlowWorkflow } from '../shared/flow.ts';
 import { byHand, byId, de, fivePages, ids, installedAt, loadView, panelServer, pluginFolder, readable, scratch, tree, walk } from './flow-harness.ts';
 

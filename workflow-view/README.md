@@ -20,20 +20,18 @@ The page writes nothing. An edit is a draft; the draft bar lists it as the exact
 A workflow: `name`, `path`, `stages`, `lines` and, when its page states them, `description`, `input-carries`, `input-from`, `output-results`, `output-hands-back`, `load`, `on`, `inputs`, `outputs`, `defaults`, `end` (`{ good, bad: [{ when, at, resume }] }`).
 A stage: `name` and, when stated, `title`, `description`, `skills` (a name or `{ skill, if }`), `if`, `gate`, `fresh`, `worktree`, `initial`, `terminal`, `feedback-to`, `rounds`, `on-limit`, `tell`, `calls`, `wait`, `on-result`, `results`, `with`, `steps`.
 A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a transition, `label`.
-`src/types.ts` states these as types; the plugin's zod schemas are checked against them at compile time (`sameTypes` in `paseo-plugin/shared/flow.ts`).
+`paseo-plugin/shared/workflow-view/types.ts` states these as types; the plugin's zod schemas are checked against them at compile time (`sameTypes` in `paseo-plugin/shared/flow.ts`).
 
 ## Events out: operations
 
-Every edit is a `FlowAction` (`src/types.ts`). `operationArgs` gives the arguments of the one `de flow` command each stands for, `commandLine` the shell line. The plugin saves with the same function.
+Every edit is a `FlowAction` defined in the shared model. `operationArgs` gives the arguments of the one `de flow` command each stands for, `commandLine` the shell line. The plugin saves with the same function.
 
 ## Files
 
-- `src/viewer.tsx`: `viewerOf({ t, session, Icon, commands })`, the drawing. Imports only `react` and `react-native`; the host gives it the icon component.
-- `src/session.ts`: the data in, the draft of edits, what the screen has selected and opened.
-- `src/model.ts`, `src/labels.js`, `src/choices.js`: the graph and its layout, the Chinese names, the "where does a step go" menus.
-- `src/operations.ts`, `src/types.ts`, `src/schema.js`: operations, types, the schema check.
-- `src/standalone.tsx`, `src/icons.tsx`: the page that `de flow view` writes.
-- `dist/viewer.js`: the standalone page's script, built from `src/` by `DE_VIEW_DEPS=<folder with esbuild, react, react-dom, react-native-web> node build.mjs`; `dist/viewer.sources.sha256` is the hash of the sources it was built from, and a test fails when they differ.
+- `paseo-plugin/client/workflow-view.tsx` draws the graph and step sheet. Its external dependencies are React and React Native. Each host supplies an icon component.
+- `paseo-plugin/shared/workflow-view/` holds the draft session, graph layout, labels, menu choices, operations and types. These modules have no UI dependencies and can also run on the plugin server.
+- `src/standalone.tsx`, `src/icons.tsx` and `src/schema.js` adapt the shared viewer for `de flow view`.
+- `dist/viewer.js` bundles the browser adapter and the shared viewer. Run `DE_VIEW_DEPS=<folder with esbuild, react, react-dom, react-native-web> node build.mjs` to rebuild it. A test checks `dist/viewer.sources.sha256` against both sets of sources.
 
 ## The menus
 

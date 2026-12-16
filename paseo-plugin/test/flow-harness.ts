@@ -1,5 +1,5 @@
-import * as choices from '../../workflow-view/src/choices.js';
-import * as operations from '../../workflow-view/src/operations.ts';
+import * as choices from '../shared/workflow-view/choices.js';
+import * as operations from '../shared/workflow-view/operations.ts';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -14,8 +14,8 @@ import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import type { z } from 'zod';
 import contribute from '../index.server.ts';
-import * as model from '../../workflow-view/src/model.ts';
-import * as session from '../../workflow-view/src/session.ts';
+import * as model from '../shared/workflow-view/model.ts';
+import * as session from '../shared/workflow-view/session.ts';
 import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
@@ -135,12 +135,12 @@ export async function loadView() {
     return output;
   };
   const common = {
-    'react/jsx-runtime': jsx, react: {}, './choices.js': choices, './operations.ts': operations, './model.ts': model, './session.ts': session,
+    'react/jsx-runtime': jsx, react: {}, '../shared/workflow-view/choices.js': choices, '../shared/workflow-view/operations.ts': operations,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
-  const viewer = await compile('../../workflow-view/src/viewer.tsx', common);
+  const viewer = await compile('../client/workflow-view.tsx', common);
   const output = await compile('../client/flow.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
-    '../../workflow-view/src/model.ts': model, '../../workflow-view/src/session.ts': session, '../../workflow-view/src/viewer.tsx': viewer }) as { FlowView: View };
+    '../shared/workflow-view/model.ts': model, '../shared/workflow-view/session.ts': session, './workflow-view.tsx': viewer }) as { FlowView: View };
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
   return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });

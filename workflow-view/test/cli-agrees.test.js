@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { answerChoices, backToChoices } from '../src/choices.js';
+import { answerChoices, backToChoices } from '../../paseo-plugin/shared/workflow-view/choices.js';
 import { readShown } from '../src/schema.js';
 
 const repository = fileURLToPath(new URL('../..', import.meta.url));

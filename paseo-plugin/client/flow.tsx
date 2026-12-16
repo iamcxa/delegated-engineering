@@ -3,9 +3,9 @@ import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-na
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { flowRead, flowSave, type FlowWorkflow } from '../shared/flow.ts';
-import { boardOf, flowHasName, flowName, flowSummary, pageOf } from '../../workflow-view/src/model.ts';
-import { FlowSession } from '../../workflow-view/src/session.ts';
-import { tokensOf, viewerOf } from '../../workflow-view/src/viewer.tsx';
+import { boardOf, flowHasName, flowName, flowSummary, pageOf } from '../shared/workflow-view/model.ts';
+import { FlowSession } from '../shared/workflow-view/session.ts';
+import { tokensOf, viewerOf } from './workflow-view.tsx';
 
 type PluginTheme = PluginWorkspacePanelProps['theme'];
 

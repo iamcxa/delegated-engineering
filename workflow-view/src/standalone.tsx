@@ -4,8 +4,8 @@ import { View } from 'react-native';
 import { createRoot } from 'react-dom/client';
 import { Icon } from './icons.tsx';
 import { readShown } from './schema.js';
-import { FlowSession } from './session.ts';
-import { tokensOf, viewerOf } from './viewer.tsx';
+import { FlowSession } from '../../paseo-plugin/shared/workflow-view/session.ts';
+import { tokensOf, viewerOf } from '../../paseo-plugin/client/workflow-view.tsx';
 
 const palettes = {
   light: { surface0: '#f6f6f4', surface1: '#ffffff', surface2: '#f1f1ef', border: '#dcdcd8', foreground: '#18181b', foregroundMuted: '#5c5c63',

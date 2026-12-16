@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { access, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { operationArgs } from '../../workflow-view/src/operations.ts';
+import { operationArgs } from '../shared/workflow-view/operations.ts';
 import { flowShown, type FlowAction, type FlowReadResult, type FlowRefusal } from '../shared/flow.ts';
 
 export class PluginLookup extends Error {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answerChoices, backToChoices, endShortChoice, firstStepNote } from '../src/choices.js';
-import { commandLine, operationArgs } from '../src/operations.ts';
+import { answerChoices, backToChoices, endShortChoice, firstStepNote } from '../../paseo-plugin/shared/workflow-view/choices.js';
+import { commandLine, operationArgs } from '../../paseo-plugin/shared/workflow-view/operations.ts';
 import { readShown } from '../src/schema.js';
 
 const names = ['scope', 'build', 'verify', 'done'];
