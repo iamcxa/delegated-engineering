@@ -78,4 +78,4 @@ Use when the cut names contracts that have not been tried. Find the weak points 
 - **The Mom Test:** the examples and evidence behind intent and problem.
 - **Shape Up pitch:** problem, appetite, solution, rabbit holes and no-gos.
 - **Opportunity solution trees:** the tasks and the result each delivers.
-- **Assumption testing:** the `Tried:` evidence and answers in `## QA` that depend on that evidence.
+- **Assumption testing:** the `Tried:` evidence and the answers that depend on it in the plan-signing `## PR FAQ`. Use the evidence to explain what could go wrong and what could be undone, within the three to five short answers. Group related consequences and keep every material cost, risk and limit on authority visible.

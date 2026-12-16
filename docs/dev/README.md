@@ -9,7 +9,7 @@ adr-path: docs/adr
 migrations-path: none
 extensions: [progress, anchor]
 state: .spacedock-state
-generated-from: delegated-engineering@0.8.0
+generated-from: delegated-engineering@0.10.0
 input-carries: ["title"]
 input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
 output-results: ["PASSED"]
