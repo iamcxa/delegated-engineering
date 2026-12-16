@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/iamcxa/delegated-engineering/compare/v0.9.0...v0.10.0) (2026-12-15)
+
+
+### Features
+
+* **anchor:** add the anchor extension and its close proof ([#362](https://github.com/iamcxa/delegated-engineering/issues/362)) ([9b8c9b3](https://github.com/iamcxa/delegated-engineering/commit/9b8c9b387356ca1402f6a237a54e63989b0f48c1))
+
 ## [0.9.0](https://github.com/iamcxa/delegated-engineering/compare/v0.8.0...v0.9.0) (2026-12-15)
 
 
