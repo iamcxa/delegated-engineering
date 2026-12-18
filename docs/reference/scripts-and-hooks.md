@@ -31,7 +31,8 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 
 ### `package_entry.py` builds an isolated candidate
 
-`python3 -I -B scripts/package_entry.py <new-directory>` builds a portable Core and a Paseo server plugin from committed HEAD using Git and Python 3.10+. It prints the version and package digest as JSON and refuses an existing directory. A failed build can leave partial files. [Assigned roles](entry.md) describes the terminal and host checks. No native hook calls it.
+`python3 -I -B scripts/package_entry.py <new-directory>` builds a portable Core and a Paseo server plugin from committed HEAD using Git and Python 3.10+. It prints the version and package digest as JSON and refuses an existing directory.
+Optional `--binding <private-file>` adds a separately pinned main-FO brief binding to the generated adapter and returns its digest. A failed build can leave partial files. [Assigned roles](entry.md) describes the terminal and host checks. No native hook calls it.
 
 ### `learn.py`: the learning measure
 Subcommands `evidence <workflow dir> <slug>`, `entry <workflow dir> <slug>`, `numbers <LEARNING.md> [--since <key>]`, `check [<root>] [--hook]`, `guard`, `guard --after`. Called by the dev `learn` stage, the learn skill and workflow, the anchor skill (`entry`), and three hooks. `check` also runs `bin/de check rulings` (20 seconds at most) when the main checkout has `docs/plan/.spacedock-state/rulings.md`: it prints the unmarked rulings, or the reason Progress or its baseline could not be read, and never changes the exit code. When the plan workflow's state checkout or the ledger file is missing it prints that it skipped the check. Exit 1 for `numbers` on an unreadable row or anchor numbers line, for `check` when a closed card lacks its close proof (always 0 with `--hook`), for any other usage; 2 from the two `guard` forms to refuse.

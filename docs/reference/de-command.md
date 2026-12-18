@@ -23,6 +23,19 @@ Holds:
 
 ## Subcommands
 
+### `de core brief`, `de core record`, `de core withdraw`
+
+Each takes `--binding <file> --binding-sha256 <digest> --project-root <absolute path> --agent-id <id> --role main-fo`.
+See [Resume project commitments](entry.md#resume-project-commitments) for the
+operator setup, JSON contract and replay rules. The brief reads a private
+snapshot and its source files. It prints the project, role, as-of time,
+outcomes and decisions, followed by delivered, open, waiting, withdrawn,
+unassociated evidence and unknown records. A commitment can also include
+`historical_evidence` and source-integrity `diagnostics` for earlier revisions.
+The two writers accept exactly one JSON request on stdin and persist only
+an explicit commitment or withdrawal. Successful commands emit JSON and
+exit 0. A refusal exits 2 without a brief or record receipt.
+
 ### `de eval run <case> --arm <arm> [--arm <arm> ...]`
 
 Prepares a separate project and first-officer brief per arm and launches each in a local Paseo workspace. Repeat `--arm` with `normal` or `low`, optionally followed by `,fo=<model>-<reasoning>`. The model and reasoning must be listed by Paseo; `sonnet`, `opus` and `haiku` select the latest numbered Claude model in that family. Without an override, the first officer comes from `de dispatch model`; the brief directs worker seat selection through it as well. The case supplies `environment/setup.sh`, `instruction.md` and `tests/test.sh`.

@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+from de_core import core_command
 from de_eval import check_eval
 from de_eval_score import score_eval, show_eval
 from de_eval_run import run_eval
@@ -45,6 +46,9 @@ LEGACY = {
 }
 
 SUBCOMMANDS = {
+    ("core", "brief"): core_command("brief"),
+    ("core", "record"): core_command("record"),
+    ("core", "withdraw"): core_command("withdraw"),
     ("eval", "check"): check_eval,
     ("eval", "run"): run_eval,
     ("eval", "score"): score_eval,

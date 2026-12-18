@@ -1,4 +1,5 @@
 """Build from committed HEAD. Print a portable Core pin and bind a local Paseo adapter."""
+import argparse
 import json
 from pathlib import Path
 import runpy
@@ -12,7 +13,7 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT)
 
 
-def build(out):
+def build(out, binding_path=None):
     revision = git('rev-parse', 'HEAD').decode().strip()
 
     def source(path):
@@ -29,6 +30,9 @@ def build(out):
     entry = runpy.run_path(str(resolver))
     digest = entry['digest']
     files = {'resolve.py': digest(resolver.read_bytes())}
+    brief = core / 'commitments.py'
+    brief.write_bytes(source('src/core/commitments.py'))
+    files[brief.name] = digest(brief.read_bytes())
     for path in ['PROTOCOL.md', *entry['SKILLS'].values()]:
         data = source(path)
         dest = core / path
@@ -49,6 +53,15 @@ def build(out):
     (plugin / 'paseo-plugin.json').write_bytes(source('paseo-plugin/entry/paseo-plugin.json'))
     policy = dict(**pin, core=str(core), receipts=str(out / 'receipts.ndjson'),
                   resolver=files['resolve.py'], prompts=prompts)
+    if binding_path is not None:
+        load_binding = runpy.run_path(str(brief))['load_binding']
+        path, binding, binding_pin = load_binding(binding_path)
+        if out.is_relative_to(Path(binding['project_root'])):
+            raise ValueError('bound adapter must live outside the project')
+        policy['brief'] = dict(path=str(path), sha256=binding_pin,
+                               implementation=files[brief.name], agentId=binding['agent_id'],
+                               projectRoot=binding['project_root'])
+        pin['binding_sha256'] = binding_pin
     (plugin / 'index.server.ts').write_text(
         "import { register } from './server/adapter.ts';\n"
         "export default function contribute(server: Parameters<typeof register>[0]) {\n"
@@ -57,8 +70,11 @@ def build(out):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('destination', type=Path)
+    parser.add_argument('--binding', type=Path)
+    args = parser.parse_args()
     try:
-        destination, = sys.argv[1:]
-        print(json.dumps(build(Path(destination).resolve())))
+        print(json.dumps(build(args.destination.resolve(), args.binding)))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         sys.exit(f'Cannot package committed DE entry in a new directory: {exc}')
