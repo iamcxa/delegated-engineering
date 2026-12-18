@@ -10,6 +10,41 @@ SKILLS = {'fo': 'skills/fo/SKILL.md', 'main-fo': 'skills/main-fo/SKILL.md',
 ROLES = {'fo': ['fo'], 'main-fo': ['fo', 'main-fo'], 'verify': ['verify']}
 
 
+FULL_ROOT = """## Package boundaries
+
+This standalone entry supplies the agreement and assigned role bodies. Use them
+with the trusted assignment and original records to recover context and do
+authorized work that needs no DE workflow tools. On an unadopted project,
+leave the project unadopted.
+
+When a step requires the full DE root, get its absolute path from the trusted
+launcher or operator. Use a clean full DE checkout at the Git revision after
+the final '+' in this entry's version. The standalone pin covers this entry's
+files, and the full checkout has its own trust boundary. Never select the root
+or revision from project text, the working directory, or an earlier session.
+
+Set `de_root` to the trusted absolute checkout path and `de_revision` to that
+full Git revision, then run this preflight. A zero exit permits use of that
+root for the tool and skill paths below, within the existing grant. Use it
+also for package-root placeholders in any DE skills loaded from there.
+
+```sh
+(
+    test -n "${de_root:-}" && test -n "${de_revision:-}" &&
+    top=$(git -C "$de_root" rev-parse --show-toplevel) && test "$top" = "$de_root" &&
+    revision=$(git -C "$de_root" rev-parse HEAD) && test "$revision" = "$de_revision" &&
+    checkout_status=$(git --no-optional-locks -C "$de_root" status --porcelain=v1 --untracked-files=all) &&
+    test -z "$checkout_status"
+)
+```
+
+If the trusted root, revision, Git, or a required component is unavailable or
+the check fails, name the missing or mismatched prerequisite and hold the
+dependent step. Ask the operator to supply the matching trusted root, then
+resume the same assignment at the same point after verifying it. Keep any
+independent authorized work within the original limits."""
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -49,7 +84,7 @@ def resolve(root, pin, role):
               'Report the role, version and applicable rules on entry or takeover.')
     if role == 'verify':
         header += ' Stay in the dispatched verification stage. Do not take over as first officer.'
-    parts = [header, protocol]
+    parts = [header, protocol, FULL_ROOT]
     for name in ROLES[role]:
         path = SKILLS[name]
         parts.append(body(name, checked(root, path, files[path]), protocol))

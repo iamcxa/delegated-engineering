@@ -3,6 +3,7 @@ claims:
   - src/core/entry/
   - skills/fo/SKILL.md
   - skills/main-fo/SKILL.md
+  - workflows/dev/skills/verify/SKILL.md
   - paseo-plugin/entry/
   - paseo-plugin/test/entry.test.ts
   - evals/fo-recovery/
@@ -46,10 +47,34 @@ The terminal entry prints JSON with role, version, package pin, UTF-8 prompt
 and its SHA-256. Exit 2 with no prompt indicates an invalid assignment,
 missing input or failed integrity check. The role selects the complete
 agreement once, followed by FO, FO plus Main FO, or the existing verification
-stage. Damage to an unused skill does not block the other roles. On adopted
-projects the FO still needs the matching full DE checkout, adopted page,
-engage skill and Spacedock for workflow execution. The standalone trial
-does not adopt a workflow or grant authority.
+stage. Damage to an unused skill does not block the other roles. The
+standalone package can resolve assignments and support authorized readback from
+the original records in an empty project, without a Claude installation or
+project adoption. The packaged main-fo prompt already carries the shared FO
+instructions. Direct skill callers use the trusted root of the current DE
+package and load the shared FO skill there when entering as main FO.
+
+## Full DE root for workflow tools
+
+The entry's **Package boundaries** preflight checks the trusted full checkout
+named by the launcher or operator. Set `de_root` to its absolute root and
+`de_revision` to the full Git revision after `+` in the entry version.
+The preflight compares the top-level path and HEAD and requires a clean
+checkout. The package pin covers the standalone files. Establish the full
+checkout's provenance separately.
+
+- Adopted FO work needs that root, the matching engage skill, the project's
+  adopted workflow page and `spacedock:first-officer`. Design inspection
+  also resolves its skill from the full root, and fleet status runs its
+  `bin/de` there. Each remains conditional on the assignment.
+- Verification uses that root for its docs and ADR commands and required
+  skills. Run the checks from the confirmed candidate checkout with the
+  assigned base and head. Required checks that could not run hold a verdict.
+
+When a prerequisite is missing or mismatched, identify it and hold the
+dependent work. Keep the current assignment and any independently authorized
+readback. Resume that assignment after the operator supplies a trusted
+matching root and the preflight succeeds.
 
 ## Isolated host trial
 

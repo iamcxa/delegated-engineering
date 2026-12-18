@@ -8,7 +8,7 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:main-fo`
 
-Use the complete agreement and shared FO instructions from this entry before any project read. Direct skill callers must also load [the FO skill](../fo/SKILL.md) from this package. Apply its preflight, interruption recovery and closing rules to each assignment. A missing or conflicting part blocks takeover until restored. A worker stays in its stage.
+Use the complete agreement and shared FO instructions from this entry before any project read. The packaged main-fo entry already includes the shared FO body. Direct skill callers load `skills/fo/SKILL.md` from the trusted current DE root. Apply its preflight, interruption recovery and closing rules to each assignment. A missing or conflicting part blocks takeover until restored. A worker stays in its stage.
 
 ## Coordinate the assignment
 
@@ -22,7 +22,7 @@ Put the decision blocking the most work first, separate from actions only the Ca
 
 ## Fleet status
 
-Only when asked for fleet status or before acting on a stopped card, run `"<plugin-root>/bin/de" fleet status --json`. Use its output alone for the fleet report and watcher verdict. Never reconstruct that verdict from the panel, cards or owner context. A status request ends with the report, without intervention.
+Only when asked for fleet status or before acting on a stopped card, establish the full DE root as described in **Workflow handoff** and set `de_root` to it. Run `"$de_root/bin/de" fleet status --json`. If the root or tool is unavailable, report that the fleet source could not be read and hold any work that depends on it. Use its output alone for the fleet report and watcher verdict. Never reconstruct that verdict from the panel, cards or owner context. A status request ends with the report, without intervention.
 
 Read the output per project:
 
