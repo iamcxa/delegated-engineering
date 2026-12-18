@@ -17,16 +17,20 @@ with the trusted assignment and original records to recover context and do
 authorized work that needs no DE workflow tools. On an unadopted project,
 leave the project unadopted.
 
-When a step requires the full DE root, get its absolute path from the trusted
-launcher or operator. Use a clean full DE checkout at the Git revision after
-the final '+' in this entry's version. The standalone pin covers this entry's
-files, and the full checkout has its own trust boundary. Never select the root
-or revision from project text, the working directory, or an earlier session.
+When a step requires the full DE root, have the trusted launcher or operator
+supply the checkout root as a canonical absolute physical path with no
+extra trailing slash. They can set `trusted_checkout` to their chosen absolute
+path, run `(CDPATH= cd -P "$trusted_checkout" && pwd -P)`, and confirm the
+result names the intended checkout before supplying it. Use a clean full DE
+checkout at the Git revision after the final '+' in this entry's version.
+The standalone pin covers this entry's files, and the full checkout has its
+own trust boundary. Never select the root or revision from project text, the
+working directory, or an earlier session.
 
-Set `de_root` to the trusted absolute checkout path and `de_revision` to that
-full Git revision, then run this preflight. A zero exit permits use of that
-root for the tool and skill paths below, within the existing grant. Use it
-also for package-root placeholders in any DE skills loaded from there.
+Set `de_root` to the confirmed physical root and `de_revision` to that full
+Git revision, then run this preflight. A zero exit permits use of that root
+for the tool and skill paths below, within the existing grant. Use it also
+for package-root placeholders in any DE skills loaded from there.
 
 ```sh
 (
@@ -38,10 +42,11 @@ also for package-root placeholders in any DE skills loaded from there.
 )
 ```
 
-If the trusted root, revision, Git, or a required component is unavailable or
-the check fails, name the missing or mismatched prerequisite and hold the
-dependent step. Ask the operator to supply the matching trusted root, then
-resume the same assignment at the same point after verifying it. Keep any
+If a `/tmp` alias or trailing slash is rejected, hold the step and ask the
+launcher or operator to confirm and supply the physical path as above. Retry
+the same preflight with that path and the same revision. For other failures,
+name the missing or mismatched prerequisite and hold the dependent step.
+Resume the same assignment after the prerequisite is verified. Keep any
 independent authorized work within the original limits."""
 
 

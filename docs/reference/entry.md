@@ -57,11 +57,15 @@ package and load the shared FO skill there when entering as main FO.
 ## Full DE root for workflow tools
 
 The entry's **Package boundaries** preflight checks the trusted full checkout
-named by the launcher or operator. Set `de_root` to its absolute root and
+named by the launcher or operator. They supply its canonical absolute physical
+root without an extra trailing slash. To get that spelling, they set
+`trusted_checkout` to their chosen absolute path, run
+`(CDPATH= cd -P "$trusted_checkout" && pwd -P)`, and confirm the result names
+the intended checkout. Use that confirmed result as `de_root` and set
 `de_revision` to the full Git revision after `+` in the entry version.
-The preflight compares the top-level path and HEAD and requires a clean
-checkout. The package pin covers the standalone files. Establish the full
-checkout's provenance separately.
+The preflight compares the root and HEAD and requires a clean checkout.
+The package pin covers the standalone files. Establish the full checkout's
+provenance separately.
 
 - Adopted FO work needs that root, the matching engage skill, the project's
   adopted workflow page and `spacedock:first-officer`. Design inspection
@@ -71,10 +75,11 @@ checkout's provenance separately.
   skills. Run the checks from the confirmed candidate checkout with the
   assigned base and head. Required checks that could not run hold a verdict.
 
-When a prerequisite is missing or mismatched, identify it and hold the
-dependent work. Keep the current assignment and any independently authorized
-readback. Resume that assignment after the operator supplies a trusted
-matching root and the preflight succeeds.
+If a `/tmp` alias or trailing slash is rejected, hold the step until the
+launcher or operator confirms and supplies the physical spelling. Retry with
+the same revision. For other failures, name the missing or mismatched
+prerequisite and hold the dependent work. Keep the current assignment and
+any independently authorized readback.
 
 ## Isolated host trial
 
