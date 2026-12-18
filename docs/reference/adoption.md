@@ -42,7 +42,8 @@ An edge install also adds one user-level timer that updates `de-edge` every hour
 | `bin/`, `scripts/`, `hooks/` | see [de-command.md](de-command.md) and [scripts-and-hooks.md](scripts-and-hooks.md) |
 | `extensions/<name>/` | optional joins to a workflow (below) |
 | `watcher/` | the watcher skill, and a separate installer and runtime (`watcher/install.py`, `watcher/launch.py`, the `watcher/watcher` program); not described here |
-| `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
+| `paseo-plugin/` | the Fleet panel plugin `watcher-activity`. The separate [role entry trial](entry.md) uses `entry/` as build input and stays outside the installer. |
+| `src/core/entry/` | the portable resolver for the isolated trial. Run `scripts/package_entry.py` to build it with the agreement and role skills from one commit. |
 | `blueprint-plugin/` | the Paseo plugin `blueprint`: each agent's Blueprint card in a side pane, a center tab and a composer pill; not described here |
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
 | `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel and optional nightly schedule |
