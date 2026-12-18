@@ -68,6 +68,14 @@ flowchart TB
 
 The plugin supplies the rules, pages, skills and programs; a project copies five workflow pages and keeps its cards in a separate records repository, so a pull request carries code and method, not cards. Detail: [adoption](reference/adoption.md).
 
+## Core entry and project records
+
+The [standalone entry](reference/entry.md) resolves the agreement and role
+from one pinned package. A trusted Paseo main-FO binding can also read a
+separate private project record through the same Core brief as the terminal.
+The brief relates explicit commitment revisions to outcomes, decisions and
+current evidence. It has no dependency on the Fleet panel or watcher.
+
 ## Dependencies
 
 ```mermaid

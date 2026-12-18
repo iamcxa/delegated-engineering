@@ -1,6 +1,7 @@
 ---
 claims:
   - src/core/entry/
+  - src/core/commitments.py
   - skills/fo/SKILL.md
   - skills/main-fo/SKILL.md
   - workflows/dev/skills/verify/SKILL.md
@@ -150,12 +151,106 @@ Check for a blocked open, recovery instructions and **zero** provider calls.
 Check an ordinary open on that same copy. Restore a fresh matching pair before
 retrying. A host that continues after a rejected hook fails the trial.
 
+## Resume project commitments
+
+[ADR 0015](../adr/0015-de-owns-outcomes-and-commitments.md) adds an opt-in
+brief. Give the operator a dedicated private directory outside the bound
+project. Use mode 0700 on the directory and mode 0600 on its files. Do not
+place the directory within any other checkout that might publish its files.
+The operator and the host share a trusted local account. CLI arguments
+select and check the assignment; the operating system controls who can read
+the files.
+
+Create `binding.json` containing these fields. Use the canonical project path
+and the agent ID from the trusted host assignment.
+
+```json
+{
+  "schema": 1,
+  "project_id": "training-lab",
+  "project_root": "/absolute/path/to/project",
+  "role": "main-fo",
+  "agent_id": "assigned-agent-id"
+}
+```
+
+Place `records.json` alongside the binding. Its initial shape is
+`{"schema":1,"project_id":"training-lab","outcomes":[],"decisions":[],"events":[],"evidence":[]}`.
+The operator supplies the outcomes, decisions, evidence and their original
+source files. Update the snapshot atomically and serialize operator imports
+with CLI writes to avoid overwriting concurrent changes. Each source is
+`{"path":"relative/path","sha256":"<64 lowercase hex digits>"}`. Core
+checks the original file's current bytes. Preserve the original files when
+making new revisions. A reference attests the operator's interpretation of a
+source. Core checks the reference, version and relationships.
+
+- An outcome holds `id`, `goal`, a nonempty `acceptance` list and `source`.
+  A decision holds `id`, `restriction` and `source`.
+- Send one explicit record to `de core record` on stdin. It holds
+  `kind: "commitment"`, `project_id`, stable `id`, positive integer
+  `revision` starting at 1, `source`, `outcome_id`, `deliverable`,
+  `owner`, `next_action`, `waiting_on` (text or null), `decisions` (IDs
+  of the applicable decisions), and optionally `delivery_action`. Increment
+  the revision when changing the promise or its outcome or acceptance terms.
+- Send `kind: "withdrawal"`, `project_id`, `id`, the next `revision`
+  and `source` to `de core withdraw`. Core appends the timestamped
+  revision, keeps older rows, and leaves an identical replay idle. A new
+  promise after a withdrawal requires an explicit new revision.
+- Work evidence holds `kind: "work"`, `id`, `project_id`,
+  `commitment_id`, `revision`, `status: "complete"` or `"incomplete"`,
+  `source`, and optionally `ticket`. The ticket is display data.
+  Delivery evidence has the same identifying fields and source, with
+  `kind: "delivery"`, `status: "delivered"`, `work_id` and
+  `work_sha256` (the digest of the verified work source). The delivery
+  source must be separate from the work source. Set a genuine unassociated
+  work row's `commitment_id` to null. Evidence for earlier revisions remains
+  in the private record. Its references appear in `historical_evidence` with
+  status `stale_not_delivery_proof`. The current revision keeps its own phase
+  and action. If an earlier commitment,
+  withdrawal, or evidence source is missing or changed, the brief adds a
+  `historical_source_unconfirmed` diagnostic and retains the current state,
+  including withdrawals. Conflicting or incomplete current evidence and
+  evidence for a future revision appear in `unknown` without an actionable
+  next step.
+
+Example operator sequence after preparing the private snapshot and a sourced
+record request in that directory. The packaging command uses committed HEAD.
+The Core package digest stays independent of private data and the binding.
+Keep the binding digest with the trusted operator and server configuration.
+
+```bash
+python3 -I -B scripts/package_entry.py "$trial/dist" --binding "$private/binding.json" > "$trial/pin.json"
+binding_pin=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["binding_sha256"])' < "$trial/pin.json")
+args=(--binding "$private/binding.json" --binding-sha256 "$binding_pin"
+      --project-root "$project" --agent-id "$agent_id" --role main-fo)
+bin/de core record "${args[@]}" < "$private/commitment.json"
+bin/de core brief "${args[@]}"
+```
+
+When the host is ready for a separately authorized isolated trial, use the
+bound adapter with that existing trusted main-FO agent ID and an interactive
+open whose canonical cwd is the bound project root. For a first launch whose
+ID is assigned by the host, obtain the trusted ID through the static entry
+first and prepare a new bound adapter before reopening. A different role,
+agent or project receives no private brief. An authorized read failure
+appends only a generic unavailable notice and keeps the checked role entry.
+A refresh replaces the previous brief. The entry receipt keeps the static
+prompt digest and, when a brief is prepared, the SHA-256 of the CLI JSON
+including its trailing newline. Compare CLI and entry JSON with independent
+`as_of` timestamps. The snapshot digest and other values should match for
+the same data. The hook writes its own receipts and leaves private project
+files, tasks, dispatches, messages and provider selection untouched.
+
 ## Checks
 
 - `python3 -B -m unittest scripts.test_core_entry scripts.test_fo_recovery`
   checks package composition, isolation and the recovery trace verifier.
-- `node --test paseo-plugin/test/entry.test.ts` loads the generated server
-  and calls its registered hook with synthetic open events.
+- `python3 -B -m unittest scripts.test_core_commitments` records, reopens,
+  withdraws and compares snapshots through fresh CLI processes with synthetic
+  private projects.
+- `node --test paseo-plugin/test/entry.test.ts` loads the generated server,
+  calls the registered hook with synthetic open events and compares the bound
+  brief with a separate CLI read.
 
 These checks cannot establish host delivery, model decisions or independent
 recovery. Use the [offline case](../../evals/fo-recovery/README.md) with a
