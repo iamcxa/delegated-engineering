@@ -31,7 +31,7 @@ Prints the run directory in the current directory: `run.json`, `case/`, and `arm
 
 ### `de eval check <case> <project>`
 
-Runs the case's `tests/test.sh` with bash in the project directory, setting `REWARD_DIR` to a scratch directory. Reads `reward.txt` there and prints one JSON line with `case`, `pass`, and `detail`. Exit 0 for reward 1, 1 for reward 0, and 2 if the case or project cannot be read or the verifier fails.
+Runs the case's `tests/test.sh` with bash in the project directory, setting `REWARD_DIR` to a scratch directory. Reads `reward.txt` there and prints one JSON line with `case`, `pass`, and `detail`. A verifier can write `detail.txt` alongside the reward (as in [FO recovery](../../evals/fo-recovery/README.md)). Otherwise the detail reports whether a card was found. Exit 0 for reward 1, 1 for reward 0, and 2 if the case or project cannot be read or the verifier fails.
 
 ### `de eval score <run-dir>`
 
