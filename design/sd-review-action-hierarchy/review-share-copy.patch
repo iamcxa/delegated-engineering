@@ -1,0 +1,15 @@
+--- a/src/room-header.js
++++ b/src/room-header.js
+@@ -1075,11 +1075,8 @@
+     if (shareOverlay.isOpen) { shareOverlay.close(true); return; }
+     if (sharePressing) return;
+     if (editPreview()) {
+-      share.band.hidden = true;
+-      share.link.value = canonicalShareUrl(win.location);
++      share.sheet.querySelector('[data-review-copy-feedback="briefing"]')?.append(share.band);
+       share.link.hidden = true;
+-      shareOverlay.open();
+-      return;
+     }
+     share.band.hidden = false;
+     sharePressing = true;

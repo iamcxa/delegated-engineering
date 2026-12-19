@@ -33,24 +33,16 @@ export function mountCoWriters(root, request, ownerName, presentation) {
     control.dataset.reviewOutlineAction = '';
     return control;
   };
-  const invite = button('Invite to edit');
-  const confirmLabel = 'Create & copy invitation';
-  const confirm = button(confirmLabel);
-  const cancel = button('Cancel');
-  const confirmation = element('div');
-  confirmation.className = 'review-share-invite-confirmation';
-  confirmation.id = sheet.id + '-invite-confirmation';
-  confirmation.hidden = true;
-  invite.setAttribute('aria-controls', confirmation.id);
-  invite.setAttribute('aria-expanded', 'false');
+  const inviteLabel = 'Create & copy edit invitation';
+  const invite = button(inviteLabel);
+  invite.dataset.reviewPrimaryAction = '';
   const consequence = element('p', 'The first person to sign in and accept can edit workflows on this page and save new versions.');
+  consequence.className = 'review-share-page-scope';
   consequence.id = sheet.id + '-invite-consequence';
-  consequence.tabIndex = -1;
-  confirm.setAttribute('aria-describedby', consequence.id);
-  const confirmationActions = element('div');
-  confirmationActions.className = 'review-share-invite-actions';
-  confirmationActions.append(cancel, confirm);
-  confirmation.append(consequence, confirmationActions);
+  invite.setAttribute('aria-describedby', consequence.id);
+  const inviteActions = element('div');
+  inviteActions.className = 'review-share-invite-actions';
+  inviteActions.append(invite);
   const inviteFeedback = element('div');
   inviteFeedback.dataset.reviewCopyFeedback = 'invite';
   const status = element('p');
@@ -75,8 +67,8 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   pendingGroup.hidden = true;
   const editHead = element('div');
   editHead.className = 'review-share-heading';
-  editHead.append(element('h3', 'Editing access'), invite);
-  section.replaceChildren(element('style', actionStyles), editHead, confirmation, inviteFeedback, status, link, people, pendingGroup);
+  editHead.append(element('h3', 'Editing access'));
+  section.replaceChildren(element('style', actionStyles), editHead, consequence, inviteActions, inviteFeedback, status, link, people, pendingGroup);
 
   const reading = sheet.querySelector('.subspace-web-rh-access-section');
   const readingHead = element('div');
@@ -93,7 +85,7 @@ export function mountCoWriters(root, request, ownerName, presentation) {
     readingDeadline.textContent = 'Expires ' + new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(expiresAt);
   }
   const copy = sheet.querySelector('.subspace-web-rh-share-foot button:first-child');
-  copy.querySelector('span').textContent = 'Copy page link';
+  copy.querySelector('span').textContent = 'Copy page link again';
   copy.setAttribute('aria-describedby', readingScope.id);
   copy.dataset.reviewOutlineAction = '';
   readingHead.append(readingTitle, copy);
@@ -183,22 +175,6 @@ export function mountCoWriters(root, request, ownerName, presentation) {
     finally { control.disabled = false; }
   }
 
-  function openConfirmation(open) {
-    confirmation.hidden = !open;
-    invite.hidden = open;
-    invite.setAttribute('aria-expanded', String(open));
-    copy.toggleAttribute('data-review-primary-action', !open);
-    confirm.toggleAttribute('data-review-primary-action', open);
-  }
-  invite.addEventListener('click', () => {
-    openConfirmation(true);
-    consequence.focus();
-  }, listener);
-  cancel.addEventListener('click', () => {
-    openConfirmation(false);
-    invite.focus();
-  }, listener);
-
   function invitationOperation() {
     if (!creationId) {
       try { creationId = win.sessionStorage.getItem(creationKey); } catch {}
@@ -215,7 +191,7 @@ export function mountCoWriters(root, request, ownerName, presentation) {
     try { win.sessionStorage.removeItem(creationKey); } catch {}
   }
 
-  confirm.addEventListener('click', async () => {
+  invite.addEventListener('click', async () => {
     if (copy.disabled) {
       status.textContent = 'Wait for the page link to finish copying.';
       return;
@@ -223,28 +199,24 @@ export function mountCoWriters(root, request, ownerName, presentation) {
     const generation = shareGeneration;
     const isCurrent = () => !controller.signal.aborted && generation === shareGeneration &&
       trigger.getAttribute('aria-expanded') === 'true';
-    const confirmHadFocus = document.activeElement === confirm;
-    let restoreFocus = false;
-    copy.disabled = cancel.disabled = invite.disabled = true;
-    confirm.textContent = 'Creating…';
-    await act(confirm, async () => {
+    const hadFocus = document.activeElement === invite;
+    copy.disabled = true;
+    invite.textContent = 'Creating…';
+    await act(invite, async () => {
       const operationId = invitationOperation();
       const result = await request({ action: 'invite-create', operationId }).catch(() => {
-        throw new Error('Could not confirm the invitation. Try again.');
+        throw new Error('Could not create the invitation. Try again.');
       });
       if (controller.signal.aborted) return;
       if (result.status === 409 && result.body.code === 'INVITATION_ALREADY_CREATED') {
         await refresh();
         if (controller.signal.aborted) return;
         clearInvitationOperation();
-        openConfirmation(false);
         status.textContent = 'This invitation was already created. Check Pending invitations before creating a new link.';
-        if (isCurrent()) restoreFocus = true;
         return;
       }
       if (result.status !== 201) throw new Error(errorText[result.body.code] ?? 'Could not create the invitation.');
       clearInvitationOperation();
-      openConfirmation(false);
       status.textContent = '';
       try {
         if (isCurrent()) {
@@ -253,7 +225,6 @@ export function mountCoWriters(root, request, ownerName, presentation) {
           link.value = '';
           if (isCurrent()) {
             section.dispatchEvent(new Event('review-edit-invite-copied'));
-            restoreFocus = true;
           }
         } else {
           showManualInvite(result.body.url);
@@ -264,11 +235,9 @@ export function mountCoWriters(root, request, ownerName, presentation) {
       }
       await refresh();
     });
-    copy.disabled = cancel.disabled = invite.disabled = false;
-    confirm.textContent = confirmLabel;
-    if (!isCurrent()) return;
-    if (restoreFocus) invite.focus();
-    else if (confirmHadFocus && !confirmation.hidden && document.activeElement === document.body) confirm.focus();
+    copy.disabled = false;
+    invite.textContent = inviteLabel;
+    if (isCurrent() && hadFocus && document.activeElement === document.body) invite.focus();
   }, listener);
 
   function showManualInvite(url) {
@@ -280,7 +249,6 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   function refreshIfOpen() {
     if (trigger.getAttribute('aria-expanded') !== 'true') {
       shareGeneration++;
-      openConfirmation(false);
       for (const menu of sheet.querySelectorAll('.review-share-manage[open]')) menu.open = false;
       return;
     }
@@ -288,7 +256,6 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   }
   const observer = new MutationObserver(refreshIfOpen);
   observer.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded'] });
-  openConfirmation(false);
   refreshIfOpen();
   return () => {
     observer.disconnect();
