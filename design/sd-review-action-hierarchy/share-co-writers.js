@@ -62,6 +62,7 @@ const actionStyles = `
 }
 .subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body { padding: 6px var(--share-padding); }
 .subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > section { padding: 12px 0; }
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > section + section { border-color: var(--line); }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-action-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
@@ -364,7 +365,9 @@ export function mountCoWriters(root, request, ownerName, presentation) {
         showManualInvite(result.body.url);
         if (isCurrent()) link.focus();
       }
-      await refresh();
+      void refresh().catch(error => {
+        if (isCurrent()) status.textContent = error.message;
+      });
     });
     copy.disabled = false;
     invite.textContent = inviteLabel;
