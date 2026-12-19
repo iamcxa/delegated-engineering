@@ -9,46 +9,110 @@ const POINTER_EXIT_MS = 350;
 const actionStyles = `
 @media (min-width: 801px) {
   .subspace-web-review-shell:has(.subspace-web-rh-sheet[data-co-writer-panel]:not([hidden])) .subspace-web-artifact-frame { pointer-events: none; }
+  .subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] { width: min(420px, calc(100vw - 32px)); }
 }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-head { padding-bottom: 8px; }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status { padding: 0 18px 6px; min-height: 30px; flex: none; }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status > .subspace-web-rh-band {
-  margin: 0; padding: 0; gap: 7px; min-height: 24px; background: transparent;
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] {
+  --share-padding: 20px;
+  --share-success: color-mix(in oklab, var(--green) 14%, var(--bg-raise));
 }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band strong { color: var(--fg); font-size: 13px; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-copy-status {
+  position: relative;
+  flex: none;
+  border-block-end: 1px solid var(--line-soft);
+}
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band {
+  min-height: 74px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 16px calc(var(--share-padding) + 38px) 16px var(--share-padding);
+  gap: 12px;
+  border-radius: 0;
+}
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band[data-state="copied"] {
+  background: var(--share-success);
+}
 .subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band-mark {
-  width: 20px; height: 20px; color: var(--accent-strong); background: transparent;
+  width: 32px;
+  height: 32px;
 }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status [data-state="failed"] .subspace-web-rh-band-mark { color: var(--reject); }
-.subspace-web-review-shell .review-share-copy-status .subspace-web-rh-band-words span { display: none; }
-.subspace-web-review-shell .review-share-copy-status .subspace-web-rh-band-flip { animation-name: review-share-copy-flip; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-copy-status [data-state="copied"] .subspace-web-rh-band-mark {
+  background: var(--green);
+  color: var(--accent-ink);
+}
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band-words strong {
+  color: var(--fg);
+  font: 650 15px/20px var(--font-read);
+}
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band-words > span {
+  display: block;
+  color: var(--fg-dim);
+}
+.subspace-web-review-shell [data-co-writer-panel] .review-share-copy-status .subspace-web-rh-share-close {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: calc(var(--share-padding) - 4px);
+  transform: translateY(-50%);
+}
+.subspace-web-review-shell [data-co-writer-panel] .review-share-copy-status .subspace-web-rh-band-flip { animation-name: review-share-copy-flip; }
 @keyframes review-share-copy-flip {
   0%, 100% { transform: rotateX(0); }
   48% { transform: rotateX(88deg); }
   52% { transform: rotateX(-88deg); }
   78% { transform: rotateX(8deg); }
 }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > section { padding: 8px 18px 12px; }
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body { padding: 6px var(--share-padding); }
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > section { padding: 12px 0; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-action-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
 }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-action-row button { min-height: 44px; min-width: 0; padding-inline: 10px; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-action-row button[data-review-copy-page] {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-dim);
+  font-weight: 550;
 }
-.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row button[data-review-copy-page] svg { width: 13px; height: 13px; flex: none; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row button[data-review-copy-page]:enabled:hover {
+  background: var(--bg-inset);
+  color: var(--fg);
+}
+.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row button[data-review-copy-page] svg { width: 14px; height: 14px; flex: none; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-action-row button[data-review-primary-action] { font-weight: 700; }
-.subspace-web-review-shell [data-co-writer-panel] .review-share-page-info { display: grid; gap: 3px; }
-.subspace-web-review-shell [data-co-writer-panel] .review-share-page-info .subspace-web-rh-access-until:empty { display: none; }
-.subspace-web-review-shell [data-co-writer-panel] .review-share-invitation-scope { margin-top: 3px; }
-.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > .review-share-settings { padding-block: 3px; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row .subspace-web-rh-access-icon {
+  background: color-mix(in oklab, var(--fg) 7%, var(--bg-raise));
+}
+.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row h3 { font-weight: 600; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row .subspace-web-rh-access-until { display: block; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-action-row .subspace-web-rh-access-until:empty { display: none; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-invite-icon { font-size: 17px; }
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > .subspace-web-rh-comments { padding-block: 5px; }
+.subspace-web-review-shell [data-co-writer-panel] .subspace-web-rh-comments .subspace-web-review-shell-sharing-label { font-weight: 500; }
+.subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] .subspace-web-rh-sheet-body > .review-share-settings { padding-block: 0; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-settings-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; }
+.subspace-web-review-shell [data-co-writer-panel] .review-share-settings-label strong { font-weight: 550; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-settings-count { color: var(--fg-dim); font-size: 12px; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-settings-count:empty { display: none; }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-settings > details[open] > summary { border-bottom: 1px solid var(--line-soft); }
 .subspace-web-review-shell [data-co-writer-panel] .review-share-settings h3 { margin-top: 9px; }
-.subspace-web-review-shell [data-co-writer-panel] .review-share-settings .subspace-web-rh-comments {
-  border-block-start: 1px solid var(--line-soft); margin-block-start: 8px; padding: 8px 0 0;
+@media (max-width: 800px) {
+  .subspace-web-review-shell .subspace-web-rh-sheet[data-co-writer-panel] { --share-padding: 16px; }
+}
+@media (max-width: 365px) {
+  .subspace-web-review-shell [data-co-writer-panel] .subspace-web-rh-access-section .review-share-action-row { column-gap: 8px; }
+  .subspace-web-review-shell [data-co-writer-panel] .subspace-web-rh-invite-section .review-share-action-row {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+  .subspace-web-review-shell [data-co-writer-panel] .subspace-web-rh-invite-section .review-share-action-row button {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 `;
 
@@ -77,8 +141,8 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   const invite = button(inviteLabel);
   invite.dataset.reviewPrimaryAction = '';
   invite.setAttribute('aria-label', 'Create & copy edit invitation');
-  const consequence = element('p', 'The first signed-in person to accept can edit workflows and save new versions.');
-  consequence.className = 'review-share-page-scope review-share-invitation-scope';
+  const consequence = element('p', 'The first to sign in and accept can edit and save.');
+  consequence.className = 'review-share-page-scope';
   consequence.id = sheet.id + '-invite-consequence';
   invite.setAttribute('aria-describedby', consequence.id);
   const status = element('p');
@@ -101,20 +165,25 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   pendingGroup.className = 'review-share-pending';
   pendingGroup.append(element('h4', 'Pending invitations'), pending);
   pendingGroup.hidden = true;
-  const editHead = element('div');
-  editHead.className = 'review-share-action-row';
-  editHead.append(element('h3', 'Edit invitation'), invite);
-  section.replaceChildren(element('style', actionStyles), editHead, consequence, status, link);
+  const editIcon = element('span', '↗');
+  editIcon.className = 'subspace-web-rh-access-icon review-share-invite-icon';
+  editIcon.setAttribute('aria-hidden', 'true');
+  const editInfo = element('div');
+  editInfo.append(element('h3', 'Edit invitation'), consequence);
+  const editRow = element('div');
+  editRow.className = 'review-share-action-row';
+  editRow.append(editIcon, editInfo, invite);
+  section.replaceChildren(element('style', actionStyles), editRow, status, link);
 
   const reading = sheet.querySelector('.subspace-web-rh-access-section');
+  const readingIcon = reading.querySelector('.subspace-web-rh-access-icon');
+  readingIcon.setAttribute('aria-hidden', 'true');
   const readingRow = element('div');
   readingRow.className = 'review-share-action-row';
   const readingInfo = element('div');
-  readingInfo.className = 'review-share-page-info';
-  const readingScope = element('p', 'Anyone with the page link can view this briefing and its files.');
-  readingScope.id = sheet.id + '-viewing-access';
-  readingScope.className = 'review-share-page-scope';
-  const readingDeadline = element('p');
+  const readingTitle = element('h3', 'Page link');
+  readingTitle.id = sheet.id + '-viewing-access';
+  const readingDeadline = element('span');
   readingDeadline.className = 'subspace-web-rh-access-until';
   const locale = document.documentElement.lang || undefined;
   const expiresAt = Date.parse(presentation?.linkExpiresAt);
@@ -123,18 +192,19 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   }
   const footer = sheet.querySelector('.subspace-web-rh-share-foot');
   const copy = footer.querySelector('button:first-child');
-  copy.querySelector('span').textContent = 'Copy page link';
-  copy.setAttribute('aria-describedby', readingScope.id);
-  copy.dataset.reviewOutlineAction = '';
+  copy.setAttribute('aria-describedby', readingTitle.id);
   copy.dataset.reviewCopyPage = '';
-  readingInfo.append(readingScope, readingDeadline);
-  readingRow.append(readingInfo, copy);
+  readingInfo.append(readingTitle, readingDeadline);
+  readingRow.append(readingIcon, readingInfo, copy);
   const manualPageLink = reading.querySelector('.subspace-web-rh-link');
   manualPageLink.hidden = true;
   const copyFeedback = sheet.querySelector('.subspace-web-rh-band');
+  const head = sheet.querySelector('.subspace-web-rh-sheet-head');
+  const close = head.querySelector('.subspace-web-rh-share-close');
+  head.className = 'subspace-web-rh-sheet-head-hidden';
   const copyResult = element('div');
   copyResult.className = 'review-share-copy-status';
-  copyResult.append(copyFeedback);
+  copyResult.append(copyFeedback, close);
   sheet.querySelector('.subspace-web-rh-sheet-body').before(copyResult);
   reading.replaceChildren(readingRow, manualPageLink);
   footer.remove();
@@ -155,9 +225,9 @@ export function mountCoWriters(root, request, ownerName, presentation) {
   settingsCount.className = 'review-share-settings-count';
   settingsLabel.append(element('strong', 'Manage sharing'), settingsCount);
   settingsSummary.append(settingsLabel);
-  settingsDetails.append(settingsSummary, element('h3', 'Editing access'), people, pendingGroup, comments);
+  settingsDetails.append(settingsSummary, element('h3', 'Editing access'), people, pendingGroup);
   settings.append(settingsDetails);
-  section.after(settings);
+  section.after(comments, settings);
   const syncSettingsVisibility = () => {
     settings.hidden = section.hidden;
     if (settings.hidden) settingsDetails.open = false;
