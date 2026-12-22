@@ -253,7 +253,7 @@ function clauses(body) {
 function section(page, stage, strict = false) {
   const matches = sections(page).filter((s) => s.name === stage);
   if (strict && (matches.length !== 1 || matches[0].openFence))
-    no("missing, duplicated or unclosed stage section", "clauses");
+    no("missing, duplicated or unclosed stage section", matches.length === 0 ? "other" : "clauses");
   if (!matches.length) return "";
   return page.split("\n").slice(matches[0].start, matches[0].end).join("\n");
 }
@@ -1393,7 +1393,7 @@ function mountWorkflowEditor(element, host) {
   color();
   theme.addEventListener("change", color);
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split("/")[1], panel = null, drawer = "", busy = false, stale, uncertain = false, notice = "", destroyed = false, confirmUndo;
-  const draftKey = host.canEdit && host.draftKey ? "de.workflow.draft.1." + host.kind + "." + host.draftKey : null;
+  const draftKey = (host.canEdit || host.onFeedback) && host.draftKey ? "de.workflow.draft.1." + host.kind + "." + host.draftKey : null;
   let offered, storageError = "";
   try {
     if (draftKey) offered = JSON.parse(element.ownerDocument.defaultView.localStorage.getItem(draftKey));

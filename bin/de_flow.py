@@ -780,7 +780,10 @@ def flow_edit(kind, positional, options, actions, root_index=2):
     changed = written_pages(pages, actions)
     caller = f"docs/{name}/README.md"
     ordered = sorted(changed, key=lambda key: key != caller if kind == "link" else key == caller)
-    publish(root, pages, changed, ordered)
+    try:
+        publish(root, pages, changed, ordered)
+    except Stale as error:
+        raise Refuse(str(error)) from error
     return 0
 
 
