@@ -32,7 +32,7 @@ export async function walkRestored({browser,url,folder,out,check}){
   try {
     await tab.goto(url);await stage('build');
     await openPart(frame,'if');await field('if').fill('The work needs a second pass.');await save();
-    check((await readFile(pagePath('dev'),'utf8')).includes('if: "The work needs a second pass."') && await frame.locator('.node[data-arg=build]').innerText().then(s=>s.includes('Runs only if')),'LOST 1: a condition is drawn and saved');
+    check((await readFile(pagePath('dev'),'utf8')).includes('if: "The work needs a second pass."') && await frame.locator('.node[data-arg=build]').innerText().then(s=>s.includes('Only under a condition')),'LOST 1: a condition is drawn and saved');
     await screenshots('condition');await field('if').fill('');await save();
     assert(!(await readFile(pagePath('dev'),'utf8')).includes('The work needs a second pass.'));
     await openPart(frame,'result');

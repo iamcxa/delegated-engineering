@@ -1,0 +1,218 @@
+import {mkdir,readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {part,openPart} from './step-controls.mjs';
+import {batch} from '../../workflow-core/dist/writer.mjs';
+
+const pages={};
+for(const id of ['plan','dev','learn','docs','council','review']){
+  const path='docs/'+id+'/README.md';
+  pages[path]=await readFile(new URL('../../'+path,import.meta.url),'utf8');
+}
+const bundle=await readFile(new URL('../shared/editor.mjs',import.meta.url),'utf8');
+
+async function mount(browser,locale,{kind='paseo',canEdit=true,full=false}={}){
+  const page=await browser.newPage({locale,colorScheme:locale==='zh-TW'?'dark':'light',viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(4000);
+  const snapshot={pages:{...pages},version:'1'};
+  if(full){
+    const path='docs/dev/README.md';
+    const actions=[
+      {kind:'if',text:locale==='zh-TW'?'有改到程式':'code changed'},
+      {kind:'gate',on:true},
+      {kind:'skills',skills:[{name:'sample-check'}]},
+      {kind:'describe',text:locale==='zh-TW'?'檢查修改':'Check the changes'},
+      {kind:'result',label:locale==='zh-TW'?'資料不夠':'Not enough data',to:'scope'}
+    ].map(a=>({...a,workflow:'dev',stage:'verify'}));
+    snapshot.pages[path]=batch({pages,actions}).pages[path].replace('    - name: verify\n','    - name: verify\n      steps:\n        - uses: sample-hook\n          at: before\n');
+    snapshot.extensions={dev:['sample-hook']};
+  }
+  await page.evaluate(async ({bundle,kind,canEdit,snapshot})=>{
+    const url=URL.createObjectURL(new Blob([bundle],{type:'text/javascript'}));
+    const {mountWorkflowEditor}=await import(url);
+    URL.revokeObjectURL(url);
+    document.body.style.cssText='height:100vh;margin:0';
+    mountWorkflowEditor(document.body,{kind,canEdit,snapshot,initialWorkflow:'dev',language:navigator.language,
+      feedbackInRoom:true,onFeedback:kind==='review'?async entry=>{window.sent=entry;}:undefined,
+      allowSkillImport:kind==='review',
+      runMarks:kind==='paseo'?{dev:{scope:{total:1,cards:[{slug:'sample-card',title:'Sample card'}]}}}:undefined,
+      loadSkills:async()=>({complete:true,skills:[
+        {name:'sample-check',source:'project',description:'Check the work.'},
+        {name:'sample-read',source:'project',description:'Read the decision.'}
+      ]}),
+      save:async request=>{window.request=request;return {status:'refused',actionIndex:0,kind:'locked',reason:'Save refused'};}
+    });
+  },{bundle,kind,canEdit,snapshot});
+  return page;
+}
+
+export async function walkPanel({browser,check,out}){
+  if(out)await mkdir(out,{recursive:true});
+  for(const locale of ['zh-TW','en-US']){
+    const zh=locale==='zh-TW', lang=zh?'zh-TW':'en';
+    const prove=(ok,what)=>check(ok,lang+' '+what);
+    const capture=async(page,state)=>{
+      if(!out)return;
+      await page.mouse.move(1,1);
+      await page.screenshot({path:join(out,'panel-'+state+'-'+lang+'.png')});
+    };
+    let condition;
+    const page=await mount(browser,locale);
+    const f=page.frameLocator('iframe'), side=f.locator('.side');
+    const act=name=>f.locator('[data-act="'+name+'"]').first();
+    const step=id=>f.locator('.node[data-arg="'+id+'"]').click();
+    const open=id=>openPart(f,id);
+    const focused=el=>el.evaluate(node=>node===node.ownerDocument.activeElement);
+    const pathStyles=()=>f.locator('.draw svg>path').evaluateAll(nodes=>nodes.map(node=>{
+      const style=node.ownerDocument.defaultView.getComputedStyle(node);
+      return [style.strokeWidth,style.opacity,style.strokeDasharray].join('/');
+    }));
+    try{
+      await step('verify');
+      prove((await side.locator('h3').allTextContents()).join('|')===(zh?'什麼時候開始|做這一步|做完去哪':'When it starts|Do this step|Where it goes'),'three stages in order');
+      prove(await side.locator('.skill-picker,.part-card').count()===0 && !(await side.locator('.phase').last().innerText()).includes('REJECTED') && (await side.locator('.phase').last().innerText()).includes(zh?'沒通過':'Not passed'),'summary has readable result words and no picker');
+      condition=await part(f,'if').innerText();
+      await capture(page,'open');
+      const before=await pathStyles(), rejected=part(f,'route:REJECTED');
+      await rejected.press('Enter');
+      const lit=await pathStyles();
+      prove(lit.filter(x=>x.startsWith('4px/1/none')).length===1 && lit.filter(x=>x.includes('/0.28/')).length===before.length-1 &&
+        await f.locator('.draw path.lit.back').count()===1 && await rejected.getAttribute('aria-expanded')==='true','keyboard opens the return and lights just its line');
+      prove(await f.locator('.draw .lbl.lit').count()===1 && await f.locator('.draw .lbl:not(.lit)').evaluateAll(labels=>labels.every(label=>label.ownerDocument.defaultView.getComputedStyle(label).opacity==='0.4')),'unrelated labels dim');
+      await capture(page,'result-open');
+      await f.locator('[data-back]').press('Escape');
+      prove(await focused(rejected) && await rejected.getAttribute('aria-expanded')==='false' && String(await pathStyles())===String(before),'Escape returns focus and restores every line');
+      await open('route:PASSED');
+      prove(await f.locator('.draw path.lit:not(.back)').count()===1,'Passed lights the forward line');
+      await open('result');
+      prove(String(await pathStyles())===String(before),'switching parts restores the line');
+      prove((await side.locator('[data-open=result] label.field').innerText()).includes(zh?'什麼情況':'What happens') &&
+        await act('route').innerText()===(zh?'加入':'Add'),'label and submission have distinct names');
+      prove(await side.evaluate(el=>el.querySelector('.part-card').getBoundingClientRect().bottom<el.getBoundingClientRect().bottom-12 &&
+        el.querySelector('[data-act=ask]').getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom),'scroll keeps the new result and following add visible');
+      await capture(page,'add-result');
+      await f.locator('#result').fill('Sample');
+      await f.locator('#dest').selectOption('scope');
+      await open('skill');
+      await f.locator('[role=option]').first().waitFor();
+      await capture(page,'add-skill');
+      await f.locator('#skill').fill('sample-read');
+      await open('result');
+      prove(await side.locator('.part-card').count()===1 && await f.locator('#result').inputValue()==='Sample' &&
+        await f.locator('#dest').inputValue()==='scope','one open editor retains the new name and destination');
+      await open('skill');
+      prove(await f.locator('#skill').inputValue()==='sample-read','search survives switching parts');
+      await open('result');await act('route').click();
+      await open('route:Sample');await act('unroute').click();
+      prove(await part(f,'route:Sample').count()===0,'remove a named result');
+      await act('restore-part').click();
+      prove(await f.locator('[data-result=Sample]').inputValue()==='scope','undo restores the exact result');
+      await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
+      await open('how');
+      await f.locator('[data-field=how]').fill('Try a second example.');
+      await open('if');await open('how');
+      prove(await f.locator('[data-field=how]').inputValue()==='Try a second example.' && await side.locator('.part-card').count()===1,'instructions survive switching parts');
+      await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
+      await step('scope');
+      const from=await side.locator('.predecessor').innerText();
+      prove(from.includes('Planning') && from.split('Learning').length===2 && from.includes('Review workflow') &&
+        !from.includes('filed') && from.includes(zh?'由人開卡':'or a person') && (await part(f,'done').innerText()).includes(zh?'你同意後':'Once you agree'),'first step shows sources and a single approval');
+      await capture(page,'first-step');
+      await open('menu');
+      prove(await act('del').isDisabled(),'first step cannot be deleted');
+      await open('done');
+      await f.locator('[data-gate]').click();
+      prove(await act('ask').count()===1,'turn off the approval in its row');
+      await act('ask').click();
+      await open('result');await f.locator('#result').fill('Ready');await act('route').click();
+      prove((await part(f,'route:Ready').innerText()).includes(zh?'你同意後':'Once you agree') && await side.locator('.phase').last().locator('.step-line').count()===1,'single named result keeps approval on one line');
+      await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
+      await side.locator('[data-act=cards]').click();
+      prove((await side.innerText()).includes('sample-card'),'Paseo shows the card');
+      await step('review');await open('link');
+      prove(!(await side.innerText()).includes('false') && await f.locator('#wait').isChecked() && (await side.innerText()).includes('Review workflow'),'hand-off keeps target and wait');
+      await capture(page,'handed-off');
+      await act('unlink').click();await act('restore-part').click();
+      prove(await f.locator('#step-link').inputValue()==='review' && await f.locator('#wait').isChecked() && await part(f,'route:REJECTED').count()===1,'undo restores link, wait and answers');
+      await step('verify');
+      await page.setViewportSize({width:390,height:844});
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      await capture(page,'phone');
+      for(const key of ['route:REJECTED','skill','result','if','menu']){
+        await open(key);
+        prove(await side.evaluate(el=>el.clientWidth===390 && el.scrollWidth<=el.clientWidth &&
+          [...el.querySelectorAll('button,select,input:not([type=checkbox],[type=radio]),label.check')].every(n=>{
+            const rect=n.getBoundingClientRect();return !rect.width || rect.height>=44 && rect.width>=44;
+          })),'phone targets fit at 44px in '+key);
+      }
+    }finally{await page.close();}
+
+    const full=await mount(browser,locale,{full:true});
+    const frame=full.frameLocator('iframe');
+    const edit=id=>openPart(frame,id);
+    const click=name=>frame.locator('[data-act="'+name+'"]').first().click();
+    try{
+      await frame.locator('.node[data-arg=verify]').click();
+      const summary=await frame.locator('.side').innerText();
+      prove(condition.trim()===(zh?'有條件才做':'Only under a condition') &&
+        (await frame.locator('.node[data-arg=verify] .tag').allTextContents()).includes(condition.trim()),'diagram condition badge matches the panel');
+      prove(['sample-check','sample-hook',zh?'有改到程式':'code changed',zh?'通過，你同意後':'Passed, once you agree',zh?'資料不夠':'Not enough data',zh?'檢查修改':'Check the changes'].every(word=>summary.includes(word)),'all settings and approval on the passing result');
+      const words=await frame.locator('.phase').last().locator('.step-line').allTextContents();
+      prove(words[0].includes(zh?'通過，你同意後':'Passed, once you agree') && words[1].includes(zh?'沒通過':'Not passed'),'Passed and Not passed precede other situations');
+      await capture(full,'full');
+      for(const [key,remove,field] of [['if','clear-if','[data-field=if]'],['skill:0','unskill','[data-when]'],['route:REJECTED','no-loop','[data-rounds]']]){
+        await edit(key);
+        const value=await frame.locator(field).inputValue();
+        await click(remove);
+        prove(!await frame.locator(field).count() && await frame.locator('.step-undo').count()===1,'offer undo after '+remove);
+        await click('restore-part');
+        prove(await frame.locator(field).inputValue()===value && await frame.locator('[data-act=save]').isDisabled(),'undo restores the clean draft for '+key);
+      }
+      await edit('if');await click('clear-if');await edit('describe');
+      await frame.locator('[data-field=describe]').fill('Second edit');
+      prove(await frame.locator('.step-undo').count()===0,'next edit clears removal undo');
+      await edit('how');await click('save');
+      await frame.locator('[data-open=if] .field-error').waitFor();
+      prove(await frame.locator('.part-card').count()===1 && await frame.locator('[data-field=if]').inputValue()==='','refusal reopens the right part beside its field');
+    }finally{await full.close();}
+
+    const reader=await mount(browser,locale,{kind:zh?'paseo':'review',canEdit:false});
+    const read=reader.frameLocator('iframe');
+    try{
+      await read.locator('.node[data-arg=verify]').click();
+      prove(await read.locator('.phase').count()===3 && !await read.locator('.side input,.side select,.side .add-part,.side [data-arg=menu]').count(),'reader has no edit controls');
+      await capture(reader,'read-only');
+      await openPart(read,'how');
+      prove((await read.locator('.how-text').innerText()).length>150,'reader can expand the full instructions');
+      prove(await read.locator('.part-card').evaluate(card=>{
+        const rect=card.getBoundingClientRect(), panel=card.closest('aside').getBoundingClientRect();
+        return rect.height>panel.height && rect.top>=panel.top && rect.top<=panel.top+16;
+      }),'oversized open part starts in view');
+      if(!zh){
+        await read.locator('[data-act=compose]').click();
+        await read.locator('.compose textarea').fill('Sample feedback');
+        await read.locator('.compose button').click();
+        prove(await reader.evaluate(()=>window.sent.stage==='verify' && window.sent.text==='Sample feedback'),'Review sends feedback on the selected step');
+      }
+    }finally{await reader.close();}
+  }
+
+  const review=await mount(browser,'en-US',{kind:'review'});
+  const f=review.frameLocator('iframe');
+  try{
+    await openPart(f,'skill');
+    await f.getByRole('button',{name:'Import SKILL.md'}).click();
+    const paste=f.locator('.skill-import textarea');
+    await paste.fill('---\nname: sample-import\ndescription: Use on request. Second sentence.\n---\nPrivate sample text.');
+    await openPart(f,'how');await openPart(f,'skill');
+    check((await paste.inputValue()).includes('Private sample text.'),'Review keeps the import text when switching parts');
+    await f.locator('.skill-import button').click();
+    await openPart(f,'skill:0');
+    check(await f.locator('[data-when]').inputValue()==='Use on request.','Review imports the first sentence into the skill condition');
+    await f.locator('[data-when]').fill('After approval');
+    await f.locator('[data-act=save]').click();
+    const request=await review.evaluate(()=>window.request);
+    check(request.actions.length===1 && request.actions[0].kind==='skills' &&
+      request.actions[0].skills[0].name==='sample-import' && request.actions[0].skills[0].if==='After approval' &&
+      !JSON.stringify(request).includes('Private sample text.'),'Review sends the skill and edited condition without the imported body');
+  }finally{await review.close();}
+}

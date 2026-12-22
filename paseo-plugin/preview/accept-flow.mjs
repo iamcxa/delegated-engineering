@@ -1,3 +1,4 @@
+import {walkPanel} from './accept-panel.mjs';
 import {openPart} from './step-controls.mjs';
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
 import {walkTracing,walkResultHelp,walkFirstResult} from './accept-trial.mjs';
@@ -29,6 +30,7 @@ try {
   const f=page.frameLocator('iframe'),act=(id)=>f.locator('[data-act="'+id+'"]').first();
   const openStep=async id=>f.locator('[data-act=step][data-arg="'+id+'"]').first().click();
   const saved=async()=>{await act('save').click();await f.locator('.state').filter({hasText:'Saved:'}).waitFor();};
+  await walkPanel({browser,check,out:process.env.FLOW_PANEL_OUT});
   await walkTracing({browser,check,out:process.env.FLOW_TRIAL_OUT});
   await walkResultHelp({browser,check,out:process.env.FLOW_TRIAL_OUT});
   await walkFirstResult({browser,check});

@@ -37,7 +37,7 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
       if (s.blocked) t.push(`<span class="tag prob">${T('Blocked')} ${s.blocked}</span>`);
       if (host.feedback && c) t.push(`<span class="tag">${c} comment${c > 1 ? 's' : ''}</span>`);
       if (d && d.kind !== 'gone' && !f) t.push(`<span class="tag ver">${d.kind === 'new' ? 'New' : 'Changed'}</span>`);
-      if (s.if) t.push('<span class="tag">'+T('Runs only if')+'</span>');
+      if (s.if) t.push('<span class="tag">'+T('Only under a condition')+'</span>');
       if (s.ask) t.push(`<span class="tag ask">${T('Asks you')}</span>`);
       if (f) t.push(`<span class="tag new">${T(f)}</span>`);
       return t.length ? `<span class="tags">${t.join('')}</span>` : '';
