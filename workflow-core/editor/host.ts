@@ -1,0 +1,20 @@
+import type { FlowAction, Pages } from '../writer/actions.mjs';
+
+export type Snapshot = { pages: Pages; version: string };
+export type Feedback = { workflow: string; stage?: string; text: string; version: string; author?: string };
+export type SaveRequest = { base: Snapshot; actions: FlowAction[]; pages: Record<string, string> };
+export type SaveReply = { status: 'saved' | 'stale'; current: Snapshot } | { status: 'refused'; reason: string };
+export interface EditorHost {
+  kind: 'paseo' | 'review';
+  snapshot: Snapshot;
+  language: string;
+  canEdit: boolean;
+  initialWorkflow?: string;
+  runMarks?: Record<string, Record<string, { total: number; blocked?: number }>>;
+  previous?: Snapshot;
+  feedback?: Feedback[];
+  onFeedback?(entry: Feedback): Promise<void>;
+  save(request: SaveRequest): Promise<SaveReply>;
+  reload(): Promise<Snapshot>;
+}
+export type MountWorkflowEditor = (element: HTMLElement, host: EditorHost) => { destroy(): void };

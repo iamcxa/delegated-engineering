@@ -1,0 +1,817 @@
+// workflow-core/writer/frontmatter.mjs
+var keyValue = /^([\p{L}\p{N}_-]+):(?: +(.*))?$/u;
+var named = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
+var reserved = /^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i;
+var io = ["input-carries", "input-from", "output-results", "output-hands-back"];
+var blocks = ["description", "load", "on", "inputs", "outputs", "end"];
+var maps = ["on", "inputs", "outputs", "end", "with"];
+var strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+function requireValue(ok, source) {
+  if (!ok) throw Error("invalid workflow field: " + source);
+}
+function scalar(source, list = true) {
+  const text = source.trim();
+  if (list && text.startsWith("[") && text.endsWith("]")) {
+    const inside = text.slice(1, -1);
+    if (!inside.trim()) return [];
+    const tokens = inside.match(/(?:[^,"']|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')+/g) ?? [];
+    requireValue(tokens.join(",") === inside, source);
+    return tokens.map((token) => scalar(token, false));
+  }
+  if (text === "true" || text === "false") return text === "true";
+  if (/^-?(?:0|[1-9][0-9]*)$/.test(text)) {
+    const value = Number(text);
+    return Number.isSafeInteger(value) ? value : BigInt(text);
+  }
+  if (/^-?(?:0|[1-9][0-9]*)\.[0-9]+$/.test(text)) {
+    const value = Number(text);
+    requireValue(Number.isFinite(value), text);
+    const normalized = value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+    const trim = (v) => v.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "").replace(/^-0$/, "0");
+    requireValue(trim(text) === trim(normalized), text);
+    return value;
+  }
+  if (/^"(?:[^"\\]|\\["\\nt])*"$/.test(text))
+    return text.slice(1, -1).replace(/\\(["\\nt])/g, (_, c) => ({ n: "\n", t: "	" })[c] ?? c);
+  if (/^'(?:[^']|'')*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'");
+  requireValue(/^[A-Za-z][A-Za-z0-9 _./-]*$/.test(text) && !reserved.test(text), source);
+  return text;
+}
+function inline(text) {
+  return text.trim() === "{}" ? /* @__PURE__ */ Object.create(null) : scalar(text);
+}
+function parseBlock(rows, cursor) {
+  const { indent, body } = rows[cursor.at];
+  const listed = body.startsWith("- ");
+  const result = listed ? [] : /* @__PURE__ */ Object.create(null);
+  while (cursor.at < rows.length && rows[cursor.at].indent >= indent) {
+    const row = rows[cursor.at];
+    requireValue(row.indent === indent && row.body.startsWith("- ") === listed, row.body);
+    if (listed) {
+      const element = row.body.slice(2);
+      if (keyValue.test(element)) {
+        rows[cursor.at] = { indent: indent + 2, body: element };
+        result.push(parseBlock(rows, cursor));
+      } else {
+        result.push(inline(element));
+        cursor.at++;
+      }
+    } else {
+      const pair = keyValue.exec(row.body);
+      requireValue(pair && !Object.hasOwn(result, pair[1]), row.body);
+      cursor.at++;
+      if (pair[2] !== void 0) result[pair[1]] = inline(pair[2]);
+      else {
+        requireValue(rows[cursor.at]?.indent > indent, row.body);
+        result[pair[1]] = parseBlock(rows, cursor);
+      }
+    }
+  }
+  return result;
+}
+function frontmatter(page) {
+  const header = /^---\n([\s\S]*?)^---[ \t]*(?:\n|$)/m.exec(page);
+  requireValue(header?.index === 0, "front matter");
+  const rows = header[1].split("\n").filter((row) => row.trim() && !row.trimStart().startsWith("#"));
+  const data = /* @__PURE__ */ Object.create(null);
+  let section2, item, inStages = false, empty;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], body = row.trim(), indent = row.length - row.trimStart().length;
+    let pair = keyValue.exec(body);
+    if (indent === 0) {
+      if (!pair) {
+        requireValue(!inStages && ![...io, ...blocks].includes(body.split(":")[0]), row);
+        continue;
+      }
+      inStages = pair[1] === "stages";
+      if (inStages) {
+        requireValue(!data.stages && pair[2] === void 0, row);
+        data.stages = /* @__PURE__ */ Object.create(null);
+        continue;
+      }
+      if (![...io, ...blocks].includes(pair[1])) continue;
+      requireValue(!Object.hasOwn(data, pair[1]), row);
+    } else if (inStages) {
+      requireValue(!row.slice(0, indent).includes("	"), row);
+      if (indent === 2) {
+        requireValue(
+          pair && ["states", "defaults", "transitions"].includes(pair[1]) && !Object.hasOwn(data.stages, pair[1]),
+          row
+        );
+        section2 = pair[1];
+        empty = pair[2] === "[]";
+        requireValue(pair[2] === void 0 || empty && section2 !== "defaults", row);
+        data.stages[section2] = section2 === "defaults" ? /* @__PURE__ */ Object.create(null) : [];
+        item = void 0;
+        continue;
+      }
+      requireValue(section2 && !empty, row);
+      if (section2 === "defaults") {
+        requireValue(indent === 4 && pair && !Object.hasOwn(data.stages.defaults, pair[1]), row);
+        data.stages.defaults[pair[1]] = scalar(pair[2] ?? "");
+        continue;
+      }
+      if (indent === 4 && body.startsWith("- ")) {
+        item = /* @__PURE__ */ Object.create(null);
+        data.stages[section2].push(item);
+        pair = keyValue.exec(body.slice(2));
+      } else requireValue(indent === 6 && item, row);
+      requireValue(pair && !Object.hasOwn(item, pair[1]), row);
+    } else continue;
+    const [, key, text] = pair;
+    const target = inStages ? item : data;
+    const isBlock = !inStages ? blocks.includes(key) : section2 === "states" && (key === "with" || ["steps", "skills"].includes(key) && text === void 0);
+    if (isBlock) {
+      const nested = [];
+      const threshold = inStages ? 6 : 0;
+      while (i + 1 < rows.length && rows[i + 1].length - rows[i + 1].trimStart().length > threshold) {
+        const child = rows[++i], depth = child.length - child.trimStart().length;
+        requireValue(!child.slice(0, depth).includes("	"), child);
+        nested.push({ indent: depth, body: child.trim() });
+      }
+      requireValue(text === void 0 === !!nested.length, row);
+      const cursor = { at: 0 };
+      target[key] = nested.length ? parseBlock(nested, cursor) : inline(text);
+      requireValue(cursor.at === nested.length, row);
+      if (maps.includes(key))
+        requireValue(target[key] && typeof target[key] === "object" && !Array.isArray(target[key]), row);
+      if (["skills", "steps"].includes(key)) requireValue(Array.isArray(target[key]), row);
+    } else {
+      target[key] = scalar(text ?? "");
+      if (!inStages)
+        requireValue(
+          key === "output-hands-back" ? typeof target[key] === "string" : strings(target[key]),
+          row
+        );
+    }
+  }
+  requireValue(Array.isArray(data.stages?.states), "states");
+  for (const state of data.stages.states) {
+    requireValue(typeof state.name === "string" && named.test(state.name), "stage name");
+    if ("calls" in state) requireValue(typeof state.calls === "string" && named.test(state.calls), "calls");
+    if ("wait" in state) requireValue(typeof state.wait === "boolean", "wait");
+    if ("on-result" in state)
+      requireValue(
+        strings(state["on-result"]) && state["on-result"].every((x) => /^[A-Za-z][A-Za-z0-9_-]*=[a-z0-9][a-z0-9-]*$/.test(x)),
+        "on-result"
+      );
+    if ("results" in state) requireValue(strings(state.results), "results");
+  }
+  for (const move of data.stages.transitions ?? [])
+    requireValue("from" in move && "to" in move, "transition");
+  return data;
+}
+
+// workflow-core/writer/document.mjs
+var q = (value) => JSON.stringify(value, (_, v) => typeof v === "bigint" ? { integer: String(v) } : v);
+function no(message) {
+  throw Error(message);
+}
+var io2 = ["input-carries", "input-from", "output-results", "output-hands-back"];
+var validName = (s) => typeof s === "string" && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(s);
+function read({ path, text }) {
+  const name2 = path.split("/")[1], page = text.replaceAll("\r\n", "\n");
+  const h = frontmatter(page), stages = h.stages.states;
+  for (const s of stages) {
+    if ("rounds" in s) {
+      const n = s.rounds;
+      if ((typeof n === "number" && Number.isSafeInteger(n) || typeof n === "bigint") && n > 0)
+        s.rounds = String(n);
+      else delete s.rounds;
+    }
+    if (!s["feedback-to"] || s.tell) continue;
+    const body = section(page, s.name);
+    const line = clauses(body).find((c) => c.key === "feedback-to")?.value;
+    if (line) {
+      const tell = line.replace(/^\x60[^\x60]*\x60:?\s*/, "");
+      if (tell !== "work rejected at `" + s.name + "` goes back here.") s.tell = tell;
+    }
+  }
+  const lines = stages.slice(1).map((s, i) => ({
+    from: stages[i].name,
+    to: s.name,
+    kind: "order"
+  }));
+  for (const s of stages)
+    if (s["feedback-to"])
+      lines.push({
+        from: s.name,
+        to: s["feedback-to"],
+        kind: "feedback-to"
+      });
+  for (const m of h.stages.transitions || [])
+    lines.push({
+      ...m,
+      kind: "transition"
+    });
+  return {
+    name: name2,
+    path: "docs/" + name2 + "/README.md",
+    ...Object.fromEntries(
+      [...io2, "description", "load", "on", "inputs", "outputs", "end"].filter((k) => k in h).map((k) => [k, h[k]])
+    ),
+    ...h.stages.defaults ? {
+      defaults: h.stages.defaults
+    } : {},
+    stages,
+    lines
+  };
+}
+function visitBody(rows, first, visit) {
+  let fence;
+  for (let i = first; i < rows.length; i++) {
+    const marker = rows[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim())
+        fence = void 0;
+    } else if (marker) fence = marker[1];
+    else visit(rows[i], i);
+  }
+  return fence;
+}
+function sections(page) {
+  const rows = page.split("\n");
+  const header = rows.findIndex((row, index) => index > 0 && /^---[ \t]*$/.test(row));
+  const result = [];
+  const fence = visitBody(rows, header + 1, (row, i) => {
+    if (/^ {0,3}#{1,3}[ \t]/.test(row)) {
+      if (result.length) result.at(-1).end = i;
+      result.push({ name: row.match(/^### `([^`]+)`[ \t]*$/)?.[1], start: i, end: rows.length });
+    }
+  });
+  if (fence && result.length) result.at(-1).openFence = true;
+  return result;
+}
+function clauses(body) {
+  const result = [];
+  visitBody(body.split("\n"), 0, (row, index) => {
+    const match = /^- \*\*(hands to|feedback-to|rounds|on-limit):\*\* (.*)$/.exec(row);
+    if (match) result.push({ index, key: match[1], value: match[2], row });
+  });
+  return result;
+}
+function section(page, stage, strict = false) {
+  const matches = sections(page).filter((s) => s.name === stage);
+  if (strict && (matches.length !== 1 || matches[0].openFence))
+    no("missing, duplicated or unclosed stage section");
+  if (!matches.length) return "";
+  return page.split("\n").slice(matches[0].start, matches[0].end).join("\n");
+}
+var instructions = "Write here what a worker does in this stage and what it hands on.";
+function write({ path, text, action }) {
+  if (!validName(action.workflow) || path !== "docs/" + action.workflow + "/README.md")
+    no("workflow path mismatch");
+  if (text !== null && (typeof text !== "string" || text.includes("\r") && /\r(?!\n)|(?<!\r)\n/.test(text)))
+    no("invalid page or mixed line endings");
+  const out = edit(text === null ? null : text.replaceAll("\r\n", "\n"), action);
+  return text?.includes("\r\n") ? out.replaceAll("\n", "\r\n") : out;
+}
+function itemRange(rows, table, index) {
+  const begin = rows.findIndex((row) => row.trimEnd() === "  " + table + ":");
+  let seen = -1;
+  for (let i = begin + 1; begin >= 0 && i < rows.length; i++) {
+    if (!rows[i].trim() || rows[i].trimStart().startsWith("#")) continue;
+    if (!rows[i].startsWith("    ")) break;
+    if (!rows[i].startsWith("    - ") || ++seen !== index) continue;
+    let end = i + 1;
+    for (let j = end; j < rows.length; j++) {
+      if (!rows[j].trim() || rows[j].trimStart().startsWith("#")) continue;
+      if (!rows[j].startsWith("      ")) break;
+      end = j + 1;
+    }
+    return [i, end];
+  }
+  throw Error("cannot locate " + table + " entry");
+}
+function edit(page, a) {
+  const { kind, workflow } = a, path = "docs/" + workflow + "/README.md";
+  if (kind === "add") {
+    if (page !== null) no(path + " exists");
+    return "---\ncommissioned-by: de flow add\nentity-type: task\nid-style: slug\nstages:\n  states:\n    - name: start\n      initial: true\n    - name: done\n      terminal: true\n---\n\n# " + workflow + "\n\n## Stages\n\n### `start`\n\n" + instructions + "\n\n### `done`\n\nThe end of the workflow: nothing more is done here.\n";
+  }
+  if (page === null) no("no workflow " + workflow + " under docs/");
+  const eol = page.includes("\r\n") ? "\r\n" : "\n", rows = page.split(eol), h = frontmatter(page), states = h.stages.states, names = states.map((s2) => s2.name);
+  const one = (text) => text.trim() && !/[\n\r]/.test(text) ? text.trim() : no("expected one line");
+  const loc = (re) => rows.findIndex((s2) => re.test(s2));
+  const src = () => rows.join(eol);
+  if (kind === "io") {
+    const values = [a.carries, a.from, a.results, a.handsBack];
+    if (values.every((v) => v === void 0)) no("no input or output selected");
+    for (const [items, pattern] of [
+      [a.carries, /^[A-Za-z_][A-Za-z0-9_-]*$/],
+      [a.results, /^[A-Za-z][A-Za-z0-9_-]*$/]
+    ]) {
+      if (items !== void 0 && (!Array.isArray(items) || items.some((item) => typeof item !== "string" || !pattern.test(item)) || new Set(items).size !== items.length))
+        no("invalid names");
+    }
+    if (a.from !== void 0) {
+      if (!Array.isArray(a.from) || new Set(a.from).size !== a.from.length) no("invalid openers");
+      for (const who of a.from) {
+        if (typeof who !== "string") no("invalid opener");
+        if (["any", "person"].includes(who) || /^outside: [^\r\n]+$/.test(who) && who.slice(9).trim())
+          continue;
+        const names2 = who.split("/");
+        if (names2.length !== 2 || !names2.every(validName)) no("invalid opener");
+      }
+    }
+    for (let j = 0; j < 4; j++) {
+      const v = values[j];
+      if (v === void 0 || q(v) === q(h[io2[j]])) continue;
+      const ix = io2.map((k) => rows.findIndex((r) => r.startsWith(k + ":")));
+      const at = ix[j] >= 0 ? ix[j] : ix.slice(j + 1).find((i) => i >= 0) ?? (ix.slice(0, j).filter((i) => i >= 0).pop() ?? loc(/^stages:/) - 1) + 1;
+      rows.splice(
+        at,
+        Number(ix[j] >= 0),
+        io2[j] + ": " + (Array.isArray(v) ? "[" + v.map((x) => q(x)).join(", ") + "]" : q(one(v)))
+      );
+    }
+    return src();
+  }
+  const stage = a.stage, idx = names.indexOf(stage);
+  const range = (i) => itemRange(rows, "states", i);
+  if (kind === "stage") {
+    if (!validName(stage) || /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(stage))
+      no("stage name is not unquoted text");
+    if (idx >= 0) no("stage " + stage + " exists in " + path);
+    const p = a.after ? names.indexOf(a.after) + 1 : states.findIndex((s2) => s2.terminal);
+    if (a.after && (!p || states[p - 1].terminal)) no("invalid after");
+    const pos = p < 0 ? names.length : p;
+    const spans = sections(page);
+    if (spans.some((item) => item.name === stage)) no("stage " + stage + " exists in " + path);
+    if (a.after) section(page, a.after, true);
+    const next = spans.filter((item) => item.name === names[pos] && item.name);
+    const prev = spans.filter((item) => item.name === names[pos - 1] && item.name);
+    if (next.length > 1 || !next.length && prev.length !== 1) no("expected one neighbouring stage section");
+    const anchor = next[0]?.start ?? prev[0].end;
+    const block = ["### `" + stage + "`", "", instructions];
+    if (anchor < rows.length && (rows[anchor] || anchor < rows.length - 1)) block.push("");
+    if (rows[anchor - 1]?.trim()) block.unshift("");
+    if (anchor === rows.length && rows.at(-1) === "") block.push("");
+    rows.splice(anchor, 0, ...block);
+    rows.splice(pos ? range(pos - 1)[1] : range(0)[0], 0, "    - name: " + stage);
+    return src();
+  }
+  if (kind === "branch") {
+    const tx = h.stages.transitions || [], ix = tx.findIndex((t) => t.from === stage && t.to === a.to);
+    if (ix < 0) no("no transition");
+    if (tx[ix].label === a.text) return page;
+    const [start, end] = itemRange(rows, "transitions", ix);
+    const at = rows.findIndex((row, i) => i >= start && i < end && row.slice(6).startsWith("label:"));
+    const lead = at === start ? "    - " : "      ";
+    rows.splice(at < 0 ? end : at, Number(at >= 0), lead + "label: " + q(one(a.text)));
+    return src();
+  }
+  if (idx < 0) no("no stage " + stage + " in " + path);
+  const s = states[idx], patch = (k, lines) => {
+    const [start, end] = range(idx);
+    let i = rows.findIndex((r, j2) => j2 >= start && j2 < end && r.slice(6).startsWith(k + ":"));
+    if (i < 0) i = end;
+    let j = i < end ? i + 1 : i;
+    while (j < end && /^        /.test(rows[j])) j++;
+    const first = i === start && rows[i].startsWith("    - ");
+    rows.splice(i, j - i, ...lines || []);
+    if (first) {
+      let lead = i;
+      while (!rows[lead]?.trim() || rows[lead].trimStart().startsWith("#")) lead++;
+      rows[lead] = "    - " + rows[lead].trimStart();
+    }
+  };
+  const field = (k, v, encoding = q(v)) => {
+    if (q(s[k]) !== q(v)) patch(k, v === void 0 ? null : ["      " + k + ": " + encoding]);
+  };
+  if (kind === "describe") field("description", one(a.text));
+  if (kind === "if") field("if", a.text === void 0 ? void 0 : one(a.text));
+  if (kind === "gate") {
+    if (typeof a.on !== "boolean") no("expected a boolean gate");
+    if (a.on || s.gate === true) field("gate", a.on || void 0);
+  }
+  if (kind === "skills") {
+    const items = a.skills.map((x) => x.name);
+    if (items.some((x) => !/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(x))) no("invalid skill name");
+    if (new Set(items).size !== items.length) no("duplicate skill");
+    if (a.skills.some((x) => x.if !== void 0))
+      patch("skills", [
+        "      skills:",
+        ...a.skills.flatMap(
+          (x) => x.if === void 0 ? ["        - " + q(x.name)] : ["        - skill: " + q(x.name), "          if: " + q(x.if)]
+        )
+      ]);
+    else field("skills", items.length ? items : void 0, "[" + items.map((x) => q(x)).join(", ") + "]");
+  }
+  if (kind === "call") {
+    if (!a.none && !validName(a.to) || a.wait !== void 0 && typeof a.wait !== "boolean")
+      no("invalid hand-off");
+    if (a.on?.length && !a.wait) no("on needs wait");
+    const answers = /* @__PURE__ */ new Set();
+    for (const answer of a.on ?? []) {
+      const parts = /^([A-Za-z][A-Za-z0-9_-]*)=(.+)$/.exec(answer);
+      if (!parts || answers.has(parts[1]) || parts[2] !== "next" && !names.slice(0, idx).includes(parts[2]))
+        no("invalid answer");
+      answers.add(parts[1]);
+    }
+    const vals = {
+      calls: a.none ? void 0 : a.to,
+      wait: a.none ? void 0 : !!a.wait,
+      "on-result": a.on
+    };
+    const [start, end] = range(idx);
+    const pos = (k) => rows.findIndex((r, i) => i >= start && i < end && r.slice(6).startsWith(k + ":"));
+    const kept = Object.keys(vals).filter((k) => vals[k] !== void 0 && pos(k) >= 0);
+    const at = kept.length ? Math.max(...kept.map(pos)) + 1 : end, inserts = /* @__PURE__ */ new Map(), replaces = /* @__PURE__ */ new Map();
+    const insert = (i, line) => inserts.set(i, [...inserts.get(i) || [], line]);
+    for (const [k, v] of Object.entries(vals)) {
+      if (q(s[k]) === q(v)) continue;
+      const i = pos(k), line = "      " + k + ": " + (Array.isArray(v) ? "[" + v.map((x) => q(x)).join(", ") + "]" : q(v));
+      if (i < 0) {
+        if (v !== void 0) insert(at, line);
+      } else replaces.set(i, v === void 0 ? [] : [rows[i].slice(0, 6) + line.slice(6)]);
+    }
+    if (a.none || a.noWith || a.with) {
+      const block = a.with ? ["      with:", ...Object.entries(a.with).map(([k, v]) => "        " + k + ": " + q(v))] : [];
+      const i = pos("with");
+      if (i < 0) block.forEach((line) => insert(end, line));
+      else if (q(s.with) !== q(a.with)) {
+        replaces.set(i, block);
+        for (let j = i + 1; j < end; j++) {
+          if (!rows[j].trim() || rows[j].trimStart().startsWith("#")) continue;
+          if (!/^        /.test(rows[j])) break;
+          replaces.set(j, []);
+        }
+      }
+    }
+    for (const i of [.../* @__PURE__ */ new Set([...inserts.keys(), ...replaces.keys()])].sort((a2, b) => b - a2))
+      rows.splice(i, Number(replaces.has(i)), ...inserts.get(i) || [], ...replaces.get(i) || []);
+    if (!rows[start].startsWith("    - ")) {
+      const first = rows.findIndex(
+        (row, index) => index >= start && row.trim() && !row.trimStart().startsWith("#")
+      );
+      rows[first] = "    - " + rows[first].trimStart();
+    }
+  }
+  const loop = ["back-to", "rounds", "on-limit", "tell", "no-loop"].includes(kind);
+  if (loop) {
+    const hasSection = sections(page).some((span2) => span2.name === stage);
+    const old = section(page, stage, kind !== "no-loop" || hasSection), target = kind === "back-to" ? a.to : s["feedback-to"];
+    if (kind !== "no-loop" && !target) no("stage " + stage + " has no feedback-to: give --back-to");
+    if (kind === "back-to" && (names.indexOf(target) < 0 || names.indexOf(target) >= idx))
+      no("--back-to " + target + " is not earlier than " + stage);
+    let next = old;
+    if (kind === "no-loop") {
+      for (const k of [
+        "feedback-to",
+        "rounds",
+        "on-limit",
+        ...Object.hasOwn(s, "feedback-to") ? ["tell"] : []
+      ])
+        patch(k, null);
+      const lines = old.split("\n");
+      const gone = new Set(
+        clauses(old).filter((c) => c.key !== "hands to").map((c) => c.index)
+      );
+      for (const first of [...gone]) {
+        if (first <= 1 || gone.has(first - 1) || lines[first - 1].trim()) continue;
+        let last = first;
+        while (gone.has(last + 1)) last++;
+        if (!lines[last + 1]?.trim()) gone.add(first - 1);
+      }
+      next = lines.filter((_, i) => !gone.has(i)).join("\n");
+    } else {
+      const k = kind === "rounds" ? "rounds" : kind === "on-limit" ? "on-limit" : "feedback-to", v = kind === "rounds" ? String(a.rounds) : kind === "on-limit" ? a.value : target;
+      if (kind === "on-limit" && !["ask", "rethink", "close-rejected"].includes(v)) no("invalid on-limit");
+      if (kind === "rounds" && (typeof a.rounds !== "string" || !/^[1-9][0-9]*$/.test(v)))
+        no("invalid rounds");
+      if (kind === "rounds") {
+        const number = BigInt(v);
+        field(k, Number.isSafeInteger(Number(number)) ? Number(number) : number, v);
+      } else if (kind !== "tell") field(k, v, String(v));
+      const message = kind === "tell" ? one(a.text) : k === "feedback-to" ? "work rejected at `" + stage + "` goes back here." : k === "rounds" ? "at most " + v + " returns; after that `on-limit` applies." : v === "ask" ? "when the returns are used up, stop and ask before any further return." : v === "close-rejected" ? "when the returns are used up, close the card as rejected without asking." : "when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one last round on findings that each name their fix, re-align the scope, ask (the council first, PROTOCOL 12) or close the card as rejected.";
+      const line = "- **" + k + ":** `" + v + "`: " + message;
+      const found = clauses(old).filter((c) => c.key === k);
+      if (found.length > 1) no("duplicate " + k + " clauses");
+      if (found.length) {
+        const { index, value } = found[0];
+        const lead = value.match(/^`([^`]*)`/);
+        const holds = lead ? lead[1] === String(v) : value.split(/[^\w-]+/).includes(String(v));
+        if (kind === "tell" || !holds) {
+          const lines = old.split("\n");
+          lines[index] = line;
+          next = lines.join("\n");
+        }
+      } else {
+        const body = old.trimEnd();
+        next = body + (body.split("\n").at(-1).startsWith("- ") ? "\n" : "\n\n") + line + (old.slice(body.length) || "\n");
+      }
+    }
+    if (!old || old === next) return src();
+    const span = sections(src()).find((item) => item.name === stage);
+    rows.splice(span.start, span.end - span.start, ...next.split("\n"));
+    return src();
+  }
+  return src();
+}
+
+// workflow-core/writer/actions.mjs
+var pathOf = (name2) => `docs/${name2}/README.md`;
+var namePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
+var legacy = new Set(
+  "add stage io call describe if gate skills branch back-to rounds on-limit tell no-loop".split(" ")
+);
+function requireEdit(condition, message) {
+  if (!condition) throw Error(message);
+}
+function name(value) {
+  requireEdit(typeof value === "string" && namePattern.test(value), "invalid workflow or stage name");
+  return value;
+}
+function oneLine(value) {
+  requireEdit(
+    typeof value === "string" && value.trim() && !/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/.test(value),
+    "expected one line"
+  );
+  return value.trim();
+}
+function blockEnd(rows, start, indent) {
+  let end = start + 1;
+  for (let i = end; i < rows.length; i++) {
+    if (!rows[i].trim() || rows[i].trimStart().startsWith("#")) continue;
+    if (rows[i].search(/\S/) <= indent) break;
+    end = i + 1;
+  }
+  return end;
+}
+var DocumentSet = class {
+  constructor(pages) {
+    this.pages = { ...pages };
+  }
+  page(workflow) {
+    const path = pathOf(name(workflow));
+    requireEdit(Object.hasOwn(this.pages, path), "missing base page " + path);
+    return this.pages[path];
+  }
+  model(workflow) {
+    return read({ path: pathOf(workflow), text: this.page(workflow) });
+  }
+  patch(workflow, pattern, replacement) {
+    const original = this.page(workflow);
+    const text = original.replaceAll("\r\n", "\n");
+    requireEdit(pattern.test(text), "cannot locate lines to edit in " + pathOf(workflow));
+    const after = text.replace(pattern, replacement);
+    this.pages[pathOf(workflow)] = original.includes("\r\n") ? after.replaceAll("\n", "\r\n") : after;
+  }
+  section(workflow, stage, replace) {
+    const page = this.page(workflow);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const spans = sections(rows.join("\n")).filter((s) => s.name === stage);
+    requireEdit(spans.length === 1 && !spans[0].openFence, "missing, duplicated or unclosed stage section");
+    const { start, end } = spans[0];
+    const tail = rows.slice(end).join(newline);
+    const body = rows.slice(start + 1, end).join("\n") + (end < rows.length ? "\n" : "");
+    const text = replace(null, rows[start] + "\n", body);
+    this.pages[pathOf(workflow)] = rows.slice(0, start).join(newline) + newline + text.replaceAll("\n", newline) + tail;
+  }
+  item(workflow, table, index, update) {
+    const page = this.page(workflow);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const [start, end] = itemRange(rows, table, index);
+    rows.splice(start, end - start, ...update(rows.slice(start, end)));
+    this.pages[pathOf(workflow)] = rows.join(newline);
+  }
+  field(action) {
+    const path = pathOf(action.workflow);
+    this.pages[path] = write({ path, text: this.page(action.workflow), action });
+  }
+  opener(target, workflow, stage, admit) {
+    const key = workflow + "/" + stage;
+    const model = this.model(target);
+    const listed = model.on?.workflow_call?.from ?? [];
+    requireEdit(Array.isArray(listed), "invalid workflow_call.from");
+    const keys = listed.map((entry) => typeof entry === "string" ? entry : entry.flow + "/" + entry.step);
+    const from = model["input-from"] ?? [
+      ...keys,
+      ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name),
+      ...model.on && Object.hasOwn(model.on, "workflow_dispatch") ? ["person"] : []
+    ];
+    if (from.includes(key) !== admit || !model["input-from"] && admit) {
+      const keep = from.filter((entry) => entry !== key);
+      this.field({ kind: "io", workflow: target, from: admit ? [...keep, key] : keep });
+    }
+    if (!model.on || keys.includes(key) === admit) return;
+    const page = this.page(target);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const on = rows.findIndex((line) => /^on:/.test(line));
+    const find = (start, indent, pattern) => {
+      const end = blockEnd(rows, start, indent);
+      return rows.findIndex((line, i) => i > start && i < end && pattern.test(line));
+    };
+    const call = find(on, 0, /^  workflow_call:/);
+    const openers = call < 0 ? -1 : find(call, 2, /^    from:/);
+    const pair = ["      - flow: " + workflow, "        step: " + stage];
+    if (call < 0) {
+      rows[on] = "on:";
+      rows.splice(on + 1, 0, "  workflow_call:", "    from:", ...pair);
+    } else if (openers < 0) {
+      rows[call] = "  workflow_call:";
+      rows.splice(call + 1, 0, "    from:", ...pair);
+    } else if (/^    from: +\[/.test(rows[openers])) {
+      const remaining = keys.filter((who) => who !== key);
+      if (admit) remaining.push(key);
+      rows[openers] = "    from: [" + remaining.map((who) => JSON.stringify(who)).join(", ") + "]";
+    } else if (admit) {
+      rows.splice(blockEnd(rows, openers, 4), 0, ...pair);
+    } else if (keys.length === 1) {
+      const onlyCallKey = Object.keys(model.on.workflow_call).length === 1;
+      const first = onlyCallKey ? call : openers;
+      rows.splice(first, blockEnd(rows, openers, 4) - first);
+      if (onlyCallKey && Object.keys(model.on).length === 1) rows[on] = "on: {}";
+    } else {
+      const end = blockEnd(rows, openers, 4);
+      const entries = [];
+      for (let i = openers + 1; i < end; i++) if (/^      - /.test(rows[i])) entries.push(i);
+      requireEdit(entries.length === keys.length, "cannot locate workflow_call.from entries");
+      const first = entries[keys.indexOf(key)];
+      rows.splice(first, blockEnd(rows, first, 6) - first);
+    }
+    this.pages[pathOf(target)] = rows.join(newline);
+  }
+  link(action, state) {
+    const { workflow, stage, to } = action;
+    const linking = action.kind === "link";
+    if (linking) {
+      name(to);
+      requireEdit(
+        to !== workflow && (!state.calls || state.calls === to),
+        "unlink the existing target first"
+      );
+      this.opener(to, workflow, stage, true);
+    } else if (state.calls) this.opener(state.calls, workflow, stage, false);
+    this.field(linking ? { ...action, kind: "call" } : { kind: "call", workflow, stage, none: true });
+    this.section(workflow, stage, (_, heading, body) => {
+      const rows = body.split("\n");
+      for (const { index } of clauses(body).filter((c) => c.key === "hands to").reverse())
+        rows.splice(index, rows[index + 1] === "" ? 2 : 1);
+      const kept = rows.join("\n");
+      if (!linking) return heading + kept;
+      const clause = `- **hands to:** Open a card in ${to} (\`${to}\`). ${action.wait ? "Wait for its result." : "Do not wait for it."}
+
+`;
+      return heading + kept + clause;
+    });
+  }
+  route(workflow, edge, destination) {
+    const transitions = this.model(workflow).lines.filter((line) => line.kind === "transition");
+    const at = transitions.findIndex(
+      (line) => line.from === edge.from && line.to === edge.to && line.label === edge.label
+    );
+    requireEdit(at >= 0, "incoming result disappeared");
+    this.item(
+      workflow,
+      "transitions",
+      at,
+      (rows) => rows.map((row) => row.slice(6).startsWith("to:") ? row.slice(0, 6) + "to: " + destination : row)
+    );
+  }
+  remove(action, model, state) {
+    const { workflow, stage, routes, hand } = action;
+    requireEdit(
+      hand === null || hand !== stage && model.stages.some((s) => s.name === hand && !s.calls),
+      "choose a surviving stage without a hand-off"
+    );
+    requireEdit(!state.initial && !state.terminal, "cannot delete an initial or terminal stage");
+    const names = model.stages.map((s) => s.name);
+    const at = names.indexOf(stage);
+    const destination = (key) => {
+      const to = routes?.[key];
+      requireEdit(names.includes(to) && to !== stage, "missing destination for " + key);
+      return to;
+    };
+    requireEdit(
+      destination("order:" + names[at - 1]) === names[at + 1],
+      "order must lead to surviving successor"
+    );
+    if (state.calls) {
+      const rows = this.page(workflow).split(/\r?\n/);
+      const [first, last] = itemRange(rows, "states", at);
+      const withAt = rows.findIndex((line, i) => i >= first && i < last && line.slice(6).startsWith("with:"));
+      const passed = [];
+      if (withAt >= 0) {
+        passed.push("      " + rows[withAt].slice(6));
+        for (let i = withAt + 1; i < last; i++) {
+          if (rows[i].trim() && !rows[i].trimStart().startsWith("#") && !rows[i].startsWith("        "))
+            break;
+          passed.push(rows[i]);
+        }
+      }
+      this.link({ kind: "unlink", workflow, stage }, state);
+      if (hand) {
+        this.apply({
+          kind: "link",
+          workflow,
+          stage: hand,
+          to: state.calls,
+          wait: state.wait,
+          on: state["on-result"]
+        });
+        if (passed.length) this.item(workflow, "states", names.indexOf(hand), (rows2) => [...rows2, ...passed]);
+      }
+    }
+    for (const edge of model.lines.filter((line) => line.kind === "transition" && line.to === stage))
+      this.route(workflow, edge, destination("result:" + edge.from + ":" + edge.label));
+    for (const s of model.stages) {
+      if (s["feedback-to"] === stage)
+        this.field({ kind: "back-to", workflow, stage: s.name, to: destination("return:" + s.name) });
+      if (s["on-result"]?.some((item) => item.endsWith("=" + stage))) {
+        const on = s["on-result"].map((item) => {
+          const [result, to] = item.split("=");
+          return to === stage ? result + "=" + destination("answer:" + s.name + ":" + result) : item;
+        });
+        this.field({ kind: "call", workflow, stage: s.name, to: s.calls, wait: s.wait, on });
+      }
+    }
+    this.item(workflow, "states", at, () => []);
+    this.section(workflow, stage, () => "");
+    const transitions = model.lines.filter((e) => e.kind === "transition");
+    for (let i = transitions.length - 1; i >= 0; i--)
+      if (transitions[i].from === stage) this.item(workflow, "transitions", i, () => []);
+    if (transitions.length && transitions.every((edge) => edge.from === stage))
+      this.patch(workflow, /^  transitions:[ \t]*$/m, () => "  transitions: []");
+  }
+  apply(action) {
+    const { workflow, stage, kind } = action;
+    this.page(workflow);
+    if (legacy.has(kind)) {
+      this.field(kind === "io" && action.from?.length === 0 ? { ...action, from: void 0 } : action);
+      return;
+    }
+    name(stage);
+    if (kind === "make") {
+      const title = oneLine(action.title), first = oneLine(action.firstTitle);
+      requireEdit(stage !== "done", "first stage cannot also be done");
+      this.field({ kind: "add", workflow });
+      this.patch(workflow, /name: start/, () => "name: " + stage + "\n      title: " + JSON.stringify(first));
+      this.patch(workflow, /### `start`/, () => "### `" + stage + "`");
+      this.patch(workflow, /^# .*$/m, () => "# " + title);
+      this.patch(workflow, /^entity-type:/m, () => "title: " + JSON.stringify(title) + "\nentity-type:");
+      return;
+    }
+    const model = this.model(workflow);
+    if (kind === "insert") {
+      requireEdit(action.reach?.length, "name incoming results");
+      this.field({ ...action, kind: "stage" });
+      for (const result of action.reach) {
+        const edges = model.lines.filter(
+          (e) => e.kind === "transition" && e.from === result.from && e.label === result.label
+        );
+        requireEdit(edges.length === 1, "incoming result missing or ambiguous");
+        this.route(workflow, edges[0], stage);
+      }
+      return;
+    }
+    const state = model.stages.find((s) => s.name === stage);
+    requireEdit(state, "step gone");
+    if (kind === "title") {
+      const line = "      title: " + JSON.stringify(oneLine(action.text));
+      this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
+        const at = rows.findIndex((row) => row.slice(6).startsWith("title:"));
+        if (at < 0) rows.splice(1, 0, line);
+        else rows[at] = rows[at].slice(0, 6) + line.slice(6);
+        return rows;
+      });
+    } else if (kind === "how") {
+      requireEdit(typeof action.text === "string" && action.text.trim(), "expected stage instructions");
+      this.section(workflow, stage, (_, head, body) => {
+        const kept = clauses(body).map(({ row }) => row + "\n");
+        return head + "\n" + action.text.replace(/\r\n?/g, "\n") + "\n\n" + kept.join("") + (kept.length ? "\n" : "");
+      });
+    } else if (kind === "link" || kind === "unlink") this.link(action, state);
+    else if (kind === "delete") this.remove(action, model, state);
+    else throw Error("unknown action");
+  }
+};
+function changedPages(before, after) {
+  return Object.fromEntries(Object.entries(after).filter(([path, text]) => text !== before[path]));
+}
+function batch({ pages, actions }) {
+  requireEdit(
+    pages && typeof pages === "object" && !Array.isArray(pages) && Array.isArray(actions),
+    "invalid edit request"
+  );
+  const docs = new DocumentSet(pages);
+  for (const [index, action] of actions.entries()) {
+    try {
+      docs.apply(action);
+      for (const [path, text] of Object.entries(docs.pages)) {
+        if (text !== pages[path]) read({ path, text });
+      }
+    } catch (error) {
+      throw Error(index + ": " + error.message);
+    }
+  }
+  return { pages: changedPages(pages, docs.pages) };
+}
+export {
+  batch,
+  changedPages
+};
