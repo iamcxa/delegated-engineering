@@ -196,7 +196,7 @@ async function syncScratch(t, states = {}) {
     })
   })
   const scope = (...walks) => `## Scope\n\n${walks.map(w => `Walk: agent | ${w}`).join('\n')}\n`
-  const report = (n) => `## Stage Report: verify\n\n${['a', 'b'].slice(0, n).map(c => `Walk run: agent | v1 | proof | ${c}`).join('\n')}\n`
+  const report = (n) => `## Stage Report: verify\n\nVerdict: PASSED\n${['a', 'b'].slice(0, n).map(c => `Walk run: agent | v1 | proof | ${c}`).join('\n')}\n`
   const task = (name, yaml, body = '') => writeFileSync(join(base.cards, name), `---\n${yaml}\n---\n\n${body}`)
   const fixture = {
     ...base,
@@ -236,7 +236,7 @@ function fillTasks({ task, scope, report }) {
   task('t1.md', "status: build\nmap: [s-build]\npr:")
   task('t2.md', 'status: done\nmap: [s-merged-walked]\npr: pr-merge:5', scope('a', 'b') + report(2))
   task('t3.md', 'status: learn\nmap: [s-merged-unwalked]\npr: pr-merge:6', scope('a', 'b') + report(1))
-  task('t4.md', 'status: done\nmap: [s-tried]\npr: pr-merge:7\ncaptain_tried: yes', scope('a') + report(1))
+  task('t4.md', 'status: done\nmap: [s-tried]\npr: pr-merge:7\ncaptain_tried: yes', '## Scope\nWalk: user | a\n' + report(1).replace('Walk run: agent', 'Walk run: user'))
   task('t5.md', 'status: done\nmap: [s-two]\npr: pr-merge:8', scope('a') + report(1))
   task('t6.md', 'status: build\nmap: [s-two]')
   task('t7.md', 'status: build\nmap: [s-done, s-person, s-high, s-waiting]')
@@ -250,7 +250,7 @@ test('sync gives each linked leaf card the state its task records say, and lists
   console.log('de blueprint sync --apply (exit %d)\n%s', result.status, result.stdout)
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(['s-build', 's-merged-walked', 's-merged-unwalked', 's-tried', 's-two', 's-scope'].map(f.state),
-    ['in-progress', 'agent-observed', 'in-progress', 'person-observed', 'in-progress', null])
+    ['in-progress', 'evidence-observed', 'in-progress', 'person-observed', 'in-progress', null])
   assert.deepEqual(sections(result.stdout)['缺走查'], [{ id: 't3', ran: 1, walks: 2 }])
 })
 
@@ -284,7 +284,7 @@ test('sync takes the least advanced state of the tasks that share a card', async
   assert.equal(f.state('s-two'), 'in-progress')
   f.task('t6.md', 'status: done\nmap: [s-two]\npr: pr-merge:9', f.scope('a') + f.report(1))
   assert.equal(f.sync('--apply').status, 0)
-  assert.equal(f.state('s-two'), 'agent-observed')
+  assert.equal(f.state('s-two'), 'evidence-observed')
 })
 
 test('sync never lowers done or person-observed, and lists a parent, a missing card and an unexplained hand-set state', async t => {
@@ -333,10 +333,10 @@ test('sync does not count a none run, a run of another criterion, or a repeated 
   const merged = 'status: done\npr: pr-merge:9\nmap: '
   f.task('none-run.md', merged + '[s-nowalk]', f.scope('preview') + '## Stage Report: verify\n\nWalk run: none | no walk was made | preview\n')
   f.task('other.md', merged + '[s-nowalk-run]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: agent | v2 | proof | preview\nWalk run: agent | v2 | proof | preview\n')
-  f.task('real.md', merged + '[s-badwalk]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nWalk run: agent | v2 | proof | preview\nWalk run: agent | v2 | proof | apply\n')
+  f.task('real.md', merged + '[s-badwalk]', f.scope('preview', 'apply') + '## Stage Report: verify\n\nVerdict: PASSED\nWalk run: agent | v2 | proof | preview\nWalk run: agent | v2 | proof | apply\n')
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'evidence-observed'])
   assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['none-run', 'other'])
 })
 
@@ -346,12 +346,12 @@ test('sync counts a Walk run line exactly as de check walk does, so a blank vers
   const verify = lines => '## Stage Report: verify\n\n' + lines + '\n'
   f.task('blank.md', merged + '[s-nowalk]', f.scope('preview') + verify('Walk run: agent |   |   | preview'))
   f.task('half.md', merged + '[s-nowalk-run]', f.scope('preview') + verify('Walk run: agent | v2 |   | preview'))
-  f.task('full.md', merged + '[s-badwalk]', f.scope('preview') + verify('Walk run: agent | v2 | proof | preview'))
+  f.task('full.md', merged + '[s-badwalk]', f.scope('preview') + verify('Verdict: PASSED\nWalk run: agent | v2 | proof | preview'))
   const checked = ['blank', 'half', 'full'].map(name => f.run(de, 'check', 'walk', join(f.cards, name + '.md')).status)
   assert.deepEqual(checked, [1, 1, 0])
   const result = f.sync('--apply')
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'agent-observed'])
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk'].map(f.state), ['in-progress', 'in-progress', 'evidence-observed'])
   assert.deepEqual(ids(sections(result.stdout)['缺走查']), ['blank', 'half'])
 })
 
@@ -394,4 +394,52 @@ test('sync decides from the snapshot its write uses, so another edit between its
     assert.equal(result.status, 0, result.stderr)
     assert.equal(f.state('s-build'), other)
   }
+})
+
+test('sync distinguishes verification evidence from the person trying it', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\nmap: '
+  const passed = '## Stage Report: verify\nVerdict: PASSED\n'
+  f.task('internal.md', merged + '[s-nowalk]', '## Scope\nWalk: none (internal)\n' + passed)
+  f.task('agent.md', merged + '[s-merged-walked]', f.scope('a') + f.report(1))
+  f.task('old.md', merged + '[s-nowalk-run]', '## Scope\nNo walk recorded.\n' + passed)
+  f.task('quoted.md', merged + '[s-badwalk]', '## Scope\nWalk: none (internal)\n## Stage Report: verify\n```\nVerdict: PASSED\n```\n')
+  f.task('user.md', merged + '[s-tried]', '## Scope\nWalk: user | a\n' + passed + 'Walk run: user | v1 | proof | a\n')
+  const result = f.sync('--apply')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(['s-nowalk', 's-merged-walked', 's-nowalk-run', 's-badwalk', 's-tried'].map(f.state),
+    ['evidence-observed', 'evidence-observed', 'in-progress', 'in-progress', 'agent-observed'])
+})
+
+test('sync requires the current verify verdict before either type of observation', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\nmap: '
+  const agent = f.scope('a') + '## Stage Report: verify\nWalk run: agent | v1 | proof | a\n'
+  f.task('old-agent.md', merged + '[s-nowalk]', agent + 'Verify passed on the head.\n')
+  f.task('old-user.md', merged + '[s-nowalk-run]', '## Scope\nWalk: user | a\n## Stage Report: verify\nPASSED at 1234567\nWalk run: user | v1 | proof | a\n')
+  f.task('rejected.md', merged + '[s-badwalk]', agent + 'Verdict: REJECTED\n')
+  f.task('current.md', merged + '[s-merged-walked]', agent + 'Verdict: PASSED at 1234567\n')
+  assert.equal(f.sync('--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk', 's-merged-walked'].map(f.state),
+    ['in-progress', 'in-progress', 'in-progress', 'evidence-observed'])
+})
+
+test('sync a selected task respects shared links and leaves unrelated slices alone', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\nmap: '
+  const passed = '## Stage Report: verify\nVerdict: PASSED\n'
+  f.task('selected.md', merged + '[s-two, s-nowalk]', '## Scope\nWalk: none (internal)\n' + passed)
+  f.task('shared.md', 'status: build\nmap: [s-two]')
+  f.task('unrelated.md', merged + '[s-nowalk-run]', '## Scope\nWalk: none (internal)\n' + passed)
+  assert.equal(f.sync('--task', 'selected', '--apply').status, 0)
+  assert.deepEqual(['s-two', 's-nowalk', 's-nowalk-run'].map(f.state), ['in-progress', 'evidence-observed', null])
+})
+
+test('a recorded owner try remains the strongest evidence on older merged tasks', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\ncaptain_tried: yes\nmap: '
+  f.task('missing.md', merged + '[s-nowalk]', '## Scope\nWalk: user | a\n## Stage Report: verify\nVerdict: PASSED\n')
+  f.task('rejected.md', merged + '[s-nowalk-run]', '## Scope\nWalk: user | a\n## Stage Report: verify\nVerdict: REJECTED\nWalk run: user | v1 | proof | a\n')
+  assert.equal(f.sync('--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run'].map(f.state), ['person-observed', 'person-observed'])
 })
