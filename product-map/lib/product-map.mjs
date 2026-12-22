@@ -145,7 +145,7 @@ export function projectedNoteMeta(shape) {
   if (shape.id === projectedId) return meta
 }
 
-const states = new Set([null, 'no-acceptance-method', 'incomplete', 'agent-observed', 'person-observed', 'not-started', 'in-progress', 'waiting', 'done'])
+const states = new Set([null, 'no-acceptance-method', 'incomplete', 'agent-observed', 'evidence-observed', 'person-observed', 'not-started', 'in-progress', 'waiting', 'done'])
 const validId = (id) => typeof id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)
 const validText = (text) => typeof text === 'string' && text.trim().length > 0
 
@@ -750,7 +750,7 @@ export function cardStatus(cards, children, id, seen = new Set()) {
     return 'not-started'
   }
   const state = cards.get(id)?.state
-  if (state === 'done' || state === 'person-observed') return 'done'
+  if (state === 'done' || state === 'evidence-observed' || state === 'person-observed') return 'done'
   if (state === 'waiting' || state === 'agent-observed') return 'waiting'
   return state === 'in-progress' ? 'in-progress' : 'not-started'
 }
@@ -773,7 +773,7 @@ export function readEdit(model, records, input) {
   const cardType = types.get(cardId)
   const proposed = form && plan !== undefined ? mergePlan(card.plan, plan, cardType) : card.plan
   if (form && plan !== undefined && proposed !== undefined) validatePlan(proposed, cardType)
-  if (state !== undefined && (!['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed'].includes(state) || (validateProductMap(model, { allowBroken: true }).children.get(cardId)?.size ?? 0) > 0)) throw new ProductMapError('invalid-state', 'Invalid status', 422)
+  if (state !== undefined && (!['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'evidence-observed', 'person-observed'].includes(state) || (validateProductMap(model, { allowBroken: true }).children.get(cardId)?.size ?? 0) > 0)) throw new ProductMapError('invalid-state', 'Invalid status', 422)
   const stateChanged = state !== undefined && state !== card.state
   const planChanged = !samePlan(card.plan, proposed)
   const milestonesChanged = milestones !== undefined && JSON.stringify(milestones) !== JSON.stringify(card.milestones)

@@ -282,10 +282,10 @@ test('the same add twice leaves one card, and the same key with other text is re
   assert.equal(placed.length, 1)
 })
 
-const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed']
-const STATUS = { 'not-started': 'not-started', 'in-progress': 'in-progress', waiting: 'waiting', done: 'done', 'agent-observed': 'waiting', 'person-observed': 'done' }
+const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'evidence-observed', 'person-observed']
+const STATUS = { 'not-started': 'not-started', 'in-progress': 'in-progress', waiting: 'waiting', done: 'done', 'agent-observed': 'waiting', 'evidence-observed': 'done', 'person-observed': 'done' }
 
-test('edit --state sets each of the six states on a leaf through the running service', async () => {
+test('edit --state sets each supported state on a leaf through the running service', async () => {
   for (const state of STATES) {
     const card = (await apply(main.service, main.mapFile, 'show', '--card', 's1')).out.card
     const revision = cardOf(main.mapFile, 's1').revision ?? 0

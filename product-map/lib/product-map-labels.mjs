@@ -90,6 +90,7 @@ export const LABELS = {
   'state.no-acceptance-method': { 'zh-TW': '還沒有驗法', en: 'No check yet' },
   'state.incomplete': { 'zh-TW': '有驗法、還沒做到', en: 'Checked, not done' },
   'state.agent-observed': { 'zh-TW': '代理回報做到', en: 'Agent reported done' },
+  'state.evidence-observed': { 'zh-TW': '由驗證證據判定完成', en: 'Done on verification evidence' },
   'state.person-observed': { 'zh-TW': '人看到了', en: 'Person observed' },
 
   'workload.overCompact': { 'zh-TW': '⚠ {sum} / {appetite} 分', en: '⚠ {sum} / {appetite} min' },
