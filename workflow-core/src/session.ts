@@ -185,6 +185,7 @@ export class FlowSession {
   private loads = 0;
   private conflicts = new WeakMap<FlowAction, string>();
   private beforeConflict?: FlowWorkflow[];
+  private refreshBeforeSave?: FlowWorkflow[];
 
   conflict(index: number) { return this.conflicts.get(this.draft[index]); }
   keepEdit(index: number) {
@@ -267,7 +268,7 @@ export class FlowSession {
   }
   private setDraft(draft: FlowAction[], patch: Partial<FlowUi> = {}) {
     this.draft = settle(this.base, draft).kept;
-    this.ui = { ...this.ui, confirmDiscard: false, ...patch, save: null };
+    this.ui = { ...this.ui, confirmDiscard: false, ...patch, save: this.beforeConflict && this.ui.save?.state === 'stale' ? this.ui.save : null };
     if (!this.draft.length) this.ui = { ...this.ui, draftOpen: false };
     this.fix();
     this.changed();
@@ -285,6 +286,7 @@ export class FlowSession {
       const previous = this.beforeConflict;
       this.read = read;
       this.failed = false;
+      this.refreshBeforeSave = undefined;
       const { kept, model } = settle(this.base, this.draft);
       // A draft that leaves the pages as they are was written already, by this screen or by someone else.
       this.draft = same(model, this.base) ? [] : kept;
@@ -499,13 +501,27 @@ export class FlowSession {
   revert(index: number) { if (!this.locked) this.setDraft(this.draft.filter((_, at) => at !== index)); }
   askDiscard() { if (this.draft.length && !this.locked) this.set({ confirmDiscard: true, draftOpen: true }); }
   keep() { this.set({ confirmDiscard: false }); }
-  discard() { if (!this.locked) this.setDraft([], { sel: null }); }
-  dismiss() { this.set({ save: null }); }
+  discard() {
+    if (this.locked) return;
+    if (this.beforeConflict) {
+      this.refreshBeforeSave = this.beforeConflict;
+      this.beforeConflict = undefined;
+    }
+    this.setDraft([], { sel: null });
+  }
+  dismiss() { if (!this.beforeConflict) this.set({ save: null }); }
 
   // The one write of this screen. All of a draft is written or none of it: the server puts every
   // page back when the tool refuses one change. An answer that never arrives proves neither, so
   // the pages are read again.
   async save() {
+    if (this.refreshBeforeSave && this.canSave) {
+      this.beforeConflict = this.refreshBeforeSave;
+      this.set({ busy: true });
+      const fresh = await this.load();
+      this.set({ busy: false });
+      if (!fresh) return;
+    }
     const digests = this.digests;
     if (!this.canSave || !digests) return;
     const changes = this.draft, lines = this.lines.map(line => line.text), pages = this.draftPages;

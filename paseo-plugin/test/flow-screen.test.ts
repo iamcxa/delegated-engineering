@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmod, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { graphOf, layoutOf, boardOf } from '../shared/workflow-core/model.ts';
 import { FlowSession, applyAction, nameError, type FlowRpc } from '../shared/workflow-core/session.ts';
 import type { FlowAction, FlowReadResult, FlowSaveResult, FlowWorkflow } from '../shared/flow.ts';
-import { byHand, byId, de, fivePages, ids, installedAt, loadView, panelServer, pluginFolder, readable, scratch, tree, walk } from './flow-harness.ts';
+import { byHand, byId, de, fivePages, ids, installedAt, loadView, panelServer, pluginFolder, realDe, readable, scratch, tree, walk } from './flow-harness.ts';
 
 type Shown = Extract<FlowReadResult, { state: 'shown' }>;
 const command = /\bde\s+flow\b|--[a-z]/;
@@ -344,6 +345,132 @@ test('a name the tool would refuse is refused on the screen', () => {
   assert.equal(nameError('release', [], '流程'), '');
   for (const bad of ['', 'Bad Name', 'a_b', '-a']) assert.notEqual(nameError(bad, [], '流程'), '', bad);
   assert.notEqual(nameError('dev', ['dev'], '流程'), '');
+});
+
+test('screen name validation agrees with the real tool for workflows and stages', async t => {
+  const { root, folder } = await opened(t, root => { de(root, 'add', 'release'); });
+  const names = ['ab', 'a', 'check-2', '9lives', 'x9', 'true', 'false', 'yes', 'no', 'on', 'off', 'null', 'nan', 'inf', 'none', 'maybe', 'a--b', 'ab-', '2x'];
+  for (const [index, name] of names.entries()) {
+    const stage = spawnSync(realDe, ['flow', 'stage', 'add', 'release', name], { cwd: root }).status === 0;
+    assert.equal(nameError(name, [], '步驟') === '', stage, `stage ${name}`);
+    const project = join(folder, `names-${index}`);
+    await mkdir(project);
+    const workflow = spawnSync(realDe, ['flow', 'add', name], { cwd: project }).status === 0;
+    assert.equal(nameError(name, [], '流程') === '', workflow, `workflow ${name}`);
+  }
+});
+
+test('a lost save answer keeps only changes that did not land', async t => {
+  const { server, root } = await opened(t, fivePages);
+  const { session, press, pick } = await screen({ read: server.read, save: async () => {
+    de(root, 'loop', 'dev', 'verify', '--rounds', '3');
+    throw new Error('lost');
+  } });
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '3');
+  await pick('on-limit', 'ask');
+  await press('draft-save');
+  assert.deepEqual(session.draft.map(action => action.kind), ['on-limit']);
+  assert.equal(session.stage?.rounds, '3');
+  assert.equal(session.canSave, true);
+});
+
+for (const action of ['undo', 'edit'] as const) {
+  test(`stale save keeps reload and conflicts after ${action}`, async t => {
+    const { root, session, press, pick, count } = await opened(t, fivePages);
+    session.openFlow('dev', 'verify');
+    await pick('rounds', '3');
+    await pick('on-limit', 'ask');
+    de(root, 'loop', 'dev', 'verify', '--rounds', '5', '--on-limit', 'close-rejected');
+    const changed = await pages(root);
+    await press('draft-save');
+    await session.save();
+    assert.deepEqual(await pages(root), changed);
+    if (action === 'undo') await press('undo-0');
+    else await pick('rounds', '4');
+    assert.equal(count('draft-reload'), 1);
+    assert.equal(session.canSave, false);
+    await press('draft-reload');
+    assert.notEqual(session.conflict(0), undefined);
+    assert.equal(session.canSave, false);
+    await session.save();
+    assert.deepEqual(await pages(root), changed);
+  });
+}
+
+test('discarding a stale draft allows a new edit to save after a fresh read', async t => {
+  const { root, session, press, pick } = await opened(t, fivePages);
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '3');
+  de(root, 'loop', 'dev', 'verify', '--rounds', '5');
+  await press('draft-save');
+  await press('draft-discard');
+  session.openFlow('review', 'intake');
+  session.setGate(true);
+  assert.equal(session.canSave, true);
+  await press('draft-save');
+  assert.equal(session.draft.length, 0);
+  assert.equal(JSON.parse(de(root, 'show', '--json', 'dev')).workflows[0].stages.find((s: {name: string}) => s.name === 'verify').rounds, 5);
+});
+
+test('discard before conflict reread refreshes before writing a new draft', async t => {
+  const { root, server } = await opened(t, fivePages);
+  let reads = 0;
+  let unavailable = false;
+  const { session, press, pick } = await screen({ read: () => {
+    reads++;
+    return unavailable ? Promise.reject(new Error('unavailable')) : server.read();
+  }, save: server.save });
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '3');
+  de(root, 'loop', 'dev', 'verify', '--rounds', '5');
+  await press('draft-save');
+  session.discard();
+  session.openFlow('review', 'intake');
+  session.setGate(true);
+  assert.equal(session.canSave, true);
+  const before = reads;
+  unavailable = true;
+  await press('draft-save');
+  assert.equal(reads, before + 1);
+  assert.equal(session.locked, true);
+  assert.equal(session.draft.length, 1);
+  unavailable = false;
+  await press('flow-retry');
+  await press('draft-save');
+  assert.equal(session.draft.length, 0);
+  assert.equal(JSON.parse(de(root, 'show', '--json', 'dev')).workflows[0].stages.find((s: {name: string}) => s.name === 'verify').rounds, 5);
+});
+
+test('a new edit after discarding a refused draft cannot overwrite an unseen change', async t => {
+  const { root, session, press, pick } = await opened(t, fivePages);
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '4');
+  de(root, 'loop', 'dev', 'verify', '--rounds', '5');
+  await press('draft-save');
+  session.discard();
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '3');
+  await press('draft-save');
+  assert.equal(JSON.parse(de(root, 'show', '--json', 'dev')).workflows[0].stages.find((s: {name: string}) => s.name === 'verify').rounds, 5);
+  assert.notEqual(session.conflict(0), undefined);
+  assert.equal(session.canSave, false);
+});
+
+test('undoing the last stale item leaves a reload before a new edit', async t => {
+  const { root, session, press, pick, count } = await opened(t, fivePages);
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '4');
+  de(root, 'loop', 'dev', 'verify', '--rounds', '5');
+  await press('draft-save');
+  await press('undo-0');
+  session.dismiss();
+  assert.equal(count('draft-reload'), 1);
+  await pick('rounds', '3');
+  assert.equal(count('draft-reload'), 1);
+  await press('draft-reload');
+  assert.notEqual(session.conflict(0), undefined);
+  assert.equal(session.canSave, false);
 });
 
 test('a pending save locks the draft and sends the digests of both touched pages once', async t => {
