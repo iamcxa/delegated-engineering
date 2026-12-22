@@ -149,8 +149,6 @@ class Practice(unittest.TestCase):
         self.transcript_with_reply()
         with patch("practice.start_worker"):
             self.call["session_id"] = "another"
-            self.assertEqual(self.submit(), "")
-            self.call["session_id"] = "session"
             output = self.submit()
             for line in lines:
                 self.assertIn(line, output)
@@ -166,6 +164,38 @@ class Practice(unittest.TestCase):
             practice.undo(practice.common_directory(worktree))
             practice.undo(practice.common_directory(worktree))
         self.assertEqual((self.directory / "lines.md").read_text(), lines[0] + "\n")
+
+    def test_intervening_user_rows_and_system_tag(self):
+        for rows in (("<command-name>/model</command-name>", "<local-command-stdout>Set model</local-command-stdout>"), ("[Request interrupted by user]",)):
+            self.transcript_with_reply()
+            with self.transcript.open("a") as file:
+                for text in rows:
+                    file.write(json.dumps({"type": "user", "message": {"content": text}}) + "\n")
+            self.assertEqual(practice.last_assistant(str(self.transcript), self.transcript.stat().st_size, "A correction"), "First reply")
+        self.call["prompt"] = "<paseo-system kind='agent-finished'>Done</paseo-system>"
+        with patch("practice.start_worker") as spawn:
+            self.submit()
+        spawn.assert_not_called()
+
+    def test_judged_command_and_term_lose_markup(self):
+        for raw, expected in [("Run `make check`.", "Run make check."), ('Use "card".', "Use card.")]:
+            reply = subprocess.CompletedProcess([], 0, json.dumps({"subtype": "success", "result": raw}))
+            with patch("practice.subprocess.run", return_value=reply):
+                self.assertEqual(practice.judge("Correction", "Reply"), expected)
+
+    def test_first_message_shows_project_notice_without_consuming_it(self):
+        practice.append_line(self.directory, "old", "Use short headings.")
+        with patch("practice.start_worker"):
+            self.call["prompt"] = "<paseo-system>notice</paseo-system>"
+            self.assertEqual(self.submit(), "")
+            self.assertEqual(len(practice.pending(self.directory)), 1)
+            self.call["prompt"] = "A correction"
+            self.assertIn("undo", self.submit())
+            self.assertEqual(len(practice.pending(self.directory)), 1)
+            self.transcript_with_reply()
+            self.assertIn("undo", self.submit())
+            self.assertEqual(practice.pending(self.directory), [])
+            self.assertEqual(self.submit(), "")
 
     def test_worker_decline_and_error_do_not_append_or_log_message(self):
         self.transcript_with_reply()

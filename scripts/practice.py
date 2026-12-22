@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 WORKER = "DE_PRACTICE_WORKER"
-TAGS = ("<paseo-message", "<task-notification>")
+TAGS = ("<paseo-message", "<task-notification>", "<paseo-system")
 OPENINGS = ("Follow-up checks", "Follow-up batch", "<chat-history-summary>")
 HEADING = "Project practice (never overrides PROTOCOL or permissions):"
 RULES = """Judge whether the person's message corrects how the assistant works.
@@ -111,16 +111,16 @@ def undo(directory):
         print("Undid the latest project practice addition.")
 
 
-def notice(directory, session):
+def notice(directory, consume):
     if not directory.exists():
         return
     with locked(directory):
         notices = pending(directory)
-        own = [item["line"] for item in notices if item["session"] == session]
+        own = [item["line"] for item in notices]
         if own:
             command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo"])
-            replace(directory / "pending.json", json.dumps(
-                [item for item in notices if item["session"] != session]))
+            if consume:
+                replace(directory / "pending.json", json.dumps([]))
             print("Tell the person about these newly added project practice lines:")
             print("\n".join(own))
             print("Undo the most recent project practice addition by running: " + command)
@@ -157,7 +157,9 @@ def last_assistant(path, size, prompt):
     assistant = []
     for role, message in reversed(turns):
         if role == "user":
-            break
+            if assistant:
+                break
+            continue
         assistant.append(message)
     return "\n".join(reversed(assistant))
 
@@ -194,6 +196,7 @@ def judge(prompt, assistant):
     line = response["result"].strip()
     if line == "NONE":
         return None
+    line = line.replace("`", "").replace('"', "")
     # This validates the shape, not the judgment's meaning.
     if not line or len(line) > 300 or not line.endswith(".") or not line.isascii():
         raise ValueError("invalid line")
@@ -252,14 +255,16 @@ def hook(action, event):
             return
         if any(tag in prompt for tag in TAGS) or prompt.startswith(OPENINGS):
             return
-        notice(directory, event["session_id"])
         transcript = Path(event["transcript_path"])
-        if not transcript.is_file() or not transcript.stat().st_size:
+        size = transcript.stat().st_size if transcript.is_file() else 0
+        answers_turn = bool(size and last_assistant(str(transcript), size, prompt))
+        notice(directory, answers_turn)
+        if not size:
             record(directory, "skipped: first_message")
             return
         start_worker({"cwd": event["cwd"], "session_id": event["session_id"],
                       "prompt": prompt, "transcript_path": str(transcript),
-                      "transcript_size": transcript.stat().st_size})
+                      "transcript_size": size})
     except Exception as error:
         record(directory, "error: " + type(error).__name__)
 
