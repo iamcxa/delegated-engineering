@@ -114,6 +114,7 @@ jobs:
               product-map/*) map=true; blueprint=true ;;
               blueprint-plugin/*) panes=true ;;
               paseo-plugin/*) plugin=true ;;
+              workflow-core/*) plugin=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
           for suite in adr watcher map blueprint plugin panes; do
@@ -218,6 +219,8 @@ jobs:
           npm ci --prefix paseo-plugin
           npm test --prefix paseo-plugin
           npm run typecheck --prefix paseo-plugin
+          npm test --prefix workflow-core
+          node workflow-core/build.mjs --check
   panes:
     needs: changes
     if: needs.changes.outputs.panes == 'true'
