@@ -80,7 +80,7 @@ export function allWorkflows(models,{T,esc,button,canMake,dirty}) {
     });
     return `<section class="fbox">${tag}<h2><button class="fcard" data-act="flow" data-arg="${esc(f)}" title="${title}"><span class="fname">${title}</span><span class="dim" aria-hidden="true">›</span></button></h2>${rows.join('')}${links.join('')}</section>`;
   }
-  return `<div class="flows"><svg aria-hidden="true"></svg>${columns.map(col => '<div class="fcol">'+col.map(box).join('')+'</div>').join('')}</div>`;
+  return `<div class="flows">${columns.map(col => '<div class="fcol">'+col.map(box).join('')+'</div>').join('')}<svg></svg></div>`;
 }
 
 export function layoutWorkflows(map) {
@@ -88,7 +88,9 @@ export function layoutWorkflows(map) {
   const steps = new Map([...map.querySelectorAll('.fstep')].map(el => [el.dataset.arg,el]));
   const column = el => columns.indexOf(el.closest('.fcol'));
   const svg = map.querySelector('svg');
-  map.classList.remove('mapped');
+  map.classList.remove('mapped','tracing');
+  svg.replaceChildren();
+  for (const el of map.querySelectorAll('.hot')) el.classList.remove('hot');
   if (map.parentElement.clientWidth <= 760) return;
   map.classList.add('mapped');
   // Each gutter reserves the two label strips and a lane per destination between them.
@@ -134,21 +136,59 @@ export function layoutWorkflows(map) {
     const across = over ? `V${over*12}H${end.x.get(target)}` : '';
     const d = `M${x} ${y}H${start.x.get(target)}${across}V${ty}H${tx}`;
     if (!groups.has(target)) groups.set(target,[]);
-    groups.get(target).push({d,source,label});
+    groups.get(target).push({d,source,target,label});
   }
   svg.innerHTML = '<defs><marker id="handoff" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>';
+  const routes = [];
   for (const group of groups.values()) {
     const paths = group.map(({d}) => `<path d="${d}"/>`).join('');
-    svg.insertAdjacentHTML('beforeend',`<g class="halo">${paths}</g><g class="routes">${paths}</g>`);
-    group.forEach(({source,label},i) => {
-      const path = svg.lastElementChild.children[i];
-      const highlight = () => path.classList.add('hot');
-      const refresh = () => path.classList.toggle('hot',[source,label].some(el => el.matches(':hover,:focus')));
-      for (const el of [source,label]) {
-        el.onpointerenter = el.onfocus = highlight;
-        el.onpointerleave = el.onblur = refresh;
-      }
-      refresh();
+    svg.insertAdjacentHTML('beforeend',`<g class="halo">${paths}</g><g class="routes">${paths}</g><g class="hits">${paths}</g>`);
+    const hits = svg.lastElementChild;
+    group.forEach((edge,i) => {
+      edge.path = hits.previousElementSibling.children[i];
+      const hit = edge.hit = hits.children[i];
+      hit.setAttribute('tabindex','0');
+      hit.setAttribute('role','img');
+      hit.setAttribute('aria-label',edge.source.title+' '+edge.label.title);
+      routes.push(edge);
     });
   }
+  traceRoutes(map,svg,routes,groups);
+}
+
+function traceRoutes(map,svg,routes,groups) {
+  const touching = new Map();
+  for (const edge of routes) {
+    for (const el of [edge.source,edge.target,edge.label,edge.hit]) {
+      if (!touching.has(el)) touching.set(el,new Set());
+      touching.get(el).add(edge);
+    }
+  }
+  let active = new Set(), focused;
+  function show(next = new Set()) {
+    if (!map.classList.contains('mapped') || (next.size===active.size && [...next].every(e => active.has(e)))) return;
+    for (const edge of active) {
+      for (const el of [edge.path,edge.label,edge.source,edge.target]) el.classList.remove('hot');
+    }
+    for (const edge of next) {
+      for (const el of [edge.path,edge.label,edge.source,edge.target]) el.classList.add('hot');
+    }
+    active = next;
+    map.classList.toggle('tracing',active.size>0);
+  }
+  for (const [el,edges] of touching) {
+    el.onfocus = () => { focused = edges; show(edges); };
+    el.onblur = () => { focused = undefined; show(); };
+    if (el.matches(':focus')) el.onfocus();
+  }
+  map.onpointermove = map.onpointerover = event => {
+    const el = event.target.closest('button,path');
+    const edges = touching.get(el);
+    if (!el?.matches('.hits path')) return show(edges ?? focused);
+    // A shared trunk sends the pointer event to only the topmost stroke.
+    const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    const group = groups.get([...edges][0].target);
+    show(new Set(group.filter(edge => edge.hit.isPointInStroke(point))));
+  };
+  map.onpointerleave = () => show(focused);
 }

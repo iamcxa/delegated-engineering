@@ -79,3 +79,16 @@ footer{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;
 .halo path{stroke:var(--bg);stroke-width:9}
 .routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}
 .routes path.hot{stroke-width:3}
+.mapped .fstep{position:relative;z-index:2}
+.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}
+.hits path:focus{outline:none}
+.tracing .routes path:not(.hot){opacity:.2}
+.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}
+.tracing .fstep:not(.hot) .ask{color:var(--dim)}
+.tracing .hand:not(.hot)::before{opacity:.2}
+.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}
+.tracing .hand.hot{background:var(--call);color:var(--card)}
+.tracing .hand.hot::before{height:3px}
+@media(prefers-reduced-motion:no-preference){
+  .routes path{transition:opacity .12s,stroke-width .12s}
+}

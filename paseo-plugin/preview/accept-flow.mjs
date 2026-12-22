@@ -1,4 +1,5 @@
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
+import {walkTracing} from './accept-trial.mjs';
 import {walkAll,walkLocked} from './accept-all.mjs';
 import {walkRestored} from './accept-restored.mjs';
 import assert from 'node:assert/strict';
@@ -27,6 +28,7 @@ try {
   const f=page.frameLocator('iframe'),act=(id)=>f.locator('[data-act="'+id+'"]').first();
   const openStep=async id=>f.locator('[data-act=step][data-arg="'+id+'"]').first().click();
   const saved=async()=>{await act('save').click();await f.locator('.state').filter({hasText:'Saved:'}).waitFor();};
+  await walkTracing({browser,check,out:process.env.FLOW_TRIAL_OUT});
   await walkLocked({browser,check});
   await walkAll({browser,url,check,out:process.env.FLOW_ALL_OUT});
   await page.goto(url);await openStep('build');
