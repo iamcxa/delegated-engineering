@@ -5,17 +5,150 @@ export function freeId(title,taken,fallback='step'){
   return id;
 }
 
-function summary(text) {
-  return text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s+|^\s*>\s?/gm, '')
-    .replace(/(`+)(.*?)\1/g, '$2')
-    .replace(/(\*\*|__|\*)(.*?)\1/g, '$2');
+const visibleSteps = model => model.allSteps.filter(s => !s.terminal || s.calls);
+
+export function workflowColumns(models) {
+  const names = Object.keys(models).sort();
+  const steps = new Map(names.map(f => [f,visibleSteps(models[f])]));
+  const targets = new Map(names.map(f => [f,steps.get(f).map(s => s.calls).filter(to => steps.get(to)?.length)]));
+  const incoming = new Map(names.map(f => [f,0]));
+  for (const list of targets.values()) for (const to of list) incoming.set(to,incoming.get(to)+1);
+  const linked = names.filter(f => incoming.get(f) || targets.get(f).length);
+  const isolated = names.filter(f => !incoming.get(f) && !targets.get(f).length);
+  const order = (a,b) => incoming.get(b)-incoming.get(a) || targets.get(a).length-targets.get(b).length;
+  const active = new Set(), forward = new Map(), sorted = [];
+  // A return to an ancestor stays on the map but cannot increase its column.
+  function visit(f) {
+    if (forward.has(f)) return;
+    active.add(f);
+    const next = [];
+    forward.set(f,next);
+    for (const to of targets.get(f)) {
+      if (active.has(to)) continue;
+      next.push(to);
+      visit(to);
+    }
+    active.delete(f);
+    sorted.push(f);
+  }
+  linked.sort(order);
+  linked.filter(f => !incoming.get(f)).forEach(visit);
+  linked.forEach(visit);
+  const depth = new Map(linked.map(f => [f,0]));
+  for (const f of sorted.reverse()) {
+    for (const to of forward.get(f)) depth.set(to,Math.max(depth.get(to),depth.get(f)+1));
+  }
+  const columns = [[]];
+  for (const f of linked) (columns[depth.get(f)] ??= []).push(f);
+  columns.at(-1).push(...isolated);
+  return columns;
 }
 
-export function allWorkflows(models,{T,esc,button,canMake,dirty}){
-  const names=Object.keys(models), links=f=>models[f].allSteps.filter(s=>s.calls && models[s.calls]);
-  if(!names.length)return `<div class="empty"><h2>${T('No workflows in this project')}</h2><p>${T('A workflow is the steps a card goes through.')}</p>${canMake?button('new',T('New workflow'),'',false,'pri'):''}</div>`;
-  const order=[],visit=f=>{if(order.includes(f))return;order.push(f);links(f).forEach(s=>visit(s.calls));};
-  names.filter(f=>!names.some(source=>links(source).some(s=>s.calls===f))).forEach(visit);names.forEach(visit);
-  return '<div class="flows">'+order.map(f=>`<div class="fcol"><button class="fcard" data-act="flow" data-arg="${esc(f)}">${dirty.has(f)?'<span class="tags"><span class="tag new">'+T('Edited, not saved')+'</span></span>':''}<b>${esc(models[f].title)}</b><span class="dim">${esc(summary(models[f].purpose||models[f].description||''))}</span><span>${T(models[f].steps.length===1?'{0} step':'{0} steps',models[f].steps.length)}</span></button>${links(f).map(s=>`<button class="hand" data-act="goto" data-arg="${esc(f+'/'+s.id)}">${esc(s.title)} → ${esc(models[s.calls].title)} <span class="dim">${T(s.wait?'waits for the result':'does not wait')}</span></button>`).join('')}</div>`).join('')+'</div>';
+export function allWorkflows(models,{T,esc,button,canMake,dirty}) {
+  if (!Object.keys(models).length) return `<div class="empty"><h2>${T('No workflows in this project')}</h2><p>${T('A workflow is the steps a card goes through.')}</p>${canMake?button('new',T('New workflow'),'',false,'pri'):''}</div>`;
+  const columns = workflowColumns(models);
+  const steps = new Map(columns.flat().map(f => [f,visibleSteps(models[f])]));
+  const sources = new Map();
+  for (const [f,list] of steps) for (const s of list) {
+    if (!steps.get(s.calls)?.length) continue;
+    if (!sources.has(s.calls)) sources.set(s.calls,[]);
+    sources.get(s.calls).push(models[f].title.replace(/ workflow$/,'')+' · '+s.title);
+  }
+  function box(f) {
+    const title = esc(models[f].title), links = [];
+    const tag = dirty.has(f) ? `<span class="tags"><span class="tag new">${T('Edited, not saved')}</span></span>` : '';
+    const rows = steps.get(f).map((s,i) => {
+      const id = esc(f+'/'+s.id), name = esc(s.title);
+      let note = '';
+      if (s.calls) {
+        const first = steps.get(s.calls)?.[0];
+        const wait = T(s.wait?'waits for the result':'does not wait');
+        if (first) {
+          const target = models[s.calls].title+' · '+first.title;
+          const label = esc(T('→ {0} ({1})',target,wait));
+          links.push(`<button class="hand" data-act="goto" data-arg="${esc(s.calls+'/'+first.id)}" data-source="${id}" style="--row:${2*i+3}" title="${label}" aria-label="${label}"><span class="short">${wait} ↗</span><span class="full">${label}</span></button>`);
+        } else {
+          const missing = esc(T('{0} (not included here)',s.calls));
+          note = `<div class="missing" title="${missing}">${missing}</div>`;
+        }
+      }
+      if (!i && sources.has(f)) {
+        const from = esc(T('from')+' '+sources.get(f).join(T(', ')));
+        note += `<div class="incoming" title="${from}">${from}</div>`;
+      }
+      return `<div style="grid-row:${2*i+2}"><button class="fstep${s.ask?' asks':''}${s.calls?' call':''}" data-act="goto" data-arg="${id}" title="${name}"><span class="num">${i+1}</span><span class="fname">${name}</span>${s.ask?'<span class="ask">'+T('Asks you')+'</span>':''}</button>${note}</div>`;
+    });
+    return `<section class="fbox">${tag}<h2><button class="fcard" data-act="flow" data-arg="${esc(f)}" title="${title}"><span class="fname">${title}</span><span class="dim" aria-hidden="true">›</span></button></h2>${rows.join('')}${links.join('')}</section>`;
+  }
+  return `<div class="flows"><svg aria-hidden="true"></svg>${columns.map(col => '<div class="fcol">'+col.map(box).join('')+'</div>').join('')}</div>`;
+}
+
+export function layoutWorkflows(map) {
+  const columns = [...map.querySelectorAll('.fcol')];
+  const steps = new Map([...map.querySelectorAll('.fstep')].map(el => [el.dataset.arg,el]));
+  const column = el => columns.indexOf(el.closest('.fcol'));
+  const svg = map.querySelector('svg');
+  map.classList.remove('mapped');
+  if (map.parentElement.clientWidth <= 760) return;
+  map.classList.add('mapped');
+  // Each gutter reserves the two label strips and a lane per destination between them.
+  const gaps = columns.map(() => ({left:0,right:0,lanes:new Set()}));
+  const ports = new Map();
+  let bypass = 0;
+  const edges = [...map.querySelectorAll('.hand')].map(label => {
+    const source = steps.get(label.dataset.source), target = steps.get(label.dataset.arg);
+    const a = column(source), b = column(target), right = a <= b;
+    const start = gaps[right?a:a-1], end = gaps[a<b?b-1:b];
+    const side = right?'left':'right';
+    start[side] = Math.max(start[side],label.offsetWidth);
+    start.lanes.add(target);
+    end.lanes.add(target);
+    ports.set(source,start);
+    return {source,target,label,right,start,end,over:start===end?0:++bypass};
+  });
+  for (const [i,gap] of gaps.entries()) {
+    const width = Math.max(i<columns.length-1?172:0,gap.lanes.size?gap.left+gap.right+12*gap.lanes.size+8:0);
+    columns[i].style.setProperty('--gutter',width+'px');
+  }
+  map.style.setProperty('--over',bypass*12+'px');
+  if (map.offsetWidth+28 > map.parentElement.clientWidth) {
+    map.classList.remove('mapped');
+    return;
+  }
+  const origin = map.getBoundingClientRect();
+  for (const [i,gap] of gaps.entries()) {
+    const first = columns[i].getBoundingClientRect().right-origin.left+gap.left+10;
+    gap.x = new Map([...gap.lanes].map((key,j) => [key,first+j*12]));
+  }
+  const shared = new Set(edges.filter(e => ports.get(e.target)===e.end).map(e => e.target));
+  const groups = new Map();
+  for (const {source,target,label,right,start,end,over} of edges) {
+    const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
+    const sign = right?1:-1;
+    const y = a.top+a.height/2-origin.top+(shared.has(source) ? 6 : 0);
+    const x = (right?a.right:a.left)-origin.left+sign*(7+label.offsetWidth);
+    const tx = (column(source)<column(target)?b.left:b.right)-origin.left;
+    const ty = b.top+b.height/2-origin.top+(ports.get(target)===end?-13:right?-6:7);
+    label.classList.toggle('reverse',!right);
+    label.style.top = (y+origin.top-label.parentElement.getBoundingClientRect().top-1)+'px';
+    const across = over ? `V${over*12}H${end.x.get(target)}` : '';
+    const d = `M${x} ${y}H${start.x.get(target)}${across}V${ty}H${tx}`;
+    if (!groups.has(target)) groups.set(target,[]);
+    groups.get(target).push({d,source,label});
+  }
+  svg.innerHTML = '<defs><marker id="handoff" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>';
+  for (const group of groups.values()) {
+    const paths = group.map(({d}) => `<path d="${d}"/>`).join('');
+    svg.insertAdjacentHTML('beforeend',`<g class="halo">${paths}</g><g class="routes">${paths}</g>`);
+    group.forEach(({source,label},i) => {
+      const path = svg.lastElementChild.children[i];
+      const highlight = () => path.classList.add('hot');
+      const refresh = () => path.classList.toggle('hot',[source,label].some(el => el.matches(':hover,:focus')));
+      for (const el of [source,label]) {
+        el.onpointerenter = el.onfocus = highlight;
+        el.onpointerleave = el.onblur = refresh;
+      }
+      refresh();
+    });
+  }
 }

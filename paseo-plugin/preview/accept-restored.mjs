@@ -53,7 +53,7 @@ export async function walkRestored({browser,url,folder,out,check}){
     await field('describe').fill('Send the agreed plan.');await save();
     assert((await readFile(pagePath('plan'),'utf8')).includes('Send the agreed plan.'));
     await select('dev');await at('start').click();assert((await side.innerText()).includes('Planning workflow · filed'));
-    await at('all').click();assert((await frame.locator('.flows').innerText()).includes('closed → Development workflow'));await frame.locator('.fcard[data-arg=dev]').click();
+    await at('all').click();assert.equal(await frame.locator('.hand[data-source="learn/closed"]').getAttribute('data-arg'),'dev/scope');await frame.locator('.fcard[data-arg=dev]').click();
     await stage('review');
     const answers=await frame.locator('[data-result=REJECTED] option').evaluateAll(els=>els.map(o=>o.value));
     const backs=await frame.locator('[data-back] option').evaluateAll(els=>els.map(o=>o.value));

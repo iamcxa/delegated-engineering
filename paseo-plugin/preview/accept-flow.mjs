@@ -1,4 +1,5 @@
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
+import {walkAll} from './accept-all.mjs';
 import {walkRestored} from './accept-restored.mjs';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
@@ -26,6 +27,7 @@ try {
   const f=page.frameLocator('iframe'),act=(id)=>f.locator('[data-act="'+id+'"]').first();
   const openStep=async id=>f.locator('[data-act=step][data-arg="'+id+'"]').first().click();
   const saved=async()=>{await act('save').click();await f.locator('.state').filter({hasText:'Saved:'}).waitFor();};
+  await walkAll({browser,url,check,out:process.env.FLOW_ALL_OUT});
   await page.goto(url);await openStep('build');
   check(!(await f.locator('.cv').innerText()).includes('no result leads here yet'),'verify passes forward to review');
   await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
@@ -100,7 +102,7 @@ try {
   }
   await page.setViewportSize({width:1180,height:900});
   await act('all').click();
-  check(await f.locator('.flows').evaluate(el=>el.scrollWidth<=el.clientWidth && [...el.querySelectorAll('.fcard>.dim')].every(summary=>summary.clientHeight<=2*parseFloat(getComputedStyle(summary).lineHeight)+1)),'project workflows wrap and their summaries fit two lines at 1180');
+  check(await f.locator('.flows').evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth),'project workflows fit the canvas at 1180');
   const offline=join(folder,'offline.html');
   const view=spawnSync(de,['flow','view','dev',folder,'--out',offline,'--no-open'],{encoding:'utf8'});
   assert.equal(view.status,0,view.stderr);
@@ -108,6 +110,8 @@ try {
   const readonly=reader.frameLocator('iframe');
   await readonly.locator('[data-act=step][data-arg=verify]').click();
   check(await readonly.locator('.side h2').innerText()==='verify' && await readonly.locator('[data-act=save]').count()===0,'de flow view opens read-only from a local file');
+  await readonly.locator('[data-act=all]').click();
+  check(await readonly.locator('.fcard').count()===6 && !await readonly.locator('[data-act=new]').count(),'read-only list has no New workflow');
   await reader.close();await page.setViewportSize({width:1280,height:900});
   await walkRestored({browser,url,folder,out,check});
   // Start with an actually empty project. All writes below use the same plugin RPC.

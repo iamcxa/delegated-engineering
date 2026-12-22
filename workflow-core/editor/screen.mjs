@@ -3,7 +3,7 @@ import {workerText,resultTargets,issueWords,extensionState} from './step-fields.
 import {skillError, skillNote, firstSentence} from './skills.mjs';
 import {mountSkillPicker} from './skill-picker.mjs';
 import {compareSnapshots} from './compare.mjs';
-import {allWorkflows,freeId} from './workflows.mjs';
+import {allWorkflows,freeId,layoutWorkflows} from './workflows.mjs';
 import css from './editor.css';
 import {canvas} from './canvas.mjs';
 import {ZH} from './words.mjs';
@@ -215,6 +215,12 @@ export function mountWorkflowEditor(element, host) {
         (s['feedback-to']?`<div class="retry-fields"><label class="field"><span class="lab">${T('Try again up to')}</span><input type="number" min="1" data-rounds value="${esc(entries.find(e=>e.key===workflow+'/'+s.id+'/rounds')?.actions[0]?.rounds??s.rounds??'')}"></label><label class="field"><span class="lab">${T('times, then')}</span><select data-limit>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label></div>`:'')) +
       button('del',T('Delete step'),s.id,!i||s.terminal||!!s.cards,'dang') + '</fieldset>';
   }
+  const layoutMap = () => {
+    const map = $('.flows');
+    if (map) layoutWorkflows(map);
+  };
+  const observer = new win.ResizeObserver(layoutMap);
+  observer.observe($('.cv'));
   function render(typing=false) {
     if (destroyed) return;
     store();derive();
@@ -307,6 +313,7 @@ export function mountWorkflowEditor(element, host) {
         };const area=doc.createElement('div');area.className='compose';area.append(label,send);if(inPanel)$('.side .phead')?.after(area);else $('.fbcol').append(area);
       }
     }
+    layoutMap();
   }
   const target = value => value==='end'?flow.terminal:value;
   const action = (kind,extra) => ({kind,workflow,stage:panel.s,...extra});
@@ -563,5 +570,5 @@ export function mountWorkflowEditor(element, host) {
     }catch{/* Continue with workflow names and typed skills. */}
     finally {loadingSkills=false;if(!destroyed)refreshPicker?.();}
   },0));
-  return {openStep:selectPlace,pending:()=>!!(offered || entries.length || Object.keys(formDrafts).length || [...pickerStates.values()].some(s=>s.paste || s.file) || feedbackDraft || busy || sending),destroy(){store();destroyed=true;theme.removeEventListener('change',color);win.removeEventListener('resize',resize);frame.remove();}};
+  return {openStep:selectPlace,pending:()=>!!(offered || entries.length || Object.keys(formDrafts).length || [...pickerStates.values()].some(s=>s.paste || s.file) || feedbackDraft || busy || sending),destroy(){observer.disconnect();store();destroyed=true;theme.removeEventListener('change',color);win.removeEventListener('resize',resize);frame.remove();}};
 }

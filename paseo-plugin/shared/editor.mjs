@@ -7762,24 +7762,151 @@ function freeId(title, taken, fallback = "step") {
   while (taken.includes(id)) id = base + "-" + n++;
   return id;
 }
-function summary(text) {
-  return text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1").replace(/^\s{0,3}#{1,6}\s+|^\s*>\s?/gm, "").replace(/(`+)(.*?)\1/g, "$2").replace(/(\*\*|__|\*)(.*?)\1/g, "$2");
+var visibleSteps = (model) => model.allSteps.filter((s) => !s.terminal || s.calls);
+function workflowColumns(models) {
+  const names = Object.keys(models).sort();
+  const steps = new Map(names.map((f) => [f, visibleSteps(models[f])]));
+  const targets = new Map(names.map((f) => [f, steps.get(f).map((s) => s.calls).filter((to) => steps.get(to)?.length)]));
+  const incoming = new Map(names.map((f) => [f, 0]));
+  for (const list of targets.values()) for (const to of list) incoming.set(to, incoming.get(to) + 1);
+  const linked = names.filter((f) => incoming.get(f) || targets.get(f).length);
+  const isolated = names.filter((f) => !incoming.get(f) && !targets.get(f).length);
+  const order = (a, b) => incoming.get(b) - incoming.get(a) || targets.get(a).length - targets.get(b).length;
+  const active = /* @__PURE__ */ new Set(), forward = /* @__PURE__ */ new Map(), sorted = [];
+  function visit3(f) {
+    if (forward.has(f)) return;
+    active.add(f);
+    const next = [];
+    forward.set(f, next);
+    for (const to of targets.get(f)) {
+      if (active.has(to)) continue;
+      next.push(to);
+      visit3(to);
+    }
+    active.delete(f);
+    sorted.push(f);
+  }
+  linked.sort(order);
+  linked.filter((f) => !incoming.get(f)).forEach(visit3);
+  linked.forEach(visit3);
+  const depth = new Map(linked.map((f) => [f, 0]));
+  for (const f of sorted.reverse()) {
+    for (const to of forward.get(f)) depth.set(to, Math.max(depth.get(to), depth.get(f) + 1));
+  }
+  const columns = [[]];
+  for (const f of linked) (columns[depth.get(f)] ??= []).push(f);
+  columns.at(-1).push(...isolated);
+  return columns;
 }
 function allWorkflows(models, { T, esc: esc2, button: button2, canMake, dirty }) {
-  const names = Object.keys(models), links = (f) => models[f].allSteps.filter((s) => s.calls && models[s.calls]);
-  if (!names.length) return `<div class="empty"><h2>${T("No workflows in this project")}</h2><p>${T("A workflow is the steps a card goes through.")}</p>${canMake ? button2("new", T("New workflow"), "", false, "pri") : ""}</div>`;
-  const order = [], visit3 = (f) => {
-    if (order.includes(f)) return;
-    order.push(f);
-    links(f).forEach((s) => visit3(s.calls));
-  };
-  names.filter((f) => !names.some((source) => links(source).some((s) => s.calls === f))).forEach(visit3);
-  names.forEach(visit3);
-  return '<div class="flows">' + order.map((f) => `<div class="fcol"><button class="fcard" data-act="flow" data-arg="${esc2(f)}">${dirty.has(f) ? '<span class="tags"><span class="tag new">' + T("Edited, not saved") + "</span></span>" : ""}<b>${esc2(models[f].title)}</b><span class="dim">${esc2(summary(models[f].purpose || models[f].description || ""))}</span><span>${T(models[f].steps.length === 1 ? "{0} step" : "{0} steps", models[f].steps.length)}</span></button>${links(f).map((s) => `<button class="hand" data-act="goto" data-arg="${esc2(f + "/" + s.id)}">${esc2(s.title)} → ${esc2(models[s.calls].title)} <span class="dim">${T(s.wait ? "waits for the result" : "does not wait")}</span></button>`).join("")}</div>`).join("") + "</div>";
+  if (!Object.keys(models).length) return `<div class="empty"><h2>${T("No workflows in this project")}</h2><p>${T("A workflow is the steps a card goes through.")}</p>${canMake ? button2("new", T("New workflow"), "", false, "pri") : ""}</div>`;
+  const columns = workflowColumns(models);
+  const steps = new Map(columns.flat().map((f) => [f, visibleSteps(models[f])]));
+  const sources = /* @__PURE__ */ new Map();
+  for (const [f, list] of steps) for (const s of list) {
+    if (!steps.get(s.calls)?.length) continue;
+    if (!sources.has(s.calls)) sources.set(s.calls, []);
+    sources.get(s.calls).push(models[f].title.replace(/ workflow$/, "") + " · " + s.title);
+  }
+  function box(f) {
+    const title = esc2(models[f].title), links = [];
+    const tag = dirty.has(f) ? `<span class="tags"><span class="tag new">${T("Edited, not saved")}</span></span>` : "";
+    const rows = steps.get(f).map((s, i) => {
+      const id = esc2(f + "/" + s.id), name2 = esc2(s.title);
+      let note = "";
+      if (s.calls) {
+        const first = steps.get(s.calls)?.[0];
+        const wait = T(s.wait ? "waits for the result" : "does not wait");
+        if (first) {
+          const target = models[s.calls].title + " · " + first.title;
+          const label = esc2(T("→ {0} ({1})", target, wait));
+          links.push(`<button class="hand" data-act="goto" data-arg="${esc2(s.calls + "/" + first.id)}" data-source="${id}" style="--row:${2 * i + 3}" title="${label}" aria-label="${label}"><span class="short">${wait} ↗</span><span class="full">${label}</span></button>`);
+        } else {
+          const missing = esc2(T("{0} (not included here)", s.calls));
+          note = `<div class="missing" title="${missing}">${missing}</div>`;
+        }
+      }
+      if (!i && sources.has(f)) {
+        const from = esc2(T("from") + " " + sources.get(f).join(T(", ")));
+        note += `<div class="incoming" title="${from}">${from}</div>`;
+      }
+      return `<div style="grid-row:${2 * i + 2}"><button class="fstep${s.ask ? " asks" : ""}${s.calls ? " call" : ""}" data-act="goto" data-arg="${id}" title="${name2}"><span class="num">${i + 1}</span><span class="fname">${name2}</span>${s.ask ? '<span class="ask">' + T("Asks you") + "</span>" : ""}</button>${note}</div>`;
+    });
+    return `<section class="fbox">${tag}<h2><button class="fcard" data-act="flow" data-arg="${esc2(f)}" title="${title}"><span class="fname">${title}</span><span class="dim" aria-hidden="true">›</span></button></h2>${rows.join("")}${links.join("")}</section>`;
+  }
+  return `<div class="flows"><svg aria-hidden="true"></svg>${columns.map((col) => '<div class="fcol">' + col.map(box).join("") + "</div>").join("")}</div>`;
+}
+function layoutWorkflows(map2) {
+  const columns = [...map2.querySelectorAll(".fcol")];
+  const steps = new Map([...map2.querySelectorAll(".fstep")].map((el) => [el.dataset.arg, el]));
+  const column = (el) => columns.indexOf(el.closest(".fcol"));
+  const svg = map2.querySelector("svg");
+  map2.classList.remove("mapped");
+  if (map2.parentElement.clientWidth <= 760) return;
+  map2.classList.add("mapped");
+  const gaps = columns.map(() => ({ left: 0, right: 0, lanes: /* @__PURE__ */ new Set() }));
+  const ports = /* @__PURE__ */ new Map();
+  let bypass = 0;
+  const edges = [...map2.querySelectorAll(".hand")].map((label) => {
+    const source = steps.get(label.dataset.source), target = steps.get(label.dataset.arg);
+    const a = column(source), b = column(target), right = a <= b;
+    const start = gaps[right ? a : a - 1], end = gaps[a < b ? b - 1 : b];
+    const side = right ? "left" : "right";
+    start[side] = Math.max(start[side], label.offsetWidth);
+    start.lanes.add(target);
+    end.lanes.add(target);
+    ports.set(source, start);
+    return { source, target, label, right, start, end, over: start === end ? 0 : ++bypass };
+  });
+  for (const [i, gap] of gaps.entries()) {
+    const width = Math.max(i < columns.length - 1 ? 172 : 0, gap.lanes.size ? gap.left + gap.right + 12 * gap.lanes.size + 8 : 0);
+    columns[i].style.setProperty("--gutter", width + "px");
+  }
+  map2.style.setProperty("--over", bypass * 12 + "px");
+  if (map2.offsetWidth + 28 > map2.parentElement.clientWidth) {
+    map2.classList.remove("mapped");
+    return;
+  }
+  const origin = map2.getBoundingClientRect();
+  for (const [i, gap] of gaps.entries()) {
+    const first = columns[i].getBoundingClientRect().right - origin.left + gap.left + 10;
+    gap.x = new Map([...gap.lanes].map((key, j) => [key, first + j * 12]));
+  }
+  const shared = new Set(edges.filter((e) => ports.get(e.target) === e.end).map((e) => e.target));
+  const groups = /* @__PURE__ */ new Map();
+  for (const { source, target, label, right, start, end, over } of edges) {
+    const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
+    const sign = right ? 1 : -1;
+    const y = a.top + a.height / 2 - origin.top + (shared.has(source) ? 6 : 0);
+    const x = (right ? a.right : a.left) - origin.left + sign * (7 + label.offsetWidth);
+    const tx = (column(source) < column(target) ? b.left : b.right) - origin.left;
+    const ty = b.top + b.height / 2 - origin.top + (ports.get(target) === end ? -13 : right ? -6 : 7);
+    label.classList.toggle("reverse", !right);
+    label.style.top = y + origin.top - label.parentElement.getBoundingClientRect().top - 1 + "px";
+    const across = over ? `V${over * 12}H${end.x.get(target)}` : "";
+    const d = `M${x} ${y}H${start.x.get(target)}${across}V${ty}H${tx}`;
+    if (!groups.has(target)) groups.set(target, []);
+    groups.get(target).push({ d, source, label });
+  }
+  svg.innerHTML = '<defs><marker id="handoff" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>';
+  for (const group of groups.values()) {
+    const paths = group.map(({ d }) => `<path d="${d}"/>`).join("");
+    svg.insertAdjacentHTML("beforeend", `<g class="halo">${paths}</g><g class="routes">${paths}</g>`);
+    group.forEach(({ source, label }, i) => {
+      const path = svg.lastElementChild.children[i];
+      const highlight = () => path.classList.add("hot");
+      const refresh = () => path.classList.toggle("hot", [source, label].some((el) => el.matches(":hover,:focus")));
+      for (const el of [source, label]) {
+        el.onpointerenter = el.onfocus = highlight;
+        el.onpointerleave = el.onblur = refresh;
+      }
+      refresh();
+    });
+  }
 }
 
 // workflow-core/editor/editor.css
-var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.flows{display:flex;gap:14px;padding:40px 28px;align-items:flex-start}.fcol{width:290px;flex:none}.fcard{position:relative;display:flex;flex-direction:column;gap:3px;width:100%;border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:14px}.fcard:hover{border-color:var(--ink)}.hand{display:flex;flex-direction:column;width:calc(100% - 14px);margin:8px 0 0 14px;border:1px solid var(--line);border-left:4px solid var(--call);border-radius:8px;background:var(--card);padding:8px 10px}.farrow{padding-top:30px;color:var(--dim);font-size:18px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.flows{flex-direction:column;padding:24px 0}.fcol{width:100%}.farrow{display:none}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.flows{flex-wrap:wrap}.fcol{max-width:100%}.fcard>.dim{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n';
+var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n';
 
 // workflow-core/editor/canvas.mjs
 function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, host, issues, flag, titleOf }) {
@@ -7850,6 +7977,10 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
 
 // workflow-core/editor/words.mjs
 var ZH = {
+  "from": "來自",
+  ", ": "、",
+  "→ {0} ({1})": "→ {0}（{1}）",
+  "{0} (not included here)": "{0}（未包含在這裡）",
   "None": "無",
   "Choose a return destination first.": "請先選擇退回目的地。",
   "That name is already in use or unavailable.": "這個名稱已被使用或不能使用。",
@@ -8409,6 +8540,12 @@ function mountWorkflowEditor(element, host) {
       `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label>` + (s["feedback-to"] ? `<div class="retry-fields"><label class="field"><span class="lab">${T("Try again up to")}</span><input type="number" min="1" data-rounds value="${esc(entries.find((e) => e.key === workflow + "/" + s.id + "/rounds")?.actions[0]?.rounds ?? s.rounds ?? "")}"></label><label class="field"><span class="lab">${T("times, then")}</span><select data-limit>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label></div>` : "")
     ) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
   }
+  const layoutMap = () => {
+    const map2 = $(".flows");
+    if (map2) layoutWorkflows(map2);
+  };
+  const observer = new win.ResizeObserver(layoutMap);
+  observer.observe($(".cv"));
   function render(typing = false) {
     if (destroyed) return;
     store();
@@ -8568,6 +8705,7 @@ function mountWorkflowEditor(element, host) {
         else $(".fbcol").append(area);
       }
     }
+    layoutMap();
   }
   const target = (value) => value === "end" ? flow.terminal : value;
   const action = (kind, extra) => ({ kind, workflow, stage: panel.s, ...extra });
@@ -9070,6 +9208,7 @@ function mountWorkflowEditor(element, host) {
     }
   }, 0));
   return { openStep: selectPlace, pending: () => !!(offered || entries.length || Object.keys(formDrafts).length || [...pickerStates.values()].some((s) => s.paste || s.file) || feedbackDraft || busy || sending), destroy() {
+    observer.disconnect();
     store();
     destroyed = true;
     theme.removeEventListener("change", color);
