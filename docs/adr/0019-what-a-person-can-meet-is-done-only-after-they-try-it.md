@@ -23,7 +23,7 @@ A merged task's walks establish the effect on its slice. The map also needs to d
 **Protects:**
 - `scripts/de_map.mjs` — the state derived from a task's merged record, verification and walks
 
-A slice a person can see or use is done only after the owner has tried it. It reads waiting until then. Work nobody can see is done on the verifier's evidence. A recorded owner try is sufficient evidence. Otherwise completion or waiting from the verifier’s evidence requires every linked task to have a merged pull request, the current verify pass and every owed walk run; a task with no walk declaration stays in progress. Evidence-only completion can be lowered when another linked task is less advanced.
+A slice a person can see or use is done only after the owner has tried it. It reads waiting until then. Work nobody can see is done on the verifier's evidence. A recorded owner try is sufficient evidence. Otherwise completion or waiting from the verifier’s evidence requires every linked task, excluding dropped tasks, to have a merged pull request, the current verify pass and every owed walk run; a task with no walk declaration stays in progress. Evidence-only completion can be lowered when another linked task is less advanced.
 
 ## Consequences
 

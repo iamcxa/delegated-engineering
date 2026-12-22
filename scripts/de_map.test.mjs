@@ -299,6 +299,23 @@ test('sync never lowers done or person-observed, and lists a parent, a missing c
   assert.notEqual(readFileSync(f.map, 'utf8'), before)
 })
 
+test('sync prints a runnable next command for an unknown card on a selected task', async t => {
+  const f = await syncScratch(t)
+  const missing = 'no-such-card'
+  f.task('selected.md', `status: build\nmap: [${missing}]`)
+  const before = readFileSync(f.map, 'utf8')
+  const refused = f.sync('--task', 'selected', '--apply')
+  assert.equal(refused.status, 1)
+  const next = refused.stderr.split('\n').map(line => line.trim()).find(line => line.startsWith('node '))
+  assert.ok(next)
+  const ran = f.run('sh', '-c', next)
+  assert.equal(ran.status, 0, ran.stderr)
+  const found = JSON.parse(ran.stdout)
+  assert.equal(found.text, missing)
+  assert.deepEqual(found.matches, [])
+  assert.equal(readFileSync(f.map, 'utf8'), before)
+})
+
 test('sync --help exits 0 and a missing flag exits 2', async t => {
   const f = await syncScratch(t)
   const help = f.run(de, 'blueprint', 'sync', '--help')

@@ -251,6 +251,33 @@ class CloseTests(unittest.TestCase):
         self.assertNotEqual(self.close('missing-disk').returncode, 0)
         self.assertFalse(self.archived('missing-disk'))
 
+    def test_missing_and_uncommitted_anchor_recovery(self):
+        slug = 'anchor-recovery'
+        anchor = self.task(slug, 'Practice: Take notes.', commit=False)
+        original = anchor.read_bytes()
+        anchor.unlink()
+        self.save(self.dev)
+        never_written = self.close(slug)
+        self.assertEqual(never_written.returncode, 1)
+        self.assertFalse(self.practice.exists())
+        anchor.write_bytes(original)
+        uncommitted = self.close(slug)
+        self.assertEqual(uncommitted.returncode, 1)
+        self.assertFalse(self.practice.exists())
+        self.assertNotEqual(never_written.stderr, uncommitted.stderr)
+        self.save(self.dev)
+        anchor.unlink()
+        deleted = self.close(slug)
+        self.assertEqual(deleted.returncode, 1)
+        self.assertFalse(self.practice.exists())
+        commands = [shlex.split(row) for row in deleted.stderr.splitlines() if row.startswith('git ')]
+        self.assertEqual(len(commands), 1)
+        restored = subprocess.run(commands[0], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(anchor.read_bytes(), original)
+        self.assertEqual(self.close(slug).returncode, 0)
+        self.assertTrue(self.archived(slug))
+
     def test_inline_plan_commit_does_not_push_the_code_branch(self):
         plan = self.root / 'docs/plan'
         plan.mkdir()

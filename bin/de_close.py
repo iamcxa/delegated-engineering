@@ -217,7 +217,12 @@ def close_locked(plugin_root, options, directory, root):
         line, again, change = practice_fields(anchor.read_text())
     problem = anchor_missing(f"docs/dev/{slug}", dev, slug, True)
     committed = git(dev, "show", f"HEAD:./{slug}/learning.md")
-    if not anchor.is_file() or anchor.read_text().strip() != committed:
+    if not anchor.is_file():
+        if git(dev, "rev-parse", "--verify", f"HEAD:./{slug}/learning.md"):
+            repair = shlex.join(["git", "-C", str(dev), "restore", "--source=HEAD", "--", f"{slug}/learning.md"])
+            raise ValueError(f"Restore {anchor} before closing:\n{repair}")
+        raise ValueError(problem)
+    if anchor.read_text().strip() != committed:
         raise ValueError(f"Commit {anchor} before closing")
     if problem:
         raise ValueError(problem)

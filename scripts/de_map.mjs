@@ -294,7 +294,8 @@ async function sync(args) {
     return 2
   }
   const { run } = await import('../product-map/cli/blueprint.mjs')
-  const blueprint = (...rest) => run([`--map=${map}`, ...(service ? [`--service=${service}`] : []), ...rest])
+  const script = fileURLToPath(new URL('../product-map/cli/blueprint.mjs', import.meta.url))
+  const blueprint = (...rest) => run([`--map=${map}`, ...(service ? [`--service=${service}`] : []), ...rest], { script })
 
   const wanted = new Map()
   const unreadable = []
@@ -331,10 +332,11 @@ async function sync(args) {
     if (found.code) {
       if (found.out.error.startsWith('Cannot read the map ')) {
         console.error(found.out.error)
+        if (found.out.next) console.error(found.out.next)
         return 1
       }
-      if (only) failed.push(`  ${id}: not on the map`)
-      skipped.push(`  ${id}: not on the map (${task.slug})`)
+      if (only) failed.push(`  ${id}: ${found.out.error}${found.out.next ? `\n  ${found.out.next}` : ''}`)
+      else skipped.push(`  ${id}: not on the map (${task.slug})`)
       continue
     }
     const card = found.out.card
