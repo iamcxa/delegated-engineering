@@ -10,7 +10,7 @@ Invocation: `delegated-engineering:design-align`
 
 Follow this skill before putting a design in front of him, called from the plan skill's `Cut` step, a development task at `scope`, or his direct request. It answers six questions in writing before a picture reaches him and ends with one line naming the design he said yes to.
 
-The calling card is the plan or development card; for a direct request, `design-align/<slug>.md` inside the worktree, which you create. Parts 1 to 3 need no reply from him except where they ask; each ladder step starts only on his yes to the one before, never on a reply that merely raises no objection. Step back on a wrong turn.
+The calling card is the plan or development card; for a direct request, `design-align/<slug>.md` inside the worktree, which you create. Parts 1 to 3 need no reply from him except where they ask. Each ladder step needs his yes to the design decision of the one before, never a reply that merely raises no objection. Once he has given that answer, draw the next step and open its local preview without a separate permission question. In a plan, follow [Who decides what](../../workflows/plan/workflow/README.md#who-decides-what). Step back on a wrong turn.
 
 ## The six answers
 
@@ -41,7 +41,7 @@ Read what exists first. If a tool covers it, say so; he decides whether to use i
 
 Name the decision, its cheapest means, and the part likeliest wrong; settle or draw that part first within the current ladder step. Cheapest first (words, table, wireframe, mock-up); anything not a screen that must be seen gets a clickable mock-up before any build.
 
-An ask from part 2 or 3 comes first, in words. The first design question after it is in words, no picture, with the answer 2 sentence, the case and its source, and the one decision (a first-time screen's list may join). Draw nothing until step 1 is settled and he has said yes.
+An ask from part 2 or 3 comes first, in words. The first design question after it is in words, no picture, with the answer 2 sentence, the case and its source, and the one decision (a first-time screen's list may join). Draw step 2 only once he has said yes to the decision in words and step 1 is settled; then draw it without asking whether you may.
 
 - Ladder step 1: the start (answer 4).
   - First run `${CLAUDE_PLUGIN_ROOT}/bin/de check ia <product root>` and start from the entries of `<product root>/docs/ia/README.md` for what the work changes. That index is the product's own markdown table and holds only headings, blank lines and tables (any other line, fences and comments included, makes the check exit 2). Each table's header names a column `Screens`, and each `Screens` cell holds only entries written as a backticked `design/<folder>`, separated by commas, for example `` | Order summary | `design/orders`, `design/shipping` | 960px | `` (a bare name or a sub-path exits 2). A pattern on two screens has one entry, naming each `design/<name>` that shows it, and every breakpoint the boards use is written as `<N>px`. Once step 1 is settled, add or update the entry; after drawing a board, run the check again and fix each finding in the index or the board until it prints `ok`. Where there is no index, the findings list what to put in the first one.
