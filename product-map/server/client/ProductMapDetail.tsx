@@ -557,9 +557,10 @@ export function ProductMapDetail({
    <h3>{mt('detail.properties')}</h3>
    <span className="map-status-summary"><StatusRing segments={statusSummary} /></span>
    <AppetiteBar info={workloadInfo} large />
-   {!item.hasChildren && <label>{mt('status.label')} <select value={item.state === 'in-progress' ? 'in-progress' : item.state === 'agent-observed' || item.state === 'waiting' ? 'waiting' : item.state === 'person-observed' || item.state === 'done' ? 'done' : 'not-started'} disabled={locked || saveState.busy} onChange={event => { void commitChange('status', { state: event.currentTarget.value }) }}>
+   {!item.hasChildren && <label>{mt('status.label')} <select value={item.state === 'in-progress' ? 'in-progress' : item.state === 'agent-observed' || item.state === 'waiting' ? 'waiting' : item.state === 'person-observed' || item.state === 'evidence-observed' || item.state === 'done' ? 'done' : 'not-started'} disabled={locked || saveState.busy} onChange={event => { void commitChange('status', { state: event.currentTarget.value }) }}>
     <option value="not-started">{mt('status.notStarted')}</option><option value="in-progress">{mt('status.inProgress')}</option><option value="waiting">{mt('status.waiting')}</option><option value="done">{mt('status.done')}</option>
    </select></label>}
+   {item.state === 'evidence-observed' && <span className="ia-field-hint">{mt('state.evidence-observed')}</span>}
    {!item.hasChildren && (item.state === 'agent-observed' || item.state === 'waiting') && <MapButton size="sm" variant="primary" data-testid="product-map.detail-confirm"
     disabled={locked || saveState.busy} onClick={() => { void commitChange('status', { state: 'person-observed' }) }}>{mt('detail.confirmDone')}</MapButton>}
    <div className="product-map-detail-pills">
