@@ -91,12 +91,12 @@ class DispatchTest(unittest.TestCase):
 
     def test_all_table_cells(self):
         cells = {
-            'simple': [('gpt-6.1-terra', 'medium'), ('claude-haiku-5-5', 'high'), ('gemini-4-hydrogen', 'medium')],
-            'medium': [('gpt-6.2-sol', 'high'), ('claude-sonnet-5-5', 'medium'), ('gemini-4-neon', 'medium')],
-            'complex': [('gpt-6.3-astra', 'high'), ('claude-fable-5-2', 'medium'), ('gemini-4-neon', 'high')],
-            'special simple': [('gpt-6.2-sol', 'high'), ('claude-sonnet-5-5', 'medium'), ('gemini-4-neon', 'medium')],
-            'special medium': [('gpt-6.3-astra', 'high'), ('claude-fable-5-2', 'medium'), ('gemini-4-neon', 'high')],
-            'special complex': [('gpt-6.3-astra', 'xhigh'), ('claude-fable-5-2', 'high'), ('gemini-4-neon', 'xhigh')],
+            'simple': [('gpt-6.1-terra', 'medium'), ('claude-sonnet-5-6', 'medium'), ('gemini-4-hydrogen', 'medium')],
+            'medium': [('gpt-6.2-sol', 'high'), ('claude-sonnet-5-6', 'medium'), ('gemini-4-neon', 'medium')],
+            'complex': [('gpt-6.3-astra', 'high'), ('claude-opus-5-6', 'high'), ('gemini-4-neon', 'high')],
+            'special simple': [('gpt-6.2-sol', 'high'), ('claude-sonnet-5-6', 'medium'), ('gemini-4-neon', 'medium')],
+            'special medium': [('gpt-6.3-astra', 'high'), ('claude-opus-5-6', 'high'), ('gemini-4-neon', 'high')],
+            'special complex': [('gpt-6.3-astra', 'xhigh'), ('claude-opus-5-6', 'max'), ('gemini-4-neon', 'xhigh')],
         }
         for row, expected in cells.items():
             special = row.startswith('special ')
@@ -126,17 +126,17 @@ class DispatchTest(unittest.TestCase):
 
     def test_officer_council_and_nightly(self):
         for family, provider, effort in [('codex','codex/gpt-6.3-astra','medium'),
-                                         ('claude','claude/claude-opus-5-5','medium'),
+                                         ('claude','claude/claude-opus-5-6','medium'),
                                          ('gemini','antigravity/gemini-pro-orchestrator-argon',None)]:
             result = self.call('--role','fo','--level','simple','--family',family)
             data = json.loads(result.stdout)
             self.assertEqual(data['provider'], provider)
             self.assertEqual(data['settings'].get('thinkingOptionId'), effort)
         alt = self.call('--role','fo','--level','medium','--family','claude','--model','claude-fable-5-2')
-        self.assertEqual(json.loads(alt.stdout)['provider'], 'claude/claude-fable-5-2')
+        self.assertEqual(alt.returncode, 2)
         result = self.call('--role','council','--level','complex','--family','codex')
         self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'xhigh')
-        self.assertEqual(json.loads(self.call('--role','nightly').stdout)['provider'], 'claude/claude-sonnet-5-5')
+        self.assertEqual(json.loads(self.call('--role','nightly').stdout)['provider'], 'claude/claude-sonnet-5-6')
 
     def test_low_cost_and_small_fix(self):
         (self.project / '.delegated-engineering.yaml').write_text('cost: low\n')
@@ -146,7 +146,7 @@ class DispatchTest(unittest.TestCase):
             result = self.call('--role',role,'--task','example','--level','complex',*family_args,'--small-fix')
             self.assertTrue(json.loads(result.stdout)['provider'].endswith(expected))
         result = self.call('--role','nightly')
-        self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'high')
+        self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'medium')
 
     def test_resolver_reads_changed_cells_and_rejects_unlisted_values(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,7 +169,8 @@ class DispatchTest(unittest.TestCase):
         (scheduled / '.delegated-engineering.yaml').write_text('cost: low\n')
         run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'nightly'], cwd=self.project,
             env={**os.environ, 'DE_NIGHTLY_PROJECT': str(scheduled)}, capture_output=True, text=True)
-        self.assertEqual(json.loads(run.stdout)['provider'], 'claude/claude-haiku-5-5')
+        self.assertEqual(json.loads(run.stdout)['provider'], 'claude/claude-sonnet-5-6')
+        self.assertEqual(json.loads(run.stdout)['settings']['thinkingOptionId'], 'medium')
         (self.project / '.delegated-engineering.yaml').write_text('cost: invalid\n')
         self.assertEqual(self.call('--role', 'nightly').returncode, 2)
 
