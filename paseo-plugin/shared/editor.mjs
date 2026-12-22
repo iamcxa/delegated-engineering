@@ -8535,7 +8535,7 @@ function mountWorkflowEditor(element, host) {
       const name2 = typeof k === "string" ? k : k.skill;
       return "<div>" + esc(name2) + (k.if ? " · " + esc(k.if) : "") + skillMark(name2) + "</div>";
     }).join("") || "—") + (s.if ? section2("Runs only if", esc(s.if)) : "") + ext + section2("Hands to another workflow", esc(models[s.calls]?.title ?? s.calls ?? T("Not handed over"))) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", s.results.map((r) => esc(r.name) + " → " + esc(stepName(r.to))).join("<br>") || T("No stated results. The card goes to the next step.")) + section2("When it goes wrong", esc([s["feedback-to"], s.rounds, s["on-limit"]].filter(Boolean).join(" · ") || "—"));
-    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2(
+    return head(s.title, T("Step {0}", i + 1)) + fb + (s.cards ? button("cards", T("Show the card"), s.id) : "") + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2(
       "When it goes wrong",
       `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label>` + (s["feedback-to"] ? `<div class="retry-fields"><label class="field"><span class="lab">${T("Try again up to")}</span><input type="number" min="1" data-rounds value="${esc(entries.find((e) => e.key === workflow + "/" + s.id + "/rounds")?.actions[0]?.rounds ?? s.rounds ?? "")}"></label><label class="field"><span class="lab">${T("times, then")}</span><select data-limit>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label></div>` : "")
     ) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
@@ -8893,7 +8893,7 @@ function mountWorkflowEditor(element, host) {
     if (el.dataset.result && el.value) add(el.dataset.result, [action("result", { label: el.dataset.result, to: target(el.value) })], workflow + "/" + panel.s + "/result/" + el.dataset.result);
   });
   doc.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || event.isComposing || busy) return;
+    if (event.defaultPrevented || event.isComposing) return;
     if (event.key === "Escape") {
       if (confirmDiscard) confirmDiscard = false;
       else if (confirmUndo != null) confirmUndo = null;
@@ -8919,7 +8919,7 @@ function mountWorkflowEditor(element, host) {
   });
   doc.addEventListener("click", async (event) => {
     const b = event.target.closest("[data-act]");
-    if (!b || b.disabled || busy) return;
+    if (!b || b.disabled) return;
     const { act, arg } = b.dataset;
     if (act === "more") {
       more = !more;
@@ -8927,13 +8927,6 @@ function mountWorkflowEditor(element, host) {
       return;
     }
     more = false;
-    if (act === "compose") {
-      composer = true;
-      feedbackOpen = phone();
-      render();
-      doc.querySelector(".compose textarea")?.focus();
-      return;
-    }
     if (act === "download" && flow) {
       const url = URL.createObjectURL(new Blob([pages[flow.path]], { type: "text/markdown" }));
       const link = element.ownerDocument.createElement("a");
@@ -8941,122 +8934,6 @@ function mountWorkflowEditor(element, host) {
       link.download = workflow + "-README.md";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1e3);
-      return;
-    }
-    if (act === "restore" && offered) {
-      const saved = offered;
-      offered = null;
-      entries = saved.entries;
-      formDrafts = saved.formDrafts ?? {};
-      feedbackDraft = saved.feedbackDraft;
-      composer = !!feedbackDraft;
-      workflow = saved.workflow;
-      panel = saved.panel;
-      if (!equal(saved.base.pages, base.pages) || saved.base.version !== base.version) {
-        stale = base;
-        base = saved.base;
-      }
-      uncertain = !stale && saved.uncertain;
-      render();
-      return;
-    }
-    if (act === "discard-local" && offered) {
-      if (!offered.confirm) {
-        offered.confirm = true;
-        b.textContent = zh ? "確認放棄草稿" : "Confirm discard";
-        return;
-      }
-      offered = null;
-      render();
-      return;
-    }
-    if (act === "discard-all") {
-      confirmDiscard = true;
-      render();
-      return;
-    }
-    if (act === "cancel-discard") {
-      confirmDiscard = false;
-      render();
-      return;
-    }
-    if (act === "confirm-discard") {
-      if (!confirmDiscard) return;
-      busy = true;
-      render();
-      try {
-        if (uncertain) base = await readAgain();
-        else if (stale) base = stale;
-        entries = [];
-        formDrafts = {};
-        pickerStates.clear();
-        uncertain = false;
-        stale = null;
-        saveError = null;
-        notice = "";
-        drawer = "";
-        confirmUndo = null;
-      } catch {
-        notice = T("The pages could not be read. Your edits are kept.");
-      } finally {
-        confirmDiscard = false;
-        busy = false;
-        render();
-      }
-      return;
-    }
-    if (act === "save") {
-      await save();
-      return;
-    }
-    if (act === "continue" && stale) {
-      const pending = entries.map((entry) => ({ ...entry }));
-      const rebased = carry(base.pages, stale.pages, pending.flatMap((e) => e.actions));
-      let at = 0;
-      entries = pending.map((e) => ({ ...e, conflict: rebased.slice(at, at += e.actions.length).find((r) => r.conflict)?.conflict }));
-      base = stale;
-      stale = null;
-      drawer = "changes";
-      notice = "";
-      render();
-      return;
-    }
-    if (act === "reread") {
-      busy = true;
-      render();
-      try {
-        const current = await readAgain();
-        if (entries.length && pathsChanged(base.pages, current.pages).length) {
-          stale = current;
-          stalePaths = pathsChanged(base.pages, current.pages);
-        } else base = current;
-        notice = "";
-      } catch {
-        notice = T("The pages could not be read. Your edits are kept.");
-      } finally {
-        busy = false;
-        render();
-      }
-      return;
-    }
-    if (act === "reload") {
-      busy = true;
-      try {
-        const latest = await readAgain();
-        if (Object.entries(changedPages(originalPages(), pages)).every(([p, t]) => latest.pages[p] === t)) {
-          acceptSave(latest);
-        } else if (pathsChanged(base.pages, latest.pages).length) {
-          stale = latest;
-          stalePaths = pathsChanged(base.pages, latest.pages);
-        } else base = latest;
-        uncertain = false;
-        notice = entries.length ? "" : T("Save confirmed by reading the pages.");
-      } catch {
-        notice = T("The pages could not be read. Your edits are kept.");
-      } finally {
-        busy = false;
-        render();
-      }
       return;
     }
     if (act === "issue") {
@@ -9089,10 +8966,128 @@ function mountWorkflowEditor(element, host) {
     } else if (act === "flow") {
       workflow = arg;
       panel = null;
+    } else if (act === "goto") {
+      const [f, s] = arg.split("/");
+      selectPlace(f, s);
+      return;
     } else if (act === "cards" || act === "step" || act === "start" || act === "end" || act === "workflow") {
       panel = { t: act, s: arg };
     } else if (act === "close") {
       panel = null;
+    } else if (busy) return;
+    else if (act === "compose") {
+      composer = true;
+      feedbackOpen = phone();
+      render();
+      doc.querySelector(".compose textarea")?.focus();
+      return;
+    } else if (act === "restore" && offered) {
+      const saved = offered;
+      offered = null;
+      entries = saved.entries;
+      formDrafts = saved.formDrafts ?? {};
+      feedbackDraft = saved.feedbackDraft;
+      composer = !!feedbackDraft;
+      workflow = saved.workflow;
+      panel = saved.panel;
+      if (!equal(saved.base.pages, base.pages) || saved.base.version !== base.version) {
+        stale = base;
+        base = saved.base;
+      }
+      uncertain = !stale && saved.uncertain;
+      render();
+      return;
+    } else if (act === "discard-local" && offered) {
+      if (!offered.confirm) {
+        offered.confirm = true;
+        b.textContent = zh ? "確認放棄草稿" : "Confirm discard";
+        return;
+      }
+      offered = null;
+      render();
+      return;
+    } else if (act === "discard-all") {
+      confirmDiscard = true;
+      render();
+      return;
+    } else if (act === "cancel-discard") {
+      confirmDiscard = false;
+      render();
+      return;
+    } else if (act === "confirm-discard") {
+      if (!confirmDiscard) return;
+      busy = true;
+      render();
+      try {
+        if (uncertain) base = await readAgain();
+        else if (stale) base = stale;
+        entries = [];
+        formDrafts = {};
+        pickerStates.clear();
+        uncertain = false;
+        stale = null;
+        saveError = null;
+        notice = "";
+        drawer = "";
+        confirmUndo = null;
+      } catch {
+        notice = T("The pages could not be read. Your edits are kept.");
+      } finally {
+        confirmDiscard = false;
+        busy = false;
+        render();
+      }
+      return;
+    } else if (act === "save") {
+      await save();
+      return;
+    } else if (act === "continue" && stale) {
+      const pending = entries.map((entry) => ({ ...entry }));
+      const rebased = carry(base.pages, stale.pages, pending.flatMap((e) => e.actions));
+      let at = 0;
+      entries = pending.map((e) => ({ ...e, conflict: rebased.slice(at, at += e.actions.length).find((r) => r.conflict)?.conflict }));
+      base = stale;
+      stale = null;
+      drawer = "changes";
+      notice = "";
+      render();
+      return;
+    } else if (act === "reread") {
+      busy = true;
+      render();
+      try {
+        const current = await readAgain();
+        if (entries.length && pathsChanged(base.pages, current.pages).length) {
+          stale = current;
+          stalePaths = pathsChanged(base.pages, current.pages);
+        } else base = current;
+        notice = "";
+      } catch {
+        notice = T("The pages could not be read. Your edits are kept.");
+      } finally {
+        busy = false;
+        render();
+      }
+      return;
+    } else if (act === "reload") {
+      busy = true;
+      try {
+        const latest = await readAgain();
+        if (Object.entries(changedPages(originalPages(), pages)).every(([p, t]) => latest.pages[p] === t)) {
+          acceptSave(latest);
+        } else if (pathsChanged(base.pages, latest.pages).length) {
+          stale = latest;
+          stalePaths = pathsChanged(base.pages, latest.pages);
+        } else base = latest;
+        uncertain = false;
+        notice = entries.length ? "" : T("Save confirmed by reading the pages.");
+      } catch {
+        notice = T("The pages could not be read. Your edits are kept.");
+      } finally {
+        busy = false;
+        render();
+      }
+      return;
     } else if (locked()) return;
     else if (act === "new" && canMake) {
       panel = { ...formDrafts.new, t: "new", title: formDrafts.new?.title ?? "", first: formDrafts.new?.first ?? "" };
@@ -9115,10 +9110,6 @@ function mountWorkflowEditor(element, host) {
           linkTo(workflow, attach.stage, f);
         }
       }
-      return;
-    } else if (act === "goto") {
-      const [f, s] = arg.split("/");
-      selectPlace(f, s);
       return;
     } else if (act === "person" || act === "unsource") {
       if (arg && arg !== "person") {

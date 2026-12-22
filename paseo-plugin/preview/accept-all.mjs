@@ -1,4 +1,4 @@
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 function clearRoutes(map) {
@@ -88,5 +88,59 @@ export async function walkAll({browser,url,check,out}) {
       await jump.click();
       check(await selected('dev','scope'),locale+' inline target opens the first step');
     } finally { await context.close(); }
+  }
+}
+
+export async function walkLocked({browser,check,editor=new URL('../shared/editor.mjs',import.meta.url)}) {
+  const bundle = await readFile(editor,'utf8');
+  const pages = {};
+  for (const name of ['plan','dev']) {
+    const path = 'docs/'+name+'/README.md';
+    pages[path] = await readFile(new URL('../../'+path,import.meta.url),'utf8');
+  }
+  for (const state of ['read-only','stale','saving','uncertain']) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    try {
+      await page.evaluate(async ({bundle,pages,state}) => {
+        const url = URL.createObjectURL(new Blob([bundle],{type:'text/javascript'}));
+        const {mountWorkflowEditor} = await import(url);
+        URL.revokeObjectURL(url);
+        const canEdit = state!=='read-only';
+        document.body.style.height='95vh';
+        mountWorkflowEditor(document.body,{
+          kind:canEdit?'paseo':'review',language:'en',canEdit,initialWorkflow:'dev',
+          snapshot:{pages,version:'1'},
+          async save(){
+            if (state==='saving') return new Promise(()=>{});
+            if (state==='uncertain') throw Error('Missing receipt');
+            const path = 'docs/dev/README.md';
+            return {status:'stale',current:{version:'2',pages:{...pages,[path]:pages[path]+'\n'}}};
+          }
+        });
+      },{bundle,pages,state});
+      const frame = page.frameLocator('iframe');
+      const act = name => frame.locator('[data-act="'+name+'"]').first();
+      if (state!=='read-only') {
+        await frame.locator('[data-field=describe]').fill('Keep this edit.');
+        await act('save').click();
+        if (state==='stale') await act('continue').waitFor();
+        if (state==='uncertain') await act('reload').waitFor();
+        if (state==='saving') await act('save').filter({hasText:'Saving'}).waitFor();
+      }
+      for (const [selector,workflow,step] of [
+        ['.fstep[data-arg="plan/filed"]','plan','filed'],
+        ['.hand[data-source="plan/filed"]','dev','scope']
+      ]) {
+        if (await act('all').count()) await act('all').click();
+        const link = frame.locator(selector);
+        const available = await link.count()===1;
+        if (available) await link.click();
+        check(available && await frame.locator('#flow').count()===1 && await frame.locator('#flow').inputValue()===workflow &&
+          await frame.locator('.side h2').textContent()===step &&
+          (state==='read-only' ? !await act('save').count() : await act('save').isDisabled() && await frame.locator('[data-field=describe]').isDisabled()),
+          state+' opens '+workflow+'/'+step+' with editing locked');
+      }
+    } finally { await page.close(); }
   }
 }

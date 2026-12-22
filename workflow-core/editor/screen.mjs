@@ -198,8 +198,8 @@ export function mountWorkflowEditor(element, host) {
       (s.if?section('Runs only if',esc(s.if)):'')+ext+section('Hands to another workflow',esc(models[s.calls]?.title??s.calls??T('Not handed over')))+section('Who does it (set by Spacedock)',esc(who))+
       section('Where results go',s.results.map(r=>esc(r.name)+' → '+esc(stepName(r.to))).join('<br>')||T('No stated results. The card goes to the next step.'))+
       section('When it goes wrong',esc([s['feedback-to'],s.rounds,s['on-limit']].filter(Boolean).join(' · ')||'—'));
-    return head(s.title,T('Step {0}',i+1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked()?'disabled':''}>` +
-      (s.cards?button('cards',T('Show the card'),s.id):'') + field('title','Name',s.title) + field('describe','What it does',s.what,true) + field('how','How it is done',s.how,true) +
+    return head(s.title,T('Step {0}',i+1)) + fb + (s.cards?button('cards',T('Show the card'),s.id):'') +
+      `<fieldset style="border:0;padding:0;margin:0" ${locked()?'disabled':''}>` + field('title','Name',s.title) + field('describe','What it does',s.what,true) + field('how','How it is done',s.how,true) +
       section('Skills',(s.skills??[]).map((k,i)=>`<div class="skill"><div class="row"><b class="grow">${esc(typeof k==='string'?k:k.skill)}</b>${button('unskill','×',i,false,'x')}</div>${skillMark(typeof k==='string'?k:k.skill)}<label class="field">${T('When to use it')}<input data-when="${i}" placeholder="${T('always')}" value="${esc(k.if)}"></label></div>`).join('')+'<div class="skill-picker"></div>') +
       section('Hands to another workflow',`<select id="step-link">${options([['',T('Not handed over')],...(s.calls && !models[s.calls]?[[s.calls,T('{0} (missing)',s.calls)]]:[]),...destinations()],s.calls??'')}</select>`+
         (s.calls?`<label class="check"><input id="wait" type="checkbox" ${s.wait?'checked':''}>${T('Wait, and use its result')}</label>`+
@@ -444,7 +444,7 @@ export function mountWorkflowEditor(element, host) {
     if(el.dataset.result && el.value)add(el.dataset.result,[action('result',{label:el.dataset.result,to:target(el.value)})],workflow+'/'+panel.s+'/result/'+el.dataset.result);
   });
   doc.addEventListener('keydown',event=>{
-    if(event.defaultPrevented||event.isComposing||busy)return;
+    if(event.defaultPrevented||event.isComposing)return;
     if(event.key==='Escape'){
       if(confirmDiscard)confirmDiscard=false;else if(confirmUndo!=null)confirmUndo=null;else if(more)more=false;
       else if(drawer)drawer='';else if(feedbackOpen)feedbackOpen=false;else if(panel)panel=null;else return;
@@ -457,24 +457,34 @@ export function mountWorkflowEditor(element, host) {
     }
   });
   doc.addEventListener('click',async event=>{
-    const b=event.target.closest('[data-act]');if(!b||b.disabled||busy)return;
+    const b=event.target.closest('[data-act]');if(!b||b.disabled)return;
     const {act,arg}=b.dataset;
     if(act==='more'){more=!more;render();return;}
     more=false;
-    if(act==='compose'){composer=true;feedbackOpen=phone();render();doc.querySelector('.compose textarea')?.focus();return;}
     if(act==='download' && flow){const url=URL.createObjectURL(new Blob([pages[flow.path]],{type:'text/markdown'}));const link=element.ownerDocument.createElement('a');link.href=url;link.download=workflow+'-README.md';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
-    if(act==='restore' && offered){
+    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
+    if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.allSteps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
+    else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}
+    else if(act==='changes'||act==='problems'||act==='since') drawer=drawer===act?'':act;
+    else if(act==='all'){workflow=null;panel=null;}
+    else if(act==='flow'){workflow=arg;panel=null;}
+    else if(act==='goto'){const [f,s]=arg.split('/');selectPlace(f,s);return;}
+    else if(act==='cards'||act==='step'||act==='start'||act==='end'||act==='workflow'){panel={t:act,s:arg};}
+    else if(act==='close'){panel=null;}
+    else if(busy)return;
+    else if(act==='compose'){composer=true;feedbackOpen=phone();render();doc.querySelector('.compose textarea')?.focus();return;}
+    else if(act==='restore' && offered){
       const saved=offered;offered=null;entries=saved.entries;formDrafts=saved.formDrafts??{};feedbackDraft=saved.feedbackDraft;composer=!!feedbackDraft;workflow=saved.workflow;panel=saved.panel;
       if(!equal(saved.base.pages,base.pages) || saved.base.version!==base.version){stale=base;base=saved.base;}
       uncertain=!stale && saved.uncertain;render();return;
     }
-    if(act==='discard-local' && offered){
+    else if(act==='discard-local' && offered){
       if(!offered.confirm){offered.confirm=true;b.textContent=zh?'確認放棄草稿':'Confirm discard';return;}
       offered=null;render();return;
     }
-    if(act==='discard-all'){confirmDiscard=true;render();return;}
-    if(act==='cancel-discard'){confirmDiscard=false;render();return;}
-    if(act==='confirm-discard'){
+    else if(act==='discard-all'){confirmDiscard=true;render();return;}
+    else if(act==='cancel-discard'){confirmDiscard=false;render();return;}
+    else if(act==='confirm-discard'){
       if(!confirmDiscard)return;
       busy=true;render();
       try{
@@ -483,15 +493,15 @@ export function mountWorkflowEditor(element, host) {
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{confirmDiscard=false;busy=false;render();}return;
     }
-    if(act==='save'){await save();return;}
-    if(act==='continue' && stale){
+    else if(act==='save'){await save();return;}
+    else if(act==='continue' && stale){
       const pending=entries.map(entry=>({...entry}));
       const rebased=carry(base.pages,stale.pages,pending.flatMap(e=>e.actions));
       let at=0;
       entries=pending.map(e=>({...e,conflict:rebased.slice(at,at+=e.actions.length).find(r=>r.conflict)?.conflict}));
       base=stale;stale=null;drawer='changes';notice='';render();return;
     }
-    if(act==='reread'){
+    else if(act==='reread'){
       busy=true;render();
       try{const current=await readAgain();
         if(entries.length && pathsChanged(base.pages,current.pages).length){stale=current;stalePaths=pathsChanged(base.pages,current.pages);}
@@ -500,15 +510,7 @@ export function mountWorkflowEditor(element, host) {
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{busy=false;render();}return;
     }
-    if(act==='reload'){busy=true;try{const latest=await readAgain(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){acceptSave(latest);}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else base=latest;uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('The pages could not be read. Your edits are kept.');}finally{busy=false;render();}return;}
-    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
-    if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.allSteps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
-    else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}
-    else if(act==='changes'||act==='problems'||act==='since') drawer=drawer===act?'':act;
-    else if(act==='all'){workflow=null;panel=null;}
-    else if(act==='flow'){workflow=arg;panel=null;}
-    else if(act==='cards'||act==='step'||act==='start'||act==='end'||act==='workflow'){panel={t:act,s:arg};}
-    else if(act==='close'){panel=null;}
+    else if(act==='reload'){busy=true;try{const latest=await readAgain(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){acceptSave(latest);}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else base=latest;uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('The pages could not be read. Your edits are kept.');}finally{busy=false;render();}return;}
     else if(locked())return;
     else if(act==='new' && canMake){panel={...formDrafts.new,t:'new',title:formDrafts.new?.title??'',first:formDrafts.new?.first??''};}
     else if(act==='create' && canMake){
@@ -522,7 +524,6 @@ export function mountWorkflowEditor(element, host) {
       add(T('New workflow “{0}”',title),[{kind:'make',workflow:f,stage,title,firstTitle:first},{kind:'io',workflow:f,from:['person'],results:['done']}]);
       if(attach){workflow=attach.workflow;if(attach.end)endLink(workflow,f);else{panel={t:'step',s:attach.stage};linkTo(workflow,attach.stage,f);}}return;
     }
-    else if(act==='goto'){const [f,s]=arg.split('/');selectPlace(f,s);return;}
     else if(act==='person'||act==='unsource'){
       if(arg && arg!=='person'){const [f,stage]=arg.split('/');add(T('Who opens a card here'),[{kind:'unlink',workflow:f,stage}]);}
       else add(T('Who opens a card here'),[{kind:'openers',workflow,from:act==='person'?[...flow.from,'person']:flow.from.filter(v=>v!=='person')}]);return;
