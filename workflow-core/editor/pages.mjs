@@ -7,7 +7,7 @@ export function workflowOf(pages, workflow, marks = {}) {
   const model = read({ path, text });
   const lines = text.replaceAll('\r\n', '\n').split('\n'), spans = sections(lines.join('\n'));
   const terminal = model.stages.find(s => s.terminal)?.name;
-  const steps = model.stages.filter(s => !s.terminal).map(s => {
+  const allSteps = model.stages.map(s => {
     const span = spans.find(section => section.name === s.name);
     const body = span ? lines.slice(span.start + 1, span.end) : [];
     const working = new Set(clauses(body.join('\n')).map(c => c.index));
@@ -40,14 +40,14 @@ export function workflowOf(pages, workflow, marks = {}) {
   if(titleLine?.startsWith('"')) {try{title=JSON.parse(titleLine);}catch{title=undefined;}}
   else if(titleLine?.startsWith("'"))title=titleLine.slice(1,-1).replaceAll("''","'");
   const heading=spans.find(s=>/^# /.test(lines[s.start]));
-  return {...model, purpose:heading?lines.slice(heading.start+1,heading.end).join('\n').trim():'', title:title || (heading && lines[heading.start].slice(2).trim()) || workflow, steps, terminal, from: model['input-from'] ?? [], results: model['output-results'] ?? []};
+  return {...model, purpose:heading?lines.slice(heading.start+1,heading.end).join('\n').trim():'', title:title || (heading && lines[heading.start].slice(2).trim()) || workflow, allSteps, steps:allSteps.filter(s=>!s.terminal), terminal, from: model['input-from'] ?? [], results: model['output-results'] ?? []};
 }
 const printable = v => JSON.stringify(v, (_,n)=>typeof n === 'bigint'?String(n):n);
 const same = (a,b) => printable(a) === printable(b);
 // Compare what each edit reads against the state immediately before it in each replay.
 function context(pages, a) {
   if(a.kind==='make')return pages[pathOf(a.workflow)]??null;
-  const flow = workflowOf(pages, a.workflow), s = flow.steps.find(x => x.id === a.stage);
+  const flow = workflowOf(pages, a.workflow), s = flow.allSteps.find(x => x.id === a.stage);
   if (a.kind==='stage' || a.kind==='insert') return s ?? {after:a.after,next:flow.stages[flow.stages.findIndex(s=>s.name===a.after)+1]?.name};
   if(a.kind==='workflow-title')return flow.title;
   if(a.kind==='purpose')return flow.purpose;
@@ -59,6 +59,8 @@ function context(pages, a) {
     return {calls:s?.calls,wait:s?.wait,with:s?.with,answers:s?.['on-result'],inputs:other?.inputs,results:other?.results,admitted:other?.from.includes(a.workflow+'/'+a.stage)};
   }
   if (!s) return null;
+  if(a.kind==='if')return s.if??'';
+  if(a.kind==='return-to' || a.kind==='no-loop')return [s['feedback-to'],s.rounds,s['on-limit'],s.tell];
   if (a.kind === 'how') return s.how;
   if (a.kind === 'describe') return s.what;
   if (a.kind === 'gate') return !!s.gate;

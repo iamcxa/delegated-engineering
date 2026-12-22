@@ -16,9 +16,9 @@ test('skill notes require complete machine coverage and distinguish user-only na
     assert.equal(skillNote(name,{...catalog,uncertainNames:[name]}),'');
   }
 });
-test('empty search lists project skills then used names; search includes names and descriptions from all scopes',()=>{
+test('empty search groups all available skills; search includes names and descriptions from all scopes',()=>{
   const rows=q=>skillRows(catalog,new Set(['old','a-user','a-project']),[],q);
-  assert.deepEqual(rows('').map(s=>s.name),['a-project','a-user','old']);
+  assert.deepEqual(rows('').map(s=>s.name),['a-project','a-user','old','demo:check']);
   assert.deepEqual(rows('INSPECT').filter(s=>s.source!=='typed').map(s=>s.name),['a-user','demo:check']);
   assert.equal(rows('demo:check')[0].name,'demo:check');
   assert.deepEqual(rows('fresh'),[{name:'fresh',description:'',source:'typed'}]);
@@ -34,4 +34,11 @@ test('import extracts only scalars from UTF-8 front matter and seeds one sentenc
   assert.equal(firstSentence(skill.description),'First condition.');
   assert.equal(firstSentence('需要時。下一句。'),'需要時。');
   for(const bad of ['---\nname: invalid name\n---','not front matter','x'.repeat(importLimit+1),'---\nname: ok\n---\n\u0000'])assert.throws(()=>importSkill(bad));
+});
+
+test('LOST 19: a bare project lists plugin and personal skills, with name matches ahead of description matches',()=>{
+  const skills=[{name:'one',source:'user',description:'target'},{name:'target-x',source:'plugin',description:''},{name:'x-target',source:'user',description:''},{name:'target',source:'user',description:''}];
+  const empty=skillRows({skills},new Set(['one']),[],'');
+  assert.deepEqual(empty.map(s=>s.group),['Used in a workflow','Installed plugins','Yours','Yours']);
+  assert.deepEqual(skillRows({skills},new Set(),[],'target').map(s=>s.name),['target','target-x','x-target','one']);
 });

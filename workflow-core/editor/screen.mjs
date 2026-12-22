@@ -1,3 +1,4 @@
+import {workerText,resultTargets,issueWords,extensionState} from './step-fields.mjs';
 import {skillError, skillNote, firstSentence} from './skills.mjs';
 import {mountSkillPicker} from './skill-picker.mjs';
 import {comparePages} from './compare.mjs';
@@ -67,14 +68,14 @@ export function mountWorkflowEditor(element, host) {
   function noteText(name){const note=skillNote(name,catalog);return note==='Not found on this computer'?T(note)+' · '+T('Checked this project, your own skills and installed plugins.'):note?T(note):'';}
   function skillMark(name){return '<div class="skill-note" data-skill-note="'+esc(name)+'">'+esc(noteText(name))+'</div>';}
   const selectPlace = (f,s) => {
-    if (!models[f] || (s && !['@start','@end','@wf'].includes(s) && !models[f].steps.some(step=>step.id===s))) return false;
+    if (!models[f] || (s && !['@start','@end','@wf'].includes(s) && !models[f].allSteps.some(step=>step.id===s))) return false;
     workflow = f;
     panel = !s ? null : s.startsWith('@') ? {t:({'@wf':'workflow','@start':'start','@end':'end'})[s]} : {t:'step',s};
     feedbackOpen=false;render();return true;
   };
   let pages, issues, flow, models, unreadable;
   const locked = () => !!offered || busy || !!stale || uncertain || !host.canEdit;
-  const stepName = id => id === 'end' ? T('End') : flow?.steps.find(s => s.id === id)?.title || id;
+  const stepName = id => id === 'end' ? T('End') : flow?.allSteps.find(s => s.id === id)?.title || id;
   const targets = excluded => [...(flow?.steps ?? []).filter(s => s.id !== excluded).map(s => [s.id,s.title]), ...(flow?.terminal ? [['end',T('End')]] : [])];
   const flag = id => entries.some(({actions}) => actions.some(a => a.workflow === workflow && a.stage === id)) ? 'Edited, not saved' : '';
   const canMake=host.kind==='paseo' && host.canEdit;
@@ -101,8 +102,9 @@ export function mountWorkflowEditor(element, host) {
       try { models[name] = workflowOf(pages,name,host.runMarks?.[name]); } catch { unreadable.push(path); }
     }
     flow = models[workflow];
-    issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, text:[p.code,p.target,p.result].filter(Boolean).join(' · ')})) : [];
-    for (const s of flow?.steps ?? []) {
+    issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, field:p.code.includes('workflow')?'#step-link':undefined, text:T(issueWords(p.code),p.result??p.target??'')})) : [];
+    for (const s of flow?.allSteps ?? []) {
+      if(s['feedback-to'] && s.rounds==null)issues.push({s:s.id,field:'[data-rounds]',note:true,text:T('This return has no limit.')});
       for (const r of s.results) if (!r.to) issues.push({s:s.id,text:T('No line says where “{0}” goes.',r.name)});
       s.difference = changes.find(c=>c.workflow===workflow && c.stage===s.id);
       s.feedbackCount = comments.filter(f => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
@@ -122,7 +124,7 @@ export function mountWorkflowEditor(element, host) {
   };
   function panelHtml() {
     if (!panel) return '';
-    const s = flow?.steps.find(s => s.id === panel.s), head = (title, sub='') => `<div class="phead"><div class="row"><h2 class="grow">${esc(title)}</h2>${button('close',T('Close'))}</div><span class="dim">${esc(sub)}</span></div>`;
+    const s = flow?.allSteps.find(s => s.id === panel.s), head = (title, sub='') => `<div class="phead"><div class="row"><h2 class="grow">${esc(title)}</h2>${button('close',T('Close'))}</div><span class="dim">${esc(sub)}</span></div>`;
     const section = (title,body) => `<div class="sec"><div class="lab">${esc(T(title))}</div>${body}</div>`;
     if(panel.t==='new')return head(T('New workflow'))+
       `<label class="field"><span class="lab">${T('Workflow name')}</span><input data-new="title" value="${esc(panel.title||'')}"></label><label class="field"><span class="lab">${T('First step')}</span><input data-new="first" value="${esc(panel.first||'')}"></label><p id="new-path" class="dim"></p>`+button('create',T('Create'))+button('close',T('Cancel'));
@@ -131,20 +133,23 @@ export function mountWorkflowEditor(element, host) {
     if(panel.t==='cards' && s) return head(s.title,T('Show the card')) + (host.runMarks?.[workflow]?.[s.id]?.cards??[]).map(c=>section(c.title||c.slug,esc(c.slug)+' · '+esc(c.blocked ? (zh?'卡住':'Blocked') : (zh?'進行中':'In progress')))).join('');
     if(panel.t==='deleted')return head(panel.title,'Deleted')+section('How it is done',esc(panel.body));
     if(panel.t==='start'){
-      const sources=otherOptions().flatMap(([f])=>models[f].steps.filter(s=>!s.calls).map(s=>[f+'/'+s.id,models[f].title+' · '+s.title]));
+      const sources=otherOptions().flatMap(([f])=>models[f].allSteps.filter(s=>!s.calls).map(s=>[f+'/'+s.id,models[f].title+' · '+s.title]));
       const from=flow.from.map(k=>{const [f,id]=k.split('/'),source=models[f]?.steps.find(s=>s.id===id);return `<div class="row item"><span class="grow">${esc(source?models[f].title+' · '+source.title:k==='person'?T('A person'):k)}</span>${!locked() && (source||k==='person')?button('unsource','×',k,false,'x'):''}</div>`;}).join('');
       return head(T('Start'),T('Where cards come from'))+section('Who opens a card here',from+(!locked()?
         (!flow.from.includes('person')?button('person',T('A person')):'')+`<label class="field"><span class="lab">${T('Connect a step of another workflow')}</span><select id="source">${options([['',T('Choose')],...sources],'')}</select></label>`:''))+
         (locked()?section('What a card must bring',esc(flow['input-carries']?.join(', '))):input('carries','What a card must bring',(flow['input-carries']??[]).join(', ')));
     }
-    if(panel.t==='end')return head(T('End'),T('How a card finishes'))+section('How a card finishes',esc(typeof flow.end==='object'?[flow.end.good,...(flow.end.bad??[]).map(e=>[e.when,e.at,e.resume].join(' → '))].filter(Boolean).join(' · '):flow.end||flow.terminal))+
+    if(panel.t==='end')return head(T('End'),T('How a card finishes'))+
+      (flow.terminal?button('step',(flow.allSteps.at(-1).title)+(flow.allSteps.at(-1).calls?' → '+(models[flow.allSteps.at(-1).calls]?.title??flow.allSteps.at(-1).calls):''),flow.terminal):'')+section('How a card finishes',esc(typeof flow.end==='object'?[flow.end.good,...(flow.end.bad??[]).map(e=>[e.when,e.at,e.resume].join(' → '))].filter(Boolean).join(' · '):flow.end||flow.terminal))+
       (locked()?section('Results it can end with',esc(flow.results.join(', ')))+section('What it leaves',esc(flow['output-hands-back'])):
       input('results','Results it can end with',flow.results.join(', '))+input('handsBack','What it leaves',flow['output-hands-back']??'')+
       section('Go on to another workflow',`<select id="end-link">${options([['',T('Choose a workflow')],...destinations()],'')}</select><p class="dim">${T('Adds one last step before End that opens the new card.')}</p>`));
     if(panel.t==='workflow')return head(flow.title)+(locked()?section('What it is for',esc(flow.purpose)):field('workflow-title','Workflow name',flow.title)+field('purpose','What it is for',flow.purpose,true));
     if (!s) return '';
-    const answers=s.wait && models[s.calls]?models[s.calls].results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:''})):[];
-    const i = flow.steps.indexOf(s), next = flow.steps[i+1];
+    const answers=s.wait && models[s.calls]?models[s.calls].results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:'',answer:true})):[];
+    const i = flow.allSteps.indexOf(s), next = flow.allSteps[i+1];
+    const who=workerText(s,f=>models[f]?.title??f,T);
+    const ext=host.kind==='paseo' && s.steps?.length?section('Extensions',s.steps.map(join=>'<div>'+esc(extensionState(join,base.extensions?.[workflow]??(base.extensions?[]:undefined),T))+'</div>').join('')):'';
     if (panel.t === 'add') return head(T('Add a step'), T('Between {0} and {1}',s.title,next?.title ?? T('End'))) +
       `<label class="field"><span class="lab">${T('Name')}</span><input id="name" value="${formValue('name')}"></label>` + section('Which results lead to the new step?',s.results.map((r,j) => `<label class="check"><input type="checkbox" data-reach="${j}" ${r.to === (next?.id ?? 'end') ? 'checked' : ''}>${esc(r.name)}</label>`).join('')) + button('insert',T('Add'));
     if (panel.t === 'del') {
@@ -158,27 +163,28 @@ export function mountWorkflowEditor(element, host) {
     if(!host.canEdit) return head(s.title,T('Step {0}',i+1))+fb+
       section('What it does',esc(s.what||'—'))+section('How it is done','<div style="white-space:pre-wrap">'+esc(s.how)+'</div>')+
       section('Skills',(s.skills??[]).map(k=>{const name=typeof k==='string'?k:k.skill;return '<div>'+esc(name)+(k.if?' · '+esc(k.if):'')+skillMark(name)+'</div>';}).join('')||'—')+
-      section('Hands to another workflow',esc(models[s.calls]?.title??s.calls??T('Not handed over')))+section('Who does it (set by Spacedock)',esc(s.calls??T('The worker already on this card')))+
+      (s.if?section('Runs only if',esc(s.if)):'')+ext+section('Hands to another workflow',esc(models[s.calls]?.title??s.calls??T('Not handed over')))+section('Who does it (set by Spacedock)',esc(who))+
       section('Where results go',s.results.map(r=>esc(r.name)+' → '+esc(stepName(r.to))).join('<br>')||T('No stated results. The card goes to the next step.'))+
       section('When it goes wrong',esc([s['feedback-to'],s.rounds,s['on-limit']].filter(Boolean).join(' · ')||'—'));
     return head(s.title,T('Step {0}',i+1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked()?'disabled':''}>` +
       (s.cards?button('cards',T('Show the card'),s.id):'') + field('title','Name',s.title) + field('describe','What it does',s.what,true) + field('how','How it is done',s.how,true) +
       section('Skills',(s.skills??[]).map((k,i)=>`<div class="skill"><div class="row"><b class="grow">${esc(typeof k==='string'?k:k.skill)}</b>${button('unskill','×',i,false,'x')}</div>${skillMark(typeof k==='string'?k:k.skill)}<label class="field">${T('When to use it')}<input data-when="${i}" placeholder="${T('always')}" value="${esc(k.if)}"></label></div>`).join('')+'<div class="skill-picker"></div>') +
-      section('Hands to another workflow',`<select id="step-link">${options([['',T('Not handed over')],...destinations()],s.calls??'')}</select>`+
+      section('Hands to another workflow',`<select id="step-link">${options([['',T('Not handed over')],...(s.calls && !models[s.calls]?[[s.calls,T('{0} (missing)',s.calls)]]:[]),...destinations()],s.calls??'')}</select>`+
         (s.calls?`<label class="check"><input id="wait" type="checkbox" ${s.wait?'checked':''}>${T('Wait, and use its result')}</label>`+
           Object.keys(models[s.calls]?.inputs??s.with??{}).map(k=>`<label class="field">${esc(T('What the new card gets ({0})',k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join(''):''))
       +
-      section('Who does it (set by Spacedock)',esc(s.calls ? T('{0}, through its own steps',s.calls) : T('The worker already on this card'))) +
-      section('Where results go',[...s.results,...answers].map(r=>`<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([['',T('Choose a step')],...targets(s.id)],r.to)}</select>${button('unroute','×',r.name)}</label>`).join('') +
+      section('Who does it (set by Spacedock)',esc(who)) +
+      section('Where results go',[...s.results,...answers].map(r=>`<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([['',T('Choose a step')],...resultTargets(flow,s,r).map(x=>[x.terminal?'end':x.id,x.terminal?T('End'):x.title])],r.to)}</select>${button('unroute','×',r.name)}</label>`).join('') +
         `<div class="row wrap"><input class="mini" id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('Result name')}"><select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),next?.id??'end')}</select>${button('route',T('Add a result'),'',false,'s')}</div>`) +
       section('',`<label class="check"><input type="checkbox" data-gate ${s.gate?'checked':''}>${T('Ask me before the card goes on')}</label>`) +
-      section('When it goes wrong', `<label>${T('Try again up to')} <input type="number" min="1" data-rounds value="${esc(s.rounds??'')}" ${!s['feedback-to']?'disabled':''}></label> <label>${T('times, then')} <select data-limit ${!s['feedback-to']?'disabled':''}>${options([['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']||'ask')}</select></label>`) +
-      button('del',T('Delete step'),s.id,!i||!!s.cards,'dang') + '</fieldset>';
+      field('if','Runs only if',s.if??'') + ext +
+      section('When it goes wrong', `<label class="field"><span class="lab">${T('Goes back to')}</span><select data-back>${options([['',T('Nowhere')],...flow.allSteps.slice(0,i).map(x=>[x.id,x.title])],s['feedback-to']??'')}</select></label><label>${T('Try again up to')} <input type="number" min="1" data-rounds value="${esc(s.rounds??'')}" ${!s['feedback-to']?'disabled':''}></label> <label>${T('times, then')} <select data-limit ${!s['feedback-to']?'disabled':''}>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label>`) +
+      button('del',T('Delete step'),s.id,!i||s.terminal||!!s.cards,'dang') + '</fieldset>';
   }
   function render(typing=false) {
     if (destroyed) return;
     store();derive();
-    const selected = flow?.steps.find(s=>s.id===panel?.s);
+    const selected = flow?.allSteps.find(s=>s.id===panel?.s);
     $('header').innerHTML = `<div class="row">${button('all',T('All workflows'))}${flow ? `<select class="big" id="flow">${options(Object.entries(models).map(([id,model])=>[id,model.title]),workflow)}</select>${button('workflow',host.canEdit?T('Edit workflow'):T('Workflow details'))}` : ''}</div>`;
     if(!flow)$('header').innerHTML='<div class="row"><h1 class="grow">'+T('All workflows')+'</h1>'+(canMake && !locked() && Object.keys(models).length?button('new',T('New workflow')):'')+'</div>';
     if(phone() && flow){
@@ -189,7 +195,7 @@ export function mountWorkflowEditor(element, host) {
     $('.state').innerHTML = `<span class="grow">${esc(notice || (stale ? T('the file changed on disk. Your changes are kept: {0}.',entries.length) : uncertain ? T('the file could not be written. Your changes are kept: {0}.',entries.length) : [host.canEdit?T('Editing'):(zh?'唯讀':'Read-only'), host.kind==='review' ? (host.canEdit?'based on version '+(versionNumber||base.version)+' · everyone with the link sees the version you save':'version '+(versionNumber||base.version)+' · you do not have edit access') : flow && host.canEdit && T('saves to {0}',changed.join(', ')||flow.path)].filter(Boolean).join(' · ')))}</span>${stale ? button('continue',T('Continue on the new file')) : uncertain ? button('reload',T('Try again')) : ''}`;
     if (offered) $('.state').innerHTML = esc(zh?'這個專案有一份本機草稿。':'There is a local draft for this project.') + button('restore',zh?'接續草稿':'Resume draft') + button('discard-local',T('Drop'));
     if (storageError) $('.state').append(doc.createTextNode(storageError));
-    $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues,flag,titleOf:f=>models[f]?.title??f}) : allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))})+`${unreadable.map(p=>`<p>${T('This page cannot be read')} · ${esc(p)}</p>`).join('')}`;
+    $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues:issues.filter(p=>!p.note),flag,titleOf:f=>models[f]?.title??f}) : allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))})+`${unreadable.map(p=>`<p>${T('This page cannot be read')} · ${esc(p)}</p>`).join('')}`;
     const side = $('.side');
     if (!typing) {const pos=side.scrollTop;side.innerHTML=panelHtml();refreshPicker=null;
       const picker=side.querySelector('.skill-picker');
@@ -198,7 +204,7 @@ export function mountWorkflowEditor(element, host) {
         pickerStates.set(key,state);
         refreshPicker=mountSkillPicker(picker,{
           T,state,query:formDrafts[key]??'',catalog:()=>catalog,loading:()=>loadingSkills,imports:importedSkills,
-          used:()=>new Set(Object.values(models).flatMap(m=>m.steps.flatMap(step=>(step.skills??[]).map(k=>typeof k==='string'?k:k.skill)))),
+          used:()=>new Set(Object.values(models).flatMap(m=>m.allSteps.flatMap(step=>(step.skills??[]).map(k=>typeof k==='string'?k:k.skill)))),
           canImport:host.kind==='review' && host.allowSkillImport===true && !locked(),
           onQuery:value=>{if(value)formDrafts[key]=value;else delete formDrafts[key];store();},
           onPick:skill=>{
@@ -217,7 +223,7 @@ export function mountWorkflowEditor(element, host) {
 
     }
     const failed = entries.some(e=>e.conflict||e.error);
-    const rows = drawer==='changes' ? entries.map((e,i)=>`<div class="row"><span class="grow">${esc(e.label)} ${esc(e.error || '')}${e.conflict ? '<br>'+esc(e.conflict.reason ?? T('You and the other save both changed this. Theirs: “{0}”',printable(e.conflict.theirs))) + '<br>'+esc(JSON.stringify(e.actions)) : ''}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([['',T('Choose')],...optionList(e.conflict.choices)],'')}</select>` : e.conflict && !e.conflict.reason ? button('mine',T('Keep mine'),i,busy):''}${button('undo',T(e.conflict?'Drop':'Undo'),i,busy)}</div>`).join('') : drawer==='since' ? changes.map((c,i)=>button('place', (models[c.workflow]?.title??c.workflow)+' · '+c.title+' · '+(c.kind==='changed'?'Changed: '+[...new Set(c.parts.map(p=>p==='results' && c.stage==='@end'?'Results it can end with':changeLabels[p]??'Workflow settings'))].join(', '):c.kind==='new'?'New step':'Deleted'),i)).join('') : drawer==='problems' ? issues.map(p=>`<div>${button('step',stepName(p.s)||workflow,p.s)} ${esc(p.text)}</div>`).join('') : '';
+    const rows = drawer==='changes' ? entries.map((e,i)=>`<div class="row"><span class="grow">${esc(e.label)} ${esc(e.error || '')}${e.conflict ? '<br>'+esc(e.conflict.reason ?? T('You and the other save both changed this. Theirs: “{0}”',printable(e.conflict.theirs))) + '<br>'+esc(JSON.stringify(e.actions)) : ''}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([['',T('Choose')],...optionList(e.conflict.choices)],'')}</select>` : e.conflict && !e.conflict.reason ? button('mine',T('Keep mine'),i,busy):''}${button('undo',T(e.conflict?'Drop':'Undo'),i,busy)}</div>`).join('') : drawer==='since' ? changes.map((c,i)=>button('place', (models[c.workflow]?.title??c.workflow)+' · '+c.title+' · '+(c.kind==='changed'?'Changed: '+[...new Set(c.parts.map(p=>p==='results' && c.stage==='@end'?'Results it can end with':changeLabels[p]??'Workflow settings'))].join(', '):c.kind==='new'?'New step':'Deleted'),i)).join('') : drawer==='problems' ? issues.map((p,i)=>`<div>${button('issue',stepName(p.s)||workflow,i)} ${esc(p.text)}</div>`).join('') : '';
     $('footer').innerHTML = (confirmUndo != null ? `<div role="alertdialog">${T('These go too:')} ${esc(undoGroup(confirmUndo).map(i=>entries[i].label).join(' · '))} ${button('drop',T('Remove them'))}${button('keep',T('Keep them'))}</div>`:'') + (rows ? '<div class="drawer">'+rows+'</div>':'') +
       `<div class="row wrap barrow">${issues.length?button('problems',T('Problems: {0}',issues.length)):'<span class="dim">'+T('No problems')+'</span>'}${entries.length?button('changes',T('Unsaved changes: {0}',entries.length)):'<span class="dim">'+T('No unsaved changes')+'</span>'}<span class="sp"></span>${previous?button('since','Changed since version '+previous.version+': '+changes.length):''}${host.canEdit?button('save',busy?T('Saving…'):host.kind==='review'?(Number.isFinite(versionNumber)?'Save as version '+(versionNumber+1):'Save as new version'):T('Save to file'),'',!entries.length||locked()||failed||!!feedbackDraft,'pri'):''}</div>`;
     if(host.kind==='review' && flow && !phone())$('header .row').insertAdjacentHTML('beforeend',button('download','Download this workflow'));
@@ -251,7 +257,7 @@ export function mountWorkflowEditor(element, host) {
   const target = value => value==='end'?flow.terminal:value;
   const action = (kind,extra) => ({kind,workflow,stage:panel.s,...extra});
   function linkTo(f,stage,to){
-    const prev=models[f].steps.find(s=>s.id===stage)?.calls, actions=[];
+    const prev=models[f].allSteps.find(s=>s.id===stage)?.calls, actions=[];
     if(prev && prev!==to)actions.push({kind:'unlink',workflow:f,stage});
     if(to)actions.push({kind:'link',workflow:f,stage,to,wait:true});
     if(actions.length)add(T('Hands to another workflow'),actions);
@@ -264,7 +270,7 @@ export function mountWorkflowEditor(element, host) {
     actions.push({kind:'link',workflow:f,stage,to,wait:false});
     workflow=f;panel={t:'step',s:stage};add(title,actions);
   }
-  const skillList=()=>(flow.steps.find(s=>s.id===panel.s)?.skills??[]).map(k=>typeof k==='string'?{name:k}:{name:k.skill,if:k.if});
+  const skillList=()=>(flow.allSteps.find(s=>s.id===panel.s)?.skills??[]).map(k=>typeof k==='string'?{name:k}:{name:k.skill,if:k.if});
   const setSkills=(skills,typing=false)=>add(T('Skills'),[action('skills',{skills:skills.map(k=>k.if?{name:k.name,if:k.if}:{name:k.name})})],workflow+'/'+panel.s+'/skills',typing);
   function undoGroup(index) {
     const workflows = new Set(), stages = new Set(), indices = [];
@@ -316,7 +322,7 @@ export function mountWorkflowEditor(element, host) {
       add(T({carries:'What a card must bring',results:'Results it can end with',handsBack:'What it leaves'}[k]),[{kind:'io',workflow,[k]:k==='handsBack'?raw:raw.split(',').map(x=>x.trim()).filter(Boolean)}],key,true);
       entries.findLast(e=>e.key===key).raw=raw;store();return;
     }
-    if(kind && !locked())add((stepName(panel.s)||flow.title)+' · '+T({describe:'What it does',how:'How it is done',title:'Name','workflow-title':'Workflow name',purpose:'What it is for'}[kind]),[action(kind,{text:e.target.value})],workflow+'/'+panel.s+'/'+kind,true);
+    if(kind && !locked())add((stepName(panel.s)||flow.title)+' · '+T({describe:'What it does',how:'How it is done',title:'Name',if:'Runs only if','workflow-title':'Workflow name',purpose:'What it is for'}[kind]),[action(kind,{text:kind==='if' && !e.target.value.trim()?undefined:e.target.value})],workflow+'/'+panel.s+'/'+kind,true);
   });
   doc.addEventListener('change',e=>{
     const el=e.target;
@@ -336,12 +342,16 @@ export function mountWorkflowEditor(element, host) {
       return;
     }
     if(el.id==='wait'||el.hasAttribute('data-give')){
-      const step=flow.steps.find(s=>s.id===panel.s), wait=el.id==='wait'?el.checked:step.wait;
+      const step=flow.allSteps.find(s=>s.id===panel.s), wait=el.id==='wait'?el.checked:step.wait;
       const params=el.hasAttribute('data-give')?{with:{...step.with,[el.dataset.give]:el.value}}:{};
       add(T('Hands to another workflow'),[action('link',{to:step.calls,wait,on:wait?step['on-result']:undefined,...params})]);return;
     }
     if(el.hasAttribute('data-rounds'))add(T('Try again up to'),[action('rounds',{rounds:el.value})],workflow+'/'+panel.s+'/rounds');
-    if(el.hasAttribute('data-limit'))add(T('When it goes wrong'),[action('on-limit',{value:el.value})],workflow+'/'+panel.s+'/on-limit');
+    if(el.hasAttribute('data-back')){
+      const edit=!el.value?action('no-loop',{}):action('return-to',{to:el.value});
+      add(T('Goes back to'),[edit],workflow+'/'+panel.s+'/back');return;
+    }
+    if(el.hasAttribute('data-limit') && el.value)add(T('When it goes wrong'),[action('on-limit',{value:el.value})],workflow+'/'+panel.s+'/on-limit');
     if(el.hasAttribute('data-gate'))add(T('Ask me before the card goes on'),[action('gate',{on:el.checked})],workflow+'/'+panel.s+'/gate');
     if(el.hasAttribute('data-skills'))add(T('Skills'),[action('skills',{skills:el.value.split(',').map(s=>s.trim()).filter(Boolean).map(s=>{const [name,...rest]=s.split('=');return rest.length?{name,if:rest.join('=')}:{name};})})],workflow+'/'+panel.s+'/skills');
     if(el.dataset.result && el.value)add(el.dataset.result,[action('result',{label:el.dataset.result,to:target(el.value)})]);
@@ -371,6 +381,7 @@ export function mountWorkflowEditor(element, host) {
       base=stale;stale=null;drawer='changes';notice='';render();return;
     }
     if(act==='reload'){busy=true;try{const latest=await host.reload(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){entries=[];base=latest;}else stale=latest;uncertain=false;notice='';}catch{notice=T('Try again');}finally{busy=false;render();}return;}
+    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
     if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.steps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
     else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}
     else if(act==='changes'||act==='problems'||act==='since') drawer=drawer===act?'':act;
@@ -406,7 +417,7 @@ export function mountWorkflowEditor(element, host) {
     }else if(act==='insert'){
       const title=$('#name').value.trim();if(!title){notice=T('Give the step a name.');$('.state').textContent=notice;return;}
       const stage=freeId(title,flow.stages.map(s=>s.name));
-      const after=panel.s, source=flow.steps.find(s=>s.id===after);
+      const after=panel.s, source=flow.allSteps.find(s=>s.id===after);
       const reach=[...doc.querySelectorAll('[data-reach]:checked')].map(el=>source.results[Number(el.dataset.reach)]);
       if(source.results.length && !reach.length){$('.state').textContent=T('Pick at least one result. Otherwise no card reaches this step.');return;}
       const actions=[{kind:'stage',workflow,stage,after},{kind:'title',workflow,stage,text:title},...reach.map(r=>({kind:'result',workflow,stage:after,label:r.name,to:stage}))];

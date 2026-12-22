@@ -17,11 +17,13 @@ export function skillRows(catalog, used, imports, query) {
   for (const s of imports) known.set(s.name, s);
   for (const name of used) if (!known.has(name)) known.set(name, {name, source:'workflow', description:''});
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = [...known.values()].filter(s => terms.length
-    ? terms.every(t => (s.name+' '+s.description).toLowerCase().includes(t))
-    : s.source === 'project' || s.source === 'import' || used.has(s.name));
-  const group = s => s.source === 'project' || s.source === 'import' ? 0 : 1;
-  rows.sort((a,b) => group(a)-group(b) || a.name.localeCompare(b.name));
+  const needle=query.trim().toLowerCase();
+  const group=s=>s.source==='project'||s.source==='import'?'This project':used.has(s.name)?'Used in a workflow':s.source==='plugin'?'Installed plugins':'Yours';
+  const groups=['This project','Used in a workflow','Installed plugins','Yours'];
+  const rank=s=>{const name=s.name.toLowerCase();return name===needle?0:name.startsWith(needle)?1:name.includes(needle)?2:3;};
+  const rows = [...known.values()].filter(s=>terms.every(t=>(s.name+' '+s.description).toLowerCase().includes(t)))
+    .map(s=>({...s,group:group(s)}));
+  rows.sort((a,b)=>(needle?rank(a)-rank(b):groups.indexOf(a.group)-groups.indexOf(b.group))||a.name.localeCompare(b.name));
   const name = query.trim();
   if (name && !known.has(name)) rows.push({name, source:'typed', description:''});
   return rows;

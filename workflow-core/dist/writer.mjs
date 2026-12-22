@@ -897,7 +897,9 @@ var DocumentSet = class {
     }
     const state = model.stages.find((s) => s.name === stage);
     requireEdit(state, "step gone");
-    if (kind === "result") this.result(action, model, state);
+    if (kind === "return-to" && state["feedback-to"]) this.rerouteReturn(workflow, state, action.to);
+    else if (kind === "return-to") this.field({ ...action, kind: "back-to" });
+    else if (kind === "result") this.result(action, model, state);
     else if (kind === "title") {
       const line = "      title: " + JSON.stringify(oneLine(action.text));
       this.item(workflow, "states", model.stages.indexOf(state), (rows) => {

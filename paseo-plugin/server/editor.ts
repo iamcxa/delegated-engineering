@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readdir,readFile,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
-import {run} from './flow.ts';
+import {projectExtensions,run} from './flow.ts';
 
 const hash = (text:string) => createHash('sha256').update(text).digest('hex');
 export async function editorSnapshot(project:string) {
@@ -19,7 +19,7 @@ export async function editorSnapshot(project:string) {
       if(/^stages:/m.test(text.split(/\r?\n---[ \t]*\r?\n/)[0]))pages[path]=text;
     }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
   }
-  return {projectKey:hash(root),version:hash(JSON.stringify(pages)),pages};
+  return {projectKey:hash(root),version:hash(JSON.stringify(pages)),pages,extensions:await projectExtensions(root)};
 }
 
 export async function applyPages(de:string,root:string,originals:Record<string,string|null>,actions:Record<string,unknown>[]){

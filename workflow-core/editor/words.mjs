@@ -1,6 +1,10 @@
 export const ZH = {
+    'Runs only if':'只在這個條件下執行','Goes back to':'退回到','Nowhere':'不退回','Not chosen yet':'尚未選擇','A new worker':'由新的工作者接手','in its own working copy':'在自己的工作副本裡做','This return has no limit.':'這一步的退回次數沒有上限。',
+    '{0} (missing)':'{0}（找不到）','Setting unknown':'無設定可查','On':'已開啟','Off':'未開啟','Before the step':'在這一步之前','After the step':'在這一步之後','During the step':'在這一步中',
+    'This step needs one matching section in the page.':'頁面中需要一個對應這一步的段落。','Choose an earlier step for this return.':'請選擇前面的步驟作為退回目的地。','Enter a whole number greater than zero.':'請輸入大於零的整數。','Choose a workflow to wait for before routing its answers.':'請先選擇要等待的流程，再指定結果的去向。','The workflow “{0}” is missing.':'找不到流程「{0}」。','The workflow “{0}” cannot be read.':'無法讀取流程「{0}」。','The receiving workflow does not list this step as an opener.':'接手的流程未列出這個來源步驟。','The hand-off and the receiving workflow specify different inputs.':'交接所列的輸入與接手流程不同。','The receiving workflow does not declare “{0}”.':'接手的流程未宣告「{0}」這個結果。','Choose where “{0}” goes after the hand-off.':'請選擇交接後「{0}」要去哪一步。','Review this step before saving.':'請先檢查這一步再儲存。',
+
     'Find or add a skill':'搜尋或新增 skill','Available skills':'可用的 skill','Loading skills…':'正在載入 skill…','Checked this project, your own skills and installed plugins.':'已查找這個專案、你的個人 skill 及已安裝的外掛。','Add {0}':'新增 {0}',
-    'Project':'專案','User':'使用者','Plugin':'外掛','Used in a workflow':'流程已使用','Imported':'已匯入',
+    'Project':'專案','User':'你的','This project':'這個專案','Installed plugins':'已安裝的外掛','Yours':'你的','Plugin':'外掛','Used in a workflow':'流程已使用','Imported':'已匯入',
     'Not found on this computer':'這台電腦找不到','Only on your computer':'只在你的電腦上',
     'Type a skill name to search or add it.':'輸入 skill 名稱來搜尋或新增。',
     'This step already uses that skill.':'這一步已經用了這個 skill。',

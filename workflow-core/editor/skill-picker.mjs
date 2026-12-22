@@ -29,7 +29,11 @@ export function mountSkillPicker(root, {T,state,query,catalog,loading,used,impor
     index=Math.min(index,rows.length-1);
     if(loading()){const status=el('div',T('Loading skills…'));status.role='status';list.append(status);}
     if(!rows.length){list.append(el('span',T('Type a skill name to search or add it.')));return;}
+    let group='';
     for(const [i,skill] of rows.entries()){
+      if(!input.value.trim() && skill.group!==group){
+        group=skill.group;const heading=el('div',T(group));heading.className='lab skill-group';list.append(heading);
+      }
       const option=el('button');option.type='button';option.role='option';option.id='skill-option-'+i;option.tabIndex=-1;
       option.setAttribute('aria-selected',String(i===index));
       option.append(el('strong',skill.source==='typed'?T('Add {0}',skill.name):skill.name));

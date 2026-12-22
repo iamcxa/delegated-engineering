@@ -1,3 +1,39 @@
+// workflow-core/editor/step-fields.mjs
+function workerText(step, titleOf, T) {
+  const who = step.calls ? T("{0}, through its own steps", titleOf(step.calls)) : step.fresh ? T("A new worker") : T("The worker already on this card");
+  return step.worktree ? who + " · " + T("in its own working copy") : who;
+}
+function resultTargets(flow, step, result) {
+  const waiting = step.wait && (result.key?.startsWith("answer:") || result.answer);
+  const returning = result.key?.startsWith("return:");
+  if (!waiting && !returning) return flow.allSteps.filter((s) => s.id !== step.id);
+  const index = flow.allSteps.indexOf(step);
+  return flow.allSteps.filter((_, i) => i < index || waiting && i === index + 1);
+}
+function issueWords(code) {
+  return {
+    section: "This step needs one matching section in the page.",
+    "return-target": "Choose an earlier step for this return.",
+    rounds: "Enter a whole number greater than zero.",
+    "unexpected-results": "Choose a workflow to wait for before routing its answers.",
+    "missing-workflow": "The workflow “{0}” is missing.",
+    "unreadable-workflow": "The workflow “{0}” cannot be read.",
+    "missing-opener": "The receiving workflow does not list this step as an opener.",
+    input: "The hand-off and the receiving workflow specify different inputs.",
+    "unknown-result": "The receiving workflow does not declare “{0}”.",
+    "unanswered-result": "Choose where “{0}” goes after the hand-off.",
+    "unreadable-page": "This page cannot be read."
+  }[code] ?? "Review this step before saving.";
+}
+function extensionState(join, enabled, T) {
+  return [
+    join.uses,
+    enabled === void 0 ? T("Setting unknown") : enabled.includes(join.uses) ? T("On") : T("Off"),
+    join.at === "before" ? T("Before the step") : join.at === "after" ? T("After the step") : join.at || T("During the step"),
+    join.if ? T("Runs only if") + " " + join.if : ""
+  ].filter(Boolean).join(" · ");
+}
+
 // workflow-core/writer/skill-name.mjs
 var validSkillName = (name2) => typeof name2 === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(name2);
 
@@ -18,9 +54,15 @@ function skillRows(catalog, used, imports, query) {
   for (const s of imports) known.set(s.name, s);
   for (const name3 of used) if (!known.has(name3)) known.set(name3, { name: name3, source: "workflow", description: "" });
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = [...known.values()].filter((s) => terms.length ? terms.every((t) => (s.name + " " + s.description).toLowerCase().includes(t)) : s.source === "project" || s.source === "import" || used.has(s.name));
-  const group = (s) => s.source === "project" || s.source === "import" ? 0 : 1;
-  rows.sort((a, b) => group(a) - group(b) || a.name.localeCompare(b.name));
+  const needle = query.trim().toLowerCase();
+  const group = (s) => s.source === "project" || s.source === "import" ? "This project" : used.has(s.name) ? "Used in a workflow" : s.source === "plugin" ? "Installed plugins" : "Yours";
+  const groups = ["This project", "Used in a workflow", "Installed plugins", "Yours"];
+  const rank = (s) => {
+    const name3 = s.name.toLowerCase();
+    return name3 === needle ? 0 : name3.startsWith(needle) ? 1 : name3.includes(needle) ? 2 : 3;
+  };
+  const rows = [...known.values()].filter((s) => terms.every((t) => (s.name + " " + s.description).toLowerCase().includes(t))).map((s) => ({ ...s, group: group(s) }));
+  rows.sort((a, b) => (needle ? rank(a) - rank(b) : groups.indexOf(a.group) - groups.indexOf(b.group)) || a.name.localeCompare(b.name));
   const name2 = query.trim();
   if (name2 && !known.has(name2)) rows.push({ name: name2, source: "typed", description: "" });
   return rows;
@@ -6363,7 +6405,14 @@ function mountSkillPicker(root, { T, state, query, catalog, loading, used, impor
       list.append(el("span", T("Type a skill name to search or add it.")));
       return;
     }
+    let group = "";
     for (const [i, skill] of rows.entries()) {
+      if (!input.value.trim() && skill.group !== group) {
+        group = skill.group;
+        const heading = el("div", T(group));
+        heading.className = "lab skill-group";
+        list.append(heading);
+      }
       const option = el("button");
       option.type = "button";
       option.role = "option";
@@ -7092,7 +7141,7 @@ function summary(text) {
   return text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1").replace(/^\s{0,3}#{1,6}\s+|^\s*>\s?/gm, "").replace(/(`+)(.*?)\1/g, "$2").replace(/(\*\*|__|\*)(.*?)\1/g, "$2");
 }
 function allWorkflows(models, { T, esc: esc2, button: button2, canMake, dirty }) {
-  const names = Object.keys(models), links = (f) => models[f].steps.filter((s) => s.calls && models[s.calls]);
+  const names = Object.keys(models), links = (f) => models[f].allSteps.filter((s) => s.calls && models[s.calls]);
   if (!names.length) return `<div class="empty"><h2>${T("No workflows in this project")}</h2><p>${T("A workflow is the steps a card goes through.")}</p>${canMake ? button2("new", T("New workflow"), "", false, "pri") : ""}</div>`;
   const order = [], visit3 = (f) => {
     if (order.includes(f)) return;
@@ -7149,6 +7198,7 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
     if (s.blocked) t.push(`<span class="tag prob">${T("Blocked")} ${s.blocked}</span>`);
     if (host.feedback && c) t.push(`<span class="tag">${c} comment${c > 1 ? "s" : ""}</span>`);
     if (d && d.kind !== "gone" && !f) t.push(`<span class="tag ver">${d.kind === "new" ? "New" : "Changed"}</span>`);
+    if (s.if) t.push('<span class="tag">' + T("Runs only if") + "</span>");
     if (s.ask) t.push(`<span class="tag ask">${T("Asks you")}</span>`);
     if (f) t.push(`<span class="tag new">${T(f)}</span>`);
     return t.length ? `<span class="tags">${t.join("")}</span>` : "";
@@ -7175,13 +7225,41 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
 
 // workflow-core/editor/words.mjs
 var ZH = {
+  "Runs only if": "只在這個條件下執行",
+  "Goes back to": "退回到",
+  "Nowhere": "不退回",
+  "Not chosen yet": "尚未選擇",
+  "A new worker": "由新的工作者接手",
+  "in its own working copy": "在自己的工作副本裡做",
+  "This return has no limit.": "這一步的退回次數沒有上限。",
+  "{0} (missing)": "{0}（找不到）",
+  "Setting unknown": "無設定可查",
+  "On": "已開啟",
+  "Off": "未開啟",
+  "Before the step": "在這一步之前",
+  "After the step": "在這一步之後",
+  "During the step": "在這一步中",
+  "This step needs one matching section in the page.": "頁面中需要一個對應這一步的段落。",
+  "Choose an earlier step for this return.": "請選擇前面的步驟作為退回目的地。",
+  "Enter a whole number greater than zero.": "請輸入大於零的整數。",
+  "Choose a workflow to wait for before routing its answers.": "請先選擇要等待的流程，再指定結果的去向。",
+  "The workflow “{0}” is missing.": "找不到流程「{0}」。",
+  "The workflow “{0}” cannot be read.": "無法讀取流程「{0}」。",
+  "The receiving workflow does not list this step as an opener.": "接手的流程未列出這個來源步驟。",
+  "The hand-off and the receiving workflow specify different inputs.": "交接所列的輸入與接手流程不同。",
+  "The receiving workflow does not declare “{0}”.": "接手的流程未宣告「{0}」這個結果。",
+  "Choose where “{0}” goes after the hand-off.": "請選擇交接後「{0}」要去哪一步。",
+  "Review this step before saving.": "請先檢查這一步再儲存。",
   "Find or add a skill": "搜尋或新增 skill",
   "Available skills": "可用的 skill",
   "Loading skills…": "正在載入 skill…",
   "Checked this project, your own skills and installed plugins.": "已查找這個專案、你的個人 skill 及已安裝的外掛。",
   "Add {0}": "新增 {0}",
   "Project": "專案",
-  "User": "使用者",
+  "User": "你的",
+  "This project": "這個專案",
+  "Installed plugins": "已安裝的外掛",
+  "Yours": "你的",
   "Plugin": "外掛",
   "Used in a workflow": "流程已使用",
   "Imported": "已匯入",
@@ -7760,7 +7838,9 @@ var DocumentSet = class {
     }
     const state = model.stages.find((s) => s.name === stage);
     requireEdit(state, "step gone");
-    if (kind === "result") this.result(action, model, state);
+    if (kind === "return-to" && state["feedback-to"]) this.rerouteReturn(workflow, state, action.to);
+    else if (kind === "return-to") this.field({ ...action, kind: "back-to" });
+    else if (kind === "result") this.result(action, model, state);
     else if (kind === "title") {
       const line = "      title: " + JSON.stringify(oneLine(action.text));
       this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
@@ -7823,7 +7903,7 @@ function workflowOf(pages, workflow, marks = {}) {
   const model = read({ path, text });
   const lines = text.replaceAll("\r\n", "\n").split("\n"), spans = sections(lines.join("\n"));
   const terminal = model.stages.find((s) => s.terminal)?.name;
-  const steps = model.stages.filter((s) => !s.terminal).map((s) => {
+  const allSteps = model.stages.map((s) => {
     const span = spans.find((section2) => section2.name === s.name);
     const body = span ? lines.slice(span.start + 1, span.end) : [];
     const working = new Set(clauses(body.join("\n")).map((c) => c.index));
@@ -7873,13 +7953,13 @@ function workflowOf(pages, workflow, marks = {}) {
     }
   } else if (titleLine?.startsWith("'")) title = titleLine.slice(1, -1).replaceAll("''", "'");
   const heading = spans.find((s) => /^# /.test(lines[s.start]));
-  return { ...model, purpose: heading ? lines.slice(heading.start + 1, heading.end).join("\n").trim() : "", title: title || heading && lines[heading.start].slice(2).trim() || workflow, steps, terminal, from: model["input-from"] ?? [], results: model["output-results"] ?? [] };
+  return { ...model, purpose: heading ? lines.slice(heading.start + 1, heading.end).join("\n").trim() : "", title: title || heading && lines[heading.start].slice(2).trim() || workflow, allSteps, steps: allSteps.filter((s) => !s.terminal), terminal, from: model["input-from"] ?? [], results: model["output-results"] ?? [] };
 }
 var printable = (v) => JSON.stringify(v, (_, n) => typeof n === "bigint" ? String(n) : n);
 var same = (a, b) => printable(a) === printable(b);
 function context(pages, a) {
   if (a.kind === "make") return pages[pathOf2(a.workflow)] ?? null;
-  const flow = workflowOf(pages, a.workflow), s = flow.steps.find((x) => x.id === a.stage);
+  const flow = workflowOf(pages, a.workflow), s = flow.allSteps.find((x) => x.id === a.stage);
   if (a.kind === "stage" || a.kind === "insert") return s ?? { after: a.after, next: flow.stages[flow.stages.findIndex((s2) => s2.name === a.after) + 1]?.name };
   if (a.kind === "workflow-title") return flow.title;
   if (a.kind === "purpose") return flow.purpose;
@@ -7891,6 +7971,8 @@ function context(pages, a) {
     return { calls: s?.calls, wait: s?.wait, with: s?.with, answers: s?.["on-result"], inputs: other?.inputs, results: other?.results, admitted: other?.from.includes(a.workflow + "/" + a.stage) };
   }
   if (!s) return null;
+  if (a.kind === "if") return s.if ?? "";
+  if (a.kind === "return-to" || a.kind === "no-loop") return [s["feedback-to"], s.rounds, s["on-limit"], s.tell];
   if (a.kind === "how") return s.how;
   if (a.kind === "describe") return s.what;
   if (a.kind === "gate") return !!s.gate;
@@ -8069,7 +8151,7 @@ function mountWorkflowEditor(element, host) {
     return '<div class="skill-note" data-skill-note="' + esc(name2) + '">' + esc(noteText(name2)) + "</div>";
   }
   const selectPlace = (f, s) => {
-    if (!models[f] || s && !["@start", "@end", "@wf"].includes(s) && !models[f].steps.some((step) => step.id === s)) return false;
+    if (!models[f] || s && !["@start", "@end", "@wf"].includes(s) && !models[f].allSteps.some((step) => step.id === s)) return false;
     workflow = f;
     panel = !s ? null : s.startsWith("@") ? { t: { "@wf": "workflow", "@start": "start", "@end": "end" }[s] } : { t: "step", s };
     feedbackOpen = false;
@@ -8078,7 +8160,7 @@ function mountWorkflowEditor(element, host) {
   };
   let pages, issues, flow, models, unreadable;
   const locked = () => !!offered || busy || !!stale || uncertain || !host.canEdit;
-  const stepName = (id) => id === "end" ? T("End") : flow?.steps.find((s) => s.id === id)?.title || id;
+  const stepName = (id) => id === "end" ? T("End") : flow?.allSteps.find((s) => s.id === id)?.title || id;
   const targets = (excluded) => [...(flow?.steps ?? []).filter((s) => s.id !== excluded).map((s) => [s.id, s.title]), ...flow?.terminal ? [["end", T("End")]] : []];
   const flag = (id) => entries.some(({ actions }) => actions.some((a) => a.workflow === workflow && a.stage === id)) ? "Edited, not saved" : "";
   const canMake = host.kind === "paseo" && host.canEdit;
@@ -8114,8 +8196,9 @@ function mountWorkflowEditor(element, host) {
       }
     }
     flow = models[workflow];
-    issues = flow ? problems(pages, workflow).map((p) => ({ s: p.stage, text: [p.code, p.target, p.result].filter(Boolean).join(" · ") })) : [];
-    for (const s of flow?.steps ?? []) {
+    issues = flow ? problems(pages, workflow).map((p) => ({ s: p.stage, field: p.code.includes("workflow") ? "#step-link" : void 0, text: T(issueWords(p.code), p.result ?? p.target ?? "") })) : [];
+    for (const s of flow?.allSteps ?? []) {
+      if (s["feedback-to"] && s.rounds == null) issues.push({ s: s.id, field: "[data-rounds]", note: true, text: T("This return has no limit.") });
       for (const r of s.results) if (!r.to) issues.push({ s: s.id, text: T("No line says where “{0}” goes.", r.name) });
       s.difference = changes.find((c) => c.workflow === workflow && c.stage === s.id);
       s.feedbackCount = comments.filter((f) => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
@@ -8137,7 +8220,7 @@ function mountWorkflowEditor(element, host) {
   };
   function panelHtml() {
     if (!panel) return "";
-    const s = flow?.steps.find((s2) => s2.id === panel.s), head = (title, sub = "") => `<div class="phead"><div class="row"><h2 class="grow">${esc(title)}</h2>${button("close", T("Close"))}</div><span class="dim">${esc(sub)}</span></div>`;
+    const s = flow?.allSteps.find((s2) => s2.id === panel.s), head = (title, sub = "") => `<div class="phead"><div class="row"><h2 class="grow">${esc(title)}</h2>${button("close", T("Close"))}</div><span class="dim">${esc(sub)}</span></div>`;
     const section2 = (title, body) => `<div class="sec"><div class="lab">${esc(T(title))}</div>${body}</div>`;
     if (panel.t === "new") return head(T("New workflow")) + `<label class="field"><span class="lab">${T("Workflow name")}</span><input data-new="title" value="${esc(panel.title || "")}"></label><label class="field"><span class="lab">${T("First step")}</span><input data-new="first" value="${esc(panel.first || "")}"></label><p id="new-path" class="dim"></p>` + button("create", T("Create")) + button("close", T("Cancel"));
     if (!flow) return "";
@@ -8145,18 +8228,20 @@ function mountWorkflowEditor(element, host) {
     if (panel.t === "cards" && s) return head(s.title, T("Show the card")) + (host.runMarks?.[workflow]?.[s.id]?.cards ?? []).map((c) => section2(c.title || c.slug, esc(c.slug) + " · " + esc(c.blocked ? zh ? "卡住" : "Blocked" : zh ? "進行中" : "In progress"))).join("");
     if (panel.t === "deleted") return head(panel.title, "Deleted") + section2("How it is done", esc(panel.body));
     if (panel.t === "start") {
-      const sources = otherOptions().flatMap(([f]) => models[f].steps.filter((s2) => !s2.calls).map((s2) => [f + "/" + s2.id, models[f].title + " · " + s2.title]));
+      const sources = otherOptions().flatMap(([f]) => models[f].allSteps.filter((s2) => !s2.calls).map((s2) => [f + "/" + s2.id, models[f].title + " · " + s2.title]));
       const from = flow.from.map((k) => {
         const [f, id] = k.split("/"), source = models[f]?.steps.find((s2) => s2.id === id);
         return `<div class="row item"><span class="grow">${esc(source ? models[f].title + " · " + source.title : k === "person" ? T("A person") : k)}</span>${!locked() && (source || k === "person") ? button("unsource", "×", k, false, "x") : ""}</div>`;
       }).join("");
       return head(T("Start"), T("Where cards come from")) + section2("Who opens a card here", from + (!locked() ? (!flow.from.includes("person") ? button("person", T("A person")) : "") + `<label class="field"><span class="lab">${T("Connect a step of another workflow")}</span><select id="source">${options([["", T("Choose")], ...sources], "")}</select></label>` : "")) + (locked() ? section2("What a card must bring", esc(flow["input-carries"]?.join(", "))) : input("carries", "What a card must bring", (flow["input-carries"] ?? []).join(", ")));
     }
-    if (panel.t === "end") return head(T("End"), T("How a card finishes")) + section2("How a card finishes", esc(typeof flow.end === "object" ? [flow.end.good, ...(flow.end.bad ?? []).map((e) => [e.when, e.at, e.resume].join(" → "))].filter(Boolean).join(" · ") : flow.end || flow.terminal)) + (locked() ? section2("Results it can end with", esc(flow.results.join(", "))) + section2("What it leaves", esc(flow["output-hands-back"])) : input("results", "Results it can end with", flow.results.join(", ")) + input("handsBack", "What it leaves", flow["output-hands-back"] ?? "") + section2("Go on to another workflow", `<select id="end-link">${options([["", T("Choose a workflow")], ...destinations()], "")}</select><p class="dim">${T("Adds one last step before End that opens the new card.")}</p>`));
+    if (panel.t === "end") return head(T("End"), T("How a card finishes")) + (flow.terminal ? button("step", flow.allSteps.at(-1).title + (flow.allSteps.at(-1).calls ? " → " + (models[flow.allSteps.at(-1).calls]?.title ?? flow.allSteps.at(-1).calls) : ""), flow.terminal) : "") + section2("How a card finishes", esc(typeof flow.end === "object" ? [flow.end.good, ...(flow.end.bad ?? []).map((e) => [e.when, e.at, e.resume].join(" → "))].filter(Boolean).join(" · ") : flow.end || flow.terminal)) + (locked() ? section2("Results it can end with", esc(flow.results.join(", "))) + section2("What it leaves", esc(flow["output-hands-back"])) : input("results", "Results it can end with", flow.results.join(", ")) + input("handsBack", "What it leaves", flow["output-hands-back"] ?? "") + section2("Go on to another workflow", `<select id="end-link">${options([["", T("Choose a workflow")], ...destinations()], "")}</select><p class="dim">${T("Adds one last step before End that opens the new card.")}</p>`));
     if (panel.t === "workflow") return head(flow.title) + (locked() ? section2("What it is for", esc(flow.purpose)) : field("workflow-title", "Workflow name", flow.title) + field("purpose", "What it is for", flow.purpose, true));
     if (!s) return "";
-    const answers = s.wait && models[s.calls] ? models[s.calls].results.filter((name2) => !s.results.some((r) => r.name === name2)).map((name2) => ({ name: name2, to: "" })) : [];
-    const i = flow.steps.indexOf(s), next = flow.steps[i + 1];
+    const answers = s.wait && models[s.calls] ? models[s.calls].results.filter((name2) => !s.results.some((r) => r.name === name2)).map((name2) => ({ name: name2, to: "", answer: true })) : [];
+    const i = flow.allSteps.indexOf(s), next = flow.allSteps[i + 1];
+    const who = workerText(s, (f) => models[f]?.title ?? f, T);
+    const ext = host.kind === "paseo" && s.steps?.length ? section2("Extensions", s.steps.map((join) => "<div>" + esc(extensionState(join, base.extensions?.[workflow] ?? (base.extensions ? [] : void 0), T)) + "</div>").join("")) : "";
     if (panel.t === "add") return head(T("Add a step"), T("Between {0} and {1}", s.title, next?.title ?? T("End"))) + `<label class="field"><span class="lab">${T("Name")}</span><input id="name" value="${formValue("name")}"></label>` + section2("Which results lead to the new step?", s.results.map((r, j) => `<label class="check"><input type="checkbox" data-reach="${j}" ${r.to === (next?.id ?? "end") ? "checked" : ""}>${esc(r.name)}</label>`).join("")) + button("insert", T("Add"));
     if (panel.t === "del") {
       const incoming = flow.steps.flatMap((x) => x.results.filter((r) => !r.implied && r.key && r.to === s.id).map((r) => ({ ...r, source: x.title })));
@@ -8167,14 +8252,14 @@ function mountWorkflowEditor(element, host) {
     if (!host.canEdit) return head(s.title, T("Step {0}", i + 1)) + fb + section2("What it does", esc(s.what || "—")) + section2("How it is done", '<div style="white-space:pre-wrap">' + esc(s.how) + "</div>") + section2("Skills", (s.skills ?? []).map((k) => {
       const name2 = typeof k === "string" ? k : k.skill;
       return "<div>" + esc(name2) + (k.if ? " · " + esc(k.if) : "") + skillMark(name2) + "</div>";
-    }).join("") || "—") + section2("Hands to another workflow", esc(models[s.calls]?.title ?? s.calls ?? T("Not handed over"))) + section2("Who does it (set by Spacedock)", esc(s.calls ?? T("The worker already on this card"))) + section2("Where results go", s.results.map((r) => esc(r.name) + " → " + esc(stepName(r.to))).join("<br>") || T("No stated results. The card goes to the next step.")) + section2("When it goes wrong", esc([s["feedback-to"], s.rounds, s["on-limit"]].filter(Boolean).join(" · ") || "—"));
-    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(s.calls ? T("{0}, through its own steps", s.calls) : T("The worker already on this card"))) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...targets(s.id)], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + section2("When it goes wrong", `<label>${T("Try again up to")} <input type="number" min="1" data-rounds value="${esc(s.rounds ?? "")}" ${!s["feedback-to"] ? "disabled" : ""}></label> <label>${T("times, then")} <select data-limit ${!s["feedback-to"] ? "disabled" : ""}>${options([["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] || "ask")}</select></label>`) + button("del", T("Delete step"), s.id, !i || !!s.cards, "dang") + "</fieldset>";
+    }).join("") || "—") + (s.if ? section2("Runs only if", esc(s.if)) : "") + ext + section2("Hands to another workflow", esc(models[s.calls]?.title ?? s.calls ?? T("Not handed over"))) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", s.results.map((r) => esc(r.name) + " → " + esc(stepName(r.to))).join("<br>") || T("No stated results. The card goes to the next step.")) + section2("When it goes wrong", esc([s["feedback-to"], s.rounds, s["on-limit"]].filter(Boolean).join(" · ") || "—"));
+    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2("When it goes wrong", `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label><label>${T("Try again up to")} <input type="number" min="1" data-rounds value="${esc(s.rounds ?? "")}" ${!s["feedback-to"] ? "disabled" : ""}></label> <label>${T("times, then")} <select data-limit ${!s["feedback-to"] ? "disabled" : ""}>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label>`) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
   }
   function render(typing = false) {
     if (destroyed) return;
     store();
     derive();
-    const selected = flow?.steps.find((s) => s.id === panel?.s);
+    const selected = flow?.allSteps.find((s) => s.id === panel?.s);
     $("header").innerHTML = `<div class="row">${button("all", T("All workflows"))}${flow ? `<select class="big" id="flow">${options(Object.entries(models).map(([id, model]) => [id, model.title]), workflow)}</select>${button("workflow", host.canEdit ? T("Edit workflow") : T("Workflow details"))}` : ""}</div>`;
     if (!flow) $("header").innerHTML = '<div class="row"><h1 class="grow">' + T("All workflows") + "</h1>" + (canMake && !locked() && Object.keys(models).length ? button("new", T("New workflow")) : "") + "</div>";
     if (phone() && flow) {
@@ -8184,7 +8269,7 @@ function mountWorkflowEditor(element, host) {
     $(".state").innerHTML = `<span class="grow">${esc(notice || (stale ? T("the file changed on disk. Your changes are kept: {0}.", entries.length) : uncertain ? T("the file could not be written. Your changes are kept: {0}.", entries.length) : [host.canEdit ? T("Editing") : zh ? "唯讀" : "Read-only", host.kind === "review" ? host.canEdit ? "based on version " + (versionNumber || base.version) + " · everyone with the link sees the version you save" : "version " + (versionNumber || base.version) + " · you do not have edit access" : flow && host.canEdit && T("saves to {0}", changed.join(", ") || flow.path)].filter(Boolean).join(" · ")))}</span>${stale ? button("continue", T("Continue on the new file")) : uncertain ? button("reload", T("Try again")) : ""}`;
     if (offered) $(".state").innerHTML = esc(zh ? "這個專案有一份本機草稿。" : "There is a local draft for this project.") + button("restore", zh ? "接續草稿" : "Resume draft") + button("discard-local", T("Drop"));
     if (storageError) $(".state").append(doc.createTextNode(storageError));
-    $(".cv").innerHTML = flow ? canvas({ flow: () => flow, phone, innerWidth: win.innerWidth, locked, stepName, T, esc, S: { panel }, host: { runs: host.kind === "paseo", feedback: host.kind === "review" }, issues, flag, titleOf: (f) => models[f]?.title ?? f }) : allWorkflows(models, { T, esc, button, canMake: canMake && !locked(), dirty: new Set(changed.map((p) => p.split("/")[1])) }) + `${unreadable.map((p) => `<p>${T("This page cannot be read")} · ${esc(p)}</p>`).join("")}`;
+    $(".cv").innerHTML = flow ? canvas({ flow: () => flow, phone, innerWidth: win.innerWidth, locked, stepName, T, esc, S: { panel }, host: { runs: host.kind === "paseo", feedback: host.kind === "review" }, issues: issues.filter((p) => !p.note), flag, titleOf: (f) => models[f]?.title ?? f }) : allWorkflows(models, { T, esc, button, canMake: canMake && !locked(), dirty: new Set(changed.map((p) => p.split("/")[1])) }) + `${unreadable.map((p) => `<p>${T("This page cannot be read")} · ${esc(p)}</p>`).join("")}`;
     const side = $(".side");
     if (!typing) {
       const pos = side.scrollTop;
@@ -8201,7 +8286,7 @@ function mountWorkflowEditor(element, host) {
           catalog: () => catalog,
           loading: () => loadingSkills,
           imports: importedSkills,
-          used: () => new Set(Object.values(models).flatMap((m) => m.steps.flatMap((step) => (step.skills ?? []).map((k) => typeof k === "string" ? k : k.skill)))),
+          used: () => new Set(Object.values(models).flatMap((m) => m.allSteps.flatMap((step) => (step.skills ?? []).map((k) => typeof k === "string" ? k : k.skill)))),
           canImport: host.kind === "review" && host.allowSkillImport === true && !locked(),
           onQuery: (value) => {
             if (value) formDrafts[key] = value;
@@ -8226,7 +8311,7 @@ function mountWorkflowEditor(element, host) {
       $(".app").classList.toggle("fbon", feedbackOpen);
     }
     const failed = entries.some((e) => e.conflict || e.error);
-    const rows = drawer === "changes" ? entries.map((e, i) => `<div class="row"><span class="grow">${esc(e.label)} ${esc(e.error || "")}${e.conflict ? "<br>" + esc(e.conflict.reason ?? T("You and the other save both changed this. Theirs: “{0}”", printable2(e.conflict.theirs))) + "<br>" + esc(JSON.stringify(e.actions)) : ""}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([["", T("Choose")], ...optionList(e.conflict.choices)], "")}</select>` : e.conflict && !e.conflict.reason ? button("mine", T("Keep mine"), i, busy) : ""}${button("undo", T(e.conflict ? "Drop" : "Undo"), i, busy)}</div>`).join("") : drawer === "since" ? changes.map((c, i) => button("place", (models[c.workflow]?.title ?? c.workflow) + " · " + c.title + " · " + (c.kind === "changed" ? "Changed: " + [...new Set(c.parts.map((p) => p === "results" && c.stage === "@end" ? "Results it can end with" : changeLabels[p] ?? "Workflow settings"))].join(", ") : c.kind === "new" ? "New step" : "Deleted"), i)).join("") : drawer === "problems" ? issues.map((p) => `<div>${button("step", stepName(p.s) || workflow, p.s)} ${esc(p.text)}</div>`).join("") : "";
+    const rows = drawer === "changes" ? entries.map((e, i) => `<div class="row"><span class="grow">${esc(e.label)} ${esc(e.error || "")}${e.conflict ? "<br>" + esc(e.conflict.reason ?? T("You and the other save both changed this. Theirs: “{0}”", printable2(e.conflict.theirs))) + "<br>" + esc(JSON.stringify(e.actions)) : ""}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([["", T("Choose")], ...optionList(e.conflict.choices)], "")}</select>` : e.conflict && !e.conflict.reason ? button("mine", T("Keep mine"), i, busy) : ""}${button("undo", T(e.conflict ? "Drop" : "Undo"), i, busy)}</div>`).join("") : drawer === "since" ? changes.map((c, i) => button("place", (models[c.workflow]?.title ?? c.workflow) + " · " + c.title + " · " + (c.kind === "changed" ? "Changed: " + [...new Set(c.parts.map((p) => p === "results" && c.stage === "@end" ? "Results it can end with" : changeLabels[p] ?? "Workflow settings"))].join(", ") : c.kind === "new" ? "New step" : "Deleted"), i)).join("") : drawer === "problems" ? issues.map((p, i) => `<div>${button("issue", stepName(p.s) || workflow, i)} ${esc(p.text)}</div>`).join("") : "";
     $("footer").innerHTML = (confirmUndo != null ? `<div role="alertdialog">${T("These go too:")} ${esc(undoGroup(confirmUndo).map((i) => entries[i].label).join(" · "))} ${button("drop", T("Remove them"))}${button("keep", T("Keep them"))}</div>` : "") + (rows ? '<div class="drawer">' + rows + "</div>" : "") + `<div class="row wrap barrow">${issues.length ? button("problems", T("Problems: {0}", issues.length)) : '<span class="dim">' + T("No problems") + "</span>"}${entries.length ? button("changes", T("Unsaved changes: {0}", entries.length)) : '<span class="dim">' + T("No unsaved changes") + "</span>"}<span class="sp"></span>${previous ? button("since", "Changed since version " + previous.version + ": " + changes.length) : ""}${host.canEdit ? button("save", busy ? T("Saving…") : host.kind === "review" ? Number.isFinite(versionNumber) ? "Save as version " + (versionNumber + 1) : "Save as new version" : T("Save to file"), "", !entries.length || locked() || failed || !!feedbackDraft, "pri") : ""}</div>`;
     if (host.kind === "review" && flow && !phone()) $("header .row").insertAdjacentHTML("beforeend", button("download", "Download this workflow"));
     if (host.kind === "review" && !typing) {
@@ -8301,7 +8386,7 @@ function mountWorkflowEditor(element, host) {
   const target = (value) => value === "end" ? flow.terminal : value;
   const action = (kind, extra) => ({ kind, workflow, stage: panel.s, ...extra });
   function linkTo(f, stage, to) {
-    const prev = models[f].steps.find((s) => s.id === stage)?.calls, actions = [];
+    const prev = models[f].allSteps.find((s) => s.id === stage)?.calls, actions = [];
     if (prev && prev !== to) actions.push({ kind: "unlink", workflow: f, stage });
     if (to) actions.push({ kind: "link", workflow: f, stage, to, wait: true });
     if (actions.length) add(T("Hands to another workflow"), actions);
@@ -8316,7 +8401,7 @@ function mountWorkflowEditor(element, host) {
     panel = { t: "step", s: stage };
     add(title, actions);
   }
-  const skillList = () => (flow.steps.find((s) => s.id === panel.s)?.skills ?? []).map((k) => typeof k === "string" ? { name: k } : { name: k.skill, if: k.if });
+  const skillList = () => (flow.allSteps.find((s) => s.id === panel.s)?.skills ?? []).map((k) => typeof k === "string" ? { name: k } : { name: k.skill, if: k.if });
   const setSkills = (skills, typing = false) => add(T("Skills"), [action("skills", { skills: skills.map((k) => k.if ? { name: k.name, if: k.if } : { name: k.name }) })], workflow + "/" + panel.s + "/skills", typing);
   function undoGroup(index) {
     const workflows = /* @__PURE__ */ new Set(), stages = /* @__PURE__ */ new Set(), indices = [];
@@ -8397,7 +8482,7 @@ function mountWorkflowEditor(element, host) {
       store();
       return;
     }
-    if (kind && !locked()) add((stepName(panel.s) || flow.title) + " · " + T({ describe: "What it does", how: "How it is done", title: "Name", "workflow-title": "Workflow name", purpose: "What it is for" }[kind]), [action(kind, { text: e.target.value })], workflow + "/" + panel.s + "/" + kind, true);
+    if (kind && !locked()) add((stepName(panel.s) || flow.title) + " · " + T({ describe: "What it does", how: "How it is done", title: "Name", if: "Runs only if", "workflow-title": "Workflow name", purpose: "What it is for" }[kind]), [action(kind, { text: kind === "if" && !e.target.value.trim() ? void 0 : e.target.value })], workflow + "/" + panel.s + "/" + kind, true);
   });
   doc.addEventListener("change", (e) => {
     const el = e.target;
@@ -8431,13 +8516,18 @@ function mountWorkflowEditor(element, host) {
       return;
     }
     if (el.id === "wait" || el.hasAttribute("data-give")) {
-      const step = flow.steps.find((s) => s.id === panel.s), wait = el.id === "wait" ? el.checked : step.wait;
+      const step = flow.allSteps.find((s) => s.id === panel.s), wait = el.id === "wait" ? el.checked : step.wait;
       const params = el.hasAttribute("data-give") ? { with: { ...step.with, [el.dataset.give]: el.value } } : {};
       add(T("Hands to another workflow"), [action("link", { to: step.calls, wait, on: wait ? step["on-result"] : void 0, ...params })]);
       return;
     }
     if (el.hasAttribute("data-rounds")) add(T("Try again up to"), [action("rounds", { rounds: el.value })], workflow + "/" + panel.s + "/rounds");
-    if (el.hasAttribute("data-limit")) add(T("When it goes wrong"), [action("on-limit", { value: el.value })], workflow + "/" + panel.s + "/on-limit");
+    if (el.hasAttribute("data-back")) {
+      const edit2 = !el.value ? action("no-loop", {}) : action("return-to", { to: el.value });
+      add(T("Goes back to"), [edit2], workflow + "/" + panel.s + "/back");
+      return;
+    }
+    if (el.hasAttribute("data-limit") && el.value) add(T("When it goes wrong"), [action("on-limit", { value: el.value })], workflow + "/" + panel.s + "/on-limit");
     if (el.hasAttribute("data-gate")) add(T("Ask me before the card goes on"), [action("gate", { on: el.checked })], workflow + "/" + panel.s + "/gate");
     if (el.hasAttribute("data-skills")) add(T("Skills"), [action("skills", { skills: el.value.split(",").map((s) => s.trim()).filter(Boolean).map((s) => {
       const [name2, ...rest] = s.split("=");
@@ -8532,6 +8622,16 @@ function mountWorkflowEditor(element, host) {
       }
       return;
     }
+    if (act === "issue") {
+      const issue = issues[Number(arg)];
+      if (issue) {
+        selectPlace(workflow, issue.s);
+        drawer = "";
+        render();
+        if (issue.field) $(issue.field)?.focus();
+      }
+      return;
+    }
     if (act === "place") {
       const c = changes[Number(arg)];
       if (c.kind === "deleted") {
@@ -8612,7 +8712,7 @@ function mountWorkflowEditor(element, host) {
         return;
       }
       const stage = freeId(title, flow.stages.map((s) => s.name));
-      const after = panel.s, source = flow.steps.find((s) => s.id === after);
+      const after = panel.s, source = flow.allSteps.find((s) => s.id === after);
       const reach = [...doc.querySelectorAll("[data-reach]:checked")].map((el) => source.results[Number(el.dataset.reach)]);
       if (source.results.length && !reach.length) {
         $(".state").textContent = T("Pick at least one result. Otherwise no card reaches this step.");

@@ -1,6 +1,6 @@
 import type { FlowAction, Pages } from '../writer/actions.mjs';
 
-export type Snapshot = { pages: Pages; version: string };
+export type Snapshot = { pages: Pages; version: string; extensions?: Record<string,string[]> };
 export type Feedback = { workflow: string; stage?: string; text: string; version: string; author?: string };
 export type SaveRequest = { base: Snapshot; actions: FlowAction[]; pages: Record<string, string> };
 export type SaveReply = { status: 'saved' | 'stale'; current: Snapshot } | { status: 'refused'; kind?: string; reason: string };

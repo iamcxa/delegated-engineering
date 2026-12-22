@@ -13,7 +13,7 @@ function summary(text) {
 }
 
 export function allWorkflows(models,{T,esc,button,canMake,dirty}){
-  const names=Object.keys(models), links=f=>models[f].steps.filter(s=>s.calls && models[s.calls]);
+  const names=Object.keys(models), links=f=>models[f].allSteps.filter(s=>s.calls && models[s.calls]);
   if(!names.length)return `<div class="empty"><h2>${T('No workflows in this project')}</h2><p>${T('A workflow is the steps a card goes through.')}</p>${canMake?button('new',T('New workflow'),'',false,'pri'):''}</div>`;
   const order=[],visit=f=>{if(order.includes(f))return;order.push(f);links(f).forEach(s=>visit(s.calls));};
   names.filter(f=>!names.some(source=>links(source).some(s=>s.calls===f))).forEach(visit);names.forEach(visit);
