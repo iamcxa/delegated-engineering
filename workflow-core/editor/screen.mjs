@@ -1,3 +1,4 @@
+import {entryDetails,fieldSelector,pathsChanged,refusalText,sameField} from './draft-fields.mjs';
 import {workerText,resultTargets,issueWords,extensionState} from './step-fields.mjs';
 import {skillError, skillNote, firstSentence} from './skills.mjs';
 import {mountSkillPicker} from './skill-picker.mjs';
@@ -43,6 +44,7 @@ export function mountWorkflowEditor(element, host) {
   const theme = win.matchMedia('(prefers-color-scheme: dark)');
   const color = () => {doc.documentElement.className = (host.kind === 'review' ? 'review ' : 'de ') + (theme.matches ? 'dark' : 'light');};
   color(); theme.addEventListener('change',color);
+  let confirmDiscard=false, stalePaths=[], saveError, unknownPaths=[];
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split('/')[1],
     panel = null, drawer = '', busy = false, stale, uncertain = false, notice = '', destroyed = false, confirmUndo;
   const draftKey = (host.canEdit || host.onFeedback) && host.draftKey ? 'de.workflow.draft.1.' + host.kind + '.' + host.draftKey : null;
@@ -93,7 +95,7 @@ export function mountWorkflowEditor(element, host) {
     for (const e of entries) {
       e.error = '';
       if (e.conflict) continue;
-      try { Object.assign(pages,batch({pages,actions:e.actions}).pages); } catch (err) { e.error = err.message; }
+      try { Object.assign(pages,batch({pages,actions:e.actions}).pages); } catch (err) { e.error = refusalText(err.kind,e.actions[err.index??0],T);e.errorAction=err.index??0; }
     }
     models = {}; unreadable = [];
     for (const [path,text] of Object.entries(pages)) {
@@ -114,6 +116,16 @@ export function mountWorkflowEditor(element, host) {
     if (locked()) return;
     const e = { label, actions, key };
     const i = key ? entries.findIndex(item => item.key === key) : -1;
+    saveError=null;
+    if(key && actions.length===1){
+      const before=originalPages();
+      for(const prior of entries.slice(0,i<0?entries.length:i)){
+        if(!prior.error && !prior.conflict)Object.assign(before,batch({pages:before,actions:prior.actions}).pages);
+      }
+      if(sameField(before,actions[0])){
+        if(i>=0)entries.splice(i,1);notice='';render(typing);return;
+      }
+    }
     if (i >= 0) entries[i] = {...e,conflict:entries[i].conflict}; else entries.push(e);
     notice = ''; render(typing);
   }
@@ -178,7 +190,7 @@ export function mountWorkflowEditor(element, host) {
         `<div class="row wrap"><input class="mini" id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('Result name')}"><select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),next?.id??'end')}</select>${button('route',T('Add a result'),'',false,'s')}</div>`) +
       section('',`<label class="check"><input type="checkbox" data-gate ${s.gate?'checked':''}>${T('Ask me before the card goes on')}</label>`) +
       field('if','Runs only if',s.if??'') + ext +
-      section('When it goes wrong', `<label class="field"><span class="lab">${T('Goes back to')}</span><select data-back>${options([['',T('Nowhere')],...flow.allSteps.slice(0,i).map(x=>[x.id,x.title])],s['feedback-to']??'')}</select></label><label>${T('Try again up to')} <input type="number" min="1" data-rounds value="${esc(s.rounds??'')}" ${!s['feedback-to']?'disabled':''}></label> <label>${T('times, then')} <select data-limit ${!s['feedback-to']?'disabled':''}>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label>`) +
+      section('When it goes wrong', `<label class="field"><span class="lab">${T('Goes back to')}</span><select data-back>${options([['',T('Nowhere')],...flow.allSteps.slice(0,i).map(x=>[x.id,x.title])],s['feedback-to']??'')}</select></label><label>${T('Try again up to')} <input type="number" min="1" data-rounds value="${esc(entries.find(e=>e.key===workflow+'/'+s.id+'/rounds')?.actions[0]?.rounds??s.rounds??'')}" ${!s['feedback-to']?'disabled':''}></label> <label>${T('times, then')} <select data-limit ${!s['feedback-to']?'disabled':''}>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label>`) +
       button('del',T('Delete step'),s.id,!i||s.terminal||!!s.cards,'dang') + '</fieldset>';
   }
   function render(typing=false) {
@@ -192,7 +204,7 @@ export function mountWorkflowEditor(element, host) {
         (more?`<div class="sheet">${button('more',T('Close'))}${button('all',T('All workflows'))}${button('workflow',T('Workflow details'))}${host.kind==='review'?button('feedback','Feedback')+button('download','Download this workflow'):''}</div>`:'');
     }
     const changed = Object.keys(changedPages(originalPages(),pages));
-    $('.state').innerHTML = `<span class="grow">${esc(notice || (stale ? T('the file changed on disk. Your changes are kept: {0}.',entries.length) : uncertain ? T('the file could not be written. Your changes are kept: {0}.',entries.length) : [host.canEdit?T('Editing'):(zh?'唯讀':'Read-only'), host.kind==='review' ? (host.canEdit?'based on version '+(versionNumber||base.version)+' · everyone with the link sees the version you save':'version '+(versionNumber||base.version)+' · you do not have edit access') : flow && host.canEdit && T('saves to {0}',changed.join(', ')||flow.path)].filter(Boolean).join(' · ')))}</span>${stale ? button('continue',T('Continue on the new file')) : uncertain ? button('reload',T('Try again')) : ''}`;
+    $('.state').innerHTML = `<span class="grow">${esc(notice || (stale ? T('Changed since you opened it: {0}. Your edits are kept.',(stalePaths.length?stalePaths:pathsChanged(base.pages,stale.pages)).join(', ')||T('workflow pages')) : uncertain ? T('Save receipt missing. It is unknown whether these pages were saved: {0}.', (unknownPaths.length?unknownPaths:changed).join(', ')) : [host.canEdit?T('Editing'):(zh?'唯讀':'Read-only'), host.kind==='review' ? (host.canEdit?'based on version '+(versionNumber||base.version)+' · everyone with the link sees the version you save':'version '+(versionNumber||base.version)+' · you do not have edit access') : flow && host.canEdit && T('saves to {0}',changed.join(', ')||flow.path)].filter(Boolean).join(' · ')))}</span>${stale ? button('continue',T('Continue on the new file')) : uncertain ? button('reload',T('Read again')) : ''}`;
     if (offered) $('.state').innerHTML = esc(zh?'這個專案有一份本機草稿。':'There is a local draft for this project.') + button('restore',zh?'接續草稿':'Resume draft') + button('discard-local',T('Drop'));
     if (storageError) $('.state').append(doc.createTextNode(storageError));
     $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues:issues.filter(p=>!p.note),flag,titleOf:f=>models[f]?.title??f}) : allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))})+`${unreadable.map(p=>`<p>${T('This page cannot be read')} · ${esc(p)}</p>`).join('')}`;
@@ -217,14 +229,28 @@ export function mountWorkflowEditor(element, host) {
         });
       }
       side.scrollTop=pos;}
+    for(const node of side.querySelectorAll('.field-error'))node.remove();
+    for(const e of entries){
+      const a=e.actions[e.errorAction??0];
+      const message=e.error??'';
+      if(message && a.workflow===workflow && (!a.stage || a.stage===panel?.s)){
+        const el=side.querySelector(fieldSelector(a));
+        if(el){const note=doc.createElement('p');note.className='bad field-error';note.role='status';note.textContent=message;el.after(note);}
+      }
+    }
+    if(saveError && saveError.action?.workflow===workflow && (!saveError.action.stage || saveError.action.stage===panel?.s)){
+      const el=side.querySelector(fieldSelector(saveError.action));if(el){const p=doc.createElement('p');p.className='bad field-error';p.textContent=saveError.message;el.after(p);}
+    }
     side.hidden=!panel || !side.innerHTML;
     if (host.kind==='review') {
       $('.app').classList.toggle('fbon',feedbackOpen);
 
     }
     const failed = entries.some(e=>e.conflict||e.error);
-    const rows = drawer==='changes' ? entries.map((e,i)=>`<div class="row"><span class="grow">${esc(e.label)} ${esc(e.error || '')}${e.conflict ? '<br>'+esc(e.conflict.reason ?? T('You and the other save both changed this. Theirs: “{0}”',printable(e.conflict.theirs))) + '<br>'+esc(JSON.stringify(e.actions)) : ''}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([['',T('Choose')],...optionList(e.conflict.choices)],'')}</select>` : e.conflict && !e.conflict.reason ? button('mine',T('Keep mine'),i,busy):''}${button('undo',T(e.conflict?'Drop':'Undo'),i,busy)}</div>`).join('') : drawer==='since' ? changes.map((c,i)=>button('place', (models[c.workflow]?.title??c.workflow)+' · '+c.title+' · '+(c.kind==='changed'?'Changed: '+[...new Set(c.parts.map(p=>p==='results' && c.stage==='@end'?'Results it can end with':changeLabels[p]??'Workflow settings'))].join(', '):c.kind==='new'?'New step':'Deleted'),i)).join('') : drawer==='problems' ? issues.map((p,i)=>`<div>${button('issue',stepName(p.s)||workflow,i)} ${esc(p.text)}</div>`).join('') : '';
-    $('footer').innerHTML = (confirmUndo != null ? `<div role="alertdialog">${T('These go too:')} ${esc(undoGroup(confirmUndo).map(i=>entries[i].label).join(' · '))} ${button('drop',T('Remove them'))}${button('keep',T('Keep them'))}</div>`:'') + (rows ? '<div class="drawer">'+rows+'</div>':'') +
+    const rows = drawer==='changes' ? entries.map((e,i)=>`<div class="row"><span class="grow">${esc(entryDetails(e,models,T))} ${esc(e.error || '')}${e.conflict ? '<br>'+esc(e.conflict.reason ? T('This change no longer fits the current page.') : T('You and the other save both changed this. Theirs: “{0}”',printable(e.conflict.theirs))) + '<br>'+esc(entryDetails(e,models,T)) : ''}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([['',T('Choose')],...optionList(e.conflict.choices)],'')}</select>` : e.conflict && !e.conflict.reason ? button('mine',T('Keep mine'),i,busy):''}${button('undo',T(e.conflict?'Drop':'Undo'),i,busy)}</div>`).join('') : drawer==='since' ? changes.map((c,i)=>button('place', (models[c.workflow]?.title??c.workflow)+' · '+c.title+' · '+(c.kind==='changed'?'Changed: '+[...new Set(c.parts.map(p=>p==='results' && c.stage==='@end'?'Results it can end with':changeLabels[p]??'Workflow settings'))].join(', '):c.kind==='new'?'New step':'Deleted'),i)).join('') : drawer==='problems' ? issues.map((p,i)=>`<div>${button('issue',stepName(p.s)||workflow,i)} ${esc(p.text)}</div>`).join('') : '';
+    const discard=(drawer==='changes'||stale||uncertain||saveError) && entries.length ?
+      (confirmDiscard?'<div role="alertdialog">'+esc(T('Discard all {0} unsaved changes?',entries.length))+' '+button('confirm-discard',T('Discard all'))+button('cancel-discard',T('Keep them'))+'</div>':button('discard-all',T('Discard all changes'))):'';
+    $('footer').innerHTML = discard+(confirmUndo != null ? `<div role="alertdialog">${T('These go too:')} ${esc(undoGroup(confirmUndo).map(i=>entries[i].label).join(' · '))} ${button('drop',T('Remove them'))}${button('keep',T('Keep them'))}</div>`:'') + (rows ? '<div class="drawer">'+rows+'</div>':'') +
       `<div class="row wrap barrow">${issues.length?button('problems',T('Problems: {0}',issues.length)):'<span class="dim">'+T('No problems')+'</span>'}${entries.length?button('changes',T('Unsaved changes: {0}',entries.length)):'<span class="dim">'+T('No unsaved changes')+'</span>'}<span class="sp"></span>${previous?button('since','Changed since version '+previous.version+': '+changes.length):''}${host.canEdit?button('save',busy?T('Saving…'):host.kind==='review'?(Number.isFinite(versionNumber)?'Save as version '+(versionNumber+1):'Save as new version'):T('Save to file'),'',!entries.length||locked()||failed||!!feedbackDraft,'pri'):''}</div>`;
     if(host.kind==='review' && flow && !phone())$('header .row').insertAdjacentHTML('beforeend',button('download','Download this workflow'));
     if (host.kind==='review' && !typing) {
@@ -298,10 +324,15 @@ export function mountWorkflowEditor(element, host) {
     const actions=entries.flatMap(e=>e.actions), changed=changedPages(originalPages(),pages);
     try {
       const reply=await host.save({base:{...base,pages:originalPages()},actions,pages:changed});
-      if(reply.status==='stale') {stale=reply.current;notice='';}
-      else if(reply.status==='saved'){if(host.kind==='review'){previous=base;versionNumber=Number(reply.current.version)||versionNumber+1;}base=reply.current;entries=[];drawer='';notice=T('Saved: {0}',Object.keys(changed).join(', '));}
-      else notice=reply.kind==='node' && zh?'寫入流程需要 Node.js 20.19.6 或更新版本。':reply.reason;
-    } catch {uncertain=true;notice='';}
+      if(reply.status==='stale' && reply.current?.pages) {stale=reply.current;stalePaths=reply.changedPaths??pathsChanged(base.pages,stale.pages);notice='';}
+      else if(reply.status==='saved' && reply.current?.pages){saveError=null;if(host.kind==='review'){previous=base;versionNumber=Number(reply.current.version)||versionNumber+1;}base=reply.current;entries=[];drawer='';notice=T('Saved: {0}',Object.keys(changed).join(', '));}
+      else if(reply.status==='refused'){
+        const a=actions[reply.actionIndex];
+        const message=host.kind==='review' && reply.reason ? reply.reason : refusalText(reply.kind,a,T);
+        saveError={action:a,message};notice=[reply.path,message].filter(Boolean).join(' · ');drawer='changes';
+        if(a?.stage && models[a.workflow]?.allSteps.some(s=>s.id===a.stage)){workflow=a.workflow;panel={t:'step',s:a.stage};}
+      }else throw Error();
+    } catch {uncertain=true;unknownPaths=Object.keys(changed);notice='';}
     finally{busy=false;render();}
   }
   doc.addEventListener('input',e=>{
@@ -320,7 +351,7 @@ export function mountWorkflowEditor(element, host) {
       const k=e.target.dataset.io,raw=e.target.value;
       const key=workflow+'/'+panel?.s+'/'+k;
       add(T({carries:'What a card must bring',results:'Results it can end with',handsBack:'What it leaves'}[k]),[{kind:'io',workflow,[k]:k==='handsBack'?raw:raw.split(',').map(x=>x.trim()).filter(Boolean)}],key,true);
-      entries.findLast(e=>e.key===key).raw=raw;store();return;
+      const stored=entries.findLast(e=>e.key===key);if(stored)stored.raw=raw;store();return;
     }
     if(kind && !locked())add((stepName(panel.s)||flow.title)+' · '+T({describe:'What it does',how:'How it is done',title:'Name',if:'Runs only if','workflow-title':'Workflow name',purpose:'What it is for'}[kind]),[action(kind,{text:kind==='if' && !e.target.value.trim()?undefined:e.target.value})],workflow+'/'+panel.s+'/'+kind,true);
   });
@@ -348,13 +379,27 @@ export function mountWorkflowEditor(element, host) {
     }
     if(el.hasAttribute('data-rounds'))add(T('Try again up to'),[action('rounds',{rounds:el.value})],workflow+'/'+panel.s+'/rounds');
     if(el.hasAttribute('data-back')){
+      if(!el.value)entries=entries.filter(e=>!['rounds','on-limit'].some(k=>e.key===workflow+'/'+panel.s+'/'+k));
       const edit=!el.value?action('no-loop',{}):action('return-to',{to:el.value});
       add(T('Goes back to'),[edit],workflow+'/'+panel.s+'/back');return;
     }
     if(el.hasAttribute('data-limit') && el.value)add(T('When it goes wrong'),[action('on-limit',{value:el.value})],workflow+'/'+panel.s+'/on-limit');
     if(el.hasAttribute('data-gate'))add(T('Ask me before the card goes on'),[action('gate',{on:el.checked})],workflow+'/'+panel.s+'/gate');
     if(el.hasAttribute('data-skills'))add(T('Skills'),[action('skills',{skills:el.value.split(',').map(s=>s.trim()).filter(Boolean).map(s=>{const [name,...rest]=s.split('=');return rest.length?{name,if:rest.join('=')}:{name};})})],workflow+'/'+panel.s+'/skills');
-    if(el.dataset.result && el.value)add(el.dataset.result,[action('result',{label:el.dataset.result,to:target(el.value)})]);
+    if(el.dataset.result && el.value)add(el.dataset.result,[action('result',{label:el.dataset.result,to:target(el.value)})],workflow+'/'+panel.s+'/result/'+el.dataset.result);
+  });
+  doc.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||busy)return;
+    if(event.key==='Escape'){
+      if(confirmDiscard)confirmDiscard=false;else if(confirmUndo!=null)confirmUndo=null;else if(more)more=false;
+      else if(drawer)drawer='';else if(feedbackOpen)feedbackOpen=false;else if(panel)panel=null;else return;
+      event.preventDefault();render();return;
+    }
+    if(event.key==='Enter' && event.target.tagName==='INPUT' && !locked()){
+      const act=event.target.id==='name'?'insert':event.target.id==='result'?'route':event.target.dataset.new?'create':null;
+      if(act){event.preventDefault();doc.querySelector('[data-act="'+act+'"]')?.click();}
+      else if(event.target.dataset.field || event.target.dataset.io || event.target.hasAttribute('data-rounds')){event.preventDefault();event.target.blur();}
+    }
   });
   doc.addEventListener('click',async event=>{
     const b=event.target.closest('[data-act]');if(!b||b.disabled||busy)return;
@@ -372,6 +417,17 @@ export function mountWorkflowEditor(element, host) {
       if(!offered.confirm){offered.confirm=true;b.textContent=zh?'確認放棄草稿':'Confirm discard';return;}
       offered=null;render();return;
     }
+    if(act==='discard-all'){confirmDiscard=true;render();return;}
+    if(act==='cancel-discard'){confirmDiscard=false;render();return;}
+    if(act==='confirm-discard'){
+      if(!confirmDiscard)return;
+      busy=true;render();
+      try{
+        if(uncertain)base=await host.reload();else if(stale)base=stale;
+        entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
+      }catch{notice=T('The pages could not be read. Your edits are kept.');}
+      finally{confirmDiscard=false;busy=false;render();}return;
+    }
     if(act==='save'){await save();return;}
     if(act==='continue' && stale){
       const pending=entries.map(entry=>({...entry}));
@@ -380,7 +436,7 @@ export function mountWorkflowEditor(element, host) {
       entries=pending.map(e=>({...e,conflict:rebased.slice(at,at+=e.actions.length).find(r=>r.conflict)?.conflict}));
       base=stale;stale=null;drawer='changes';notice='';render();return;
     }
-    if(act==='reload'){busy=true;try{const latest=await host.reload(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){entries=[];base=latest;}else stale=latest;uncertain=false;notice='';}catch{notice=T('Try again');}finally{busy=false;render();}return;}
+    if(act==='reload'){busy=true;try{const latest=await host.reload(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){entries=[];base=latest;}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else base=latest;uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('Try again');}finally{busy=false;render();}return;}
     if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
     if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.steps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
     else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}

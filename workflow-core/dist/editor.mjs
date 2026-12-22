@@ -1,3 +1,1131 @@
+// workflow-core/writer/skill-name.mjs
+var validSkillName = (name2) => typeof name2 === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(name2);
+
+// workflow-core/writer/frontmatter.mjs
+var keyValue = /^([\p{L}\p{N}_-]+):(?: +(.*))?$/u;
+var named = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
+var reserved = /^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i;
+var io = ["input-carries", "input-from", "output-results", "output-hands-back"];
+var blocks = ["description", "load", "on", "inputs", "outputs", "end"];
+var maps = ["on", "inputs", "outputs", "end", "with"];
+var strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+function requireValue(ok, source) {
+  if (!ok) throw Error("invalid workflow field: " + source);
+}
+function scalar(source, list = true) {
+  const text = source.trim();
+  if (list && text.startsWith("[") && text.endsWith("]")) {
+    const inside = text.slice(1, -1);
+    if (!inside.trim()) return [];
+    const tokens = inside.match(/(?:[^,"']|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')+/g) ?? [];
+    requireValue(tokens.join(",") === inside, source);
+    return tokens.map((token) => scalar(token, false));
+  }
+  if (text === "true" || text === "false") return text === "true";
+  if (/^-?(?:0|[1-9][0-9]*)$/.test(text)) {
+    const value = Number(text);
+    return Number.isSafeInteger(value) ? value : BigInt(text);
+  }
+  if (/^-?(?:0|[1-9][0-9]*)\.[0-9]+$/.test(text)) {
+    const value = Number(text);
+    requireValue(Number.isFinite(value), text);
+    const normalized = value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+    const trim = (v) => v.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "").replace(/^-0$/, "0");
+    requireValue(trim(text) === trim(normalized), text);
+    return value;
+  }
+  if (/^"(?:[^"\\]|\\["\\nt])*"$/.test(text))
+    return text.slice(1, -1).replace(/\\(["\\nt])/g, (_, c) => ({ n: "\n", t: "	" })[c] ?? c);
+  if (/^'(?:[^']|'')*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'");
+  requireValue(/^[A-Za-z][A-Za-z0-9 _./-]*$/.test(text) && !reserved.test(text), source);
+  return text;
+}
+function inline(text) {
+  return text.trim() === "{}" ? /* @__PURE__ */ Object.create(null) : scalar(text);
+}
+function parseBlock(rows, cursor) {
+  const { indent, body } = rows[cursor.at];
+  const listed = body.startsWith("- ");
+  const result = listed ? [] : /* @__PURE__ */ Object.create(null);
+  while (cursor.at < rows.length && rows[cursor.at].indent >= indent) {
+    const row = rows[cursor.at];
+    requireValue(row.indent === indent && row.body.startsWith("- ") === listed, row.body);
+    if (listed) {
+      const element = row.body.slice(2);
+      if (keyValue.test(element)) {
+        rows[cursor.at] = { indent: indent + 2, body: element };
+        result.push(parseBlock(rows, cursor));
+      } else {
+        result.push(inline(element));
+        cursor.at++;
+      }
+    } else {
+      const pair = keyValue.exec(row.body);
+      requireValue(pair && !Object.hasOwn(result, pair[1]), row.body);
+      cursor.at++;
+      if (pair[2] !== void 0) result[pair[1]] = inline(pair[2]);
+      else {
+        requireValue(rows[cursor.at]?.indent > indent, row.body);
+        result[pair[1]] = parseBlock(rows, cursor);
+      }
+    }
+  }
+  return result;
+}
+function frontmatter(page) {
+  const header = /^---\n([\s\S]*?)^---[ \t]*(?:\n|$)/m.exec(page);
+  requireValue(header?.index === 0, "front matter");
+  const rows = header[1].split("\n").filter((row) => row.trim() && !row.trimStart().startsWith("#"));
+  const data = /* @__PURE__ */ Object.create(null);
+  let section2, item, inStages = false, empty;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], body = row.trim(), indent = row.length - row.trimStart().length;
+    let pair = keyValue.exec(body);
+    if (indent === 0) {
+      if (!pair) {
+        requireValue(!inStages && ![...io, ...blocks].includes(body.split(":")[0]), row);
+        continue;
+      }
+      inStages = pair[1] === "stages";
+      if (inStages) {
+        requireValue(!data.stages && pair[2] === void 0, row);
+        data.stages = /* @__PURE__ */ Object.create(null);
+        continue;
+      }
+      if (![...io, ...blocks].includes(pair[1])) continue;
+      requireValue(!Object.hasOwn(data, pair[1]), row);
+    } else if (inStages) {
+      requireValue(!row.slice(0, indent).includes("	"), row);
+      if (indent === 2) {
+        requireValue(
+          pair && ["states", "defaults", "transitions"].includes(pair[1]) && !Object.hasOwn(data.stages, pair[1]),
+          row
+        );
+        section2 = pair[1];
+        empty = pair[2] === "[]";
+        requireValue(pair[2] === void 0 || empty && section2 !== "defaults", row);
+        data.stages[section2] = section2 === "defaults" ? /* @__PURE__ */ Object.create(null) : [];
+        item = void 0;
+        continue;
+      }
+      requireValue(section2 && !empty, row);
+      if (section2 === "defaults") {
+        requireValue(indent === 4 && pair && !Object.hasOwn(data.stages.defaults, pair[1]), row);
+        data.stages.defaults[pair[1]] = scalar(pair[2] ?? "");
+        continue;
+      }
+      if (indent === 4 && body.startsWith("- ")) {
+        item = /* @__PURE__ */ Object.create(null);
+        data.stages[section2].push(item);
+        pair = keyValue.exec(body.slice(2));
+      } else requireValue(indent === 6 && item, row);
+      requireValue(pair && !Object.hasOwn(item, pair[1]), row);
+    } else continue;
+    const [, key, text] = pair;
+    const target = inStages ? item : data;
+    const isBlock2 = !inStages ? blocks.includes(key) : section2 === "states" && (key === "with" || ["steps", "skills"].includes(key) && text === void 0);
+    if (isBlock2) {
+      const nested = [];
+      const threshold = inStages ? 6 : 0;
+      while (i + 1 < rows.length && rows[i + 1].length - rows[i + 1].trimStart().length > threshold) {
+        const child = rows[++i], depth = child.length - child.trimStart().length;
+        requireValue(!child.slice(0, depth).includes("	"), child);
+        nested.push({ indent: depth, body: child.trim() });
+      }
+      requireValue(text === void 0 === !!nested.length, row);
+      const cursor = { at: 0 };
+      target[key] = nested.length ? parseBlock(nested, cursor) : inline(text);
+      requireValue(cursor.at === nested.length, row);
+      if (maps.includes(key) && !(key === "end" && typeof target[key] === "string"))
+        requireValue(target[key] && typeof target[key] === "object" && !Array.isArray(target[key]), row);
+      if (["skills", "steps"].includes(key)) requireValue(Array.isArray(target[key]), row);
+    } else {
+      target[key] = scalar(text ?? "");
+      if (!inStages)
+        requireValue(
+          key === "output-hands-back" ? typeof target[key] === "string" : strings(target[key]),
+          row
+        );
+    }
+  }
+  requireValue(Array.isArray(data.stages?.states), "states");
+  for (const state of data.stages.states) {
+    requireValue(typeof state.name === "string" && named.test(state.name), "stage name");
+    if ("calls" in state) requireValue(typeof state.calls === "string" && named.test(state.calls), "calls");
+    if ("wait" in state) requireValue(typeof state.wait === "boolean", "wait");
+    if ("on-result" in state)
+      requireValue(
+        strings(state["on-result"]) && state["on-result"].every((x) => /^[A-Za-z][A-Za-z0-9_-]*=[a-z0-9][a-z0-9-]*$/.test(x)),
+        "on-result"
+      );
+    if ("results" in state) requireValue(strings(state.results), "results");
+  }
+  for (const move of data.stages.transitions ?? [])
+    requireValue("from" in move && "to" in move, "transition");
+  return data;
+}
+
+// workflow-core/writer/document.mjs
+var q = (value) => JSON.stringify(value, (_, v) => typeof v === "bigint" ? { integer: String(v) } : v);
+function no(message, kind = "other") {
+  throw Object.assign(Error(message), { kind });
+}
+var io2 = ["input-carries", "input-from", "output-results", "output-hands-back"];
+var validName = (s) => typeof s === "string" && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(s);
+function read({ path, text }) {
+  const name2 = path.split("/")[1], page = text.replaceAll("\r\n", "\n");
+  const h = frontmatter(page), stages = h.stages.states;
+  for (const s of stages) {
+    if ("rounds" in s) {
+      const n = s.rounds;
+      if ((typeof n === "number" && Number.isSafeInteger(n) || typeof n === "bigint") && n > 0)
+        s.rounds = String(n);
+      else delete s.rounds;
+    }
+    if (!s["feedback-to"] || s.tell) continue;
+    const body = section(page, s.name);
+    const line = clauses(body).find((c) => c.key === "feedback-to")?.value;
+    if (line) {
+      const tell = line.replace(/^\x60[^\x60]*\x60:?\s*/, "");
+      if (tell !== "work rejected at `" + s.name + "` goes back here.") s.tell = tell;
+    }
+  }
+  const lines = stages.slice(1).map((s, i) => ({
+    from: stages[i].name,
+    to: s.name,
+    kind: "order"
+  }));
+  for (const s of stages)
+    if (s["feedback-to"])
+      lines.push({
+        from: s.name,
+        to: s["feedback-to"],
+        kind: "feedback-to"
+      });
+  for (const m of h.stages.transitions || [])
+    lines.push({
+      ...m,
+      kind: "transition"
+    });
+  return {
+    name: name2,
+    path: "docs/" + name2 + "/README.md",
+    ...Object.fromEntries(
+      [...io2, "description", "load", "on", "inputs", "outputs", "end"].filter((k) => k in h).map((k) => [k, h[k]])
+    ),
+    ...h.stages.defaults ? {
+      defaults: h.stages.defaults
+    } : {},
+    stages,
+    lines
+  };
+}
+function visitBody(rows, first, visit3) {
+  let fence;
+  for (let i = first; i < rows.length; i++) {
+    const marker = rows[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim())
+        fence = void 0;
+    } else if (marker) fence = marker[1];
+    else visit3(rows[i], i);
+  }
+  return fence;
+}
+function sections(page) {
+  const rows = page.split("\n");
+  const header = rows.findIndex((row, index) => index > 0 && /^---[ \t]*$/.test(row));
+  const result = [];
+  const fence = visitBody(rows, header + 1, (row, i) => {
+    if (/^ {0,3}#{1,3}[ \t]/.test(row)) {
+      if (result.length) result.at(-1).end = i;
+      result.push({ name: row.match(/^### `([^`]+)`[ \t]*$/)?.[1], start: i, end: rows.length });
+    }
+  });
+  if (fence && result.length) result.at(-1).openFence = true;
+  return result;
+}
+function clauses(body) {
+  const result = [];
+  visitBody(body.split("\n"), 0, (row, index) => {
+    const match = /^- \*\*(hands to|feedback-to|rounds|on-limit):\*\* (.*)$/.exec(row);
+    if (match) result.push({ index, key: match[1], value: match[2], row });
+  });
+  return result;
+}
+function section(page, stage, strict = false) {
+  const matches = sections(page).filter((s) => s.name === stage);
+  if (strict && (matches.length !== 1 || matches[0].openFence))
+    no("missing, duplicated or unclosed stage section", matches.length === 0 ? "other" : "clauses");
+  if (!matches.length) return "";
+  return page.split("\n").slice(matches[0].start, matches[0].end).join("\n");
+}
+var instructions = "Write here what a worker does in this stage and what it hands on.";
+function write({ path, text, action }) {
+  if (!validName(action.workflow) || path !== "docs/" + action.workflow + "/README.md")
+    no("workflow path mismatch");
+  if (text !== null && (typeof text !== "string" || text.includes("\r") && /\r(?!\n)|(?<!\r)\n/.test(text)))
+    no("invalid page or mixed line endings");
+  const out = edit(text === null ? null : text.replaceAll("\r\n", "\n"), action);
+  return text?.includes("\r\n") ? out.replaceAll("\n", "\r\n") : out;
+}
+function itemRange(rows, table, index) {
+  const begin = rows.findIndex((row) => row.trimEnd() === "  " + table + ":");
+  let seen = -1;
+  for (let i = begin + 1; begin >= 0 && i < rows.length; i++) {
+    if (!rows[i].trim() || rows[i].trimStart().startsWith("#")) continue;
+    if (!rows[i].startsWith("    ")) break;
+    if (!rows[i].startsWith("    - ") || ++seen !== index) continue;
+    let end = i + 1;
+    for (let j = end; j < rows.length; j++) {
+      if (!rows[j].trim() || rows[j].trimStart().startsWith("#")) continue;
+      if (!rows[j].startsWith("      ")) break;
+      end = j + 1;
+    }
+    return [i, end];
+  }
+  throw Error("cannot locate " + table + " entry");
+}
+function edit(page, a) {
+  const { kind, workflow } = a, path = "docs/" + workflow + "/README.md";
+  if (kind === "add") {
+    if (page !== null) no(path + " exists", "taken");
+    return "---\ncommissioned-by: de flow add\nentity-type: task\nid-style: slug\nstages:\n  states:\n    - name: start\n      initial: true\n    - name: done\n      terminal: true\n---\n\n# " + workflow + "\n\n## Stages\n\n### `start`\n\n" + instructions + "\n\n### `done`\n\nThe end of the workflow: nothing more is done here.\n";
+  }
+  if (page === null) no("no workflow " + workflow + " under docs/", "gone");
+  const eol = page.includes("\r\n") ? "\r\n" : "\n", rows = page.split(eol), h = frontmatter(page), states = h.stages.states, names = states.map((s2) => s2.name);
+  const one = (text) => text.trim() && !/[\n\r]/.test(text) ? text.trim() : no("expected one line");
+  const loc = (re) => rows.findIndex((s2) => re.test(s2));
+  const src = () => rows.join(eol);
+  if (kind === "io") {
+    const values = [a.carries, a.from, a.results, a.handsBack];
+    if (values.every((v) => v === void 0)) no("no input or output selected");
+    for (const [items, pattern] of [
+      [a.carries, /^[A-Za-z_][A-Za-z0-9_-]*$/],
+      [a.results, /^[A-Za-z][A-Za-z0-9_-]*$/]
+    ]) {
+      if (items !== void 0 && (!Array.isArray(items) || items.some((item) => typeof item !== "string" || !pattern.test(item)) || new Set(items).size !== items.length))
+        no("invalid names");
+    }
+    if (a.from !== void 0) {
+      if (!Array.isArray(a.from) || new Set(a.from).size !== a.from.length) no("invalid openers");
+      for (const who of a.from) {
+        if (typeof who !== "string") no("invalid opener");
+        if (["any", "person"].includes(who) || /^outside: [^\r\n]+$/.test(who) && who.slice(9).trim())
+          continue;
+        const names2 = who.split("/");
+        if (names2.length !== 2 || !names2.every(validName)) no("invalid opener");
+      }
+    }
+    for (let j = 0; j < 4; j++) {
+      const v = values[j];
+      if (v === void 0 || q(v) === q(h[io2[j]])) continue;
+      const ix = io2.map((k) => rows.findIndex((r) => r.startsWith(k + ":")));
+      const at = ix[j] >= 0 ? ix[j] : ix.slice(j + 1).find((i) => i >= 0) ?? (ix.slice(0, j).filter((i) => i >= 0).pop() ?? loc(/^stages:/) - 1) + 1;
+      rows.splice(
+        at,
+        Number(ix[j] >= 0),
+        io2[j] + ": " + (Array.isArray(v) ? "[" + v.map((x) => q(x)).join(", ") + "]" : q(one(v)))
+      );
+    }
+    return src();
+  }
+  const stage = a.stage, idx = names.indexOf(stage);
+  const range = (i) => itemRange(rows, "states", i);
+  if (kind === "stage") {
+    if (!validName(stage) || /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(stage))
+      no("stage name is not unquoted text", "taken");
+    if (idx >= 0) no("stage " + stage + " exists in " + path, "taken");
+    const p = a.after ? names.indexOf(a.after) + 1 : states.findIndex((s2) => s2.terminal);
+    if (a.after && (!p || states[p - 1].terminal)) no("invalid after");
+    const pos = p < 0 ? names.length : p;
+    const spans = sections(page);
+    if (spans.some((item) => item.name === stage)) no("stage " + stage + " exists in " + path, "taken");
+    if (a.after) section(page, a.after, true);
+    const next = spans.filter((item) => item.name === names[pos] && item.name);
+    const prev = spans.filter((item) => item.name === names[pos - 1] && item.name);
+    if (next.length > 1 || !next.length && prev.length !== 1) no("expected one neighbouring stage section");
+    const anchor = next[0]?.start ?? prev[0].end;
+    const block = ["### `" + stage + "`", "", instructions];
+    if (anchor < rows.length && (rows[anchor] || anchor < rows.length - 1)) block.push("");
+    if (rows[anchor - 1]?.trim()) block.unshift("");
+    if (anchor === rows.length && rows.at(-1) === "") block.push("");
+    rows.splice(anchor, 0, ...block);
+    rows.splice(pos ? range(pos - 1)[1] : range(0)[0], 0, "    - name: " + stage);
+    return src();
+  }
+  if (kind === "branch") {
+    const tx = h.stages.transitions || [], ix = tx.findIndex((t) => t.from === stage && t.to === a.to);
+    if (ix < 0) no("no transition", "gone");
+    if (tx[ix].label === a.text) return page;
+    const [start, end] = itemRange(rows, "transitions", ix);
+    const at = rows.findIndex((row, i) => i >= start && i < end && row.slice(6).startsWith("label:"));
+    const lead = at === start ? "    - " : "      ";
+    rows.splice(at < 0 ? end : at, Number(at >= 0), lead + "label: " + q(one(a.text)));
+    return src();
+  }
+  if (idx < 0) no("no stage " + stage + " in " + path, "gone");
+  const s = states[idx], patch = (k, lines) => {
+    const [start, end] = range(idx);
+    let i = rows.findIndex((r, j2) => j2 >= start && j2 < end && r.slice(6).startsWith(k + ":"));
+    if (i < 0) i = end;
+    let j = i < end ? i + 1 : i;
+    while (j < end && /^        /.test(rows[j])) j++;
+    const first = i === start && rows[i].startsWith("    - ");
+    rows.splice(i, j - i, ...lines || []);
+    if (first) {
+      let lead = i;
+      while (!rows[lead]?.trim() || rows[lead].trimStart().startsWith("#")) lead++;
+      rows[lead] = "    - " + rows[lead].trimStart();
+    }
+  };
+  const field = (k, v, encoding = q(v)) => {
+    if (q(s[k]) !== q(v)) patch(k, v === void 0 ? null : ["      " + k + ": " + encoding]);
+  };
+  if (kind === "describe") field("description", one(a.text));
+  if (kind === "if") field("if", a.text === void 0 ? void 0 : one(a.text));
+  if (kind === "gate") {
+    if (typeof a.on !== "boolean") no("expected a boolean gate");
+    if (a.on || s.gate === true) field("gate", a.on || void 0);
+  }
+  if (kind === "skills") {
+    const items = a.skills.map((x) => x.name);
+    if (items.some((x) => !validSkillName(x))) no("invalid skill name");
+    if (new Set(items).size !== items.length) no("duplicate skill");
+    if (a.skills.some((x) => x.if !== void 0))
+      patch("skills", [
+        "      skills:",
+        ...a.skills.flatMap(
+          (x) => x.if === void 0 ? ["        - " + q(x.name)] : ["        - skill: " + q(x.name), "          if: " + q(x.if)]
+        )
+      ]);
+    else field("skills", items.length ? items : void 0, "[" + items.map((x) => q(x)).join(", ") + "]");
+  }
+  if (kind === "call") {
+    if (!a.none && !validName(a.to) || a.wait !== void 0 && typeof a.wait !== "boolean")
+      no("invalid hand-off");
+    if (a.on?.length && !a.wait) no("on needs wait");
+    const answers = /* @__PURE__ */ new Set();
+    for (const answer of a.on ?? []) {
+      const parts2 = /^([A-Za-z][A-Za-z0-9_-]*)=(.+)$/.exec(answer);
+      if (!parts2 || answers.has(parts2[1]) || parts2[2] !== "next" && !names.slice(0, idx).includes(parts2[2]))
+        no("invalid answer");
+      answers.add(parts2[1]);
+    }
+    const vals = {
+      calls: a.none ? void 0 : a.to,
+      wait: a.none ? void 0 : !!a.wait,
+      "on-result": a.on
+    };
+    const [start, end] = range(idx);
+    const pos = (k) => rows.findIndex((r, i) => i >= start && i < end && r.slice(6).startsWith(k + ":"));
+    const kept = Object.keys(vals).filter((k) => vals[k] !== void 0 && pos(k) >= 0);
+    const at = kept.length ? Math.max(...kept.map(pos)) + 1 : end, inserts = /* @__PURE__ */ new Map(), replaces = /* @__PURE__ */ new Map();
+    const insert = (i, line) => inserts.set(i, [...inserts.get(i) || [], line]);
+    for (const [k, v] of Object.entries(vals)) {
+      if (q(s[k]) === q(v)) continue;
+      const i = pos(k), line = "      " + k + ": " + (Array.isArray(v) ? "[" + v.map((x) => q(x)).join(", ") + "]" : q(v));
+      if (i < 0) {
+        if (v !== void 0) insert(at, line);
+      } else replaces.set(i, v === void 0 ? [] : [rows[i].slice(0, 6) + line.slice(6)]);
+    }
+    if (a.none || a.noWith || a.with) {
+      const block = a.with ? ["      with:", ...Object.entries(a.with).map(([k, v]) => "        " + k + ": " + q(v))] : [];
+      const i = pos("with");
+      if (i < 0) block.forEach((line) => insert(end, line));
+      else if (q(s.with) !== q(a.with)) {
+        replaces.set(i, block);
+        for (let j = i + 1; j < rows.length; j++) {
+          if (!rows[j].trim()) continue;
+          if (/^ {8,}#/.test(rows[j])) no("move the comment in the with block before changing the hand-off");
+          if (j >= end) break;
+          if (rows[j].trimStart().startsWith("#")) continue;
+          if (!/^        /.test(rows[j])) break;
+          replaces.set(j, []);
+        }
+      }
+    }
+    for (const i of [.../* @__PURE__ */ new Set([...inserts.keys(), ...replaces.keys()])].sort((a2, b) => b - a2))
+      rows.splice(i, Number(replaces.has(i)), ...inserts.get(i) || [], ...replaces.get(i) || []);
+    if (!rows[start].startsWith("    - ")) {
+      const first = rows.findIndex(
+        (row, index) => index >= start && row.trim() && !row.trimStart().startsWith("#")
+      );
+      rows[first] = "    - " + rows[first].trimStart();
+    }
+  }
+  const loop = ["back-to", "rounds", "on-limit", "tell", "no-loop"].includes(kind);
+  if (loop) {
+    const hasSection = sections(page).some((span2) => span2.name === stage);
+    const old = section(page, stage, kind !== "no-loop" || hasSection), target = kind === "back-to" ? a.to : s["feedback-to"];
+    if (kind !== "no-loop" && !target) no("stage " + stage + " has no feedback-to: give --back-to", "no-line");
+    if (kind === "back-to" && (names.indexOf(target) < 0 || names.indexOf(target) >= idx))
+      no("--back-to " + target + " is not earlier than " + stage, "forward");
+    let next = old;
+    if (kind === "no-loop") {
+      for (const k of [
+        "feedback-to",
+        "rounds",
+        "on-limit",
+        ...Object.hasOwn(s, "feedback-to") ? ["tell"] : []
+      ])
+        patch(k, null);
+      const lines = old.split("\n");
+      const gone = new Set(
+        clauses(old).filter((c) => c.key !== "hands to").map((c) => c.index)
+      );
+      for (const first of [...gone]) {
+        if (first <= 1 || gone.has(first - 1) || lines[first - 1].trim()) continue;
+        let last = first;
+        while (gone.has(last + 1)) last++;
+        if (!lines[last + 1]?.trim()) gone.add(first - 1);
+      }
+      next = lines.filter((_, i) => !gone.has(i)).join("\n");
+    } else {
+      const k = kind === "rounds" ? "rounds" : kind === "on-limit" ? "on-limit" : "feedback-to", v = kind === "rounds" ? String(a.rounds) : kind === "on-limit" ? a.value : target;
+      if (kind === "on-limit" && !["ask", "rethink", "close-rejected"].includes(v)) no("invalid on-limit");
+      if (kind === "rounds" && (typeof a.rounds !== "string" || !/^[1-9][0-9]*$/.test(v)))
+        no("invalid rounds");
+      if (kind === "rounds") {
+        const number = BigInt(v);
+        field(k, Number.isSafeInteger(Number(number)) ? Number(number) : number, v);
+      } else if (kind !== "tell") field(k, v, String(v));
+      const message = kind === "tell" ? one(a.text) : k === "feedback-to" ? "work rejected at `" + stage + "` goes back here." : k === "rounds" ? "at most " + v + " returns; after that `on-limit` applies." : v === "ask" ? "when the returns are used up, stop and ask before any further return." : v === "close-rejected" ? "when the returns are used up, close the card as rejected without asking." : "when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one last round on findings that each name their fix, re-align the scope, ask (the council first, PROTOCOL 12) or close the card as rejected.";
+      const line = "- **" + k + ":** `" + v + "`: " + message;
+      const found = clauses(old).filter((c) => c.key === k);
+      if (found.length > 1) no("duplicate " + k + " clauses", "clauses");
+      if (found.length) {
+        const { index, value } = found[0];
+        const lead = value.match(/^`([^`]*)`/);
+        const holds = lead ? lead[1] === String(v) : value.split(/[^\w-]+/).includes(String(v));
+        if (kind === "tell" || !holds) {
+          const lines = old.split("\n");
+          lines[index] = line;
+          next = lines.join("\n");
+        }
+      } else {
+        const body = old.trimEnd();
+        next = body + (body.split("\n").at(-1).startsWith("- ") ? "\n" : "\n\n") + line + (old.slice(body.length) || "\n");
+      }
+    }
+    if (!old || old === next) return src();
+    const span = sections(src()).find((item) => item.name === stage);
+    rows.splice(span.start, span.end - span.start, ...next.split("\n"));
+    return src();
+  }
+  return src();
+}
+
+// workflow-core/writer/actions.mjs
+var pathOf = (name2) => `docs/${name2}/README.md`;
+var namePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
+var legacy = new Set(
+  "add stage io call describe if gate skills branch back-to rounds on-limit tell no-loop".split(" ")
+);
+function requireEdit(condition, message, kind = "other") {
+  if (!condition) throw Object.assign(Error(message), { kind });
+}
+function name(value) {
+  requireEdit(typeof value === "string" && namePattern.test(value), "invalid workflow or stage name");
+  return value;
+}
+function oneLine(value) {
+  requireEdit(
+    typeof value === "string" && value.trim() && !/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/.test(value),
+    "expected one line"
+  );
+  return value.trim();
+}
+function blockEnd(rows, start, indent) {
+  let end = start + 1;
+  for (let i = end; i < rows.length; i++) {
+    if (!rows[i].trim() || rows[i].trimStart().startsWith("#")) continue;
+    if (rows[i].search(/\S/) <= indent) break;
+    end = i + 1;
+  }
+  return end;
+}
+var DocumentSet = class {
+  constructor(pages) {
+    this.pages = { ...pages };
+  }
+  page(workflow) {
+    const path = pathOf(name(workflow));
+    requireEdit(Object.hasOwn(this.pages, path), "missing base page " + path);
+    const text = this.pages[path];
+    requireEdit(text == null || typeof text === "string" && !(text.includes("\r") && /\r(?!\n)|(?<!\r)\n/.test(text)), "invalid page or mixed line endings");
+    return text;
+  }
+  model(workflow) {
+    const text = this.page(workflow);
+    requireEdit(typeof text === "string", "workflow " + workflow + " does not exist", "gone");
+    return read({ path: pathOf(workflow), text });
+  }
+  patch(workflow, pattern, replacement) {
+    const original = this.page(workflow);
+    const text = original.replaceAll("\r\n", "\n");
+    requireEdit(pattern.test(text), "cannot locate lines to edit in " + pathOf(workflow));
+    const after = text.replace(pattern, replacement);
+    this.pages[pathOf(workflow)] = original.includes("\r\n") ? after.replaceAll("\n", "\r\n") : after;
+  }
+  section(workflow, stage, replace, repair = false) {
+    const page = this.page(workflow);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const spans = sections(rows.join("\n")).filter((s) => s.name === stage);
+    requireEdit(spans.length === 1 && (repair || !spans[0].openFence), "missing, duplicated or unclosed stage section", "clauses");
+    if (repair && spans[0].openFence) {
+      const next = rows.findIndex((line, i) => i > spans[0].start && /^ {0,3}#{1,3}\s/.test(line));
+      if (next >= 0) spans[0].end = next;
+    }
+    if (repair) {
+      const all = sections(rows.join("\n"));
+      let next = all.find((part) => part.start === spans[0].end);
+      while (next?.name && all.some((part) => part.name === next.name && part.start < spans[0].start)) {
+        spans[0].end = next.end;
+        next = all.find((part) => part.start === next.end);
+      }
+    }
+    const { start, end } = spans[0];
+    const tail = rows.slice(end).join(newline);
+    const body = rows.slice(start + 1, end).join("\n") + (end < rows.length ? "\n" : "");
+    const text = replace(spans[0], rows[start] + "\n", body);
+    this.pages[pathOf(workflow)] = rows.slice(0, start).join(newline) + newline + text.replaceAll("\n", newline) + tail;
+  }
+  item(workflow, table, index, update) {
+    const page = this.page(workflow);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const [start, end] = itemRange(rows, table, index);
+    rows.splice(start, end - start, ...update(rows.slice(start, end)));
+    this.pages[pathOf(workflow)] = rows.join(newline);
+  }
+  field(action) {
+    const path = pathOf(action.workflow);
+    this.pages[path] = write({ path, text: this.page(action.workflow), action });
+  }
+  opener(target, workflow, stage, admit) {
+    const key = workflow + "/" + stage;
+    const model = this.model(target);
+    const listed = model.on?.workflow_call?.from ?? [];
+    requireEdit(Array.isArray(listed), "invalid workflow_call.from");
+    const keys = listed.map((entry) => typeof entry === "string" ? entry : entry.flow + "/" + entry.step);
+    const from = model["input-from"] ?? [
+      ...keys,
+      ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name),
+      ...model.on && Object.hasOwn(model.on, "workflow_dispatch") ? ["person"] : []
+    ];
+    const marker = "# de flow: inferred input-from";
+    const original = this.page(target);
+    if (from.includes(key) !== admit || !model["input-from"] && admit) {
+      const keep = from.filter((entry) => entry !== key);
+      this.field({ kind: "io", workflow: target, from: admit ? [...keep, key] : keep });
+      if (!model["input-from"]) this.patch(target, /^input-from:/m, () => marker + " " + JSON.stringify(from) + "\ninput-from:");
+      if (!admit && original.split(/\r?\n/).includes(marker + " " + JSON.stringify(keep))) {
+        const inferred = [...keys.filter((who) => who !== key), ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name), ...model.on && "workflow_dispatch" in model.on ? ["person"] : []];
+        if (keep.every((who) => inferred.includes(who)) && inferred.every((who) => keep.includes(who))) {
+          this.patch(target, /^# de flow: inferred input-from [^\n]*\ninput-from:[^\n]*\n/m, () => "");
+        }
+      }
+    }
+    if (!model.on || keys.includes(key) === admit) return;
+    const page = this.page(target);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const on = rows.findIndex((line) => /^on:/.test(line));
+    const find = (start, indent, pattern) => {
+      const end = blockEnd(rows, start, indent);
+      return rows.findIndex((line, i) => i > start && i < end && pattern.test(line));
+    };
+    const call = find(on, 0, /^  workflow_call:/);
+    const openers = call < 0 ? -1 : find(call, 2, /^    from:/);
+    const pair = ["      - flow: " + workflow, "        step: " + stage];
+    if (call < 0) {
+      rows[on] = "on:";
+      rows.splice(on + 1, 0, "  # de flow: inferred workflow_call", "  workflow_call:", "    from:", ...pair);
+    } else if (openers < 0) {
+      rows[call] = "  workflow_call:";
+      rows.splice(call + 1, 0, "    from:", ...pair);
+    } else if (/^    from: +\[/.test(rows[openers])) {
+      const remaining = keys.filter((who) => who !== key);
+      if (admit) remaining.push(key);
+      rows[openers] = "    from: [" + remaining.map((who) => JSON.stringify(who)).join(", ") + "]";
+    } else if (admit) {
+      rows.splice(blockEnd(rows, openers, 4), 0, ...pair);
+    } else if (keys.length === 1) {
+      const onlyCallKey = Object.keys(model.on.workflow_call).length === 1;
+      const first = openers;
+      rows.splice(first, blockEnd(rows, openers, 4) - first);
+      if (onlyCallKey && rows[call - 1] === "  # de flow: inferred workflow_call") {
+        rows.splice(call - 1, 2);
+        if (Object.keys(model.on).length === 1) rows[on] = "on: {}";
+      } else if (onlyCallKey) rows[call] = "  workflow_call: {}";
+    } else {
+      const end = blockEnd(rows, openers, 4);
+      const entries = [];
+      for (let i = openers + 1; i < end; i++) if (/^      - /.test(rows[i])) entries.push(i);
+      requireEdit(entries.length === keys.length, "cannot locate workflow_call.from entries");
+      const first = entries[keys.indexOf(key)];
+      rows.splice(first, blockEnd(rows, first, 6) - first);
+    }
+    this.pages[pathOf(target)] = rows.join(newline);
+  }
+  link(action, state) {
+    const { workflow, stage, to } = action;
+    const linking = action.kind === "link";
+    if (linking) {
+      name(to);
+      requireEdit(
+        to !== workflow && (!state.calls || state.calls === to),
+        "unlink the existing target first"
+      );
+      this.opener(to, workflow, stage, true);
+    } else if (state.calls) this.opener(state.calls, workflow, stage, false);
+    this.field(linking ? { ...action, kind: "call" } : { kind: "call", workflow, stage, none: true });
+    this.section(workflow, stage, (_, heading, body) => {
+      const rows = body.split("\n");
+      for (const { index } of clauses(body).filter((c) => c.key === "hands to").reverse())
+        rows.splice(index, rows[index + 1] === "" ? 2 : 1);
+      const kept = rows.join("\n");
+      if (!linking) return heading + kept;
+      const clause = `- **hands to:** Open a card in ${to} (\`${to}\`). ${action.wait ? "Wait for its result." : "Do not wait for it."}
+
+`;
+      return heading + kept + (kept && !kept.endsWith("\n") ? "\n" : "") + clause;
+    });
+  }
+  route(workflow, edge, destination) {
+    const transitions = this.model(workflow).lines.filter((line) => line.kind === "transition");
+    const at = transitions.findIndex(
+      (line) => line.from === edge.from && line.to === edge.to && line.label === edge.label
+    );
+    requireEdit(at >= 0, "incoming result disappeared");
+    this.item(
+      workflow,
+      "transitions",
+      at,
+      (rows) => rows.map((row) => row.slice(6).startsWith("to:") ? row.slice(0, 6) + "to: " + destination : row)
+    );
+  }
+  result(action, model, state) {
+    const { workflow, stage, to } = action, label = oneLine(action.label);
+    requireEdit(to == null || model.stages.some((s) => s.name === to), "choose a surviving step");
+    const transitions = model.lines.filter((l) => l.kind === "transition");
+    const matches = transitions.filter((l) => l.from === stage && l.label === label);
+    requireEdit(matches.length <= 1, "result has more than one line");
+    const answer = state["on-result"]?.some((p) => p.split("=")[0] === label);
+    if (answer || state.wait && this.model(state.calls)["output-results"]?.includes(label)) {
+      const on = (state["on-result"] ?? []).filter((p) => p.split("=")[0] !== label);
+      if (to != null) on.push(label + "=" + (model.stages[model.stages.indexOf(state) + 1]?.name === to ? "next" : to));
+      this.field({ kind: "call", workflow, stage, to: state.calls, wait: true, on });
+    } else if (label === "REJECTED" && state["feedback-to"] && !matches.length) {
+      requireEdit(to != null, "choose where a rejected card returns");
+      this.rerouteReturn(workflow, state, to);
+    } else if (matches.length && to != null) this.route(workflow, matches[0], to);
+    else if (matches.length) {
+      this.item(workflow, "transitions", transitions.indexOf(matches[0]), (rows) => {
+        requireEdit(!rows.some((r) => r.trimStart().startsWith("#")), "move the comment before removing the result");
+        return [];
+      });
+      if (transitions.length === 1) this.patch(workflow, /^  transitions:[ \t]*$/m, () => "  transitions: []");
+    } else if (to != null) {
+      const rows = ["    - from: " + stage, "      to: " + to, "      label: " + JSON.stringify(label)];
+      if (transitions.length) this.item(workflow, "transitions", transitions.length - 1, (last) => [...last, ...rows]);
+      else if (/^  transitions: *\[\] *$/m.test(this.page(workflow))) this.patch(workflow, /^  transitions: *\[\] *$/m, () => "  transitions:\n" + rows.join("\n"));
+      else this.patch(workflow, /^stages:[ \t]*$/m, () => "stages:\n  transitions:\n" + rows.join("\n"));
+    }
+    if (state.results) {
+      const results = state.results.filter((r) => r !== label);
+      if (to != null && state.results.includes(label)) return;
+      if (to != null) results.push(label);
+      this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
+        const i = rows.findIndex((line) => line.slice(6).startsWith("results:"));
+        requireEdit(i >= 0 && rows[i].includes("["), "cannot locate inline results");
+        rows[i] = rows[i].slice(0, 6) + "results: " + JSON.stringify(results);
+        return rows;
+      });
+    }
+  }
+  rerouteReturn(workflow, state, to) {
+    const stage = state["feedback-to"];
+    const body = this.page(workflow).replaceAll("\r\n", "\n").split("\n");
+    const span = sections(body.join("\n")).find((part) => part.name === state.name);
+    const clause = span && clauses(body.slice(span.start, span.end).join("\n")).find((c) => c.key === "feedback-to");
+    if (clause) {
+      const prefix = "`" + stage + "`";
+      requireEdit(clause.value.startsWith(prefix), "review the return clause before rerouting it");
+      this.section(workflow, state.name, (_, heading, text) => {
+        const lines = text.split("\n");
+        const line = clauses(text).find((c) => c.key === "feedback-to");
+        lines[line.index] = "- **feedback-to:** `" + to + "`" + clause.value.slice(prefix.length);
+        return heading + lines.join("\n");
+      });
+    }
+    this.field({ kind: "back-to", workflow, stage: state.name, to });
+  }
+  remove(action, model, state) {
+    const { workflow, stage, routes, hand } = action;
+    requireEdit(
+      hand === null || hand !== stage && model.stages.some((s) => s.name === hand && !s.calls),
+      "choose a surviving stage without a hand-off"
+    );
+    requireEdit(!state.initial && !state.terminal, "cannot delete an initial or terminal stage");
+    const names = model.stages.map((s) => s.name);
+    const at = names.indexOf(stage);
+    const destination = (key) => {
+      const to = routes?.[key];
+      requireEdit(names.includes(to) && to !== stage, "missing destination for " + key);
+      return to;
+    };
+    requireEdit(
+      destination("order:" + names[at - 1]) === names[at + 1],
+      "order must lead to surviving successor"
+    );
+    if (state.calls) {
+      const rows = this.page(workflow).split(/\r?\n/);
+      const [first, last] = itemRange(rows, "states", at);
+      const withAt = rows.findIndex((line, i) => i >= first && i < last && line.slice(6).startsWith("with:"));
+      const passed = [];
+      if (withAt >= 0) {
+        passed.push("      " + rows[withAt].slice(6));
+        for (let i = withAt + 1; i < rows.length; i++) {
+          if (i >= last && !rows[i].startsWith("        ") && rows[i].trim()) break;
+          if (rows[i].trim() && !rows[i].trimStart().startsWith("#") && !rows[i].startsWith("        "))
+            break;
+          requireEdit(!rows[i].trimStart().startsWith("#"), "move the comment in the with block before deleting the step");
+          if (i < last) passed.push(rows[i]);
+        }
+      }
+      this.link({ kind: "unlink", workflow, stage }, state);
+      if (hand) {
+        this.apply({
+          kind: "link",
+          workflow,
+          stage: hand,
+          to: state.calls,
+          wait: state.wait,
+          on: state["on-result"]
+        });
+        if (passed.length) this.item(workflow, "states", names.indexOf(hand), (rows2) => [...rows2, ...passed]);
+      }
+    }
+    for (const edge of model.lines.filter((line) => line.kind === "transition" && line.to === stage))
+      this.route(workflow, edge, destination("result:" + edge.from + ":" + edge.label));
+    for (const s of model.stages) {
+      if (s["feedback-to"] === stage) {
+        const to = destination("return:" + s.name);
+        this.rerouteReturn(workflow, s, to);
+      }
+      if (s["on-result"]?.some((item) => item.endsWith("=" + stage))) {
+        const on = s["on-result"].map((item) => {
+          const [result, to] = item.split("=");
+          return to === stage ? result + "=" + destination("answer:" + s.name + ":" + result) : item;
+        });
+        this.field({ kind: "call", workflow, stage: s.name, to: s.calls, wait: s.wait, on });
+      }
+    }
+    this.item(workflow, "states", at, () => []);
+    this.section(workflow, stage, () => "");
+    const transitions = model.lines.filter((e) => e.kind === "transition");
+    for (let i = transitions.length - 1; i >= 0; i--)
+      if (transitions[i].from === stage) this.item(workflow, "transitions", i, () => []);
+    if (transitions.length && transitions.every((edge) => edge.from === stage))
+      this.patch(workflow, /^  transitions:[ \t]*$/m, () => "  transitions: []");
+  }
+  apply(action) {
+    const { workflow, stage, kind } = action;
+    this.page(workflow);
+    if (legacy.has(kind)) {
+      this.field(kind === "io" && action.from?.length === 0 ? { ...action, from: void 0 } : action);
+      return;
+    }
+    if (kind === "openers") {
+      const before = this.model(workflow);
+      if (before.on) {
+        const has = Object.hasOwn(before.on, "workflow_dispatch"), want = action.from.includes("person");
+        if (want && !has) this.patch(workflow, /^on:(?: *\{\})? *$/m, () => "on:\n  workflow_dispatch: {}");
+        if (has && !want) {
+          requireEdit(!Object.keys(before.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
+          if (Object.keys(before.on).length === 1) this.patch(workflow, /^on: *\n  workflow_dispatch: *\{\} *$/m, () => "on: {}");
+          else this.patch(workflow, /^  workflow_dispatch: *\{\} *\n/m, () => "");
+        }
+      }
+      this.field({ ...action, kind: "io" });
+      return;
+    }
+    if (kind === "workflow-title" || kind === "purpose") {
+      const text = this.page(workflow), newline = text.includes("\r\n") ? "\r\n" : "\n", rows = text.split(newline);
+      const header = rows.findIndex((row, i) => i > 0 && /^---[ \t]*$/.test(row));
+      const heading = sections(rows.join("\n")).find((span) => /^# /.test(rows[span.start]));
+      requireEdit(header > 0 && heading, "cannot locate workflow heading");
+      if (kind === "workflow-title") {
+        const title = oneLine(action.text);
+        rows[heading.start] = "# " + title;
+        const at = rows.findIndex((r, i) => i < header && /^title:/.test(r));
+        if (at >= 0) rows[at] = "title: " + JSON.stringify(title);
+      } else {
+        requireEdit(typeof action.text === "string" && !/^(?: {0,3}#{1,3}\s|---$)/m.test(action.text), "purpose cannot introduce another section");
+        const first = heading.start + 1, end = heading.end;
+        rows.splice(first, end - first, "", ...action.text.replace(/\r\n?/g, "\n").split("\n"), "");
+      }
+      this.pages[pathOf(workflow)] = rows.join(newline);
+      return;
+    }
+    name(stage);
+    if (kind === "make") {
+      const title = oneLine(action.title), first = oneLine(action.firstTitle);
+      requireEdit(stage !== "done", "first stage cannot also be done");
+      this.field({ kind: "add", workflow });
+      this.patch(workflow, /name: start/, () => "name: " + stage + "\n      title: " + JSON.stringify(first));
+      this.patch(workflow, /### `start`/, () => "### `" + stage + "`");
+      this.patch(workflow, /^# .*$/m, () => "# " + title);
+      this.patch(workflow, /^entity-type:/m, () => "title: " + JSON.stringify(title) + "\nentity-type:");
+      return;
+    }
+    const model = this.model(workflow);
+    if (kind === "insert") {
+      requireEdit(action.reach?.length, "name incoming results");
+      this.field({ ...action, kind: "stage" });
+      for (const result of action.reach) {
+        const edges = model.lines.filter(
+          (e) => e.kind === "transition" && e.from === result.from && e.label === result.label
+        );
+        requireEdit(edges.length === 1, "incoming result missing or ambiguous");
+        this.route(workflow, edges[0], stage);
+      }
+      return;
+    }
+    const state = model.stages.find((s) => s.name === stage);
+    requireEdit(state, "step gone");
+    if (kind === "return-to" && state["feedback-to"]) this.rerouteReturn(workflow, state, action.to);
+    else if (kind === "return-to") this.field({ ...action, kind: "back-to" });
+    else if (kind === "result") this.result(action, model, state);
+    else if (kind === "title") {
+      const line = "      title: " + JSON.stringify(oneLine(action.text));
+      this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
+        const at = rows.findIndex((row) => row.slice(6).startsWith("title:"));
+        if (at < 0) rows.splice(1, 0, line);
+        else rows[at] = rows[at].slice(0, 6) + line.slice(6);
+        return rows;
+      });
+    } else if (kind === "how") {
+      requireEdit(typeof action.text === "string" && action.text.trim(), "expected stage instructions");
+      const instructions2 = action.text.replace(/\r\n?/g, "\n");
+      const probe = sections("---\n---\n### `probe`\n" + instructions2);
+      requireEdit(probe.length === 1 && !probe[0].openFence && !clauses(instructions2).length, "instructions contain a section heading, open fence or working clause", "clauses");
+      this.section(workflow, stage, (span, head, body) => {
+        const candidates = span.openFence ? body.split("\n").flatMap((row) => clauses(row)) : clauses(body);
+        const kept = [];
+        for (const clause of candidates) {
+          const key = clause.key, value = key === "hands to" ? state.calls : state[key];
+          if (value === void 0) continue;
+          const peers = candidates.filter((c) => c.key === key);
+          if (peers.length > 1 || span.openFence) {
+            if (!clause.value.includes("`" + value + "`")) continue;
+            requireEdit(!kept.some((row) => row.startsWith("- **" + key + ":**")), "ambiguous working clauses", "clauses");
+          }
+          kept.push(clause.row + "\n");
+        }
+        return head + "\n" + instructions2 + "\n\n" + kept.join("") + (kept.length ? "\n" : "");
+      }, true);
+    } else if (kind === "link" || kind === "unlink") this.link(action, state);
+    else if (kind === "delete") this.remove(action, model, state);
+    else throw Error("unknown action");
+  }
+};
+function changedPages(before, after) {
+  return Object.fromEntries(Object.entries(after).filter(([path, text]) => text !== before[path]));
+}
+function batch({ pages, actions }) {
+  requireEdit(
+    pages && typeof pages === "object" && !Array.isArray(pages) && Array.isArray(actions),
+    "invalid edit request"
+  );
+  const docs = new DocumentSet(pages);
+  for (const [index, action] of actions.entries()) {
+    try {
+      docs.apply(action);
+      for (const [path, text] of Object.entries(docs.pages)) {
+        if (text !== pages[path]) read({ path, text });
+      }
+    } catch (error) {
+      throw Object.assign(Error(index + ": " + error.message), { index, kind: error.kind ?? "other" });
+    }
+  }
+  return { pages: changedPages(pages, docs.pages) };
+}
+
+// workflow-core/editor/pages.mjs
+var pathOf2 = (workflow) => "docs/" + workflow + "/README.md";
+function workflowOf(pages, workflow, marks = {}) {
+  const path = pathOf2(workflow), text = pages[path];
+  const model = read({ path, text });
+  const lines = text.replaceAll("\r\n", "\n").split("\n"), spans = sections(lines.join("\n"));
+  const terminal = model.stages.find((s) => s.terminal)?.name;
+  const allSteps = model.stages.map((s) => {
+    const span = spans.find((section2) => section2.name === s.name);
+    const body = span ? lines.slice(span.start + 1, span.end) : [];
+    const working = new Set(clauses(body.join("\n")).map((c) => c.index));
+    const index = model.stages.indexOf(s), next = model.stages[index + 1]?.name;
+    const transitions = model.lines.filter((l) => l.kind === "transition" && l.from === s.name);
+    const destinations = /* @__PURE__ */ new Map();
+    if (!transitions.length) destinations.set("PASSED", { to: next, implied: true });
+    if (s["feedback-to"]) destinations.set("REJECTED", { to: s["feedback-to"], key: "return:" + s.name });
+    const words = s["feedback-to"] ? [...destinations.keys()] : [];
+    for (const l of transitions) if (typeof l.label === "string") {
+      words.push(l.label);
+      destinations.set(l.label, { to: l.to, key: "result:" + s.name + ":" + l.label });
+    }
+    if (s.calls && s.wait) for (const pair of s["on-result"] ?? []) {
+      const [name2, to] = pair.split("=");
+      words.push(name2);
+      destinations.set(name2, { to: to === "next" ? next : to, key: "answer:" + s.name + ":" + name2 });
+    }
+    const routes = [...new Set(s.results ?? words)].map((name2) => ({ name: name2, ...destinations.get(name2) }));
+    const prose = body.filter((_, i) => !working.has(i)).join("\n").trim();
+    const filler = prose === instructions;
+    const how = filler ? "" : prose;
+    const firstSentence2 = how.replace(/^#+\s+/, "").split(/(?<=[.!?])\s|(?<=[。！？])|\n/)[0]?.trim();
+    return {
+      ...s,
+      id: s.name,
+      title: s.title || s.name,
+      what: s.description || "",
+      how,
+      filler,
+      excerpt: s.description || firstSentence2,
+      ask: s.gate,
+      results: routes.map((r) => ({ ...r, to: terminal && r.to === terminal ? "end" : r.to })),
+      call: s.calls ? { to: s.calls } : null,
+      cards: marks[s.name]?.total,
+      blocked: marks[s.name]?.blocked
+    };
+  });
+  const header = lines.slice(1, lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l)));
+  const titleLine = header.find((l) => l.startsWith("title:"))?.slice(6).trim();
+  let title = titleLine;
+  if (titleLine?.startsWith('"')) {
+    try {
+      title = JSON.parse(titleLine);
+    } catch {
+      title = void 0;
+    }
+  } else if (titleLine?.startsWith("'")) title = titleLine.slice(1, -1).replaceAll("''", "'");
+  const heading = spans.find((s) => /^# /.test(lines[s.start]));
+  return { ...model, purpose: heading ? lines.slice(heading.start + 1, heading.end).join("\n").trim() : "", title: title || heading && lines[heading.start].slice(2).trim() || workflow, allSteps, steps: allSteps.filter((s) => !s.terminal), terminal, from: model["input-from"] ?? [], results: model["output-results"] ?? [] };
+}
+var printable = (v) => JSON.stringify(v, (_, n) => typeof n === "bigint" ? String(n) : n);
+var same = (a, b) => printable(a) === printable(b);
+function context(pages, a) {
+  if (a.kind === "make") return pages[pathOf2(a.workflow)] ?? null;
+  const flow = workflowOf(pages, a.workflow), s = flow.allSteps.find((x) => x.id === a.stage);
+  if (a.kind === "stage" || a.kind === "insert") return s ?? { after: a.after, next: flow.stages[flow.stages.findIndex((s2) => s2.name === a.after) + 1]?.name };
+  if (a.kind === "workflow-title") return flow.title;
+  if (a.kind === "purpose") return flow.purpose;
+  if (a.kind === "openers") return [flow.from, flow.on?.workflow_dispatch];
+  if (a.kind === "io") return Object.fromEntries(Object.entries({ from: "input-from", carries: "input-carries", results: "output-results", handsBack: "output-hands-back" }).filter(([k]) => k in a).map(([k, key]) => [k, flow[key]]));
+  if (a.kind === "link" || a.kind === "unlink") {
+    const target = a.to ?? s?.calls;
+    const other = target && workflowOf(pages, target);
+    return { calls: s?.calls, wait: s?.wait, with: s?.with, answers: s?.["on-result"], inputs: other?.inputs, results: other?.results, admitted: other?.from.includes(a.workflow + "/" + a.stage) };
+  }
+  if (!s) return null;
+  if (a.kind === "if") return s.if ?? "";
+  if (a.kind === "return-to" || a.kind === "no-loop") return [s["feedback-to"], s.rounds, s["on-limit"], s.tell];
+  if (a.kind === "how") return s.how;
+  if (a.kind === "describe") return s.what;
+  if (a.kind === "gate") return !!s.gate;
+  if (a.kind === "title") return s.title;
+  if (a.kind === "result") return s.results.find((r) => r.name === a.label) ?? null;
+  if (a.kind === "rounds") return s.rounds ?? null;
+  if (a.kind === "on-limit") return s["on-limit"] ?? null;
+  if (a.kind === "skills") return s.skills ?? [];
+  return pages[pathOf2(a.workflow)];
+}
+function carry(base, current, actions) {
+  let old = { ...base }, live = { ...current };
+  return actions.map((action) => {
+    try {
+      if (action.kind === "make") {
+        old[pathOf2(action.workflow)] ??= null;
+        live[pathOf2(action.workflow)] ??= null;
+      }
+      const before = old;
+      old = { ...old, ...batch({ pages: old, actions: [action] }).pages };
+      const original = context(before, action), theirs = context(live, action), mine = context(old, action);
+      if (!same(original, theirs) && !same(mine, theirs)) {
+        const choices = action.kind === "result" && original && !theirs ? workflowOf(live, action.workflow).steps.find((s) => s.id === action.stage)?.results.map((r) => r.name) : void 0;
+        return { action, conflict: { mine, theirs, choices, label: action.label } };
+      }
+      live = { ...live, ...batch({ pages: live, actions: [action] }).pages };
+      return { action };
+    } catch (error) {
+      return { action, conflict: { reason: error.message } };
+    }
+  });
+}
+
+// workflow-core/editor/draft-fields.mjs
+var pathsChanged = (a, b) => [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((p) => a[p] !== b[p]);
+function sameField(pages, a) {
+  let f;
+  try {
+    f = workflowOf(pages, a.workflow);
+  } catch {
+    return false;
+  }
+  const s = f.allSteps.find((s2) => s2.id === a.stage);
+  switch (a.kind) {
+    case "workflow-title":
+      return a.text === f.title;
+    case "purpose":
+      return a.text === f.purpose;
+    case "describe":
+      return a.text === s?.what;
+    case "how":
+      return a.text === s?.how;
+    case "title":
+      return a.text === s?.title;
+    case "if":
+      return (a.text ?? "") === (s?.if ?? "");
+    case "gate":
+      return a.on === !!s?.gate;
+    case "rounds":
+      return String(a.rounds) === s?.rounds;
+    case "on-limit":
+      return a.value === s?.["on-limit"];
+    case "return-to":
+      return a.to === s?.["feedback-to"];
+    case "no-loop":
+      return !s?.["feedback-to"];
+    case "result": {
+      const r = s?.results.find((r2) => r2.name === a.label);
+      return a.to === (r?.to === "end" ? f.terminal : r?.to ?? null);
+    }
+    case "skills":
+      return JSON.stringify(a.skills) === JSON.stringify((s?.skills ?? []).map((k) => typeof k === "string" ? { name: k } : { name: k.skill, if: k.if }));
+    case "io":
+      return Object.entries({ from: "input-from", results: "output-results", handsBack: "output-hands-back", carries: "input-carries" }).every(([k, field]) => !(k in a) || JSON.stringify(a[k]) === JSON.stringify(f[field] ?? (k === "handsBack" ? "" : [])));
+    default:
+      return false;
+  }
+}
+var kindWords = { "no-line": "Choose a return destination first.", forward: "Choose an earlier step for this return.", taken: "That name is already in use or unavailable.", gone: "The workflow or step is missing. Read the pages again.", clauses: "Check the section headings, code fences and working clauses.", locked: "This file cannot be written. Check its permissions.", node: "Writing requires Node.js 20.19.6 or later.", tool: "The workflow writer is unavailable." };
+function refusalText(kind, action, T) {
+  const word = kindWords[kind] ?? { rounds: "Enter a whole number greater than zero.", describe: "Enter a description on one line.", title: "Enter a name on one line.", if: "Enter a condition on one line.", how: "Enter instructions with complete code fences and no stage heading or working clause.", result: "Choose a valid result and destination.", io: "Use valid, distinct names for these inputs or results.", skills: "Choose a valid skill name and use it only once." }[action?.kind] ?? "The writer could not apply this change. Check the value and try again.";
+  return T(word);
+}
+function fieldSelector(a) {
+  return { "return-to": "[data-back]", "no-loop": "[data-back]", rounds: "[data-rounds]", "on-limit": "[data-limit]", skills: ".skill-picker", gate: "[data-gate]", link: "#step-link", unlink: "#step-link", result: "[data-result]", io: "[data-io]", stage: "#name", make: "[data-new=title]" }[a.kind] ?? '[data-field="' + a.kind + '"]';
+}
+function entryDetails(entry, models, T) {
+  return entry.actions.map((a) => {
+    const f = models[a.workflow], step = f?.allSteps.find((s) => s.id === a.stage);
+    const value = a.text ?? a.to ?? a.value ?? a.rounds ?? a.firstTitle ?? a.after ?? (a.skills ? a.skills.map((s) => s.name + (s.if ? " (" + s.if + ")" : "")).join(", ") : a.on === true ? T("On") : a.on === false ? T("Off") : void 0) ?? a.from?.join(", ") ?? a.results?.join(", ") ?? a.carries?.join(", ") ?? a.handsBack;
+    return [f?.title ?? a.workflow, step?.title ?? a.stage, entry.label, a.label, value || T("None")].filter(Boolean).join(" · ");
+  }).join("\n");
+}
+
 // workflow-core/editor/step-fields.mjs
 function workerText(step, titleOf, T) {
   const who = step.calls ? T("{0}, through its own steps", titleOf(step.calls)) : step.fresh ? T("A new worker") : T("The worker already on this card");
@@ -33,9 +1161,6 @@ function extensionState(join, enabled, T) {
     join.if ? T("Runs only if") + " " + join.if : ""
   ].filter(Boolean).join(" · ");
 }
-
-// workflow-core/writer/skill-name.mjs
-var validSkillName = (name2) => typeof name2 === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(name2);
 
 // workflow-core/editor/skills.mjs
 function skillError(name2, selected) {
@@ -6556,521 +7681,6 @@ function mountSkillPicker(root, { T, state, query, catalog, loading, used, impor
   return draw;
 }
 
-// workflow-core/writer/frontmatter.mjs
-var keyValue = /^([\p{L}\p{N}_-]+):(?: +(.*))?$/u;
-var named = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
-var reserved = /^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i;
-var io = ["input-carries", "input-from", "output-results", "output-hands-back"];
-var blocks = ["description", "load", "on", "inputs", "outputs", "end"];
-var maps = ["on", "inputs", "outputs", "end", "with"];
-var strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
-function requireValue(ok, source) {
-  if (!ok) throw Error("invalid workflow field: " + source);
-}
-function scalar(source, list = true) {
-  const text = source.trim();
-  if (list && text.startsWith("[") && text.endsWith("]")) {
-    const inside = text.slice(1, -1);
-    if (!inside.trim()) return [];
-    const tokens = inside.match(/(?:[^,"']|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')+/g) ?? [];
-    requireValue(tokens.join(",") === inside, source);
-    return tokens.map((token) => scalar(token, false));
-  }
-  if (text === "true" || text === "false") return text === "true";
-  if (/^-?(?:0|[1-9][0-9]*)$/.test(text)) {
-    const value = Number(text);
-    return Number.isSafeInteger(value) ? value : BigInt(text);
-  }
-  if (/^-?(?:0|[1-9][0-9]*)\.[0-9]+$/.test(text)) {
-    const value = Number(text);
-    requireValue(Number.isFinite(value), text);
-    const normalized = value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
-    const trim = (v) => v.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "").replace(/^-0$/, "0");
-    requireValue(trim(text) === trim(normalized), text);
-    return value;
-  }
-  if (/^"(?:[^"\\]|\\["\\nt])*"$/.test(text))
-    return text.slice(1, -1).replace(/\\(["\\nt])/g, (_, c) => ({ n: "\n", t: "	" })[c] ?? c);
-  if (/^'(?:[^']|'')*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'");
-  requireValue(/^[A-Za-z][A-Za-z0-9 _./-]*$/.test(text) && !reserved.test(text), source);
-  return text;
-}
-function inline(text) {
-  return text.trim() === "{}" ? /* @__PURE__ */ Object.create(null) : scalar(text);
-}
-function parseBlock(rows, cursor) {
-  const { indent, body } = rows[cursor.at];
-  const listed = body.startsWith("- ");
-  const result = listed ? [] : /* @__PURE__ */ Object.create(null);
-  while (cursor.at < rows.length && rows[cursor.at].indent >= indent) {
-    const row = rows[cursor.at];
-    requireValue(row.indent === indent && row.body.startsWith("- ") === listed, row.body);
-    if (listed) {
-      const element = row.body.slice(2);
-      if (keyValue.test(element)) {
-        rows[cursor.at] = { indent: indent + 2, body: element };
-        result.push(parseBlock(rows, cursor));
-      } else {
-        result.push(inline(element));
-        cursor.at++;
-      }
-    } else {
-      const pair = keyValue.exec(row.body);
-      requireValue(pair && !Object.hasOwn(result, pair[1]), row.body);
-      cursor.at++;
-      if (pair[2] !== void 0) result[pair[1]] = inline(pair[2]);
-      else {
-        requireValue(rows[cursor.at]?.indent > indent, row.body);
-        result[pair[1]] = parseBlock(rows, cursor);
-      }
-    }
-  }
-  return result;
-}
-function frontmatter(page) {
-  const header = /^---\n([\s\S]*?)^---[ \t]*(?:\n|$)/m.exec(page);
-  requireValue(header?.index === 0, "front matter");
-  const rows = header[1].split("\n").filter((row) => row.trim() && !row.trimStart().startsWith("#"));
-  const data = /* @__PURE__ */ Object.create(null);
-  let section2, item, inStages = false, empty;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i], body = row.trim(), indent = row.length - row.trimStart().length;
-    let pair = keyValue.exec(body);
-    if (indent === 0) {
-      if (!pair) {
-        requireValue(!inStages && ![...io, ...blocks].includes(body.split(":")[0]), row);
-        continue;
-      }
-      inStages = pair[1] === "stages";
-      if (inStages) {
-        requireValue(!data.stages && pair[2] === void 0, row);
-        data.stages = /* @__PURE__ */ Object.create(null);
-        continue;
-      }
-      if (![...io, ...blocks].includes(pair[1])) continue;
-      requireValue(!Object.hasOwn(data, pair[1]), row);
-    } else if (inStages) {
-      requireValue(!row.slice(0, indent).includes("	"), row);
-      if (indent === 2) {
-        requireValue(
-          pair && ["states", "defaults", "transitions"].includes(pair[1]) && !Object.hasOwn(data.stages, pair[1]),
-          row
-        );
-        section2 = pair[1];
-        empty = pair[2] === "[]";
-        requireValue(pair[2] === void 0 || empty && section2 !== "defaults", row);
-        data.stages[section2] = section2 === "defaults" ? /* @__PURE__ */ Object.create(null) : [];
-        item = void 0;
-        continue;
-      }
-      requireValue(section2 && !empty, row);
-      if (section2 === "defaults") {
-        requireValue(indent === 4 && pair && !Object.hasOwn(data.stages.defaults, pair[1]), row);
-        data.stages.defaults[pair[1]] = scalar(pair[2] ?? "");
-        continue;
-      }
-      if (indent === 4 && body.startsWith("- ")) {
-        item = /* @__PURE__ */ Object.create(null);
-        data.stages[section2].push(item);
-        pair = keyValue.exec(body.slice(2));
-      } else requireValue(indent === 6 && item, row);
-      requireValue(pair && !Object.hasOwn(item, pair[1]), row);
-    } else continue;
-    const [, key, text] = pair;
-    const target = inStages ? item : data;
-    const isBlock2 = !inStages ? blocks.includes(key) : section2 === "states" && (key === "with" || ["steps", "skills"].includes(key) && text === void 0);
-    if (isBlock2) {
-      const nested = [];
-      const threshold = inStages ? 6 : 0;
-      while (i + 1 < rows.length && rows[i + 1].length - rows[i + 1].trimStart().length > threshold) {
-        const child = rows[++i], depth = child.length - child.trimStart().length;
-        requireValue(!child.slice(0, depth).includes("	"), child);
-        nested.push({ indent: depth, body: child.trim() });
-      }
-      requireValue(text === void 0 === !!nested.length, row);
-      const cursor = { at: 0 };
-      target[key] = nested.length ? parseBlock(nested, cursor) : inline(text);
-      requireValue(cursor.at === nested.length, row);
-      if (maps.includes(key) && !(key === "end" && typeof target[key] === "string"))
-        requireValue(target[key] && typeof target[key] === "object" && !Array.isArray(target[key]), row);
-      if (["skills", "steps"].includes(key)) requireValue(Array.isArray(target[key]), row);
-    } else {
-      target[key] = scalar(text ?? "");
-      if (!inStages)
-        requireValue(
-          key === "output-hands-back" ? typeof target[key] === "string" : strings(target[key]),
-          row
-        );
-    }
-  }
-  requireValue(Array.isArray(data.stages?.states), "states");
-  for (const state of data.stages.states) {
-    requireValue(typeof state.name === "string" && named.test(state.name), "stage name");
-    if ("calls" in state) requireValue(typeof state.calls === "string" && named.test(state.calls), "calls");
-    if ("wait" in state) requireValue(typeof state.wait === "boolean", "wait");
-    if ("on-result" in state)
-      requireValue(
-        strings(state["on-result"]) && state["on-result"].every((x) => /^[A-Za-z][A-Za-z0-9_-]*=[a-z0-9][a-z0-9-]*$/.test(x)),
-        "on-result"
-      );
-    if ("results" in state) requireValue(strings(state.results), "results");
-  }
-  for (const move of data.stages.transitions ?? [])
-    requireValue("from" in move && "to" in move, "transition");
-  return data;
-}
-
-// workflow-core/writer/document.mjs
-var q = (value) => JSON.stringify(value, (_, v) => typeof v === "bigint" ? { integer: String(v) } : v);
-function no(message, kind = "other") {
-  throw Object.assign(Error(message), { kind });
-}
-var io2 = ["input-carries", "input-from", "output-results", "output-hands-back"];
-var validName = (s) => typeof s === "string" && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(s);
-function read({ path, text }) {
-  const name2 = path.split("/")[1], page = text.replaceAll("\r\n", "\n");
-  const h = frontmatter(page), stages = h.stages.states;
-  for (const s of stages) {
-    if ("rounds" in s) {
-      const n = s.rounds;
-      if ((typeof n === "number" && Number.isSafeInteger(n) || typeof n === "bigint") && n > 0)
-        s.rounds = String(n);
-      else delete s.rounds;
-    }
-    if (!s["feedback-to"] || s.tell) continue;
-    const body = section(page, s.name);
-    const line = clauses(body).find((c) => c.key === "feedback-to")?.value;
-    if (line) {
-      const tell = line.replace(/^\x60[^\x60]*\x60:?\s*/, "");
-      if (tell !== "work rejected at `" + s.name + "` goes back here.") s.tell = tell;
-    }
-  }
-  const lines = stages.slice(1).map((s, i) => ({
-    from: stages[i].name,
-    to: s.name,
-    kind: "order"
-  }));
-  for (const s of stages)
-    if (s["feedback-to"])
-      lines.push({
-        from: s.name,
-        to: s["feedback-to"],
-        kind: "feedback-to"
-      });
-  for (const m of h.stages.transitions || [])
-    lines.push({
-      ...m,
-      kind: "transition"
-    });
-  return {
-    name: name2,
-    path: "docs/" + name2 + "/README.md",
-    ...Object.fromEntries(
-      [...io2, "description", "load", "on", "inputs", "outputs", "end"].filter((k) => k in h).map((k) => [k, h[k]])
-    ),
-    ...h.stages.defaults ? {
-      defaults: h.stages.defaults
-    } : {},
-    stages,
-    lines
-  };
-}
-function visitBody(rows, first, visit3) {
-  let fence;
-  for (let i = first; i < rows.length; i++) {
-    const marker = rows[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim())
-        fence = void 0;
-    } else if (marker) fence = marker[1];
-    else visit3(rows[i], i);
-  }
-  return fence;
-}
-function sections(page) {
-  const rows = page.split("\n");
-  const header = rows.findIndex((row, index) => index > 0 && /^---[ \t]*$/.test(row));
-  const result = [];
-  const fence = visitBody(rows, header + 1, (row, i) => {
-    if (/^ {0,3}#{1,3}[ \t]/.test(row)) {
-      if (result.length) result.at(-1).end = i;
-      result.push({ name: row.match(/^### `([^`]+)`[ \t]*$/)?.[1], start: i, end: rows.length });
-    }
-  });
-  if (fence && result.length) result.at(-1).openFence = true;
-  return result;
-}
-function clauses(body) {
-  const result = [];
-  visitBody(body.split("\n"), 0, (row, index) => {
-    const match = /^- \*\*(hands to|feedback-to|rounds|on-limit):\*\* (.*)$/.exec(row);
-    if (match) result.push({ index, key: match[1], value: match[2], row });
-  });
-  return result;
-}
-function section(page, stage, strict = false) {
-  const matches = sections(page).filter((s) => s.name === stage);
-  if (strict && (matches.length !== 1 || matches[0].openFence))
-    no("missing, duplicated or unclosed stage section", matches.length === 0 ? "other" : "clauses");
-  if (!matches.length) return "";
-  return page.split("\n").slice(matches[0].start, matches[0].end).join("\n");
-}
-var instructions = "Write here what a worker does in this stage and what it hands on.";
-function write({ path, text, action }) {
-  if (!validName(action.workflow) || path !== "docs/" + action.workflow + "/README.md")
-    no("workflow path mismatch");
-  if (text !== null && (typeof text !== "string" || text.includes("\r") && /\r(?!\n)|(?<!\r)\n/.test(text)))
-    no("invalid page or mixed line endings");
-  const out = edit(text === null ? null : text.replaceAll("\r\n", "\n"), action);
-  return text?.includes("\r\n") ? out.replaceAll("\n", "\r\n") : out;
-}
-function itemRange(rows, table, index) {
-  const begin = rows.findIndex((row) => row.trimEnd() === "  " + table + ":");
-  let seen = -1;
-  for (let i = begin + 1; begin >= 0 && i < rows.length; i++) {
-    if (!rows[i].trim() || rows[i].trimStart().startsWith("#")) continue;
-    if (!rows[i].startsWith("    ")) break;
-    if (!rows[i].startsWith("    - ") || ++seen !== index) continue;
-    let end = i + 1;
-    for (let j = end; j < rows.length; j++) {
-      if (!rows[j].trim() || rows[j].trimStart().startsWith("#")) continue;
-      if (!rows[j].startsWith("      ")) break;
-      end = j + 1;
-    }
-    return [i, end];
-  }
-  throw Error("cannot locate " + table + " entry");
-}
-function edit(page, a) {
-  const { kind, workflow } = a, path = "docs/" + workflow + "/README.md";
-  if (kind === "add") {
-    if (page !== null) no(path + " exists", "taken");
-    return "---\ncommissioned-by: de flow add\nentity-type: task\nid-style: slug\nstages:\n  states:\n    - name: start\n      initial: true\n    - name: done\n      terminal: true\n---\n\n# " + workflow + "\n\n## Stages\n\n### `start`\n\n" + instructions + "\n\n### `done`\n\nThe end of the workflow: nothing more is done here.\n";
-  }
-  if (page === null) no("no workflow " + workflow + " under docs/", "gone");
-  const eol = page.includes("\r\n") ? "\r\n" : "\n", rows = page.split(eol), h = frontmatter(page), states = h.stages.states, names = states.map((s2) => s2.name);
-  const one = (text) => text.trim() && !/[\n\r]/.test(text) ? text.trim() : no("expected one line");
-  const loc = (re) => rows.findIndex((s2) => re.test(s2));
-  const src = () => rows.join(eol);
-  if (kind === "io") {
-    const values = [a.carries, a.from, a.results, a.handsBack];
-    if (values.every((v) => v === void 0)) no("no input or output selected");
-    for (const [items, pattern] of [
-      [a.carries, /^[A-Za-z_][A-Za-z0-9_-]*$/],
-      [a.results, /^[A-Za-z][A-Za-z0-9_-]*$/]
-    ]) {
-      if (items !== void 0 && (!Array.isArray(items) || items.some((item) => typeof item !== "string" || !pattern.test(item)) || new Set(items).size !== items.length))
-        no("invalid names");
-    }
-    if (a.from !== void 0) {
-      if (!Array.isArray(a.from) || new Set(a.from).size !== a.from.length) no("invalid openers");
-      for (const who of a.from) {
-        if (typeof who !== "string") no("invalid opener");
-        if (["any", "person"].includes(who) || /^outside: [^\r\n]+$/.test(who) && who.slice(9).trim())
-          continue;
-        const names2 = who.split("/");
-        if (names2.length !== 2 || !names2.every(validName)) no("invalid opener");
-      }
-    }
-    for (let j = 0; j < 4; j++) {
-      const v = values[j];
-      if (v === void 0 || q(v) === q(h[io2[j]])) continue;
-      const ix = io2.map((k) => rows.findIndex((r) => r.startsWith(k + ":")));
-      const at = ix[j] >= 0 ? ix[j] : ix.slice(j + 1).find((i) => i >= 0) ?? (ix.slice(0, j).filter((i) => i >= 0).pop() ?? loc(/^stages:/) - 1) + 1;
-      rows.splice(
-        at,
-        Number(ix[j] >= 0),
-        io2[j] + ": " + (Array.isArray(v) ? "[" + v.map((x) => q(x)).join(", ") + "]" : q(one(v)))
-      );
-    }
-    return src();
-  }
-  const stage = a.stage, idx = names.indexOf(stage);
-  const range = (i) => itemRange(rows, "states", i);
-  if (kind === "stage") {
-    if (!validName(stage) || /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(stage))
-      no("stage name is not unquoted text", "taken");
-    if (idx >= 0) no("stage " + stage + " exists in " + path, "taken");
-    const p = a.after ? names.indexOf(a.after) + 1 : states.findIndex((s2) => s2.terminal);
-    if (a.after && (!p || states[p - 1].terminal)) no("invalid after");
-    const pos = p < 0 ? names.length : p;
-    const spans = sections(page);
-    if (spans.some((item) => item.name === stage)) no("stage " + stage + " exists in " + path, "taken");
-    if (a.after) section(page, a.after, true);
-    const next = spans.filter((item) => item.name === names[pos] && item.name);
-    const prev = spans.filter((item) => item.name === names[pos - 1] && item.name);
-    if (next.length > 1 || !next.length && prev.length !== 1) no("expected one neighbouring stage section");
-    const anchor = next[0]?.start ?? prev[0].end;
-    const block = ["### `" + stage + "`", "", instructions];
-    if (anchor < rows.length && (rows[anchor] || anchor < rows.length - 1)) block.push("");
-    if (rows[anchor - 1]?.trim()) block.unshift("");
-    if (anchor === rows.length && rows.at(-1) === "") block.push("");
-    rows.splice(anchor, 0, ...block);
-    rows.splice(pos ? range(pos - 1)[1] : range(0)[0], 0, "    - name: " + stage);
-    return src();
-  }
-  if (kind === "branch") {
-    const tx = h.stages.transitions || [], ix = tx.findIndex((t) => t.from === stage && t.to === a.to);
-    if (ix < 0) no("no transition", "gone");
-    if (tx[ix].label === a.text) return page;
-    const [start, end] = itemRange(rows, "transitions", ix);
-    const at = rows.findIndex((row, i) => i >= start && i < end && row.slice(6).startsWith("label:"));
-    const lead = at === start ? "    - " : "      ";
-    rows.splice(at < 0 ? end : at, Number(at >= 0), lead + "label: " + q(one(a.text)));
-    return src();
-  }
-  if (idx < 0) no("no stage " + stage + " in " + path, "gone");
-  const s = states[idx], patch = (k, lines) => {
-    const [start, end] = range(idx);
-    let i = rows.findIndex((r, j2) => j2 >= start && j2 < end && r.slice(6).startsWith(k + ":"));
-    if (i < 0) i = end;
-    let j = i < end ? i + 1 : i;
-    while (j < end && /^        /.test(rows[j])) j++;
-    const first = i === start && rows[i].startsWith("    - ");
-    rows.splice(i, j - i, ...lines || []);
-    if (first) {
-      let lead = i;
-      while (!rows[lead]?.trim() || rows[lead].trimStart().startsWith("#")) lead++;
-      rows[lead] = "    - " + rows[lead].trimStart();
-    }
-  };
-  const field = (k, v, encoding = q(v)) => {
-    if (q(s[k]) !== q(v)) patch(k, v === void 0 ? null : ["      " + k + ": " + encoding]);
-  };
-  if (kind === "describe") field("description", one(a.text));
-  if (kind === "if") field("if", a.text === void 0 ? void 0 : one(a.text));
-  if (kind === "gate") {
-    if (typeof a.on !== "boolean") no("expected a boolean gate");
-    if (a.on || s.gate === true) field("gate", a.on || void 0);
-  }
-  if (kind === "skills") {
-    const items = a.skills.map((x) => x.name);
-    if (items.some((x) => !validSkillName(x))) no("invalid skill name");
-    if (new Set(items).size !== items.length) no("duplicate skill");
-    if (a.skills.some((x) => x.if !== void 0))
-      patch("skills", [
-        "      skills:",
-        ...a.skills.flatMap(
-          (x) => x.if === void 0 ? ["        - " + q(x.name)] : ["        - skill: " + q(x.name), "          if: " + q(x.if)]
-        )
-      ]);
-    else field("skills", items.length ? items : void 0, "[" + items.map((x) => q(x)).join(", ") + "]");
-  }
-  if (kind === "call") {
-    if (!a.none && !validName(a.to) || a.wait !== void 0 && typeof a.wait !== "boolean")
-      no("invalid hand-off");
-    if (a.on?.length && !a.wait) no("on needs wait");
-    const answers = /* @__PURE__ */ new Set();
-    for (const answer of a.on ?? []) {
-      const parts2 = /^([A-Za-z][A-Za-z0-9_-]*)=(.+)$/.exec(answer);
-      if (!parts2 || answers.has(parts2[1]) || parts2[2] !== "next" && !names.slice(0, idx).includes(parts2[2]))
-        no("invalid answer");
-      answers.add(parts2[1]);
-    }
-    const vals = {
-      calls: a.none ? void 0 : a.to,
-      wait: a.none ? void 0 : !!a.wait,
-      "on-result": a.on
-    };
-    const [start, end] = range(idx);
-    const pos = (k) => rows.findIndex((r, i) => i >= start && i < end && r.slice(6).startsWith(k + ":"));
-    const kept = Object.keys(vals).filter((k) => vals[k] !== void 0 && pos(k) >= 0);
-    const at = kept.length ? Math.max(...kept.map(pos)) + 1 : end, inserts = /* @__PURE__ */ new Map(), replaces = /* @__PURE__ */ new Map();
-    const insert = (i, line) => inserts.set(i, [...inserts.get(i) || [], line]);
-    for (const [k, v] of Object.entries(vals)) {
-      if (q(s[k]) === q(v)) continue;
-      const i = pos(k), line = "      " + k + ": " + (Array.isArray(v) ? "[" + v.map((x) => q(x)).join(", ") + "]" : q(v));
-      if (i < 0) {
-        if (v !== void 0) insert(at, line);
-      } else replaces.set(i, v === void 0 ? [] : [rows[i].slice(0, 6) + line.slice(6)]);
-    }
-    if (a.none || a.noWith || a.with) {
-      const block = a.with ? ["      with:", ...Object.entries(a.with).map(([k, v]) => "        " + k + ": " + q(v))] : [];
-      const i = pos("with");
-      if (i < 0) block.forEach((line) => insert(end, line));
-      else if (q(s.with) !== q(a.with)) {
-        replaces.set(i, block);
-        for (let j = i + 1; j < rows.length; j++) {
-          if (!rows[j].trim()) continue;
-          if (/^ {8,}#/.test(rows[j])) no("move the comment in the with block before changing the hand-off");
-          if (j >= end) break;
-          if (rows[j].trimStart().startsWith("#")) continue;
-          if (!/^        /.test(rows[j])) break;
-          replaces.set(j, []);
-        }
-      }
-    }
-    for (const i of [.../* @__PURE__ */ new Set([...inserts.keys(), ...replaces.keys()])].sort((a2, b) => b - a2))
-      rows.splice(i, Number(replaces.has(i)), ...inserts.get(i) || [], ...replaces.get(i) || []);
-    if (!rows[start].startsWith("    - ")) {
-      const first = rows.findIndex(
-        (row, index) => index >= start && row.trim() && !row.trimStart().startsWith("#")
-      );
-      rows[first] = "    - " + rows[first].trimStart();
-    }
-  }
-  const loop = ["back-to", "rounds", "on-limit", "tell", "no-loop"].includes(kind);
-  if (loop) {
-    const hasSection = sections(page).some((span2) => span2.name === stage);
-    const old = section(page, stage, kind !== "no-loop" || hasSection), target = kind === "back-to" ? a.to : s["feedback-to"];
-    if (kind !== "no-loop" && !target) no("stage " + stage + " has no feedback-to: give --back-to", "no-line");
-    if (kind === "back-to" && (names.indexOf(target) < 0 || names.indexOf(target) >= idx))
-      no("--back-to " + target + " is not earlier than " + stage, "forward");
-    let next = old;
-    if (kind === "no-loop") {
-      for (const k of [
-        "feedback-to",
-        "rounds",
-        "on-limit",
-        ...Object.hasOwn(s, "feedback-to") ? ["tell"] : []
-      ])
-        patch(k, null);
-      const lines = old.split("\n");
-      const gone = new Set(
-        clauses(old).filter((c) => c.key !== "hands to").map((c) => c.index)
-      );
-      for (const first of [...gone]) {
-        if (first <= 1 || gone.has(first - 1) || lines[first - 1].trim()) continue;
-        let last = first;
-        while (gone.has(last + 1)) last++;
-        if (!lines[last + 1]?.trim()) gone.add(first - 1);
-      }
-      next = lines.filter((_, i) => !gone.has(i)).join("\n");
-    } else {
-      const k = kind === "rounds" ? "rounds" : kind === "on-limit" ? "on-limit" : "feedback-to", v = kind === "rounds" ? String(a.rounds) : kind === "on-limit" ? a.value : target;
-      if (kind === "on-limit" && !["ask", "rethink", "close-rejected"].includes(v)) no("invalid on-limit");
-      if (kind === "rounds" && (typeof a.rounds !== "string" || !/^[1-9][0-9]*$/.test(v)))
-        no("invalid rounds");
-      if (kind === "rounds") {
-        const number = BigInt(v);
-        field(k, Number.isSafeInteger(Number(number)) ? Number(number) : number, v);
-      } else if (kind !== "tell") field(k, v, String(v));
-      const message = kind === "tell" ? one(a.text) : k === "feedback-to" ? "work rejected at `" + stage + "` goes back here." : k === "rounds" ? "at most " + v + " returns; after that `on-limit` applies." : v === "ask" ? "when the returns are used up, stop and ask before any further return." : v === "close-rejected" ? "when the returns are used up, close the card as rejected without asking." : "when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one last round on findings that each name their fix, re-align the scope, ask (the council first, PROTOCOL 12) or close the card as rejected.";
-      const line = "- **" + k + ":** `" + v + "`: " + message;
-      const found = clauses(old).filter((c) => c.key === k);
-      if (found.length > 1) no("duplicate " + k + " clauses", "clauses");
-      if (found.length) {
-        const { index, value } = found[0];
-        const lead = value.match(/^`([^`]*)`/);
-        const holds = lead ? lead[1] === String(v) : value.split(/[^\w-]+/).includes(String(v));
-        if (kind === "tell" || !holds) {
-          const lines = old.split("\n");
-          lines[index] = line;
-          next = lines.join("\n");
-        }
-      } else {
-        const body = old.trimEnd();
-        next = body + (body.split("\n").at(-1).startsWith("- ") ? "\n" : "\n\n") + line + (old.slice(body.length) || "\n");
-      }
-    }
-    if (!old || old === next) return src();
-    const span = sections(src()).find((item) => item.name === stage);
-    rows.splice(span.start, span.end - span.start, ...next.split("\n"));
-    return src();
-  }
-  return src();
-}
-
 // workflow-core/editor/compare.mjs
 var stable = (value) => JSON.stringify(value, (_, item) => {
   if (typeof item === "bigint") return String(item);
@@ -7225,6 +7835,32 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
 
 // workflow-core/editor/words.mjs
 var ZH = {
+  "None": "無",
+  "Choose a return destination first.": "請先選擇退回目的地。",
+  "That name is already in use or unavailable.": "這個名稱已被使用或不能使用。",
+  "The workflow or step is missing. Read the pages again.": "找不到流程或步驟，請重新讀取頁面。",
+  "Check the section headings, code fences and working clauses.": "請檢查段落標題、程式碼區塊及流程規則。",
+  "This file cannot be written. Check its permissions.": "無法寫入這個檔案，請檢查權限。",
+  "Writing requires Node.js 20.19.6 or later.": "寫入流程需要 Node.js 20.19.6 或更新版本。",
+  "The workflow writer is unavailable.": "目前無法使用流程寫入工具。",
+  "Enter a description on one line.": "請輸入單行說明。",
+  "Enter a name on one line.": "請輸入單行名稱。",
+  "Enter a condition on one line.": "請輸入單行條件。",
+  "Enter instructions with complete code fences and no stage heading or working clause.": "請輸入操作說明，程式碼區塊須完整，且不能包含步驟標題或流程規則。",
+  "Choose a valid result and destination.": "請選擇有效的結果及目的地。",
+  "Use valid, distinct names for these inputs or results.": "請為輸入或結果使用有效且不重複的名稱。",
+  "Choose a valid skill name and use it only once.": "請使用有效且不重複的 skill 名稱。",
+  "The writer could not apply this change. Check the value and try again.": "無法套用這項修改，請檢查內容後再試。",
+  "Changed since you opened it: {0}. Your edits are kept.": "開啟後已變更：{0}。你的修改已保留。",
+  "workflow pages": "流程頁面",
+  "Save receipt missing. It is unknown whether these pages were saved: {0}.": "未收到儲存結果，無法確定這些頁面是否已儲存：{0}。",
+  "Read again": "重新讀取",
+  "This change no longer fits the current page.": "這項修改無法套用到目前的頁面。",
+  "Discard all {0} unsaved changes?": "要放棄全部 {0} 項尚未儲存的修改嗎？",
+  "Discard all": "全部放棄",
+  "Discard all changes": "放棄全部修改",
+  "The pages could not be read. Your edits are kept.": "無法讀取頁面，你的修改已保留。",
+  "Save confirmed by reading the pages.": "已重新讀取頁面，確認儲存成功。",
   "Runs only if": "只在這個條件下執行",
   "Goes back to": "退回到",
   "Nowhere": "不退回",
@@ -7457,555 +8093,6 @@ var ZH = {
   "More": "更多"
 };
 
-// workflow-core/writer/actions.mjs
-var pathOf = (name2) => `docs/${name2}/README.md`;
-var namePattern = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
-var legacy = new Set(
-  "add stage io call describe if gate skills branch back-to rounds on-limit tell no-loop".split(" ")
-);
-function requireEdit(condition, message, kind = "other") {
-  if (!condition) throw Object.assign(Error(message), { kind });
-}
-function name(value) {
-  requireEdit(typeof value === "string" && namePattern.test(value), "invalid workflow or stage name");
-  return value;
-}
-function oneLine(value) {
-  requireEdit(
-    typeof value === "string" && value.trim() && !/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/.test(value),
-    "expected one line"
-  );
-  return value.trim();
-}
-function blockEnd(rows, start, indent) {
-  let end = start + 1;
-  for (let i = end; i < rows.length; i++) {
-    if (!rows[i].trim() || rows[i].trimStart().startsWith("#")) continue;
-    if (rows[i].search(/\S/) <= indent) break;
-    end = i + 1;
-  }
-  return end;
-}
-var DocumentSet = class {
-  constructor(pages) {
-    this.pages = { ...pages };
-  }
-  page(workflow) {
-    const path = pathOf(name(workflow));
-    requireEdit(Object.hasOwn(this.pages, path), "missing base page " + path);
-    const text = this.pages[path];
-    requireEdit(text == null || typeof text === "string" && !(text.includes("\r") && /\r(?!\n)|(?<!\r)\n/.test(text)), "invalid page or mixed line endings");
-    return text;
-  }
-  model(workflow) {
-    const text = this.page(workflow);
-    requireEdit(typeof text === "string", "workflow " + workflow + " does not exist", "gone");
-    return read({ path: pathOf(workflow), text });
-  }
-  patch(workflow, pattern, replacement) {
-    const original = this.page(workflow);
-    const text = original.replaceAll("\r\n", "\n");
-    requireEdit(pattern.test(text), "cannot locate lines to edit in " + pathOf(workflow));
-    const after = text.replace(pattern, replacement);
-    this.pages[pathOf(workflow)] = original.includes("\r\n") ? after.replaceAll("\n", "\r\n") : after;
-  }
-  section(workflow, stage, replace, repair = false) {
-    const page = this.page(workflow);
-    const newline = page.includes("\r\n") ? "\r\n" : "\n";
-    const rows = page.split(newline);
-    const spans = sections(rows.join("\n")).filter((s) => s.name === stage);
-    requireEdit(spans.length === 1 && (repair || !spans[0].openFence), "missing, duplicated or unclosed stage section", "clauses");
-    if (repair && spans[0].openFence) {
-      const next = rows.findIndex((line, i) => i > spans[0].start && /^ {0,3}#{1,3}\s/.test(line));
-      if (next >= 0) spans[0].end = next;
-    }
-    if (repair) {
-      const all = sections(rows.join("\n"));
-      let next = all.find((part) => part.start === spans[0].end);
-      while (next?.name && all.some((part) => part.name === next.name && part.start < spans[0].start)) {
-        spans[0].end = next.end;
-        next = all.find((part) => part.start === next.end);
-      }
-    }
-    const { start, end } = spans[0];
-    const tail = rows.slice(end).join(newline);
-    const body = rows.slice(start + 1, end).join("\n") + (end < rows.length ? "\n" : "");
-    const text = replace(spans[0], rows[start] + "\n", body);
-    this.pages[pathOf(workflow)] = rows.slice(0, start).join(newline) + newline + text.replaceAll("\n", newline) + tail;
-  }
-  item(workflow, table, index, update) {
-    const page = this.page(workflow);
-    const newline = page.includes("\r\n") ? "\r\n" : "\n";
-    const rows = page.split(newline);
-    const [start, end] = itemRange(rows, table, index);
-    rows.splice(start, end - start, ...update(rows.slice(start, end)));
-    this.pages[pathOf(workflow)] = rows.join(newline);
-  }
-  field(action) {
-    const path = pathOf(action.workflow);
-    this.pages[path] = write({ path, text: this.page(action.workflow), action });
-  }
-  opener(target, workflow, stage, admit) {
-    const key = workflow + "/" + stage;
-    const model = this.model(target);
-    const listed = model.on?.workflow_call?.from ?? [];
-    requireEdit(Array.isArray(listed), "invalid workflow_call.from");
-    const keys = listed.map((entry) => typeof entry === "string" ? entry : entry.flow + "/" + entry.step);
-    const from = model["input-from"] ?? [
-      ...keys,
-      ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name),
-      ...model.on && Object.hasOwn(model.on, "workflow_dispatch") ? ["person"] : []
-    ];
-    const marker = "# de flow: inferred input-from";
-    const original = this.page(target);
-    if (from.includes(key) !== admit || !model["input-from"] && admit) {
-      const keep = from.filter((entry) => entry !== key);
-      this.field({ kind: "io", workflow: target, from: admit ? [...keep, key] : keep });
-      if (!model["input-from"]) this.patch(target, /^input-from:/m, () => marker + " " + JSON.stringify(from) + "\ninput-from:");
-      if (!admit && original.split(/\r?\n/).includes(marker + " " + JSON.stringify(keep))) {
-        const inferred = [...keys.filter((who) => who !== key), ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name), ...model.on && "workflow_dispatch" in model.on ? ["person"] : []];
-        if (keep.every((who) => inferred.includes(who)) && inferred.every((who) => keep.includes(who))) {
-          this.patch(target, /^# de flow: inferred input-from [^\n]*\ninput-from:[^\n]*\n/m, () => "");
-        }
-      }
-    }
-    if (!model.on || keys.includes(key) === admit) return;
-    const page = this.page(target);
-    const newline = page.includes("\r\n") ? "\r\n" : "\n";
-    const rows = page.split(newline);
-    const on = rows.findIndex((line) => /^on:/.test(line));
-    const find = (start, indent, pattern) => {
-      const end = blockEnd(rows, start, indent);
-      return rows.findIndex((line, i) => i > start && i < end && pattern.test(line));
-    };
-    const call = find(on, 0, /^  workflow_call:/);
-    const openers = call < 0 ? -1 : find(call, 2, /^    from:/);
-    const pair = ["      - flow: " + workflow, "        step: " + stage];
-    if (call < 0) {
-      rows[on] = "on:";
-      rows.splice(on + 1, 0, "  # de flow: inferred workflow_call", "  workflow_call:", "    from:", ...pair);
-    } else if (openers < 0) {
-      rows[call] = "  workflow_call:";
-      rows.splice(call + 1, 0, "    from:", ...pair);
-    } else if (/^    from: +\[/.test(rows[openers])) {
-      const remaining = keys.filter((who) => who !== key);
-      if (admit) remaining.push(key);
-      rows[openers] = "    from: [" + remaining.map((who) => JSON.stringify(who)).join(", ") + "]";
-    } else if (admit) {
-      rows.splice(blockEnd(rows, openers, 4), 0, ...pair);
-    } else if (keys.length === 1) {
-      const onlyCallKey = Object.keys(model.on.workflow_call).length === 1;
-      const first = openers;
-      rows.splice(first, blockEnd(rows, openers, 4) - first);
-      if (onlyCallKey && rows[call - 1] === "  # de flow: inferred workflow_call") {
-        rows.splice(call - 1, 2);
-        if (Object.keys(model.on).length === 1) rows[on] = "on: {}";
-      } else if (onlyCallKey) rows[call] = "  workflow_call: {}";
-    } else {
-      const end = blockEnd(rows, openers, 4);
-      const entries = [];
-      for (let i = openers + 1; i < end; i++) if (/^      - /.test(rows[i])) entries.push(i);
-      requireEdit(entries.length === keys.length, "cannot locate workflow_call.from entries");
-      const first = entries[keys.indexOf(key)];
-      rows.splice(first, blockEnd(rows, first, 6) - first);
-    }
-    this.pages[pathOf(target)] = rows.join(newline);
-  }
-  link(action, state) {
-    const { workflow, stage, to } = action;
-    const linking = action.kind === "link";
-    if (linking) {
-      name(to);
-      requireEdit(
-        to !== workflow && (!state.calls || state.calls === to),
-        "unlink the existing target first"
-      );
-      this.opener(to, workflow, stage, true);
-    } else if (state.calls) this.opener(state.calls, workflow, stage, false);
-    this.field(linking ? { ...action, kind: "call" } : { kind: "call", workflow, stage, none: true });
-    this.section(workflow, stage, (_, heading, body) => {
-      const rows = body.split("\n");
-      for (const { index } of clauses(body).filter((c) => c.key === "hands to").reverse())
-        rows.splice(index, rows[index + 1] === "" ? 2 : 1);
-      const kept = rows.join("\n");
-      if (!linking) return heading + kept;
-      const clause = `- **hands to:** Open a card in ${to} (\`${to}\`). ${action.wait ? "Wait for its result." : "Do not wait for it."}
-
-`;
-      return heading + kept + (kept && !kept.endsWith("\n") ? "\n" : "") + clause;
-    });
-  }
-  route(workflow, edge, destination) {
-    const transitions = this.model(workflow).lines.filter((line) => line.kind === "transition");
-    const at = transitions.findIndex(
-      (line) => line.from === edge.from && line.to === edge.to && line.label === edge.label
-    );
-    requireEdit(at >= 0, "incoming result disappeared");
-    this.item(
-      workflow,
-      "transitions",
-      at,
-      (rows) => rows.map((row) => row.slice(6).startsWith("to:") ? row.slice(0, 6) + "to: " + destination : row)
-    );
-  }
-  result(action, model, state) {
-    const { workflow, stage, to } = action, label = oneLine(action.label);
-    requireEdit(to == null || model.stages.some((s) => s.name === to), "choose a surviving step");
-    const transitions = model.lines.filter((l) => l.kind === "transition");
-    const matches = transitions.filter((l) => l.from === stage && l.label === label);
-    requireEdit(matches.length <= 1, "result has more than one line");
-    const answer = state["on-result"]?.some((p) => p.split("=")[0] === label);
-    if (answer || state.wait && this.model(state.calls)["output-results"]?.includes(label)) {
-      const on = (state["on-result"] ?? []).filter((p) => p.split("=")[0] !== label);
-      if (to != null) on.push(label + "=" + (model.stages[model.stages.indexOf(state) + 1]?.name === to ? "next" : to));
-      this.field({ kind: "call", workflow, stage, to: state.calls, wait: true, on });
-    } else if (label === "REJECTED" && state["feedback-to"] && !matches.length) {
-      requireEdit(to != null, "choose where a rejected card returns");
-      this.rerouteReturn(workflow, state, to);
-    } else if (matches.length && to != null) this.route(workflow, matches[0], to);
-    else if (matches.length) {
-      this.item(workflow, "transitions", transitions.indexOf(matches[0]), (rows) => {
-        requireEdit(!rows.some((r) => r.trimStart().startsWith("#")), "move the comment before removing the result");
-        return [];
-      });
-      if (transitions.length === 1) this.patch(workflow, /^  transitions:[ \t]*$/m, () => "  transitions: []");
-    } else if (to != null) {
-      const rows = ["    - from: " + stage, "      to: " + to, "      label: " + JSON.stringify(label)];
-      if (transitions.length) this.item(workflow, "transitions", transitions.length - 1, (last) => [...last, ...rows]);
-      else if (/^  transitions: *\[\] *$/m.test(this.page(workflow))) this.patch(workflow, /^  transitions: *\[\] *$/m, () => "  transitions:\n" + rows.join("\n"));
-      else this.patch(workflow, /^stages:[ \t]*$/m, () => "stages:\n  transitions:\n" + rows.join("\n"));
-    }
-    if (state.results) {
-      const results = state.results.filter((r) => r !== label);
-      if (to != null && state.results.includes(label)) return;
-      if (to != null) results.push(label);
-      this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
-        const i = rows.findIndex((line) => line.slice(6).startsWith("results:"));
-        requireEdit(i >= 0 && rows[i].includes("["), "cannot locate inline results");
-        rows[i] = rows[i].slice(0, 6) + "results: " + JSON.stringify(results);
-        return rows;
-      });
-    }
-  }
-  rerouteReturn(workflow, state, to) {
-    const stage = state["feedback-to"];
-    const body = this.page(workflow).replaceAll("\r\n", "\n").split("\n");
-    const span = sections(body.join("\n")).find((part) => part.name === state.name);
-    const clause = span && clauses(body.slice(span.start, span.end).join("\n")).find((c) => c.key === "feedback-to");
-    if (clause) {
-      const prefix = "`" + stage + "`";
-      requireEdit(clause.value.startsWith(prefix), "review the return clause before rerouting it");
-      this.section(workflow, state.name, (_, heading, text) => {
-        const lines = text.split("\n");
-        const line = clauses(text).find((c) => c.key === "feedback-to");
-        lines[line.index] = "- **feedback-to:** `" + to + "`" + clause.value.slice(prefix.length);
-        return heading + lines.join("\n");
-      });
-    }
-    this.field({ kind: "back-to", workflow, stage: state.name, to });
-  }
-  remove(action, model, state) {
-    const { workflow, stage, routes, hand } = action;
-    requireEdit(
-      hand === null || hand !== stage && model.stages.some((s) => s.name === hand && !s.calls),
-      "choose a surviving stage without a hand-off"
-    );
-    requireEdit(!state.initial && !state.terminal, "cannot delete an initial or terminal stage");
-    const names = model.stages.map((s) => s.name);
-    const at = names.indexOf(stage);
-    const destination = (key) => {
-      const to = routes?.[key];
-      requireEdit(names.includes(to) && to !== stage, "missing destination for " + key);
-      return to;
-    };
-    requireEdit(
-      destination("order:" + names[at - 1]) === names[at + 1],
-      "order must lead to surviving successor"
-    );
-    if (state.calls) {
-      const rows = this.page(workflow).split(/\r?\n/);
-      const [first, last] = itemRange(rows, "states", at);
-      const withAt = rows.findIndex((line, i) => i >= first && i < last && line.slice(6).startsWith("with:"));
-      const passed = [];
-      if (withAt >= 0) {
-        passed.push("      " + rows[withAt].slice(6));
-        for (let i = withAt + 1; i < rows.length; i++) {
-          if (i >= last && !rows[i].startsWith("        ") && rows[i].trim()) break;
-          if (rows[i].trim() && !rows[i].trimStart().startsWith("#") && !rows[i].startsWith("        "))
-            break;
-          requireEdit(!rows[i].trimStart().startsWith("#"), "move the comment in the with block before deleting the step");
-          if (i < last) passed.push(rows[i]);
-        }
-      }
-      this.link({ kind: "unlink", workflow, stage }, state);
-      if (hand) {
-        this.apply({
-          kind: "link",
-          workflow,
-          stage: hand,
-          to: state.calls,
-          wait: state.wait,
-          on: state["on-result"]
-        });
-        if (passed.length) this.item(workflow, "states", names.indexOf(hand), (rows2) => [...rows2, ...passed]);
-      }
-    }
-    for (const edge of model.lines.filter((line) => line.kind === "transition" && line.to === stage))
-      this.route(workflow, edge, destination("result:" + edge.from + ":" + edge.label));
-    for (const s of model.stages) {
-      if (s["feedback-to"] === stage) {
-        const to = destination("return:" + s.name);
-        this.rerouteReturn(workflow, s, to);
-      }
-      if (s["on-result"]?.some((item) => item.endsWith("=" + stage))) {
-        const on = s["on-result"].map((item) => {
-          const [result, to] = item.split("=");
-          return to === stage ? result + "=" + destination("answer:" + s.name + ":" + result) : item;
-        });
-        this.field({ kind: "call", workflow, stage: s.name, to: s.calls, wait: s.wait, on });
-      }
-    }
-    this.item(workflow, "states", at, () => []);
-    this.section(workflow, stage, () => "");
-    const transitions = model.lines.filter((e) => e.kind === "transition");
-    for (let i = transitions.length - 1; i >= 0; i--)
-      if (transitions[i].from === stage) this.item(workflow, "transitions", i, () => []);
-    if (transitions.length && transitions.every((edge) => edge.from === stage))
-      this.patch(workflow, /^  transitions:[ \t]*$/m, () => "  transitions: []");
-  }
-  apply(action) {
-    const { workflow, stage, kind } = action;
-    this.page(workflow);
-    if (legacy.has(kind)) {
-      this.field(kind === "io" && action.from?.length === 0 ? { ...action, from: void 0 } : action);
-      return;
-    }
-    if (kind === "openers") {
-      const before = this.model(workflow);
-      if (before.on) {
-        const has = Object.hasOwn(before.on, "workflow_dispatch"), want = action.from.includes("person");
-        if (want && !has) this.patch(workflow, /^on:(?: *\{\})? *$/m, () => "on:\n  workflow_dispatch: {}");
-        if (has && !want) {
-          requireEdit(!Object.keys(before.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
-          if (Object.keys(before.on).length === 1) this.patch(workflow, /^on: *\n  workflow_dispatch: *\{\} *$/m, () => "on: {}");
-          else this.patch(workflow, /^  workflow_dispatch: *\{\} *\n/m, () => "");
-        }
-      }
-      this.field({ ...action, kind: "io" });
-      return;
-    }
-    if (kind === "workflow-title" || kind === "purpose") {
-      const text = this.page(workflow), newline = text.includes("\r\n") ? "\r\n" : "\n", rows = text.split(newline);
-      const header = rows.findIndex((row, i) => i > 0 && /^---[ \t]*$/.test(row));
-      const heading = sections(rows.join("\n")).find((span) => /^# /.test(rows[span.start]));
-      requireEdit(header > 0 && heading, "cannot locate workflow heading");
-      if (kind === "workflow-title") {
-        const title = oneLine(action.text);
-        rows[heading.start] = "# " + title;
-        const at = rows.findIndex((r, i) => i < header && /^title:/.test(r));
-        if (at >= 0) rows[at] = "title: " + JSON.stringify(title);
-      } else {
-        requireEdit(typeof action.text === "string" && !/^(?: {0,3}#{1,3}\s|---$)/m.test(action.text), "purpose cannot introduce another section");
-        const first = heading.start + 1, end = heading.end;
-        rows.splice(first, end - first, "", ...action.text.replace(/\r\n?/g, "\n").split("\n"), "");
-      }
-      this.pages[pathOf(workflow)] = rows.join(newline);
-      return;
-    }
-    name(stage);
-    if (kind === "make") {
-      const title = oneLine(action.title), first = oneLine(action.firstTitle);
-      requireEdit(stage !== "done", "first stage cannot also be done");
-      this.field({ kind: "add", workflow });
-      this.patch(workflow, /name: start/, () => "name: " + stage + "\n      title: " + JSON.stringify(first));
-      this.patch(workflow, /### `start`/, () => "### `" + stage + "`");
-      this.patch(workflow, /^# .*$/m, () => "# " + title);
-      this.patch(workflow, /^entity-type:/m, () => "title: " + JSON.stringify(title) + "\nentity-type:");
-      return;
-    }
-    const model = this.model(workflow);
-    if (kind === "insert") {
-      requireEdit(action.reach?.length, "name incoming results");
-      this.field({ ...action, kind: "stage" });
-      for (const result of action.reach) {
-        const edges = model.lines.filter(
-          (e) => e.kind === "transition" && e.from === result.from && e.label === result.label
-        );
-        requireEdit(edges.length === 1, "incoming result missing or ambiguous");
-        this.route(workflow, edges[0], stage);
-      }
-      return;
-    }
-    const state = model.stages.find((s) => s.name === stage);
-    requireEdit(state, "step gone");
-    if (kind === "return-to" && state["feedback-to"]) this.rerouteReturn(workflow, state, action.to);
-    else if (kind === "return-to") this.field({ ...action, kind: "back-to" });
-    else if (kind === "result") this.result(action, model, state);
-    else if (kind === "title") {
-      const line = "      title: " + JSON.stringify(oneLine(action.text));
-      this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
-        const at = rows.findIndex((row) => row.slice(6).startsWith("title:"));
-        if (at < 0) rows.splice(1, 0, line);
-        else rows[at] = rows[at].slice(0, 6) + line.slice(6);
-        return rows;
-      });
-    } else if (kind === "how") {
-      requireEdit(typeof action.text === "string" && action.text.trim(), "expected stage instructions");
-      const instructions2 = action.text.replace(/\r\n?/g, "\n");
-      const probe = sections("---\n---\n### `probe`\n" + instructions2);
-      requireEdit(probe.length === 1 && !probe[0].openFence && !clauses(instructions2).length, "instructions contain a section heading, open fence or working clause", "clauses");
-      this.section(workflow, stage, (span, head, body) => {
-        const candidates = span.openFence ? body.split("\n").flatMap((row) => clauses(row)) : clauses(body);
-        const kept = [];
-        for (const clause of candidates) {
-          const key = clause.key, value = key === "hands to" ? state.calls : state[key];
-          if (value === void 0) continue;
-          const peers = candidates.filter((c) => c.key === key);
-          if (peers.length > 1 || span.openFence) {
-            if (!clause.value.includes("`" + value + "`")) continue;
-            requireEdit(!kept.some((row) => row.startsWith("- **" + key + ":**")), "ambiguous working clauses", "clauses");
-          }
-          kept.push(clause.row + "\n");
-        }
-        return head + "\n" + instructions2 + "\n\n" + kept.join("") + (kept.length ? "\n" : "");
-      }, true);
-    } else if (kind === "link" || kind === "unlink") this.link(action, state);
-    else if (kind === "delete") this.remove(action, model, state);
-    else throw Error("unknown action");
-  }
-};
-function changedPages(before, after) {
-  return Object.fromEntries(Object.entries(after).filter(([path, text]) => text !== before[path]));
-}
-function batch({ pages, actions }) {
-  requireEdit(
-    pages && typeof pages === "object" && !Array.isArray(pages) && Array.isArray(actions),
-    "invalid edit request"
-  );
-  const docs = new DocumentSet(pages);
-  for (const [index, action] of actions.entries()) {
-    try {
-      docs.apply(action);
-      for (const [path, text] of Object.entries(docs.pages)) {
-        if (text !== pages[path]) read({ path, text });
-      }
-    } catch (error) {
-      throw Object.assign(Error(index + ": " + error.message), { index, kind: error.kind ?? "other" });
-    }
-  }
-  return { pages: changedPages(pages, docs.pages) };
-}
-
-// workflow-core/editor/pages.mjs
-var pathOf2 = (workflow) => "docs/" + workflow + "/README.md";
-function workflowOf(pages, workflow, marks = {}) {
-  const path = pathOf2(workflow), text = pages[path];
-  const model = read({ path, text });
-  const lines = text.replaceAll("\r\n", "\n").split("\n"), spans = sections(lines.join("\n"));
-  const terminal = model.stages.find((s) => s.terminal)?.name;
-  const allSteps = model.stages.map((s) => {
-    const span = spans.find((section2) => section2.name === s.name);
-    const body = span ? lines.slice(span.start + 1, span.end) : [];
-    const working = new Set(clauses(body.join("\n")).map((c) => c.index));
-    const index = model.stages.indexOf(s), next = model.stages[index + 1]?.name;
-    const transitions = model.lines.filter((l) => l.kind === "transition" && l.from === s.name);
-    const destinations = /* @__PURE__ */ new Map();
-    if (!transitions.length) destinations.set("PASSED", { to: next, implied: true });
-    if (s["feedback-to"]) destinations.set("REJECTED", { to: s["feedback-to"], key: "return:" + s.name });
-    const words = s["feedback-to"] ? [...destinations.keys()] : [];
-    for (const l of transitions) if (typeof l.label === "string") {
-      words.push(l.label);
-      destinations.set(l.label, { to: l.to, key: "result:" + s.name + ":" + l.label });
-    }
-    if (s.calls && s.wait) for (const pair of s["on-result"] ?? []) {
-      const [name2, to] = pair.split("=");
-      words.push(name2);
-      destinations.set(name2, { to: to === "next" ? next : to, key: "answer:" + s.name + ":" + name2 });
-    }
-    const routes = [...new Set(s.results ?? words)].map((name2) => ({ name: name2, ...destinations.get(name2) }));
-    const prose = body.filter((_, i) => !working.has(i)).join("\n").trim();
-    const filler = prose === instructions;
-    const how = filler ? "" : prose;
-    const firstSentence2 = how.replace(/^#+\s+/, "").split(/(?<=[.!?])\s|(?<=[。！？])|\n/)[0]?.trim();
-    return {
-      ...s,
-      id: s.name,
-      title: s.title || s.name,
-      what: s.description || "",
-      how,
-      filler,
-      excerpt: s.description || firstSentence2,
-      ask: s.gate,
-      results: routes.map((r) => ({ ...r, to: terminal && r.to === terminal ? "end" : r.to })),
-      call: s.calls ? { to: s.calls } : null,
-      cards: marks[s.name]?.total,
-      blocked: marks[s.name]?.blocked
-    };
-  });
-  const header = lines.slice(1, lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l)));
-  const titleLine = header.find((l) => l.startsWith("title:"))?.slice(6).trim();
-  let title = titleLine;
-  if (titleLine?.startsWith('"')) {
-    try {
-      title = JSON.parse(titleLine);
-    } catch {
-      title = void 0;
-    }
-  } else if (titleLine?.startsWith("'")) title = titleLine.slice(1, -1).replaceAll("''", "'");
-  const heading = spans.find((s) => /^# /.test(lines[s.start]));
-  return { ...model, purpose: heading ? lines.slice(heading.start + 1, heading.end).join("\n").trim() : "", title: title || heading && lines[heading.start].slice(2).trim() || workflow, allSteps, steps: allSteps.filter((s) => !s.terminal), terminal, from: model["input-from"] ?? [], results: model["output-results"] ?? [] };
-}
-var printable = (v) => JSON.stringify(v, (_, n) => typeof n === "bigint" ? String(n) : n);
-var same = (a, b) => printable(a) === printable(b);
-function context(pages, a) {
-  if (a.kind === "make") return pages[pathOf2(a.workflow)] ?? null;
-  const flow = workflowOf(pages, a.workflow), s = flow.allSteps.find((x) => x.id === a.stage);
-  if (a.kind === "stage" || a.kind === "insert") return s ?? { after: a.after, next: flow.stages[flow.stages.findIndex((s2) => s2.name === a.after) + 1]?.name };
-  if (a.kind === "workflow-title") return flow.title;
-  if (a.kind === "purpose") return flow.purpose;
-  if (a.kind === "openers") return [flow.from, flow.on?.workflow_dispatch];
-  if (a.kind === "io") return Object.fromEntries(Object.entries({ from: "input-from", carries: "input-carries", results: "output-results", handsBack: "output-hands-back" }).filter(([k]) => k in a).map(([k, key]) => [k, flow[key]]));
-  if (a.kind === "link" || a.kind === "unlink") {
-    const target = a.to ?? s?.calls;
-    const other = target && workflowOf(pages, target);
-    return { calls: s?.calls, wait: s?.wait, with: s?.with, answers: s?.["on-result"], inputs: other?.inputs, results: other?.results, admitted: other?.from.includes(a.workflow + "/" + a.stage) };
-  }
-  if (!s) return null;
-  if (a.kind === "if") return s.if ?? "";
-  if (a.kind === "return-to" || a.kind === "no-loop") return [s["feedback-to"], s.rounds, s["on-limit"], s.tell];
-  if (a.kind === "how") return s.how;
-  if (a.kind === "describe") return s.what;
-  if (a.kind === "gate") return !!s.gate;
-  if (a.kind === "title") return s.title;
-  if (a.kind === "result") return s.results.find((r) => r.name === a.label) ?? null;
-  if (a.kind === "rounds") return s.rounds ?? null;
-  if (a.kind === "on-limit") return s["on-limit"] ?? null;
-  if (a.kind === "skills") return s.skills ?? [];
-  return pages[pathOf2(a.workflow)];
-}
-function carry(base, current, actions) {
-  let old = { ...base }, live = { ...current };
-  return actions.map((action) => {
-    try {
-      if (action.kind === "make") {
-        old[pathOf2(action.workflow)] ??= null;
-        live[pathOf2(action.workflow)] ??= null;
-      }
-      const before = old;
-      old = { ...old, ...batch({ pages: old, actions: [action] }).pages };
-      const original = context(before, action), theirs = context(live, action), mine = context(old, action);
-      if (!same(original, theirs) && !same(mine, theirs)) {
-        const choices = action.kind === "result" && original && !theirs ? workflowOf(live, action.workflow).steps.find((s) => s.id === action.stage)?.results.map((r) => r.name) : void 0;
-        return { action, conflict: { mine, theirs, choices, label: action.label } };
-      }
-      live = { ...live, ...batch({ pages: live, actions: [action] }).pages };
-      return { action };
-    } catch (error) {
-      return { action, conflict: { reason: error.message } };
-    }
-  });
-}
-
 // workflow-core/writer/problems.mjs
 function problems(pages, workflow) {
   const path = `docs/${workflow}/README.md`;
@@ -8117,6 +8204,7 @@ function mountWorkflowEditor(element, host) {
   };
   color();
   theme.addEventListener("change", color);
+  let confirmDiscard = false, stalePaths = [], saveError, unknownPaths = [];
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split("/")[1], panel = null, drawer = "", busy = false, stale, uncertain = false, notice = "", destroyed = false, confirmUndo;
   const draftKey = (host.canEdit || host.onFeedback) && host.draftKey ? "de.workflow.draft.1." + host.kind + "." + host.draftKey : null;
   let offered, storageError = "", formDrafts = {};
@@ -8181,7 +8269,8 @@ function mountWorkflowEditor(element, host) {
       try {
         Object.assign(pages, batch({ pages, actions: e.actions }).pages);
       } catch (err) {
-        e.error = err.message;
+        e.error = refusalText(err.kind, e.actions[err.index ?? 0], T);
+        e.errorAction = err.index ?? 0;
       }
     }
     models = {};
@@ -8208,6 +8297,19 @@ function mountWorkflowEditor(element, host) {
     if (locked()) return;
     const e = { label, actions, key };
     const i = key ? entries.findIndex((item) => item.key === key) : -1;
+    saveError = null;
+    if (key && actions.length === 1) {
+      const before = originalPages();
+      for (const prior of entries.slice(0, i < 0 ? entries.length : i)) {
+        if (!prior.error && !prior.conflict) Object.assign(before, batch({ pages: before, actions: prior.actions }).pages);
+      }
+      if (sameField(before, actions[0])) {
+        if (i >= 0) entries.splice(i, 1);
+        notice = "";
+        render(typing);
+        return;
+      }
+    }
     if (i >= 0) entries[i] = { ...e, conflict: entries[i].conflict };
     else entries.push(e);
     notice = "";
@@ -8253,7 +8355,7 @@ function mountWorkflowEditor(element, host) {
       const name2 = typeof k === "string" ? k : k.skill;
       return "<div>" + esc(name2) + (k.if ? " · " + esc(k.if) : "") + skillMark(name2) + "</div>";
     }).join("") || "—") + (s.if ? section2("Runs only if", esc(s.if)) : "") + ext + section2("Hands to another workflow", esc(models[s.calls]?.title ?? s.calls ?? T("Not handed over"))) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", s.results.map((r) => esc(r.name) + " → " + esc(stepName(r.to))).join("<br>") || T("No stated results. The card goes to the next step.")) + section2("When it goes wrong", esc([s["feedback-to"], s.rounds, s["on-limit"]].filter(Boolean).join(" · ") || "—"));
-    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2("When it goes wrong", `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label><label>${T("Try again up to")} <input type="number" min="1" data-rounds value="${esc(s.rounds ?? "")}" ${!s["feedback-to"] ? "disabled" : ""}></label> <label>${T("times, then")} <select data-limit ${!s["feedback-to"] ? "disabled" : ""}>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label>`) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
+    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2("When it goes wrong", `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label><label>${T("Try again up to")} <input type="number" min="1" data-rounds value="${esc(entries.find((e) => e.key === workflow + "/" + s.id + "/rounds")?.actions[0]?.rounds ?? s.rounds ?? "")}" ${!s["feedback-to"] ? "disabled" : ""}></label> <label>${T("times, then")} <select data-limit ${!s["feedback-to"] ? "disabled" : ""}>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label>`) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
   }
   function render(typing = false) {
     if (destroyed) return;
@@ -8266,7 +8368,7 @@ function mountWorkflowEditor(element, host) {
       $("header").innerHTML = `<div class="row"><select id="flow">${options(Object.entries(models).map(([id, model]) => [id, model.title]), workflow)}</select>${button("more", T("More"))}</div>` + (more ? `<div class="sheet">${button("more", T("Close"))}${button("all", T("All workflows"))}${button("workflow", T("Workflow details"))}${host.kind === "review" ? button("feedback", "Feedback") + button("download", "Download this workflow") : ""}</div>` : "");
     }
     const changed = Object.keys(changedPages(originalPages(), pages));
-    $(".state").innerHTML = `<span class="grow">${esc(notice || (stale ? T("the file changed on disk. Your changes are kept: {0}.", entries.length) : uncertain ? T("the file could not be written. Your changes are kept: {0}.", entries.length) : [host.canEdit ? T("Editing") : zh ? "唯讀" : "Read-only", host.kind === "review" ? host.canEdit ? "based on version " + (versionNumber || base.version) + " · everyone with the link sees the version you save" : "version " + (versionNumber || base.version) + " · you do not have edit access" : flow && host.canEdit && T("saves to {0}", changed.join(", ") || flow.path)].filter(Boolean).join(" · ")))}</span>${stale ? button("continue", T("Continue on the new file")) : uncertain ? button("reload", T("Try again")) : ""}`;
+    $(".state").innerHTML = `<span class="grow">${esc(notice || (stale ? T("Changed since you opened it: {0}. Your edits are kept.", (stalePaths.length ? stalePaths : pathsChanged(base.pages, stale.pages)).join(", ") || T("workflow pages")) : uncertain ? T("Save receipt missing. It is unknown whether these pages were saved: {0}.", (unknownPaths.length ? unknownPaths : changed).join(", ")) : [host.canEdit ? T("Editing") : zh ? "唯讀" : "Read-only", host.kind === "review" ? host.canEdit ? "based on version " + (versionNumber || base.version) + " · everyone with the link sees the version you save" : "version " + (versionNumber || base.version) + " · you do not have edit access" : flow && host.canEdit && T("saves to {0}", changed.join(", ") || flow.path)].filter(Boolean).join(" · ")))}</span>${stale ? button("continue", T("Continue on the new file")) : uncertain ? button("reload", T("Read again")) : ""}`;
     if (offered) $(".state").innerHTML = esc(zh ? "這個專案有一份本機草稿。" : "There is a local draft for this project.") + button("restore", zh ? "接續草稿" : "Resume draft") + button("discard-local", T("Drop"));
     if (storageError) $(".state").append(doc.createTextNode(storageError));
     $(".cv").innerHTML = flow ? canvas({ flow: () => flow, phone, innerWidth: win.innerWidth, locked, stepName, T, esc, S: { panel }, host: { runs: host.kind === "paseo", feedback: host.kind === "review" }, issues: issues.filter((p) => !p.note), flag, titleOf: (f) => models[f]?.title ?? f }) : allWorkflows(models, { T, esc, button, canMake: canMake && !locked(), dirty: new Set(changed.map((p) => p.split("/")[1])) }) + `${unreadable.map((p) => `<p>${T("This page cannot be read")} · ${esc(p)}</p>`).join("")}`;
@@ -8306,13 +8408,38 @@ function mountWorkflowEditor(element, host) {
       }
       side.scrollTop = pos;
     }
+    for (const node of side.querySelectorAll(".field-error")) node.remove();
+    for (const e of entries) {
+      const a = e.actions[e.errorAction ?? 0];
+      const message = e.error ?? "";
+      if (message && a.workflow === workflow && (!a.stage || a.stage === panel?.s)) {
+        const el = side.querySelector(fieldSelector(a));
+        if (el) {
+          const note = doc.createElement("p");
+          note.className = "bad field-error";
+          note.role = "status";
+          note.textContent = message;
+          el.after(note);
+        }
+      }
+    }
+    if (saveError && saveError.action?.workflow === workflow && (!saveError.action.stage || saveError.action.stage === panel?.s)) {
+      const el = side.querySelector(fieldSelector(saveError.action));
+      if (el) {
+        const p = doc.createElement("p");
+        p.className = "bad field-error";
+        p.textContent = saveError.message;
+        el.after(p);
+      }
+    }
     side.hidden = !panel || !side.innerHTML;
     if (host.kind === "review") {
       $(".app").classList.toggle("fbon", feedbackOpen);
     }
     const failed = entries.some((e) => e.conflict || e.error);
-    const rows = drawer === "changes" ? entries.map((e, i) => `<div class="row"><span class="grow">${esc(e.label)} ${esc(e.error || "")}${e.conflict ? "<br>" + esc(e.conflict.reason ?? T("You and the other save both changed this. Theirs: “{0}”", printable2(e.conflict.theirs))) + "<br>" + esc(JSON.stringify(e.actions)) : ""}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([["", T("Choose")], ...optionList(e.conflict.choices)], "")}</select>` : e.conflict && !e.conflict.reason ? button("mine", T("Keep mine"), i, busy) : ""}${button("undo", T(e.conflict ? "Drop" : "Undo"), i, busy)}</div>`).join("") : drawer === "since" ? changes.map((c, i) => button("place", (models[c.workflow]?.title ?? c.workflow) + " · " + c.title + " · " + (c.kind === "changed" ? "Changed: " + [...new Set(c.parts.map((p) => p === "results" && c.stage === "@end" ? "Results it can end with" : changeLabels[p] ?? "Workflow settings"))].join(", ") : c.kind === "new" ? "New step" : "Deleted"), i)).join("") : drawer === "problems" ? issues.map((p, i) => `<div>${button("issue", stepName(p.s) || workflow, i)} ${esc(p.text)}</div>`).join("") : "";
-    $("footer").innerHTML = (confirmUndo != null ? `<div role="alertdialog">${T("These go too:")} ${esc(undoGroup(confirmUndo).map((i) => entries[i].label).join(" · "))} ${button("drop", T("Remove them"))}${button("keep", T("Keep them"))}</div>` : "") + (rows ? '<div class="drawer">' + rows + "</div>" : "") + `<div class="row wrap barrow">${issues.length ? button("problems", T("Problems: {0}", issues.length)) : '<span class="dim">' + T("No problems") + "</span>"}${entries.length ? button("changes", T("Unsaved changes: {0}", entries.length)) : '<span class="dim">' + T("No unsaved changes") + "</span>"}<span class="sp"></span>${previous ? button("since", "Changed since version " + previous.version + ": " + changes.length) : ""}${host.canEdit ? button("save", busy ? T("Saving…") : host.kind === "review" ? Number.isFinite(versionNumber) ? "Save as version " + (versionNumber + 1) : "Save as new version" : T("Save to file"), "", !entries.length || locked() || failed || !!feedbackDraft, "pri") : ""}</div>`;
+    const rows = drawer === "changes" ? entries.map((e, i) => `<div class="row"><span class="grow">${esc(entryDetails(e, models, T))} ${esc(e.error || "")}${e.conflict ? "<br>" + esc(e.conflict.reason ? T("This change no longer fits the current page.") : T("You and the other save both changed this. Theirs: “{0}”", printable2(e.conflict.theirs))) + "<br>" + esc(entryDetails(e, models, T)) : ""}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([["", T("Choose")], ...optionList(e.conflict.choices)], "")}</select>` : e.conflict && !e.conflict.reason ? button("mine", T("Keep mine"), i, busy) : ""}${button("undo", T(e.conflict ? "Drop" : "Undo"), i, busy)}</div>`).join("") : drawer === "since" ? changes.map((c, i) => button("place", (models[c.workflow]?.title ?? c.workflow) + " · " + c.title + " · " + (c.kind === "changed" ? "Changed: " + [...new Set(c.parts.map((p) => p === "results" && c.stage === "@end" ? "Results it can end with" : changeLabels[p] ?? "Workflow settings"))].join(", ") : c.kind === "new" ? "New step" : "Deleted"), i)).join("") : drawer === "problems" ? issues.map((p, i) => `<div>${button("issue", stepName(p.s) || workflow, i)} ${esc(p.text)}</div>`).join("") : "";
+    const discard = (drawer === "changes" || stale || uncertain || saveError) && entries.length ? confirmDiscard ? '<div role="alertdialog">' + esc(T("Discard all {0} unsaved changes?", entries.length)) + " " + button("confirm-discard", T("Discard all")) + button("cancel-discard", T("Keep them")) + "</div>" : button("discard-all", T("Discard all changes")) : "";
+    $("footer").innerHTML = discard + (confirmUndo != null ? `<div role="alertdialog">${T("These go too:")} ${esc(undoGroup(confirmUndo).map((i) => entries[i].label).join(" · "))} ${button("drop", T("Remove them"))}${button("keep", T("Keep them"))}</div>` : "") + (rows ? '<div class="drawer">' + rows + "</div>" : "") + `<div class="row wrap barrow">${issues.length ? button("problems", T("Problems: {0}", issues.length)) : '<span class="dim">' + T("No problems") + "</span>"}${entries.length ? button("changes", T("Unsaved changes: {0}", entries.length)) : '<span class="dim">' + T("No unsaved changes") + "</span>"}<span class="sp"></span>${previous ? button("since", "Changed since version " + previous.version + ": " + changes.length) : ""}${host.canEdit ? button("save", busy ? T("Saving…") : host.kind === "review" ? Number.isFinite(versionNumber) ? "Save as version " + (versionNumber + 1) : "Save as new version" : T("Save to file"), "", !entries.length || locked() || failed || !!feedbackDraft, "pri") : ""}</div>`;
     if (host.kind === "review" && flow && !phone()) $("header .row").insertAdjacentHTML("beforeend", button("download", "Download this workflow"));
     if (host.kind === "review" && !typing) {
       $(".fbcol").replaceChildren();
@@ -8430,10 +8557,12 @@ function mountWorkflowEditor(element, host) {
     const actions = entries.flatMap((e) => e.actions), changed = changedPages(originalPages(), pages);
     try {
       const reply = await host.save({ base: { ...base, pages: originalPages() }, actions, pages: changed });
-      if (reply.status === "stale") {
+      if (reply.status === "stale" && reply.current?.pages) {
         stale = reply.current;
+        stalePaths = reply.changedPaths ?? pathsChanged(base.pages, stale.pages);
         notice = "";
-      } else if (reply.status === "saved") {
+      } else if (reply.status === "saved" && reply.current?.pages) {
+        saveError = null;
         if (host.kind === "review") {
           previous = base;
           versionNumber = Number(reply.current.version) || versionNumber + 1;
@@ -8442,9 +8571,20 @@ function mountWorkflowEditor(element, host) {
         entries = [];
         drawer = "";
         notice = T("Saved: {0}", Object.keys(changed).join(", "));
-      } else notice = reply.kind === "node" && zh ? "寫入流程需要 Node.js 20.19.6 或更新版本。" : reply.reason;
+      } else if (reply.status === "refused") {
+        const a = actions[reply.actionIndex];
+        const message = host.kind === "review" && reply.reason ? reply.reason : refusalText(reply.kind, a, T);
+        saveError = { action: a, message };
+        notice = [reply.path, message].filter(Boolean).join(" · ");
+        drawer = "changes";
+        if (a?.stage && models[a.workflow]?.allSteps.some((s) => s.id === a.stage)) {
+          workflow = a.workflow;
+          panel = { t: "step", s: a.stage };
+        }
+      } else throw Error();
     } catch {
       uncertain = true;
+      unknownPaths = Object.keys(changed);
       notice = "";
     } finally {
       busy = false;
@@ -8478,7 +8618,8 @@ function mountWorkflowEditor(element, host) {
       const k = e.target.dataset.io, raw = e.target.value;
       const key = workflow + "/" + panel?.s + "/" + k;
       add(T({ carries: "What a card must bring", results: "Results it can end with", handsBack: "What it leaves" }[k]), [{ kind: "io", workflow, [k]: k === "handsBack" ? raw : raw.split(",").map((x) => x.trim()).filter(Boolean) }], key, true);
-      entries.findLast((e2) => e2.key === key).raw = raw;
+      const stored = entries.findLast((e2) => e2.key === key);
+      if (stored) stored.raw = raw;
       store();
       return;
     }
@@ -8523,6 +8664,7 @@ function mountWorkflowEditor(element, host) {
     }
     if (el.hasAttribute("data-rounds")) add(T("Try again up to"), [action("rounds", { rounds: el.value })], workflow + "/" + panel.s + "/rounds");
     if (el.hasAttribute("data-back")) {
+      if (!el.value) entries = entries.filter((e2) => !["rounds", "on-limit"].some((k) => e2.key === workflow + "/" + panel.s + "/" + k));
       const edit2 = !el.value ? action("no-loop", {}) : action("return-to", { to: el.value });
       add(T("Goes back to"), [edit2], workflow + "/" + panel.s + "/back");
       return;
@@ -8533,7 +8675,32 @@ function mountWorkflowEditor(element, host) {
       const [name2, ...rest] = s.split("=");
       return rest.length ? { name: name2, if: rest.join("=") } : { name: name2 };
     }) })], workflow + "/" + panel.s + "/skills");
-    if (el.dataset.result && el.value) add(el.dataset.result, [action("result", { label: el.dataset.result, to: target(el.value) })]);
+    if (el.dataset.result && el.value) add(el.dataset.result, [action("result", { label: el.dataset.result, to: target(el.value) })], workflow + "/" + panel.s + "/result/" + el.dataset.result);
+  });
+  doc.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || busy) return;
+    if (event.key === "Escape") {
+      if (confirmDiscard) confirmDiscard = false;
+      else if (confirmUndo != null) confirmUndo = null;
+      else if (more) more = false;
+      else if (drawer) drawer = "";
+      else if (feedbackOpen) feedbackOpen = false;
+      else if (panel) panel = null;
+      else return;
+      event.preventDefault();
+      render();
+      return;
+    }
+    if (event.key === "Enter" && event.target.tagName === "INPUT" && !locked()) {
+      const act = event.target.id === "name" ? "insert" : event.target.id === "result" ? "route" : event.target.dataset.new ? "create" : null;
+      if (act) {
+        event.preventDefault();
+        doc.querySelector('[data-act="' + act + '"]')?.click();
+      } else if (event.target.dataset.field || event.target.dataset.io || event.target.hasAttribute("data-rounds")) {
+        event.preventDefault();
+        event.target.blur();
+      }
+    }
   });
   doc.addEventListener("click", async (event) => {
     const b = event.target.closest("[data-act]");
@@ -8588,6 +8755,41 @@ function mountWorkflowEditor(element, host) {
       render();
       return;
     }
+    if (act === "discard-all") {
+      confirmDiscard = true;
+      render();
+      return;
+    }
+    if (act === "cancel-discard") {
+      confirmDiscard = false;
+      render();
+      return;
+    }
+    if (act === "confirm-discard") {
+      if (!confirmDiscard) return;
+      busy = true;
+      render();
+      try {
+        if (uncertain) base = await host.reload();
+        else if (stale) base = stale;
+        entries = [];
+        formDrafts = {};
+        pickerStates.clear();
+        uncertain = false;
+        stale = null;
+        saveError = null;
+        notice = "";
+        drawer = "";
+        confirmUndo = null;
+      } catch {
+        notice = T("The pages could not be read. Your edits are kept.");
+      } finally {
+        confirmDiscard = false;
+        busy = false;
+        render();
+      }
+      return;
+    }
     if (act === "save") {
       await save();
       return;
@@ -8611,9 +8813,12 @@ function mountWorkflowEditor(element, host) {
         if (Object.entries(changedPages(originalPages(), pages)).every(([p, t]) => latest.pages[p] === t)) {
           entries = [];
           base = latest;
-        } else stale = latest;
+        } else if (pathsChanged(base.pages, latest.pages).length) {
+          stale = latest;
+          stalePaths = pathsChanged(base.pages, latest.pages);
+        } else base = latest;
         uncertain = false;
-        notice = "";
+        notice = entries.length ? "" : T("Save confirmed by reading the pages.");
       } catch {
         notice = T("Try again");
       } finally {
