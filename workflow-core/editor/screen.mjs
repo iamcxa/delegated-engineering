@@ -403,7 +403,7 @@ export function mountWorkflowEditor(element, host) {
       add(T({carries:'What a card must bring',results:'Results it can end with',handsBack:'What it leaves'}[k]),[{kind:'io',workflow,[k]:k==='handsBack'?raw:raw.split(',').map(x=>x.trim()).filter(Boolean)}],key,true);
       const stored=entries.findLast(e=>e.key===key);if(stored)stored.raw=raw;store();return;
     }
-    if(kind && !locked())add((stepName(panel.s)||flow.title)+' · '+T({describe:'What it does',how:'How it is done',title:'Name',if:'Runs only if','workflow-title':'Workflow name',purpose:'What it is for'}[kind]),[action(kind,{text:kind==='if' && !e.target.value.trim()?undefined:e.target.value})],workflow+'/'+panel.s+'/'+kind,true);
+    if(kind && !locked())add(T({describe:'What it does',how:'How it is done',title:'Name',if:'Runs only if','workflow-title':'Workflow name',purpose:'What it is for'}[kind]),[action(kind,{text:kind==='if' && !e.target.value.trim()?undefined:e.target.value})],workflow+'/'+panel.s+'/'+kind,true);
   });
   doc.addEventListener('change',e=>{
     const el=e.target;

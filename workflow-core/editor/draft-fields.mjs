@@ -36,6 +36,8 @@ export function entryDetails(entry,models,T) {
   return entry.actions.map(a=>{
     const f=models[a.workflow],step=f?.allSteps.find(s=>s.id===a.stage);
     const value=a.text??a.to??a.value??a.rounds??a.firstTitle??a.after??(a.skills?a.skills.map(s=>s.name+(s.if?' ('+s.if+')':'')).join(', '):a.on===true?T('On'):a.on===false?T('Off'):undefined)??a.from?.join(', ')??a.results?.join(', ')??a.carries?.join(', ')??a.handsBack;
-    return [f?.title??a.workflow,step?.title??a.stage,entry.label,a.label,value||T('None')].filter(Boolean).join(' · ');
+    const place=step?.title??f?.title;
+    const field=place && entry.label.startsWith(place+' · ')?entry.label.slice(place.length+3):entry.label;
+    return [f?.title??a.workflow,step?.title??a.stage,field,a.label,value||T('None')].filter(Boolean).join(' · ');
   }).join('\n');
 }
