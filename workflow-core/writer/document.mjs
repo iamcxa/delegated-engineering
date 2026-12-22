@@ -1,7 +1,7 @@
 import { frontmatter as split } from './frontmatter.mjs';
 const q = (value) => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? { integer: String(v) } : v));
-function no(message) {
-  throw Error(message);
+function no(message, kind = 'other') {
+  throw Object.assign(Error(message), { kind });
 }
 const io = ['input-carries', 'input-from', 'output-results', 'output-hands-back'];
 const validName = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(s);
@@ -96,7 +96,7 @@ export function clauses(body) {
 function section(page, stage, strict = false) {
   const matches = sections(page).filter((s) => s.name === stage);
   if (strict && (matches.length !== 1 || matches[0].openFence))
-    no('missing, duplicated or unclosed stage section');
+    no('missing, duplicated or unclosed stage section', 'clauses');
   if (!matches.length) return '';
   return page.split('\n').slice(matches[0].start, matches[0].end).join('\n');
 }
@@ -132,7 +132,7 @@ function edit(page, a) {
   const { kind, workflow } = a,
     path = 'docs/' + workflow + '/README.md';
   if (kind === 'add') {
-    if (page !== null) no(path + ' exists');
+    if (page !== null) no(path + ' exists', 'taken');
     return (
       '---\ncommissioned-by: de flow add\nentity-type: task\nid-style: slug\nstages:\n  states:\n    - name: start\n      initial: true\n    - name: done\n      terminal: true\n---\n\n# ' +
       workflow +
@@ -141,7 +141,7 @@ function edit(page, a) {
       '\n\n### \x60done\x60\n\nThe end of the workflow: nothing more is done here.\n'
     );
   }
-  if (page === null) no('no workflow ' + workflow + ' under docs/');
+  if (page === null) no('no workflow ' + workflow + ' under docs/', 'gone');
   const eol = page.includes('\r\n') ? '\r\n' : '\n',
     rows = page.split(eol),
     h = split(page),
@@ -200,13 +200,13 @@ function edit(page, a) {
   const range = (i) => itemRange(rows, 'states', i);
   if (kind === 'stage') {
     if (!validName(stage) || /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(stage))
-      no('stage name is not unquoted text');
-    if (idx >= 0) no('stage ' + stage + ' exists in ' + path);
+      no('stage name is not unquoted text', 'taken');
+    if (idx >= 0) no('stage ' + stage + ' exists in ' + path, 'taken');
     const p = a.after ? names.indexOf(a.after) + 1 : states.findIndex((s) => s.terminal);
     if (a.after && (!p || states[p - 1].terminal)) no('invalid after');
     const pos = p < 0 ? names.length : p;
     const spans = sections(page);
-    if (spans.some((item) => item.name === stage)) no('stage ' + stage + ' exists in ' + path);
+    if (spans.some((item) => item.name === stage)) no('stage ' + stage + ' exists in ' + path, 'taken');
     if (a.after) section(page, a.after, true);
     const next = spans.filter((item) => item.name === names[pos] && item.name);
     const prev = spans.filter((item) => item.name === names[pos - 1] && item.name);
@@ -223,7 +223,7 @@ function edit(page, a) {
   if (kind === 'branch') {
     const tx = h.stages.transitions || [],
       ix = tx.findIndex((t) => t.from === stage && t.to === a.to);
-    if (ix < 0) no('no transition');
+    if (ix < 0) no('no transition', 'gone');
     if (tx[ix].label === a.text) return page;
     const [start, end] = itemRange(rows, 'transitions', ix);
     const at = rows.findIndex((row, i) => i >= start && i < end && row.slice(6).startsWith('label:'));
@@ -231,7 +231,7 @@ function edit(page, a) {
     rows.splice(at < 0 ? end : at, Number(at >= 0), lead + 'label: ' + q(one(a.text)));
     return src();
   }
-  if (idx < 0) no('no stage ' + stage + ' in ' + path);
+  if (idx < 0) no('no stage ' + stage + ' in ' + path, 'gone');
   const s = states[idx],
     patch = (k, lines) => {
       const [start, end] = range(idx);
@@ -331,9 +331,9 @@ function edit(page, a) {
     const hasSection = sections(page).some((span) => span.name === stage);
     const old = section(page, stage, kind !== 'no-loop' || hasSection),
       target = kind === 'back-to' ? a.to : s['feedback-to'];
-    if (kind !== 'no-loop' && !target) no('stage ' + stage + ' has no feedback-to: give --back-to');
+    if (kind !== 'no-loop' && !target) no('stage ' + stage + ' has no feedback-to: give --back-to', 'no-line');
     if (kind === 'back-to' && (names.indexOf(target) < 0 || names.indexOf(target) >= idx))
-      no('--back-to ' + target + ' is not earlier than ' + stage);
+      no('--back-to ' + target + ' is not earlier than ' + stage, 'forward');
     let next = old;
     if (kind === 'no-loop') {
       for (const k of [
@@ -380,7 +380,7 @@ function edit(page, a) {
                   : "when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one last round on findings that each name their fix, re-align the scope, ask (the council first, PROTOCOL 12) or close the card as rejected.";
       const line = '- **' + k + ':** `' + v + '`: ' + message;
       const found = clauses(old).filter((c) => c.key === k);
-      if (found.length > 1) no('duplicate ' + k + ' clauses');
+      if (found.length > 1) no('duplicate ' + k + ' clauses', 'clauses');
       if (found.length) {
         const { index, value } = found[0];
         const lead = value.match(/^`([^`]*)`/);

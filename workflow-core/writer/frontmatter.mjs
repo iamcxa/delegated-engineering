@@ -152,7 +152,7 @@ export function frontmatter(page) {
       const cursor = { at: 0 };
       target[key] = nested.length ? parseBlock(nested, cursor) : inline(text);
       requireValue(cursor.at === nested.length, row);
-      if (maps.includes(key))
+      if (maps.includes(key) && !(key === 'end' && typeof target[key] === 'string'))
         requireValue(target[key] && typeof target[key] === 'object' && !Array.isArray(target[key]), row);
       if (['skills', 'steps'].includes(key)) requireValue(Array.isArray(target[key]), row);
     } else {

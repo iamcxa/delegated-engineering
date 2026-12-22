@@ -1,4 +1,6 @@
 import decimal
+import fcntl
+import hashlib
 import json
 import math
 import os
@@ -12,6 +14,7 @@ from pathlib import Path
 SHOW_SCHEMA = 1
 HELP = """Usage: de flow <command>
 
+  apply [root]  read {base, actions} on stdin; 0 saved, 3 stale base, 2 refused
   show [--json] [--keep-going] [workflow | root]  print every workflow's stages and lines, or one's
   view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
   add <name> [root]  write docs/<name>/README.md with stages start and done
@@ -585,6 +588,13 @@ def flow_show(plugin_root, args):
 
 
 class Refuse(Exception):
+    def __init__(self, message, kind="other", index=None):
+        super().__init__(message)
+        self.kind = kind
+        self.index = index
+
+
+class Stale(Refuse):
     pass
 
 
@@ -655,16 +665,27 @@ def check_name(value, what):
         raise Refuse(f"{what} {quote(value)} does not match [a-z0-9][a-z0-9-]*[a-z0-9]")
 
 
+def refusal(error, kind, index=None):
+    message = " ".join(str(error).split())
+    if os.environ.get("DE_FLOW_REFUSAL") == "json":
+        print(json.dumps(dict(kind=kind, message=message, index=index)), file=sys.stderr)
+    else:
+        print(message, file=sys.stderr)
+
+
 def guarded(command):
     def run(plugin_root, args):
         try:
             return command(args)
+        except Stale as error:
+            print(str(error), file=sys.stderr)
+            return 3
         except Refuse as error:
-            print(" ".join(str(error).split()), file=sys.stderr)
+            refusal(error, error.kind, error.index)
         except PageError as error:
             print(" ".join(str(error).split()), file=sys.stderr)
         except (OSError, UnicodeError, subprocess.SubprocessError) as error:
-            print(" ".join(f"cannot do it: {error}".split()), file=sys.stderr)
+            refusal(error, "locked" if isinstance(error, PermissionError) else "other")
         return 2
     return run
 
@@ -756,14 +777,26 @@ def flow_edit(kind, positional, options, actions, root_index=2):
             raise Refuse("unlink the current hand-off before linking a different workflow")
         if old or target:
             load(old or target)
+    changed = written_pages(pages, actions)
+    caller = f"docs/{name}/README.md"
+    ordered = sorted(changed, key=lambda key: key != caller if kind == "link" else key == caller)
+    publish(root, pages, changed, ordered)
+    return 0
+
+
+def written_pages(pages, actions):
     path = Path(__file__).resolve().parents[1] / "workflow-core/writer/cli.mjs"
     try:
-        proc = subprocess.run(["node", str(path)], input=json.dumps(dict(pages=pages, actions=actions)),
+        proc = subprocess.run(["node", str(path), "--json-errors"], input=json.dumps(dict(pages=pages, actions=actions)),
                               capture_output=True, text=True, encoding="utf-8")
     except FileNotFoundError:
-        raise Refuse("writing workflow pages needs Node.js 20.19.6 or later")
+        raise Refuse("writing workflow pages needs Node.js 20.19.6 or later", "node")
     if proc.returncode:
-        raise Refuse(re.sub(r"^\d+: ", "", proc.stderr) or "the workflow writer failed")
+        try:
+            error = json.loads(proc.stderr)
+        except ValueError:
+            raise Refuse("the workflow writer failed")
+        raise Refuse(error["message"], error["kind"], error.get("index"))
     try:
         result = json.loads(proc.stdout)
     except ValueError:
@@ -774,9 +807,63 @@ def flow_edit(kind, positional, options, actions, root_index=2):
     for key, value in changed.items():
         if key not in pages or not isinstance(value, str) or not parse_page(value.replace("\r\n", "\n"), key):
             raise Refuse("invalid page from the workflow writer")
-    caller = f"docs/{name}/README.md"
-    ordered = sorted(changed, key=lambda key: key != caller if kind == "link" else key == caller)
-    publish(root, pages, changed, ordered)
+    return changed
+
+
+@guarded
+def flow_apply(args):
+    if len(args) > 1:
+        raise Refuse("usage: de flow apply [root]")
+    root = root_folder(args[0] if args else ".").resolve()
+    try:
+        request = json.load(sys.stdin)
+    except ValueError as error:
+        raise Refuse("invalid edit request") from error
+    if not isinstance(request, dict) or not isinstance(request.get("base"), dict) or not isinstance(request.get("actions"), list):
+        raise Refuse("expected base and actions")
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        pages = {}
+        for key, digest in request["base"].items():
+            if not re.fullmatch(r"docs/[a-z0-9][a-z0-9-]*[a-z0-9]/README\.md", key):
+                raise Refuse("invalid workflow page path")
+            path = root / key
+            if path.resolve() != path:
+                raise Refuse("workflow page path contains a symbolic link")
+            if digest is not None and not (isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)):
+                raise Refuse("invalid base digest")
+            try:
+                raw = path.read_bytes()
+            except FileNotFoundError:
+                raw = None
+            if (hashlib.sha256(raw).hexdigest() if raw is not None else None) != digest:
+                raise Stale(f"{key} changed")
+            pages[key] = raw.decode("utf-8") if raw is not None else None
+        changed = written_pages(pages, request["actions"])
+        # Respect each hand-off's publication order across the whole batch.
+        prerequisites = {key: set() for key in changed}
+        for key in changed:
+            def calls(text):
+                data = parse_page(text.replace("\r\n", "\n"), key) if text else None
+                return {s["calls"] for s in data[1]["states"] if s.get("calls")} if data else set()
+            before, after = calls(pages[key]), calls(changed[key])
+            for flow in before ^ after:
+                target = f"docs/{flow}/README.md"
+                if target in changed:
+                    first, last = (key, target) if flow in after else (target, key)
+                    prerequisites[last].add(first)
+        ordered = []
+        while prerequisites:
+            ready = [key for key, dependencies in prerequisites.items() if dependencies.issubset(ordered)]
+            if not ready:
+                raise Refuse("these hand-offs have conflicting write orders")
+            ordered.extend(ready)
+            for key in ready:
+                del prerequisites[key]
+        publish(root, pages, changed, ordered)
+    finally:
+        os.close(fd)
     return 0
 
 
@@ -816,21 +903,19 @@ def publish(root, pages, changed, ordered):
             if len(ordered) > 1 and pages[key] is not None:
                 backups[key] = temporary(path, pages[key], mode)
         if any(current(root / key) != before for key, before in pages.items()):
-            raise Refuse("a workflow page changed while preparing the edit")
+            raise Stale("a workflow page changed while preparing the edit")
         for key in ordered:
             os.replace(staged[key], root / key)
             installed.append(key)
     except OSError as error:
-        if installed:
-            key = installed[0]
+        for key in reversed(installed):
             path = root / key
-            if current(path) == changed[key]:
-                if key in backups:
-                    os.replace(backups[key], path)
-                else:
-                    path.unlink()
-                raise Refuse(f"could not replace the second page; restored {key}: {error}")
-            raise Refuse(f"could not replace the second page; {key} was edited again and was preserved")
+            if current(path) != changed[key]:
+                continue
+            if key in backups:
+                os.replace(backups[key], path)
+            else:
+                path.unlink()
         raise
     finally:
         for path in [*staged.values(), *backups.values()]:

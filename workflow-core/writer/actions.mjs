@@ -6,8 +6,8 @@ const legacy = new Set(
   'add stage io call describe if gate skills branch back-to rounds on-limit tell no-loop'.split(' '),
 );
 
-function requireEdit(condition, message) {
-  if (!condition) throw Error(message);
+function requireEdit(condition, message, kind = 'other') {
+  if (!condition) throw Object.assign(Error(message), { kind });
 }
 function name(value) {
   requireEdit(typeof value === 'string' && namePattern.test(value), 'invalid workflow or stage name');
@@ -37,10 +37,14 @@ class DocumentSet {
   page(workflow) {
     const path = pathOf(name(workflow));
     requireEdit(Object.hasOwn(this.pages, path), 'missing base page ' + path);
-    return this.pages[path];
+    const text = this.pages[path];
+    requireEdit(text == null || typeof text === 'string' && !(text.includes('\r') && /\r(?!\n)|(?<!\r)\n/.test(text)), 'invalid page or mixed line endings');
+    return text;
   }
   model(workflow) {
-    return read({ path: pathOf(workflow), text: this.page(workflow) });
+    const text = this.page(workflow);
+    requireEdit(typeof text === 'string', 'workflow ' + workflow + ' does not exist', 'gone');
+    return read({ path: pathOf(workflow), text });
   }
   patch(workflow, pattern, replacement) {
     const original = this.page(workflow);
@@ -49,12 +53,16 @@ class DocumentSet {
     const after = text.replace(pattern, replacement);
     this.pages[pathOf(workflow)] = original.includes('\r\n') ? after.replaceAll('\n', '\r\n') : after;
   }
-  section(workflow, stage, replace) {
+  section(workflow, stage, replace, repair = false) {
     const page = this.page(workflow);
     const newline = page.includes('\r\n') ? '\r\n' : '\n';
     const rows = page.split(newline);
     const spans = sections(rows.join('\n')).filter((s) => s.name === stage);
-    requireEdit(spans.length === 1 && !spans[0].openFence, 'missing, duplicated or unclosed stage section');
+    requireEdit(spans.length === 1 && (repair || !spans[0].openFence), 'missing, duplicated or unclosed stage section', 'clauses');
+    if (repair && spans[0].openFence) {
+      const next = rows.findIndex((line, i) => i > spans[0].start && /^ {0,3}#{1,3}\s/.test(line));
+      if (next >= 0) spans[0].end = next;
+    }
     const { start, end } = spans[0];
     const tail = rows.slice(end).join(newline);
     const body = rows.slice(start + 1, end).join('\n') + (end < rows.length ? '\n' : '');
@@ -85,9 +93,18 @@ class DocumentSet {
       ...(model.on?.schedule ?? []).map((entry) => 'outside: ' + entry.name),
       ...(model.on && Object.hasOwn(model.on, 'workflow_dispatch') ? ['person'] : []),
     ];
+    const marker = '# de flow: inferred input-from';
+    const original = this.page(target);
     if (from.includes(key) !== admit || (!model['input-from'] && admit)) {
       const keep = from.filter((entry) => entry !== key);
       this.field({ kind: 'io', workflow: target, from: admit ? [...keep, key] : keep });
+      if (!model['input-from']) this.patch(target, /^input-from:/m, () => marker + ' ' + JSON.stringify(from) + '\ninput-from:');
+      if (!admit && original.split(/\r?\n/).includes(marker + ' ' + JSON.stringify(keep))) {
+        const inferred = [...keys.filter(who => who !== key), ...(model.on?.schedule ?? []).map(entry => 'outside: ' + entry.name), ...(model.on && 'workflow_dispatch' in model.on ? ['person'] : [])];
+        if (keep.every(who => inferred.includes(who)) && inferred.every(who => keep.includes(who))) {
+          this.patch(target, /^# de flow: inferred input-from [^\n]*\ninput-from:[^\n]*\n/m, () => '');
+        }
+      }
     }
     if (!model.on || keys.includes(key) === admit) return;
 
@@ -104,7 +121,7 @@ class DocumentSet {
     const pair = ['      - flow: ' + workflow, '        step: ' + stage];
     if (call < 0) {
       rows[on] = 'on:';
-      rows.splice(on + 1, 0, '  workflow_call:', '    from:', ...pair);
+      rows.splice(on + 1, 0, '  # de flow: inferred workflow_call', '  workflow_call:', '    from:', ...pair);
     } else if (openers < 0) {
       rows[call] = '  workflow_call:';
       rows.splice(call + 1, 0, '    from:', ...pair);
@@ -117,9 +134,12 @@ class DocumentSet {
       rows.splice(blockEnd(rows, openers, 4), 0, ...pair);
     } else if (keys.length === 1) {
       const onlyCallKey = Object.keys(model.on.workflow_call).length === 1;
-      const first = onlyCallKey ? call : openers;
+      const first = openers;
       rows.splice(first, blockEnd(rows, openers, 4) - first);
-      if (onlyCallKey && Object.keys(model.on).length === 1) rows[on] = 'on: {}';
+      if (onlyCallKey && rows[call - 1] === '  # de flow: inferred workflow_call') {
+        rows.splice(call - 1, 2);
+        if (Object.keys(model.on).length === 1) rows[on] = 'on: {}';
+      } else if (onlyCallKey) rows[call] = '  workflow_call: {}';
     } else {
       const end = blockEnd(rows, openers, 4);
       const entries = [];
@@ -151,7 +171,7 @@ class DocumentSet {
       const kept = rows.join('\n');
       if (!linking) return heading + kept;
       const clause = `- **hands to:** Open a card in ${to} (\`${to}\`). ${action.wait ? 'Wait for its result.' : 'Do not wait for it.'}\n\n`;
-      return heading + kept + clause;
+      return heading + kept + (kept && !kept.endsWith('\n') ? '\n' : '') + clause;
     });
   }
   route(workflow, edge, destination) {
@@ -194,6 +214,7 @@ class DocumentSet {
         for (let i = withAt + 1; i < last; i++) {
           if (rows[i].trim() && !rows[i].trimStart().startsWith('#') && !rows[i].startsWith('        '))
             break;
+          requireEdit(!rows[i].trimStart().startsWith('#'), 'move the comment in the with block before deleting the step');
           passed.push(rows[i]);
         }
       }
@@ -213,8 +234,23 @@ class DocumentSet {
     for (const edge of model.lines.filter((line) => line.kind === 'transition' && line.to === stage))
       this.route(workflow, edge, destination('result:' + edge.from + ':' + edge.label));
     for (const s of model.stages) {
-      if (s['feedback-to'] === stage)
-        this.field({ kind: 'back-to', workflow, stage: s.name, to: destination('return:' + s.name) });
+      if (s['feedback-to'] === stage) {
+        const to = destination('return:' + s.name);
+        const body = this.page(workflow).replaceAll('\r\n', '\n').split('\n');
+        const span = sections(body.join('\n')).find(part => part.name === s.name);
+        const clause = span && clauses(body.slice(span.start, span.end).join('\n')).find(c => c.key === 'feedback-to');
+        if (clause) {
+          const prefix = '`' + stage + '`';
+          requireEdit(clause.value.startsWith(prefix), 'review the return clause before rerouting it');
+          this.section(workflow, s.name, (_, heading, text) => {
+            const lines = text.split('\n');
+            const line = clauses(text).find(c => c.key === 'feedback-to');
+            lines[line.index] = '- **feedback-to:** `' + to + '`' + clause.value.slice(prefix.length);
+            return heading + lines.join('\n');
+          });
+        }
+        this.field({ kind: 'back-to', workflow, stage: s.name, to });
+      }
       if (s['on-result']?.some((item) => item.endsWith('=' + stage))) {
         const on = s['on-result'].map((item) => {
           const [result, to] = item.split('=');
@@ -276,17 +312,20 @@ class DocumentSet {
       });
     } else if (kind === 'how') {
       requireEdit(typeof action.text === 'string' && action.text.trim(), 'expected stage instructions');
+      const instructions = action.text.replace(/\r\n?/g, '\n');
+      const probe = sections('---\n---\n### `probe`\n' + instructions);
+      requireEdit(probe.length === 1 && !probe[0].openFence && !clauses(instructions).length, 'instructions contain a section heading, open fence or working clause', 'clauses');
       this.section(workflow, stage, (_, head, body) => {
         const kept = clauses(body).map(({ row }) => row + '\n');
         return (
           head +
           '\n' +
-          action.text.replace(/\r\n?/g, '\n') +
+          instructions +
           '\n\n' +
           kept.join('') +
           (kept.length ? '\n' : '')
         );
-      });
+      }, true);
     } else if (kind === 'link' || kind === 'unlink') this.link(action, state);
     else if (kind === 'delete') this.remove(action, model, state);
     else throw Error('unknown action');
@@ -310,7 +349,7 @@ export function batch({ pages, actions }) {
         if (text !== pages[path]) read({ path, text });
       }
     } catch (error) {
-      throw Error(index + ': ' + error.message);
+      throw Object.assign(Error(index + ': ' + error.message), { index, kind: error.kind ?? 'other' });
     }
   }
   return { pages: changedPages(pages, docs.pages) };
