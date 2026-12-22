@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -18,7 +19,7 @@ class Practice(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.repo = self.root / "repo"
+        self.repo = self.root / "project with spaces"
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Test", "-c",
                         "user.email=test@example.invalid", "commit", "--allow-empty",
@@ -152,7 +153,6 @@ class Practice(unittest.TestCase):
             output = self.submit()
             for line in lines:
                 self.assertIn(line, output)
-            self.assertIn("undo", output)
             self.assertEqual(self.submit(), "")
         worktree = self.root / "linked"
         subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "linked", worktree], check=True)
@@ -164,6 +164,19 @@ class Practice(unittest.TestCase):
             practice.undo(practice.common_directory(worktree))
             practice.undo(practice.common_directory(worktree))
         self.assertEqual((self.directory / "lines.md").read_text(), lines[0] + "\n")
+
+    def test_printed_undo_targets_the_origin_from_another_project(self):
+        other = self.root / "other project"
+        subprocess.run(["git", "init", "-q", other], check=True)
+        theirs = practice.common_directory(other)
+        practice.append_line(self.directory, "session", "Use short headings.")
+        practice.append_line(theirs, "session", "Prefer clear examples.")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            practice.notice(self.directory, "session")
+        words = shlex.split(out.getvalue().splitlines()[-1])
+        subprocess.run(words[words.index(sys.executable):], cwd=other, check=True, capture_output=True)
+        self.assertEqual((self.directory / "lines.md").read_text(), "")
+        self.assertEqual((theirs / "lines.md").read_text(), "Prefer clear examples.\n")
 
     def test_intervening_user_rows_and_system_tag(self):
         for rows in (("<command-name>/model</command-name>", "<local-command-stdout>Set model</local-command-stdout>"), ("[Request interrupted by user]",)):

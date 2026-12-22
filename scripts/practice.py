@@ -122,7 +122,7 @@ def notice(directory, session):
             item.setdefault("shown", []).append(session)
         replace(directory / "pending.json", json.dumps(notices))
         if own:
-            command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo"])
+            command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo", str(directory.resolve())])
             print("Tell the person about these newly added project practice lines:")
             print("\n".join(own))
             print("Undo the most recent project practice addition by running: " + command)
@@ -274,7 +274,7 @@ def main():
     action = sys.argv[1]
     if action == "undo":
         try:
-            undo(common_directory(os.getcwd()))
+            undo(Path(sys.argv[2]) if len(sys.argv) > 2 else common_directory(os.getcwd()))
         except Exception:
             print("Could not undo project practice.", file=sys.stderr)
             return 1
