@@ -142,9 +142,12 @@ export async function walkResultHelp({browser,check,editor,out}) {
         return frame.locator('.phase').last().locator('p').allTextContents();
       };
       const empty = await help('cut');
-      const expected = zh ? '「Documentation workflow」沒有定義結尾會有哪些結果：它做完，卡片就去「try」。'
-        : '“Documentation workflow” does not say which results it can end with: when it ends, the card goes to “try”.';
-      check(empty.length===1 && empty[0]===expected,name+' explains a waiting call without declared results');
+      const expected = zh ? '「Documentation workflow」沒有寫它會有哪些結果。'
+        : '“Documentation workflow” does not say how it can end.';
+      const done=frame.locator('.phase').last().locator('[data-arg=done]');
+      check(empty.length===1 && empty[0]===expected && await frame.locator('[data-arg=done] + .call-help').count()===1 &&
+        (await done.innerText()).includes(zh?'完成':'Done') && (await done.innerText()).includes('try'),
+        name+' explains a waiting call below the single default destination');
       const named = await help('try');
       check(named.length===1 && named[0].includes(zh?'這些名稱來自它的結尾':'The names come from its end'),name+' keeps waiting help for local results');
       const missing = await help('intent');

@@ -2,8 +2,23 @@ export function resultWord(name,T) {
   return name==='PASSED'?T('Passed'):name==='REJECTED'?T('Not passed'):name;
 }
 
+export function cardSources(from,titleOf,T) {
+  if(from.includes('any'))return T('Cards can come from any workflow');
+  if(!from.length)return T('Nothing opens a card here yet');
+  const person=from.includes('person');
+  const ids=new Set(from.filter(k=>k!=='person').map(k=>k.startsWith('outside:')?k:k.split('/')[0]));
+  const names=[...ids].map(id=>id.startsWith('outside:')?id.slice(8).trim():titleOf(id));
+  if(!names.length)return T('Cards come from {0}',T('a person'));
+  const last=names.pop();
+  const common=last.endsWith(' workflow') && names.every(name=>name.endsWith(' workflow'));
+  const list=names.length?T('{0} or {1}',names.map(name=>common?name.slice(0,-9):name).join(T(', ')),last):last;
+  return T('Cards come from {0}',person?T('{0}, or a person',list):list);
+}
+
 export const ZH = {
-    'What happens':'什麼情況','Cards come from {0}':'卡片來自{0}','{0} or {1}':'{0}或{1}','{0}, or a person':'{0}，或由人開卡',
+    'Condition':'條件','When it is not met, this step is skipped.':'條件不成立就跳過這一步。',
+    'Cards can come from any workflow':'任何流程都可以開卡過來','Nothing opens a card here yet':'目前沒有人或流程會開卡到這裡',
+    'What happens':'什麼情況','Cards come from {0}':'卡片來自 {0}','{0} or {1}':'{0} 或 {1}','{0}, or a person':'{0}，或由人開卡',
     'Step options':'步驟選項','Rename':'重新命名','One-line description':'一句話說明',
     'When it starts':'什麼時候開始','After {0}':'接在 {0} 後面','Only under a condition':'有條件才做',
     'Only if {0}':'{0}才做','Otherwise it is skipped':'不然就跳過','Remove condition':'拿掉條件',
@@ -19,7 +34,7 @@ export const ZH = {
     'When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.':'這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。',
     'No results listed: when it is done the card goes to “{0}”':'沒有另外列結果：做完就去「{0}」',
     'When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.':'「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。',
-    '“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.':'「{0}」沒有定義結尾會有哪些結果：它做完，卡片就去「{1}」。',
+    '“{0}” does not say how it can end.':'「{0}」沒有寫它會有哪些結果。',
     'Not passed, goes back':'沒通過，退回',
     'For example: not enough data':'例如：資料不夠',
     'from':'來自',', ':'、','→ {0} ({1})':'→ {0}（{1}）','{0} (not included here)':'{0}（未包含在這裡）',

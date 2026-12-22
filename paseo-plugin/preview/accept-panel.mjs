@@ -109,10 +109,25 @@ export async function walkPanel({browser,check,out}){
       await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
       await open('how');
       await f.locator('[data-field=how]').fill('Try a second example.');
-      await open('if');await open('how');
+      await open('if');
+      prove(await side.locator('[data-open=if] .lab').innerText()===(zh?'條件':'Condition') &&
+        await side.locator('[data-open=if] .field + small').innerText()===(zh?'條件不成立就跳過這一步。':'When it is not met, this step is skipped.'),'condition explains when a step is skipped');
+      await open('how');
       prove(await f.locator('[data-field=how]').inputValue()==='Try a second example.' && await side.locator('.part-card').count()===1,'instructions survive switching parts');
       await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
-      await step('scope');
+      for(const [workflow,id,source] of [
+        ['council','frame',zh?'任何流程都可以開卡過來':'Cards can come from any workflow'],
+        ['docs','claim',zh?'目前沒有人或流程會開卡到這裡':'Nothing opens a card here yet'],
+        ['learn','proposed',zh?'卡片來自 nightly pass，或由人開卡':'Cards come from nightly pass, or a person'],
+        ['plan','intent',zh?'卡片來自 Learning workflow，或由人開卡':'Cards come from Learning workflow, or a person'],
+        ['review','intake',zh?'卡片來自 Development workflow，或由人開卡':'Cards come from Development workflow, or a person'],
+        ['dev','scope',zh?'卡片來自 Planning、Learning 或 Review workflow，或由人開卡':'Cards come from Planning, Learning or Review workflow, or a person']
+      ]){
+        await f.locator('#flow').selectOption(workflow);
+        await step(id);
+        prove(await side.locator('.predecessor').innerText()===source && await f.locator('[data-act=start] .dim').textContent()===source,
+          workflow+' shows the same card sources in the panel and Start node');
+      }
       const from=await side.locator('.predecessor').innerText();
       prove(from.includes('Planning') && from.split('Learning').length===2 && from.includes('Review workflow') &&
         !from.includes('filed') && from.includes(zh?'由人開卡':'or a person') && (await part(f,'done').innerText()).includes(zh?'你同意後':'Once you agree'),'first step shows sources and a single approval');

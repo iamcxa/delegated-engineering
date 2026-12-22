@@ -1,5 +1,5 @@
 import {icon} from './icons.mjs';
-import {resultWord} from './words.mjs';
+import {cardSources,resultWord} from './words.mjs';
 import {workerText,resultTargets,extensionState} from './step-fields.mjs';
 
 export function stepPanel({s,flow,models,panel,host,extensions,locked,hostButtons,canUndo,
@@ -31,19 +31,9 @@ export function stepPanel({s,flow,models,panel,host,extensions,locked,hostButton
     ${hostButtons}</div>`;
   const metadata=edit && (part==='title'||part==='describe')?
     card(part,'file-text',T(part==='title'?'Rename':'One-line description'),part==='title'?field('title','Name',s.title):field('describe','What it does',s.what,true)):'';
-  function cardSources(){
-    const person=flow.from.includes('person');
-    const ids=new Set(flow.from.filter(k=>k!=='person').map(k=>k.split('/')[0]));
-    const names=[...ids].map(titleOf);
-    if(!names.length)return T('Cards come from {0}',person?T('a person'):T('nobody yet'));
-    const last=names.pop();
-    const common=last.endsWith(' workflow') && names.every(name=>name.endsWith(' workflow'));
-    const list=names.length?T('{0} or {1}',names.map(name=>common?name.slice(0,-9):name).join(T(', ')),last):last;
-    return T('Cards come from {0}',person?T('{0}, or a person',list):list);
-  }
-  const begins=i?T('After {0}',flow.allSteps[i-1].title):cardSources();
+  const begins=i?T('After {0}',flow.allSteps[i-1].title):cardSources(flow.from,titleOf,T);
   const condition=edit && part==='if'?card('if','funnel',T('Only under a condition'),
-    field('if','Runs only if',s.if??'')+remove('clear-if','Remove condition'))
+    field('if','Condition',s.if??'')+small(T('When it is not met, this step is skipped.'))+remove('clear-if','Remove condition'))
     :s.if?line(edit?'if':'','funnel',esc(T('Only if {0}',s.if))+small(T('Otherwise it is skipped'))):adds(add('if','Only under a condition'));
   const start=stage('log-in','When it starts','<div class="predecessor">'+esc(begins)+'</div>'+condition);
 
@@ -83,9 +73,8 @@ export function stepPanel({s,flow,models,panel,host,extensions,locked,hostButton
   const destination=next && !next.terminal?next.title:T('End');
   const help=T('Whoever does this step reports the result when it happens and the card goes that way.');
   const waiting=s.wait && s.calls;
-  const explanation=waiting?(called && !results.length
-    ? T('“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.',called.title,destination)
-    : T('When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.',titleOf(s.calls))):'';
+  const noAnswers=called && !results.length;
+  const callHelp=text=>'<p class="call-help">'+esc(text)+'</p>';
   const limitNames=[['',T('Not chosen yet')],['ask',T('Ask me')],['rethink',T('The lead agent decides')],['close-rejected',T('Stop this card')]];
   const returnSelect=`<label class="row">${T('Where to')}<select data-back aria-label="${T('Goes back to')}">${options([['',T(back?'Nowhere':'Choose a step')],...previous.map(x=>[x.id,T('Back to {0}',x.title)])],back??'')}</select></label>`;
   const rounds=draft('rounds')?.rounds??s.rounds??'';
@@ -122,9 +111,10 @@ export function stepPanel({s,flow,models,panel,host,extensions,locked,hostButton
       <small>${help}</small><label class="row">${T('Where to')}<select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),panel.dest??next?.id??'end')}</select></label>`+button('route',T('Add'));
     return card('result','circle-help',T('Add a result'),choose+(canReturn && panel.back?returnSelect:other),'Cancel');
   }
-  let routes=explanation?'<p class="call-help">'+esc(explanation)+'</p>':'';
+  let routes=waiting && !noAnswers?callHelp(T('When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.',titleOf(s.calls))):'';
   if(waiting && !called && !results.length)routes+='<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',destination))+'</p>';
   routes+=results.length?results.map(route).join(''):route({},0);
+  if(noAnswers)routes+=callHelp(T('“{0}” does not say how it can end.',called.title));
   if(back && !results.some(r=>r.key?.startsWith('return:')))routes+=route({name:'REJECTED',key:'return:'+s.id,extra:true},-1);
   const adding=edit && part==='result';
   const ask=edit && !s.gate?`<button class="part add-part" data-act="ask">${icon('plus')}${T('Ask me first')}</button>`:'';

@@ -1,4 +1,4 @@
-import {resultWord} from './words.mjs';
+import {cardSources,resultWord} from './words.mjs';
 
 export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, host, issues, flag, titleOf}) {
     const w = flow(), edit = !locked(), n = w.steps.length, H = 64, GAP = 50, W = phone() ? Math.min(300, innerWidth - 56) : 256;
@@ -43,8 +43,8 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
       return t.length ? `<span class="tags">${t.join('')}</span>` : '';
     };
     const on = (t, s) => S.panel && S.panel.t === t && S.panel.s === s ? ' on' : '';
-    const names = w.from.map(k => { if (k === 'person') return T('a person'); const [f] = k.split('/'); return titleOf(f); });
-    out += `<button class="pill${on('start')}" data-dc-id="start" data-act="start" style="left:${x}px;top:24px;width:${W}px"><b>${T('Start')}</b> <span class="dim">${esc(T('from {0}', [...new Set(names)].join(', ') || T('nobody yet')))}</span></button>`;
+    const sources=esc(cardSources(w.from,titleOf,T));
+    out += `<button class="pill${on('start')}" data-dc-id="start" data-act="start" title="${sources}" style="left:${x}px;top:24px;width:${W}px"><b>${T('Start')}</b> <span class="dim">${sources}</span></button>`;
     w.steps.forEach((s, i) => {
       const call = s.call && titleOf(s.call.to);
       out += `<button class="node${on('step', s.id)}${s.call ? ' call' : ''}${s.ask ? ' asks' : ''}${bad.some(b => b.s === s.id) ? ' flawed' : ''}" data-dc-id="step-${esc(s.id)}" data-act="step" data-arg="${esc(s.id)}" style="left:${x}px;top:${y(i)}px;width:${W}px;height:${H}px">${tags(s)}<b>${esc(s.title.trim() || T('Unnamed step'))}</b><span class="dim">${esc(call ? T('Hands to: {0}', call) + ' ↗' : s.excerpt || (s.filler ? '' : T('Nothing says how it is done.')))}</span></button>`;

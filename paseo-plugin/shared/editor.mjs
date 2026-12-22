@@ -8001,10 +8001,26 @@ var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d
 function resultWord(name2, T) {
   return name2 === "PASSED" ? T("Passed") : name2 === "REJECTED" ? T("Not passed") : name2;
 }
+function cardSources(from, titleOf, T) {
+  if (from.includes("any")) return T("Cards can come from any workflow");
+  if (!from.length) return T("Nothing opens a card here yet");
+  const person = from.includes("person");
+  const ids = new Set(from.filter((k) => k !== "person").map((k) => k.startsWith("outside:") ? k : k.split("/")[0]));
+  const names = [...ids].map((id) => id.startsWith("outside:") ? id.slice(8).trim() : titleOf(id));
+  if (!names.length) return T("Cards come from {0}", T("a person"));
+  const last = names.pop();
+  const common = last.endsWith(" workflow") && names.every((name2) => name2.endsWith(" workflow"));
+  const list = names.length ? T("{0} or {1}", names.map((name2) => common ? name2.slice(0, -9) : name2).join(T(", ")), last) : last;
+  return T("Cards come from {0}", person ? T("{0}, or a person", list) : list);
+}
 var ZH = {
+  "Condition": "條件",
+  "When it is not met, this step is skipped.": "條件不成立就跳過這一步。",
+  "Cards can come from any workflow": "任何流程都可以開卡過來",
+  "Nothing opens a card here yet": "目前沒有人或流程會開卡到這裡",
   "What happens": "什麼情況",
-  "Cards come from {0}": "卡片來自{0}",
-  "{0} or {1}": "{0}或{1}",
+  "Cards come from {0}": "卡片來自 {0}",
+  "{0} or {1}": "{0} 或 {1}",
   "{0}, or a person": "{0}，或由人開卡",
   "Step options": "步驟選項",
   "Rename": "重新命名",
@@ -8045,7 +8061,7 @@ var ZH = {
   "When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.": "這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。",
   "No results listed: when it is done the card goes to “{0}”": "沒有另外列結果：做完就去「{0}」",
   "When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.": "「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。",
-  "“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.": "「{0}」沒有定義結尾會有哪些結果：它做完，卡片就去「{1}」。",
+  "“{0}” does not say how it can end.": "「{0}」沒有寫它會有哪些結果。",
   "Not passed, goes back": "沒通過，退回",
   "For example: not enough data": "例如：資料不夠",
   "from": "來自",
@@ -8370,12 +8386,8 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
     return t.length ? `<span class="tags">${t.join("")}</span>` : "";
   };
   const on = (t, s) => S.panel && S.panel.t === t && S.panel.s === s ? " on" : "";
-  const names = w.from.map((k) => {
-    if (k === "person") return T("a person");
-    const [f] = k.split("/");
-    return titleOf(f);
-  });
-  out += `<button class="pill${on("start")}" data-dc-id="start" data-act="start" style="left:${x}px;top:24px;width:${W}px"><b>${T("Start")}</b> <span class="dim">${esc2(T("from {0}", [...new Set(names)].join(", ") || T("nobody yet")))}</span></button>`;
+  const sources = esc2(cardSources(w.from, titleOf, T));
+  out += `<button class="pill${on("start")}" data-dc-id="start" data-act="start" title="${sources}" style="left:${x}px;top:24px;width:${W}px"><b>${T("Start")}</b> <span class="dim">${sources}</span></button>`;
   w.steps.forEach((s, i) => {
     const call = s.call && titleOf(s.call.to);
     out += `<button class="node${on("step", s.id)}${s.call ? " call" : ""}${s.ask ? " asks" : ""}${bad.some((b) => b.s === s.id) ? " flawed" : ""}" data-dc-id="step-${esc2(s.id)}" data-act="step" data-arg="${esc2(s.id)}" style="left:${x}px;top:${y(i)}px;width:${W}px;height:${H}px">${tags(s)}<b>${esc2(s.title.trim() || T("Unnamed step"))}</b><span class="dim">${esc2(call ? T("Hands to: {0}", call) + " ↗" : s.excerpt || (s.filler ? "" : T("Nothing says how it is done.")))}</span></button>`;
@@ -8437,22 +8449,12 @@ function stepPanel({
       ${button2("del", T("Delete step"), s.id, locked || !i || s.terminal || !!s.cards, "text-action remove")}</div>` : ""}
     ${hostButtons}</div>`;
   const metadata = edit2 && (part === "title" || part === "describe") ? card(part, "file-text", T(part === "title" ? "Rename" : "One-line description"), part === "title" ? field("title", "Name", s.title) : field("describe", "What it does", s.what, true)) : "";
-  function cardSources() {
-    const person = flow.from.includes("person");
-    const ids = new Set(flow.from.filter((k) => k !== "person").map((k) => k.split("/")[0]));
-    const names = [...ids].map(titleOf);
-    if (!names.length) return T("Cards come from {0}", person ? T("a person") : T("nobody yet"));
-    const last = names.pop();
-    const common = last.endsWith(" workflow") && names.every((name2) => name2.endsWith(" workflow"));
-    const list = names.length ? T("{0} or {1}", names.map((name2) => common ? name2.slice(0, -9) : name2).join(T(", ")), last) : last;
-    return T("Cards come from {0}", person ? T("{0}, or a person", list) : list);
-  }
-  const begins = i ? T("After {0}", flow.allSteps[i - 1].title) : cardSources();
+  const begins = i ? T("After {0}", flow.allSteps[i - 1].title) : cardSources(flow.from, titleOf, T);
   const condition = edit2 && part === "if" ? card(
     "if",
     "funnel",
     T("Only under a condition"),
-    field("if", "Runs only if", s.if ?? "") + remove("clear-if", "Remove condition")
+    field("if", "Condition", s.if ?? "") + small(T("When it is not met, this step is skipped.")) + remove("clear-if", "Remove condition")
   ) : s.if ? line(edit2 ? "if" : "", "funnel", esc2(T("Only if {0}", s.if)) + small(T("Otherwise it is skipped"))) : adds(add("if", "Only under a condition"));
   const start = stage("log-in", "When it starts", '<div class="predecessor">' + esc2(begins) + "</div>" + condition);
   const copy = small(s.worktree ? T("in its own working copy") : "");
@@ -8497,7 +8499,8 @@ function stepPanel({
   const destination = next && !next.terminal ? next.title : T("End");
   const help = T("Whoever does this step reports the result when it happens and the card goes that way.");
   const waiting = s.wait && s.calls;
-  const explanation = waiting ? called && !results.length ? T("“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.", called.title, destination) : T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", titleOf(s.calls)) : "";
+  const noAnswers = called && !results.length;
+  const callHelp = (text) => '<p class="call-help">' + esc2(text) + "</p>";
   const limitNames = [["", T("Not chosen yet")], ["ask", T("Ask me")], ["rethink", T("The lead agent decides")], ["close-rejected", T("Stop this card")]];
   const returnSelect = `<label class="row">${T("Where to")}<select data-back aria-label="${T("Goes back to")}">${options2([["", T(back ? "Nowhere" : "Choose a step")], ...previous.map((x) => [x.id, T("Back to {0}", x.title)])], back ?? "")}</select></label>`;
   const rounds = draft("rounds")?.rounds ?? s.rounds ?? "";
@@ -8534,9 +8537,10 @@ function stepPanel({
       <small>${help}</small><label class="row">${T("Where to")}<select id="dest" aria-label="${T("Choose a step")}">${options2(targets(s.id), panel.dest ?? next?.id ?? "end")}</select></label>` + button2("route", T("Add"));
     return card("result", "circle-help", T("Add a result"), choose + (canReturn && panel.back ? returnSelect : other), "Cancel");
   }
-  let routes = explanation ? '<p class="call-help">' + esc2(explanation) + "</p>" : "";
+  let routes = waiting && !noAnswers ? callHelp(T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", titleOf(s.calls))) : "";
   if (waiting && !called && !results.length) routes += "<p>" + esc2(T("No results listed: when it is done the card goes to “{0}”", destination)) + "</p>";
   routes += results.length ? results.map(route).join("") : route({}, 0);
+  if (noAnswers) routes += callHelp(T("“{0}” does not say how it can end.", called.title));
   if (back && !results.some((r) => r.key?.startsWith("return:"))) routes += route({ name: "REJECTED", key: "return:" + s.id, extra: true }, -1);
   const adding = edit2 && part === "result";
   const ask = edit2 && !s.gate ? `<button class="part add-part" data-act="ask">${icon("plus")}${T("Ask me first")}</button>` : "";
