@@ -92,3 +92,38 @@ export async function walkTracing({browser,check,editor,out}) {
     } finally { await dense.close(); }
   }
 }
+
+export async function walkResultHelp({browser,check,editor,out}) {
+  for (const locale of ['en-US','zh-TW']) for (const canEdit of [true,false]) {
+    const zh = locale==='zh-TW';
+    const page = await mount(browser,{locale,theme:zh?'light':'dark',canEdit,editor});
+    const f = page.frameLocator('iframe');
+    const results = f.locator('.sec').filter({hasText:zh?'結果去哪':'Where results go'});
+    const open = id => f.locator('[data-act=step][data-arg="'+id+'"]').click();
+    const name = locale+(canEdit?' editable':' read-only');
+    const shot = async state => {
+      if (!canEdit || !out) return;
+      await results.evaluate(el=>el.scrollIntoView({block:'center'}));
+      await page.mouse.move(1,1);
+      await capture(page,out,'results-'+state+'-'+locale);
+    };
+    try {
+      await open('cut');
+      const text = await results.innerText();
+      check(text.includes(zh?'執行的人回報其中一個結果':'whoever does it reports one of these results') &&
+        text.includes(zh?'沒有另外列結果：做完就去「try」':'No results listed: when it is done the card goes to “try”'),name+' explains the default destination');
+      if (canEdit) check(await f.locator('#result').getAttribute('placeholder')===(zh?'例如：資料不夠':'For example: not enough data') &&
+        await f.locator('#result').getAttribute('aria-label')===(zh?'結果名稱':'Result name'),name+' example retains the accessible name');
+      await shot('empty');
+      await open('try');
+      check((await results.innerText()).includes(zh?'沒通過，退回':'Not passed, goes back'),name+' explains the feedback return');
+      await shot('named');
+      await f.locator('#flow').selectOption('dev');
+      await open('review');
+      const waiting = await results.innerText();
+      check(waiting.includes(zh?'這些名稱來自「Review workflow」的結尾':'These names come from the end of “Review workflow”') &&
+        !waiting.includes(zh?'沒通過，退回':'Not passed, goes back'),name+' distinguishes a called workflow answer');
+      await shot('waiting');
+    } finally { await page.close(); }
+  }
+}

@@ -180,6 +180,11 @@ export function mountWorkflowEditor(element, host) {
     if (!s) return '';
     const answers=s.wait && models[s.calls]?models[s.calls].results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:'',answer:true})):[];
     const i = flow.allSteps.indexOf(s), next = flow.allSteps[i+1];
+    const results = [...s.results,...answers];
+    const resultName = r => esc(r.name)+(r.key?.startsWith('return:') ? ' <span class="dim">'+T('Not passed, goes back')+'</span>' : '');
+    const resultHelp = '<p>'+T('When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.')+'</p>'+
+      (s.wait && s.calls ? '<p>'+esc(T('These names come from the end of “{0}”',models[s.calls]?.title??s.calls))+'</p>' : '')+
+      (!results.length ? '<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',next && !next.terminal ? next.title : T('End')))+'</p>' : '');
     const who=workerText(s,f=>models[f]?.title??f,T);
     const ext=host.kind==='paseo' && s.steps?.length?section('Extensions',s.steps.map(join=>'<div>'+esc(extensionState(join,base.extensions?.[workflow]??(base.extensions?[]:undefined),T))+'</div>').join('')):'';
     if (panel.t === 'add') return head(T('Add a step'), T('Between {0} and {1}',s.title,next?.title ?? T('End'))) +
@@ -196,7 +201,7 @@ export function mountWorkflowEditor(element, host) {
       section('What it does',esc(s.what||'—'))+section('How it is done','<div style="white-space:pre-wrap">'+esc(s.how)+'</div>')+
       section('Skills',(s.skills??[]).map(k=>{const name=typeof k==='string'?k:k.skill;return '<div>'+esc(name)+(k.if?' · '+esc(k.if):'')+skillMark(name)+'</div>';}).join('')||'—')+
       (s.if?section('Runs only if',esc(s.if)):'')+ext+section('Hands to another workflow',esc(models[s.calls]?.title??s.calls??T('Not handed over')))+section('Who does it (set by Spacedock)',esc(who))+
-      section('Where results go',s.results.map(r=>esc(r.name)+' → '+esc(stepName(r.to))).join('<br>')||T('No stated results. The card goes to the next step.'))+
+      section('Where results go',resultHelp+results.map(r=>resultName(r)+' → '+esc(r.to?stepName(r.to):T('Not chosen yet'))).join('<br>'))+
       section('When it goes wrong',esc([s['feedback-to'],s.rounds,s['on-limit']].filter(Boolean).join(' · ')||'—'));
     return head(s.title,T('Step {0}',i+1)) + fb + (s.cards?button('cards',T('Show the card'),s.id):'') +
       `<fieldset style="border:0;padding:0;margin:0" ${locked()?'disabled':''}>` + field('title','Name',s.title) + field('describe','What it does',s.what,true) + field('how','How it is done',s.how,true) +
@@ -206,8 +211,8 @@ export function mountWorkflowEditor(element, host) {
           Object.keys(models[s.calls]?.inputs??s.with??{}).map(k=>`<label class="field">${esc(T('What the new card gets ({0})',k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join(''):''))
       +
       section('Who does it (set by Spacedock)',esc(who)) +
-      section('Where results go',[...s.results,...answers].map(r=>`<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([['',T('Choose a step')],...resultTargets(flow,s,r).map(x=>[x.terminal?'end':x.id,x.terminal?T('End'):x.title])],r.to)}</select>${button('unroute','×',r.name)}</label>`).join('') +
-        `<div class="row wrap"><input class="mini" id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('Result name')}"><select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),next?.id??'end')}</select>${button('route',T('Add a result'),'',false,'s')}</div>`) +
+      section('Where results go',resultHelp+results.map(r=>`<label class="row res"><span class="grow">${resultName(r)}</span>→<select data-result="${esc(r.name)}">${options([['',T('Choose a step')],...resultTargets(flow,s,r).map(x=>[x.terminal?'end':x.id,x.terminal?T('End'):x.title])],r.to)}</select>${button('unroute','×',r.name)}</label>`).join('') +
+        `<div class="row wrap"><input class="mini" style="flex-basis:100%" id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('For example: not enough data')}"><select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),next?.id??'end')}</select>${button('route',T('Add a result'),'',false,'s')}</div>`) +
       section('',`<label class="check"><input type="checkbox" data-gate ${s.gate?'checked':''}>${T('Ask me before the card goes on')}</label>`) +
       field('if','Runs only if',s.if??'') + ext +
       section('When it goes wrong',
