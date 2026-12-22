@@ -532,3 +532,18 @@ for (const [lost, blind] of [[true, false], [false, true], [true, true]]) {
     assert.deepEqual([session.draft, session.canSave], [[], false]);
   });
 }
+
+test('undoing a new return line also removes its dependent limit without writing the page', async t => {
+  const { session, root, press, pick } = await opened(t, fivePages);
+  const before = await pages(root);
+  session.openFlow('dev', 'build');
+  await pick('fail-to', 'scope');
+  await pick('rounds', '3');
+  await pick('on-limit', 'ask');
+  await press('draft-expand');
+  await press('undo-2');
+  assert.deepEqual(session.draft.map(action => action.kind), ['back-to', 'rounds']);
+  await press('undo-0');
+  assert.deepEqual([session.draft, session.canSave], [[], false]);
+  assert.deepEqual(await pages(root), before);
+});
