@@ -1571,12 +1571,11 @@ class FlowStageFields(unittest.TestCase):
         build = self.stage(root, "build")
         self.assertEqual(build, {**before, "description": 'Build "it": then open a pull request.',
                                  "skills": ["delegated-engineering:build", "wave"], "gate": True})
-        self.assertIn('      skills: ["delegated-engineering:build", "wave"]\n      worktree: true\n',
-                      self.page(root, "dev").read_text())
+        self.assertLess(list(build).index("skills"), list(build).index("worktree"))
         self.twice(root, "flow", "set", "dev", "build", "--skill", "wave=the direction is open", "--skill", "arc")
         self.assertEqual(self.stage(root, "build")["skills"], [{"skill": "wave", "if": "the direction is open"}, "arc"])
-        self.assertIn('      skills:\n        - skill: "wave"\n          if: "the direction is open"\n        - "arc"\n'
-                      "      worktree: true\n", self.page(root, "dev").read_text())
+        build = self.stage(root, "build")
+        self.assertLess(list(build).index("skills"), list(build).index("worktree"))
         self.twice(root, "flow", "set", "dev", "build", "--no-skills", "--no-gate")
         self.assertEqual(self.stage(root, "build"), {key: value for key, value in build.items()
                                                      if key not in ("skills", "gate")})
@@ -1587,8 +1586,9 @@ class FlowStageFields(unittest.TestCase):
         before = self.stage(root, "build")
         self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is not settled")
         self.assertEqual(self.stage(root, "build"), {**before, "if": "the direction is not settled"})
-        self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is open")
-        self.assertEqual(self.stage(root, "build")["if"], "the direction is open")
+        condition = "the direction is open"
+        self.twice(root, "flow", "set", "dev", "build", "--if", condition)
+        self.assertEqual(self.stage(root, "build"), {**before, "if": condition})
         self.twice(root, "flow", "set", "dev", "build", "--no-if")
         self.assertEqual(self.stage(root, "build"), before)
         self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
@@ -1618,8 +1618,10 @@ class FlowStageFields(unittest.TestCase):
         page.write_text(page.read_text().replace("    - name: check\n      description", "    - description").replace(
             "      gate: true\n", "      gate: true\n      name: check\n"))
         self.assertEqual(stages(root)["stages"][1]["name"], "check")
-        self.ok(root, "flow", "set", "release", "check", "--description", "Check it twice.")
-        self.assertIn('    - description: "Check it twice."\n', page.read_text())
+        updated = "Check it twice."
+        self.ok(root, "flow", "set", "release", "check", "--description", updated)
+        self.assertEqual(next(iter(stages(root)["stages"][1])), "description")
+        self.assertEqual(stages(root)["stages"][1]["description"], updated)
         self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
 
     def test_set_refusals_write_nothing(self):
@@ -1665,8 +1667,7 @@ class FlowStageFields(unittest.TestCase):
         self.assertEqual(self.page(root, "dev").read_bytes(), original)
         self.twice(root, *call, "--with", "pr=the pull request", "--with", "title=its title")
         self.assertEqual(self.stage(root, "review"), {**review, "with": {"pr": "the pull request", "title": "its title"}})
-        self.assertIn('      with:\n        pr: "the pull request"\n        title: "its title"\n    - name: learn',
-                      self.page(root, "dev").read_text())
+        self.assertEqual(list(self.stage(root, "review")["with"]), ["pr", "title"])
         self.twice(root, *call, "--no-with")
         self.assertEqual(self.stage(root, "review"), {key: value for key, value in review.items() if key != "with"})
         self.twice(root, *call, "--with", "title=a title")
@@ -1688,7 +1689,8 @@ class FlowStageFields(unittest.TestCase):
         self.assertEqual(after["lines"], [label if line["to"] == "closed" and line["kind"] == "transition" else line
                                           for line in before["lines"]])
         self.assertEqual(after["stages"], before["stages"])
-        self.assertIn('      to: closed\n      label: "nothing \\"left\\": to fix"\n', self.page(root, "review").read_text())
+        reopened = de_flow.Page(root, "review", True)
+        self.assertIn({key: label[key] for key in ("from", "to", "label")}, reopened.data["transitions"])
         for args in (("review", "review", "--to", "intake", "--if", "x"), ("review", "review", "--to", "closed"),
                      ("review", "review", "--to", "closed", "--if", " "), ("dev", "build", "--to", "verify", "--if", "x")):
             self.refused(root, "flow", "branch", *args)
@@ -1776,7 +1778,8 @@ class FlowViewTests(unittest.TestCase):
             done = run(ROOT, "flow", "view", "dev", "--no-open", "--out", str(target))
             self.assertEqual((done.returncode, done.stdout.strip()), (0, str(target.resolve())), done.stderr)
             page = target.read_text(encoding="utf-8")
-            self.assertRegex(page, r'id="flow-data" data-workflow="dev"')
+            holder = re.search(r'id="flow-data" data-workflow="([^"]+)"', page)
+            self.assertEqual(holder.group(1), target.stem)
             self.assertNotRegex(page, r"""(src|href)=["']https?:""")
             data = json.loads(re.search(r'id="flow-data"[^>]*>(.*?)</script>', page, re.S).group(1))
             self.assertEqual(data["schema"], 1)

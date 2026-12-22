@@ -9,7 +9,7 @@ de flow view dev --no-open --out dev.html
 
 The page writes nothing. An edit is a draft; the draft bar lists it as the exact command lines (`de flow loop dev verify --back-to build`) with a copy button. Run the lines in the project folder. `?theme=dark` or `?theme=light` picks the colours; with neither, the browser's choice.
 
-## Data in: `de flow show --json`, schema 1
+## Data in: `de flow show --json <workflow>`, schema 1
 
 ```
 { "schema": 1, "workflows": [ <workflow> ], "unreadable"?: [{ "path", "line" }] }

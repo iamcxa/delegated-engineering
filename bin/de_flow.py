@@ -35,7 +35,7 @@ their fields, and its lines (order, feedback-to, transition). It writes nothing.
 An argument that is not a folder but names a page docs/<workflow>/README.md prints that
 workflow alone.
 
-  --json   print the same as data: {"schema": 1, "workflows": [{"name", "path", "stages", "lines"}]}, with the
+  --json   print the same as data: {"workflows": [{"name", "path", "stages", "lines"}]} (selecting one workflow adds "schema": 1), with the
            input and output fields a page holds as further keys of its workflow; a stage
            with feedback-to whose section holds a `- **feedback-to:**` bullet also carries
            "tell", the sentence of that bullet, unless the bullet is the one `loop --back-to`

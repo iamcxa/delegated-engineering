@@ -509,3 +509,26 @@ test('a missing tool leaves the editor without write controls', async () => {
     assert.deepEqual([count('flow-no-tool'), count('draft-save'), count('graph'), session.canSave], [1, 0, 0, false]);
   }
 });
+
+for (const [lost, blind] of [[true, false], [false, true], [true, true]]) {
+  test(`a redrawn return line settles after save (lost reply ${lost}, failed reread ${blind})`, async t => {
+    const { server } = await opened(t, fivePages);
+    let down = false;
+    const { session, pick, press } = await screen({
+      read: () => down ? Promise.reject(new Error('offline')) : server.read(),
+      save: async (actions, digests) => {
+        const done = await server.save(actions, digests);
+        down = blind;
+        if (lost) throw new Error('lost');
+        return done;
+      },
+    });
+    session.openFlow('dev', 'verify');
+    await pick('fail-to', 'scope');
+    await pick('fail-to', 'build');
+    await press('draft-save');
+    down = false;
+    if (blind) await press('flow-retry');
+    assert.deepEqual([session.draft, session.canSave], [[], false]);
+  });
+}
