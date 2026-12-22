@@ -29,3 +29,10 @@ test('rounds preserves the exact digits of large JSON integers', () => {
   const data = readShown('{"schema":1,"workflows":[{"stages":[{"rounds":900719925474099312345}]}]}');
   assert.equal(data.workflows[0].stages[0].rounds, '900719925474099312345');
 });
+
+test('only positive integer tokens on stages become rounds counts', () => {
+  const text = '{"schema":1,"workflows":[{"inputs":{"rounds":false},"stages":[{"rounds":"3"},{"rounds":0},{"rounds":2.5},{"rounds":-3},{"rounds":900719925474099312345}]}]}';
+  const [flow] = readShown(text).workflows;
+  assert.equal(flow.inputs.rounds, false);
+  assert.deepEqual(flow.stages, [{}, {}, {}, {}, {rounds: '900719925474099312345'}]);
+});

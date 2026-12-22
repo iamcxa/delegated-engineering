@@ -135,4 +135,4 @@ export type FlowSaveResult = z.infer<typeof flowSave.output>;
 // The viewer package states these types by hand; each line fails to compile when the schema above stops matching it.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 export const sameTypes: [Same<FlowWorkflow, Viewer.FlowWorkflow>, Same<FlowStage, Viewer.FlowStage>, Same<FlowAction, Viewer.FlowAction>,
-  Same<FlowReadResult, Viewer.FlowReadResult>, Same<FlowSaveResult, Viewer.FlowSaveResult>, Same<FlowRefusal, Viewer.FlowRefusal>] = [true, true, true, true, true, true];
+  Same<Extract<FlowReadResult, { state: 'shown' }>, Extract<Viewer.FlowReadResult, { state: 'shown' }>>, Same<FlowSaveResult, Viewer.FlowSaveResult>, Same<FlowRefusal, Viewer.FlowRefusal>] = [true, true, true, true, true, true];

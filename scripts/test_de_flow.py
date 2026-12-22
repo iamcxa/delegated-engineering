@@ -195,7 +195,7 @@ class FlowShow(unittest.TestCase):
 
     def test_keep_going_json_carries_tell_only_from_a_written_bullet(self):
         section = "\n### `verify`\n\n- **feedback-to:** "
-        default = de_flow.clause_text("feedback-to", "build", "verify", None)[len("- **feedback-to:** "):]
+        default = "`build`: work rejected at `verify` goes back here."
         for stored in ("original", "2"):
             field = DEV.replace("      feedback-to: build\n", f"      feedback-to: build\n      tell: {stored}\n")
             pages = {"none": field, "default": field + section + default + "\n", "written": field + section + "`build`: written\n"}
@@ -422,7 +422,9 @@ class FlowShow(unittest.TestCase):
             self.refuses_in_process(root)
 
 
-NO_SPACEDOCK = {**os.environ, "PATH": "/nonexistent"}
+NODE_BIN = tempfile.TemporaryDirectory()
+Path(NODE_BIN.name, "node").symlink_to(shutil.which("node"))
+NO_SPACEDOCK = {**os.environ, "PATH": NODE_BIN.name}
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
@@ -1288,8 +1290,8 @@ class FlowRoute(unittest.TestCase):
     project = FlowShow.project
 
     def derived(self, root, stage):
-        page = de_flow.Page(root, "release", False)
-        return de_flow.routes_of(page.states, page.data.get("transitions", []), stage)
+        page = de_flow.parse_page((root / "docs/release/README.md").read_text(), "docs/release/README.md")[1]
+        return de_flow.routes_of(page["states"], page.get("transitions", []), stage)
 
     def routes(self, stage, page=ROUTED):
         root = self.project(release=page)
@@ -1689,8 +1691,8 @@ class FlowStageFields(unittest.TestCase):
         self.assertEqual(after["lines"], [label if line["to"] == "closed" and line["kind"] == "transition" else line
                                           for line in before["lines"]])
         self.assertEqual(after["stages"], before["stages"])
-        reopened = de_flow.Page(root, "review", True)
-        self.assertIn({key: label[key] for key in ("from", "to", "label")}, reopened.data["transitions"])
+        reopened = de_flow.parse_page((root / "docs/review/README.md").read_text(), "docs/review/README.md")[1]
+        self.assertIn({key: label[key] for key in ("from", "to", "label")}, reopened["transitions"])
         for args in (("review", "review", "--to", "intake", "--if", "x"), ("review", "review", "--to", "closed"),
                      ("review", "review", "--to", "closed", "--if", " "), ("dev", "build", "--to", "verify", "--if", "x")):
             self.refused(root, "flow", "branch", *args)

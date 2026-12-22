@@ -6,14 +6,8 @@ export { LIMITS, LIMIT_LONG };
 export const flowName = (name: string) => FLOW_NAMES[name] ?? name;
 export const flowHasName = (name: string) => name in FLOW_NAMES;
 export const flowSummary = (flow: FlowWorkflow) => FLOW_SUMMARY[flow.name] ?? flow.description ?? '頁面沒寫這個流程做什麼';
-// The display names a page writes as `title:` on a stage; filled from each reading, so every place that names a step by its id shows the page's name.
-const PAGE_TITLES = new Map<string, string>();
-export function rememberTitles(flows: FlowWorkflow[]) {
-  PAGE_TITLES.clear();
-  for (const flow of flows) for (const stage of flow.stages) if (stage.title?.trim()) PAGE_TITLES.set(`${flow.name}/${stage.name}`, stage.title.trim());
-}
-export const stageName = (flow: string, stage: string) => PAGE_TITLES.get(`${flow}/${stage}`) ?? STAGE_NAMES[`${flow}/${stage}`] ?? stage;
-export const stageHasName = (flow: string, stage: string) => PAGE_TITLES.has(`${flow}/${stage}`) || `${flow}/${stage}` in STAGE_NAMES;
+export const stageName = (flow: string, stage: string, page?: FlowWorkflow) =>
+  page?.stages.find(s => s.name === stage)?.title?.trim() || STAGE_NAMES[`${flow}/${stage}`] || stage;
 export const resultWord = (word: string) => RESULT_WORDS[word] ?? word;
 export const moveWord = (label: string) => MOVE_WORDS[label] ?? label;
 export const atWord = (at: string | undefined) => (at ? AT_WORDS[at] ?? at : '');
@@ -29,11 +23,11 @@ export function skillsOf(stage: FlowStage): FlowSkill[] {
   return (stage.skills ?? []).map(entry => (typeof entry === 'string' ? { name: entry } : { name: entry.skill, ...(entry.if ? { if: entry.if } : {}) }));
 }
 
-export function openerWord(who: string) {
+export function openerWord(who: string, flows: FlowWorkflow[] = []) {
   if (who in OPENER_WORDS) return OPENER_WORDS[who];
   if (who.startsWith('outside: ')) return who.slice('outside: '.length);
   const [flow, stage] = who.split('/');
-  return stage ? `${flowName(flow)}（${stageName(flow, stage)}）` : who;
+  return stage ? `${flowName(flow)}（${stageName(flow, stage, flows.find(f => f.name === flow))}）` : who;
 }
 function fromText(flow: FlowWorkflow) {
   const openers = flow['input-from'];
@@ -57,7 +51,7 @@ export const uncapped = (stage: FlowStage) => stage['feedback-to'] !== undefined
 
 export function graphOf(flow: FlowWorkflow): Graph {
   const names = flow.stages.map(stage => stage.name);
-  const title = (stage: string) => stageName(flow.name, stage);
+  const title = (stage: string) => stageName(flow.name, stage, flow);
   const terminalAt = flow.stages.findIndex(stage => stage.terminal === true);
   const end = terminalAt < 0 ? undefined : flow.stages[terminalAt];
   const moves = flow.lines.filter(line => line.kind === 'transition');
@@ -93,7 +87,7 @@ export function graphOf(flow: FlowWorkflow): Graph {
       backs.push({ to, fail, text: `${fail} → 回到${title(to)}`, short: `${fail} → ${title(to)}`, side: gate ? 'right' : 'left', kind: 'loop', rounds: stage.rounds, onLimit: stage['on-limit'], limitTo });
     }
     return [{
-      id: stage.name, stage, index, kind: kindOf(stage), title: title(stage.name), raw: !stageHasName(flow.name, stage.name),
+      id: stage.name, stage, index, kind: kindOf(stage), title: title(stage.name), raw: !stage.title?.trim() && !(`${flow.name}/${stage.name}` in STAGE_NAMES),
       summary: STAGE_SUMMARY[`${flow.name}/${stage.name}`] ?? stage.description ?? '', pass,
       noNext: leaving.length > 0 && !leaving.some(move => move.to === after), backs, skips,
       moves: leaving.map(move => ({ to: move.to, label: move.label ?? '' })),
@@ -112,7 +106,7 @@ export function graphOf(flow: FlowWorkflow): Graph {
 export type Trouble = { tone: 'warn' | 'gate' | 'loop' | 'none'; icon: string; head: string; lines: string[]; fix?: boolean };
 export function troubleOf(graph: Graph, step: Step): Trouble {
   const { stage } = step;
-  const title = (name: string) => stageName(graph.flow.name, name);
+  const title = (name: string) => stageName(graph.flow.name, name, graph.flow);
   const loop = step.backs.find(back => back.kind === 'loop');
   if (loop && uncapped(stage)) {
     return { tone: 'warn', icon: 'warn', head: `${loop.fail}時重做次數沒有上限`, fix: true,
@@ -298,7 +292,7 @@ export function handoffsOf(flows: FlowWorkflow[]): Handoff[] {
     if (!stage.calls || !names.has(stage.calls)) return [];
     const back = stage.wait ? (stage['on-result'] ?? []).map(pair => pair.split('=')).find(([, target]) => target !== 'next') : undefined;
     return [{ from: flow.name, stage: stage.name, to: stage.calls, wait: stage.wait === true,
-      ...(stage.wait ? { back: back ? `回來：${resultWord(back[0])} → 回到${stageName(flow.name, back[1])}` : '結果回來' } : {}) }];
+      ...(stage.wait ? { back: back ? `回來：${resultWord(back[0])} → 回到${stageName(flow.name, back[1], flow)}` : '結果回來' } : {}) }];
   }));
 }
 export type BoardLine = { pts: Pt[]; kind: 'wait' | 'nowait' | 'back'; label: string; note: string; at: Pt };
@@ -322,7 +316,7 @@ export function boardOf(flows: FlowWorkflow[], size: { cw: number; ch: number; g
   const slot = (key: string) => { used[key] = (used[key] ?? 0) + 1; return used[key] - 1; };
   for (const hand of handoffsOf(flows)) {
     const a = cell[hand.from], b = cell[hand.to];
-    const label = stageName(hand.from, hand.stage), note = hand.wait ? '等結果' : '不等';
+    const label = stageName(hand.from, hand.stage, flows.find(f => f.name === hand.from)), note = hand.wait ? '等結果' : '不等';
     const kind = hand.wait ? 'wait' : 'nowait';
     if (a && b && a.row === b.row && a.col !== b.col) {
       const top = a.row * (ch + gy), right = a.col < b.col;

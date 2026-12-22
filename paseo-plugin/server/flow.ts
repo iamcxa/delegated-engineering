@@ -1,3 +1,4 @@
+import { parseListing } from '../shared/workflow-core/read-shown.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -44,12 +45,6 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
 }
 
 export const flowArguments = (action: FlowAction) => operationArgs(action);
-
-// A rounds value is carried as its digits: a JSON number loses them above 2^53.
-function digits(this: unknown, key: string, value: unknown, context?: { source?: string }) {
-  if (key !== 'rounds') return value;
-  return typeof value === 'number' ? context?.source ?? String(value) : null;
-}
 
 // The tool's refusal sentence stays on the server: the screen gets only which kind it was.
 // Each row is one whole refusal line of the tool and the actions that can draw it.
@@ -157,7 +152,7 @@ export class FlowTool {
     }
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project };
-    const listed = flowShown.parse(JSON.parse(shown.stdout, digits));
+    const listed = flowShown.parse(parseListing(shown.stdout));
     const underDocs = ({ path }: { path: string }) => /^docs\/[^/]+\/README\.md$/.test(path) && !path.startsWith('docs/../');
     const workflows = listed.workflows.filter(underDocs);
     const unreadable = listed.unreadable.filter(underDocs).map(({ path, line }) => {

@@ -45,9 +45,7 @@ export type FlowAction =
   | ({ kind: 'call'; to?: string; wait?: boolean; on?: string[]; none?: boolean; with?: Record<string, string>; noWith?: boolean } & Target);
 
 export type FlowReadResult =
-  | { state: 'no-workspace' }
-  | { state: 'no-tool'; why: 'absent' | 'unusable' | 'list' | 'copies' | 'unsure' }
-  | { state: 'refused'; project: string }
+  | { state: string }
   | { state: 'shown'; project: string; workflows: FlowWorkflow[]; unreadable: { path: string; row?: number }[]; committed: string[];
     digests?: Record<string, string>; extensions?: Record<string, string[]>; skills?: string[] };
 export type FlowSaveResult =

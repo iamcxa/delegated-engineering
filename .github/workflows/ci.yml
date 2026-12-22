@@ -23,6 +23,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20.19.6
       - name: Install Spacedock
         env:
           SPACEDOCK_VERSION: 0.28.1
@@ -108,7 +111,7 @@ jobs:
               extensions/adr/*) adr=true ;;
               watcher/watcher) watcher=true; plugin=true ;;
               watcher/*) watcher=true ;;
-              bin/de_watch.py) map=true; plugin=true ;;
+              bin/de|bin/de_flow.py|bin/de_watch.py) map=true; plugin=true ;;
               bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
               product-map/cli/*|product-map/lib/*) map=true; blueprint=true; panes=true ;;
               product-map/*) map=true; blueprint=true ;;
