@@ -100,7 +100,7 @@ function section(page, stage, strict = false) {
   if (!matches.length) return '';
   return page.split('\n').slice(matches[0].start, matches[0].end).join('\n');
 }
-const instructions = 'Write here what a worker does in this stage and what it hands on.';
+export const instructions = 'Write here what a worker does in this stage and what it hands on.';
 export function write({ path, text, action }) {
   if (!validName(action.workflow) || path !== 'docs/' + action.workflow + '/README.md')
     no('workflow path mismatch');
@@ -310,8 +310,11 @@ function edit(page, a) {
       if (i < 0) block.forEach((line) => insert(end, line));
       else if (q(s.with) !== q(a.with)) {
         replaces.set(i, block);
-        for (let j = i + 1; j < end; j++) {
-          if (!rows[j].trim() || rows[j].trimStart().startsWith('#')) continue;
+        for (let j = i + 1; j < rows.length; j++) {
+          if (!rows[j].trim()) continue;
+          if (/^ {8,}#/.test(rows[j])) no('move the comment in the with block before changing the hand-off');
+          if (j >= end) break;
+          if (rows[j].trimStart().startsWith('#')) continue;
           if (!/^        /.test(rows[j])) break;
           replaces.set(j, []);
         }

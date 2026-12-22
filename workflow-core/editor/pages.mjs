@@ -1,4 +1,4 @@
-import { read, sections, clauses } from '../writer/document.mjs';
+import { read, sections, clauses, instructions } from '../writer/document.mjs';
 import { batch } from '../writer/actions.mjs';
 
 export const pathOf = workflow => 'docs/' + workflow + '/README.md';
@@ -25,10 +25,12 @@ export function workflowOf(pages, workflow, marks = {}) {
       const [name,to]=pair.split('=');words.push(name);destinations.set(name,{to:to==='next'?next:to,key:'answer:'+s.name+':'+name});
     }
     const routes=[...new Set(s.results??words)].map(name=>({name,...destinations.get(name)}));
-    const how=body.filter((_,i)=>!working.has(i)).join('\n').trim();
+    const prose=body.filter((_,i)=>!working.has(i)).join('\n').trim();
+    const filler = prose === instructions;
+    const how = filler ? '' : prose;
     const firstSentence=how.replace(/^#+\s+/,'').split(/(?<=[.!?])\s|(?<=[。！？])|\n/)[0]?.trim();
     return { ...s, id: s.name, title: s.title || s.name, what: s.description || '',
-      how, excerpt:s.description || firstSentence, ask:s.gate,
+      how, filler, excerpt:s.description || firstSentence, ask:s.gate,
       results: routes.map(r => ({ ...r, to: terminal && r.to === terminal ? 'end' : r.to })),
       call: s.calls ? {to: s.calls} : null, cards: marks[s.name]?.total, blocked: marks[s.name]?.blocked };
   });

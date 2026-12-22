@@ -172,3 +172,13 @@ test('editing a page preserves its scalar end', () => {
   const pages = { [page]: initial[page].replace('stages:', 'end: archived\nstages:') };
   assert.ok(batch({ pages, actions: [act('title', { text: 'Check' })] }).pages[page].includes('\nend: archived\n'));
 });
+
+test('moving or dropping a hand-off refuses an attached comment, even after the last input', () => {
+  const linked = batch({pages:initial, actions:[act('link',{to:'target', with:{name:'value'}})]}).pages;
+  for(const hand of [null,'start']) {
+    for(const text of [linked[page].replace('      with:', '      with:\n        # belongs to the input'), linked[page].replace(/(        name: [^\n]+)/, '$1\n        # keep this explanation')]) {
+      assert.notEqual(text,linked[page]);
+      assert.throws(()=>batch({pages:{...linked,[page]:text},actions:[act('delete',{routes:{'order:start':'done'},hand})]}), /comment/);
+    }
+  }
+});

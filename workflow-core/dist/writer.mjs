@@ -432,8 +432,11 @@ function edit(page, a) {
       if (i < 0) block.forEach((line) => insert(end, line));
       else if (q(s.with) !== q(a.with)) {
         replaces.set(i, block);
-        for (let j = i + 1; j < end; j++) {
-          if (!rows[j].trim() || rows[j].trimStart().startsWith("#")) continue;
+        for (let j = i + 1; j < rows.length; j++) {
+          if (!rows[j].trim()) continue;
+          if (/^ {8,}#/.test(rows[j])) no("move the comment in the with block before changing the hand-off");
+          if (j >= end) break;
+          if (rows[j].trimStart().startsWith("#")) continue;
           if (!/^        /.test(rows[j])) break;
           replaces.set(j, []);
         }
@@ -714,7 +717,7 @@ var DocumentSet = class {
       this.field({ kind: "call", workflow, stage, to: state.calls, wait: true, on });
     } else if (label === "REJECTED" && state["feedback-to"] && !matches.length) {
       requireEdit(to != null, "choose where a rejected card returns");
-      this.field({ kind: "back-to", workflow, stage, to });
+      this.rerouteReturn(workflow, state, to);
     } else if (matches.length && to != null) this.route(workflow, matches[0], to);
     else if (matches.length) {
       this.item(workflow, "transitions", transitions.indexOf(matches[0]), (rows) => {
@@ -739,6 +742,23 @@ var DocumentSet = class {
         return rows;
       });
     }
+  }
+  rerouteReturn(workflow, state, to) {
+    const stage = state["feedback-to"];
+    const body = this.page(workflow).replaceAll("\r\n", "\n").split("\n");
+    const span = sections(body.join("\n")).find((part) => part.name === state.name);
+    const clause = span && clauses(body.slice(span.start, span.end).join("\n")).find((c) => c.key === "feedback-to");
+    if (clause) {
+      const prefix = "`" + stage + "`";
+      requireEdit(clause.value.startsWith(prefix), "review the return clause before rerouting it");
+      this.section(workflow, state.name, (_, heading, text) => {
+        const lines = text.split("\n");
+        const line = clauses(text).find((c) => c.key === "feedback-to");
+        lines[line.index] = "- **feedback-to:** `" + to + "`" + clause.value.slice(prefix.length);
+        return heading + lines.join("\n");
+      });
+    }
+    this.field({ kind: "back-to", workflow, stage: state.name, to });
   }
   remove(action, model, state) {
     const { workflow, stage, routes, hand } = action;
@@ -765,11 +785,12 @@ var DocumentSet = class {
       const passed = [];
       if (withAt >= 0) {
         passed.push("      " + rows[withAt].slice(6));
-        for (let i = withAt + 1; i < last; i++) {
+        for (let i = withAt + 1; i < rows.length; i++) {
+          if (i >= last && !rows[i].startsWith("        ") && rows[i].trim()) break;
           if (rows[i].trim() && !rows[i].trimStart().startsWith("#") && !rows[i].startsWith("        "))
             break;
           requireEdit(!rows[i].trimStart().startsWith("#"), "move the comment in the with block before deleting the step");
-          passed.push(rows[i]);
+          if (i < last) passed.push(rows[i]);
         }
       }
       this.link({ kind: "unlink", workflow, stage }, state);
@@ -790,20 +811,7 @@ var DocumentSet = class {
     for (const s of model.stages) {
       if (s["feedback-to"] === stage) {
         const to = destination("return:" + s.name);
-        const body = this.page(workflow).replaceAll("\r\n", "\n").split("\n");
-        const span = sections(body.join("\n")).find((part) => part.name === s.name);
-        const clause = span && clauses(body.slice(span.start, span.end).join("\n")).find((c) => c.key === "feedback-to");
-        if (clause) {
-          const prefix = "`" + stage + "`";
-          requireEdit(clause.value.startsWith(prefix), "review the return clause before rerouting it");
-          this.section(workflow, s.name, (_, heading, text) => {
-            const lines = text.split("\n");
-            const line = clauses(text).find((c) => c.key === "feedback-to");
-            lines[line.index] = "- **feedback-to:** `" + to + "`" + clause.value.slice(prefix.length);
-            return heading + lines.join("\n");
-          });
-        }
-        this.field({ kind: "back-to", workflow, stage: s.name, to });
+        this.rerouteReturn(workflow, s, to);
       }
       if (s["on-result"]?.some((item) => item.endsWith("=" + stage))) {
         const on = s["on-result"].map((item) => {

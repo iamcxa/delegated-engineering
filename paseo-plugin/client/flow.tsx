@@ -22,7 +22,7 @@ export function FlowPanel({workspaceId}:PluginWorkspacePanelProps){
         const mark=flow[card.stage]??={total:0,blocked:0,cards:[]};
         mark.cards.push({slug:card.slug,title:card.title,blocked:card.stalled===true});mark.total++;if(card.stalled)mark.blocked++;
       }
-      editor=mountWorkflowEditor(holder.current,{snapshot,draftKey:workspaceId,kind:'paseo',language:navigator.language,canEdit:true,
+      editor=mountWorkflowEditor(holder.current,{snapshot,draftKey:snapshot.projectKey,kind:'paseo',language:navigator.language,canEdit:true,
         initialWorkflow:snapshot.pages['docs/dev/README.md']?'dev':undefined,runMarks,reload,
         save:({base,actions}:{base:typeof snapshot;actions:Record<string,unknown>[]})=>rpc.current.apply({workspaceId,base:base.pages,actions})});
     };

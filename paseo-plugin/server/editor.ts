@@ -19,7 +19,7 @@ export async function editorSnapshot(project:string) {
       if(/^stages:/m.test(text.split(/\r?\n---[ \t]*\r?\n/)[0]))pages[path]=text;
     }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
   }
-  return {version:hash(JSON.stringify(pages)),pages};
+  return {projectKey:hash(root),version:hash(JSON.stringify(pages)),pages};
 }
 
 export async function applyPages(de:string,root:string,originals:Record<string,string|null>,actions:Record<string,unknown>[]){

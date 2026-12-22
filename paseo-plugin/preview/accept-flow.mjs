@@ -4,7 +4,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 import {batch} from '../../workflow-core/dist/writer.mjs';
@@ -66,6 +66,10 @@ try {
       if(width===1280)await inner.locator('[data-act=step][data-arg=verify]').click();
       await shot.screenshot({path:join(out,`paseo-steps-${theme}-${width}.png`)});
       if(width===390){await inner.locator('[data-act=step][data-arg=verify]').click();await shot.screenshot({path:join(out,`paseo-step-panel-${theme}-390.png`)});await inner.locator('[data-act=close]').click();}
+      if(width<760)await inner.locator('[data-act=more]').click();
+      await inner.locator('[data-act=all]').click();
+      await inner.locator('.fcard').first().waitFor();
+      await shot.screenshot({path:join(out,`paseo-project-workflows-${theme}-${width}.png`)});
       if(process.env.FLOW_DESIGN){
         await shot.goto('file://'+join(process.env.FLOW_DESIGN,'de.html'));
         if(theme==='dark' && !(await shot.locator('html').getAttribute('class')).includes('dark'))await shot.locator('[data-act=s-dark]').click();
@@ -74,10 +78,33 @@ try {
       await context.close();
     }
   }
+  await page.setViewportSize({width:1180,height:900});
+  await act('all').click();
+  check(await f.locator('.flows').evaluate(el=>el.scrollWidth<=el.clientWidth && [...el.querySelectorAll('.fcard>.dim')].every(summary=>summary.clientHeight<=2*parseFloat(getComputedStyle(summary).lineHeight)+1)),'project workflows wrap and their summaries fit two lines at 1180');
+  const offline=join(folder,'offline.html');
+  const view=spawnSync(de,['flow','view','dev',folder,'--out',offline,'--no-open'],{encoding:'utf8'});
+  assert.equal(view.status,0,view.stderr);
+  const reader=await ctx.newPage();await reader.goto(pathToFileURL(offline).href);
+  const readonly=reader.frameLocator('iframe');
+  await readonly.locator('[data-act=step][data-arg=verify]').click();
+  check(await readonly.locator('.side h2').innerText()==='verify' && await readonly.locator('[data-act=save]').count()===0,'de flow view opens read-only from a local file');
+  await reader.close();await page.setViewportSize({width:1280,height:900});
   // Start with an actually empty project. All writes below use the same plugin RPC.
   await rm(join(folder,'docs'),{recursive:true,force:true});await page.reload();
   await f.locator('.empty').waitFor();
-  if(out)await page.screenshot({path:join(out,'paseo-empty-light-1280.png')});
+  if(out){
+    for(const width of [1280,390])for(const theme of ['light','dark']){
+      const context=await browser.newContext({locale:width===390?'zh-TW':'en-US',viewport:{width,height:900},colorScheme:theme});
+      const shot=await context.newPage();await shot.goto(url);await shot.frameLocator('iframe').locator('.empty').waitFor();
+      await shot.screenshot({path:join(out,`paseo-empty-${theme}-${width}.png`)});
+      if(process.env.FLOW_DESIGN){
+        await shot.goto(pathToFileURL(join(process.env.FLOW_DESIGN,'de-empty.html')).href);
+        if(theme==='dark' && !(await shot.locator('html').getAttribute('class')).includes('dark'))await shot.locator('[data-act=s-dark]').click();
+        await shot.screenshot({path:join(out,`paseo-empty-mock-${theme}-${width}.png`)});
+      }
+      await context.close();
+    }
+  }
   const make=async(title,first)=>{
     await act('new').click();await f.locator('[data-new=title]').fill(title);await f.locator('[data-new=first]').fill(first);
     await act('create').click();await f.locator('.phead').filter({hasText:first}).waitFor();
@@ -86,7 +113,9 @@ try {
   const plan='plan-work',ship='ship-work', first='read-request';
   const fileOf=name=>join(folder,'docs',name,'README.md');
   const pair=async()=>Object.fromEntries(await Promise.all([plan,ship].map(async name=>['docs/'+name+'/README.md',await readFile(fileOf(name),'utf8')])));
-  const created=await pair();check(Object.values(created).every(t=>t.includes('terminal: true')),'empty project saves two new workflow pages');
+  const created=await pair();
+  check(await f.locator('[data-field=how]').inputValue()==='' && await f.locator('[data-act=step]>.dim').first().innerText()==='' && created['docs/ship-work/README.md'].includes('Write here what a worker does') && await act('save').isDisabled(),'untouched instructions have an empty field, blank card and original bytes');
+  check(Object.values(created).every(t=>t.includes('terminal: true')),'empty project saves two new workflow pages');
   const compareSave=async(actions,label)=>{
     const before=await pair(), want=batch({pages:before,actions}).pages;
     await saved();const after=await pair();
