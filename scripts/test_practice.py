@@ -171,12 +171,13 @@ class Practice(unittest.TestCase):
         theirs = practice.common_directory(other)
         practice.append_line(self.directory, "session", "Use short headings.")
         practice.append_line(theirs, "session", "Prefer clear examples.")
+        before = (theirs / "lines.md").read_text()
         with contextlib.redirect_stdout(io.StringIO()) as out:
             practice.notice(self.directory, "session")
         words = shlex.split(out.getvalue().splitlines()[-1])
         subprocess.run(words[words.index(sys.executable):], cwd=other, check=True, capture_output=True)
         self.assertEqual((self.directory / "lines.md").read_text(), "")
-        self.assertEqual((theirs / "lines.md").read_text(), "Prefer clear examples.\n")
+        self.assertEqual((theirs / "lines.md").read_text(), before)
 
     def test_intervening_user_rows_and_system_tag(self):
         for rows in (("<command-name>/model</command-name>", "<local-command-stdout>Set model</local-command-stdout>"), ("[Request interrupted by user]",)):
