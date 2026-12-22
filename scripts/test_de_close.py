@@ -233,8 +233,9 @@ class CloseTests(unittest.TestCase):
         self.assertEqual((self.practice / 'lines.md').read_text(), '')
         self.assertEqual(json.loads((self.practice / 'pending.json').read_text()), [])
         self.assertTrue(self.archived('blocked'))
-        self.assertTrue(append_line(self.practice, 'a-person', 'Record the outcome.'))
-        self.assertEqual((self.practice / 'lines.md').read_text(), 'Record the outcome.\n')
+        correction = 'Record the outcome.'
+        self.assertTrue(append_line(self.practice, 'a-person', correction))
+        self.assertEqual((self.practice / 'lines.md').read_text().splitlines(), [correction])
 
     def test_inline_plan_commit_does_not_push_the_code_branch(self):
         plan = self.root / 'docs/plan'
