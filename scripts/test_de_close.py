@@ -237,6 +237,20 @@ class CloseTests(unittest.TestCase):
         self.assertTrue(append_line(self.practice, 'a-person', correction))
         self.assertEqual((self.practice / 'lines.md').read_text().splitlines(), [correction])
 
+    def test_uncommitted_anchor_is_checked_after_sentence_validation(self):
+        anchor = self.task('pending-anchor', 'Practice: Two sentences. Another sentence.', commit=False)
+        self.assertNotEqual(self.close('pending-anchor').returncode, 0)
+        self.assertFalse(self.practice.exists())
+        anchor.write_text(anchor.read_text().replace('Two sentences. Another sentence.', 'Take notes.'))
+        self.assertNotEqual(self.close('pending-anchor').returncode, 0)
+        self.save(self.dev)
+        self.assertEqual(self.close('pending-anchor').returncode, 0)
+        self.assertTrue(self.archived('pending-anchor'))
+        missing = self.task('missing-disk', 'Practice: Take notes.')
+        missing.unlink()
+        self.assertNotEqual(self.close('missing-disk').returncode, 0)
+        self.assertFalse(self.archived('missing-disk'))
+
     def test_inline_plan_commit_does_not_push_the_code_branch(self):
         plan = self.root / 'docs/plan'
         plan.mkdir()
@@ -277,7 +291,8 @@ class CloseTests(unittest.TestCase):
         unrelated.write_text('Other writer')
         self.git(plan, 'add', 'unrelated.md')
         self.task('first', 'Practice: Record the outcome.', archived=True)
-        self.task('retry', 'Practice: Take notes.\nAgain: Record the outcome.\nChange: docs/dev/README.md | Add a line.', mapped=True)
+        line = 'Take notes.'
+        self.task('retry', f'Practice: {line}\nAgain: Record the outcome.\nChange: docs/dev/README.md | Add a line.', mapped=True)
         # Exercise close's orchestration independently of Node (which is tested in de_map.test.mjs).
         def write_map(*_):
             map_path.write_text('{"state": "evidence-observed"}')
@@ -296,7 +311,10 @@ class CloseTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 de_close.close(ROOT, ['retry'])
             hook.unlink()
-            self.assertEqual(de_close.close(ROOT, ['retry']), 0)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(de_close.close(ROOT, ['retry']), 0)
+            # reader: de close's printed undo command is executed by the shell
+            command = next(line[6:] for line in output.getvalue().splitlines() if line.startswith('Undo: '))
             head = self.git(plan, 'rev-parse', 'HEAD')
             self.assertEqual(de_close.close(ROOT, ['retry']), 0)
         self.assertEqual((self.snapshot(self.practice), self.snapshot(learn), self.git(learn, 'rev-parse', 'HEAD')), before)
@@ -305,6 +323,11 @@ class CloseTests(unittest.TestCase):
         self.assertEqual(self.git(plan, 'diff', 'HEAD', '--', 'blueprint/map.json'), '')
         self.assertEqual(self.git(plan, 'diff', '--cached', '--name-only'), 'unrelated.md')
         self.assertEqual(self.git(plan, 'rev-parse', 'HEAD'), head)
+        from practice import append_line
+        append_line(self.practice, 'other', 'Another line.')
+        subprocess.run(shlex.split(command), check=True)
+        self.assertEqual((self.practice / 'lines.md').read_text().splitlines(), ['Another line.'])
+        self.assertIn(line, (self.practice / 'undone.md').read_text().splitlines())
 
     def test_map_push_is_retried_even_when_commit_already_exists(self):
         plan = self.workflow('plan')

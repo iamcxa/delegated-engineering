@@ -212,21 +212,25 @@ def close_locked(plugin_root, options, directory, root):
         raise ValueError(f"Cannot find task {slug}")
     if field(front(card), "status") != "learn":
         raise ValueError("Task must be at learn")
-    problem = anchor_missing(f"docs/dev/{slug}", dev, slug, True)
-    if problem:
-        raise ValueError(problem)
     anchor = dev / slug / "learning.md"
+    if anchor.is_file():
+        line, again, change = practice_fields(anchor.read_text())
+    problem = anchor_missing(f"docs/dev/{slug}", dev, slug, True)
     committed = git(dev, "show", f"HEAD:./{slug}/learning.md")
     if not anchor.is_file() or anchor.read_text().strip() != committed:
         raise ValueError(f"Commit {anchor} before closing")
+    if problem:
+        raise ValueError(problem)
     line, again, change = practice_fields(committed)
     # Resolve the earlier task before any effects.
     if again:
         previous = earlier_tasks(dev, slug, again)
         learn_dir, _ = resolve(root, "docs/learn", "de close")
         record = proposal_record(learn_dir, again, [*previous, slug], change)
-    added = bool(line and practice.append_line(directory, f"close:{slug}", line, from_close=True))
-    proposal_action = write_proposal(root, record) if again else None
+    if line:
+        practice.append_line(directory, f"close:{slug}", line, from_close=True)
+    if again:
+        write_proposal(root, record)
     waiting = []
     if re.search(r"^map:", front(card), re.M):
         plan, backend = resolve(root, "docs/plan", "de close")
@@ -246,11 +250,14 @@ def close_locked(plugin_root, options, directory, root):
     if not archived:
         print(f"After correcting the guard refusal, rerun de close {slug}.", file=sys.stderr)
     if code == 0 and archived:
-        if added:
-            print(f"Practice added: {line}")
-            print(f"Undo: {practice.undo_command(directory)}")
-        if proposal_action:
-            print(f"{proposal_action} proposal: {record[1]}")
+        if line:
+            if line in practice.read(directory / "lines.md").splitlines():
+                print(f"Practice in force: {line}")
+                print(f"Undo: {practice.undo_command(directory, line)}")
+            elif line in practice.read(directory / "undone.md").splitlines():
+                print(f"Practice undone: {line}")
+        if again:
+            print(f"Proposal: {record[1]}")
         for slice_card in waiting:
             print(f"Waiting for the owner to try: {slice_card['id']} | {slice_card['text']}")
     return code or (0 if archived else 1)

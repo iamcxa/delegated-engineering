@@ -166,7 +166,8 @@ const RANK = ['not-started', 'in-progress', 'agent-observed', 'evidence-observed
 const SYNC_USAGE = `Usage: de blueprint sync --map <map-file> --cards <task-card-dir> [--task <slug>] [--apply] [--service <url>]
 
 Reads every task card in the folder (and its _archive) whose frontmatter has map: [card-id, ...] and works
-out the state of each linked Blueprint leaf card from the task's records:
+out the state of each linked Blueprint leaf card from the task's records. Archived tasks with verdict: rejected
+are excluded; a slice linked only to dropped tasks keeps its state:
   stage scope                                 -> not-started
   unmerged stage build, verify, review, learn or done -> in-progress
   pr: pr-merge:N, a "Walk:" criterion is not walked, or the scope has none
@@ -226,6 +227,7 @@ const WALK_NONE = /^(?:[-*] )?Walk: none \(\s*\S.*\)$/
 function taskRecord(slug, path) {
   const yaml = taskDocument(path, true)
   if (!yaml?.has('map')) return null
+  if (path.split(/[\\/]/).includes('_archive') && String(yaml.get('verdict') ?? '').trim().toLowerCase() === 'rejected') return null
   const ids = mapIds(yaml)
   const text = readFileSync(path, 'utf8')
   const scopeLines = (sectionOf(text, /^Scope$/)[0] ?? '').split(/\r?\n/)
@@ -237,7 +239,7 @@ function taskRecord(slug, path) {
   // see docs/adr/0019-what-a-person-can-meet-is-done-only-after-they-try-it.md
   const verify = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
   const ownVerdicts = verify.split('\n').filter(line => /^Verdict:/.test(line))
-  const verdicts = ownVerdicts.length ? ownVerdicts : verify.split('\n').filter(line => /^- DONE:.*\bVerdict:/.test(line))
+  const verdicts = ownVerdicts.length ? ownVerdicts : verify.split('\n').filter(line => /^- DONE:.*\bVerdict:/.test(line) && !(/\bPASSED\b/.test(line) && /\bREJECTED\b/.test(line)))
   const passed = verdicts.length > 0 && verdicts.every(line => /\bVerdict: PASSED\b/.test(line) && !/\bREJECTED\b/.test(line))
   const merged = /^pr-merge:\d+$/.test(String(yaml.get('pr') ?? '').trim())
   const tried = String(yaml.get('captain_tried') ?? '').trim() === 'yes'
@@ -358,7 +360,7 @@ async function sync(args) {
     }
     const preview = await blueprint('edit', `--card=${id}`, `--state=${task.state}`)
     if (preview.code) {
-      failed.push(`  ${id}: ${preview.out.error}`)
+      failed.push(`  ${id}: ${preview.out.error}${preview.out.next ? `\n  ${preview.out.next}` : ''}`)
       continue
     }
     if (preview.out.unchanged) {
@@ -369,7 +371,7 @@ async function sync(args) {
     const line = judge(state.from)
     if (!line) continue
     const written = await blueprint('edit', `--card=${id}`, `--state=${task.state}`, `--revision=${revision}`, '--apply')
-    if (written.code) failed.push(`  ${id}: ${written.out.error}`)
+    if (written.code) failed.push(`  ${id}: ${written.out.error}${written.out.next ? `\n  ${written.out.next}` : ''}`)
     else {
       changes.push(line)
       if (task.state === 'agent-observed') waiting.push({ id, text: card.text.replace(/\s+/g, ' ') })

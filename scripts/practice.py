@@ -96,8 +96,29 @@ def append_line(directory, session, line, *, from_close=False):
         return True
 
 
-def undo(directory):
+def undo(directory, line=None):
     with locked(directory):
+        if line is not None:
+            current = read(directory / "lines.md").splitlines()
+            if line not in current:
+                print("That project practice line is not in force.")
+                return
+            current.remove(line)
+            previous = directory / "previous.md"
+            if previous.exists():
+                before = read(previous).splitlines()
+                if line in before:
+                    before.remove(line)
+                    replace(previous, "".join(item + "\n" for item in before))
+                else:
+                    previous.unlink()
+            undone = set(read(directory / "undone.md").splitlines())
+            undone.add(line)
+            replace(directory / "undone.md", "".join(item + "\n" for item in sorted(undone)))
+            replace(directory / "lines.md", "".join(item + "\n" for item in current))
+            replace(directory / "pending.json", json.dumps([notice for notice in pending(directory) if notice["line"] != line]))
+            print("Removed the project practice line.")
+            return
         previous = directory / "previous.md"
         if not previous.exists():
             print("No project practice addition to undo.")
@@ -115,8 +136,11 @@ def undo(directory):
         print("Undid the latest project practice addition.")
 
 
-def undo_command(directory):
-    return shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo", str(directory.resolve())])
+def undo_command(directory, line=None):
+    args = [sys.executable, "-B", str(Path(__file__).resolve()), "undo", str(directory.resolve())]
+    if line is not None:
+        args.append(line)
+    return shlex.join(args)
 
 
 def notice(directory, session):
@@ -282,7 +306,7 @@ def main():
     action = sys.argv[1]
     if action == "undo":
         try:
-            undo(Path(sys.argv[2]) if len(sys.argv) > 2 else common_directory(os.getcwd()))
+            undo(Path(sys.argv[2]) if len(sys.argv) > 2 else common_directory(os.getcwd()), sys.argv[3] if len(sys.argv) > 3 else None)
         except Exception:
             print("Could not undo project practice.", file=sys.stderr)
             return 1

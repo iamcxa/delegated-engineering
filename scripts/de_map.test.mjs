@@ -467,10 +467,11 @@ test('standalone verdict takes precedence and older inline verdicts must unambig
   const scope = '## Scope\nWalk: none (internal)\n## Stage Report: verify\n'
   f.task('inline.md', merged + '[s-nowalk]', scope + '- DONE: Checked the head; Verdict: PASSED, evidence kept.\n')
   f.task('both.md', merged + '[s-nowalk-run]', scope + '- DONE: Verdict: PASSED or REJECTED on its own line\n')
+  f.task('mixed.md', merged + '[s-idle]', scope + '- DONE: Verdict: PASSED or REJECTED\n- DONE: Verdict: PASSED\n')
   f.task('rejected.md', merged + '[s-badwalk]', scope + 'Verdict: REJECTED\n- DONE: Verdict: PASSED\n')
   f.task('passed.md', merged + '[s-tried]', scope + 'Verdict: PASSED\n- DONE: Verdict: REJECTED\n')
   assert.equal(f.sync('--apply').status, 0)
-  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk', 's-tried'].map(f.state), ['evidence-observed', 'in-progress', 'in-progress', 'evidence-observed'])
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk', 's-tried', 's-idle'].map(f.state), ['evidence-observed', 'in-progress', 'in-progress', 'evidence-observed', 'evidence-observed'])
 })
 
 test('unmerged tasks and malformed walk declarations sync in progress while prose does not block', async t => {
@@ -486,4 +487,13 @@ test('unmerged tasks and malformed walk declarations sync in progress while pros
   const result = f.sync('--task', 'prose', '--apply', '--close-summary')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), [{ id: 's-badwalk', text: 's-badwalk' }])
+})
+
+test('archived rejected tasks do not affect linked slices', async t => {
+  const f = await syncScratch(t, { 's-idle': 'agent-observed' })
+  mkdirSync(join(f.cards, '_archive'))
+  f.task('_archive/dropped.md', 'status: done\nverdict: rejected\nmap: [s-nowalk, s-idle]')
+  f.task('finished.md', 'status: done\npr: pr-merge:9\nmap: [s-nowalk]', '## Scope\nWalk: none (internal)\n## Stage Report: verify\nVerdict: PASSED\n')
+  assert.equal(f.sync('--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-idle'].map(f.state), ['evidence-observed', 'agent-observed'])
 })
