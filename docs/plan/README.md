@@ -35,26 +35,41 @@ stages:
 
 # Planning workflow
 
-Architecture decision records (ADRs) are core to this workflow. Not every plan owes an ADR. One is owed when a ruling goes against an ADR in force, or sets a direction later work must respect that no ADR covers. A decision an ADR in force already settles is applied as `Precedent: ADR <n> — 「<Words line>」` and not asked again; a ruling that governs only this plan stays on its card; authority, a gate approval, a merge, an outward action, an irreversible change and money are always asked. At every gate the first officer follows `delegated-engineering:decision-records`.
+Architecture decision records (ADRs) are core to this workflow. Not every plan owes an ADR. One is owed when a ruling goes against an ADR in force, or sets a direction later work must respect that no ADR covers. A decision an ADR in force already settles is applied as `Precedent: ADR <n> — 「<Words line>」` and not asked again; a ruling that governs only this plan stays on its card. Authority, gates and hard stops remain governed by PROTOCOL.md and the decision-records skill. At every gate the first officer follows `delegated-engineering:decision-records`.
 
 A repository adopts this file as `docs/plan/README.md`. One plan takes one goal from the Captain's words to a few small tasks that can each be built and accepted alone. `intent` and `cut` are the first officer's own work with him; `try` is dispatched to a fresh worker. What binds: PROTOCOL.md at the plugin root.
+
+## Who decides what
+
+**Ask the Captain:**
+
+- Every product question that needs his decision, including the answers and approvals required by design-align.
+- At the start, after restating what he wants, one question confirming the scope and limits. This is not a gate; his answer covers the later local planning work below.
+- Before touching data in a shared environment or building a shared component he has not been told about.
+- Outward actions, money, live data, releases and anything that cannot be undone. Hard stops, narrowing and the signing package at `try` still need his answer under the existing rules.
+
+**The first officer decides and acts without asking:**
+
+- Draw the wireframe or mock-up when the design-align answers for that step are settled, and show it to him after the director's pass.
+- Run a local preview or trial and show him the result.
+- Choose what to do next, how to split the work, how to try it and which model to use within MODELS.md. Tell him in plain words what you decided when you report the next result.
 
 ## Stages
 
 ### `intent`
 
-The first officer restates what he wants. Questions about what to build are as many as alignment needs. There is no gate at `intent`, and no separate confirmation is asked there. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
+The first officer restates what he wants and asks the start question under Who decides what, satisfying PROTOCOL 4. Questions about what to build are as many as alignment needs. With his answer, the first officer may cut the plan and dispatch scratch tests of untried contracts before the signing package is approved at `try`. Build starts only after approval of the signing package and the relevant development scope.
 
 - **Inputs:** his words. Before intent read ADRs in force with `delegated-engineering:read-adr`; apply each relevant ruling as `Precedent: ADR <n> — 「<Words line>」`. Engage `delegated-engineering:shape` for Jobs-to-be-Done and The Mom Test.
 - **Outputs:** `## Intent` in the plan: the outcome in his words with where and when he said them; for whom and the example he gave; what he would do or see to say yes; the bound (time, cost, deadline) or "he set none"; what he does not want. Trace each statement to his words.
 - **Good:** questions about his situation and what happened.
-- **Bad:** a process question, a hypothetical "would you want", a solution, a data model or a date.
+- **Bad:** a hypothetical "would you want", a solution, a data model or a date.
 
 ### `cut`
 
 The goal is cut into the fewest tasks that each ship something he can accept. A milestone is one context (one result he understands, discusses and accepts in one look): one development task, one pull request and one acceptance, even when it changes different code.
 
-- **Inputs:** the intent. A milestone a person already made on Blueprint is taken as one identified context, under the same one-task default and Split rule. A record is owed for a ruling that goes against an ADR in force, or for a direction later work must respect that no ADR covers (`delegated-engineering:decision-records`). Approval of something irreversible, money or an outward action is always asked and owes no ADR by itself. Engage `shape` for the Shape Up pitch and opportunity solution tree.
+- **Inputs:** the intent. A milestone a person already made on Blueprint is taken as one identified context, under the same one-task default and Split rule. A record is owed for a ruling that goes against an ADR in force, or for a direction later work must respect that no ADR covers (`delegated-engineering:decision-records`). Approval of something irreversible, money or an outward action owes no ADR by itself. Engage `shape` for the Shape Up pitch and opportunity solution tree.
 - **Outputs:** the pitch’s problem, appetite, solution, rabbit holes and no-gos. List owed ADRs on the plan card above `## Tasks`, each by its ruling and short title with no number, and assign each to exactly one task. Before the next gate is presented, the first officer records each owed ADR on the plan card: the ruling, its short title, his words and the task that will write it. The file lands in that task's build, at the latest before its merge. That task carries `ADR: <short title>`, copied verbatim into its development card scope. A task that owes none carries no `ADR:` line. In `## Tasks`, each task has the result it delivers, how it is proved, and what it waits for; each also with `Inputs:`, `Outputs:`, `Crosses:` and one `Contract:` line per boundary in `Crosses:` as the development page's `scope` stage defines them (and `Order:` across more than one place); a context too large for one task is split only through a `Split:` line with the size reason. Where a screen is involved, or anything else has to be seen to be judged, align it with `delegated-engineering:design-align`, as the plan skill says at `Cut`. Each task that builds that design carries its `Design:` line and its `Look:` line (`Look: <type family and weights>; <colour token names>; <breakpoints>`, tokens by name, never a literal hex), both copied verbatim into its development card scope. Above the task list, write one `Try: <criterion>` line for each yes-line of the intent, and two hand-off lines: `Handoff: direction -> <task slug>` (the task after which the main path first runs end to end) and `Handoff: outcome -> <last task slug>`. Write the `Handoff:` lines, and each `Try:` line as `Walk: user | <criterion>`, into the `## Scope` of the first task when a `Handoff:` line names it, so the scope he approves already holds them; for a later task write them into its entry under `## Tasks`. A `Try:` line goes to every task a `Handoff:` line names.
 - **Shortest path:** Before the tasks are tried or shown to him, the first officer writes three lines on the plan card above the task list, against the plan's end point: `Shortest path:` (the fewest tasks, in the order that reaches the end point), `Does not touch:` (what the cut leaves alone on purpose) and `Why not shorter:` (which task could be dropped or which order would be shorter, and why the end point would then not be reached); the lines are committed before the plan is set to `try`.
 - **Split:** each extra task for the same context carries its own `Split: <task> | <why it cannot be one>` line on the plan card, beside `Shortest path:`, `Does not touch:` and `Why not shorter:`; the reason is one of: an order that must ship first, a risk he approves apart, or a size verify cannot hold.
@@ -86,7 +101,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 - **Set to `try`:** after the committed stage report, every plan, with a guess or without, is set to `try` with `spacedock status --workflow-dir <dir> --set <slug> status=try` and committed.
 - **Dispatch:** only when the tasks hold a guess, the first officer runs `echo "Run the guesses in the plan's tasks (delegated-engineering:try). Model: <model>. Report your Tried: and Failed: lines in your final message; never edit, commit or push the card." | spacedock dispatch build --workflow-dir <dir> --entity-path <card> --stage try --checklist-file - --stamp`. The first officer launches the worker on a model of another family than his own and names it as `<model>`; nothing checks the family, a known limit.
 - **Outputs:** the worker reports its `Tried:` and `Failed:` lines in its final message and never edits, commits or pushes the card, whatever the generated assignment says; the first officer writes them onto the card (inline: the card in the project checkout; split-root: the card in the state checkout; never the worker's worktree copy). Before running, the worker runs the past-failures lookup (`scripts/past_failures.py`) on the files the tasks will touch and quotes a record that already rejected the same design, then runs the least certain guess first. What the worker wrote to try is thrown away and never enters a pull request.
-- **Gate content:** the signing package, as one process question. Do not prepare it while any `Contract:` line has no `Tried:` line. Include:
+- **Gate content:** the signing package, as one gate question. Do not prepare it while any `Contract:` line has no `Tried:` line. Include:
   - `## Intent`, in his words made precise.
   - The Shape Up pitch: problem, appetite, solution (what is built and how), rabbit holes and no-gos. Include the wireframe and mock-up or prototype for every screen that went through `delegated-engineering:design-align`, and the IA for each screen designed for the first time.
   - `## Tasks` with each result and its `Tried:` lines. Keep the plan-wide `Shortest path:`, `Does not touch:`, `Why not shorter:` and any `Split:` lines above the list, except on a plan already past `cut` when those lines became required.
@@ -107,7 +122,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 - **Returns:** a guess that does not hold goes back to `cut`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.
 - **Two rounds:** after the second failed round the first officer writes `Asked: <question ref>, <date>; both failed runs quoted` on the card, commits it, leaves the plan at `cut` and dispatches nothing until he answers: narrow or drop (PROTOCOL 5, 6).
 - **Good:** the least certain guess is tried first, its evidence reaches the package, and the intent, tasks and first scope go to him together.
-- **Bad:** a `Tried:` line written from reading the code; a guess run on the real repository; a failed run written as `Tried:`; a separate process question for a part of the package.
+- **Bad:** a `Tried:` line written from reading the code; a guess run on the real repository; a failed run written as `Tried:`; asking permission for work the first officer decides under Who decides what.
 
 ### `filed`
 
