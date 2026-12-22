@@ -23,7 +23,7 @@ A correction to a working method can recur while the official learning workflow 
 **Protects:**
 - `scripts/practice.py` — append immediately to the project's shared Git directory and retain the previous file
 
-A correction that changes a repeatable method takes effect in its project when judged. New sessions in other worktrees read that practice. The person is told of the addition and can undo the latest addition in one step. Promotion to the official method follows the existing learning workflow after the same correction is seen elsewhere.
+A correction that changes a repeatable method takes effect in its project when judged. New sessions in other worktrees read that practice. The message hook shows each pending addition once per session and records which sessions saw it; the next eligible message in a session already shown it removes that notice. A single-message session leaves it pending for another session. Undo removes the latest addition and its matching notice in one step. The hook passes the transcript path and size without reading it; only the detached worker reads it. Promotion to the official method follows the existing learning workflow after the same correction is seen elsewhere.
 
 ## Consequences
 

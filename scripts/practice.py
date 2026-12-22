@@ -111,16 +111,18 @@ def undo(directory):
         print("Undid the latest project practice addition.")
 
 
-def notice(directory, consume):
+def notice(directory, session):
     if not directory.exists():
         return
     with locked(directory):
         notices = pending(directory)
-        own = [item["line"] for item in notices]
+        own = [item["line"] for item in notices if session not in item.get("shown", [])]
+        notices = [item for item in notices if session not in item.get("shown", [])]
+        for item in notices:
+            item.setdefault("shown", []).append(session)
+        replace(directory / "pending.json", json.dumps(notices))
         if own:
             command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo"])
-            if consume:
-                replace(directory / "pending.json", json.dumps([]))
             print("Tell the person about these newly added project practice lines:")
             print("\n".join(own))
             print("Undo the most recent project practice addition by running: " + command)
@@ -257,8 +259,7 @@ def hook(action, event):
             return
         transcript = Path(event["transcript_path"])
         size = transcript.stat().st_size if transcript.is_file() else 0
-        answers_turn = bool(size and last_assistant(str(transcript), size, prompt))
-        notice(directory, answers_turn)
+        notice(directory, event["session_id"])
         if not size:
             record(directory, "skipped: first_message")
             return

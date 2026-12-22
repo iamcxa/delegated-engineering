@@ -183,19 +183,36 @@ class Practice(unittest.TestCase):
             with patch("practice.subprocess.run", return_value=reply):
                 self.assertEqual(practice.judge("Correction", "Reply"), expected)
 
-    def test_first_message_shows_project_notice_without_consuming_it(self):
+    def test_notice_shown_once_per_session_and_removed_on_next_message(self):
         practice.append_line(self.directory, "old", "Use short headings.")
         with patch("practice.start_worker"):
             self.call["prompt"] = "<paseo-system>notice</paseo-system>"
             self.assertEqual(self.submit(), "")
             self.assertEqual(len(practice.pending(self.directory)), 1)
             self.call["prompt"] = "A correction"
-            self.assertIn("undo", self.submit())
+            self.assertTrue(self.submit())
+            self.call["session_id"] = "another"
+            self.assertTrue(self.submit())
             self.assertEqual(len(practice.pending(self.directory)), 1)
-            self.transcript_with_reply()
-            self.assertIn("undo", self.submit())
-            self.assertEqual(practice.pending(self.directory), [])
             self.assertEqual(self.submit(), "")
+            self.assertEqual(practice.pending(self.directory), [])
+            self.call["session_id"] = "third"
+            self.assertEqual(self.submit(), "")
+
+    def test_hook_does_not_read_transcript(self):
+        practice.append_line(self.directory, "old", "Use short headings.")
+        self.transcript.write_text("not JSON")
+        with patch("practice.last_assistant", side_effect=AssertionError), patch("practice.start_worker") as spawn:
+            self.assertTrue(self.submit())
+        self.assertEqual(spawn.call_args.args[0]["transcript_size"], self.transcript.stat().st_size)
+
+    def test_undo_removes_shown_notice(self):
+        practice.append_line(self.directory, "old", "Use short headings.")
+        with patch("practice.start_worker"):
+            self.submit()
+        with contextlib.redirect_stdout(io.StringIO()):
+            practice.undo(self.directory)
+        self.assertEqual(practice.pending(self.directory), [])
 
     def test_worker_decline_and_error_do_not_append_or_log_message(self):
         self.transcript_with_reply()
