@@ -1,6 +1,22 @@
 {
   "unit": "USD per million tokens",
   "prices": {
+    "claude-opus-5-6": {
+      "as_of": "2026-12-22",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing (model pricing, base tokens and prompt caching)",
+      "input": 4.0,
+      "output": 20.0,
+      "cache_read": 0.2,
+      "cache_write_5m": 5.0
+    },
+    "claude-sonnet-5-6": {
+      "as_of": "2026-12-22",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing (model pricing, base tokens and prompt caching)",
+      "input": 2.0,
+      "output": 10.0,
+      "cache_read": 0.1,
+      "cache_write_5m": 2.5
+    },
     "claude-fable-5-2": {
       "as_of": "2026-11-03",
       "source": "claude-api skill: Current Models table (input 8, output 40) and shared/models.md (cache read 0.20, 5-minute cache write 10)",

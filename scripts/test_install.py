@@ -458,7 +458,7 @@ class Install(unittest.TestCase):
         plugin = folder / "installed plugin"
         shutil.copytree(SCRIPT.parent / "bin", plugin / "bin")
         table = (SCRIPT.parent / "MODELS.md").read_text()
-        (plugin / "MODELS.md").write_text(table.replace("claude-sonnet-5-5 at medium", "new-sonnet at high"))
+        (plugin / "MODELS.md").write_text(table.replace("claude-sonnet-5-6 at medium", "new-sonnet at high"))
         for override, expected in [
             (None, ("claude/new-sonnet", "high")),
             ("codex/gpt-6.3-astra", ("codex/gpt-6.3-astra", "high")),
