@@ -120,7 +120,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
 - **Returns:** a guess that does not hold goes back to `cut`; the plan is at `cut` only when the card says so and that is committed. In order: the `Failed:` lines are written on the card; `git worktree remove --force .worktrees/spacedock-ensign-<slug>`; `git branch -D <slug>`; `spacedock status --workflow-dir <dir> --set <slug> worktree=`; `spacedock status --workflow-dir <dir> --set <slug> status=cut`; the commit. The next dispatch is then built from the current card.
 - **Two rounds:** after the second failed round the first officer writes `Asked: <question ref>, <date>; both failed runs quoted` on the card, commits it, leaves the plan at `cut` and dispatches nothing until he answers: narrow or drop (PROTOCOL 5, 6).
 - **Good:** the least certain guess is tried first, its evidence reaches the package, and the intent, tasks and first scope go to him together.
-- **Bad:** a `Tried:` line written from reading the code; a guess run on the real repository; a failed run written as `Tried:`; asking permission for work the first officer decides under Who decides what.
+- **Bad:** a `Tried:` line written from reading the code; a guess run on the real repository; a failed run written as `Tried:`; asking permission for work the first officer decides under Who decides what; a separate question for a part of the package.
 
 ### `filed`
 
