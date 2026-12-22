@@ -121,7 +121,9 @@ export async function walkResultHelp({browser,check,editor,out}) {
       await f.locator('#flow').selectOption('dev');
       await open('review');
       const waiting = await results.innerText();
-      check(waiting.includes(zh?'這些名稱來自「Review workflow」的結尾':'These names come from the end of “Review workflow”') &&
+      const expected = zh ? '「Review workflow」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。'
+        : 'When “Review workflow” ends, it reports one of these results and the card follows it. The names come from its end.';
+      check(await results.locator('p').count()===1 && await results.locator('p').innerText()===expected &&
         !waiting.includes(zh?'沒通過，退回':'Not passed, goes back'),name+' distinguishes a called workflow answer');
       await shot('waiting');
     } finally { await page.close(); }

@@ -1,7 +1,7 @@
 export const ZH = {
     'When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.':'這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。',
     'No results listed: when it is done the card goes to “{0}”':'沒有另外列結果：做完就去「{0}」',
-    'These names come from the end of “{0}”':'這些名稱來自「{0}」的結尾',
+    'When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.':'「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。',
     'Not passed, goes back':'沒通過，退回',
     'For example: not enough data':'例如：資料不夠',
     'from':'來自',', ':'、','→ {0} ({1})':'→ {0}（{1}）','{0} (not included here)':'{0}（未包含在這裡）',

@@ -8039,7 +8039,7 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
 var ZH = {
   "When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.": "這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。",
   "No results listed: when it is done the card goes to “{0}”": "沒有另外列結果：做完就去「{0}」",
-  "These names come from the end of “{0}”": "這些名稱來自「{0}」的結尾",
+  "When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.": "「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。",
   "Not passed, goes back": "沒通過，退回",
   "For example: not enough data": "例如：資料不夠",
   "from": "來自",
@@ -8590,7 +8590,8 @@ function mountWorkflowEditor(element, host) {
     const i = flow.allSteps.indexOf(s), next = flow.allSteps[i + 1];
     const results = [...s.results, ...answers];
     const resultName = (r) => esc(r.name) + (r.key?.startsWith("return:") ? ' <span class="dim">' + T("Not passed, goes back") + "</span>" : "");
-    const resultHelp = "<p>" + T("When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.") + "</p>" + (s.wait && s.calls ? "<p>" + esc(T("These names come from the end of “{0}”", models[s.calls]?.title ?? s.calls)) + "</p>" : "") + (!results.length ? "<p>" + esc(T("No results listed: when it is done the card goes to “{0}”", next && !next.terminal ? next.title : T("End"))) + "</p>" : "");
+    const explanation = s.wait && s.calls ? T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", models[s.calls]?.title ?? s.calls) : T("When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.");
+    const resultHelp = "<p>" + esc(explanation) + "</p>" + (!results.length ? "<p>" + esc(T("No results listed: when it is done the card goes to “{0}”", next && !next.terminal ? next.title : T("End"))) + "</p>" : "");
     const who = workerText(s, (f) => models[f]?.title ?? f, T);
     const ext = host.kind === "paseo" && s.steps?.length ? section2("Extensions", s.steps.map((join) => "<div>" + esc(extensionState(join, base.extensions?.[workflow] ?? (base.extensions ? [] : void 0), T)) + "</div>").join("")) : "";
     if (panel.t === "add") return head(T("Add a step"), T("Between {0} and {1}", s.title, next?.title ?? T("End"))) + `<label class="field"><span class="lab">${T("Name")}</span><input id="name" value="${formValue("name")}"></label>` + section2("Which results lead to the new step?", s.results.map((r, j) => `<label class="check"><input type="checkbox" data-reach="${j}" ${r.to === (next?.id ?? "end") ? "checked" : ""}>${esc(r.name)}</label>`).join("")) + button("insert", T("Add"));

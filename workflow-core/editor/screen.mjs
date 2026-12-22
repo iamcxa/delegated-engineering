@@ -184,8 +184,10 @@ export function mountWorkflowEditor(element, host) {
     const i = flow.allSteps.indexOf(s), next = flow.allSteps[i+1];
     const results = [...s.results,...answers];
     const resultName = r => esc(r.name)+(r.key?.startsWith('return:') ? ' <span class="dim">'+T('Not passed, goes back')+'</span>' : '');
-    const resultHelp = '<p>'+T('When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.')+'</p>'+
-      (s.wait && s.calls ? '<p>'+esc(T('These names come from the end of “{0}”',models[s.calls]?.title??s.calls))+'</p>' : '')+
+    const explanation = s.wait && s.calls
+      ? T('When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.',models[s.calls]?.title??s.calls)
+      : T('When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.');
+    const resultHelp = '<p>'+esc(explanation)+'</p>'+
       (!results.length ? '<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',next && !next.terminal ? next.title : T('End')))+'</p>' : '');
     const who=workerText(s,f=>models[f]?.title??f,T);
     const ext=host.kind==='paseo' && s.steps?.length?section('Extensions',s.steps.map(join=>'<div>'+esc(extensionState(join,base.extensions?.[workflow]??(base.extensions?[]:undefined),T))+'</div>').join('')):'';
