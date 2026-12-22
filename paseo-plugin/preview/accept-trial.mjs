@@ -127,6 +127,27 @@ export async function walkResultHelp({browser,check,editor,out}) {
         !waiting.includes(zh?'沒通過，退回':'Not passed, goes back'),name+' distinguishes a called workflow answer');
       await shot('waiting');
     } finally { await page.close(); }
+
+    const path = 'docs/plan/README.md';
+    const plan = real[path].replace('name: cut','name: cut\n      calls: docs\n      wait: true')
+      .replace('name: try','name: try\n      calls: docs\n      wait: true')
+      .replace('name: intent','name: intent\n      calls: absent\n      wait: true');
+    const calls = await mount(browser,{locale,theme:'light',canEdit,editor,pages:{...real,[path]:plan}});
+    try {
+      const frame = calls.frameLocator('iframe');
+      const help = async id => {
+        await frame.locator('[data-act=step][data-arg="'+id+'"]').click();
+        return frame.locator('.sec').filter({hasText:zh?'結果去哪':'Where results go'}).locator('p').allTextContents();
+      };
+      const empty = await help('cut');
+      const expected = zh ? '「Documentation workflow」沒有定義結尾會有哪些結果：它做完，卡片就去「try」。'
+        : '“Documentation workflow” does not say which results it can end with: when it ends, the card goes to “try”.';
+      check(empty.length===1 && empty[0]===expected,name+' explains a waiting call without declared results');
+      const named = await help('try');
+      check(named.length===1 && named[0].includes(zh?'這些名稱來自它的結尾':'The names come from its end'),name+' keeps waiting help for local results');
+      const missing = await help('intent');
+      check(missing.length===2 && missing[0].includes('absent') && missing[1].includes('cut'),name+' keeps the fallback for missing workflows');
+    } finally { await calls.close(); }
   }
 }
 

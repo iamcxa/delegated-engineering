@@ -180,15 +180,18 @@ export function mountWorkflowEditor(element, host) {
     }
     if(panel.t==='workflow')return head(flow.title)+(locked()?section('What it is for',esc(flow.purpose)):field('workflow-title','Workflow name',flow.title)+field('purpose','What it is for',flow.purpose,true));
     if (!s) return '';
-    const answers=s.wait && models[s.calls]?models[s.calls].results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:'',answer:true})):[];
+    const called = s.wait && models[s.calls];
+    const answers=called?called.results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:'',answer:true})):[];
     const i = flow.allSteps.indexOf(s), next = flow.allSteps[i+1];
     const results = [...s.results,...answers];
     const resultName = r => esc(r.name)+(r.key?.startsWith('return:') ? ' <span class="dim">'+T('Not passed, goes back')+'</span>' : '');
     const explanation = s.wait && s.calls
       ? T('When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.',models[s.calls]?.title??s.calls)
       : T('When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.');
-    const resultHelp = '<p>'+esc(explanation)+'</p>'+
-      (!results.length ? '<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',next && !next.terminal ? next.title : T('End')))+'</p>' : '');
+    const destination = next && !next.terminal ? next.title : T('End');
+    const resultHelp = called && !results.length
+      ? '<p>'+esc(T('“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.',called.title,destination))+'</p>'
+      : '<p>'+esc(explanation)+'</p>'+(!results.length ? '<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',destination))+'</p>' : '');
     const who=workerText(s,f=>models[f]?.title??f,T);
     const ext=host.kind==='paseo' && s.steps?.length?section('Extensions',s.steps.map(join=>'<div>'+esc(extensionState(join,base.extensions?.[workflow]??(base.extensions?[]:undefined),T))+'</div>').join('')):'';
     if (panel.t === 'add') return head(T('Add a step'), T('Between {0} and {1}',s.title,next?.title ?? T('End'))) +
