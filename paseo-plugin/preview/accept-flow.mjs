@@ -74,5 +74,50 @@ try {
       await context.close();
     }
   }
+  // Start with an actually empty project. All writes below use the same plugin RPC.
+  await rm(join(folder,'docs'),{recursive:true,force:true});await page.reload();
+  await f.locator('.empty').waitFor();
+  if(out)await page.screenshot({path:join(out,'paseo-empty-light-1280.png')});
+  const make=async(title,first)=>{
+    await act('new').click();await f.locator('[data-new=title]').fill(title);await f.locator('[data-new=first]').fill(first);
+    await act('create').click();await f.locator('.phead').filter({hasText:first}).waitFor();
+  };
+  await make('Plan work','Read request');await act('all').click();await make('Ship work','Build it');await saved();
+  const plan='plan-work',ship='ship-work', first='read-request';
+  const fileOf=name=>join(folder,'docs',name,'README.md');
+  const pair=async()=>Object.fromEntries(await Promise.all([plan,ship].map(async name=>['docs/'+name+'/README.md',await readFile(fileOf(name),'utf8')])));
+  const created=await pair();check(Object.values(created).every(t=>t.includes('terminal: true')),'empty project saves two new workflow pages');
+  const compareSave=async(actions,label)=>{
+    const before=await pair(), want=batch({pages:before,actions}).pages;
+    await saved();const after=await pair();
+    check(equalPages(after,{...before,...want}),label);
+  };
+  const equalPages=(a,b)=>Object.keys(a).every(k=>a[k]===b[k]);
+  await act('start').click();await f.locator('#source').selectOption(plan+'/'+first);
+  await compareSave([{kind:'link',workflow:plan,stage:first,to:ship,wait:false}],'Start joins both pages in one save with writer-identical bytes');
+  await act('all').click();await f.locator('.hand').first().waitFor();
+  if(out)await page.screenshot({path:join(out,'paseo-workflows-light-1280.png')});
+  await f.locator('.fcard[data-arg="'+plan+'"]').click();await openStep(first);
+  await f.locator('#step-link').selectOption('');await compareSave([{kind:'unlink',workflow:plan,stage:first}],'removing a hand-off saves both pages together');
+  await f.locator('#step-link').selectOption(ship);
+  await f.locator('[data-result=done]').selectOption('end');
+  await compareSave([{kind:'link',workflow:plan,stage:first,to:ship,wait:true},{kind:'result',workflow:plan,stage:first,label:'done',to:'done'}],'a joining step waits for and routes the result');
+  await f.locator('#step-link').selectOption('');await saved();await act('end').click();
+  await f.locator('#end-link').selectOption(ship);await saved();const joined=await pair();
+  check(joined['docs/'+plan+'/README.md'].includes('Do not wait for it.') && joined['docs/'+ship+'/README.md'].includes(plan+'/hand-to-ship-work'),'End creates a final working hand-off and admits it on the other page');
+  for(const name of [plan,ship]){
+    const valid=spawnSync('spacedock',['status','--validate','--workflow-dir','docs/'+name],{cwd:folder,encoding:'utf8'});
+    check(valid.status===0 && valid.stdout.trim()==='VALID','spacedock validation for '+name);
+    const checked=spawnSync(de,['flow','check',name,folder],{encoding:'utf8'});
+    check(checked.status===0,'de flow check for '+name+': '+checked.stdout.trim());
+  }
+  if(out){
+    for(const [width,theme] of [[390,'light'],[390,'dark'],[1280,'dark']]){
+      await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:theme});
+      if(width<760)await act('more').click();await act('all').click();
+      await page.screenshot({path:join(out,`paseo-workflows-${theme}-${width}.png`)});
+      await f.locator('.fcard').first().click();
+    }
+  }
   check(errors.length===0,'no Chromium page errors');console.log(checks+' browser checks passed');
 }finally{await browser?.close();preview.kill();if(scratch)await rm(scratch,{recursive:true,force:true});}

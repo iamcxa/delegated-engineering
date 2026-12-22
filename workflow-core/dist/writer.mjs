@@ -828,6 +828,38 @@ var DocumentSet = class {
       this.field(kind === "io" && action.from?.length === 0 ? { ...action, from: void 0 } : action);
       return;
     }
+    if (kind === "openers") {
+      const before = this.model(workflow);
+      if (before.on) {
+        const has = Object.hasOwn(before.on, "workflow_dispatch"), want = action.from.includes("person");
+        if (want && !has) this.patch(workflow, /^on:(?: *\{\})? *$/m, () => "on:\n  workflow_dispatch: {}");
+        if (has && !want) {
+          requireEdit(!Object.keys(before.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
+          if (Object.keys(before.on).length === 1) this.patch(workflow, /^on: *\n  workflow_dispatch: *\{\} *$/m, () => "on: {}");
+          else this.patch(workflow, /^  workflow_dispatch: *\{\} *\n/m, () => "");
+        }
+      }
+      this.field({ ...action, kind: "io" });
+      return;
+    }
+    if (kind === "workflow-title" || kind === "purpose") {
+      const text = this.page(workflow), newline = text.includes("\r\n") ? "\r\n" : "\n", rows = text.split(newline);
+      const header = rows.findIndex((row, i) => i > 0 && /^---[ \t]*$/.test(row));
+      const heading = sections(rows.join("\n")).find((span) => /^# /.test(rows[span.start]));
+      requireEdit(header > 0 && heading, "cannot locate workflow heading");
+      if (kind === "workflow-title") {
+        const title = oneLine(action.text);
+        rows[heading.start] = "# " + title;
+        const at = rows.findIndex((r, i) => i < header && /^title:/.test(r));
+        if (at >= 0) rows[at] = "title: " + JSON.stringify(title);
+      } else {
+        requireEdit(typeof action.text === "string" && !/^(?: {0,3}#{1,3}\s|---$)/m.test(action.text), "purpose cannot introduce another section");
+        const first = heading.start + 1, end = heading.end;
+        rows.splice(first, end - first, "", ...action.text.replace(/\r\n?/g, "\n").split("\n"), "");
+      }
+      this.pages[pathOf(workflow)] = rows.join(newline);
+      return;
+    }
     name(stage);
     if (kind === "make") {
       const title = oneLine(action.title), first = oneLine(action.firstTitle);

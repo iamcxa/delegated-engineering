@@ -3,6 +3,8 @@ import type { FlowAction as EditorAction } from '../src/types.ts';
 type Step = { workflow: string; stage: string };
 export type FlowAction =
   | EditorAction
+  | {kind: 'openers'; workflow: string; from: string[]}
+  | {kind: 'workflow-title' | 'purpose'; workflow: string; text: string}
   | (Step &
       (
         | { kind: 'make'; title: string; firstTitle: string }
