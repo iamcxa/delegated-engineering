@@ -536,8 +536,8 @@ for (const [lost, blind] of [[true, false], [false, true], [true, true]]) {
 test('undoing a new return line also removes its dependent limit without writing the page', async t => {
   const { session, root, press, pick } = await opened(t, fivePages);
   const before = await pages(root);
-  session.openFlow('dev', 'build');
-  await pick('fail-to', 'scope');
+  session.openFlow('review', 'repair');
+  await pick('fail-to', 'review');
   await pick('rounds', '3');
   await pick('on-limit', 'ask');
   await press('draft-expand');
@@ -546,4 +546,25 @@ test('undoing a new return line also removes its dependent limit without writing
   await press('undo-0');
   assert.deepEqual([session.draft, session.canSave], [[], false]);
   assert.deepEqual(await pages(root), before);
+});
+
+test('a Review repair return and a Dev retry limit save the same two pages as the commands', async t => {
+  const { root, folder, session, press, pick } = await opened(t, fivePages);
+  const other = join(folder, 'other');
+  await cp(root, other, { recursive: true });
+  session.openFlow('review', 'repair');
+  await pick('fail-to', 'review');
+  session.openFlow('dev', 'verify');
+  await pick('rounds', '3');
+  await pick('on-limit', 'ask');
+  await press('draft-expand');
+  await press('undo-2');
+  assert.deepEqual(session.draft.map(action => action.kind), ['back-to', 'rounds']);
+  assert.deepEqual(await pages(root), await pages(other));
+  const drafted = picture(session.workflows);
+  await press('draft-save');
+  de(other, 'loop', 'review', 'repair', '--back-to', 'review');
+  de(other, 'loop', 'dev', 'verify', '--rounds', '3');
+  assert.deepEqual(await pages(root), await pages(other));
+  assert.deepEqual([picture(session.workflows), session.draft], [drafted, []]);
 });

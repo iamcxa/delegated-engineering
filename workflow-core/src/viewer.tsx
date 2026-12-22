@@ -454,7 +454,7 @@ export function viewerOf({ t, session, Icon, commands = false }: { t: ReturnType
               </View>
             ))}
             {!!step?.moves.length && hint('條件是流程頁上的原文；由負責的 agent（FO）照這句話判斷走哪邊。')}
-            {!isEnd && !step?.moves.length && !(stage.calls && stage.wait) && (
+            {!isEnd && !(stage.calls && stage.wait) && (
               <View style={{ ...row, gap: 8, flexWrap: 'wrap' }}><Text style={{ ...text, color: t.muted }}>{failWord} →</Text>
                 {dropdown('fail-to', loop ?? '', asOptions([...backToChoices(names, index, title), ...[endShortChoice(drawn.flow.end, stage.name)].flatMap(choice => (choice ? [choice] : []))]), value => session.setBackTo(value),
                   { changed: (file?.['feedback-to'] ?? '') !== (loop ?? ''), note: firstStepNote(index) })}</View>
