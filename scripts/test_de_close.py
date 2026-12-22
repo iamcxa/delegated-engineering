@@ -83,6 +83,7 @@ class CloseTests(unittest.TestCase):
     def test_refusals_precede_effects(self):
         self.task('earlier', 'Practice: Record the outcome.', archived=True)
         invalid = {
+            'missing-learn': 'Practice: Take notes.\nAgain: Record the outcome.\nChange: docs/dev/README.md | Add a line.',
             'missing': 'nothing',
             'malformed': 'Practice: Two sentences. Another sentence.',
             'duplicate': 'Practice: First sentence.\nPractice: Second sentence.',
@@ -94,9 +95,10 @@ class CloseTests(unittest.TestCase):
             'long': 'Practice: ' + 'a' * 301 + '.',
             'missing-change': 'Practice: Take notes.\nAgain: Record the outcome.',
             'unknown-earlier': 'Practice: Take notes.\nAgain: Unknown sentence.\nChange: docs/dev/README.md | Add a line.',
-            'missing-learn': 'Practice: Take notes.\nAgain: Record the outcome.\nChange: docs/dev/README.md | Add a line.',
         }
         for slug, fields in invalid.items():
+            if slug == 'missing':
+                self.workflow('learn')
             with self.subTest(slug=slug):
                 self.task(slug, fields)
                 before = self.git(self.dev, 'rev-parse', 'HEAD')
