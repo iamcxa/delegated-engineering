@@ -22,7 +22,7 @@ function digest(dir) {
 }
 
 export function sourceHash() {
-  return createHash('sha256').update(digest(src)).update(digest(join(here, 'browser'))).digest('hex');
+  return createHash('sha256').update(digest(src)).update(digest(join(here, 'browser'))).update(digest(join(here,'editor'))).update(digest(join(here,'writer'))).digest('hex');
 }
 
 function recorded(path) {
@@ -31,7 +31,7 @@ function recorded(path) {
 
 function current() {
   return recorded(stamp) === digest(src) && existsSync(packaged) && digest(packaged) === digest(src)
-    && existsSync(join(dist, 'viewer.js')) && recorded(bundleStamp) === sourceHash();
+    && existsSync(join(dist,'editor.mjs')) && existsSync(join(packaged,'..','editor.mjs')) && readFileSync(join(dist,'editor.mjs')).equals(readFileSync(join(packaged,'..','editor.mjs'))) && existsSync(join(dist, 'viewer.js')) && recorded(bundleStamp) === sourceHash();
 }
 
 async function build() {
@@ -41,7 +41,7 @@ async function build() {
     const modules = join(resolve(deps), 'node_modules');
     await need('esbuild').build({
       entryPoints: [join(here, 'browser/standalone.tsx')], outfile: join(dist, 'viewer.js'),
-      bundle: true, minify: true, format: 'iife', platform: 'browser', jsx: 'automatic', charset: 'utf8',
+      bundle: true, minify: true, format: 'iife', platform: 'browser', loader:{'.css':'text'}, jsx: 'automatic', charset: 'utf8',
       define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'none',
       alias: { 'react-native': need.resolve('react-native-web'), react: join(modules, 'react'), 'react-dom': join(modules, 'react-dom') },
     });

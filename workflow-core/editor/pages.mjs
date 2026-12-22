@@ -11,32 +11,49 @@ export function workflowOf(pages, workflow, marks = {}) {
     const span = spans.find(section => section.name === s.name);
     const body = span ? lines.slice(span.start + 1, span.end) : [];
     const working = new Set(clauses(body.join('\n')).map(c => c.index));
-    const routes = model.lines.filter(l => l.kind === 'transition' && l.from === s.name && l.label)
-      .map(l => ({ name: l.label, to: l.to, key: 'result:' + s.name + ':' + l.label }));
-    for (const pair of s['on-result'] ?? []) {
-      const [name, dest] = pair.split('=');
-      const to = dest === 'next' ? model.stages[model.stages.indexOf(s) + 1]?.name : dest;
-      routes.push({name, to, key: 'answer:' + s.name + ':' + name});
+    const index = model.stages.indexOf(s), next = model.stages[index+1]?.name;
+    const transitions = model.lines.filter(l=>l.kind==='transition' && l.from===s.name);
+    // Match routes_of() in bin/de_flow.py: implied order/return, then labels, then waited-for answers.
+    const destinations = new Map();
+    if(!transitions.length)destinations.set('PASSED',{to:next,implied:true});
+    if(s['feedback-to'])destinations.set('REJECTED',{to:s['feedback-to'],key:'return:'+s.name});
+    const words=s['feedback-to']?[...destinations.keys()]:[];
+    for(const l of transitions) if(typeof l.label==='string'){
+      words.push(l.label);destinations.set(l.label,{to:l.to,key:'result:'+s.name+':'+l.label});
     }
-    if (s['feedback-to']) routes.push({name: 'REJECTED', to: s['feedback-to'], key: 'return:' + s.name});
-    for (const name of s.results ?? []) if (!routes.some(r => r.name === name)) routes.push({name, to: ''});
+    if(s.calls && s.wait) for(const pair of s['on-result']??[]){
+      const [name,to]=pair.split('=');words.push(name);destinations.set(name,{to:to==='next'?next:to,key:'answer:'+s.name+':'+name});
+    }
+    const routes=[...new Set(s.results??words)].map(name=>({name,...destinations.get(name)}));
+    const how=body.filter((_,i)=>!working.has(i)).join('\n').trim();
+    const firstSentence=how.replace(/^#+\s+/,'').split(/(?<=[.!?])\s|(?<=[。！？])|\n/)[0]?.trim();
     return { ...s, id: s.name, title: s.title || s.name, what: s.description || '',
-      how: body.filter((_, i) => !working.has(i)).join('\n').trim(), ask: s.gate,
+      how, excerpt:s.description || firstSentence, ask:s.gate,
       results: routes.map(r => ({ ...r, to: terminal && r.to === terminal ? 'end' : r.to })),
       call: s.calls ? {to: s.calls} : null, cards: marks[s.name]?.total, blocked: marks[s.name]?.blocked };
   });
-  return {...model, steps, terminal, from: model['input-from'] ?? [], results: model['output-results'] ?? []};
+  const header = lines.slice(1,lines.findIndex((l,i)=>i>0 && /^---[ \t]*$/.test(l)));
+  const titleLine=header.find(l=>l.startsWith('title:'))?.slice(6).trim();
+  let title=titleLine;
+  if(titleLine?.startsWith('"')) {try{title=JSON.parse(titleLine);}catch{title=undefined;}}
+  else if(titleLine?.startsWith("'"))title=titleLine.slice(1,-1).replaceAll("''","'");
+  const heading=spans.find(s=>/^# /.test(lines[s.start]));
+  return {...model, title:title || (heading && lines[heading.start].slice(2).trim()) || workflow, steps, terminal, from: model['input-from'] ?? [], results: model['output-results'] ?? []};
 }
-const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+const printable = v => JSON.stringify(v, (_,n)=>typeof n === 'bigint'?String(n):n);
+const same = (a,b) => printable(a) === printable(b);
 // Compare what each edit reads against the state immediately before it in each replay.
 function context(pages, a) {
   const flow = workflowOf(pages, a.workflow), s = flow.steps.find(x => x.id === a.stage);
+  if (a.kind==='stage' || a.kind==='insert') return s ?? {after:a.after,next:flow.stages[flow.stages.findIndex(s=>s.name===a.after)+1]?.name};
   if (!s) return null;
   if (a.kind === 'how') return s.how;
   if (a.kind === 'describe') return s.what;
   if (a.kind === 'gate') return !!s.gate;
   if (a.kind === 'title') return s.title;
   if (a.kind === 'result') return s.results.find(r => r.name === a.label) ?? null;
+  if (a.kind === 'rounds') return s.rounds ?? null;
+  if (a.kind === 'on-limit') return s['on-limit'] ?? null;
   if (a.kind === 'skills') return s.skills ?? [];
   return pages[pathOf(a.workflow)];
 }
@@ -47,7 +64,10 @@ export function carry(base, current, actions) {
       const before = old;
       old = {...old, ...batch({pages:old, actions:[action]}).pages};
       const original = context(before, action), theirs = context(live, action), mine = context(old, action);
-      if (!same(original, theirs) && !same(mine, theirs)) return { action, conflict: { mine, theirs } };
+      if (!same(original, theirs) && !same(mine, theirs)) {
+        const choices = action.kind==='result' && original && !theirs ? workflowOf(live,action.workflow).steps.find(s=>s.id===action.stage)?.results.map(r=>r.name) : undefined;
+        return { action, conflict: { mine, theirs, choices, label:action.label } };
+      }
       live = {...live, ...batch({pages:live, actions:[action]}).pages};
       return { action };
     } catch (error) {

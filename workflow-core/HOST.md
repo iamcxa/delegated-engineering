@@ -11,3 +11,7 @@ Import `batch` from `dist/writer.mjs` for the browser writer. Pass {pages, actio
 Call the mounted handle’s synchronous `pending()` before leaving a Room. It reports draft edits, unsent feedback and a save or feedback submission in progress.
 
 Pass a stable `draftKey` for the briefing or project. The editor keeps pending actions and unsent feedback on this device under that key, offers to resume on return, and checks the saved base against the host snapshot before allowing a write.
+
+Review sets `feedbackInRoom: true` when the Room has its own desktop column. The step panel then owns the short composer, and the phone retains the Feedback view. Supply `versionNumber` for a numeric version label when snapshot.version is opaque. Workflow titles come from the page title, then its main heading, then its directory name.
+
+When a Room feedback card is pressed, call `handle.openStep(workflow, stage)`. Omit stage for the whole workflow. It returns false if the addressed place is absent, and preserves pending edits.

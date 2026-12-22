@@ -15,12 +15,12 @@ export function FlowPanel({workspaceId}:PluginWorkspacePanelProps){
     const load=async()=>{
       const [snapshot,cards]=await Promise.all([reload(),rpc.current.marks({workspaceId}).catch(()=>undefined)]);
       if(!active||!holder.current)return;
-      const runMarks:Record<string,Record<string,{total:number;blocked:number}>>=Object.create(null);
+      const runMarks:Record<string,Record<string,{total:number;blocked:number;cards:{slug:string;title?:string;blocked:boolean}[]}>>=Object.create(null);
       for(const card of cards?.cards??[]){
         if(!card.stage)continue;
         const flow=runMarks[card.workflow]??=Object.create(null);
-        const mark=flow[card.stage]??={total:0,blocked:0};
-        mark.total++;if(card.stalled)mark.blocked++;
+        const mark=flow[card.stage]??={total:0,blocked:0,cards:[]};
+        mark.cards.push({slug:card.slug,title:card.title,blocked:card.stalled===true});mark.total++;if(card.stalled)mark.blocked++;
       }
       editor=mountWorkflowEditor(holder.current,{snapshot,draftKey:workspaceId,kind:'paseo',language:navigator.language,canEdit:true,
         initialWorkflow:snapshot.pages['docs/dev/README.md']?'dev':undefined,runMarks,reload,

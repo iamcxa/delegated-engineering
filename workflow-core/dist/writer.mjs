@@ -572,10 +572,18 @@ var DocumentSet = class {
       const next = rows.findIndex((line, i) => i > spans[0].start && /^ {0,3}#{1,3}\s/.test(line));
       if (next >= 0) spans[0].end = next;
     }
+    if (repair) {
+      const all = sections(rows.join("\n"));
+      let next = all.find((part) => part.start === spans[0].end);
+      while (next?.name && all.some((part) => part.name === next.name && part.start < spans[0].start)) {
+        spans[0].end = next.end;
+        next = all.find((part) => part.start === next.end);
+      }
+    }
     const { start, end } = spans[0];
     const tail = rows.slice(end).join(newline);
     const body = rows.slice(start + 1, end).join("\n") + (end < rows.length ? "\n" : "");
-    const text = replace(null, rows[start] + "\n", body);
+    const text = replace(spans[0], rows[start] + "\n", body);
     this.pages[pathOf(workflow)] = rows.slice(0, start).join(newline) + newline + text.replaceAll("\n", newline) + tail;
   }
   item(workflow, table, index, update) {
@@ -860,8 +868,19 @@ var DocumentSet = class {
       const instructions2 = action.text.replace(/\r\n?/g, "\n");
       const probe = sections("---\n---\n### `probe`\n" + instructions2);
       requireEdit(probe.length === 1 && !probe[0].openFence && !clauses(instructions2).length, "instructions contain a section heading, open fence or working clause", "clauses");
-      this.section(workflow, stage, (_, head, body) => {
-        const kept = clauses(body).map(({ row }) => row + "\n");
+      this.section(workflow, stage, (span, head, body) => {
+        const candidates = span.openFence ? body.split("\n").flatMap((row) => clauses(row)) : clauses(body);
+        const kept = [];
+        for (const clause of candidates) {
+          const key = clause.key, value = key === "hands to" ? state.calls : state[key];
+          if (value === void 0) continue;
+          const peers = candidates.filter((c) => c.key === key);
+          if (peers.length > 1 || span.openFence) {
+            if (!clause.value.includes("`" + value + "`")) continue;
+            requireEdit(!kept.some((row) => row.startsWith("- **" + key + ":**")), "ambiguous working clauses", "clauses");
+          }
+          kept.push(clause.row + "\n");
+        }
         return head + "\n" + instructions2 + "\n\n" + kept.join("") + (kept.length ? "\n" : "");
       }, true);
     } else if (kind === "link" || kind === "unlink") this.link(action, state);
