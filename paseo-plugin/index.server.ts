@@ -57,7 +57,7 @@ function healthOf(read: FleetRead) {
 }
 
 export default function contribute(server: PluginServerContext) {
-  register(server,skillCatalog);
+  return register(server,skillCatalog);
 }
 export function register(server:PluginServerContext,loadSkills:typeof skillCatalog) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
