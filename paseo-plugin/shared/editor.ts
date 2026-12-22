@@ -9,3 +9,8 @@ export const applyEditor = defineRpc({name:'flow.editor.apply',
   input:z.object({workspaceId,base:pages,actions:z.array(z.record(z.string(),z.unknown()))}),
   output:z.union([z.object({status:z.enum(['saved','stale']),current:snapshot}),z.object({status:z.literal('refused'),kind:z.string(),reason:z.string()})])
 });
+
+export const readSkills = defineRpc({name:'flow.editor.skills',input:z.object({workspaceId}),
+  output:z.object({complete:z.boolean(),uncertainNames:z.array(z.string()).optional(),skills:z.array(z.object({
+    name:z.string(),description:z.string(),source:z.enum(['project','plugin','user'])
+  }))})});

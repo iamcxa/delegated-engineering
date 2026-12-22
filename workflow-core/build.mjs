@@ -31,7 +31,7 @@ function recorded(path) {
 
 function current() {
   return recorded(stamp) === digest(src) && existsSync(packaged) && digest(packaged) === digest(src)
-    && existsSync(join(dist,'editor.mjs')) && existsSync(join(packaged,'..','editor.mjs')) && readFileSync(join(dist,'editor.mjs')).equals(readFileSync(join(packaged,'..','editor.mjs'))) && existsSync(join(dist, 'viewer.js')) && recorded(bundleStamp) === sourceHash();
+    && existsSync(join(packaged,'..','skill-metadata.mjs')) && existsSync(join(dist,'editor.mjs')) && existsSync(join(packaged,'..','editor.mjs')) && readFileSync(join(dist,'editor.mjs')).equals(readFileSync(join(packaged,'..','editor.mjs'))) && existsSync(join(dist, 'viewer.js')) && recorded(bundleStamp) === sourceHash();
 }
 
 async function build() {
@@ -49,6 +49,8 @@ async function build() {
       await need('esbuild').build({entryPoints:[join(here,entry)],outfile:join(dist,output),bundle:true,
         platform:'browser',format:'esm',charset:'utf8',loader:{'.css':'text'}});
     }
+    await need('esbuild').build({entryPoints:[join(here,'editor/skill-metadata.mjs')],outfile:join(packaged,'..','skill-metadata.mjs'),
+      bundle:true,minify:true,platform:'browser',format:'esm',legalComments:'eof'});
     cpSync(join(dist,'editor.mjs'),join(packaged,'..','editor.mjs'));
     writeFileSync(bundleStamp, sourceHash() + '\n');
   }

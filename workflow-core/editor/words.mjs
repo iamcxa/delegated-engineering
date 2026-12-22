@@ -1,4 +1,17 @@
 export const ZH = {
+    'Find or add a skill':'搜尋或新增 skill','Available skills':'可用的 skill','Loading skills…':'正在載入 skill…','Checked this project, your own skills and installed plugins.':'已查找這個專案、你的個人 skill 及已安裝的外掛。','Add {0}':'新增 {0}',
+    'Project':'專案','User':'使用者','Plugin':'外掛','Used in a workflow':'流程已使用','Imported':'已匯入',
+    'Not found on this computer':'這台電腦找不到','Only on your computer':'只在你的電腦上',
+    'Type a skill name to search or add it.':'輸入 skill 名稱來搜尋或新增。',
+    'This step already uses that skill.':'這一步已經用了這個 skill。',
+    'Use letters, digits, underscores, periods, colons or hyphens. Start with a letter, digit or underscore.':'名稱只能使用英文字母、數字、底線、句點、冒號或連字號，開頭須為英文字母、數字或底線。',
+    'This step cannot be edited now.':'目前無法編輯這一步。',
+    'Import SKILL.md':'匯入 SKILL.md','Paste SKILL.md':'貼上 SKILL.md','Choose SKILL.md':'選擇 SKILL.md','Use skill':'使用這個 skill',
+    'The file stays in this browser and is never saved.':'檔案只會在這個瀏覽器中讀取，不會儲存。',
+    'Choose text no larger than 256 KB.':'請選擇不超過 256 KB 的文字。',
+    'Use a SKILL.md with a valid name in its front matter.':'請使用在檔頭填有有效名稱的 SKILL.md。',
+    'Choose a UTF-8 text file.':'請使用 UTF-8 文字檔。',
+
     'All workflows': '所有流程', 'New workflow': '新流程', 'Edit workflow': '編輯流程', 'Workflow details': '流程內容', 'Close': '關閉', 'Back': '返回', 'Cancel': '取消', 'Save': '存檔', 'Save to file': '存到檔案', 'Undo': '復原', 'Drop': '放棄', 'Editing': '編輯中', 'Not saved': '還沒存', 'saves to {0}': '存到 {0}', 'new, will be {0}': '新的，會存成 {0}',
     'the file changed on disk. Your changes are kept: {0}.': '檔案在別處被改過。你的修改都還在：{0} 項。', 'Continue on the new file': '接到新的檔案', 'Your changes that need a choice: {0}': '要你選的修改：{0} 項', 'Make the choice first': '先選好才能存', 'Continue first': '先按上面的接續',
     'Start': '開始', 'End': '結束', 'from {0}': '來自：{0}', 'a person': '人', 'nobody yet': '還沒有人', 'Asks you': '問你', 'New, not saved': '新的，還沒存', 'Edited, not saved': '改過，還沒存', 'Needs a choice': '要你選', '{0} card': '{0} 張卡', '{0} cards': '{0} 張卡', 'Hands to: {0}': '交給：{0}', 'no result leads here yet': '還沒有結果走到這裡', 'Add a step after {0}': '在「{0}」後面加一步',

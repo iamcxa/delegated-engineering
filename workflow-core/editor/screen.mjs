@@ -1,3 +1,5 @@
+import {skillError, skillNote, firstSentence} from './skills.mjs';
+import {mountSkillPicker} from './skill-picker.mjs';
 import {comparePages} from './compare.mjs';
 import {allWorkflows,freeId} from './workflows.mjs';
 import css from './editor.css';
@@ -60,6 +62,10 @@ export function mountWorkflowEditor(element, host) {
   let versionNumber=host.versionNumber ?? Number(base.version), composer=false;
   let previous = host.previous, feedbackDraft, sending = false, changes = [], feedbackOpen = false, more = false;
   const comments = [...(host.feedback ?? [])];
+  let catalog={skills:[],complete:false}, loadingSkills=!!host.loadSkills, refreshPicker;
+  const importedSkills=new Map(), pickerStates=new Map();
+  function noteText(name){const note=skillNote(name,catalog);return note==='Not found on this computer'?T(note)+' · '+T('Checked this project, your own skills and installed plugins.'):note?T(note):'';}
+  function skillMark(name){return '<div class="skill-note" data-skill-note="'+esc(name)+'">'+esc(noteText(name))+'</div>';}
   const selectPlace = (f,s) => {
     if (!models[f] || (s && !['@start','@end','@wf'].includes(s) && !models[f].steps.some(step=>step.id===s))) return false;
     workflow = f;
@@ -151,13 +157,13 @@ export function mountWorkflowEditor(element, host) {
     const fb = host.kind==='review' && host.onFeedback ? (composer && host.feedbackInRoom && !phone()?'':button('compose','Give feedback on this step')) : '';
     if(!host.canEdit) return head(s.title,T('Step {0}',i+1))+fb+
       section('What it does',esc(s.what||'—'))+section('How it is done','<div style="white-space:pre-wrap">'+esc(s.how)+'</div>')+
-      section('Skills',esc((s.skills??[]).map(k=>typeof k==='string'?k:k.skill+' · '+(k.if??T('always'))).join(', ')||'—'))+
+      section('Skills',(s.skills??[]).map(k=>{const name=typeof k==='string'?k:k.skill;return '<div>'+esc(name)+(k.if?' · '+esc(k.if):'')+skillMark(name)+'</div>';}).join('')||'—')+
       section('Hands to another workflow',esc(models[s.calls]?.title??s.calls??T('Not handed over')))+section('Who does it (set by Spacedock)',esc(s.calls??T('The worker already on this card')))+
       section('Where results go',s.results.map(r=>esc(r.name)+' → '+esc(stepName(r.to))).join('<br>')||T('No stated results. The card goes to the next step.'))+
       section('When it goes wrong',esc([s['feedback-to'],s.rounds,s['on-limit']].filter(Boolean).join(' · ')||'—'));
     return head(s.title,T('Step {0}',i+1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked()?'disabled':''}>` +
       (s.cards?button('cards',T('Show the card'),s.id):'') + field('title','Name',s.title) + field('describe','What it does',s.what,true) + field('how','How it is done',s.how,true) +
-      section('Skills',(s.skills??[]).map((k,i)=>`<div class="skill"><div class="row"><b class="grow">${esc(typeof k==='string'?k:k.skill)}</b>${button('unskill','×',i,false,'x')}</div><label class="field">${T('When to use it')}<input data-when="${i}" placeholder="${T('always')}" value="${esc(k.if)}"></label></div>`).join('')+`<div class="row"><input class="mini" id="skill" value="${formValue('skill')}" aria-label="${T('Skill name')}" placeholder="${T('Skill name')}">${button('skill',T('Add'))}</div>`) +
+      section('Skills',(s.skills??[]).map((k,i)=>`<div class="skill"><div class="row"><b class="grow">${esc(typeof k==='string'?k:k.skill)}</b>${button('unskill','×',i,false,'x')}</div>${skillMark(typeof k==='string'?k:k.skill)}<label class="field">${T('When to use it')}<input data-when="${i}" placeholder="${T('always')}" value="${esc(k.if)}"></label></div>`).join('')+'<div class="skill-picker"></div>') +
       section('Hands to another workflow',`<select id="step-link">${options([['',T('Not handed over')],...destinations()],s.calls??'')}</select>`+
         (s.calls?`<label class="check"><input id="wait" type="checkbox" ${s.wait?'checked':''}>${T('Wait, and use its result')}</label>`+
           Object.keys(models[s.calls]?.inputs??s.with??{}).map(k=>`<label class="field">${esc(T('What the new card gets ({0})',k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join(''):''))
@@ -185,7 +191,26 @@ export function mountWorkflowEditor(element, host) {
     if (storageError) $('.state').append(doc.createTextNode(storageError));
     $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues,flag,titleOf:f=>models[f]?.title??f}) : allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))})+`${unreadable.map(p=>`<p>${T('This page cannot be read')} · ${esc(p)}</p>`).join('')}`;
     const side = $('.side');
-    if (!typing) {const pos=side.scrollTop;side.innerHTML=panelHtml();side.scrollTop=pos;}
+    if (!typing) {const pos=side.scrollTop;side.innerHTML=panelHtml();refreshPicker=null;
+      const picker=side.querySelector('.skill-picker');
+      if(picker){
+        const key=formKey('skill'), state=pickerStates.get(key)??{};
+        pickerStates.set(key,state);
+        refreshPicker=mountSkillPicker(picker,{
+          T,state,query:formDrafts[key]??'',catalog:()=>catalog,loading:()=>loadingSkills,imports:importedSkills,
+          used:()=>new Set(Object.values(models).flatMap(m=>m.steps.flatMap(step=>(step.skills??[]).map(k=>typeof k==='string'?k:k.skill)))),
+          canImport:host.kind==='review' && host.allowSkillImport===true && !locked(),
+          onQuery:value=>{if(value)formDrafts[key]=value;else delete formDrafts[key];store();},
+          onPick:skill=>{
+            if(locked())return 'This step cannot be edited now.';
+            const selected=skillList(),error=skillError(skill.name,selected.map(s=>s.name));
+            if(error)return error;
+            selected.push({name:skill.name,if:skill.source==='import'?firstSentence(skill.description):undefined});
+            delete formDrafts[key];pickerStates.delete(key);setSkills(selected);
+          }
+        });
+      }
+      side.scrollTop=pos;}
     side.hidden=!panel || !side.innerHTML;
     if (host.kind==='review') {
       $('.app').classList.toggle('fbon',feedbackOpen);
@@ -275,7 +300,7 @@ export function mountWorkflowEditor(element, host) {
   }
   doc.addEventListener('input',e=>{
     const kind=e.target.dataset.field;
-    if(['name','result','skill'].includes(e.target.id)){
+    if(['name','result'].includes(e.target.id)){
       const key=formKey(e.target.id);
       if(e.target.value)formDrafts[key]=e.target.value;else delete formDrafts[key];
       store();return;
@@ -376,11 +401,8 @@ export function mountWorkflowEditor(element, host) {
     else if(act==='drop'){cancelEntry(confirmUndo);return;}
     else if(act==='keep'){confirmUndo=null;}
     else if(act==='plus'||act==='del')panel={t:act==='plus'?'add':'del',s:arg,after:arg};
-    else if(act==='skill'||act==='unskill'){
-      const skills=skillList();
-      if(act==='unskill')skills.splice(Number(arg),1);else{const name=$('#skill').value.trim();if(!name || skills.some(k=>k.name===name))return;skills.push({name});}
-      if(act==='skill')delete formDrafts[formKey('skill')];
-      setSkills(skills);return;
+    else if(act==='unskill'){
+      const skills=skillList();skills.splice(Number(arg),1);setSkills(skills);return;
     }else if(act==='insert'){
       const title=$('#name').value.trim();if(!title){notice=T('Give the step a name.');$('.state').textContent=notice;return;}
       const stage=freeId(title,flow.stages.map(s=>s.name));
@@ -407,5 +429,15 @@ export function mountWorkflowEditor(element, host) {
   derive(); if(flow && !phone() && flow.steps.length) panel={t:'step',s:flow.steps[0].id};
   const resize=()=>render();win.addEventListener('resize',resize);
   render();
-  return {openStep:selectPlace,pending:()=>!!(offered || entries.length || Object.keys(formDrafts).length || feedbackDraft || busy || sending),destroy(){store();destroyed=true;theme.removeEventListener('change',color);win.removeEventListener('resize',resize);frame.remove();}};
+  if(host.loadSkills) element.ownerDocument.defaultView.requestAnimationFrame(()=>setTimeout(async()=>{
+    if(destroyed)return;
+    try{
+      const result=await host.loadSkills();
+      if(destroyed)return;
+      catalog=result;
+      doc.querySelectorAll('[data-skill-note]').forEach(node=>{node.textContent=noteText(node.dataset.skillNote);});
+    }catch{/* Continue with workflow names and typed skills. */}
+    finally {loadingSkills=false;if(!destroyed)refreshPicker?.();}
+  },0));
+  return {openStep:selectPlace,pending:()=>!!(offered || entries.length || Object.keys(formDrafts).length || [...pickerStates.values()].some(s=>s.paste || s.file) || feedbackDraft || busy || sending),destroy(){store();destroyed=true;theme.removeEventListener('change',color);win.removeEventListener('resize',resize);frame.remove();}};
 }

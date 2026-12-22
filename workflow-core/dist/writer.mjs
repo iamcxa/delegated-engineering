@@ -1,3 +1,6 @@
+// workflow-core/writer/skill-name.mjs
+var validSkillName = (name2) => typeof name2 === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(name2);
+
 // workflow-core/writer/frontmatter.mjs
 var keyValue = /^([\p{L}\p{N}_-]+):(?: +(.*))?$/u;
 var named = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
@@ -387,7 +390,7 @@ function edit(page, a) {
   }
   if (kind === "skills") {
     const items = a.skills.map((x) => x.name);
-    if (items.some((x) => !/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(x))) no("invalid skill name");
+    if (items.some((x) => !validSkillName(x))) no("invalid skill name");
     if (new Set(items).size !== items.length) no("duplicate skill");
     if (a.skills.some((x) => x.if !== void 0))
       patch("skills", [

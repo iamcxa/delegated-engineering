@@ -30,6 +30,8 @@ Each edit offered by the viewer is a `FlowAction` defined in the shared model. `
 
 Run `node workflow-core/writer/cli.mjs` with Node.js 20.19.6 or later. It reads one JSON request on stdin. Supply `pages` keyed by project-relative workflow README paths, with each value its UTF-8 text or null for an absent page, and an ordered `actions` array. It returns a JSON object containing only changed entries under `pages`. A refused action exits 2, reports its zero-based index on stderr and leaves stdout empty. The module entry point is `batch({pages, actions})` in `writer/actions.mjs`. Its adjacent declaration describes the actions. `changedPages(before, after)` compares exact texts. `read({path, text})` in `writer/document.mjs` builds the model, and `problems(pages, workflow)` in `writer/problems.mjs` lists structural and hand-off issues for the supplied pages. Storage and permissions belong to the host. No installation step or third-party dependency is needed.
 
+Run `npm ci --prefix workflow-core` before rebuilding the browser bundle. The skill picker uses the YAML parser at build time to read SKILL.md front matter.
+
 ## Files
 
 - `src/viewer.tsx` draws the graph and step sheet. Its external dependencies are React and React Native. Each host supplies an icon component.

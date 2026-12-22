@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
-import { readEditor, applyEditor } from '../shared/editor.ts';
+import { readEditor, applyEditor, readSkills } from '../shared/editor.ts';
 import { bridgeCards } from '../shared/bridge.ts';
 import { mountWorkflowEditor } from '../shared/editor.mjs';
 
 export function FlowPanel({workspaceId}:PluginWorkspacePanelProps){
-  const read=useRpc(readEditor), apply=useRpc(applyEditor), marks=useRpc(bridgeCards);
-  const rpc=useRef({read,apply,marks});rpc.current={read,apply,marks};
+  const skills=useRpc(readSkills), read=useRpc(readEditor), apply=useRpc(applyEditor), marks=useRpc(bridgeCards);
+  const rpc=useRef({read,apply,marks,skills});rpc.current={read,apply,marks,skills};
   const holder=useRef<HTMLDivElement>(null);
   const [error,setError]=useState(''),[attempt,setAttempt]=useState(0);
   useEffect(()=>{
@@ -23,7 +23,7 @@ export function FlowPanel({workspaceId}:PluginWorkspacePanelProps){
         mark.cards.push({slug:card.slug,title:card.title,blocked:card.stalled===true});mark.total++;if(card.stalled)mark.blocked++;
       }
       editor=mountWorkflowEditor(holder.current,{snapshot,draftKey:snapshot.projectKey,kind:'paseo',language:navigator.language,canEdit:true,
-        initialWorkflow:snapshot.pages['docs/dev/README.md']?'dev':undefined,runMarks,reload,
+        initialWorkflow:snapshot.pages['docs/dev/README.md']?'dev':undefined,runMarks,reload,loadSkills:()=>rpc.current.skills({workspaceId}),
         save:({base,actions}:{base:typeof snapshot;actions:Record<string,unknown>[]})=>rpc.current.apply({workspaceId,base:base.pages,actions})});
     };
     setError('');void load().catch(e=>{if(active)setError(String(e.message));});

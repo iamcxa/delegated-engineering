@@ -11,7 +11,7 @@ import {batch} from '../../workflow-core/dist/writer.mjs';
 
 const deps=createRequire(join(resolve(process.env.WATCHER_BROWSER_DEPS??process.env.WATCHER_PREVIEW_DEPS),'package.json'));
 const {chromium}=deps('playwright-core');
-const preview=spawn(process.execPath,[fileURLToPath(new URL('editor.mjs',import.meta.url))],{stdio:['ignore','pipe','inherit']});
+const preview=spawn(process.execPath,[fileURLToPath(new URL('editor.mjs',import.meta.url))],{env:{...process.env,FLOW_SYNTHETIC_SKILLS:'1'},stdio:['ignore','pipe','inherit']});
 let browser,scratch,checks=0;
 const check=(ok,label)=>{assert.ok(ok,label);checks++;console.log('PASS '+label);};
 try {
@@ -57,6 +57,25 @@ try {
   await f.locator('[data-act=plus][data-arg=verify]').click();await f.locator('#name').fill('Second look');await act('insert').click();await saved();
   check((await readFile(file,'utf8')).includes('name: second-look'),'a step inserted on a named result is saved');
   const out=process.env.FLOW_ACCEPT_OUT;
+  for(const [width,stage] of [[1280,'build'],[390,'verify']]){
+    await page.setViewportSize({width,height:900});
+    if(width<760 && await act('close').isVisible())await act('close').click();
+    await openStep(stage);
+    const picker=f.getByRole('combobox',{name:'Find or add a skill'});
+    await picker.click();
+    await f.getByRole('option',{name:/sample-project/}).waitFor();
+    if(out){await mkdir(out,{recursive:true});await page.screenshot({path:join(out,`paseo-skill-picker-${width}.png`)});}
+    await picker.fill('specimen');await picker.press('ArrowDown');await picker.press('Enter');
+    check(await f.locator('.skill b').filter({hasText:'sample-project'}).count()===1,'pick by description at '+width);
+    await picker.fill('sample-project');await picker.press('Enter');
+    check((await f.locator('.skill-picker .bad').innerText()).includes('already uses') && await picker.inputValue()==='sample-project','duplicate keeps the typed search at '+width);
+    await picker.fill('sample-new-'+width);await picker.press('Escape');
+    check(await picker.getAttribute('aria-expanded')==='false','Escape closes the list at '+width);
+    await picker.click();await f.getByRole('option',{name:'Add sample-new-'+width}).click();await saved();
+    const actual=await readFile(file,'utf8');
+    check(actual.includes('sample-new-'+width) && actual.includes('sample-project') && !actual.includes('Inspect a synthetic specimen.'),'picked and typed skills saved by name at '+width);
+  }
+  await page.setViewportSize({width:1280,height:900});
   if(out){
     await mkdir(out,{recursive:true});
     for(const width of [1280,390])for(const theme of ['light','dark']){

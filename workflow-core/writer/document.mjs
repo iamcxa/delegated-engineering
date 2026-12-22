@@ -1,3 +1,4 @@
+import {validSkillName} from './skill-name.mjs';
 import { frontmatter as split } from './frontmatter.mjs';
 const q = (value) => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? { integer: String(v) } : v));
 function no(message, kind = 'other') {
@@ -258,7 +259,7 @@ function edit(page, a) {
   }
   if (kind === 'skills') {
     const items = a.skills.map((x) => x.name);
-    if (items.some((x) => !/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(x))) no('invalid skill name');
+    if (items.some((x) => !validSkillName(x))) no('invalid skill name');
     if (new Set(items).size !== items.length) no('duplicate skill');
     if (a.skills.some((x) => x.if !== undefined))
       patch('skills', [

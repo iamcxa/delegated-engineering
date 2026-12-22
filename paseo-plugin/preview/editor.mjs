@@ -7,7 +7,8 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
-import contribute from '../index.server.ts';
+import {register} from '../index.server.ts';
+import {skillCatalog} from '../server/skill-catalog.ts';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const deps=createRequire(join(resolve(process.env.WATCHER_PREVIEW_DEPS),'package.json'));
@@ -23,7 +24,17 @@ const cli=join(scratch,'paseo');
 await writeFile(cli,`#!/bin/sh\ncat <<'CATALOG'\n${JSON.stringify([{path:root}])}\nCATALOG\n`,{mode:0o700});
 process.env.PASEO_CLI=cli;
 const handlers=new Map();
-contribute({handle:(contract,run)=>handlers.set(contract.name,{contract,run})});
+const synthetic=process.env.FLOW_SYNTHETIC_SKILLS==='1';
+const fixtures={home:join(scratch,'test-home'),config:join(scratch,'test-config')};
+if(synthetic){
+  await mkdir(join(fixtures.config,'plugins'),{recursive:true});
+  await writeFile(join(fixtures.config,'plugins/installed_plugins.json'),JSON.stringify({version:2,plugins:{}}));
+  for(const [dir,name,description] of [[join(scratch,'.agents/skills'),'sample-project','Inspect a synthetic specimen.'],[join(fixtures.home,'.agents/skills'),'sample-personal','Inspect an example locally.']]){
+    await mkdir(join(dir,name),{recursive:true});
+    await writeFile(join(dir,name,'SKILL.md'),['---','name: '+name,'description: '+description,'---','Demo instructions.'].join('\n'));
+  }
+}
+register({handle:(contract,run)=>handlers.set(contract.name,{contract,run})},project=>skillCatalog(project,synthetic?fixtures:undefined));
 const context={paseo:{workspaces:{list:async()=>({entries:[{id:'preview',projectRootPath:scratch}]})}}};
 const key=randomUUID();
 const client=await deps('esbuild').build({absWorkingDir:root,stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -42,7 +53,7 @@ const server=createServer(async(req,res)=>{
     if(req.url==='/rpc' && req.method==='POST' && req.headers['x-preview']===key){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const {name,input}=JSON.parse(Buffer.concat(chunks)),{contract,run}=handlers.get(name);
-      if(!['bridge.cards','flow.editor.read','flow.editor.apply'].includes(name))throw Error('Unknown preview operation');
+      if(!['bridge.cards','flow.editor.read','flow.editor.apply','flow.editor.skills'].includes(name))throw Error('Unknown preview operation');
       const output=contract.output.parse(await run(contract.input.parse(input),context));
       res.end(JSON.stringify(output));return;
     }
