@@ -283,7 +283,7 @@ export class FlowSession {
       const read = await this.rpc.read();
       if (this.read?.state === 'shown' && read.state !== 'shown') throw new Error('no listing');
       if (mine !== this.loads) return false;
-      const previous = this.beforeConflict;
+      const previous = this.beforeConflict ?? this.refreshBeforeSave;
       this.read = read;
       this.failed = false;
       this.refreshBeforeSave = undefined;

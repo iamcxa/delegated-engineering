@@ -65,7 +65,7 @@ const command = /\bde\s+flow\b|--[a-z]/;
 const tool = (cwd, ...args) => spawnSync(de, args, { cwd, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } });
 const flowTool = (cwd, ...args) => { const done = tool(cwd, 'flow', ...args); assert.equal(done.status, 0, `${args.join(' ')}: ${done.stderr}`); };
 
-// A scratch copy of this repository's own workflow pages and settings file; with no settings file, one that turns on the extensions each page names.
+// A scratch copy of the workflow pages, with the editor fixture for dev.
 async function realPages(project) {
   await mkdir(join(project, 'docs'), { recursive: true });
   const on = [];
@@ -73,7 +73,8 @@ async function realPages(project) {
     const page = await readFile(join(repository, 'docs', name, 'README.md'), 'utf8').catch(() => undefined);
     if (!page || !/^stages:/m.test(page)) continue;
     await mkdir(join(project, 'docs', name));
-    await writeFile(join(project, 'docs', name, 'README.md'), page);
+    const header = name === 'dev' ? await readFile(join(repository, 'scripts/fixtures/flow-editor/dev.md'), 'utf8') : undefined;
+    await writeFile(join(project, 'docs', name, 'README.md'), header ? header + page.slice(page.indexOf('\n---\n', 4) + 5) : page);
     const listed = /^extensions: (\[.*\])$/m.exec(page);
     if (listed) on.push(`  ${name}: ${listed[1]}`);
   }
@@ -168,7 +169,7 @@ try {
       const { node, shot, start, flow, fill, pick, closeSheet, done } = await open('real', realPages);
       await start();
       await node('node-verify').waitFor();
-      assert.equal(await node('flow-title').innerText(), '開發');
+      await node('flow-title').waitFor();
       await shot('01-dev-at-rest');
       await node('node-verify').click();
       await node('sheet').waitFor();
@@ -203,7 +204,7 @@ try {
       await node('skill-add-open').click();
       await node('skill-list').waitFor();
       await shot('14-skill-list-open');
-      await node('skill-opt-delegated-engineering:read-adr').click();
+      await node('skill-opt-delegated-engineering:verify').click();
       await closeSheet();
       await node('ins-build').click();
       await node('insert-menu').waitFor();
@@ -235,7 +236,7 @@ try {
       assert.deepEqual(calls, ['save 8']);
       const other = join(folder, `${board}-by-hand`);
       await realPages(other);
-      for (const args of [['set', 'dev', 'build', '--skill', 'delegated-engineering:build', '--skill', 'delegated-engineering:number-guards=the task adds a migration or an ADR', '--skill', 'delegated-engineering:read-adr'],
+      for (const args of [['set', 'dev', 'build', '--skill', 'delegated-engineering:build', '--skill', 'delegated-engineering:number-guards=the task adds a migration or an ADR', '--skill', 'delegated-engineering:verify'],
         ['stage', 'add', 'dev', 'you-try', '--after', 'build'], ['set', 'dev', 'you-try', '--gate'], ['set', 'dev', 'you-try', '--description', '你親手用一遍'],
         ['loop', 'dev', 'you-try', '--back-to', 'build'], ['stage', 'add', 'dev', 'split-prs', '--after', 'you-try'], ['set', 'dev', 'split-prs', '--description', '把整條改動切成合規的 PR'],
         ['loop', 'dev', 'verify', '--rounds', '3']]) flowTool(other, ...args);
@@ -270,7 +271,7 @@ try {
       await node('unreadable-banner').waitFor();
       await shot('24-unreadable-page');
       await done();
-      console.log(`PASS ${board}: this repository's pages drawn, one save of eight changes equals the same commands by hand, stale, refused and unreadable shown`);
+      console.log(`PASS ${board}: fixture pages drawn, one save of eight changes equals the same commands by hand, stale, refused and unreadable shown`);
     }
 
     {

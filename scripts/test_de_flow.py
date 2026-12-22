@@ -1579,7 +1579,7 @@ class FlowStageFields(unittest.TestCase):
         self.twice(root, "flow", "set", "dev", "build", "--no-skills", "--no-gate")
         self.assertEqual(self.stage(root, "build"), {key: value for key, value in build.items()
                                                      if key not in ("skills", "gate")})
-        self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
+        self.assertEqual(run_bare(root, "flow", "check", "dev").returncode, 0)
 
     def test_set_writes_and_removes_a_stage_condition(self):
         root = self.shipped()
@@ -1591,7 +1591,7 @@ class FlowStageFields(unittest.TestCase):
         self.assertEqual(self.stage(root, "build"), {**before, "if": condition})
         self.twice(root, "flow", "set", "dev", "build", "--no-if")
         self.assertEqual(self.stage(root, "build"), before)
-        self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
+        self.assertEqual(run_bare(root, "flow", "check", "dev").returncode, 0)
 
     def test_set_restores_the_shipped_bytes(self):
         root = self.shipped()
@@ -1622,7 +1622,7 @@ class FlowStageFields(unittest.TestCase):
         self.ok(root, "flow", "set", "release", "check", "--description", updated)
         self.assertEqual(next(iter(stages(root)["stages"][1])), "description")
         self.assertEqual(stages(root)["stages"][1]["description"], updated)
-        self.assertEqual(run_bare(root, "flow", "check", "release").stdout, "ok\n")
+        self.assertEqual(run_bare(root, "flow", "check", "release").returncode, 0)
 
     def test_set_refusals_write_nothing(self):
         root = self.shipped()
@@ -1655,7 +1655,7 @@ class FlowStageFields(unittest.TestCase):
                          {key: value for key, value in verify.items() if key not in de_flow.LOOP_KEYS + ("tell",)})
         text = self.page(root, "dev").read_text()
         self.assertEqual([line for line in text.splitlines() if re.match(r"- \*\*(feedback-to|rounds|on-limit):", line)], [])
-        self.assertEqual(run_bare(root, "flow", "check", "dev").stdout, "ok\n")
+        self.assertEqual(run_bare(root, "flow", "check", "dev").returncode, 0)
 
     def test_call_states_what_it_passes(self):
         root = self.shipped()

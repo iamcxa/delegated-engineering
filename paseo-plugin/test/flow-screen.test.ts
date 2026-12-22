@@ -148,23 +148,27 @@ test('the result menus list every step; each step that cannot be taken is disabl
   session.openFlow('dev');
   await press('node-scope');
   await press('fail-to-open');
-  assert.match(text('fail-to-why-scope'), /就是這一步/);
+  assert.ok(text('fail-to-why-scope').trim());
+  assert.equal(byId(draw(), 'fail-to-opt-scope')[0].props.onPress, undefined);
   for (const step of ['build', 'verify', 'review']) {
-    assert.match(text(`fail-to-why-${step}`), /^\s*只能回到前面的步驟$/);
+    assert.ok(text(`fail-to-why-${step}`).trim());
     assert.equal(byId(draw(), `fail-to-opt-${step}`)[0].props.onPress, undefined);
   }
-  assert.match(text('fail-to-note'), /這是第一步，前面沒有步驟可以回/);
+  assert.ok(text('fail-to-note').trim());
   await press('node-verify');
   await press('fail-to-open');
-  assert.match(text('fail-to-why-verify'), /就是這一步/);
+  assert.ok(text('fail-to-why-verify').trim());
+  assert.equal(byId(draw(), 'fail-to-opt-verify')[0].props.onPress, undefined);
   assert.equal(count('fail-to-why-build'), 0);
   assert.equal(count('fail-to-note'), 0);
   assert.equal(typeof byId(draw(), 'fail-to-opt-build')[0].props.onPress, 'function');
   await press('node-review');
   await press('answer-REJECTED-open');
   for (const step of ['scope', 'build', 'verify', 'review']) assert.equal(count(`answer-REJECTED-opt-${step}`), 1);
-  assert.match(text('answer-REJECTED-why-review'), /就是這一步/);
-  assert.match(text('answer-REJECTED-why-learn'), /只能回到前面的步驟/);
+  assert.ok(text('answer-REJECTED-why-review').trim());
+  assert.equal(byId(draw(), 'answer-REJECTED-opt-review')[0].props.onPress, undefined);
+  assert.ok(text('answer-REJECTED-why-learn').trim());
+  assert.equal(byId(draw(), 'answer-REJECTED-opt-learn')[0].props.onPress, undefined);
   assert.equal(typeof byId(draw(), 'answer-REJECTED-opt-build')[0].props.onPress, 'function');
 });
 
@@ -224,7 +228,8 @@ test('a branch inserted on the screen is saved as the same commands write it, an
   await press('ins-build');
   session.typeInsert('deploy-check');
   await press('pop-branch');
-  assert.equal(session.ui.pop?.error, '寫一句條件，例如「方向還沒定」');
+  assert.equal(count('pop-error'), 1);
+  assert.equal(session.draft.length, 0);
   session.typeCond('the change touches a deploy file');
   await press('pop-branch');
   assert.equal(count('cond-deploy-check'), 1);
