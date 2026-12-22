@@ -8,6 +8,8 @@ import { FleetCommand, failureText, said, type Fleet, type FleetProject, type Fl
 import { fleetLedger, type Ledger } from './shared/ledger.ts';
 import { councilCard, councilCards } from './shared/council.ts';
 import { bridgeCards, type BridgeCard } from './shared/bridge.ts';
+import { readEditor, applyEditor } from './shared/editor.ts';
+import { editorSnapshot, applyPages } from './server/editor.ts';
 import { FlowTool } from './server/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
 
@@ -143,6 +145,18 @@ export default function contribute(server: PluginServerContext) {
   });
   const flowRoot = async (workspaceId: string, paseo: PluginHandlerContext['paseo']) =>
     (await (membership ??= new Membership(paseo)).projectRoots(workspaceId))[0]?.root;
+  server.handle(readEditor, async ({workspaceId}, context) => {
+    const root=await flowRoot(workspaceId,context.paseo);
+    if(!root)throw Error('No project for this workspace');
+    return editorSnapshot(root);
+  });
+  server.handle(applyEditor, async ({workspaceId,base,actions},context)=>{
+    const root=await flowRoot(workspaceId,context.paseo);
+    if(!root)throw Error('No project for this workspace');
+    const tool=await flow.tool();
+    if(!('de' in tool))return {status:'refused' as const,kind:'tool',reason:'The workflow writer is unavailable'};
+    return applyPages(tool.de,root,base,actions);
+  });
   server.handle(flowRead, async ({ workspaceId }, context) => {
     const root = await flowRoot(workspaceId, context.paseo);
     return root ? flow.read(root) : { state: 'no-workspace' as const };

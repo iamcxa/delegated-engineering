@@ -184,6 +184,45 @@ class DocumentSet {
       rows.map((row) => (row.slice(6).startsWith('to:') ? row.slice(0, 6) + 'to: ' + destination : row)),
     );
   }
+  result(action, model, state) {
+    const {workflow, stage, to} = action, label = oneLine(action.label);
+    requireEdit(to == null || model.stages.some(s => s.name === to), 'choose a surviving step');
+    const transitions = model.lines.filter(l => l.kind === 'transition');
+    const matches = transitions.filter(l => l.from === stage && l.label === label);
+    requireEdit(matches.length <= 1, 'result has more than one line');
+    const answer = state['on-result']?.some(p => p.split('=')[0] === label);
+    if (answer || state.wait && this.model(state.calls)['output-results']?.includes(label)) {
+      const on = (state['on-result'] ?? []).filter(p => p.split('=')[0] !== label);
+      if (to != null) on.push(label + '=' + (model.stages[model.stages.indexOf(state)+1]?.name === to ? 'next' : to));
+      this.field({kind:'call', workflow, stage, to:state.calls, wait:true, on});
+    } else if (label === 'REJECTED' && state['feedback-to'] && !matches.length) {
+      requireEdit(to != null, 'choose where a rejected card returns');
+      this.field({kind:'back-to', workflow, stage, to});
+    } else if (matches.length && to != null) this.route(workflow, matches[0], to);
+    else if (matches.length) {
+      this.item(workflow, 'transitions', transitions.indexOf(matches[0]), rows => {
+        requireEdit(!rows.some(r => r.trimStart().startsWith('#')), 'move the comment before removing the result');
+        return [];
+      });
+      if (transitions.length === 1) this.patch(workflow, /^  transitions:[ \t]*$/m, () => '  transitions: []');
+    } else if (to != null) {
+      const rows = ['    - from: ' + stage, '      to: ' + to, '      label: ' + JSON.stringify(label)];
+      if (transitions.length) this.item(workflow, 'transitions', transitions.length-1, last => [...last, ...rows]);
+      else if (/^  transitions: *\[\] *$/m.test(this.page(workflow))) this.patch(workflow, /^  transitions: *\[\] *$/m, () => '  transitions:\n' + rows.join('\n'));
+      else this.patch(workflow, /^stages:[ \t]*$/m, () => 'stages:\n  transitions:\n' + rows.join('\n'));
+    }
+    if (state.results) {
+      const results = state.results.filter(r => r !== label);
+      if (to != null && state.results.includes(label)) return;
+      if (to != null) results.push(label);
+      this.item(workflow, 'states', model.stages.indexOf(state), rows => {
+        const i = rows.findIndex(line => line.slice(6).startsWith('results:'));
+        requireEdit(i >= 0 && rows[i].includes('['), 'cannot locate inline results');
+        rows[i] = rows[i].slice(0,6) + 'results: ' + JSON.stringify(results);
+        return rows;
+      });
+    }
+  }
   remove(action, model, state) {
     const { workflow, stage, routes, hand } = action;
     requireEdit(
@@ -302,7 +341,8 @@ class DocumentSet {
     }
     const state = model.stages.find((s) => s.name === stage);
     requireEdit(state, 'step gone');
-    if (kind === 'title') {
+    if (kind === 'result') this.result(action, model, state);
+    else if (kind === 'title') {
       const line = '      title: ' + JSON.stringify(oneLine(action.text));
       this.item(workflow, 'states', model.stages.indexOf(state), (rows) => {
         const at = rows.findIndex((row) => row.slice(6).startsWith('title:'));

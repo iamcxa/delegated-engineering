@@ -7,3 +7,7 @@ Supply original UTF-8 page strings keyed by docs/<workflow>/README.md. Null deno
 On Save the screen sends its original snapshot, ordered actions and all changed pages. Review stores those changed pages together against the base version. Paseo applies the actions against the original page digests. On success return the complete new snapshot. Return stale with the latest complete snapshot if the base changed, or refused with a reason. A thrown error leaves the draft pending and requires a fresh read before retry. Feedback carries its own workflow, optional step and version.
 
 Import `batch` from `dist/writer.mjs` for the browser writer. Pass {pages, actions}. It returns {pages} containing only changed page texts, or throws the same indexed refusal as the CLI writer. It performs no I/O.
+
+Call the mounted handle’s synchronous `pending()` before leaving a Room. It reports draft edits, unsent feedback and a save or feedback submission in progress.
+
+Pass a stable `draftKey` for the briefing or project. The editor keeps pending actions and unsent feedback on this device under that key, offers to resume on return, and checks the saved base against the host snapshot before allowing a write.

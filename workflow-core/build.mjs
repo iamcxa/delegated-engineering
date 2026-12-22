@@ -45,6 +45,11 @@ async function build() {
       define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'none',
       alias: { 'react-native': need.resolve('react-native-web'), react: join(modules, 'react'), 'react-dom': join(modules, 'react-dom') },
     });
+    for (const [entry, output] of [['editor/screen.mjs','editor.mjs'],['writer/actions.mjs','writer.mjs']]) {
+      await need('esbuild').build({entryPoints:[join(here,entry)],outfile:join(dist,output),bundle:true,
+        platform:'browser',format:'esm',charset:'utf8',loader:{'.css':'text'}});
+    }
+    cpSync(join(dist,'editor.mjs'),join(packaged,'..','editor.mjs'));
     writeFileSync(bundleStamp, sourceHash() + '\n');
   }
   rmSync(packaged, { recursive: true, force: true });

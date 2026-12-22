@@ -1,0 +1,11 @@
+import { defineRpc } from '@getpaseo/plugin';
+import { z } from 'zod';
+
+const workspaceId = z.string().min(1);
+const pages = z.record(z.string().regex(/^docs\/[a-z0-9][a-z0-9-]*[a-z0-9]\/README\.md$/), z.string().nullable());
+const snapshot = z.object({ pages, version: z.string() });
+export const readEditor = defineRpc({name:'flow.editor.read',input:z.object({workspaceId}),output:snapshot});
+export const applyEditor = defineRpc({name:'flow.editor.apply',
+  input:z.object({workspaceId,base:pages,actions:z.array(z.record(z.string(),z.unknown()))}),
+  output:z.union([z.object({status:z.enum(['saved','stale']),current:snapshot}),z.object({status:z.literal('refused'),kind:z.string(),reason:z.string()})])
+});

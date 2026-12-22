@@ -107,7 +107,7 @@ def main(args, plugin_root):
     if args in ([], ["--help"], ["-h"]):
         print_help(sys.stdout)
         return 0
-    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in ("show", "add", "stage", "set", "loop", "io", "call", "branch", "check", "route", "view", *EDIT_OPTIONS)):
+    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in ("apply", "show", "add", "stage", "set", "loop", "io", "call", "branch", "check", "route", "view", *EDIT_OPTIONS)):
         return flow_help(plugin_root, args[1:])
     prefix = max((key for key in SUBCOMMANDS if tuple(args[:len(key)]) == key),
                  key=len, default=None)

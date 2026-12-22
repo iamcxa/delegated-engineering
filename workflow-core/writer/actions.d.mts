@@ -9,6 +9,7 @@ export type FlowAction =
         | { kind: 'title' | 'how'; text: string }
         | { kind: 'insert'; after: string; reach: { from: string; label: string }[] }
         | { kind: 'link'; to: string; wait?: boolean; on?: string[]; with?: Record<string, string> }
+        | { kind: 'result'; label: string; to: string | null }
         | { kind: 'unlink' }
         | { kind: 'delete'; routes: Record<string, string>; hand: string | null }
       ));

@@ -5,6 +5,7 @@ export type Feedback = { workflow: string; stage?: string; text: string; version
 export type SaveRequest = { base: Snapshot; actions: FlowAction[]; pages: Record<string, string> };
 export type SaveReply = { status: 'saved' | 'stale'; current: Snapshot } | { status: 'refused'; reason: string };
 export interface EditorHost {
+  draftKey?: string;
   kind: 'paseo' | 'review';
   snapshot: Snapshot;
   language: string;
@@ -17,4 +18,4 @@ export interface EditorHost {
   save(request: SaveRequest): Promise<SaveReply>;
   reload(): Promise<Snapshot>;
 }
-export type MountWorkflowEditor = (element: HTMLElement, host: EditorHost) => { destroy(): void };
+export type MountWorkflowEditor = (element: HTMLElement, host: EditorHost) => { pending(): boolean; destroy(): void };
