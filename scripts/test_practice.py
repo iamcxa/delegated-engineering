@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -86,7 +87,10 @@ class Practice(unittest.TestCase):
             practice.hook("submit", self.call)
         spawn.assert_not_called()
         self.assertFalse((self.directory / "lines.md").exists())
-        self.assertEqual((self.directory / "practice.log").read_text(), "error: missing command\n")
+        self.assertEqual((self.directory / "practice.log").read_text().splitlines(), ["error: missing command"])
+        malformed = subprocess.run([sys.executable, "-B", practice.__file__, "submit"],
+                                   input="{", text=True, capture_output=True)
+        self.assertEqual((malformed.returncode, malformed.stdout, malformed.stderr), (0, "", ""))
 
     def test_no_paseo_install_required_and_custom_cli_used_for_parent(self):
         self.transcript_with_reply()
@@ -97,7 +101,7 @@ class Practice(unittest.TestCase):
         with patch("practice.judge", return_value="Use short headings.") as judge:
             practice.worker(job)
         judge.assert_called_once()
-        self.assertEqual((self.directory / "lines.md").read_text(), "Use short headings.\n")
+        self.assertEqual((self.directory / "lines.md").read_text().splitlines(), ["Use short headings."])
         os.environ["PASEO_AGENT_ID"] = "child"
         os.environ["PASEO_CLI"] = "/custom/paseo"
         with patch("practice.subprocess.run", return_value=subprocess.CompletedProcess([], 0, '{"ParentAgentId":"parent"}')) as run:
@@ -111,8 +115,8 @@ class Practice(unittest.TestCase):
             practice.worker(job)
             practice.worker(job)
         judge.assert_not_called()
-        self.assertEqual((self.directory / "practice.log").read_text(),
-                         "skipped: parent\nerror: KeyError\n")
+        self.assertEqual((self.directory / "practice.log").read_text().splitlines(),
+                         ["skipped: parent", "error: KeyError"])
 
     def test_judge_no_tools_no_persistence_and_shape(self):
         responses = [
@@ -170,8 +174,8 @@ class Practice(unittest.TestCase):
             practice.worker(job)
             practice.worker(job)
         self.assertFalse((self.directory / "lines.md").exists())
-        self.assertEqual((self.directory / "practice.log").read_text(),
-                         "judged: none\nerror: RuntimeError\n")
+        self.assertEqual((self.directory / "practice.log").read_text().splitlines(),
+                         ["judged: none", "error: RuntimeError"])
 
     def test_worker_launch_detaches_and_passes_payload_outside_argv(self):
         with patch("practice.subprocess.Popen") as popen:
