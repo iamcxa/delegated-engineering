@@ -1,3 +1,4 @@
+import {openPart} from './step-controls.mjs';
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
 import {walkTracing,walkResultHelp,walkFirstResult} from './accept-trial.mjs';
 import {walkAll,walkLocked} from './accept-all.mjs';
@@ -35,7 +36,7 @@ try {
   await walkAll({browser,url,check,out:process.env.FLOW_ALL_OUT});
   await page.goto(url);await openStep('build');
   check(!(await f.locator('.cv').innerText()).includes('no result leads here yet'),'verify passes forward to review');
-  await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
+  await openPart(f,'describe');await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
   await act('changes').click();await act('undo').click();await act('drop').click();
   check(await f.locator('[data-field=describe]').inputValue()==='','Undo restores the saved description');
   await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
@@ -56,11 +57,11 @@ try {
   check(await readFile(file,'utf8')===other,'stale save writes nothing');
   await act('mine').click();await saved();
   await f.locator('[data-act=plus][data-arg=build]').click();await f.locator('#name').fill('Peer check');await act('insert').click();
-  await f.locator('[data-field=how]').fill('Compare the reviewed result.');await saved();
+  await openPart(f,'how');await f.locator('[data-field=how]').fill('Compare the reviewed result.');await saved();
   check((await readFile(file,'utf8')).includes('Compare the reviewed result.'),'added step and instructions saved');
-  await f.locator('#result').fill('Accepted');await f.locator('#dest').selectOption('verify');await act('route').click();await saved();
+  await openPart(f,'result');await f.locator('#result').fill('Accepted');await f.locator('#dest').selectOption('verify');await act('route').click();await saved();
   check((await readFile(file,'utf8')).includes('label: "Accepted"'),'result and destination saved');
-  await act('del').click();await act('delete').click();await saved();
+  await openPart(f,'menu');await act('del').click();await act('delete').click();await saved();
   check(!(await readFile(file,'utf8')).includes('name: peer-check'),'delete saves the surviving steps');
   await f.locator('[data-act=plus][data-arg=verify]').click();await f.locator('#name').fill('Second look');await act('insert').click();await saved();
   check((await readFile(file,'utf8')).includes('name: second-look'),'a step inserted on a named result is saved');
@@ -70,12 +71,12 @@ try {
     if(width<760 && await act('close').isVisible())await act('close').click();
     await openStep(stage);
     const picker=f.getByRole('combobox',{name:'Find or add a skill'});
-    await picker.click();
+    await openPart(f,'skill');await picker.click();
     await f.getByRole('option',{name:/sample-project/}).waitFor();
     if(out){await mkdir(out,{recursive:true});await page.screenshot({path:join(out,`paseo-skill-picker-${width}.png`)});}
     await picker.fill('specimen');await picker.press('ArrowDown');await picker.press('Enter');
-    check(await f.locator('.skill b').filter({hasText:'sample-project'}).count()===1,'pick by description at '+width);
-    await picker.fill('sample-project');await picker.press('Enter');
+    check(await f.locator('.step-line b').filter({hasText:'sample-project'}).count()===1,'pick by description at '+width);
+    await openPart(f,'skill');await picker.fill('sample-project');await picker.press('Enter');
     check((await f.locator('.skill-picker .bad').innerText()).includes('already uses') && await picker.inputValue()==='sample-project','duplicate keeps the typed search at '+width);
     await picker.fill('sample-new-'+width);await picker.press('Escape');
     check(await picker.getAttribute('aria-expanded')==='false','Escape closes the list at '+width);
@@ -144,7 +145,7 @@ try {
   const fileOf=name=>join(folder,'docs',name,'README.md');
   const pair=async()=>Object.fromEntries(await Promise.all([plan,ship].map(async name=>['docs/'+name+'/README.md',await readFile(fileOf(name),'utf8')])));
   const created=await pair();
-  check(await f.locator('[data-field=how]').inputValue()==='' && await f.locator('[data-act=step]>.dim').first().innerText()==='' && created['docs/ship-work/README.md'].includes('Write here what a worker does') && await act('save').isDisabled(),'untouched instructions have an empty field, blank card and original bytes');
+  await openPart(f,'how');check(await f.locator('[data-field=how]').inputValue()==='' && await f.locator('[data-act=step]>.dim').first().innerText()==='' && created['docs/ship-work/README.md'].includes('Write here what a worker does') && await act('save').isDisabled(),'untouched instructions have an empty field, blank card and original bytes');
   check(Object.values(created).every(t=>t.includes('terminal: true')),'empty project saves two new workflow pages');
   const compareSave=async(actions,label)=>{
     const before=await pair(), want=batch({pages:before,actions}).pages;
@@ -157,11 +158,11 @@ try {
   await act('all').click();await f.locator('.hand').first().waitFor();
   if(out)await page.screenshot({path:join(out,'paseo-workflows-light-1280.png')});
   await f.locator('.fcard[data-arg="'+plan+'"]').click();await openStep(first);
-  await f.locator('#step-link').selectOption('');await compareSave([{kind:'unlink',workflow:plan,stage:first}],'removing a hand-off saves both pages together');
-  await f.locator('#step-link').selectOption(ship);
-  await f.locator('[data-result=done]').selectOption('end');
+  await openPart(f,'link');await f.locator('#step-link').selectOption('');await compareSave([{kind:'unlink',workflow:plan,stage:first}],'removing a hand-off saves both pages together');
+  await openPart(f,'link');await f.locator('#step-link').selectOption(ship);
+  await openPart(f,'route:done');await f.locator('[data-result=done]').selectOption('end');
   await compareSave([{kind:'link',workflow:plan,stage:first,to:ship,wait:true},{kind:'result',workflow:plan,stage:first,label:'done',to:'done'}],'a joining step waits for and routes the result');
-  await f.locator('#step-link').selectOption('');await saved();await act('end').click();
+  await openPart(f,'link');await f.locator('#step-link').selectOption('');await saved();await act('end').click();
   await f.locator('#end-link').selectOption(ship);await saved();const joined=await pair();
   check(joined['docs/'+plan+'/README.md'].includes('Do not wait for it.') && joined['docs/'+ship+'/README.md'].includes(plan+'/hand-to-ship-work'),'End creates a final working hand-off and admits it on the other page');
   for(const name of [plan,ship]){

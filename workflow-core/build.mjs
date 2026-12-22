@@ -42,7 +42,7 @@ async function build() {
     await need('esbuild').build({
       entryPoints: [join(here, 'browser/standalone.tsx')], outfile: join(dist, 'viewer.js'),
       bundle: true, minify: true, format: 'iife', platform: 'browser', loader:{'.css':'text'}, jsx: 'automatic', charset: 'utf8',
-      define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'none',
+      define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'eof',
       alias: { 'react-native': need.resolve('react-native-web'), react: join(modules, 'react'), 'react-dom': join(modules, 'react-dom') },
     });
     for (const [entry, output] of [['editor/screen.mjs','editor.mjs'],['writer/actions.mjs','writer.mjs']]) {

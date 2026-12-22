@@ -1,3 +1,4 @@
+import {openPart} from './step-controls.mjs';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -37,7 +38,7 @@ export async function walkAll({browser,url,check,out}) {
     try {
       await page.goto(url);
       await f.locator('[data-act=step][data-arg=build]').click();
-      await f.locator('[data-field=describe]').fill('Draft description.');
+      await openPart(f,'describe');await f.locator('[data-field=describe]').fill('Draft description.');
       await all();
       await map.locator('.tag.new').waitFor();
       await capture('1280');
@@ -122,7 +123,7 @@ export async function walkLocked({browser,check,editor=new URL('../shared/editor
       const frame = page.frameLocator('iframe');
       const act = name => frame.locator('[data-act="'+name+'"]').first();
       if (state!=='read-only') {
-        await frame.locator('[data-field=describe]').fill('Keep this edit.');
+        await openPart(frame,'describe');await frame.locator('[data-field=describe]').fill('Keep this edit.');
         await act('save').click();
         if (state==='stale') await act('continue').waitFor();
         if (state==='uncertain') await act('reload').waitFor();
@@ -136,6 +137,7 @@ export async function walkLocked({browser,check,editor=new URL('../shared/editor
         const link = frame.locator(selector);
         const available = await link.count()===1;
         if (available) await link.click();
+        if(state!=='read-only')await openPart(frame,'describe');
         check(available && await frame.locator('#flow').count()===1 && await frame.locator('#flow').inputValue()===workflow &&
           await frame.locator('.side h2').textContent()===step &&
           (state==='read-only' ? !await act('save').count() : await act('save').isDisabled() && await frame.locator('[data-field=describe]').isDisabled()),

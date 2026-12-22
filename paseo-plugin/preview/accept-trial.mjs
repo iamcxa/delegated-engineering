@@ -1,3 +1,4 @@
+import {openPart} from './step-controls.mjs';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -98,7 +99,7 @@ export async function walkResultHelp({browser,check,editor,out}) {
     const zh = locale==='zh-TW';
     const page = await mount(browser,{locale,theme:zh?'light':'dark',canEdit,editor});
     const f = page.frameLocator('iframe');
-    const results = f.locator('.sec').filter({hasText:zh?'結果去哪':'Where results go'});
+    const results = f.locator('.phase').last();
     const open = id => f.locator('[data-act=step][data-arg="'+id+'"]').click();
     const name = locale+(canEdit?' editable':' read-only');
     const shot = async state => {
@@ -109,14 +110,15 @@ export async function walkResultHelp({browser,check,editor,out}) {
     };
     try {
       await open('cut');
-      const text = await results.innerText();
-      check(text.includes(zh?'執行的人回報其中一個結果':'whoever does it reports one of these results') &&
+      await openPart(f,'done');const text = await results.innerText();
+      check(text.includes(zh?'執行的人就回報這個結果':'Whoever does this step reports the result') &&
         text.includes(zh?'沒有另外列結果：做完就去「try」':'No results listed: when it is done the card goes to “try”'),name+' explains the default destination');
+      if (canEdit) await openPart(f,'result');
       if (canEdit) check(await f.locator('#result').getAttribute('placeholder')===(zh?'例如：資料不夠':'For example: not enough data') &&
         await f.locator('#result').getAttribute('aria-label')===(zh?'結果名稱':'Result name'),name+' example retains the accessible name');
       await shot('empty');
       await open('try');
-      check((await results.innerText()).includes(zh?'沒通過，退回':'Not passed, goes back'),name+' explains the feedback return');
+      check((await results.innerText()).includes(zh?'沒通過':'Not passed') && (await results.innerText()).includes(zh?'退回 cut':'Back to cut'),name+' explains the feedback return');
       await shot('named');
       await f.locator('#flow').selectOption('dev');
       await open('review');
@@ -124,7 +126,7 @@ export async function walkResultHelp({browser,check,editor,out}) {
       const expected = zh ? '「Review workflow」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。'
         : 'When “Review workflow” ends, it reports one of these results and the card follows it. The names come from its end.';
       check(await results.locator('p').count()===1 && await results.locator('p').innerText()===expected &&
-        !waiting.includes(zh?'沒通過，退回':'Not passed, goes back'),name+' distinguishes a called workflow answer');
+        waiting.includes(zh?'沒通過':'Not passed') && !waiting.includes(zh?'退回 build':'Back to build'),name+' distinguishes a called workflow answer');
       await shot('waiting');
     } finally { await page.close(); }
 
@@ -137,7 +139,7 @@ export async function walkResultHelp({browser,check,editor,out}) {
       const frame = calls.frameLocator('iframe');
       const help = async id => {
         await frame.locator('[data-act=step][data-arg="'+id+'"]').click();
-        return frame.locator('.sec').filter({hasText:zh?'結果去哪':'Where results go'}).locator('p').allTextContents();
+        return frame.locator('.phase').last().locator('p').allTextContents();
       };
       const empty = await help('cut');
       const expected = zh ? '「Documentation workflow」沒有定義結尾會有哪些結果：它做完，卡片就去「try」。'
@@ -158,16 +160,16 @@ export async function walkFirstResult({browser,check,editor}) {
     const act = name => f.locator('[data-act="'+name+'"]').first();
     try {
       await f.locator('[data-act=step][data-arg=cut]').click();
-      await f.locator('#result').fill('X');
+      await openPart(f,'result');await f.locator('#result').fill('X');
       await f.locator('#dest').selectOption('intent');
       await act('route').click();
       await act('changes').click();
       const text = await f.locator('.drawer').innerText();
-      check(text.includes('X → intent') && text.includes('PASSED → try') &&
+      await openPart(f,'route:PASSED');check(text.includes('X → intent') && text.includes('PASSED → try') &&
         await f.locator('[data-result=PASSED]').inputValue()==='try',locale+' shows both destinations in the change list');
       await act('undo').click();
       await act('drop').click();
-      check(await f.locator('[data-result]').count()===0 && await act('save').isDisabled(),locale+' undo removes both routes together');
+      check(await f.locator('[data-result]').count()===0 && await f.locator('.phase:last-of-type [data-arg=done]').count()===1 && await f.locator('[data-arg^="route:"]').count()===0 && await act('save').isDisabled(),locale+' undo removes both routes together');
     } finally {await page.close();}
   }
 }

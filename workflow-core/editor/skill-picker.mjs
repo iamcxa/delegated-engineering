@@ -1,3 +1,4 @@
+import {icon} from './icons.mjs';
 import {skillRows} from './skills.mjs';
 import {importLimit, importSkill} from './skill-metadata.mjs';
 
@@ -12,7 +13,9 @@ export function mountSkillPicker(root, {T,state,query,catalog,loading,used,impor
   input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls','skill-options');input.value=query;
   const list=el('div');list.id='skill-options';list.role='listbox';list.setAttribute('aria-label',T('Available skills'));
   const error=el('div',state.error??'');error.className='bad';error.setAttribute('role','status');
-  root.append(input,list,error);
+  const search=el('div');search.className='skill-search';
+  search.innerHTML=icon('search');search.append(input);
+  root.append(search,list,error);
   const sources={project:'Project',user:'User',plugin:'Plugin',workflow:'Used in a workflow',import:'Imported'};
   let rows=[], index=-1;
   const fail=msg=>{state.error=T(msg);error.textContent=state.error;};
@@ -51,7 +54,7 @@ export function mountSkillPicker(root, {T,state,query,catalog,loading,used,impor
   input.oninput=()=>{state.open=true;index=-1;state.error='';error.textContent='';onQuery(input.value);draw();};
   input.onkeydown=e=>{
     if(e.isComposing)return;
-    if(e.key==='Escape'){e.preventDefault();state.open=false;draw();return;}
+    if(e.key==='Escape' && state.open){e.preventDefault();state.open=false;draw();return;}
     if(e.key==='Enter'){
       if(!state.open)return;
       e.preventDefault();

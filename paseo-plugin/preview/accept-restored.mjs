@@ -1,3 +1,4 @@
+import {openPart} from './step-controls.mjs';
 // Exercise the shared editor through the same Paseo panel and server as the trial.
 import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -30,16 +31,18 @@ export async function walkRestored({browser,url,folder,out,check}){
   };
   try {
     await tab.goto(url);await stage('build');
-    await field('if').fill('The work needs a second pass.');await save();
+    await openPart(frame,'if');await field('if').fill('The work needs a second pass.');await save();
     check((await readFile(pagePath('dev'),'utf8')).includes('if: "The work needs a second pass."') && await frame.locator('.node[data-arg=build]').innerText().then(s=>s.includes('Runs only if')),'LOST 1: a condition is drawn and saved');
     await screenshots('condition');await field('if').fill('');await save();
     assert(!(await readFile(pagePath('dev'),'utf8')).includes('The work needs a second pass.'));
+    await openPart(frame,'result');
+    await frame.locator('[value=back]').check();
     await frame.locator('[data-back]').selectOption('scope');await frame.locator('[data-rounds]').fill('3');await frame.locator('[data-rounds]').press('Tab');await save();
     await screenshots('return');
     check((await readFile(pagePath('dev'),'utf8')).includes('feedback-to: scope'),'LOST 2: set a return and limit');
     await frame.locator('[data-back]').selectOption('');assert.equal(await frame.locator('[data-rounds]').count(),0);await save();
     await stage('verify');
-    check((await side.innerText()).includes('A new worker · in its own working copy'),'LOST 4: dev verify names a fresh worker with its own working copy');
+    check((await side.innerText()).includes('A new worker') && await side.getByText('in its own working copy',{exact:true}).count()===1,'LOST 4: dev verify names a fresh worker with its own working copy');
     await select('docs','verify');await at('problems').click();
     await frame.locator('.drawer').filter({hasText:'This return has no limit.'}).getByRole('button',{name:'verify'}).click();
     check(await frame.locator('[data-rounds]').evaluate(el=>el===el.ownerDocument.activeElement),'LOST 5: docs verify note opens the limit field');
@@ -50,24 +53,26 @@ export async function walkRestored({browser,url,folder,out,check}){
     assert.equal(await side.getByText('How a card finishes',{exact:true}).count(),1);
     assert.equal(await side.getByText('The last step hands to',{exact:true}).count(),1);
     await screenshots('last-hand');await side.getByRole('button',{name:/filed.*Development workflow/}).click();
-    await field('describe').fill('Send the agreed plan.');await save();
+    await openPart(frame,'describe');await field('describe').fill('Send the agreed plan.');await save();
     assert((await readFile(pagePath('plan'),'utf8')).includes('Send the agreed plan.'));
     await select('dev');await at('start').click();assert((await side.innerText()).includes('Planning workflow · filed'));
     await at('all').click();assert.equal(await frame.locator('.hand[data-source="learn/closed"]').getAttribute('data-arg'),'dev/scope');await frame.locator('.fcard[data-arg=dev]').click();
     await stage('review');
-    const answers=await frame.locator('[data-result=REJECTED] option').evaluateAll(els=>els.map(o=>o.value));
+    await openPart(frame,'route:REJECTED');const answers=await frame.locator('[data-result=REJECTED] option').evaluateAll(els=>els.map(o=>o.value));
+    await openPart(frame,'result');
+    await frame.locator('[value=back]').check();
     const backs=await frame.locator('[data-back] option').evaluateAll(els=>els.map(o=>o.value));
-    check(!answers.includes('end') && !backs.includes('review') && backs.includes('build'),'LOST 11: waited answers and returns offer only destinations the writer accepts');
-    await stage('build');const before=await field('describe').inputValue();
+    check(answers.includes('learn') && answers.includes('build') && !answers.includes('end') && !backs.includes('review') && backs.includes('build'),'LOST 11: waited answers and returns offer only destinations the writer accepts');
+    await stage('build');await openPart(frame,'describe');const before=await field('describe').inputValue();
     await field('describe').fill('Inspect the draft value.');await at('changes').click();
     check(await frame.locator('.drawer').innerText().then(s=>s.includes('Development workflow')&&s.includes('build')&&s.includes('Inspect the draft value.')),'LOST 8: drawer identifies workflow, step and proposed value');
     await field('describe').fill(before);
     check(await at('save').isDisabled() && !await at('changes').count(),'LOST 9: restoring a field to its saved value removes the draft');
-    await field('how').fill('~~~');
+    await openPart(frame,'how');await field('how').fill('~~~');
     check(await side.locator('.field-error').innerText().then(s=>s.includes('code fences')) && await at('save').isDisabled(),'LOST 10: refused instructions retain input and explain the field');
     if(!await at('discard-all').isVisible())await at('changes').click();
     await at('discard-all').click();await at('confirm-discard').click();
-    await field('describe').fill('A refused save should stay here.');
+    await openPart(frame,'describe');await field('describe').fill('A refused save should stay here.');
     await rpcMock(async(name,r)=>{
       if(name!=='flow.editor.apply')return false;
       await r.fulfill({json:{status:'refused',kind:'locked',reason:'low-level details',actionIndex:0,path:'docs/dev/README.md'}});return true;

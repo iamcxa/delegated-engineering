@@ -1215,6 +1215,31 @@ function firstSentence(description) {
   return new Intl.Segmenter(void 0, { granularity: "sentence" }).segment(value)[Symbol.iterator]().next().value?.segment.trim() ?? "";
 }
 
+// workflow-core/editor/icons.mjs
+var icons = {
+  "log-in": '<path d="m10 17 5-5-5-5" /><path d="M15 12H3" /><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />',
+  "play": '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />',
+  "flag": '<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" />',
+  "ellipsis": '<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />',
+  "x": '<path d="M18 6 6 18" /><path d="m6 6 12 12" />',
+  "puzzle": '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />',
+  "file-text": '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />',
+  "user-round": '<circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" />',
+  "workflow": '<rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" />',
+  "circle-check": '<circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" />',
+  "circle-help": '<circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" />',
+  "undo-2": '<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />',
+  "arrow-right": '<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />',
+  "funnel": '<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" />',
+  "plus": '<path d="M5 12h14" /><path d="M12 5v14" />',
+  "chevron-down": '<path d="m6 9 6 6 6-6" />',
+  "search": '<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />',
+  "hand": '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" /><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />'
+};
+function icon(name2) {
+  return `<svg aria-hidden="true" class="step-icon icon-${name2}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name2]}</svg>`;
+}
+
 // workflow-core/node_modules/yaml/browser/dist/nodes/identity.js
 var ALIAS = Symbol.for("yaml.alias");
 var DOC = Symbol.for("yaml.document");
@@ -7516,7 +7541,11 @@ function mountSkillPicker(root, { T, state, query, catalog, loading, used, impor
   const error = el("div", state.error ?? "");
   error.className = "bad";
   error.setAttribute("role", "status");
-  root.append(input, list, error);
+  const search = el("div");
+  search.className = "skill-search";
+  search.innerHTML = icon("search");
+  search.append(input);
+  root.append(search, list, error);
   const sources = { project: "Project", user: "User", plugin: "Plugin", workflow: "Used in a workflow", import: "Imported" };
   let rows = [], index = -1;
   const fail = (msg) => {
@@ -7591,7 +7620,7 @@ function mountSkillPicker(root, { T, state, query, catalog, loading, used, impor
   };
   input.onkeydown = (e) => {
     if (e.isComposing) return;
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && state.open) {
       e.preventDefault();
       state.open = false;
       draw();
@@ -7966,13 +7995,51 @@ function traceRoutes(map2, svg, routes, groups) {
 }
 
 // workflow-core/editor/editor.css
-var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n.mapped .fstep{position:relative;z-index:2}\n.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}\n.hits path:focus{outline:none}\n.tracing .routes path:not(.hot){opacity:.2}\n.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}\n.tracing .fstep:not(.hot) .ask{color:var(--dim)}\n.tracing .hand:not(.hot)::before{opacity:.2}\n.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}\n.tracing .hand.hot{background:var(--call);color:var(--card)}\n.tracing .hand.hot::before{height:3px}\n@media(prefers-reduced-motion:no-preference){\n  .routes path{transition:opacity .12s,stroke-width .12s}\n}\n\n.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}\n.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}\n.draw svg>path.lit.back{stroke:var(--back)}\n';
+var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n.mapped .fstep{position:relative;z-index:2}\n.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}\n.hits path:focus{outline:none}\n.tracing .routes path:not(.hot){opacity:.2}\n.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}\n.tracing .fstep:not(.hot) .ask{color:var(--dim)}\n.tracing .hand:not(.hot)::before{opacity:.2}\n.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}\n.tracing .hand.hot{background:var(--call);color:var(--card)}\n.tracing .hand.hot::before{height:3px}\n@media(prefers-reduced-motion:no-preference){\n  .routes path{transition:opacity .12s,stroke-width .12s}\n}\n\n.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}\n.draw:has(svg>path.lit) .lbl:not(.lit){opacity:.4}\n.draw .lbl.lit{font-weight:650}\n.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}\n.draw svg>path.lit.back{stroke:var(--back)}\n\n.step-panel{padding:16px 18px;font-size:15px;line-height:1.5;overflow-wrap:anywhere}\n.step-panel .phead{position:relative;padding:0 0 16px;border:0}\n.step-panel h2{font-size:19px;line-height:1.3}\n.step-panel .phead>.row{gap:0}\n.step-panel .phead>.btn{margin-top:8px;font-size:14px}\n.step-panel small{display:block;font-size:13px;font-weight:400;color:var(--dim)}\n.step-icon{width:18px;height:18px;flex:none;color:color-mix(in srgb,var(--ink) 35%,var(--dim))}\n.step-icon path{stroke:currentColor;stroke-width:2}\n.icon-arrow-right,.icon-plus{width:15px;height:15px;vertical-align:-2px}\n.icon-chevron-down{color:var(--edge)}\n.icon-undo-2{color:var(--back)}\n.icon-hand{color:var(--ask)}\n.icon-circle-check{color:#237349}\n.dark .icon-circle-check{color:#7fcf9a}\n.part,.text-action{font:inherit;background:transparent;color:inherit;cursor:pointer;border:0;padding:0;text-align:left;border-radius:5px}\n.part:hover,.text-action:hover{background:var(--soft)}\n.icon-button{width:32px;height:32px;display:grid;place-items:center;flex:none}\n.step-menu{display:grid;position:absolute;top:42px;right:32px;background:var(--card);border:1px solid var(--edge);border-radius:8px;box-shadow:0 6px 20px #0003;padding:6px;z-index:3}\n.step-menu button{padding:7px 12px}\n.phase{position:relative;display:flex;gap:14px;padding-bottom:16px}\n.phase:not(:last-of-type)::before{content:"";position:absolute;top:38px;bottom:2px;left:17px;border-left:2px solid var(--line)}\n.phase-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;border:1.5px solid var(--edge);background:var(--soft)}\n.phase h3{font-size:17px;line-height:36px}\n.predecessor{color:var(--dim);padding:2px 0}\n.step-line{display:flex;gap:10px;align-items:flex-start;padding:6px 0;width:100%}\n.step-line>.step-icon{margin-top:2px}\n.step-line .grow{font-weight:500}\n.step-line .grow b{font-weight:650}\n.how-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:3em;overflow:hidden;font-size:14px;font-weight:400;color:color-mix(in srgb,var(--ink) 70%,var(--dim));mask-image:linear-gradient(#000 50%,#0008)}\n.how-text{white-space:pre-wrap;margin-top:8px;font-size:14px}\n.step-adds{display:flex;flex-wrap:wrap;gap:2px 18px;padding-top:6px}\n.add-part{display:flex;align-items:center;gap:5px;min-height:24px;color:var(--dim);font-size:14px}\n.part-card{scroll-margin-block:12px 52px;border:1.5px solid var(--ink);border-radius:8px;padding:12px;margin:6px 0}\n.part-card fieldset{margin:0;border:0;padding:0;font-size:14px}\n.part-card fieldset>label,.part-card fieldset>select,.part-card fieldset>.btn,.part-card fieldset>small{margin-top:10px}\n.part-card #result{margin-top:4px}\n.part-card .row select{flex:1;min-width:0}\n.part-card select,.part-card input:not([type=checkbox],[type=radio]){max-width:100%;min-height:32px;padding:4px 8px;background:var(--card)}\n.part-card input[data-rounds]:not([type=checkbox]){width:56px}\n.part-card textarea[data-field=how]{min-height:14em}\n.text-action{font-size:14px;text-decoration:underline;text-underline-offset:3px;min-height:24px}\n.text-action.remove:not(:disabled){color:var(--warn)}\n.call-help{color:var(--dim);font-size:14px}\n.step-undo{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--soft);border:1px solid var(--edge);border-radius:7px;z-index:1}\n.skill-search{position:relative}\n.skill-search svg{position:absolute;top:50%;left:8px;transform:translateY(-50%);color:var(--dim)}\n.skill-search #skill{padding-left:32px}\n.step-panel .skill-picker{margin-bottom:0}\n.step-panel .skill-group{padding:2px 0;font-size:12px}\n.step-panel .skill-picker [role=option]{gap:0 8px}\n.step-panel .skill-description{font-size:13px}\n\n.step-panel .skill-picker [role=listbox]{border:0;padding:0}\n.step-panel .skill-picker [role=option]{padding:4px 2px}\n.step-panel .skill-picker strong{font-weight:500}\n@media(max-width:759px){\n  .step-panel{padding:12px}\n  .step-panel button,.step-panel .btn,.step-panel .skill-picker [role=option],.step-panel select,.step-panel input:not([type=checkbox],[type=radio]),.step-panel textarea{min-width:44px;min-height:44px}\n  .step-panel .part{display:flex;align-items:center}\n  .part-card{scroll-margin-bottom:64px}\n  .step-panel .icon-button{justify-content:center}\n  .step-panel .step-line>.grow{align-self:center}\n  .step-panel .step-line>.step-icon{align-self:flex-start;margin-top:5px}\n  .part-card .row{flex-wrap:wrap}\n  .part-card .row select{min-width:120px}\n  .step-menu{top:48px}\n}\n';
 
 // workflow-core/editor/words.mjs
 function resultWord(name2, T) {
   return name2 === "PASSED" ? T("Passed") : name2 === "REJECTED" ? T("Not passed") : name2;
 }
 var ZH = {
+  "What happens": "什麼情況",
+  "Cards come from {0}": "卡片來自{0}",
+  "{0} or {1}": "{0}或{1}",
+  "{0}, or a person": "{0}，或由人開卡",
+  "Step options": "步驟選項",
+  "Rename": "重新命名",
+  "One-line description": "一句話說明",
+  "When it starts": "什麼時候開始",
+  "After {0}": "接在 {0} 後面",
+  "Only under a condition": "有條件才做",
+  "Only if {0}": "{0}才做",
+  "Otherwise it is skipped": "不然就跳過",
+  "Remove condition": "拿掉條件",
+  "Do this step": "做這一步",
+  "Handed to {0}": "交給 {0}",
+  "Hand to another workflow": "交給別的流程",
+  "Remove hand-off": "拿掉交接",
+  "Add a skill": "加 skill",
+  "Use a skill": "用 skill",
+  "Remove skill": "拿掉 skill",
+  "Where it goes": "做完去哪",
+  "Where to": "去哪",
+  "Then": "再不行就",
+  "times": "次",
+  "Done": "完成",
+  "Not passed: send back to an earlier step": "沒通過，退回前面的步驟",
+  "Another situation": "其他情況",
+  "Whoever does this step reports the result when it happens and the card goes that way.": "遇到這個情況，執行的人就回報這個結果，卡片就照它走。",
+  "Back to {0}": "退回 {0}",
+  "Up to {0} times": "最多 {0} 次",
+  "Ask me": "問我",
+  "The lead agent decides": "由帶隊的 agent 決定",
+  "Stop this card": "停下這張卡",
+  "Remove this result": "拿掉這種結果",
+  "Ask me first": "先問我",
+  "Once you agree": "你同意後",
+  "{0}, once you agree": "{0}，你同意後",
+  "Removed": "已拿掉",
   "Passed": "通過",
   "Not passed": "沒通過",
   "When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.": "這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。",
@@ -8019,7 +8086,7 @@ var ZH = {
   "Goes back to": "退回到",
   "Nowhere": "不退回",
   "Not chosen yet": "尚未選擇",
-  "A new worker": "由新的工作者接手",
+  "A new worker": "新的工作者",
   "in its own working copy": "在自己的工作副本裡做",
   "This return has no limit.": "這一步的退回次數沒有上限。",
   "{0} (missing)": "{0}（找不到）",
@@ -8122,13 +8189,13 @@ var ZH = {
   "The worker already on this card": "這張卡原本的工作者",
   "{0}, through its own steps": "「{0}」，照它自己的步驟",
   "Where results go": "結果去哪",
-  "Add a result": "加一個結果",
+  "Add a result": "加一種結果",
   "Result name": "結果名稱",
   "Remove result {0}": "拿掉結果「{0}」",
   "Choose a step": "選一個步驟",
   "Ask me before the card goes on": "往下走之前先問我",
   "When it goes wrong": "出問題時",
-  "Try again up to": "最多重試",
+  "Try again up to": "最多重做",
   "times, then": "次，然後",
   "ask me": "問我",
   "stop the card": "停下這張卡",
@@ -8288,7 +8355,7 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
     const px = q2.side < 0 ? x - 20 - q2.k * LW : x + W + 22 + q2.k * LW, ex = q2.side < 0 ? x : x + W;
     line(`M${ex} ${a}H${px}V${b}H${ex + (q2.side < 0 ? -4 : 4)}`, q2.side < 0 ? "back" : "", q2.lit);
     const mid = (a + b) / 2 - 16, to = q2.j === n ? T("End") : w.steps[q2.j].title;
-    out += `<div class="lbl ${q2.side < 0 ? "l" : "r"}" data-dc-id="line-${m}" title="${esc2(q2.name)} → ${esc2(to)}" style="top:${mid}px;${q2.side < 0 ? `left:${px - LW + 24}px` : `left:${px + 6}px`}">${esc2(q2.name)}</div>`;
+    out += `<div class="lbl ${q2.side < 0 ? "l" : "r"}${q2.lit ? " lit" : ""}" data-dc-id="line-${m}" title="${esc2(q2.name)} → ${esc2(to)}" style="top:${mid}px;${q2.side < 0 ? `left:${px - LW + 24}px` : `left:${px + 6}px`}">${esc2(q2.name)}</div>`;
   });
   const bad = issues;
   const tags = (s) => {
@@ -8312,14 +8379,170 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
   w.steps.forEach((s, i) => {
     const call = s.call && titleOf(s.call.to);
     out += `<button class="node${on("step", s.id)}${s.call ? " call" : ""}${s.ask ? " asks" : ""}${bad.some((b) => b.s === s.id) ? " flawed" : ""}" data-dc-id="step-${esc2(s.id)}" data-act="step" data-arg="${esc2(s.id)}" style="left:${x}px;top:${y(i)}px;width:${W}px;height:${H}px">${tags(s)}<b>${esc2(s.title.trim() || T("Unnamed step"))}</b><span class="dim">${esc2(call ? T("Hands to: {0}", call) + " ↗" : s.excerpt || (s.filler ? "" : T("Nothing says how it is done.")))}</span></button>`;
-    const here = s.results.filter((r) => idx(r.to) === i + 1).map((r) => word(r.name)), un = i + 1 < n && !w.steps.some((source) => source.results.some((r) => r.to === w.steps[i + 1].id)) && !!s.results.length;
-    const label = phone() ? under(s).map(esc2).join("<br>") : esc2(here.join(", ")), G = gaps[i];
+    const here = s.results.filter((r) => idx(r.to) === i + 1), un = i + 1 < n && !w.steps.some((source) => source.results.some((r) => r.to === w.steps[i + 1].id)) && !!s.results.length;
+    const label = phone() ? under(s).map(esc2).join("<br>") : esc2(here.map((r) => word(r.name)).join(", ")), G = gaps[i];
     if (edit2) out += `<button class="plus${S.panel && S.panel.t === "add" && S.panel.after === s.id ? " on" : ""}" data-dc-id="plus-${esc2(s.id)}" data-act="plus" data-arg="${esc2(s.id)}" aria-label="${esc2(T("Add a step after {0}", s.title))}" style="left:${phone() ? 0 : cx - 13}px;top:${y(i) + H + G / 2 - (phone() ? 26 : 15)}px">+</button>`;
-    if (label || un) out += `<div class="lbl m${un ? " warn" : ""}" style="left:${phone() ? 52 : cx + 19}px;top:${y(i) + H + G / 2 - (phone() ? 5 : 1)}px;max-width:${phone() ? W - 52 : W / 2 - 1}px">${un ? T("no result leads here yet") : label}</div>`;
+    if (label || un) out += `<div class="lbl m${here.some((r) => matches(s, r)) ? " lit" : ""}${un ? " warn" : ""}" style="left:${phone() ? 52 : cx + 19}px;top:${y(i) + H + G / 2 - (phone() ? 5 : 1)}px;max-width:${phone() ? W - 52 : W / 2 - 1}px">${un ? T("no result leads here yet") : label}</div>`;
   });
   out += `<button class="pill${on("end")}" data-dc-id="end" data-act="end" style="left:${x}px;top:${end}px;width:${W}px"><b>${T("End")}</b> <span class="dim">${esc2(w.results.map(word).join(", "))}</span></button>`;
   const mk = (c) => `<marker id="ar${c}" class="${c}" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" viewBox="0 0 8 8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`;
   return `<div class="draw" style="width:${phone() ? W : total}px;height:${end + 76}px">${phone() ? "" : `<svg width="${total}" height="${end + 70}" aria-hidden="true"><defs>${mk("")}${mk("back")}${mk("faint")}</defs>${L.join("")}</svg>`}${out}</div>`;
+}
+
+// workflow-core/editor/step-panel.mjs
+function stepPanel({
+  s,
+  flow,
+  models,
+  panel,
+  host,
+  extensions,
+  locked,
+  hostButtons,
+  canUndo,
+  T,
+  esc: esc2,
+  button: button2,
+  options: options2,
+  field,
+  formValue,
+  draft,
+  destinations,
+  targets,
+  stepName,
+  skillMark
+}) {
+  const edit2 = host.canEdit, part = panel.part;
+  const i = flow.allSteps.indexOf(s), next = flow.allSteps[i + 1];
+  const titleOf = (id) => models[id]?.title ?? id;
+  const small = (text) => text ? `<small>${esc2(text)}</small>` : "";
+  const stage = (symbol, title, body) => `<section class="phase">
+    <span class="phase-icon">${icon(symbol)}</span><div class="grow"><h3>${T(title)}</h3>${body}</div></section>`;
+  const control = (key, body, style = "") => `<button class="part ${style}" data-act="part" data-arg="${esc2(key)}" aria-expanded="${part === key}">${body}</button>`;
+  const add = (key, label) => edit2 && part !== key ? control(key, icon("plus") + T(label), "add-part") : "";
+  const adds = (...items) => items.some(Boolean) ? `<div class="step-adds">${items.filter(Boolean).join("")}</div>` : "";
+  const remove = (act, label, arg = "") => button2(act, T(label), arg, false, "text-action remove");
+  const card = (key, symbol, title, body, close = "Done") => `<div class="part-card" data-open="${esc2(key)}">
+    <div class="row">${icon(symbol)}<b class="grow">${esc2(title)}</b>${control(key, T(close), "text-action")}</div>
+    ${edit2 ? `<fieldset ${locked ? "disabled" : ""}>${body}</fieldset>` : body}</div>`;
+  function line(key, symbol, summary, title, body) {
+    if (key && part === key) return card(key, symbol, title, body);
+    const content = icon(symbol) + '<span class="grow">' + summary + "</span>";
+    return key ? control(key, content + icon("chevron-down"), "step-line") : '<div class="step-line">' + content + "</div>";
+  }
+  const menu = edit2 ? `<button class="part icon-button" data-act="part" data-arg="menu" aria-label="${T("Step options")}" aria-expanded="${part === "menu"}">${icon("ellipsis")}</button>` : "";
+  const header = `<div class="phead"><div class="row"><div class="grow"><h2>${esc2(s.title)}</h2>${small(s.what)}${small(T("Step {0}", i + 1))}</div>
+    ${menu}<button class="part icon-button" data-act="close" aria-label="${T("Close")}">${icon("x")}</button></div>
+    ${edit2 && part === "menu" ? `<div class="step-menu">${control("title", T("Rename"))}${control("describe", T("One-line description"))}
+      ${button2("del", T("Delete step"), s.id, locked || !i || s.terminal || !!s.cards, "text-action remove")}</div>` : ""}
+    ${hostButtons}</div>`;
+  const metadata = edit2 && (part === "title" || part === "describe") ? card(part, "file-text", T(part === "title" ? "Rename" : "One-line description"), part === "title" ? field("title", "Name", s.title) : field("describe", "What it does", s.what, true)) : "";
+  function cardSources() {
+    const person = flow.from.includes("person");
+    const ids = new Set(flow.from.filter((k) => k !== "person").map((k) => k.split("/")[0]));
+    const names = [...ids].map(titleOf);
+    if (!names.length) return T("Cards come from {0}", person ? T("a person") : T("nobody yet"));
+    const last = names.pop();
+    const common = last.endsWith(" workflow") && names.every((name2) => name2.endsWith(" workflow"));
+    const list = names.length ? T("{0} or {1}", names.map((name2) => common ? name2.slice(0, -9) : name2).join(T(", ")), last) : last;
+    return T("Cards come from {0}", person ? T("{0}, or a person", list) : list);
+  }
+  const begins = i ? T("After {0}", flow.allSteps[i - 1].title) : cardSources();
+  const condition = edit2 && part === "if" ? card(
+    "if",
+    "funnel",
+    T("Only under a condition"),
+    field("if", "Runs only if", s.if ?? "") + remove("clear-if", "Remove condition")
+  ) : s.if ? line(edit2 ? "if" : "", "funnel", esc2(T("Only if {0}", s.if)) + small(T("Otherwise it is skipped"))) : adds(add("if", "Only under a condition"));
+  const start = stage("log-in", "When it starts", '<div class="predecessor">' + esc2(begins) + "</div>" + condition);
+  const copy = small(s.worktree ? T("in its own working copy") : "");
+  const worker = line("", "user-round", esc2(workerText({ ...s, worktree: false }, titleOf, T)) + copy);
+  function handoff() {
+    const name2 = T("Handed to {0}", titleOf(s.calls));
+    const inputs = Object.keys(models[s.calls]?.inputs ?? s.with ?? {});
+    const values = inputs.map((k) => {
+      const label = esc2(T("What the new card gets ({0})", k)), value = esc2(draft("with")?.with?.[k] ?? s.with?.[k]);
+      return edit2 ? `<label class="field">${label}<input data-give="${esc2(k)}" value="${value}"></label>` : `<p>${label} · ${value}</p>`;
+    }).join("");
+    const choose = `<select id="step-link" aria-label="${T("Choose a workflow")}">${options2([
+      ["", T("Not handed over")],
+      ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [],
+      ...destinations()
+    ], s.calls ?? "")}</select>`;
+    const wait = `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>`;
+    const body = edit2 ? choose + (s.calls ? wait + values + remove("unlink", "Remove hand-off") : "") : small(T(s.wait ? "Wait, and use its result" : "Do not wait")) + values;
+    return s.calls ? line("link", "workflow", esc2(name2) + copy, name2, body) : card("link", "workflow", T("Hand to another workflow"), body, "Cancel");
+  }
+  const how = line(
+    "how",
+    "file-text",
+    T("How it is done") + `<span class="how-preview">${esc2(s.how || T("Nothing says how it is done."))}</span>`,
+    T("How it is done"),
+    edit2 ? field("how", "How it is done", s.how, true) : `<div class="how-text">${esc2(s.how || "—")}</div>`
+  );
+  const skills = (s.skills ?? []).map((skill, index) => {
+    const name2 = typeof skill === "string" ? skill : skill.skill;
+    const when = draft("skills")?.skills[index]?.if ?? skill.if;
+    const form = `<label class="field">${T("When to use it")}<input data-when="${index}" placeholder="${T("always")}" value="${esc2(when)}"></label>`;
+    return line(edit2 ? "skill:" + index : "", "puzzle", "<b>" + esc2(name2) + "</b>" + small(when || T("always")) + skillMark(name2), name2, skillMark(name2) + form + remove("unskill", "Remove skill", index));
+  }).join("");
+  const ext = host.kind === "paseo" && s.steps?.length ? line("", "puzzle", T("Extensions") + s.steps.map((join) => small(extensionState(join, extensions, T))).join("")) : "";
+  const picker = edit2 && part === "skill" ? card("skill", "puzzle", T("Add a skill"), '<div class="skill-picker"></div>', "Cancel") : "";
+  const work = stage("play", "Do this step", (s.calls ? handoff() : worker) + how + skills + ext + picker + (edit2 && !s.calls && part === "link" ? handoff() : "") + (picker ? "" : adds(add("skill", "Use a skill"), !s.calls && add("link", "Hand to another workflow"))));
+  const called = s.wait && models[s.calls];
+  const results = [...s.results];
+  for (const name2 of called?.results ?? []) if (!results.some((r) => r.name === name2)) results.push({ name: name2, answer: true });
+  const previous = flow.allSteps.slice(0, i);
+  const back = s["feedback-to"];
+  const destination = next && !next.terminal ? next.title : T("End");
+  const help = T("Whoever does this step reports the result when it happens and the card goes that way.");
+  const waiting = s.wait && s.calls;
+  const explanation = waiting ? called && !results.length ? T("“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.", called.title, destination) : T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", titleOf(s.calls)) : "";
+  const limitNames = [["", T("Not chosen yet")], ["ask", T("Ask me")], ["rethink", T("The lead agent decides")], ["close-rejected", T("Stop this card")]];
+  const returnSelect = `<label class="row">${T("Where to")}<select data-back aria-label="${T("Goes back to")}">${options2([["", T(back ? "Nowhere" : "Choose a step")], ...previous.map((x) => [x.id, T("Back to {0}", x.title)])], back ?? "")}</select></label>`;
+  const rounds = draft("rounds")?.rounds ?? s.rounds ?? "";
+  function returnForm() {
+    if (!edit2) return small(rounds ? T("Up to {0} times", rounds) : T("This return has no limit.")) + small(limitNames.find(([key]) => key === (s["on-limit"] ?? ""))?.[1]);
+    return returnSelect + `<label class="row">${T("Try again up to")}<input type="number" min="1" data-rounds value="${esc2(rounds)}">${T("times")}</label>
+      <label class="row">${T("Then")}<select data-limit>${options2(limitNames, s["on-limit"] ?? "")}</select></label>` + remove("no-loop", "Remove this result");
+  }
+  const rank = (r) => r.name === "PASSED" ? 0 : r.name === "REJECTED" ? 1 : 2;
+  results.sort((a, b) => rank(a) - rank(b));
+  function route(r, index) {
+    const returning = r.key?.startsWith("return:"), ask2 = s.gate && index === 0;
+    const key = r.extra ? "return" : r.name ? "route:" + r.name : "done";
+    const name2 = r.name ? resultWord(r.name, T) : T("Done");
+    const label = ask2 ? results.length > 1 ? T("{0}, once you agree", name2) : T("Once you agree") : name2;
+    const to = returning ? T("Back to {0}", stepName(back)) : !r.name ? destination : r.to ? stepName(r.to) : T("Not chosen yet");
+    const symbol = returning || r.name === "REJECTED" ? "undo-2" : ask2 && !r.name ? "hand" : !r.name || r.name === "PASSED" ? "circle-check" : "circle-help";
+    const summary = esc2(label) + " " + icon("arrow-right") + " <b>" + esc2(to) + "</b>" + (returning && rounds ? small(T("Up to {0} times", rounds)) : "");
+    let body = ask2 && edit2 ? `<label class="check"><input type="checkbox" data-gate checked>${T("Ask me before the card goes on")}</label>` : "";
+    if (returning) body += returnForm();
+    else if (r.name && edit2) {
+      const choices = resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title]);
+      body += `<label class="row">${T("Where to")}<select data-result="${esc2(r.name)}">${options2([["", T("Choose a step")], ...choices], r.to)}</select></label>` + remove("unroute", "Remove this result", r.name);
+    } else if (r.name || waiting) body += `<p>${esc2(to)}</p>`;
+    if (!waiting && !returning) body += small(help);
+    if (!r.name && !waiting) body += small(T("No results listed: when it is done the card goes to “{0}”", destination));
+    return line(key, symbol, summary, name2, body);
+  }
+  function newResult() {
+    const canReturn = !back && previous.length;
+    const choose = canReturn ? `<label class="check"><input type="radio" name="kind" value="back" ${panel.back ? "checked" : ""}>${T("Not passed: send back to an earlier step")}</label>
+      <label class="check"><input type="radio" name="kind" value="other" ${!panel.back ? "checked" : ""}>${T("Another situation")}</label>` : "";
+    const other = `<label class="field">${T("What happens")}<input id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("For example: not enough data")}"></label>
+      <small>${help}</small><label class="row">${T("Where to")}<select id="dest" aria-label="${T("Choose a step")}">${options2(targets(s.id), panel.dest ?? next?.id ?? "end")}</select></label>` + button2("route", T("Add"));
+    return card("result", "circle-help", T("Add a result"), choose + (canReturn && panel.back ? returnSelect : other), "Cancel");
+  }
+  let routes = explanation ? '<p class="call-help">' + esc2(explanation) + "</p>" : "";
+  if (waiting && !called && !results.length) routes += "<p>" + esc2(T("No results listed: when it is done the card goes to “{0}”", destination)) + "</p>";
+  routes += results.length ? results.map(route).join("") : route({}, 0);
+  if (back && !results.some((r) => r.key?.startsWith("return:"))) routes += route({ name: "REJECTED", key: "return:" + s.id, extra: true }, -1);
+  const adding = edit2 && part === "result";
+  const ask = edit2 && !s.gate ? `<button class="part add-part" data-act="ask">${icon("plus")}${T("Ask me first")}</button>` : "";
+  const end = stage("flag", "Where it goes", routes + (adding ? newResult() + adds(ask) : adds(add("result", "Add a result"), ask)));
+  const undo = edit2 && canUndo ? `<div class="step-undo" role="status">${T("Removed")} ${button2("restore-part", T("Undo"), "", locked, "text-action")}</div>` : "";
+  return header + metadata + start + work + end + undo;
 }
 
 // workflow-core/writer/problems.mjs
@@ -8433,6 +8656,7 @@ function mountWorkflowEditor(element, host) {
   };
   color();
   theme.addEventListener("change", color);
+  let removal;
   let confirmDiscard = false, stalePaths = [], saveError, unknownPaths = [];
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split("/")[1], panel = null, drawer = "", busy = false, stale, uncertain = false, notice = "", destroyed = false, confirmUndo;
   const draftKey = (host.canEdit || host.onFeedback) && host.draftKey ? "de.workflow.draft.1." + host.kind + "." + host.draftKey : null;
@@ -8516,17 +8740,23 @@ function mountWorkflowEditor(element, host) {
       }
     }
     flow = models[workflow];
-    issues = flow ? problems(pages, workflow).map((p) => ({ s: p.stage, field: p.code.includes("workflow") ? "#step-link" : void 0, text: T(issueWords(p.code), p.result ?? p.target ?? "") })) : [];
+    issues = flow ? problems(pages, workflow).map((p) => ({
+      s: p.stage,
+      part: p.result ? "route:" + p.result : p.code === "section" ? "how" : ["rounds", "return-target"].includes(p.code) ? "route:REJECTED" : "link",
+      field: p.result ? "[data-result]" : p.code === "section" ? "[data-field=how]" : p.code === "rounds" ? "[data-rounds]" : p.code === "return-target" ? "[data-back]" : "#step-link",
+      text: T(issueWords(p.code), p.result ?? p.target ?? "")
+    })) : [];
     for (const s of flow?.allSteps ?? []) {
-      if (s["feedback-to"] && s.rounds == null) issues.push({ s: s.id, field: "[data-rounds]", note: true, text: T("This return has no limit.") });
-      for (const r of s.results) if (!r.to) issues.push({ s: s.id, text: T("No line says where “{0}” goes.", r.name) });
+      if (s["feedback-to"] && s.rounds == null) issues.push({ s: s.id, part: "route:REJECTED", field: "[data-rounds]", note: true, text: T("This return has no limit.") });
+      for (const r of s.results) if (!r.to) issues.push({ s: s.id, part: "route:" + r.name, field: "[data-result]", text: T("No line says where “{0}” goes.", r.name) });
       s.difference = changes.find((c) => c.workflow === workflow && c.stage === s.id);
       s.feedbackCount = comments.filter((f) => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
     }
   }
   function add(label, actions, key, typing = false) {
     if (locked()) return;
-    const e = { label, actions, key };
+    removal = void 0;
+    const e = { label, actions, key, part: panel?.t === "step" ? panel.part : void 0 };
     const i = key ? entries.findIndex((item) => item.key === key) : -1;
     saveError = null;
     if (key && actions.length === 1) {
@@ -8597,16 +8827,7 @@ function mountWorkflowEditor(element, host) {
     }
     if (panel.t === "workflow") return head(flow.title) + (locked() ? section2("What it is for", esc(flow.purpose)) : field("workflow-title", "Workflow name", flow.title) + field("purpose", "What it is for", flow.purpose, true));
     if (!s) return "";
-    const called = s.wait && models[s.calls];
-    const answers = called ? called.results.filter((name2) => !s.results.some((r) => r.name === name2)).map((name2) => ({ name: name2, to: "", answer: true })) : [];
     const i = flow.allSteps.indexOf(s), next = flow.allSteps[i + 1];
-    const results = [...s.results, ...answers];
-    const resultName = (r) => esc(r.name) + (r.key?.startsWith("return:") ? ' <span class="dim">' + T("Not passed, goes back") + "</span>" : "");
-    const explanation = s.wait && s.calls ? T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", models[s.calls]?.title ?? s.calls) : T("When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.");
-    const destination = next && !next.terminal ? next.title : T("End");
-    const resultHelp = called && !results.length ? "<p>" + esc(T("“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.", called.title, destination)) + "</p>" : "<p>" + esc(explanation) + "</p>" + (!results.length ? "<p>" + esc(T("No results listed: when it is done the card goes to “{0}”", destination)) + "</p>" : "");
-    const who = workerText(s, (f) => models[f]?.title ?? f, T);
-    const ext = host.kind === "paseo" && s.steps?.length ? section2("Extensions", s.steps.map((join) => "<div>" + esc(extensionState(join, base.extensions?.[workflow] ?? (base.extensions ? [] : void 0), T)) + "</div>").join("")) : "";
     if (panel.t === "add") return head(T("Add a step"), T("Between {0} and {1}", s.title, next?.title ?? T("End"))) + `<label class="field"><span class="lab">${T("Name")}</span><input id="name" value="${formValue("name")}"></label>` + section2("Which results lead to the new step?", s.results.map((r, j) => `<label class="check"><input type="checkbox" data-reach="${j}" ${r.to === (next?.id ?? "end") ? "checked" : ""}>${esc(r.name)}</label>`).join("")) + button("insert", T("Add"));
     if (panel.t === "del") {
       const incoming = flow.steps.flatMap((x) => x.results.filter((r) => !r.implied && r.key && r.to === s.id).map((r) => ({ ...r, source: x.title })));
@@ -8614,14 +8835,87 @@ function mountWorkflowEditor(element, host) {
       return head(T("Delete “{0}”?", s.title)) + section2("Choose where each result goes instead.", incoming.map((r) => `<label class="field">${esc(r.source)} · ${esc(r.name)}<select data-route-key="${esc(r.key)}">${options([["", T("Choose a step")], ...targets(s.id)], "")}</select></label>`).join("") || esc(T("Nothing leads here by name. The card goes on to {0}.", next?.title ?? T("End")))) + (s.calls ? section2(T("{0} gets its cards from this step. Who hands to it instead?", s.calls), `<select id="hand">${options([["", T("Choose")], ["-", T("None: it gets no cards from here")], ...flow.steps.filter((x) => x.id !== s.id && !x.calls).map((x) => [x.id, x.title])], "")}</select>`) : "") + (mentions.length ? `<p class="warnrow">${zh ? "這些步驟的文字仍提到它" : "These steps still mention it"} · ${esc(mentions.map((x) => x.title).join(", "))}</p>` : "") + button("delete", T("Delete step"), " ", false, "dang");
     }
     const fb = host.kind === "review" && host.onFeedback ? composer && host.feedbackInRoom && !phone() ? "" : button("compose", "Give feedback on this step") : "";
-    if (!host.canEdit) return head(s.title, T("Step {0}", i + 1)) + fb + section2("What it does", esc(s.what || "—")) + section2("How it is done", '<div style="white-space:pre-wrap">' + esc(s.how) + "</div>") + section2("Skills", (s.skills ?? []).map((k) => {
-      const name2 = typeof k === "string" ? k : k.skill;
-      return "<div>" + esc(name2) + (k.if ? " · " + esc(k.if) : "") + skillMark(name2) + "</div>";
-    }).join("") || "—") + (s.if ? section2("Runs only if", esc(s.if)) : "") + ext + section2("Hands to another workflow", esc(models[s.calls]?.title ?? s.calls ?? T("Not handed over"))) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", resultHelp + results.map((r) => resultName(r) + " → " + esc(r.to ? stepName(r.to) : T("Not chosen yet"))).join("<br>")) + section2("When it goes wrong", esc([s["feedback-to"], s.rounds, s["on-limit"]].filter(Boolean).join(" · ") || "—"));
-    return head(s.title, T("Step {0}", i + 1)) + fb + (s.cards ? button("cards", T("Show the card"), s.id) : "") + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", resultHelp + results.map((r) => `<label class="row res"><span class="grow">${resultName(r)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" style="flex-basis:100%" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("For example: not enough data")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2(
-      "When it goes wrong",
-      `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label>` + (s["feedback-to"] ? `<div class="retry-fields"><label class="field"><span class="lab">${T("Try again up to")}</span><input type="number" min="1" data-rounds value="${esc(entries.find((e) => e.key === workflow + "/" + s.id + "/rounds")?.actions[0]?.rounds ?? s.rounds ?? "")}"></label><label class="field"><span class="lab">${T("times, then")}</span><select data-limit>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label></div>` : "")
-    ) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
+    const cards = host.kind === "paseo" && s.cards ? button("cards", T("Show the card"), s.id) : "";
+    return stepPanel({
+      s,
+      flow,
+      models,
+      panel,
+      host,
+      extensions: base.extensions?.[workflow] ?? (base.extensions ? [] : void 0),
+      locked: locked(),
+      hostButtons: fb + cards,
+      canUndo: removal?.key === formKey("undo"),
+      T,
+      esc,
+      button,
+      field,
+      options,
+      formValue,
+      destinations,
+      targets,
+      stepName,
+      skillMark,
+      draft: (key) => entries.findLast((e) => e.key === formKey(key))?.actions[0]
+    });
+  }
+  function togglePart(key) {
+    const closing = key === panel.part;
+    panel.part = closing ? "" : key;
+    render();
+    const focusKey = closing && ["title", "describe"].includes(key) ? "menu" : key;
+    const trigger = [...doc.querySelectorAll(".side [data-act=part]")].find((el) => el.dataset.arg === focusKey);
+    const opened = $(".side .part-card");
+    const focus = closing ? trigger : key === "menu" ? $(".step-menu button") : opened?.querySelector("input:not([disabled]),textarea,select") ?? trigger;
+    focus?.focus({ preventScroll: true });
+    if (opened) revealPart();
+    if (!opened) focus?.scrollIntoView({ block: "nearest" });
+  }
+  function revealPart() {
+    const card = $(".part-card");
+    if (!card) return;
+    const bounds = $(".side").getBoundingClientRect(), rect = card.getBoundingClientRect();
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom - 12) {
+      card.scrollIntoView({ block: rect.height + 76 > bounds.height ? "start" : "nearest" });
+    }
+  }
+  function removePart(apply) {
+    const before = entries.slice(), part = panel.part;
+    apply();
+    if (entries.some((e) => e.error && !before.includes(e))) return;
+    removal = { key: formKey("undo"), before, part };
+    panel.part = void 0;
+    render();
+    $(".step-undo button")?.focus();
+  }
+  function setReturn(to) {
+    if (!to) entries = entries.filter((e) => !["rounds", "on-limit"].some((k) => e.key === formKey(k)));
+    add(T("Goes back to"), [to ? action("return-to", { to }) : action("no-loop", {})], formKey("back"));
+    if (to && !entries.some((e) => e.error)) {
+      panel.part = flow.allSteps.find((s) => s.id === panel.s).results.some((r) => r.key?.startsWith("return:")) ? "route:REJECTED" : "return";
+      panel.back = false;
+      render();
+    }
+  }
+  function partFor(a, entry, step) {
+    switch (a.kind) {
+      case "gate":
+        return step.results.length ? "route:" + (step.results.find((r) => r.name === "PASSED") ?? step.results[0]).name : "done";
+      case "link":
+      case "unlink":
+        return "link";
+      case "rounds":
+      case "on-limit":
+      case "return-to":
+      case "no-loop":
+        return step["feedback-to"] ? "route:REJECTED" : "result";
+      case "skills":
+        return entry?.part?.startsWith("skill:") && step.skills?.[Number(entry.part.slice(6))] ? entry.part : "skill";
+      case "result":
+        return step.results.some((r) => r.name === a.label) ? "route:" + a.label : "result";
+      default:
+        return a.kind;
+    }
   }
   const layoutMap = () => {
     const map2 = $(".flows");
@@ -8631,9 +8925,18 @@ function mountWorkflowEditor(element, host) {
   observer.observe($(".cv"));
   function render(typing = false) {
     if (destroyed) return;
-    store();
     derive();
     const selected = flow?.allSteps.find((s) => s.id === panel?.s);
+    const errors = entries.filter((e) => e.error).map((e) => ({ entry: e, action: e.actions[e.errorAction ?? 0], message: e.error }));
+    if (saveError?.action) errors.push({ ...saveError, entry: entries.find((e) => e.actions.includes(saveError.action)) });
+    for (const error of errors) {
+      const a = error.action;
+      if (selected && panel.t === "step" && a.workflow === workflow && a.stage === selected.id) {
+        error.part = partFor(a, error.entry, selected);
+        if (panel.part === void 0) panel.part = error.part;
+      }
+    }
+    store();
     $("header").innerHTML = `<div class="row">${button("all", T("All workflows"))}${flow ? `<select class="big" id="flow">${options(Object.entries(models).map(([id, model]) => [id, model.title]), workflow)}</select>${button("workflow", host.canEdit ? T("Edit workflow") : T("Workflow details"))}` : ""}</div>`;
     if (!flow) $("header").innerHTML = '<div class="row"><h1 class="grow">' + T("All workflows") + "</h1>" + (canMake && !locked() && Object.keys(models).length ? button("new", T("New workflow")) : "") + "</div>";
     if (phone() && flow) {
@@ -8652,10 +8955,15 @@ function mountWorkflowEditor(element, host) {
       $(".cv").prepend(row);
     }
     const side = $(".side");
+    side.classList.toggle("step-panel", panel?.t === "step");
     if (!typing) {
-      const pos = side.scrollTop;
+      const place = workflow + "/" + panel?.t + "/" + panel?.s;
+      const pos = side.dataset.place === place ? side.scrollTop : 0;
+      side.dataset.place = place;
       side.innerHTML = panelHtml();
       refreshPicker = null;
+      const clear = side.querySelector("[data-act=clear-if]");
+      if (clear) clear.hidden = !side.querySelector("[data-field=if]").value.trim();
       const picker = side.querySelector(".skill-picker");
       if (picker) {
         const key = formKey("skill"), state = pickerStates.get(key) ?? {};
@@ -8681,6 +8989,7 @@ function mountWorkflowEditor(element, host) {
             selected2.push({ name: skill.name, if: skill.source === "import" ? firstSentence(skill.description) : void 0 });
             delete formDrafts[key];
             pickerStates.delete(key);
+            panel.part = void 0;
             setSkills(selected2);
           }
         });
@@ -8688,27 +8997,16 @@ function mountWorkflowEditor(element, host) {
       side.scrollTop = pos;
     }
     for (const node of side.querySelectorAll(".field-error")) node.remove();
-    for (const e of entries) {
-      const a = e.actions[e.errorAction ?? 0];
-      const message = e.error ?? "";
-      if (message && a.workflow === workflow && (!a.stage || a.stage === panel?.s)) {
-        const el = side.querySelector(fieldSelector(a));
-        if (el) {
-          const note = doc.createElement("p");
-          note.className = "bad field-error";
-          note.role = "status";
-          note.textContent = message;
-          el.after(note);
-        }
-      }
-    }
-    if (saveError && saveError.action?.workflow === workflow && (!saveError.action.stage || saveError.action.stage === panel?.s)) {
-      const el = side.querySelector(fieldSelector(saveError.action));
+    for (const { action: a, message, part } of errors) {
+      if (a.workflow !== workflow || a.stage && a.stage !== panel?.s) continue;
+      const field2 = part === "result" ? "#result" : part?.startsWith("skill:") ? "[data-when]" : fieldSelector(a);
+      const el = part && part !== panel?.part ? [...side.querySelectorAll("[data-act=part]")].find((b) => b.dataset.arg === part) : side.querySelector(field2) ?? side.querySelector(".part-card fieldset");
       if (el) {
-        const p = doc.createElement("p");
-        p.className = "bad field-error";
-        p.textContent = saveError.message;
-        el.after(p);
+        const note = doc.createElement("p");
+        note.className = "bad field-error";
+        note.role = "status";
+        note.textContent = message;
+        (el.closest("label") ?? el).after(note);
       }
     }
     side.hidden = !panel || !side.innerHTML;
@@ -8788,6 +9086,8 @@ function mountWorkflowEditor(element, host) {
         else $(".fbcol").append(area);
       }
     }
+    if (!typing) revealPart();
+    if (!typing && side.querySelector(".part-card .field-error")) side.querySelector(".part-card .field-error").scrollIntoView({ block: "nearest" });
     layoutMap();
   }
   const target = (value) => value === "end" ? flow.terminal : value;
@@ -8825,6 +9125,7 @@ function mountWorkflowEditor(element, host) {
     return indices;
   }
   function cancelEntry(i) {
+    removal = void 0;
     const group = new Set(undoGroup(i));
     entries = entries.filter((_, n) => !group.has(n));
     confirmUndo = null;
@@ -8840,6 +9141,7 @@ function mountWorkflowEditor(element, host) {
       previous = base;
       versionNumber = current.versionNumber ?? (Number(current.version) || versionNumber + 1);
     }
+    removal = void 0;
     base = current;
     entries = [];
     saveError = null;
@@ -8883,6 +9185,11 @@ function mountWorkflowEditor(element, host) {
   }
   doc.addEventListener("input", (e) => {
     const kind = e.target.dataset.field;
+    if (kind === "if") $("[data-act=clear-if]").hidden = !e.target.value.trim();
+    if (removal && e.target.closest(".side")) {
+      removal = void 0;
+      $(".step-undo")?.remove();
+    }
     if (e.target.hasAttribute("data-rounds") && !locked()) {
       add(T("Try again up to"), [action("rounds", { rounds: e.target.value })], workflow + "/" + panel.s + "/rounds", true);
       return;
@@ -8923,6 +9230,14 @@ function mountWorkflowEditor(element, host) {
       store();
       return;
     }
+    if (kind === "if" && !locked() && !e.target.value.trim() && flow.allSteps.find((s) => s.id === panel.s)?.if) {
+      const prior = { key: formKey("undo"), before: entries.slice(), part: "if" };
+      add(T("Runs only if"), [action("if", {})], formKey("if"), true);
+      removal = prior;
+      render();
+      $("[data-field=if]")?.focus();
+      return;
+    }
     if (kind && !locked()) add(T({ describe: "What it does", how: "How it is done", title: "Name", if: "Runs only if", "workflow-title": "Workflow name", purpose: "What it is for" }[kind]), [action(kind, { text: kind === "if" && !e.target.value.trim() ? void 0 : e.target.value })], workflow + "/" + panel.s + "/" + kind, true);
   });
   doc.addEventListener("change", (e) => {
@@ -8941,6 +9256,17 @@ function mountWorkflowEditor(element, host) {
       return;
     }
     if (locked() || !panel) return;
+    if (el.name === "kind") {
+      panel.back = el.value === "back";
+      render();
+      $(".part-card input:checked")?.focus();
+      return;
+    }
+    if (el.id === "dest") {
+      panel.dest = el.value;
+      store();
+      return;
+    }
     if (["source", "end-link", "step-link"].includes(el.id)) {
       const dest = el.value;
       if (dest === "+new") {
@@ -8953,7 +9279,10 @@ function mountWorkflowEditor(element, host) {
         add(T("Connect a step of another workflow"), [{ kind: "link", workflow: f, stage, to: workflow, wait: false }]);
       }
       if (el.id === "end-link" && dest) endLink(workflow, dest);
-      if (el.id === "step-link") linkTo(workflow, panel.s, dest);
+      if (el.id === "step-link") {
+        if (dest) linkTo(workflow, panel.s, dest);
+        else removePart(() => linkTo(workflow, panel.s, ""));
+      }
       return;
     }
     if (el.id === "wait") {
@@ -8962,9 +9291,8 @@ function mountWorkflowEditor(element, host) {
       return;
     }
     if (el.hasAttribute("data-back")) {
-      if (!el.value) entries = entries.filter((e2) => !["rounds", "on-limit"].some((k) => e2.key === workflow + "/" + panel.s + "/" + k));
-      const edit2 = !el.value ? action("no-loop", {}) : action("return-to", { to: el.value });
-      add(T("Goes back to"), [edit2], workflow + "/" + panel.s + "/back");
+      if (el.value) setReturn(el.value);
+      else removePart(() => setReturn(""));
       return;
     }
     if (el.hasAttribute("data-limit") && el.value) add(T("When it goes wrong"), [action("on-limit", { value: el.value })], workflow + "/" + panel.s + "/on-limit");
@@ -8981,7 +9309,11 @@ function mountWorkflowEditor(element, host) {
       if (confirmDiscard) confirmDiscard = false;
       else if (confirmUndo != null) confirmUndo = null;
       else if (more) more = false;
-      else if (drawer) drawer = "";
+      else if (panel?.t === "step" && panel.part && (event.target === doc.body || event.target.closest(".side"))) {
+        event.preventDefault();
+        togglePart(panel.part);
+        return;
+      } else if (drawer) drawer = "";
       else if (feedbackOpen) feedbackOpen = false;
       else if (panel) panel = null;
       else return;
@@ -9004,6 +9336,10 @@ function mountWorkflowEditor(element, host) {
     const b = event.target.closest("[data-act]");
     if (!b || b.disabled) return;
     const { act, arg } = b.dataset;
+    if (act === "part" && panel?.t === "step") {
+      togglePart(arg);
+      return;
+    }
     if (act === "more") {
       more = !more;
       render();
@@ -9023,6 +9359,7 @@ function mountWorkflowEditor(element, host) {
       const issue = issues[Number(arg)];
       if (issue) {
         selectPlace(workflow, issue.s);
+        if (panel?.t === "step") panel.part = issue.part;
         drawer = "";
         render();
         if (issue.field) $(issue.field)?.focus();
@@ -9104,6 +9441,7 @@ function mountWorkflowEditor(element, host) {
       try {
         if (uncertain) base = await readAgain();
         else if (stale) base = stale;
+        removal = void 0;
         entries = [];
         formDrafts = {};
         pickerStates.clear();
@@ -9125,6 +9463,7 @@ function mountWorkflowEditor(element, host) {
       await save();
       return;
     } else if (act === "continue" && stale) {
+      removal = void 0;
       const pending = entries.map((entry) => ({ ...entry }));
       const rebased = carry(base.pages, stale.pages, pending.flatMap((e) => e.actions));
       let at = 0;
@@ -9210,10 +9549,29 @@ function mountWorkflowEditor(element, host) {
     } else if (act === "keep") {
       confirmUndo = null;
     } else if (act === "plus" || act === "del") panel = { t: act === "plus" ? "add" : "del", s: arg, after: arg };
-    else if (act === "unskill") {
+    else if (act === "restore-part" && removal?.key === formKey("undo")) {
+      entries = removal.before;
+      panel.part = removal.part;
+      removal = void 0;
+      render();
+      $(".part-card button")?.focus();
+      return;
+    } else if (act === "clear-if") {
+      removePart(() => add(T("Runs only if"), [action("if", {})], formKey("if")));
+      return;
+    } else if (act === "no-loop") {
+      removePart(() => setReturn(""));
+      return;
+    } else if (act === "unlink") {
+      removePart(() => linkTo(workflow, panel.s, ""));
+      return;
+    } else if (act === "ask") {
+      add(T("Ask me before the card goes on"), [action("gate", { on: true })], formKey("gate"));
+      return;
+    } else if (act === "unskill") {
       const skills = skillList();
       skills.splice(Number(arg), 1);
-      setSkills(skills);
+      removePart(() => setSkills(skills));
       return;
     } else if (act === "insert") {
       const title = $("#name").value.trim();
@@ -9255,8 +9613,19 @@ function mountWorkflowEditor(element, host) {
     } else if (act === "route" || act === "unroute") {
       const label = act === "route" ? $("#result").value.trim() : arg;
       if (!label) return;
-      if (act === "route") delete formDrafts[formKey("result")];
-      add(label, [action("result", { label, to: act === "route" ? target($("#dest").value) : null })]);
+      if (act === "unroute") {
+        removePart(() => add(label, [action("result", { label, to: null })]));
+        return;
+      }
+      const to = target($("#dest").value);
+      entries = entries.filter((e) => !(e.error && e.part === "result" && e.actions[0].kind === "result" && e.actions[0].workflow === workflow && e.actions[0].stage === panel.s));
+      add(label, [action("result", { label, to })]);
+      if (!entries.some((e) => e.error)) {
+        delete formDrafts[formKey("result")];
+        panel.part = void 0;
+        delete panel.dest;
+        render();
+      }
       return;
     }
     render();
@@ -9278,7 +9647,10 @@ function mountWorkflowEditor(element, host) {
     } catch {
     } finally {
       loadingSkills = false;
-      if (!destroyed) refreshPicker?.();
+      if (!destroyed && refreshPicker) {
+        refreshPicker();
+        revealPart();
+      }
     }
   }, 0));
   return { openStep: selectPlace, pending: () => !!(offered || entries.length || Object.keys(formDrafts).length || [...pickerStates.values()].some((s) => s.paste || s.file) || feedbackDraft || busy || sending), destroy() {
@@ -9293,3 +9665,48 @@ function mountWorkflowEditor(element, host) {
 export {
   mountWorkflowEditor
 };
+/*! Lucide 1.95.0
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/

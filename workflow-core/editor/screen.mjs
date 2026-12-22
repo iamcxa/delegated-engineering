@@ -1,5 +1,5 @@
 import {entryDetails,fieldSelector,pathsChanged,refusalText,sameField} from './draft-fields.mjs';
-import {workerText,resultTargets,issueWords,extensionState} from './step-fields.mjs';
+import {issueWords} from './step-fields.mjs';
 import {skillError, skillNote, firstSentence} from './skills.mjs';
 import {mountSkillPicker} from './skill-picker.mjs';
 import {compareSnapshots} from './compare.mjs';
@@ -7,6 +7,7 @@ import {allWorkflows,freeId,layoutWorkflows} from './workflows.mjs';
 import css from './editor.css';
 import {canvas} from './canvas.mjs';
 import {ZH} from './words.mjs';
+import {stepPanel} from './step-panel.mjs';
 import {pathOf, workflowOf, carry} from './pages.mjs';
 import {batch, changedPages} from '../writer/actions.mjs';
 import {problems} from '../writer/problems.mjs';
@@ -44,6 +45,7 @@ export function mountWorkflowEditor(element, host) {
   const theme = win.matchMedia('(prefers-color-scheme: dark)');
   const color = () => {doc.documentElement.className = (host.kind === 'review' ? 'review ' : 'de ') + (theme.matches ? 'dark' : 'light');};
   color(); theme.addEventListener('change',color);
+  let removal;
   let confirmDiscard=false, stalePaths=[], saveError, unknownPaths=[];
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split('/')[1],
     panel = null, drawer = '', busy = false, stale, uncertain = false, notice = '', destroyed = false, confirmUndo;
@@ -106,17 +108,19 @@ export function mountWorkflowEditor(element, host) {
       try { models[name] = workflowOf(pages,name,host.runMarks?.[name]); } catch { unreadable.push({path,reason:'parse'}); }
     }
     flow = models[workflow];
-    issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, field:p.code.includes('workflow')?'#step-link':undefined, text:T(issueWords(p.code),p.result??p.target??'')})) : [];
+    issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, part:p.result?'route:'+p.result:p.code==='section'?'how':['rounds','return-target'].includes(p.code)?'route:REJECTED':'link',
+      field:p.result?'[data-result]':p.code==='section'?'[data-field=how]':p.code==='rounds'?'[data-rounds]':p.code==='return-target'?'[data-back]':'#step-link', text:T(issueWords(p.code),p.result??p.target??'')})) : [];
     for (const s of flow?.allSteps ?? []) {
-      if(s['feedback-to'] && s.rounds==null)issues.push({s:s.id,field:'[data-rounds]',note:true,text:T('This return has no limit.')});
-      for (const r of s.results) if (!r.to) issues.push({s:s.id,text:T('No line says where “{0}” goes.',r.name)});
+      if(s['feedback-to'] && s.rounds==null)issues.push({s:s.id,part:'route:REJECTED',field:'[data-rounds]',note:true,text:T('This return has no limit.')});
+      for (const r of s.results) if (!r.to) issues.push({s:s.id,part:'route:'+r.name,field:'[data-result]',text:T('No line says where “{0}” goes.',r.name)});
       s.difference = changes.find(c=>c.workflow===workflow && c.stage===s.id);
       s.feedbackCount = comments.filter(f => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
     }
   }
   function add(label, actions, key, typing = false) {
     if (locked()) return;
-    const e = { label, actions, key };
+    removal=undefined;
+    const e = { label, actions, key, part:panel?.t==='step'?panel.part:undefined };
     const i = key ? entries.findIndex(item => item.key === key) : -1;
     saveError=null;
     if(key && actions.length===1){
@@ -180,20 +184,7 @@ export function mountWorkflowEditor(element, host) {
     }
     if(panel.t==='workflow')return head(flow.title)+(locked()?section('What it is for',esc(flow.purpose)):field('workflow-title','Workflow name',flow.title)+field('purpose','What it is for',flow.purpose,true));
     if (!s) return '';
-    const called = s.wait && models[s.calls];
-    const answers=called?called.results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:'',answer:true})):[];
     const i = flow.allSteps.indexOf(s), next = flow.allSteps[i+1];
-    const results = [...s.results,...answers];
-    const resultName = r => esc(r.name)+(r.key?.startsWith('return:') ? ' <span class="dim">'+T('Not passed, goes back')+'</span>' : '');
-    const explanation = s.wait && s.calls
-      ? T('When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.',models[s.calls]?.title??s.calls)
-      : T('When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.');
-    const destination = next && !next.terminal ? next.title : T('End');
-    const resultHelp = called && !results.length
-      ? '<p>'+esc(T('“{0}” does not say which results it can end with: when it ends, the card goes to “{1}”.',called.title,destination))+'</p>'
-      : '<p>'+esc(explanation)+'</p>'+(!results.length ? '<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',destination))+'</p>' : '');
-    const who=workerText(s,f=>models[f]?.title??f,T);
-    const ext=host.kind==='paseo' && s.steps?.length?section('Extensions',s.steps.map(join=>'<div>'+esc(extensionState(join,base.extensions?.[workflow]??(base.extensions?[]:undefined),T))+'</div>').join('')):'';
     if (panel.t === 'add') return head(T('Add a step'), T('Between {0} and {1}',s.title,next?.title ?? T('End'))) +
       `<label class="field"><span class="lab">${T('Name')}</span><input id="name" value="${formValue('name')}"></label>` + section('Which results lead to the new step?',s.results.map((r,j) => `<label class="check"><input type="checkbox" data-reach="${j}" ${r.to === (next?.id ?? 'end') ? 'checked' : ''}>${esc(r.name)}</label>`).join('')) + button('insert',T('Add'));
     if (panel.t === 'del') {
@@ -204,28 +195,59 @@ export function mountWorkflowEditor(element, host) {
         (mentions.length ? `<p class="warnrow">${zh?'這些步驟的文字仍提到它':'These steps still mention it'} · ${esc(mentions.map(x=>x.title).join(', '))}</p>` : '') + button('delete',T('Delete step'),' ',false,'dang');
     }
     const fb = host.kind==='review' && host.onFeedback ? (composer && host.feedbackInRoom && !phone()?'':button('compose','Give feedback on this step')) : '';
-    if(!host.canEdit) return head(s.title,T('Step {0}',i+1))+fb+
-      section('What it does',esc(s.what||'—'))+section('How it is done','<div style="white-space:pre-wrap">'+esc(s.how)+'</div>')+
-      section('Skills',(s.skills??[]).map(k=>{const name=typeof k==='string'?k:k.skill;return '<div>'+esc(name)+(k.if?' · '+esc(k.if):'')+skillMark(name)+'</div>';}).join('')||'—')+
-      (s.if?section('Runs only if',esc(s.if)):'')+ext+section('Hands to another workflow',esc(models[s.calls]?.title??s.calls??T('Not handed over')))+section('Who does it (set by Spacedock)',esc(who))+
-      section('Where results go',resultHelp+results.map(r=>resultName(r)+' → '+esc(r.to?stepName(r.to):T('Not chosen yet'))).join('<br>'))+
-      section('When it goes wrong',esc([s['feedback-to'],s.rounds,s['on-limit']].filter(Boolean).join(' · ')||'—'));
-    return head(s.title,T('Step {0}',i+1)) + fb + (s.cards?button('cards',T('Show the card'),s.id):'') +
-      `<fieldset style="border:0;padding:0;margin:0" ${locked()?'disabled':''}>` + field('title','Name',s.title) + field('describe','What it does',s.what,true) + field('how','How it is done',s.how,true) +
-      section('Skills',(s.skills??[]).map((k,i)=>`<div class="skill"><div class="row"><b class="grow">${esc(typeof k==='string'?k:k.skill)}</b>${button('unskill','×',i,false,'x')}</div>${skillMark(typeof k==='string'?k:k.skill)}<label class="field">${T('When to use it')}<input data-when="${i}" placeholder="${T('always')}" value="${esc(k.if)}"></label></div>`).join('')+'<div class="skill-picker"></div>') +
-      section('Hands to another workflow',`<select id="step-link">${options([['',T('Not handed over')],...(s.calls && !models[s.calls]?[[s.calls,T('{0} (missing)',s.calls)]]:[]),...destinations()],s.calls??'')}</select>`+
-        (s.calls?`<label class="check"><input id="wait" type="checkbox" ${s.wait?'checked':''}>${T('Wait, and use its result')}</label>`+
-          Object.keys(models[s.calls]?.inputs??s.with??{}).map(k=>`<label class="field">${esc(T('What the new card gets ({0})',k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join(''):''))
-      +
-      section('Who does it (set by Spacedock)',esc(who)) +
-      section('Where results go',resultHelp+results.map(r=>`<label class="row res"><span class="grow">${resultName(r)}</span>→<select data-result="${esc(r.name)}">${options([['',T('Choose a step')],...resultTargets(flow,s,r).map(x=>[x.terminal?'end':x.id,x.terminal?T('End'):x.title])],r.to)}</select>${button('unroute','×',r.name)}</label>`).join('') +
-        `<div class="row wrap"><input class="mini" style="flex-basis:100%" id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('For example: not enough data')}"><select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),next?.id??'end')}</select>${button('route',T('Add a result'),'',false,'s')}</div>`) +
-      section('',`<label class="check"><input type="checkbox" data-gate ${s.gate?'checked':''}>${T('Ask me before the card goes on')}</label>`) +
-      field('if','Runs only if',s.if??'') + ext +
-      section('When it goes wrong',
-        `<label class="field"><span class="lab">${T('Goes back to')}</span><select data-back>${options([['',T('Nowhere')],...flow.allSteps.slice(0,i).map(x=>[x.id,x.title])],s['feedback-to']??'')}</select></label>`+
-        (s['feedback-to']?`<div class="retry-fields"><label class="field"><span class="lab">${T('Try again up to')}</span><input type="number" min="1" data-rounds value="${esc(entries.find(e=>e.key===workflow+'/'+s.id+'/rounds')?.actions[0]?.rounds??s.rounds??'')}"></label><label class="field"><span class="lab">${T('times, then')}</span><select data-limit>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label></div>`:'')) +
-      button('del',T('Delete step'),s.id,!i||s.terminal||!!s.cards,'dang') + '</fieldset>';
+    const cards=host.kind==='paseo' && s.cards?button('cards',T('Show the card'),s.id):'';
+    return stepPanel({s,flow,models,panel,host,extensions:base.extensions?.[workflow]??(base.extensions?[]:undefined),
+      locked:locked(),hostButtons:fb+cards,canUndo:removal?.key===formKey('undo'),
+      T,esc,button,field,options,formValue,destinations,targets,stepName,skillMark,
+      draft:key=>entries.findLast(e=>e.key===formKey(key))?.actions[0]});
+  }
+  function togglePart(key) {
+    const closing=key===panel.part;
+    panel.part=closing?'':key;
+    render();
+    const focusKey=closing && ['title','describe'].includes(key)?'menu':key;
+    const trigger=[...doc.querySelectorAll('.side [data-act=part]')].find(el=>el.dataset.arg===focusKey);
+    const opened=$('.side .part-card');
+    const focus=closing?trigger:key==='menu'?$('.step-menu button'):
+      opened?.querySelector('input:not([disabled]),textarea,select')??trigger;
+    focus?.focus({preventScroll:true});
+    if(opened)revealPart();
+    if(!opened)focus?.scrollIntoView({block:'nearest'});
+  }
+  function revealPart(){
+    const card=$('.part-card');
+    if(!card)return;
+    const bounds=$('.side').getBoundingClientRect(), rect=card.getBoundingClientRect();
+    if(rect.top<bounds.top || rect.bottom>bounds.bottom-12){
+      card.scrollIntoView({block:rect.height+76>bounds.height?'start':'nearest'});
+    }
+  }
+  function removePart(apply) {
+    const before=entries.slice(), part=panel.part;
+    apply();
+    if(entries.some(e=>e.error && !before.includes(e)))return;
+    removal={key:formKey('undo'),before,part};
+    panel.part=undefined;
+    render();
+    $('.step-undo button')?.focus();
+  }
+  function setReturn(to){
+    if(!to)entries=entries.filter(e=>!['rounds','on-limit'].some(k=>e.key===formKey(k)));
+    add(T('Goes back to'),[to?action('return-to',{to}):action('no-loop',{})],formKey('back'));
+    if(to && !entries.some(e=>e.error)){
+      panel.part=flow.allSteps.find(s=>s.id===panel.s).results.some(r=>r.key?.startsWith('return:'))?'route:REJECTED':'return';
+      panel.back=false;render();
+    }
+  }
+  function partFor(a,entry,step) {
+    switch(a.kind){
+      case 'gate':return step.results.length?'route:'+(step.results.find(r=>r.name==='PASSED')??step.results[0]).name:'done';
+      case 'link':case 'unlink':return 'link';
+      case 'rounds':case 'on-limit':case 'return-to':case 'no-loop':return step['feedback-to']?'route:REJECTED':'result';
+      case 'skills':return entry?.part?.startsWith('skill:') && step.skills?.[Number(entry.part.slice(6))]?entry.part:'skill';
+      case 'result':return step.results.some(r=>r.name===a.label)?'route:'+a.label:'result';
+      default:return a.kind;
+    }
   }
   const layoutMap = () => {
     const map = $('.flows');
@@ -235,8 +257,18 @@ export function mountWorkflowEditor(element, host) {
   observer.observe($('.cv'));
   function render(typing=false) {
     if (destroyed) return;
-    store();derive();
+    derive();
     const selected = flow?.allSteps.find(s=>s.id===panel?.s);
+    const errors=entries.filter(e=>e.error).map(e=>({entry:e,action:e.actions[e.errorAction??0],message:e.error}));
+    if(saveError?.action)errors.push({...saveError,entry:entries.find(e=>e.actions.includes(saveError.action))});
+    for(const error of errors){
+      const a=error.action;
+      if(selected && panel.t==='step' && a.workflow===workflow && a.stage===selected.id){
+        error.part=partFor(a,error.entry,selected);
+        if(panel.part===undefined)panel.part=error.part;
+      }
+    }
+    store();
     $('header').innerHTML = `<div class="row">${button('all',T('All workflows'))}${flow ? `<select class="big" id="flow">${options(Object.entries(models).map(([id,model])=>[id,model.title]),workflow)}</select>${button('workflow',host.canEdit?T('Edit workflow'):T('Workflow details'))}` : ''}</div>`;
     if(!flow)$('header').innerHTML='<div class="row"><h1 class="grow">'+T('All workflows')+'</h1>'+(canMake && !locked() && Object.keys(models).length?button('new',T('New workflow')):'')+'</div>';
     if(phone() && flow){
@@ -255,7 +287,13 @@ export function mountWorkflowEditor(element, host) {
       $('.cv').prepend(row);
     }
     const side = $('.side');
-    if (!typing) {const pos=side.scrollTop;side.innerHTML=panelHtml();refreshPicker=null;
+    side.classList.toggle('step-panel',panel?.t==='step');
+    if (!typing) {
+      const place=workflow+'/'+panel?.t+'/'+panel?.s;
+      const pos=side.dataset.place===place?side.scrollTop:0;
+      side.dataset.place=place;side.innerHTML=panelHtml();refreshPicker=null;
+      const clear=side.querySelector('[data-act=clear-if]');
+      if(clear)clear.hidden=!side.querySelector('[data-field=if]').value.trim();
       const picker=side.querySelector('.skill-picker');
       if(picker){
         const key=formKey('skill'), state=pickerStates.get(key)??{};
@@ -270,22 +308,21 @@ export function mountWorkflowEditor(element, host) {
             const selected=skillList(),error=skillError(skill.name,selected.map(s=>s.name));
             if(error)return error;
             selected.push({name:skill.name,if:skill.source==='import'?firstSentence(skill.description):undefined});
-            delete formDrafts[key];pickerStates.delete(key);setSkills(selected);
+            delete formDrafts[key];pickerStates.delete(key);panel.part=undefined;setSkills(selected);
           }
         });
       }
       side.scrollTop=pos;}
     for(const node of side.querySelectorAll('.field-error'))node.remove();
-    for(const e of entries){
-      const a=e.actions[e.errorAction??0];
-      const message=e.error??'';
-      if(message && a.workflow===workflow && (!a.stage || a.stage===panel?.s)){
-        const el=side.querySelector(fieldSelector(a));
-        if(el){const note=doc.createElement('p');note.className='bad field-error';note.role='status';note.textContent=message;el.after(note);}
+    for(const {action:a,message,part} of errors){
+      if(a.workflow!==workflow || a.stage && a.stage!==panel?.s)continue;
+      const field=part==='result'?'#result':part?.startsWith('skill:')?'[data-when]':fieldSelector(a);
+      const el=part && part!==panel?.part?[...side.querySelectorAll('[data-act=part]')].find(b=>b.dataset.arg===part)
+        :side.querySelector(field)??side.querySelector('.part-card fieldset');
+      if(el){
+        const note=doc.createElement('p');note.className='bad field-error';note.role='status';note.textContent=message;
+        (el.closest('label')??el).after(note);
       }
-    }
-    if(saveError && saveError.action?.workflow===workflow && (!saveError.action.stage || saveError.action.stage===panel?.s)){
-      const el=side.querySelector(fieldSelector(saveError.action));if(el){const p=doc.createElement('p');p.className='bad field-error';p.textContent=saveError.message;el.after(p);}
     }
     side.hidden=!panel || !side.innerHTML;
     if (host.kind==='review') {
@@ -325,6 +362,8 @@ export function mountWorkflowEditor(element, host) {
         };const area=doc.createElement('div');area.className='compose';area.append(label,send);if(inPanel)$('.side .phead')?.after(area);else $('.fbcol').append(area);
       }
     }
+    if(!typing)revealPart();
+    if(!typing && side.querySelector('.part-card .field-error'))side.querySelector('.part-card .field-error').scrollIntoView({block:'nearest'});
     layoutMap();
   }
   const target = value => value==='end'?flow.terminal:value;
@@ -361,6 +400,7 @@ export function mountWorkflowEditor(element, host) {
     return indices;
   }
   function cancelEntry(i) {
+    removal=undefined;
     const group=new Set(undoGroup(i));
     entries=entries.filter((_,n)=>!group.has(n));
     confirmUndo=null;render();
@@ -375,7 +415,7 @@ export function mountWorkflowEditor(element, host) {
     if(host.kind==='review' && current.version!==base.version){
       previous=base;versionNumber=current.versionNumber??(Number(current.version)||versionNumber+1);
     }
-    base=current;entries=[];saveError=null;drawer='';
+    removal=undefined;base=current;entries=[];saveError=null;drawer='';
   }
   async function save(){
     if(locked()||entries.some(e=>e.error||e.conflict))return;
@@ -398,6 +438,10 @@ export function mountWorkflowEditor(element, host) {
   }
   doc.addEventListener('input',e=>{
     const kind=e.target.dataset.field;
+    if(kind==='if')$('[data-act=clear-if]').hidden=!e.target.value.trim();
+    if(removal && e.target.closest('.side')){
+      removal=undefined;$('.step-undo')?.remove();
+    }
     if(e.target.hasAttribute('data-rounds') && !locked()){
       add(T('Try again up to'),[action('rounds',{rounds:e.target.value})],workflow+'/'+panel.s+'/rounds',true);return;
     }
@@ -422,6 +466,12 @@ export function mountWorkflowEditor(element, host) {
       add(T({carries:'What a card must bring',results:'Results it can end with',handsBack:'What it leaves'}[k]),[{kind:'io',workflow,[k]:k==='handsBack'?raw:raw.split(',').map(x=>x.trim()).filter(Boolean)}],key,true);
       const stored=entries.findLast(e=>e.key===key);if(stored)stored.raw=raw;store();return;
     }
+    if(kind==='if' && !locked() && !e.target.value.trim() && flow.allSteps.find(s=>s.id===panel.s)?.if){
+      const prior={key:formKey('undo'),before:entries.slice(),part:'if'};
+      add(T('Runs only if'),[action('if',{})],formKey('if'),true);
+      removal=prior;
+      render();$('[data-field=if]')?.focus();return;
+    }
     if(kind && !locked())add(T({describe:'What it does',how:'How it is done',title:'Name',if:'Runs only if','workflow-title':'Workflow name',purpose:'What it is for'}[kind]),[action(kind,{text:kind==='if' && !e.target.value.trim()?undefined:e.target.value})],workflow+'/'+panel.s+'/'+kind,true);
   });
   doc.addEventListener('change',e=>{
@@ -433,12 +483,17 @@ export function mountWorkflowEditor(element, host) {
     }
     if(el.id==='flow'){workflow=el.value;panel=null;render();return;}
     if(locked()||!panel)return;
+    if(el.name==='kind'){panel.back=el.value==='back';render();$('.part-card input:checked')?.focus();return;}
+    if(el.id==='dest'){panel.dest=el.value;store();return;}
     if(['source','end-link','step-link'].includes(el.id)){
       const dest=el.value;
       if(dest==='+new'){panel={t:'new',title:'',first:'',attach:{workflow,stage:panel.s,end:el.id==='end-link'}};render();return;}
       if(el.id==='source' && dest){const [f,stage]=dest.split('/');add(T('Connect a step of another workflow'),[{kind:'link',workflow:f,stage,to:workflow,wait:false}]);}
       if(el.id==='end-link' && dest)endLink(workflow,dest);
-      if(el.id==='step-link')linkTo(workflow,panel.s,dest);
+      if(el.id==='step-link'){
+        if(dest)linkTo(workflow,panel.s,dest);
+        else removePart(()=>linkTo(workflow,panel.s,''));
+      }
       return;
     }
     if(el.id==='wait'){
@@ -446,9 +501,8 @@ export function mountWorkflowEditor(element, host) {
       add(T('Hands to another workflow'),[action('link',{to:step.calls,wait,on:wait?step['on-result']:undefined})]);return;
     }
     if(el.hasAttribute('data-back')){
-      if(!el.value)entries=entries.filter(e=>!['rounds','on-limit'].some(k=>e.key===workflow+'/'+panel.s+'/'+k));
-      const edit=!el.value?action('no-loop',{}):action('return-to',{to:el.value});
-      add(T('Goes back to'),[edit],workflow+'/'+panel.s+'/back');return;
+      if(el.value)setReturn(el.value);else removePart(()=>setReturn(''));
+      return;
     }
     if(el.hasAttribute('data-limit') && el.value)add(T('When it goes wrong'),[action('on-limit',{value:el.value})],workflow+'/'+panel.s+'/on-limit');
     if(el.hasAttribute('data-gate'))add(T('Ask me before the card goes on'),[action('gate',{on:el.checked})],workflow+'/'+panel.s+'/gate');
@@ -459,6 +513,9 @@ export function mountWorkflowEditor(element, host) {
     if(event.defaultPrevented||event.isComposing)return;
     if(event.key==='Escape'){
       if(confirmDiscard)confirmDiscard=false;else if(confirmUndo!=null)confirmUndo=null;else if(more)more=false;
+      else if(panel?.t==='step' && panel.part && (event.target===doc.body || event.target.closest('.side'))){
+        event.preventDefault();togglePart(panel.part);return;
+      }
       else if(drawer)drawer='';else if(feedbackOpen)feedbackOpen=false;else if(panel)panel=null;else return;
       event.preventDefault();render();return;
     }
@@ -471,10 +528,11 @@ export function mountWorkflowEditor(element, host) {
   doc.addEventListener('click',async event=>{
     const b=event.target.closest('[data-act]');if(!b||b.disabled)return;
     const {act,arg}=b.dataset;
+    if(act==='part' && panel?.t==='step'){togglePart(arg);return;}
     if(act==='more'){more=!more;render();return;}
     more=false;
     if(act==='download' && flow){const url=URL.createObjectURL(new Blob([pages[flow.path]],{type:'text/markdown'}));const link=element.ownerDocument.createElement('a');link.href=url;link.download=workflow+'-README.md';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
-    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
+    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);if(panel?.t==='step')panel.part=issue.part;drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
     if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.allSteps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
     else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}
     else if(act==='changes'||act==='problems'||act==='since') drawer=drawer===act?'':act;
@@ -501,12 +559,13 @@ export function mountWorkflowEditor(element, host) {
       busy=true;render();
       try{
         if(uncertain)base=await readAgain();else if(stale)base=stale;
-        entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
+        removal=undefined;entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{confirmDiscard=false;busy=false;render();}return;
     }
     else if(act==='save'){await save();return;}
     else if(act==='continue' && stale){
+      removal=undefined;
       const pending=entries.map(entry=>({...entry}));
       const rebased=carry(base.pages,stale.pages,pending.flatMap(e=>e.actions));
       let at=0;
@@ -545,8 +604,18 @@ export function mountWorkflowEditor(element, host) {
     else if(act==='drop'){cancelEntry(confirmUndo);return;}
     else if(act==='keep'){confirmUndo=null;}
     else if(act==='plus'||act==='del')panel={t:act==='plus'?'add':'del',s:arg,after:arg};
-    else if(act==='unskill'){
-      const skills=skillList();skills.splice(Number(arg),1);setSkills(skills);return;
+    else if(act==='restore-part' && removal?.key===formKey('undo')){
+      entries=removal.before;panel.part=removal.part;removal=undefined;render();$('.part-card button')?.focus();return;
+    }else if(act==='clear-if'){
+      removePart(()=>add(T('Runs only if'),[action('if',{})],formKey('if')));return;
+    }else if(act==='no-loop'){
+      removePart(()=>setReturn(''));return;
+    }else if(act==='unlink'){
+      removePart(()=>linkTo(workflow,panel.s,''));return;
+    }else if(act==='ask'){
+      add(T('Ask me before the card goes on'),[action('gate',{on:true})],formKey('gate'));return;
+    }else if(act==='unskill'){
+      const skills=skillList();skills.splice(Number(arg),1);removePart(()=>setSkills(skills));return;
     }else if(act==='insert'){
       const title=$('#name').value.trim();if(!title){notice=T('Give the step a name.');$('.state').textContent=notice;return;}
       const stage=freeId(title,flow.stages.map(s=>s.name));
@@ -565,8 +634,14 @@ export function mountWorkflowEditor(element, host) {
       panel=null;add(T('Deleted step “{0}”',a.stage),[a]);return;
     }else if(act==='route'||act==='unroute'){
       const label=act==='route'?$('#result').value.trim():arg;if(!label)return;
-      if(act==='route')delete formDrafts[formKey('result')];
-      add(label,[action('result',{label,to:act==='route'?target($('#dest').value):null})]);return;
+      if(act==='unroute'){removePart(()=>add(label,[action('result',{label,to:null})]));return;}
+      const to=target($('#dest').value);
+      entries=entries.filter(e=>!(e.error && e.part==='result' && e.actions[0].kind==='result' && e.actions[0].workflow===workflow && e.actions[0].stage===panel.s));
+      add(label,[action('result',{label,to})]);
+      if(!entries.some(e=>e.error)){
+        delete formDrafts[formKey('result')];panel.part=undefined;delete panel.dest;render();
+      }
+      return;
     }
     render();
   });
@@ -581,7 +656,7 @@ export function mountWorkflowEditor(element, host) {
       catalog=result;
       doc.querySelectorAll('[data-skill-note]').forEach(node=>{node.textContent=noteText(node.dataset.skillNote);});
     }catch{/* Continue with workflow names and typed skills. */}
-    finally {loadingSkills=false;if(!destroyed)refreshPicker?.();}
+    finally {loadingSkills=false;if(!destroyed && refreshPicker){refreshPicker();revealPart();}}
   },0));
   return {openStep:selectPlace,pending:()=>!!(offered || entries.length || Object.keys(formDrafts).length || [...pickerStates.values()].some(s=>s.paste || s.file) || feedbackDraft || busy || sending),destroy(){observer.disconnect();store();destroyed=true;theme.removeEventListener('change',color);win.removeEventListener('resize',resize);frame.remove();}};
 }
