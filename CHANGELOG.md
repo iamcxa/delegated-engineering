@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.0](https://github.com/iamcxa/delegated-engineering/compare/v0.10.0...v0.11.0) (2026-12-22)
+
+
+### Features
+
+* **close:** apply task practice and update linked slice states ([#375](https://github.com/iamcxa/delegated-engineering/issues/375)) ([3e9c05a](https://github.com/iamcxa/delegated-engineering/commit/3e9c05a29adf6bc111542c0d3b79187f078997f3))
+* **dispatch:** update Claude seats to 5.6 ([#370](https://github.com/iamcxa/delegated-engineering/issues/370)) ([453d225](https://github.com/iamcxa/delegated-engineering/commit/453d2253360618c978d7ffae20d280a2dd88f3a5))
+* **flow:** share the workflow graph and step sheet ([#374](https://github.com/iamcxa/delegated-engineering/issues/374)) ([c3b1e44](https://github.com/iamcxa/delegated-engineering/commit/c3b1e4441c98e5d9f98ac19e8a3aa4ea9e9c84b4))
+* **practice:** learn project corrections during conversation ([#373](https://github.com/iamcxa/delegated-engineering/issues/373)) ([e270c91](https://github.com/iamcxa/delegated-engineering/commit/e270c916a0490d61c585312fdc4c2717542ebba3))
+
 ## [0.10.0](https://github.com/iamcxa/delegated-engineering/compare/v0.9.0...v0.10.0) (2026-12-15)
 
 
