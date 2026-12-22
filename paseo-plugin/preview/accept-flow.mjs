@@ -1,5 +1,5 @@
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
-import {walkTracing,walkResultHelp} from './accept-trial.mjs';
+import {walkTracing,walkResultHelp,walkFirstResult} from './accept-trial.mjs';
 import {walkAll,walkLocked} from './accept-all.mjs';
 import {walkRestored} from './accept-restored.mjs';
 import assert from 'node:assert/strict';
@@ -30,6 +30,7 @@ try {
   const saved=async()=>{await act('save').click();await f.locator('.state').filter({hasText:'Saved:'}).waitFor();};
   await walkTracing({browser,check,out:process.env.FLOW_TRIAL_OUT});
   await walkResultHelp({browser,check,out:process.env.FLOW_TRIAL_OUT});
+  await walkFirstResult({browser,check});
   await walkLocked({browser,check});
   await walkAll({browser,url,check,out:process.env.FLOW_ALL_OUT});
   await page.goto(url);await openStep('build');

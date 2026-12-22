@@ -32,9 +32,14 @@ export function refusalText(kind,action,T) {
 export function fieldSelector(a) {
   return ({'return-to':'[data-back]','no-loop':'[data-back]',rounds:'[data-rounds]','on-limit':'[data-limit]',skills:'.skill-picker',gate:'[data-gate]',link:'#step-link',unlink:'#step-link',result:'[data-result]',io:'[data-io]',stage:'#name',make:'[data-new=title]'})[a.kind]??('[data-field="'+a.kind+'"]');
 }
-export function entryDetails(entry,models,T) {
+export function entryDetails(entry,models,T,keptRoutes) {
   return entry.actions.map(a=>{
     const f=models[a.workflow],step=f?.allSteps.find(s=>s.id===a.stage);
+    const next=keptRoutes?.get(a);
+    if(next && !entry.error){
+      const title=id=>f?.allSteps.find(s=>s.id===id)?.title??id;
+      return [f?.title??a.workflow,step?.title??a.stage,a.label.trim()+' → '+title(a.to),'PASSED → '+title(next)].join(' · ');
+    }
     const value=a.text??a.to??a.value??a.rounds??a.firstTitle??a.after??(a.skills?a.skills.map(s=>s.name+(s.if?' ('+s.if+')':'')).join(', '):a.on===true?T('On'):a.on===false?T('Off'):undefined)??a.from?.join(', ')??a.results?.join(', ')??a.carries?.join(', ')??a.handsBack;
     const place=step?.title??f?.title;
     const field=place && entry.label.startsWith(place+' · ')?entry.label.slice(place.length+3):entry.label;

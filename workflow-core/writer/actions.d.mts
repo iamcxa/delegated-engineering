@@ -17,5 +17,5 @@ export type FlowAction =
         | { kind: 'delete'; routes: Record<string, string>; hand: string | null }
       ));
 export type Pages = Record<string, string | null>;
-export function batch(request: { pages: Pages; actions: FlowAction[] }): { pages: Record<string, string> };
+export function batch(request: { pages: Pages; actions: FlowAction[] }, onKeptRoute?: (action: FlowAction, next: string) => void): { pages: Record<string, string> };
 export function changedPages(before: Pages, after: Pages): Pages;

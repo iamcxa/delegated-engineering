@@ -127,3 +127,24 @@ export async function walkResultHelp({browser,check,editor,out}) {
     } finally { await page.close(); }
   }
 }
+
+export async function walkFirstResult({browser,check,editor}) {
+  for (const locale of ['en-US','zh-TW']) {
+    const page = await mount(browser,{locale,theme:'light',editor});
+    const f = page.frameLocator('iframe');
+    const act = name => f.locator('[data-act="'+name+'"]').first();
+    try {
+      await f.locator('[data-act=step][data-arg=cut]').click();
+      await f.locator('#result').fill('X');
+      await f.locator('#dest').selectOption('intent');
+      await act('route').click();
+      await act('changes').click();
+      const text = await f.locator('.drawer').innerText();
+      check(text.includes('X → intent') && text.includes('PASSED → try') &&
+        await f.locator('[data-result=PASSED]').inputValue()==='try',locale+' shows both destinations in the change list');
+      await act('undo').click();
+      await act('drop').click();
+      check(await f.locator('[data-result]').count()===0 && await act('save').isDisabled(),locale+' undo removes both routes together');
+    } finally {await page.close();}
+  }
+}

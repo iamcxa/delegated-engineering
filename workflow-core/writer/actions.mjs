@@ -199,6 +199,7 @@ class DocumentSet {
     requireEdit(to == null || model.stages.some(s => s.name === to), 'choose a surviving step');
     const transitions = model.lines.filter(l => l.kind === 'transition');
     const matches = transitions.filter(l => l.from === stage && l.label === label);
+    let keptNext;
     requireEdit(matches.length <= 1, 'result has more than one line');
     const answer = state['on-result']?.some(p => p.split('=')[0] === label);
     if (answer || state.wait && this.model(state.calls)['output-results']?.includes(label)) {
@@ -216,15 +217,25 @@ class DocumentSet {
       });
       if (transitions.length === 1) this.patch(workflow, /^  transitions:[ \t]*$/m, () => '  transitions: []');
     } else if (to != null) {
-      const rows = ['    - from: ' + stage, '      to: ' + to, '      label: ' + JSON.stringify(label)];
+      const next = model.stages[model.stages.indexOf(state)+1]?.name;
+      // routes_of stops inferring PASSED as soon as any transition leaves this step.
+      const named = state.results ? state.results.length > 0 : !!state['feedback-to'];
+      if (next && (named || to !== next) && label !== 'PASSED' && !state.terminal && !state.wait &&
+          !transitions.some(l => l.from === stage)) {
+        keptNext = next;
+      }
+      const route = (word, target) => ['    - from: ' + stage, '      to: ' + target, '      label: ' + JSON.stringify(word)];
+      const rows = route(label,to);
+      if (keptNext) rows.push(...route('PASSED',keptNext));
       if (transitions.length) this.item(workflow, 'transitions', transitions.length-1, last => [...last, ...rows]);
       else if (/^  transitions: *\[\] *$/m.test(this.page(workflow))) this.patch(workflow, /^  transitions: *\[\] *$/m, () => '  transitions:\n' + rows.join('\n'));
       else this.patch(workflow, /^stages:[ \t]*$/m, () => 'stages:\n  transitions:\n' + rows.join('\n'));
     }
     if (state.results) {
-      const results = state.results.filter(r => r !== label);
-      if (to != null && state.results.includes(label)) return;
-      if (to != null) results.push(label);
+      const results = to == null ? state.results.filter(r => r !== label) : [...state.results];
+      if (to != null && !results.includes(label)) results.push(label);
+      if (keptNext && !results.includes('PASSED')) results.push('PASSED');
+      if (results.length === state.results.length) return keptNext;
       this.item(workflow, 'states', model.stages.indexOf(state), rows => {
         const i = rows.findIndex(line => line.slice(6).startsWith('results:'));
         requireEdit(i >= 0 && rows[i].includes('['), 'cannot locate inline results');
@@ -232,6 +243,7 @@ class DocumentSet {
         return rows;
       });
     }
+    return keptNext;
   }
   rerouteReturn(workflow, state, to) {
     const stage = state['feedback-to'];
@@ -387,7 +399,7 @@ class DocumentSet {
     requireEdit(state, 'step gone');
     if (kind==='return-to' && state['feedback-to']) this.rerouteReturn(workflow,state,action.to);
     else if (kind==='return-to') this.field({...action,kind:'back-to'});
-    else if (kind === 'result') this.result(action, model, state);
+    else if (kind === 'result') return this.result(action, model, state);
     else if (kind === 'title') {
       const line = '      title: ' + JSON.stringify(oneLine(action.text));
       this.item(workflow, 'states', model.stages.indexOf(state), (rows) => {
@@ -435,7 +447,7 @@ export function changedPages(before, after) {
   return Object.fromEntries(Object.entries(after).filter(([path, text]) => text !== before[path]));
 }
 
-export function batch({ pages, actions }) {
+export function batch({ pages, actions }, onKeptRoute) {
   requireEdit(
     pages && typeof pages === 'object' && !Array.isArray(pages) && Array.isArray(actions),
     'invalid edit request',
@@ -443,7 +455,8 @@ export function batch({ pages, actions }) {
   const docs = new DocumentSet(pages);
   for (const [index, action] of actions.entries()) {
     try {
-      docs.apply(action);
+      const keptNext = docs.apply(action);
+      if (keptNext) onKeptRoute?.(action,keptNext);
       for (const [path, text] of Object.entries(docs.pages)) {
         if (text !== pages[path]) read({ path, text });
       }

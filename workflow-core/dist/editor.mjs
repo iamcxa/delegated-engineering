@@ -712,6 +712,7 @@ var DocumentSet = class {
     requireEdit(to == null || model.stages.some((s) => s.name === to), "choose a surviving step");
     const transitions = model.lines.filter((l) => l.kind === "transition");
     const matches = transitions.filter((l) => l.from === stage && l.label === label);
+    let keptNext;
     requireEdit(matches.length <= 1, "result has more than one line");
     const answer = state["on-result"]?.some((p) => p.split("=")[0] === label);
     if (answer || state.wait && this.model(state.calls)["output-results"]?.includes(label)) {
@@ -729,15 +730,23 @@ var DocumentSet = class {
       });
       if (transitions.length === 1) this.patch(workflow, /^  transitions:[ \t]*$/m, () => "  transitions: []");
     } else if (to != null) {
-      const rows = ["    - from: " + stage, "      to: " + to, "      label: " + JSON.stringify(label)];
+      const next = model.stages[model.stages.indexOf(state) + 1]?.name;
+      const named2 = state.results ? state.results.length > 0 : !!state["feedback-to"];
+      if (next && (named2 || to !== next) && label !== "PASSED" && !state.terminal && !state.wait && !transitions.some((l) => l.from === stage)) {
+        keptNext = next;
+      }
+      const route = (word, target) => ["    - from: " + stage, "      to: " + target, "      label: " + JSON.stringify(word)];
+      const rows = route(label, to);
+      if (keptNext) rows.push(...route("PASSED", keptNext));
       if (transitions.length) this.item(workflow, "transitions", transitions.length - 1, (last) => [...last, ...rows]);
       else if (/^  transitions: *\[\] *$/m.test(this.page(workflow))) this.patch(workflow, /^  transitions: *\[\] *$/m, () => "  transitions:\n" + rows.join("\n"));
       else this.patch(workflow, /^stages:[ \t]*$/m, () => "stages:\n  transitions:\n" + rows.join("\n"));
     }
     if (state.results) {
-      const results = state.results.filter((r) => r !== label);
-      if (to != null && state.results.includes(label)) return;
-      if (to != null) results.push(label);
+      const results = to == null ? state.results.filter((r) => r !== label) : [...state.results];
+      if (to != null && !results.includes(label)) results.push(label);
+      if (keptNext && !results.includes("PASSED")) results.push("PASSED");
+      if (results.length === state.results.length) return keptNext;
       this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
         const i = rows.findIndex((line) => line.slice(6).startsWith("results:"));
         requireEdit(i >= 0 && rows[i].includes("["), "cannot locate inline results");
@@ -745,6 +754,7 @@ var DocumentSet = class {
         return rows;
       });
     }
+    return keptNext;
   }
   rerouteReturn(workflow, state, to) {
     const stage = state["feedback-to"];
@@ -899,7 +909,7 @@ var DocumentSet = class {
     requireEdit(state, "step gone");
     if (kind === "return-to" && state["feedback-to"]) this.rerouteReturn(workflow, state, action.to);
     else if (kind === "return-to") this.field({ ...action, kind: "back-to" });
-    else if (kind === "result") this.result(action, model, state);
+    else if (kind === "result") return this.result(action, model, state);
     else if (kind === "title") {
       const line = "      title: " + JSON.stringify(oneLine(action.text));
       this.item(workflow, "states", model.stages.indexOf(state), (rows) => {
@@ -936,7 +946,7 @@ var DocumentSet = class {
 function changedPages(before, after) {
   return Object.fromEntries(Object.entries(after).filter(([path, text]) => text !== before[path]));
 }
-function batch({ pages, actions }) {
+function batch({ pages, actions }, onKeptRoute) {
   requireEdit(
     pages && typeof pages === "object" && !Array.isArray(pages) && Array.isArray(actions),
     "invalid edit request"
@@ -944,7 +954,8 @@ function batch({ pages, actions }) {
   const docs = new DocumentSet(pages);
   for (const [index, action] of actions.entries()) {
     try {
-      docs.apply(action);
+      const keptNext = docs.apply(action);
+      if (keptNext) onKeptRoute?.(action, keptNext);
       for (const [path, text] of Object.entries(docs.pages)) {
         if (text !== pages[path]) read({ path, text });
       }
@@ -1118,9 +1129,14 @@ function refusalText(kind, action, T) {
 function fieldSelector(a) {
   return { "return-to": "[data-back]", "no-loop": "[data-back]", rounds: "[data-rounds]", "on-limit": "[data-limit]", skills: ".skill-picker", gate: "[data-gate]", link: "#step-link", unlink: "#step-link", result: "[data-result]", io: "[data-io]", stage: "#name", make: "[data-new=title]" }[a.kind] ?? '[data-field="' + a.kind + '"]';
 }
-function entryDetails(entry, models, T) {
+function entryDetails(entry, models, T, keptRoutes) {
   return entry.actions.map((a) => {
     const f = models[a.workflow], step = f?.allSteps.find((s) => s.id === a.stage);
+    const next = keptRoutes?.get(a);
+    if (next && !entry.error) {
+      const title = (id) => f?.allSteps.find((s) => s.id === id)?.title ?? id;
+      return [f?.title ?? a.workflow, step?.title ?? a.stage, a.label.trim() + " → " + title(a.to), "PASSED → " + title(next)].join(" · ");
+    }
     const value = a.text ?? a.to ?? a.value ?? a.rounds ?? a.firstTitle ?? a.after ?? (a.skills ? a.skills.map((s) => s.name + (s.if ? " (" + s.if + ")" : "")).join(", ") : a.on === true ? T("On") : a.on === false ? T("Off") : void 0) ?? a.from?.join(", ") ?? a.results?.join(", ") ?? a.carries?.join(", ") ?? a.handsBack;
     const place = step?.title ?? f?.title;
     const field = place && entry.label.startsWith(place + " · ") ? entry.label.slice(place.length + 3) : entry.label;
@@ -8462,14 +8478,16 @@ function mountWorkflowEditor(element, host) {
   const draftValue = (key, fallback) => entries.findLast((e) => e.key === workflow + "/" + panel?.s + "/" + key)?.raw ?? fallback;
   const otherOptions = () => Object.entries(models).filter(([f]) => f !== workflow).map(([id, m]) => [id, m.title]);
   const destinations = () => [...otherOptions(), ...canMake ? [["+new", T("New workflow…")]] : []];
+  const keptRoutes = /* @__PURE__ */ new Map();
   function derive() {
+    keptRoutes.clear();
     changes = compareSnapshots(previous, base);
     pages = originalPages();
     for (const e of entries) {
       e.error = "";
       if (e.conflict) continue;
       try {
-        Object.assign(pages, batch({ pages, actions: e.actions }).pages);
+        Object.assign(pages, batch({ pages, actions: e.actions }, (action2, next) => keptRoutes.set(action2, next)).pages);
       } catch (err) {
         e.error = refusalText(err.kind, e.actions[err.index ?? 0], T);
         e.errorAction = err.index ?? 0;
@@ -8684,7 +8702,7 @@ function mountWorkflowEditor(element, host) {
       $(".app").classList.toggle("fbon", feedbackOpen);
     }
     const failed = entries.some((e) => e.conflict || e.error);
-    const rows = drawer === "changes" ? entries.map((e, i) => `<div class="row"><span class="grow">${esc(entryDetails(e, models, T))} ${esc(e.error || "")}${e.conflict ? "<br>" + esc(e.conflict.reason ? T("This change no longer fits the current page.") : T("You and the other save both changed this. Theirs: “{0}”", printable2(e.conflict.theirs))) + "<br>" + esc(entryDetails(e, models, T)) : ""}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([["", T("Choose")], ...optionList(e.conflict.choices)], "")}</select>` : e.conflict && !e.conflict.reason ? button("mine", T("Keep mine"), i, busy) : ""}${button("undo", T(e.conflict ? "Drop" : "Undo"), i, busy)}</div>`).join("") : drawer === "since" ? changes.map((c, i) => button("place", (models[c.workflow]?.title ?? c.workflow) + " · " + c.title + " · " + (c.kind === "changed" ? "Changed: " + [...new Set(c.parts.map((p) => p === "results" && c.stage === "@end" ? "Results it can end with" : changeLabels[p] ?? "Workflow settings"))].join(", ") : c.kind === "new" ? "New step" : "Deleted"), i)).join("") : drawer === "problems" ? issues.map((p, i) => `<div>${button("issue", stepName(p.s) || workflow, i)} ${esc(p.text)}</div>`).join("") : "";
+    const rows = drawer === "changes" ? entries.map((e, i) => `<div class="row"><span class="grow">${esc(entryDetails(e, models, T, keptRoutes))} ${esc(e.error || "")}${e.conflict ? "<br>" + esc(e.conflict.reason ? T("This change no longer fits the current page.") : T("You and the other save both changed this. Theirs: “{0}”", printable2(e.conflict.theirs))) + "<br>" + esc(entryDetails(e, models, T, keptRoutes)) : ""}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([["", T("Choose")], ...optionList(e.conflict.choices)], "")}</select>` : e.conflict && !e.conflict.reason ? button("mine", T("Keep mine"), i, busy) : ""}${button("undo", T(e.conflict ? "Drop" : "Undo"), i, busy)}</div>`).join("") : drawer === "since" ? changes.map((c, i) => button("place", (models[c.workflow]?.title ?? c.workflow) + " · " + c.title + " · " + (c.kind === "changed" ? "Changed: " + [...new Set(c.parts.map((p) => p === "results" && c.stage === "@end" ? "Results it can end with" : changeLabels[p] ?? "Workflow settings"))].join(", ") : c.kind === "new" ? "New step" : "Deleted"), i)).join("") : drawer === "problems" ? issues.map((p, i) => `<div>${button("issue", stepName(p.s) || workflow, i)} ${esc(p.text)}</div>`).join("") : "";
     const discard = (drawer === "changes" || stale || uncertain || saveError) && entries.length ? confirmDiscard ? '<div role="alertdialog">' + esc(T("Discard all {0} unsaved changes?", entries.length)) + " " + button("confirm-discard", T("Discard all")) + button("cancel-discard", T("Keep them")) + "</div>" : button("discard-all", T("Discard all changes")) : "";
     $("footer").innerHTML = discard + (confirmUndo != null ? `<div role="alertdialog">${T("These go too:")} ${esc(undoGroup(confirmUndo).map((i) => entries[i].label).join(" · "))} ${button("drop", T("Remove them"))}${button("keep", T("Keep them"))}</div>` : "") + (rows ? '<div class="drawer">' + rows + "</div>" : "") + `<div class="row wrap barrow">${issues.length ? button("problems", T("Problems: {0}", issues.length)) : '<span class="dim">' + T("No problems") + "</span>"}${entries.length ? button("changes", T("Unsaved changes: {0}", entries.length)) : '<span class="dim">' + T("No unsaved changes") + "</span>"}<span class="sp"></span>${previous ? button("since", "Changed since version " + previous.version + ": " + changes.length) : ""}${host.canEdit ? button("save", busy ? T("Saving…") : host.kind === "review" ? Number.isFinite(versionNumber) ? "Save as version " + (versionNumber + 1) : "Save as new version" : T("Save to file"), "", !entries.length || locked() || failed || !!feedbackDraft, "pri") : ""}</div>`;
     if (host.kind === "review" && flow && !phone()) $("header .row").insertAdjacentHTML("beforeend", button("download", "Download this workflow"));

@@ -89,13 +89,15 @@ export function mountWorkflowEditor(element, host) {
   const draftValue=(key,fallback)=>entries.findLast(e=>e.key===workflow+'/'+panel?.s+'/'+key)?.raw ?? fallback;
   const otherOptions=()=>Object.entries(models).filter(([f])=>f!==workflow).map(([id,m])=>[id,m.title]);
   const destinations=()=>[...otherOptions(),...(canMake?[['+new',T('New workflow…')]]:[])];
+  const keptRoutes = new Map();
   function derive() {
+    keptRoutes.clear();
     changes=compareSnapshots(previous,base);
     pages = originalPages();
     for (const e of entries) {
       e.error = '';
       if (e.conflict) continue;
-      try { Object.assign(pages,batch({pages,actions:e.actions}).pages); } catch (err) { e.error = refusalText(err.kind,e.actions[err.index??0],T);e.errorAction=err.index??0; }
+      try { Object.assign(pages,batch({pages,actions:e.actions},(action,next)=>keptRoutes.set(action,next)).pages); } catch (err) { e.error = refusalText(err.kind,e.actions[err.index??0],T);e.errorAction=err.index??0; }
     }
     models = Object.create(null); unreadable = [...(base.unreadable??[])];
     for (const [path,text] of Object.entries(pages)) {
@@ -286,7 +288,7 @@ export function mountWorkflowEditor(element, host) {
 
     }
     const failed = entries.some(e=>e.conflict||e.error);
-    const rows = drawer==='changes' ? entries.map((e,i)=>`<div class="row"><span class="grow">${esc(entryDetails(e,models,T))} ${esc(e.error || '')}${e.conflict ? '<br>'+esc(e.conflict.reason ? T('This change no longer fits the current page.') : T('You and the other save both changed this. Theirs: “{0}”',printable(e.conflict.theirs))) + '<br>'+esc(entryDetails(e,models,T)) : ''}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([['',T('Choose')],...optionList(e.conflict.choices)],'')}</select>` : e.conflict && !e.conflict.reason ? button('mine',T('Keep mine'),i,busy):''}${button('undo',T(e.conflict?'Drop':'Undo'),i,busy)}</div>`).join('') : drawer==='since' ? changes.map((c,i)=>button('place', (models[c.workflow]?.title??c.workflow)+' · '+c.title+' · '+(c.kind==='changed'?'Changed: '+[...new Set(c.parts.map(p=>p==='results' && c.stage==='@end'?'Results it can end with':changeLabels[p]??'Workflow settings'))].join(', '):c.kind==='new'?'New step':'Deleted'),i)).join('') : drawer==='problems' ? issues.map((p,i)=>`<div>${button('issue',stepName(p.s)||workflow,i)} ${esc(p.text)}</div>`).join('') : '';
+    const rows = drawer==='changes' ? entries.map((e,i)=>`<div class="row"><span class="grow">${esc(entryDetails(e,models,T,keptRoutes))} ${esc(e.error || '')}${e.conflict ? '<br>'+esc(e.conflict.reason ? T('This change no longer fits the current page.') : T('You and the other save both changed this. Theirs: “{0}”',printable(e.conflict.theirs))) + '<br>'+esc(entryDetails(e,models,T,keptRoutes)) : ''}</span>${e.conflict?.choices ? `<select data-repair="${i}">${options([['',T('Choose')],...optionList(e.conflict.choices)],'')}</select>` : e.conflict && !e.conflict.reason ? button('mine',T('Keep mine'),i,busy):''}${button('undo',T(e.conflict?'Drop':'Undo'),i,busy)}</div>`).join('') : drawer==='since' ? changes.map((c,i)=>button('place', (models[c.workflow]?.title??c.workflow)+' · '+c.title+' · '+(c.kind==='changed'?'Changed: '+[...new Set(c.parts.map(p=>p==='results' && c.stage==='@end'?'Results it can end with':changeLabels[p]??'Workflow settings'))].join(', '):c.kind==='new'?'New step':'Deleted'),i)).join('') : drawer==='problems' ? issues.map((p,i)=>`<div>${button('issue',stepName(p.s)||workflow,i)} ${esc(p.text)}</div>`).join('') : '';
     const discard=(drawer==='changes'||stale||uncertain||saveError) && entries.length ?
       (confirmDiscard?'<div role="alertdialog">'+esc(T('Discard all {0} unsaved changes?',entries.length))+' '+button('confirm-discard',T('Discard all'))+button('cancel-discard',T('Keep them'))+'</div>':button('discard-all',T('Discard all changes'))):'';
     $('footer').innerHTML = discard+(confirmUndo != null ? `<div role="alertdialog">${T('These go too:')} ${esc(undoGroup(confirmUndo).map(i=>entries[i].label).join(' · '))} ${button('drop',T('Remove them'))}${button('keep',T('Keep them'))}</div>`:'') + (rows ? '<div class="drawer">'+rows+'</div>':'') +
