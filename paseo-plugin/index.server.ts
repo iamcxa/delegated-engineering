@@ -155,8 +155,9 @@ export function register(server:PluginServerContext,loadSkills:typeof skillCatal
   });
   server.handle(readEditor, async ({workspaceId}, context) => {
     const root=await flowRoot(workspaceId,context.paseo);
-    if(!root)throw Error('No project for this workspace');
-    return editorSnapshot(root);
+    if(!root)return {pages:{},version:'',projectKey:'',availability:'no-project' as const};
+    const [snapshot,tool]=await Promise.all([editorSnapshot(root),flow.tool()]);
+    return 'de' in tool?snapshot:{...snapshot,availability:'no-writer' as const};
   });
   server.handle(applyEditor, async ({workspaceId,base,actions},context)=>{
     const root=await flowRoot(workspaceId,context.paseo);

@@ -1,7 +1,7 @@
 import type { FlowAction, Pages } from '../writer/actions.mjs';
 
 export type UnreadablePage = {path:string; reason:'encoding'|'unreadable'|'parse'};
-export type Snapshot = { pages: Pages; version: string; unreadable?:UnreadablePage[]; extensions?: Record<string,string[]> };
+export type Snapshot = { pages: Pages; version: string; versionNumber?:number; unreadable?:UnreadablePage[]; extensions?: Record<string,string[]> };
 export type Feedback = { workflow: string; stage?: string; text: string; version: string; author?: string };
 export type SaveRequest = { base: Snapshot; actions: FlowAction[]; pages: Record<string, string> };
 export type SaveReply = { status: 'saved'; current: Snapshot } | {status:'stale'; current:Snapshot; changedPaths?:string[]} | { status: 'refused'; kind?: string; reason: string; path?:string; actionIndex?:number };
@@ -10,6 +10,7 @@ export type SkillCatalog = { skills: AvailableSkill[]; complete: boolean; uncert
 export interface EditorHost {
   loadSkills?(): Promise<SkillCatalog>;
   allowSkillImport?: boolean;
+  writerUnavailable?:boolean;
   versionNumber?: number;
   feedbackInRoom?: boolean;
   draftKey?: string;

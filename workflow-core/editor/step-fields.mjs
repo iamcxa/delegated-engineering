@@ -29,6 +29,6 @@ export function issueWords(code) {
 }
 export function extensionState(join,enabled,T) {
   return [join.uses,enabled===undefined?T('Setting unknown'):enabled.includes(join.uses)?T('On'):T('Off'),
-    join.at==='before'?T('Before the step'):join.at==='after'?T('After the step'):join.at||T('During the step'),
+    join.at==='before-report'?T('Before reporting'):join.at==='before-archive'?T('Before archiving'):join.at==='before'?T('Before the step'):join.at==='after'?T('After the step'):join.at||T('During the step'),
     join.if?T('Runs only if')+' '+join.if:''].filter(Boolean).join(' · ');
 }

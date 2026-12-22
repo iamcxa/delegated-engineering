@@ -53,3 +53,16 @@ export function comparePages(previous, current) {
   }
   return changes;
 }
+
+
+export function compareSnapshots(previous,current) {
+  if(!previous)return [];
+  const damaged=new Set([...(previous.unreadable??[]),...(current.unreadable??[])].map(file=>file.path));
+  const changes=[];
+  for(const path of new Set([...Object.keys(previous.pages),...Object.keys(current.pages)])){
+    if(damaged.has(path)||previous.pages[path]===current.pages[path])continue;
+    try {changes.push(...comparePages({[path]:previous.pages[path]},{[path]:current.pages[path]}));}
+    catch { /* The damaged-page notice names parse failures. */ }
+  }
+  return changes;
+}

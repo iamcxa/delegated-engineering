@@ -1,4 +1,5 @@
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
+import {walkRestored} from './accept-restored.mjs';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -108,6 +109,7 @@ try {
   await readonly.locator('[data-act=step][data-arg=verify]').click();
   check(await readonly.locator('.side h2').innerText()==='verify' && await readonly.locator('[data-act=save]').count()===0,'de flow view opens read-only from a local file');
   await reader.close();await page.setViewportSize({width:1280,height:900});
+  await walkRestored({browser,url,folder,out,check});
   // Start with an actually empty project. All writes below use the same plugin RPC.
   await rm(join(folder,'docs'),{recursive:true,force:true});await page.reload();
   await f.locator('.empty').waitFor();

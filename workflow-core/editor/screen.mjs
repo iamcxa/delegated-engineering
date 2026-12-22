@@ -2,7 +2,7 @@ import {entryDetails,fieldSelector,pathsChanged,refusalText,sameField} from './d
 import {workerText,resultTargets,issueWords,extensionState} from './step-fields.mjs';
 import {skillError, skillNote, firstSentence} from './skills.mjs';
 import {mountSkillPicker} from './skill-picker.mjs';
-import {comparePages} from './compare.mjs';
+import {compareSnapshots} from './compare.mjs';
 import {allWorkflows,freeId} from './workflows.mjs';
 import css from './editor.css';
 import {canvas} from './canvas.mjs';
@@ -90,18 +90,18 @@ export function mountWorkflowEditor(element, host) {
   const otherOptions=()=>Object.entries(models).filter(([f])=>f!==workflow).map(([id,m])=>[id,m.title]);
   const destinations=()=>[...otherOptions(),...(canMake?[['+new',T('New workflow…')]]:[])];
   function derive() {
-    changes = previous ? comparePages(previous.pages,base.pages) : [];
+    changes=compareSnapshots(previous,base);
     pages = originalPages();
     for (const e of entries) {
       e.error = '';
       if (e.conflict) continue;
       try { Object.assign(pages,batch({pages,actions:e.actions}).pages); } catch (err) { e.error = refusalText(err.kind,e.actions[err.index??0],T);e.errorAction=err.index??0; }
     }
-    models = {}; unreadable = [];
+    models = Object.create(null); unreadable = [...(base.unreadable??[])];
     for (const [path,text] of Object.entries(pages)) {
       if (text == null) continue;
       const name = path.split('/')[1];
-      try { models[name] = workflowOf(pages,name,host.runMarks?.[name]); } catch { unreadable.push(path); }
+      try { models[name] = workflowOf(pages,name,host.runMarks?.[name]); } catch { unreadable.push({path,reason:'parse'}); }
     }
     flow = models[workflow];
     issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, field:p.code.includes('workflow')?'#step-link':undefined, text:T(issueWords(p.code),p.result??p.target??'')})) : [];
@@ -127,6 +127,21 @@ export function mountWorkflowEditor(element, host) {
       }
     }
     if (i >= 0) entries[i] = {...e,conflict:entries[i].conflict}; else entries.push(e);
+    // Paired structural edits (such as link then unlink) can also cancel out.
+    if(!key && entries.every(x=>!x.conflict && !x.error)){
+      try{
+        const baseline=originalPages(), last=entries.length-1;
+        const replay=lines=>batch({pages:baseline,actions:lines.flatMap(x=>x.actions)}).pages;
+        const result=replay(entries);
+        if(!Object.keys(result).length)entries=[];
+        else if(equal(replay(entries.slice(0,last)),result))entries.pop();
+        else for(let n=last-1;n>=0;n--){
+          if(entries[n].actions[0]?.workflow!==actions[0]?.workflow || entries[n].actions[0]?.stage!==actions[0]?.stage)continue;
+          const remaining=entries.filter((_,i)=>i!==n && i!==last);
+          try{if(equal(replay(remaining),result)){entries=remaining;break;}}catch{/* These edits depend on each other. */}
+        }
+      }catch{/* Keep the draft and show the writer's refusal beside the field. */}
+    }
     notice = ''; render(typing);
   }
   const field = (kind,label,value,long = false) => {
@@ -146,16 +161,21 @@ export function mountWorkflowEditor(element, host) {
     if(panel.t==='deleted')return head(panel.title,'Deleted')+section('How it is done',esc(panel.body));
     if(panel.t==='start'){
       const sources=otherOptions().flatMap(([f])=>models[f].allSteps.filter(s=>!s.calls).map(s=>[f+'/'+s.id,models[f].title+' · '+s.title]));
-      const from=flow.from.map(k=>{const [f,id]=k.split('/'),source=models[f]?.steps.find(s=>s.id===id);return `<div class="row item"><span class="grow">${esc(source?models[f].title+' · '+source.title:k==='person'?T('A person'):k)}</span>${!locked() && (source||k==='person')?button('unsource','×',k,false,'x'):''}</div>`;}).join('');
+      const from=flow.from.map(k=>{const [f,id]=k.split('/'),source=models[f]?.allSteps.find(s=>s.id===id);return `<div class="row item"><span class="grow">${esc(source?models[f].title+' · '+source.title:k==='person'?T('A person'):k)}</span>${!locked() && (source||k==='person')?button('unsource','×',k,false,'x'):''}</div>`;}).join('');
       return head(T('Start'),T('Where cards come from'))+section('Who opens a card here',from+(!locked()?
         (!flow.from.includes('person')?button('person',T('A person')):'')+`<label class="field"><span class="lab">${T('Connect a step of another workflow')}</span><select id="source">${options([['',T('Choose')],...sources],'')}</select></label>`:''))+
         (locked()?section('What a card must bring',esc(flow['input-carries']?.join(', '))):input('carries','What a card must bring',(flow['input-carries']??[]).join(', ')));
     }
-    if(panel.t==='end')return head(T('End'),T('How a card finishes'))+
-      (flow.terminal?button('step',(flow.allSteps.at(-1).title)+(flow.allSteps.at(-1).calls?' → '+(models[flow.allSteps.at(-1).calls]?.title??flow.allSteps.at(-1).calls):''),flow.terminal):'')+section('How a card finishes',esc(typeof flow.end==='object'?[flow.end.good,...(flow.end.bad??[]).map(e=>[e.when,e.at,e.resume].join(' → '))].filter(Boolean).join(' · '):flow.end||flow.terminal))+
+    if(panel.t==='end'){
+      const last=flow.allSteps.find(step=>step.id===flow.terminal);
+      const hand=last?.calls;
+      const finish=typeof flow.end==='object'?[flow.end.good,...(flow.end.bad??[]).map(e=>[e.when,e.at,e.resume].join(' → '))].filter(Boolean).join(' · '):flow.end||flow.terminal;
+      return head(T('End'))+section('How a card finishes',esc(finish))+
+      (last?section(hand?'The last step hands to':'Last step',button('step',last.title+(hand?' → '+(models[hand]?.title??hand):''),last.id)):'')+
       (locked()?section('Results it can end with',esc(flow.results.join(', ')))+section('What it leaves',esc(flow['output-hands-back'])):
       input('results','Results it can end with',flow.results.join(', '))+input('handsBack','What it leaves',flow['output-hands-back']??'')+
       section('Go on to another workflow',`<select id="end-link">${options([['',T('Choose a workflow')],...destinations()],'')}</select><p class="dim">${T('Adds one last step before End that opens the new card.')}</p>`));
+    }
     if(panel.t==='workflow')return head(flow.title)+(locked()?section('What it is for',esc(flow.purpose)):field('workflow-title','Workflow name',flow.title)+field('purpose','What it is for',flow.purpose,true));
     if (!s) return '';
     const answers=s.wait && models[s.calls]?models[s.calls].results.filter(name=>!s.results.some(r=>r.name===name)).map(name=>({name,to:'',answer:true})):[];
@@ -190,7 +210,9 @@ export function mountWorkflowEditor(element, host) {
         `<div class="row wrap"><input class="mini" id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('Result name')}"><select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),next?.id??'end')}</select>${button('route',T('Add a result'),'',false,'s')}</div>`) +
       section('',`<label class="check"><input type="checkbox" data-gate ${s.gate?'checked':''}>${T('Ask me before the card goes on')}</label>`) +
       field('if','Runs only if',s.if??'') + ext +
-      section('When it goes wrong', `<label class="field"><span class="lab">${T('Goes back to')}</span><select data-back>${options([['',T('Nowhere')],...flow.allSteps.slice(0,i).map(x=>[x.id,x.title])],s['feedback-to']??'')}</select></label><label>${T('Try again up to')} <input type="number" min="1" data-rounds value="${esc(entries.find(e=>e.key===workflow+'/'+s.id+'/rounds')?.actions[0]?.rounds??s.rounds??'')}" ${!s['feedback-to']?'disabled':''}></label> <label>${T('times, then')} <select data-limit ${!s['feedback-to']?'disabled':''}>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label>`) +
+      section('When it goes wrong',
+        `<label class="field"><span class="lab">${T('Goes back to')}</span><select data-back>${options([['',T('Nowhere')],...flow.allSteps.slice(0,i).map(x=>[x.id,x.title])],s['feedback-to']??'')}</select></label>`+
+        (s['feedback-to']?`<div class="retry-fields"><label class="field"><span class="lab">${T('Try again up to')}</span><input type="number" min="1" data-rounds value="${esc(entries.find(e=>e.key===workflow+'/'+s.id+'/rounds')?.actions[0]?.rounds??s.rounds??'')}"></label><label class="field"><span class="lab">${T('times, then')}</span><select data-limit>${options([['',T('Not chosen yet')],['ask',T('ask me')],['rethink',T('think again from the start')],['close-rejected',T('stop the card')]],s['on-limit']??'')}</select></label></div>`:'')) +
       button('del',T('Delete step'),s.id,!i||s.terminal||!!s.cards,'dang') + '</fieldset>';
   }
   function render(typing=false) {
@@ -204,10 +226,16 @@ export function mountWorkflowEditor(element, host) {
         (more?`<div class="sheet">${button('more',T('Close'))}${button('all',T('All workflows'))}${button('workflow',T('Workflow details'))}${host.kind==='review'?button('feedback','Feedback')+button('download','Download this workflow'):''}</div>`:'');
     }
     const changed = Object.keys(changedPages(originalPages(),pages));
-    $('.state').innerHTML = `<span class="grow">${esc(notice || (stale ? T('Changed since you opened it: {0}. Your edits are kept.',(stalePaths.length?stalePaths:pathsChanged(base.pages,stale.pages)).join(', ')||T('workflow pages')) : uncertain ? T('Save receipt missing. It is unknown whether these pages were saved: {0}.', (unknownPaths.length?unknownPaths:changed).join(', ')) : [host.canEdit?T('Editing'):(zh?'唯讀':'Read-only'), host.kind==='review' ? (host.canEdit?'based on version '+(versionNumber||base.version)+' · everyone with the link sees the version you save':'version '+(versionNumber||base.version)+' · you do not have edit access') : flow && host.canEdit && T('saves to {0}',changed.join(', ')||flow.path)].filter(Boolean).join(' · ')))}</span>${stale ? button('continue',T('Continue on the new file')) : uncertain ? button('reload',T('Read again')) : ''}`;
+    $('.state').innerHTML = `<span class="grow">${esc(notice || (host.writerUnavailable ? T('The workflow writer is unavailable. This workflow is read-only.') : stale ? T('Changed since you opened it: {0}. Your edits are kept.',(stalePaths.length?stalePaths:pathsChanged(base.pages,stale.pages)).join(', ')||T('workflow pages')) : uncertain ? T('Save receipt missing. It is unknown whether these pages were saved: {0}.', (unknownPaths.length?unknownPaths:changed).join(', ')) : [host.canEdit?T('Editing'):(zh?'唯讀':'Read-only'), host.kind==='review' ? (host.canEdit?'based on version '+(versionNumber||base.version)+' · everyone with the link sees the version you save':'version '+(versionNumber||base.version)+' · you do not have edit access') : flow && host.canEdit && T('saves to {0}',changed.join(', ')||flow.path)].filter(Boolean).join(' · ')))}</span>${stale ? button('continue',T('Continue on the new file')) : uncertain ? button('reload',T('Read again')) : ''}`;
     if (offered) $('.state').innerHTML = esc(zh?'這個專案有一份本機草稿。':'There is a local draft for this project.') + button('restore',zh?'接續草稿':'Resume draft') + button('discard-local',T('Drop'));
     if (storageError) $('.state').append(doc.createTextNode(storageError));
-    $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues:issues.filter(p=>!p.note),flag,titleOf:f=>models[f]?.title??f}) : allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))})+`${unreadable.map(p=>`<p>${T('This page cannot be read')} · ${esc(p)}</p>`).join('')}`;
+    $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues:issues.filter(p=>!p.note),flag,titleOf:f=>models[f]?.title??f}) : (!Object.keys(models).length && unreadable.length?'':allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))}));
+    for(const file of unreadable){
+      const row=doc.createElement('div');row.className='warnrow unreadable';
+      row.textContent=file.path+' · '+T(({encoding:'This file is not valid UTF-8.',unreadable:'This file could not be opened.',parse:'The workflow page could not be parsed.'})[file.reason]);
+      row.insertAdjacentHTML('beforeend',' '+button('reread',T('Read again'),'',busy));
+      $('.cv').prepend(row);
+    }
     const side = $('.side');
     if (!typing) {const pos=side.scrollTop;side.innerHTML=panelHtml();refreshPicker=null;
       const picker=side.querySelector('.skill-picker');
@@ -258,7 +286,7 @@ export function mountWorkflowEditor(element, host) {
       const h=doc.createElement('h3'); h.textContent='Feedback on version '+base.version; h.className='grow';heading.append(h);
       if(phone())heading.insertAdjacentHTML('beforeend',button('feedback','Back'));
       for(const f of comments.filter(f=>f.workflow===workflow && f.version===base.version)){
-        const link=doc.createElement('button');link.className='fb';const tag=doc.createElement('span');tag.className='tag';tag.textContent=models[f.workflow]?.steps.find(s=>s.id===f.stage)?.title??f.stage??'Whole workflow';
+        const link=doc.createElement('button');link.className='fb';const tag=doc.createElement('span');tag.className='tag';tag.textContent=models[f.workflow]?.allSteps.find(s=>s.id===f.stage)?.title??f.stage??'Whole workflow';
         const body=doc.createElement('span');body.textContent=f.text;link.append(tag,body);
         if(f.author){const by=doc.createElement('span');by.className='dim';by.textContent=f.author;link.append(by);}
         link.onclick=()=>selectPlace(f.workflow,f.stage);$('.fbcol').append(link);
@@ -268,7 +296,7 @@ export function mountWorkflowEditor(element, host) {
       if(host.onFeedback && flow && (!inPanel||composer)) {
         const label=doc.createElement('label'),input=doc.createElement('textarea'),send=doc.createElement('button');
         const address=feedbackDraft ?? {workflow,stage:selected?.id,version:base.version};
-        label.textContent='About '+(models[address.workflow]?.steps.find(s=>s.id===address.stage)?.title??address.stage??'the whole workflow');input.value=feedbackDraft?.text??'';input.disabled=sending;
+        label.textContent='About '+(models[address.workflow]?.allSteps.find(s=>s.id===address.stage)?.title??address.stage??'the whole workflow');input.value=feedbackDraft?.text??'';input.disabled=sending;
         input.oninput=()=>{feedbackDraft=input.value?{...address,text:input.value}:undefined; render(true);};
         label.append(input);send.className='btn pri';send.textContent='Send feedback';send.disabled=sending;
         send.onclick=async()=>{
@@ -318,14 +346,28 @@ export function mountWorkflowEditor(element, host) {
     entries=entries.filter((_,n)=>!group.has(n));
     confirmUndo=null;render();
   }
+  function snapshotFrom(reply) {
+    if(typeof reply?.version!=='string' || !reply.pages || typeof reply.pages!=='object' || Array.isArray(reply.pages) ||
+       Object.values(reply.pages).some(text=>text!==null && typeof text!=='string'))throw Error('Incomplete snapshot');
+    return reply;
+  }
+  const readAgain=async()=>snapshotFrom(await host.reload());
+  function acceptSave(current) {
+    if(host.kind==='review' && current.version!==base.version){
+      previous=base;versionNumber=current.versionNumber??(Number(current.version)||versionNumber+1);
+    }
+    base=current;entries=[];saveError=null;drawer='';
+  }
   async function save(){
     if(locked()||entries.some(e=>e.error||e.conflict))return;
     busy=true;render();
     const actions=entries.flatMap(e=>e.actions), changed=changedPages(originalPages(),pages);
     try {
       const reply=await host.save({base:{...base,pages:originalPages()},actions,pages:changed});
-      if(reply.status==='stale' && reply.current?.pages) {stale=reply.current;stalePaths=reply.changedPaths??pathsChanged(base.pages,stale.pages);notice='';}
-      else if(reply.status==='saved' && reply.current?.pages){saveError=null;if(host.kind==='review'){previous=base;versionNumber=Number(reply.current.version)||versionNumber+1;}base=reply.current;entries=[];drawer='';notice=T('Saved: {0}',Object.keys(changed).join(', '));}
+      if(reply.status==='stale' && reply.current?.pages) {stale=snapshotFrom(reply.current);stalePaths=reply.changedPaths??pathsChanged(base.pages,stale.pages);notice='';}
+      else if(reply.status==='saved' && reply.current?.pages){const current=snapshotFrom(reply.current);
+        if(!Object.entries(changed).every(([p,text])=>current.pages[p]===text))throw Error('Unconfirmed pages');
+        acceptSave(current);notice=T('Saved: {0}',Object.keys(changed).join(', '));}
       else if(reply.status==='refused'){
         const a=actions[reply.actionIndex];
         const message=host.kind==='review' && reply.reason ? reply.reason : refusalText(reply.kind,a,T);
@@ -337,6 +379,14 @@ export function mountWorkflowEditor(element, host) {
   }
   doc.addEventListener('input',e=>{
     const kind=e.target.dataset.field;
+    if(e.target.hasAttribute('data-rounds') && !locked()){
+      add(T('Try again up to'),[action('rounds',{rounds:e.target.value})],workflow+'/'+panel.s+'/rounds',true);return;
+    }
+    if(e.target.hasAttribute('data-give') && !locked()){
+      const step=flow.allSteps.find(s=>s.id===panel.s);
+      const values={...step.with,[e.target.dataset.give]:e.target.value};
+      add(T('Hands to another workflow'),[action('link',{to:step.calls,wait:step.wait,on:step['on-result'],with:values})],workflow+'/'+panel.s+'/with',true);return;
+    }
     if(['name','result'].includes(e.target.id)){
       const key=formKey(e.target.id);
       if(e.target.value)formDrafts[key]=e.target.value;else delete formDrafts[key];
@@ -346,7 +396,7 @@ export function mountWorkflowEditor(element, host) {
       const skills=skillList();skills[Number(e.target.dataset.when)].if=e.target.value;
       setSkills(skills,true);return;
     }
-    if(e.target.dataset.new){panel[e.target.dataset.new]=e.target.value;if(panel.title||panel.first)formDrafts.new={...panel};else delete formDrafts.new;store();$('#new-path').textContent=T('Will be saved as {0}',pathOf(freeId(panel.title||'',Object.keys(models),'workflow')));return;}
+    if(e.target.dataset.new){panel[e.target.dataset.new]=e.target.value;if(panel.title||panel.first)formDrafts.new={...panel};else delete formDrafts.new;store();$('#new-path').textContent=T('Will be saved as {0}',pathOf(freeId(panel.title||'',[...Object.keys(models),...unreadable.map(f=>f.path.split('/')[1])],'workflow')));return;}
     if(e.target.dataset.io && !locked()){
       const k=e.target.dataset.io,raw=e.target.value;
       const key=workflow+'/'+panel?.s+'/'+k;
@@ -372,12 +422,10 @@ export function mountWorkflowEditor(element, host) {
       if(el.id==='step-link')linkTo(workflow,panel.s,dest);
       return;
     }
-    if(el.id==='wait'||el.hasAttribute('data-give')){
-      const step=flow.allSteps.find(s=>s.id===panel.s), wait=el.id==='wait'?el.checked:step.wait;
-      const params=el.hasAttribute('data-give')?{with:{...step.with,[el.dataset.give]:el.value}}:{};
-      add(T('Hands to another workflow'),[action('link',{to:step.calls,wait,on:wait?step['on-result']:undefined,...params})]);return;
+    if(el.id==='wait'){
+      const step=flow.allSteps.find(s=>s.id===panel.s), wait=el.checked;
+      add(T('Hands to another workflow'),[action('link',{to:step.calls,wait,on:wait?step['on-result']:undefined})]);return;
     }
-    if(el.hasAttribute('data-rounds'))add(T('Try again up to'),[action('rounds',{rounds:el.value})],workflow+'/'+panel.s+'/rounds');
     if(el.hasAttribute('data-back')){
       if(!el.value)entries=entries.filter(e=>!['rounds','on-limit'].some(k=>e.key===workflow+'/'+panel.s+'/'+k));
       const edit=!el.value?action('no-loop',{}):action('return-to',{to:el.value});
@@ -423,7 +471,7 @@ export function mountWorkflowEditor(element, host) {
       if(!confirmDiscard)return;
       busy=true;render();
       try{
-        if(uncertain)base=await host.reload();else if(stale)base=stale;
+        if(uncertain)base=await readAgain();else if(stale)base=stale;
         entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{confirmDiscard=false;busy=false;render();}return;
@@ -436,9 +484,18 @@ export function mountWorkflowEditor(element, host) {
       entries=pending.map(e=>({...e,conflict:rebased.slice(at,at+=e.actions.length).find(r=>r.conflict)?.conflict}));
       base=stale;stale=null;drawer='changes';notice='';render();return;
     }
-    if(act==='reload'){busy=true;try{const latest=await host.reload(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){entries=[];base=latest;}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else base=latest;uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('Try again');}finally{busy=false;render();}return;}
+    if(act==='reread'){
+      busy=true;render();
+      try{const current=await readAgain();
+        if(entries.length && pathsChanged(base.pages,current.pages).length){stale=current;stalePaths=pathsChanged(base.pages,current.pages);}
+        else base=current;
+        notice='';
+      }catch{notice=T('The pages could not be read. Your edits are kept.');}
+      finally{busy=false;render();}return;
+    }
+    if(act==='reload'){busy=true;try{const latest=await readAgain(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){acceptSave(latest);}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else base=latest;uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('The pages could not be read. Your edits are kept.');}finally{busy=false;render();}return;}
     if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
-    if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.steps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
+    if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.allSteps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
     else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}
     else if(act==='changes'||act==='problems'||act==='since') drawer=drawer===act?'':act;
     else if(act==='all'){workflow=null;panel=null;}
@@ -453,7 +510,7 @@ export function mountWorkflowEditor(element, host) {
         $('.state').textContent=T(!title?'Give the workflow a name.':!first?'Give the step a name.':/^(?:start|end|done)$/i.test(first)?'Every workflow already uses this name.':'Another workflow has this name.');return;
       }
       delete formDrafts.new;
-      const attach=panel.attach, f=freeId(title,Object.keys(models),'workflow'), stage=freeId(first,['done']);
+      const attach=panel.attach, f=freeId(title,[...Object.keys(models),...unreadable.map(f=>f.path.split('/')[1])],'workflow'), stage=freeId(first,['done']);
       workflow=f;panel={t:'step',s:stage};
       add(T('New workflow “{0}”',title),[{kind:'make',workflow:f,stage,title,firstTitle:first},{kind:'io',workflow:f,from:['person'],results:['done']}]);
       if(attach){workflow=attach.workflow;if(attach.end)endLink(workflow,f);else{panel={t:'step',s:attach.stage};linkTo(workflow,attach.stage,f);}}return;

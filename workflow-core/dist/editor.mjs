@@ -1157,7 +1157,7 @@ function extensionState(join, enabled, T) {
   return [
     join.uses,
     enabled === void 0 ? T("Setting unknown") : enabled.includes(join.uses) ? T("On") : T("Off"),
-    join.at === "before" ? T("Before the step") : join.at === "after" ? T("After the step") : join.at || T("During the step"),
+    join.at === "before-report" ? T("Before reporting") : join.at === "before-archive" ? T("Before archiving") : join.at === "before" ? T("Before the step") : join.at === "after" ? T("After the step") : join.at || T("During the step"),
     join.if ? T("Runs only if") + " " + join.if : ""
   ].filter(Boolean).join(" · ");
 }
@@ -7738,6 +7738,19 @@ function comparePages(previous, current) {
   }
   return changes;
 }
+function compareSnapshots(previous, current) {
+  if (!previous) return [];
+  const damaged = new Set([...previous.unreadable ?? [], ...current.unreadable ?? []].map((file) => file.path));
+  const changes = [];
+  for (const path of /* @__PURE__ */ new Set([...Object.keys(previous.pages), ...Object.keys(current.pages)])) {
+    if (damaged.has(path) || previous.pages[path] === current.pages[path]) continue;
+    try {
+      changes.push(...comparePages({ [path]: previous.pages[path] }, { [path]: current.pages[path] }));
+    } catch {
+    }
+  }
+  return changes;
+}
 
 // workflow-core/editor/workflows.mjs
 function freeId(title, taken, fallback = "step") {
@@ -7764,7 +7777,7 @@ function allWorkflows(models, { T, esc: esc2, button: button2, canMake, dirty })
 }
 
 // workflow-core/editor/editor.css
-var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.flows{display:flex;gap:14px;padding:40px 28px;align-items:flex-start}.fcol{width:290px;flex:none}.fcard{position:relative;display:flex;flex-direction:column;gap:3px;width:100%;border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:14px}.fcard:hover{border-color:var(--ink)}.hand{display:flex;flex-direction:column;width:calc(100% - 14px);margin:8px 0 0 14px;border:1px solid var(--line);border-left:4px solid var(--call);border-radius:8px;background:var(--card);padding:8px 10px}.farrow{padding-top:30px;color:var(--dim);font-size:18px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.flows{flex-direction:column;padding:24px 0}.fcol{width:100%}.farrow{display:none}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.flows{flex-wrap:wrap}.fcol{max-width:100%}.fcard>.dim{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}\n.side>.field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n';
+var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.flows{display:flex;gap:14px;padding:40px 28px;align-items:flex-start}.fcol{width:290px;flex:none}.fcard{position:relative;display:flex;flex-direction:column;gap:3px;width:100%;border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:14px}.fcard:hover{border-color:var(--ink)}.hand{display:flex;flex-direction:column;width:calc(100% - 14px);margin:8px 0 0 14px;border:1px solid var(--line);border-left:4px solid var(--call);border-radius:8px;background:var(--card);padding:8px 10px}.farrow{padding-top:30px;color:var(--dim);font-size:18px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.flows{flex-direction:column;padding:24px 0}.fcol{width:100%}.farrow{display:none}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.flows{flex-wrap:wrap}.fcol{max-width:100%}.fcard>.dim{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n';
 
 // workflow-core/editor/canvas.mjs
 function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, host, issues, flag, titleOf }) {
@@ -7855,6 +7868,10 @@ var ZH = {
   "workflow pages": "流程頁面",
   "Save receipt missing. It is unknown whether these pages were saved: {0}.": "未收到儲存結果，無法確定這些頁面是否已儲存：{0}。",
   "Read again": "重新讀取",
+  "The workflow writer is unavailable. This workflow is read-only.": "目前無法使用流程寫入工具，這個流程只能閱讀。",
+  "This file is not valid UTF-8.": "檔案不是有效的 UTF-8 文字。",
+  "This file could not be opened.": "無法開啟這個檔案。",
+  "The workflow page could not be parsed.": "無法解析這個流程頁面。",
   "This change no longer fits the current page.": "這項修改無法套用到目前的頁面。",
   "Discard all {0} unsaved changes?": "要放棄全部 {0} 項尚未儲存的修改嗎？",
   "Discard all": "全部放棄",
@@ -7872,6 +7889,8 @@ var ZH = {
   "Setting unknown": "無設定可查",
   "On": "已開啟",
   "Off": "未開啟",
+  "Before reporting": "回報之前",
+  "Before archiving": "歸檔之前",
   "Before the step": "在這一步之前",
   "After the step": "在這一步之後",
   "During the step": "在這一步中",
@@ -8007,6 +8026,8 @@ var ZH = {
   "What a card must bring": "卡要帶什麼來",
   "Where cards come from": "卡片從哪裡來",
   "How a card finishes": "卡片怎麼結束",
+  "The last step hands to": "最後一步交給",
+  "Last step": "最後一步",
   "Results it can end with": "可以用哪些結果結束",
   "What it leaves": "留下什麼",
   "Go on to another workflow": "接著到別的流程",
@@ -8261,7 +8282,7 @@ function mountWorkflowEditor(element, host) {
   const otherOptions = () => Object.entries(models).filter(([f]) => f !== workflow).map(([id, m]) => [id, m.title]);
   const destinations = () => [...otherOptions(), ...canMake ? [["+new", T("New workflow…")]] : []];
   function derive() {
-    changes = previous ? comparePages(previous.pages, base.pages) : [];
+    changes = compareSnapshots(previous, base);
     pages = originalPages();
     for (const e of entries) {
       e.error = "";
@@ -8273,15 +8294,15 @@ function mountWorkflowEditor(element, host) {
         e.errorAction = err.index ?? 0;
       }
     }
-    models = {};
-    unreadable = [];
+    models = /* @__PURE__ */ Object.create(null);
+    unreadable = [...base.unreadable ?? []];
     for (const [path, text] of Object.entries(pages)) {
       if (text == null) continue;
       const name2 = path.split("/")[1];
       try {
         models[name2] = workflowOf(pages, name2, host.runMarks?.[name2]);
       } catch {
-        unreadable.push(path);
+        unreadable.push({ path, reason: "parse" });
       }
     }
     flow = models[workflow];
@@ -8312,6 +8333,27 @@ function mountWorkflowEditor(element, host) {
     }
     if (i >= 0) entries[i] = { ...e, conflict: entries[i].conflict };
     else entries.push(e);
+    if (!key && entries.every((x) => !x.conflict && !x.error)) {
+      try {
+        const baseline = originalPages(), last = entries.length - 1;
+        const replay = (lines) => batch({ pages: baseline, actions: lines.flatMap((x) => x.actions) }).pages;
+        const result = replay(entries);
+        if (!Object.keys(result).length) entries = [];
+        else if (equal(replay(entries.slice(0, last)), result)) entries.pop();
+        else for (let n = last - 1; n >= 0; n--) {
+          if (entries[n].actions[0]?.workflow !== actions[0]?.workflow || entries[n].actions[0]?.stage !== actions[0]?.stage) continue;
+          const remaining = entries.filter((_, i2) => i2 !== n && i2 !== last);
+          try {
+            if (equal(replay(remaining), result)) {
+              entries = remaining;
+              break;
+            }
+          } catch {
+          }
+        }
+      } catch {
+      }
+    }
     notice = "";
     render(typing);
   }
@@ -8332,12 +8374,17 @@ function mountWorkflowEditor(element, host) {
     if (panel.t === "start") {
       const sources = otherOptions().flatMap(([f]) => models[f].allSteps.filter((s2) => !s2.calls).map((s2) => [f + "/" + s2.id, models[f].title + " · " + s2.title]));
       const from = flow.from.map((k) => {
-        const [f, id] = k.split("/"), source = models[f]?.steps.find((s2) => s2.id === id);
+        const [f, id] = k.split("/"), source = models[f]?.allSteps.find((s2) => s2.id === id);
         return `<div class="row item"><span class="grow">${esc(source ? models[f].title + " · " + source.title : k === "person" ? T("A person") : k)}</span>${!locked() && (source || k === "person") ? button("unsource", "×", k, false, "x") : ""}</div>`;
       }).join("");
       return head(T("Start"), T("Where cards come from")) + section2("Who opens a card here", from + (!locked() ? (!flow.from.includes("person") ? button("person", T("A person")) : "") + `<label class="field"><span class="lab">${T("Connect a step of another workflow")}</span><select id="source">${options([["", T("Choose")], ...sources], "")}</select></label>` : "")) + (locked() ? section2("What a card must bring", esc(flow["input-carries"]?.join(", "))) : input("carries", "What a card must bring", (flow["input-carries"] ?? []).join(", ")));
     }
-    if (panel.t === "end") return head(T("End"), T("How a card finishes")) + (flow.terminal ? button("step", flow.allSteps.at(-1).title + (flow.allSteps.at(-1).calls ? " → " + (models[flow.allSteps.at(-1).calls]?.title ?? flow.allSteps.at(-1).calls) : ""), flow.terminal) : "") + section2("How a card finishes", esc(typeof flow.end === "object" ? [flow.end.good, ...(flow.end.bad ?? []).map((e) => [e.when, e.at, e.resume].join(" → "))].filter(Boolean).join(" · ") : flow.end || flow.terminal)) + (locked() ? section2("Results it can end with", esc(flow.results.join(", "))) + section2("What it leaves", esc(flow["output-hands-back"])) : input("results", "Results it can end with", flow.results.join(", ")) + input("handsBack", "What it leaves", flow["output-hands-back"] ?? "") + section2("Go on to another workflow", `<select id="end-link">${options([["", T("Choose a workflow")], ...destinations()], "")}</select><p class="dim">${T("Adds one last step before End that opens the new card.")}</p>`));
+    if (panel.t === "end") {
+      const last = flow.allSteps.find((step) => step.id === flow.terminal);
+      const hand = last?.calls;
+      const finish = typeof flow.end === "object" ? [flow.end.good, ...(flow.end.bad ?? []).map((e) => [e.when, e.at, e.resume].join(" → "))].filter(Boolean).join(" · ") : flow.end || flow.terminal;
+      return head(T("End")) + section2("How a card finishes", esc(finish)) + (last ? section2(hand ? "The last step hands to" : "Last step", button("step", last.title + (hand ? " → " + (models[hand]?.title ?? hand) : ""), last.id)) : "") + (locked() ? section2("Results it can end with", esc(flow.results.join(", "))) + section2("What it leaves", esc(flow["output-hands-back"])) : input("results", "Results it can end with", flow.results.join(", ")) + input("handsBack", "What it leaves", flow["output-hands-back"] ?? "") + section2("Go on to another workflow", `<select id="end-link">${options([["", T("Choose a workflow")], ...destinations()], "")}</select><p class="dim">${T("Adds one last step before End that opens the new card.")}</p>`));
+    }
     if (panel.t === "workflow") return head(flow.title) + (locked() ? section2("What it is for", esc(flow.purpose)) : field("workflow-title", "Workflow name", flow.title) + field("purpose", "What it is for", flow.purpose, true));
     if (!s) return "";
     const answers = s.wait && models[s.calls] ? models[s.calls].results.filter((name2) => !s.results.some((r) => r.name === name2)).map((name2) => ({ name: name2, to: "", answer: true })) : [];
@@ -8355,7 +8402,10 @@ function mountWorkflowEditor(element, host) {
       const name2 = typeof k === "string" ? k : k.skill;
       return "<div>" + esc(name2) + (k.if ? " · " + esc(k.if) : "") + skillMark(name2) + "</div>";
     }).join("") || "—") + (s.if ? section2("Runs only if", esc(s.if)) : "") + ext + section2("Hands to another workflow", esc(models[s.calls]?.title ?? s.calls ?? T("Not handed over"))) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", s.results.map((r) => esc(r.name) + " → " + esc(stepName(r.to))).join("<br>") || T("No stated results. The card goes to the next step.")) + section2("When it goes wrong", esc([s["feedback-to"], s.rounds, s["on-limit"]].filter(Boolean).join(" · ") || "—"));
-    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2("When it goes wrong", `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label><label>${T("Try again up to")} <input type="number" min="1" data-rounds value="${esc(entries.find((e) => e.key === workflow + "/" + s.id + "/rounds")?.actions[0]?.rounds ?? s.rounds ?? "")}" ${!s["feedback-to"] ? "disabled" : ""}></label> <label>${T("times, then")} <select data-limit ${!s["feedback-to"] ? "disabled" : ""}>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label>`) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
+    return head(s.title, T("Step {0}", i + 1)) + fb + `<fieldset style="border:0;padding:0;margin:0" ${locked() ? "disabled" : ""}>` + (s.cards ? button("cards", T("Show the card"), s.id) : "") + field("title", "Name", s.title) + field("describe", "What it does", s.what, true) + field("how", "How it is done", s.how, true) + section2("Skills", (s.skills ?? []).map((k, i2) => `<div class="skill"><div class="row"><b class="grow">${esc(typeof k === "string" ? k : k.skill)}</b>${button("unskill", "×", i2, false, "x")}</div>${skillMark(typeof k === "string" ? k : k.skill)}<label class="field">${T("When to use it")}<input data-when="${i2}" placeholder="${T("always")}" value="${esc(k.if)}"></label></div>`).join("") + '<div class="skill-picker"></div>') + section2("Hands to another workflow", `<select id="step-link">${options([["", T("Not handed over")], ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [], ...destinations()], s.calls ?? "")}</select>` + (s.calls ? `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>` + Object.keys(models[s.calls]?.inputs ?? s.with ?? {}).map((k) => `<label class="field">${esc(T("What the new card gets ({0})", k))}<input data-give="${esc(k)}" value="${esc(s.with?.[k])}"></label>`).join("") : "")) + section2("Who does it (set by Spacedock)", esc(who)) + section2("Where results go", [...s.results, ...answers].map((r) => `<label class="row res"><span class="grow">${esc(r.name)}</span>→<select data-result="${esc(r.name)}">${options([["", T("Choose a step")], ...resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title])], r.to)}</select>${button("unroute", "×", r.name)}</label>`).join("") + `<div class="row wrap"><input class="mini" id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("Result name")}"><select id="dest" aria-label="${T("Choose a step")}">${options(targets(s.id), next?.id ?? "end")}</select>${button("route", T("Add a result"), "", false, "s")}</div>`) + section2("", `<label class="check"><input type="checkbox" data-gate ${s.gate ? "checked" : ""}>${T("Ask me before the card goes on")}</label>`) + field("if", "Runs only if", s.if ?? "") + ext + section2(
+      "When it goes wrong",
+      `<label class="field"><span class="lab">${T("Goes back to")}</span><select data-back>${options([["", T("Nowhere")], ...flow.allSteps.slice(0, i).map((x) => [x.id, x.title])], s["feedback-to"] ?? "")}</select></label>` + (s["feedback-to"] ? `<div class="retry-fields"><label class="field"><span class="lab">${T("Try again up to")}</span><input type="number" min="1" data-rounds value="${esc(entries.find((e) => e.key === workflow + "/" + s.id + "/rounds")?.actions[0]?.rounds ?? s.rounds ?? "")}"></label><label class="field"><span class="lab">${T("times, then")}</span><select data-limit>${options([["", T("Not chosen yet")], ["ask", T("ask me")], ["rethink", T("think again from the start")], ["close-rejected", T("stop the card")]], s["on-limit"] ?? "")}</select></label></div>` : "")
+    ) + button("del", T("Delete step"), s.id, !i || s.terminal || !!s.cards, "dang") + "</fieldset>";
   }
   function render(typing = false) {
     if (destroyed) return;
@@ -8368,10 +8418,17 @@ function mountWorkflowEditor(element, host) {
       $("header").innerHTML = `<div class="row"><select id="flow">${options(Object.entries(models).map(([id, model]) => [id, model.title]), workflow)}</select>${button("more", T("More"))}</div>` + (more ? `<div class="sheet">${button("more", T("Close"))}${button("all", T("All workflows"))}${button("workflow", T("Workflow details"))}${host.kind === "review" ? button("feedback", "Feedback") + button("download", "Download this workflow") : ""}</div>` : "");
     }
     const changed = Object.keys(changedPages(originalPages(), pages));
-    $(".state").innerHTML = `<span class="grow">${esc(notice || (stale ? T("Changed since you opened it: {0}. Your edits are kept.", (stalePaths.length ? stalePaths : pathsChanged(base.pages, stale.pages)).join(", ") || T("workflow pages")) : uncertain ? T("Save receipt missing. It is unknown whether these pages were saved: {0}.", (unknownPaths.length ? unknownPaths : changed).join(", ")) : [host.canEdit ? T("Editing") : zh ? "唯讀" : "Read-only", host.kind === "review" ? host.canEdit ? "based on version " + (versionNumber || base.version) + " · everyone with the link sees the version you save" : "version " + (versionNumber || base.version) + " · you do not have edit access" : flow && host.canEdit && T("saves to {0}", changed.join(", ") || flow.path)].filter(Boolean).join(" · ")))}</span>${stale ? button("continue", T("Continue on the new file")) : uncertain ? button("reload", T("Read again")) : ""}`;
+    $(".state").innerHTML = `<span class="grow">${esc(notice || (host.writerUnavailable ? T("The workflow writer is unavailable. This workflow is read-only.") : stale ? T("Changed since you opened it: {0}. Your edits are kept.", (stalePaths.length ? stalePaths : pathsChanged(base.pages, stale.pages)).join(", ") || T("workflow pages")) : uncertain ? T("Save receipt missing. It is unknown whether these pages were saved: {0}.", (unknownPaths.length ? unknownPaths : changed).join(", ")) : [host.canEdit ? T("Editing") : zh ? "唯讀" : "Read-only", host.kind === "review" ? host.canEdit ? "based on version " + (versionNumber || base.version) + " · everyone with the link sees the version you save" : "version " + (versionNumber || base.version) + " · you do not have edit access" : flow && host.canEdit && T("saves to {0}", changed.join(", ") || flow.path)].filter(Boolean).join(" · ")))}</span>${stale ? button("continue", T("Continue on the new file")) : uncertain ? button("reload", T("Read again")) : ""}`;
     if (offered) $(".state").innerHTML = esc(zh ? "這個專案有一份本機草稿。" : "There is a local draft for this project.") + button("restore", zh ? "接續草稿" : "Resume draft") + button("discard-local", T("Drop"));
     if (storageError) $(".state").append(doc.createTextNode(storageError));
-    $(".cv").innerHTML = flow ? canvas({ flow: () => flow, phone, innerWidth: win.innerWidth, locked, stepName, T, esc, S: { panel }, host: { runs: host.kind === "paseo", feedback: host.kind === "review" }, issues: issues.filter((p) => !p.note), flag, titleOf: (f) => models[f]?.title ?? f }) : allWorkflows(models, { T, esc, button, canMake: canMake && !locked(), dirty: new Set(changed.map((p) => p.split("/")[1])) }) + `${unreadable.map((p) => `<p>${T("This page cannot be read")} · ${esc(p)}</p>`).join("")}`;
+    $(".cv").innerHTML = flow ? canvas({ flow: () => flow, phone, innerWidth: win.innerWidth, locked, stepName, T, esc, S: { panel }, host: { runs: host.kind === "paseo", feedback: host.kind === "review" }, issues: issues.filter((p) => !p.note), flag, titleOf: (f) => models[f]?.title ?? f }) : !Object.keys(models).length && unreadable.length ? "" : allWorkflows(models, { T, esc, button, canMake: canMake && !locked(), dirty: new Set(changed.map((p) => p.split("/")[1])) });
+    for (const file of unreadable) {
+      const row = doc.createElement("div");
+      row.className = "warnrow unreadable";
+      row.textContent = file.path + " · " + T({ encoding: "This file is not valid UTF-8.", unreadable: "This file could not be opened.", parse: "The workflow page could not be parsed." }[file.reason]);
+      row.insertAdjacentHTML("beforeend", " " + button("reread", T("Read again"), "", busy));
+      $(".cv").prepend(row);
+    }
     const side = $(".side");
     if (!typing) {
       const pos = side.scrollTop;
@@ -8456,7 +8513,7 @@ function mountWorkflowEditor(element, host) {
         link.className = "fb";
         const tag = doc.createElement("span");
         tag.className = "tag";
-        tag.textContent = models[f.workflow]?.steps.find((s) => s.id === f.stage)?.title ?? f.stage ?? "Whole workflow";
+        tag.textContent = models[f.workflow]?.allSteps.find((s) => s.id === f.stage)?.title ?? f.stage ?? "Whole workflow";
         const body = doc.createElement("span");
         body.textContent = f.text;
         link.append(tag, body);
@@ -8474,7 +8531,7 @@ function mountWorkflowEditor(element, host) {
       if (host.onFeedback && flow && (!inPanel || composer)) {
         const label = doc.createElement("label"), input = doc.createElement("textarea"), send = doc.createElement("button");
         const address = feedbackDraft ?? { workflow, stage: selected?.id, version: base.version };
-        label.textContent = "About " + (models[address.workflow]?.steps.find((s) => s.id === address.stage)?.title ?? address.stage ?? "the whole workflow");
+        label.textContent = "About " + (models[address.workflow]?.allSteps.find((s) => s.id === address.stage)?.title ?? address.stage ?? "the whole workflow");
         input.value = feedbackDraft?.text ?? "";
         input.disabled = sending;
         input.oninput = () => {
@@ -8550,6 +8607,21 @@ function mountWorkflowEditor(element, host) {
     confirmUndo = null;
     render();
   }
+  function snapshotFrom(reply) {
+    if (typeof reply?.version !== "string" || !reply.pages || typeof reply.pages !== "object" || Array.isArray(reply.pages) || Object.values(reply.pages).some((text) => text !== null && typeof text !== "string")) throw Error("Incomplete snapshot");
+    return reply;
+  }
+  const readAgain = async () => snapshotFrom(await host.reload());
+  function acceptSave(current) {
+    if (host.kind === "review" && current.version !== base.version) {
+      previous = base;
+      versionNumber = current.versionNumber ?? (Number(current.version) || versionNumber + 1);
+    }
+    base = current;
+    entries = [];
+    saveError = null;
+    drawer = "";
+  }
   async function save() {
     if (locked() || entries.some((e) => e.error || e.conflict)) return;
     busy = true;
@@ -8558,18 +8630,13 @@ function mountWorkflowEditor(element, host) {
     try {
       const reply = await host.save({ base: { ...base, pages: originalPages() }, actions, pages: changed });
       if (reply.status === "stale" && reply.current?.pages) {
-        stale = reply.current;
+        stale = snapshotFrom(reply.current);
         stalePaths = reply.changedPaths ?? pathsChanged(base.pages, stale.pages);
         notice = "";
       } else if (reply.status === "saved" && reply.current?.pages) {
-        saveError = null;
-        if (host.kind === "review") {
-          previous = base;
-          versionNumber = Number(reply.current.version) || versionNumber + 1;
-        }
-        base = reply.current;
-        entries = [];
-        drawer = "";
+        const current = snapshotFrom(reply.current);
+        if (!Object.entries(changed).every(([p, text]) => current.pages[p] === text)) throw Error("Unconfirmed pages");
+        acceptSave(current);
         notice = T("Saved: {0}", Object.keys(changed).join(", "));
       } else if (reply.status === "refused") {
         const a = actions[reply.actionIndex];
@@ -8593,6 +8660,16 @@ function mountWorkflowEditor(element, host) {
   }
   doc.addEventListener("input", (e) => {
     const kind = e.target.dataset.field;
+    if (e.target.hasAttribute("data-rounds") && !locked()) {
+      add(T("Try again up to"), [action("rounds", { rounds: e.target.value })], workflow + "/" + panel.s + "/rounds", true);
+      return;
+    }
+    if (e.target.hasAttribute("data-give") && !locked()) {
+      const step = flow.allSteps.find((s) => s.id === panel.s);
+      const values = { ...step.with, [e.target.dataset.give]: e.target.value };
+      add(T("Hands to another workflow"), [action("link", { to: step.calls, wait: step.wait, on: step["on-result"], with: values })], workflow + "/" + panel.s + "/with", true);
+      return;
+    }
     if (["name", "result"].includes(e.target.id)) {
       const key = formKey(e.target.id);
       if (e.target.value) formDrafts[key] = e.target.value;
@@ -8611,7 +8688,7 @@ function mountWorkflowEditor(element, host) {
       if (panel.title || panel.first) formDrafts.new = { ...panel };
       else delete formDrafts.new;
       store();
-      $("#new-path").textContent = T("Will be saved as {0}", pathOf2(freeId(panel.title || "", Object.keys(models), "workflow")));
+      $("#new-path").textContent = T("Will be saved as {0}", pathOf2(freeId(panel.title || "", [...Object.keys(models), ...unreadable.map((f) => f.path.split("/")[1])], "workflow")));
       return;
     }
     if (e.target.dataset.io && !locked()) {
@@ -8656,13 +8733,11 @@ function mountWorkflowEditor(element, host) {
       if (el.id === "step-link") linkTo(workflow, panel.s, dest);
       return;
     }
-    if (el.id === "wait" || el.hasAttribute("data-give")) {
-      const step = flow.allSteps.find((s) => s.id === panel.s), wait = el.id === "wait" ? el.checked : step.wait;
-      const params = el.hasAttribute("data-give") ? { with: { ...step.with, [el.dataset.give]: el.value } } : {};
-      add(T("Hands to another workflow"), [action("link", { to: step.calls, wait, on: wait ? step["on-result"] : void 0, ...params })]);
+    if (el.id === "wait") {
+      const step = flow.allSteps.find((s) => s.id === panel.s), wait = el.checked;
+      add(T("Hands to another workflow"), [action("link", { to: step.calls, wait, on: wait ? step["on-result"] : void 0 })]);
       return;
     }
-    if (el.hasAttribute("data-rounds")) add(T("Try again up to"), [action("rounds", { rounds: el.value })], workflow + "/" + panel.s + "/rounds");
     if (el.hasAttribute("data-back")) {
       if (!el.value) entries = entries.filter((e2) => !["rounds", "on-limit"].some((k) => e2.key === workflow + "/" + panel.s + "/" + k));
       const edit2 = !el.value ? action("no-loop", {}) : action("return-to", { to: el.value });
@@ -8770,7 +8845,7 @@ function mountWorkflowEditor(element, host) {
       busy = true;
       render();
       try {
-        if (uncertain) base = await host.reload();
+        if (uncertain) base = await readAgain();
         else if (stale) base = stale;
         entries = [];
         formDrafts = {};
@@ -8806,13 +8881,30 @@ function mountWorkflowEditor(element, host) {
       render();
       return;
     }
+    if (act === "reread") {
+      busy = true;
+      render();
+      try {
+        const current = await readAgain();
+        if (entries.length && pathsChanged(base.pages, current.pages).length) {
+          stale = current;
+          stalePaths = pathsChanged(base.pages, current.pages);
+        } else base = current;
+        notice = "";
+      } catch {
+        notice = T("The pages could not be read. Your edits are kept.");
+      } finally {
+        busy = false;
+        render();
+      }
+      return;
+    }
     if (act === "reload") {
       busy = true;
       try {
-        const latest = await host.reload();
+        const latest = await readAgain();
         if (Object.entries(changedPages(originalPages(), pages)).every(([p, t]) => latest.pages[p] === t)) {
-          entries = [];
-          base = latest;
+          acceptSave(latest);
         } else if (pathsChanged(base.pages, latest.pages).length) {
           stale = latest;
           stalePaths = pathsChanged(base.pages, latest.pages);
@@ -8820,7 +8912,7 @@ function mountWorkflowEditor(element, host) {
         uncertain = false;
         notice = entries.length ? "" : T("Save confirmed by reading the pages.");
       } catch {
-        notice = T("Try again");
+        notice = T("The pages could not be read. Your edits are kept.");
       } finally {
         busy = false;
         render();
@@ -8842,7 +8934,7 @@ function mountWorkflowEditor(element, host) {
       if (c.kind === "deleted") {
         workflow = c.workflow;
         const old = workflowOf(previous.pages, c.workflow);
-        panel = { t: "deleted", title: c.title, body: old.steps.find((s) => s.id === c.stage)?.how ?? "" };
+        panel = { t: "deleted", title: c.title, body: old.allSteps.find((s) => s.id === c.stage)?.how ?? "" };
       } else {
         selectPlace(c.workflow, c.stage);
         return;
@@ -8871,7 +8963,7 @@ function mountWorkflowEditor(element, host) {
         return;
       }
       delete formDrafts.new;
-      const attach = panel.attach, f = freeId(title, Object.keys(models), "workflow"), stage = freeId(first, ["done"]);
+      const attach = panel.attach, f = freeId(title, [...Object.keys(models), ...unreadable.map((f2) => f2.path.split("/")[1])], "workflow"), stage = freeId(first, ["done"]);
       workflow = f;
       panel = { t: "step", s: stage };
       add(T("New workflow “{0}”", title), [{ kind: "make", workflow: f, stage, title, firstTitle: first }, { kind: "io", workflow: f, from: ["person"], results: ["done"] }]);
