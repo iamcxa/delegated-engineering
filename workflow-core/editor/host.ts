@@ -4,7 +4,11 @@ export type Snapshot = { pages: Pages; version: string };
 export type Feedback = { workflow: string; stage?: string; text: string; version: string; author?: string };
 export type SaveRequest = { base: Snapshot; actions: FlowAction[]; pages: Record<string, string> };
 export type SaveReply = { status: 'saved' | 'stale'; current: Snapshot } | { status: 'refused'; kind?: string; reason: string };
+export type AvailableSkill = { name: string; description: string; source: 'project' | 'user' | 'plugin' };
+export type SkillCatalog = { skills: AvailableSkill[]; complete: boolean };
 export interface EditorHost {
+  loadSkills?(): Promise<SkillCatalog>;
+  allowSkillImport?: boolean;
   versionNumber?: number;
   feedbackInRoom?: boolean;
   draftKey?: string;

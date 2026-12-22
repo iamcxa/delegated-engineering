@@ -15,3 +15,9 @@ Pass a stable `draftKey` for the briefing or project. The editor keeps pending a
 Review sets `feedbackInRoom: true` when the Room has its own desktop column. The step panel then owns the short composer, and the phone retains the Feedback view. Supply `versionNumber` for a numeric version label when snapshot.version is opaque. Workflow titles come from the page title, then its main heading, then its directory name.
 
 When a Room feedback card is pressed, call `handle.openStep(workflow, stage)`. Omit stage for the whole workflow. It returns false if the addressed place is absent, and preserves pending edits.
+
+## Skills on a step
+
+The optional `loadSkills(): Promise<SkillCatalog>` runs after the first draw. Return `{skills, complete}`. Each skill is `{name, description, source}` with plain text and a source of `project`, `plugin` or `user`. Supply one row per name, preferring project, then plugin, then user. Use `complete: true` only when every source for the current machine and project was readable. Without the callback, or on failure, the picker still offers names from all the loaded pages and accepts a typed name. Only complete catalogs enable the missing and user-only notes. Loading the catalog never changes a page.
+
+Review supplies its briefing names with `complete: false` and can set `allowSkillImport: true`. An editor can paste a SKILL.md or choose a file locally. The picker extracts the name and description into temporary suggestions. Selecting a suggestion adds only its name to the step. The import never sends file contents to the host or saves them in draft storage. Read-only views omit import.
