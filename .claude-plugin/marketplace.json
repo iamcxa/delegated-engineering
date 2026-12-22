@@ -1,5 +1,5 @@
 {
-  "name": "de-next",
+  "name": "de-edge",
   "owner": {
     "name": "Kent Chen"
   },
@@ -8,7 +8,7 @@
       "name": "delegated-engineering",
       "source": "./",
       "description": "Delegated engineering, minimal: plan, build and learn with a first officer, run by Spacedock.",
-      "version": "0.10.0"
+      "version": "0.10.1-edge.89"
     }
   ]
 }
