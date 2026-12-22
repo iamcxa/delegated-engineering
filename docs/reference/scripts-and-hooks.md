@@ -47,6 +47,16 @@ Holds:
 - A task "came back" only when a revert of its merge commit is on the trunk (`test_a_reverted_merge_came_back`, `test_a_revert_on_an_unmerged_branch_does_not_come_back`).
 - A change to this file needs the owner's word before merge (PROTOCOL 11, `.github/CODEOWNERS`).
 
+### `practice.py`: a project-local correction
+
+Claude Code's UserPromptSubmit hook snapshots the transcript and starts a detached worker which reads the previous assistant text when a person's message answers a turn. It passes the conversation through a temporary file that is closed and removed by the operating system, with no raw conversation text in the practice log. Paseo is optional. The worker checks the parent when `PASEO_AGENT_ID` is set (using `PASEO_CLI` if supplied), and calls Sonnet with tools disabled and session persistence off. First messages, the two sender tags and three automation openings, child agents and the worker itself do not reach the judge. A first message in a single-shot print invocation is covered; a multi-turn print invocation with no sender marker or parent can reach the judge.
+
+An accepted one-sentence practice is appended under a lock to `de-practice/lines.md` inside the Git common directory, shared by linked worktrees and outside commits. SessionStart prints that file as advice subordinate to PROTOCOL and permissions. A pending notice is delivered once on the next eligible message of the originating session; it gives the one-step undo command, which restores the previous file for the latest project addition. The judge's semantic limits, including the distinction between a durable correction and a one-time request, are model instructions. Judgments can be mistaken. Untagged agent-written messages can reach the judge. Failures do not stop the conversation; the practice log records fixed event and error types when the Git directory is available.
+
+Holds:
+- A first message, tagged or automation prompt, worker invocation or missing command does not start a judge; a parent lookup failure also skips judging (`scripts/test_practice.py`).
+- Concurrent additions retain both lines, each session receives its pending notice once, and the linked worktree reads and can undo the latest addition (`test_concurrent_additions_notice_and_one_undo_shared_by_worktrees`).
+
 ### `handoff_reopen.py`: a close with a handoff still owed is undone
 `start` at session start, no argument after each Bash call; the hook's JSON on stdin both times. It reads the cards, never the command. For each task workflow whose page names a `learn` stage, a card that newly reached the last stage in a commit and was not rejected is checked, as committed, with `bin/de check handoff`. One that fails goes back to `status: learn`, out of `_archive/`, with `verdict` and `completed` emptied, in a commit of its own paths; a split-root state checkout with an `origin` is then pushed. A push that fails is tried again after each later Bash call, and reported, until it lands; the first officer pulls with rebase and pushes when the remote has moved. Exit 0 with nothing to say, 2 with the message.
 
@@ -179,7 +189,8 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
 | PreToolUse | `Bash\|mcp__paseo__progress_question_ask\|mcp__paseo__paseo_progress` | `scripts/council.py guard` |
-| SessionStart | all | `scripts/learn.py check --hook` and `scripts/handoff_reopen.py start` |
+| SessionStart | all | `scripts/learn.py check --hook`, `scripts/handoff_reopen.py start` and `scripts/practice.py start` |
+| UserPromptSubmit | all | `scripts/practice.py submit` |
 | SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
 | PostToolUse | `Bash` | `extensions/progress/sync.py`, `scripts/learn.py guard --after` and `scripts/handoff_reopen.py` |
 
