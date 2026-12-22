@@ -21,4 +21,4 @@ At filing:
 
 A filing that stopped half way is run again from step 2: an add with the same key and text under the same parent makes no second card; the same key with other text is refused.
 
-- **At a development close:** `de close <slug>` updates the linked slices from task records and commits `blueprint/map.json`. A merged and verified slice with every owed walk run waits for the Captain if it owes a user walk. It completes when he tries it, or on verification evidence for agent-only walks or `Walk: none (<why>)`.
+- **At a development close:** `de close <slug>` updates the linked slices from task records and commits `blueprint/map.json`. A slice waits for the Captain if its linked tasks are merged, verified and walked and any owes a user walk; evidence-only completion from agent walks or `Walk: none (<why>)` may be lowered when another linked task is less advanced. A recorded owner try is preserved.

@@ -443,3 +443,47 @@ test('a recorded owner try remains the strongest evidence on older merged tasks'
   assert.equal(f.sync('--apply').status, 0)
   assert.deepEqual(['s-nowalk', 's-nowalk-run'].map(f.state), ['person-observed', 'person-observed'])
 })
+
+
+test('shared slices lower evidence-only completion when another task waits or is still building', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\nmap: '
+  const internal = '## Scope\nWalk: none (internal)\n## Stage Report: verify\nVerdict: PASSED\n'
+  const user = '## Scope\nWalk: user | a\n## Stage Report: verify\nVerdict: PASSED\nWalk run: user | v1 | proof | a\n'
+  f.task('internal-first.md', merged + '[s-nowalk, s-two]', internal)
+  f.task('user-first.md', merged + '[s-tried]', user)
+  assert.equal(f.sync('--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-two', 's-tried'].map(f.state), ['evidence-observed', 'evidence-observed', 'agent-observed'])
+  f.task('later-user.md', merged + '[s-nowalk]', user)
+  f.task('later-internal.md', merged + '[s-tried]', internal)
+  f.task('building.md', 'status: build\nmap: [s-two]')
+  assert.equal(f.sync('--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-two', 's-tried'].map(f.state), ['agent-observed', 'in-progress', 'agent-observed'])
+})
+
+test('standalone verdict takes precedence and older inline verdicts must unambiguously pass', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\nmap: '
+  const scope = '## Scope\nWalk: none (internal)\n## Stage Report: verify\n'
+  f.task('inline.md', merged + '[s-nowalk]', scope + '- DONE: Checked the head; Verdict: PASSED, evidence kept.\n')
+  f.task('both.md', merged + '[s-nowalk-run]', scope + '- DONE: Verdict: PASSED or REJECTED on its own line\n')
+  f.task('rejected.md', merged + '[s-badwalk]', scope + 'Verdict: REJECTED\n- DONE: Verdict: PASSED\n')
+  f.task('passed.md', merged + '[s-tried]', scope + 'Verdict: PASSED\n- DONE: Verdict: REJECTED\n')
+  assert.equal(f.sync('--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk', 's-tried'].map(f.state), ['evidence-observed', 'in-progress', 'in-progress', 'evidence-observed'])
+})
+
+test('unmerged tasks and malformed walk declarations sync in progress while prose does not block', async t => {
+  const f = await syncScratch(t)
+  const merged = 'status: learn\npr: pr-merge:9\nmap: '
+  const verify = '## Stage Report: verify\nVerdict: PASSED\nWalk run: user | v1 | proof | a\n'
+  f.task('pending.md', 'status: learn\npr: pr:1\nmap: [s-nowalk]', '## Scope\nWalk: none (internal)\n' + verify)
+  f.task('malformed.md', merged + '[s-nowalk-run]', '## Scope\nWalk: user.\n' + verify)
+  f.task('prose.md', merged + '[s-badwalk]', '## Scope\nWalk: user |   a\nContract: a `Walk: user` line waits.\n' + verify)
+  f.task('empty-reason.md', merged + '[s-idle]', '## Scope\nWalk: none ( )\n' + verify)
+  for (const slug of ['pending', 'malformed', 'prose', 'empty-reason']) assert.equal(f.sync('--task', slug, '--apply').status, 0)
+  assert.deepEqual(['s-nowalk', 's-nowalk-run', 's-badwalk', 's-idle'].map(f.state), ['in-progress', 'in-progress', 'agent-observed', 'in-progress'])
+  const result = f.sync('--task', 'prose', '--apply', '--close-summary')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout), [{ id: 's-badwalk', text: 's-badwalk' }])
+})

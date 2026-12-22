@@ -168,7 +168,7 @@ const SYNC_USAGE = `Usage: de blueprint sync --map <map-file> --cards <task-card
 Reads every task card in the folder (and its _archive) whose frontmatter has map: [card-id, ...] and works
 out the state of each linked Blueprint leaf card from the task's records:
   stage scope                                 -> not-started
-  stage build, verify or review               -> in-progress
+  unmerged stage build, verify, review, learn or done -> in-progress
   pr: pr-merge:N, a "Walk:" criterion is not walked, or the scope has none
                                               -> in-progress, listed under 缺走查 with walk progress
   merged, verify passed, every Walk line run, at least one user walk -> agent-observed
@@ -176,7 +176,7 @@ out the state of each linked Blueprint leaf card from the task's records:
   captain_tried: yes                          -> person-observed
 A merged task is judged by "de check walk --json <task card>", the one walk rule: each owed "Walk:" criterion
 comes back walked, declined or outstanding. Every owed criterion must be walked and the latest verify report
- must say Verdict: PASSED. Missing walks are listed under 缺走查 with walked/owed (0/0 included). Declined is not walked.
+ must say Verdict: PASSED on its own line, or have an unambiguous - DONE: verdict when no standalone line exists. Missing walks are listed under 缺走查 with walked/owed (0/0 included). Declined is not walked.
 A card linked by several tasks takes the least advanced of them. --task restricts writes to the selected task’s links.
 
 What it reads from each task card (the frontmatter is the YAML block between the first two --- lines):
@@ -189,14 +189,14 @@ What it reads from each task card (the frontmatter is the YAML block between the
     Walk: user | the Captain sees the 完成 state on the map
   Walk run lines, in the last "## Stage Report: verify" section (an optional "- DONE: " style prefix is allowed):
     Walk run: agent | v1.2 | the second run printed nothing to change | an agent can preview and apply the changes
-A task whose status: is missing or not one of those stages, or a line that says Walk: in some other
-shape, is listed under skipped, not dropped.
+A task whose status: is missing or unknown is listed under skipped. A malformed line starting as a Walk:
+declaration is listed with its text and leaves the task in-progress.
 
 Without --apply it prints each planned change and writes nothing. With --apply it sets each through
 \`blueprint edit --state\` and prints what it changed. Running it again changes nothing.
-It never lowers a completed card. It skips and lists a parent card (its status rolls up
-from its children), a card that is not on the map, and a card whose state was set by hand to something the
-records do not explain (waiting, or higher than the records say).
+It preserves done and person-observed. Evidence-observed may be lowered to the recorded state. It skips
+and lists a parent card (its status rolls up from its children), a card that is not on the map, and any other
+card whose hand-set state is waiting or higher than the records say.
 --service gives the address of the canvas of this map, as for blueprint edit.
 Exit 0 when it ran (even with nothing to change); 1 when the map cannot be read or a write failed; 2 on bad usage.`
 
@@ -219,7 +219,9 @@ function sectionOf(text, heading) {
 
 const DE = fileURLToPath(new URL('../bin/de', import.meta.url))
 const STAGES = ['scope', 'build', 'verify', 'review', 'learn', 'done']
-const WALK_LINE = /^(?:[-*] )?Walk: (?:user|agent) \| ./
+const WALK_LINE = /^(?:[-*] )?Walk: (?:user|agent) \| \s*\S/
+const WALK_START = /^(?:[-*] )?(?:\*\*)?Walk:/
+const WALK_NONE = /^(?:[-*] )?Walk: none \(\s*\S.*\)$/
 
 function taskRecord(slug, path) {
   const yaml = taskDocument(path, true)
@@ -230,12 +232,13 @@ function taskRecord(slug, path) {
   const unread = []
   const stage = String(yaml.get('status') ?? '').trim()
   if (!STAGES.includes(stage)) unread.push(stage ? `status: ${stage} is not a stage it knows` : 'no status: in the frontmatter')
-  for (const line of scopeLines) if (/\bWalk:/.test(line) && !WALK_LINE.test(line.trim()) && !/^(?:[-*] )?Walk: none \(/.test(line.trim())) unread.push(`scope line not read as a Walk: line: ${line.trim()}`)
-  const explicitNone = scopeLines.some(line => /^(?:[-*] )?Walk: none \(.+\)$/.test(line.trim()))
+  for (const line of scopeLines) if (WALK_START.test(line.trim()) && !WALK_LINE.test(line.trim()) && !WALK_NONE.test(line.trim())) unread.push(`scope line not read as a Walk: line: ${line.trim()}`)
+  const explicitNone = scopeLines.some(line => WALK_NONE.test(line.trim()))
   // see docs/adr/0019-what-a-person-can-meet-is-done-only-after-they-try-it.md
   const verify = sectionOf(text, /^Stage Report: verify(?: \(.*\))?$/).at(-1) ?? ''
-  const verdicts = [...verify.matchAll(/^Verdict: (PASSED|REJECTED)\b/gm)]
-  const passed = verdicts.length === 1 && verdicts[0][1] === 'PASSED'
+  const ownVerdicts = verify.split('\n').filter(line => /^Verdict:/.test(line))
+  const verdicts = ownVerdicts.length ? ownVerdicts : verify.split('\n').filter(line => /^- DONE:.*\bVerdict:/.test(line))
+  const passed = verdicts.length > 0 && verdicts.every(line => /\bVerdict: PASSED\b/.test(line) && !/\bREJECTED\b/.test(line))
   const merged = /^pr-merge:\d+$/.test(String(yaml.get('pr') ?? '').trim())
   const tried = String(yaml.get('captain_tried') ?? '').trim() === 'yes'
   let state = null
@@ -266,7 +269,7 @@ function taskRecord(slug, path) {
         why = 'merged, verify passed (evidence)'
       }
     }
-  } else if (['build', 'verify', 'review'].includes(stage)) state = 'in-progress'
+  } else if (['build', 'verify', 'review', 'learn', 'done'].includes(stage)) state = 'in-progress'
   else if (stage === 'scope') state = 'not-started'
   return { slug, ids, state, why, missingWalk, ran, walks, unread }
 }
@@ -274,13 +277,16 @@ function taskRecord(slug, path) {
 async function sync(args) {
   const { values } = parseArgs({ args, options: {
     map: { type: 'string' }, cards: { type: 'string' }, service: { type: 'string' },
-    task: { type: 'string' }, apply: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    task: { type: 'string' }, 'close-summary': { type: 'boolean' }, apply: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } })
   if (values.help) {
     console.log(SYNC_USAGE)
     return 0
   }
   const { map, cards, apply, service, task: only } = values
+  const closeSummary = values['close-summary']
+  const log = closeSummary ? console.error : console.log
+  if (closeSummary && (!apply || !only)) throw new Error("--close-summary requires --apply and --task")
   if (!map || !cards) {
     console.error('--map and --cards are required (see de blueprint sync --help)')
     return 2
@@ -312,10 +318,11 @@ async function sync(args) {
     }
   }
 
-  if (only && (!selected || !selected.state || selected.unread.length)) throw new Error(`Cannot read map records for ${only}`)
+  if (only && (!selected || !selected.state)) throw new Error(`Cannot read map records for ${only}`)
   const changes = []
   const skipped = []
   const failed = []
+  const waiting = []
   for (const [id, task] of [...wanted].sort(([a], [b]) => a.localeCompare(b))) {
     if (only && !selected.ids.includes(id)) continue
     const found = await blueprint('show', `--card=${id}`)
@@ -335,9 +342,9 @@ async function sync(args) {
       continue
     }
     const judge = current => {
-      if (current === 'done' || current === 'person-observed' || current === task.state || (current === 'evidence-observed' && task.state !== 'person-observed')) return null
+      if (current === 'done' || current === 'person-observed' || current === task.state) return null
       const before = RANK.indexOf(current ?? 'not-started')
-      if (before < 0 || before > RANK.indexOf(task.state)) {
+      if (before < 0 || (current !== 'evidence-observed' && before > RANK.indexOf(task.state))) {
         skipped.push(`  ${id}: state ${current} was set by hand and the records do not explain it; they say ${task.state} (${task.slug}: ${task.why})`)
         return null
       }
@@ -354,23 +361,30 @@ async function sync(args) {
       failed.push(`  ${id}: ${preview.out.error}`)
       continue
     }
-    if (preview.out.unchanged) continue
+    if (preview.out.unchanged) {
+      if (task.state === 'agent-observed') waiting.push({ id, text: card.text.replace(/\s+/g, ' ') })
+      continue
+    }
     const { revision, state } = preview.out.change.edit
     const line = judge(state.from)
     if (!line) continue
     const written = await blueprint('edit', `--card=${id}`, `--state=${task.state}`, `--revision=${revision}`, '--apply')
     if (written.code) failed.push(`  ${id}: ${written.out.error}`)
-    else changes.push(line)
+    else {
+      changes.push(line)
+      if (task.state === 'agent-observed') waiting.push({ id, text: card.text.replace(/\s+/g, ' ') })
+    }
   }
 
-  console.log(changes.length ? `${apply ? 'changed' : 'planned (nothing written; add --apply)'}\n${changes.join('\n')}` : 'nothing to change')
-  if (lacking.length) console.log(`\n缺走查\n${lacking.join('\n')}`)
-  if (skipped.length) console.log(`\nskipped\n${skipped.join('\n')}`)
-  if (unreadable.length) console.log(`\nskipped: cannot be read\n${unreadable.join('\n')}`)
+  log(changes.length ? `${apply ? 'changed' : 'planned (nothing written; add --apply)'}\n${changes.join('\n')}` : 'nothing to change')
+  if (lacking.length) log(`\n缺走查\n${lacking.join('\n')}`)
+  if (skipped.length) log(`\nskipped\n${skipped.join('\n')}`)
+  if (unreadable.length) log(`\nskipped: cannot be read\n${unreadable.join('\n')}`)
   if (failed.length) {
     console.error(`\nnot written\n${failed.join('\n')}`)
     return 1
   }
+  if (closeSummary) console.log(JSON.stringify(waiting))
   return 0
 }
 

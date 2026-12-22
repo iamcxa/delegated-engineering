@@ -1,8 +1,10 @@
 """Close an anchored development task in the project's records."""
 import argparse
+import fcntl
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -23,22 +25,33 @@ def practice_fields(text):
     again = declarations("Again")
     changes = declarations("Change")
 
-    def sentence(value):
-        return (value.isascii() and len(value) <= 300
-                and re.fullmatch(r"[A-Za-z][^\r\n<>`\"]*\.", value)
-                and not re.search(r"[.!?]\s+\S", value[:-1]))
+    def sentence(value, label):
+        if not value.isascii():
+            reason = "use ASCII characters (replace curly quotes and apostrophes)"
+        elif len(value) > 300:
+            reason = "shorten it to 300 characters or fewer"
+        elif "`" in value or '"' in value or "<" in value or ">" in value:
+            reason = "remove backticks, double quotes and angle brackets"
+        elif not value or not value[0].isalpha():
+            reason = "start with an English letter"
+        elif not value.endswith(".") or re.search(r"[.!?]\s+\S", value[:-1]):
+            reason = "write one sentence ending in a period, without internal sentence endings or abbreviations followed by a space"
+        else:
+            return
+        raise ValueError(f"{label}: {reason}")
 
     if len(entries) != 1 or not entries[0].startswith("Practice: "):
         raise ValueError("Under ## Next time write exactly one Practice: <English sentence> or Practice: none | <why>")
     line = entries[0][len("Practice: "):]
     if re.fullmatch(r"none \| \S.*", line):
         line = None
-    elif not sentence(line):
-        raise ValueError("Practice: must be one English sentence or none | <why>")
-    if again and (len(again) != 1 or not again[0].startswith("Again: ") or not sentence(again[0][7:])):
+    else:
+        sentence(line, "Practice")
+    if again and (len(again) != 1 or not again[0].startswith("Again: ")):
         raise ValueError("Again: must name one earlier practice line exactly")
     change = None
     if again:
+        sentence(again[0][7:], "Again")
         if len(changes) != 1 or lines.index(changes[0]) < lines.index(again[0]):
             raise ValueError("After Again: write exactly one Change: <repository path> | <the exact edit>")
         match = re.fullmatch(r"Change: (.+?) \| (\S.*)", changes[0])
@@ -116,17 +129,21 @@ after:
 
 def write_proposal(root, record):
     slug, path, text = record
+    action = None
     if path.exists():
         if path.read_text() != text:
             path.write_text(text)
+            action = "Joined"
     else:
+        action = "Opened"
         subprocess.run([binary(), "new", slug, "--workflow-dir", "docs/learn"],
                        input=text, text=True, cwd=root, check=True)
     subprocess.run([binary(), "state", "commit", slug, "--workflow-dir", "docs/learn"],
                    cwd=root, check=True)
+    return action
 
 
-def commit_map(plan, path):
+def commit_map(plan, path, *, push=True):
     def run(*args):
         return subprocess.run(["git", "-C", str(plan), *args], check=True)
 
@@ -137,13 +154,20 @@ def commit_map(plan, path):
         run("commit", "-m", "Record task slice state", "--", relative)
     elif changed:
         raise ValueError("Cannot read the map's staged changes")
+    if not push:
+        return
     # Push even if the map was already committed: a prior push may have failed.
     remotes = subprocess.check_output(["git", "-C", str(plan), "remote"], text=True).splitlines()
     if "origin" in remotes:
         branch = subprocess.check_output(["git", "-C", str(plan), "branch", "--show-current"], text=True).strip()
         if not branch:
             raise ValueError("Plan records need a branch before pushing the map")
-        run("push", "origin", branch)
+        try:
+            run("push", "origin", branch)
+        except subprocess.CalledProcessError:
+            repair = shlex.join(["git", "-C", str(plan), "pull", "--rebase", "origin", branch])
+            print(f"If origin has moved ahead, run {repair}, then rerun de close.", file=sys.stderr)
+            raise
     elif remotes:
         raise ValueError("Plan records need an origin remote to push the map")
 
@@ -157,14 +181,28 @@ def close(plugin_root, args):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug):
         raise ValueError("expected a task slug")
     sys.path.insert(0, str(plugin_root / "scripts"))
-    from learn import anchor_missing, field, front, git, main_root
-    from state_root import resolve
+    from learn import git, main_root
     import practice
 
     top = git(Path.cwd(), "rev-parse", "--show-toplevel")
     if not top:
         raise ValueError("Run de close from the project checkout")
-    root = main_root(Path(top))
+    directory = practice.common_directory(Path(top))
+    with (directory.parent / "de-close.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for another de close in this project.", file=sys.stderr, flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        return close_locked(plugin_root, options, directory, main_root(Path(top)))
+
+
+def close_locked(plugin_root, options, directory, root):
+    from learn import anchor_missing, field, front, git
+    from state_root import resolve
+    import practice
+
+    slug = options.slug
     dev, _ = resolve(root, "docs/dev", "de close")
     card = next((p for p in (dev / f"{slug}.md", dev / slug / "index.md") if p.is_file()), None)
     if not card:
@@ -187,25 +225,32 @@ def close(plugin_root, args):
         previous = earlier_tasks(dev, slug, again)
         learn_dir, _ = resolve(root, "docs/learn", "de close")
         record = proposal_record(learn_dir, again, [*previous, slug], change)
-    if line:
-        practice.append_line(practice.common_directory(root), f"close:{slug}", line)
-    if again:
-        write_proposal(root, record)
+    added = bool(line and practice.append_line(directory, f"close:{slug}", line, from_close=True))
+    proposal_action = write_proposal(root, record) if again else None
+    waiting = []
     if re.search(r"^map:", front(card), re.M):
-        plan, _ = resolve(root, "docs/plan", "de close")
+        plan, backend = resolve(root, "docs/plan", "de close")
         map_path = plan / "blueprint/map.json"
         sync_args = ["--map", str(map_path), "--cards", str(dev),
                      "--task", slug, "--apply"]
         if options.service:
             sync_args += ["--service", options.service]
-        code = map_sync(plugin_root, sync_args)
+        code = map_sync(plugin_root, sync_args, waiting)
         if code:
             return code
-        commit_map(plan, map_path)
+        commit_map(plan, map_path, push=backend == "split-root")
     code = subprocess.run([binary(), "merge", "guard", slug, "--verdict", "passed",
                            "--workflow-dir", "docs/dev"], cwd=root).returncode
     archived = any(p.is_file() for p in (dev / "_archive" / f"{slug}.md",
                                          dev / "_archive" / slug / "index.md"))
     if not archived:
         print(f"After correcting the guard refusal, rerun de close {slug}.", file=sys.stderr)
+    if code == 0 and archived:
+        if added:
+            print(f"Practice added: {line}")
+            print(f"Undo: {practice.undo_command(directory)}")
+        if proposal_action:
+            print(f"{proposal_action} proposal: {record[1]}")
+        for slice_card in waiting:
+            print(f"Waiting for the owner to try: {slice_card['id']} | {slice_card['text']}")
     return code or (0 if archived else 1)

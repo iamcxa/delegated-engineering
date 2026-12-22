@@ -82,17 +82,18 @@ def pending(directory):
     return json.loads(read(directory / "pending.json", "[]"))
 
 
-def append_line(directory, session, line):
+def append_line(directory, session, line, *, from_close=False):
     # see docs/adr/0017-a-correction-takes-effect-in-its-project-at-once.md
     with locked(directory):
         lines = read(directory / "lines.md")
-        if line in lines.splitlines():
-            return
+        if line in lines.splitlines() or (from_close and line in read(directory / "undone.md").splitlines()):
+            return False
         notices = pending(directory)
         replace(directory / "previous.md", lines)
         replace(directory / "lines.md", lines + line + "\n")
         notices.append({"session": session, "line": line})
         replace(directory / "pending.json", json.dumps(notices))
+        return True
 
 
 def undo(directory):
@@ -103,12 +104,19 @@ def undo(directory):
             return
         before = read(previous)
         current = read(directory / "lines.md")
-        notices = [notice for notice in pending(directory)
-                   if notice["line"] not in current[len(before):].splitlines()]
+        removed = current[len(before):].splitlines()
+        undone = set(read(directory / "undone.md").splitlines())
+        undone.update(removed)
+        replace(directory / "undone.md", "".join(line + "\n" for line in sorted(undone)))
+        notices = [notice for notice in pending(directory) if notice["line"] not in removed]
         replace(directory / "lines.md", before)
         replace(directory / "pending.json", json.dumps(notices))
         previous.unlink()
         print("Undid the latest project practice addition.")
+
+
+def undo_command(directory):
+    return shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo", str(directory.resolve())])
 
 
 def notice(directory, session):
@@ -122,7 +130,7 @@ def notice(directory, session):
             item.setdefault("shown", []).append(session)
         replace(directory / "pending.json", json.dumps(notices))
         if own:
-            command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "undo", str(directory.resolve())])
+            command = undo_command(directory)
             print("Tell the person about these newly added project practice lines:")
             print("\n".join(own))
             print("Undo the most recent project practice addition by running: " + command)

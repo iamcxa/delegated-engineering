@@ -1,13 +1,16 @@
 """Exercise closing against isolated Git records and the real Spacedock guard."""
 import contextlib
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -83,6 +86,12 @@ class CloseTests(unittest.TestCase):
             'missing': 'nothing',
             'malformed': 'Practice: Two sentences. Another sentence.',
             'duplicate': 'Practice: First sentence.\nPractice: Second sentence.',
+            'backticks': 'Practice: Run `the check` first.',
+            'quotes': 'Practice: Say "yes" first.',
+            'unicode': 'Practice: Check the owner’s reply.',
+            'abbreviation': 'Practice: Read examples, e.g. the report.',
+            'number': 'Practice: 2 steps are required.',
+            'long': 'Practice: ' + 'a' * 301 + '.',
             'missing-change': 'Practice: Take notes.\nAgain: Record the outcome.',
             'unknown-earlier': 'Practice: Take notes.\nAgain: Unknown sentence.\nChange: docs/dev/README.md | Add a line.',
             'missing-learn': 'Practice: Take notes.\nAgain: Record the outcome.\nChange: docs/dev/README.md | Add a line.',
@@ -180,6 +189,81 @@ class CloseTests(unittest.TestCase):
             self.assertEqual(self.close(slug).returncode, 0)
             self.assertTrue(self.archived(slug))
             self.assertEqual(self.git(learn, 'rev-parse', 'HEAD'), before)
+
+    def test_two_closes_from_linked_worktrees_keep_both_proposal_refs(self):
+        learn = self.workflow('learn')
+        self.task('first', 'Practice: Record the outcome.', archived=True)
+        fields = 'Practice: Take notes.\nAgain: Record the outcome.\nChange: docs/dev/README.md | Add a line.'
+        self.task('zero', fields)
+        self.assertEqual(self.close('zero').returncode, 0)
+        self.task('bee', fields)
+        self.task('cee', fields)
+        linked = self.root.parent / 'linked'
+        self.git(self.root, 'worktree', 'add', '-qb', 'linked', str(linked))
+        # Stop both at the practice write while the project-level lock serializes the reads.
+        with (self.practice / 'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            procs = [subprocess.Popen([str(ROOT / 'bin/de'), 'close', slug], cwd=cwd,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                     for slug, cwd in [('bee', self.root), ('cee', linked / 'docs/dev')]]
+            time.sleep(3)
+        for proc in procs:
+            out, err = proc.communicate(timeout=45)
+            self.assertEqual(proc.returncode, 0, out + err)
+        import yaml
+        proposals = list(learn.glob('practice-*.md'))
+        self.assertEqual(len(proposals), 1)
+        data = yaml.safe_load(proposals[0].read_text().split('---', 2)[1])
+        self.assertEqual(data['rests_on'], ['dev/bee', 'dev/cee', 'dev/first', 'dev/zero'])
+        self.assertTrue(self.archived('bee') and self.archived('cee'))
+
+    def test_undo_before_retry_leaves_the_practice_removed_and_new_correction_can_add_it(self):
+        self.task('blocked', 'Practice: Record the outcome.', merged=False)
+        self.assertNotEqual(self.close('blocked').returncode, 0)
+        from practice import notice, append_line
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            notice(self.practice, 'next')
+        words = shlex.split(output.getvalue().splitlines()[-1])  # reader: the printed undo command
+        subprocess.run(words[words.index(sys.executable):], cwd=self.root, check=True, capture_output=True)
+        card = self.dev / 'blocked.md'
+        card.write_text(card.read_text().replace('pr: pr:1', 'pr: pr-merge:1'))
+        self.save(self.dev)
+        result = self.close('blocked')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.practice / 'lines.md').read_text(), '')
+        self.assertEqual(json.loads((self.practice / 'pending.json').read_text()), [])
+        self.assertTrue(self.archived('blocked'))
+        self.assertTrue(append_line(self.practice, 'a-person', 'Record the outcome.'))
+        self.assertEqual((self.practice / 'lines.md').read_text(), 'Record the outcome.\n')
+
+    def test_inline_plan_commit_does_not_push_the_code_branch(self):
+        plan = self.root / 'docs/plan'
+        plan.mkdir()
+        page = (ROOT / 'workflows/plan/workflow/README.md').read_text()
+        (plan / 'README.md').write_text(page.replace('state: .spacedock-state', 'state: $inline'))
+        map_path = plan / 'blueprint/map.json'
+        map_path.parent.mkdir()
+        map_path.write_text('{}')
+        self.save(self.root)
+        bare = self.root.parent / 'code.git'
+        subprocess.run(['git', 'init', '-q', '--bare', str(bare)], check=True)
+        self.git(self.root, 'remote', 'add', 'origin', str(bare))
+        self.git(self.root, 'push', '-q', 'origin', 'main')
+        original = self.git(bare, 'rev-parse', 'refs/heads/main')
+        (self.root / 'unpublished.txt').write_text('Unpublished work')
+        self.save(self.root)
+        self.task('mapped', 'Practice: none | No new practice.', mapped=True)
+        cwd = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+        def write_map(*_):
+            map_path.write_text('{"state": "evidence-observed"}')
+            return 0
+        with patch.object(de_close, 'map_sync', side_effect=write_map):
+            self.assertEqual(de_close.close(ROOT, ['mapped']), 0)
+        self.assertTrue(self.archived('mapped'))
+        self.assertEqual(self.git(bare, 'rev-parse', 'refs/heads/main'), original)
+        self.assertEqual(self.git(self.root, 'show', '--format=', '--name-only', 'HEAD'), 'docs/plan/blueprint/map.json')
 
     def test_map_failure_and_commit_failure_retry_without_repeating_effects(self):
         learn = self.workflow('learn')
