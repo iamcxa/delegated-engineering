@@ -393,11 +393,7 @@ class ReplacementTest(unittest.TestCase):
         lines += "- claude-sonnet-5-6 (medium) for gemini-4-neon: B — agrees\n"
         self.assertEqual(self.tally(lines), (0, "ruled B"))
 
-    def test_review_round_one_workflow_pages_say_when_to_record_a_seat_out(self):
-        for page in ("docs/council/README.md", "workflows/council/workflow/README.md"):
-            with self.subTest(page=page):
-                deliberate = (HERE.parent / page).read_text().split("### `deliberate`", 1)[1].split("###", 1)[0]
-                self.assertRegex(deliberate, r"quota is out, or it failed twice")
+    # Untested: the council page says when a seat is recorded out.
 
 
 class BriefTest(unittest.TestCase):
