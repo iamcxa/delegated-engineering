@@ -1,4 +1,9 @@
+export function resultWord(name,T) {
+  return name==='PASSED'?T('Passed'):name==='REJECTED'?T('Not passed'):name;
+}
+
 export const ZH = {
+    'Passed':'通過','Not passed':'沒通過',
     'When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.':'這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。',
     'No results listed: when it is done the card goes to “{0}”':'沒有另外列結果：做完就去「{0}」',
     'When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.':'「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。',

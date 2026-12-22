@@ -46,3 +46,19 @@ for(const path of Object.keys(pages)){
     }
   });
 }
+
+test('the open result selects just its own diagram path, retaining the saved labels',()=>{
+  const model=workflowOf(pages,'dev');
+  const draw=(part,mobile=false)=>canvas({flow:()=>model,phone:()=>mobile,innerWidth:1280,locked:()=>false,
+    stepName:s=>s,T:s=>s,esc:s=>s,S:{panel:{t:'step',s:'verify',part}},host:{},issues:[],flag:()=>'',titleOf:s=>s});
+  assert.match(draw('route:REJECTED'),/class="back lit"/);
+  assert.match(draw('route:PASSED'),/class=" lit"/);
+  assert.equal(draw('route:REJECTED').match(/ lit"/g).length,1);
+  assert.doesNotMatch(draw(),/ lit"/);
+  for(const mobile of [false,true]){
+    assert.match(draw('',mobile),/Not passed/);
+    assert.match(draw('',mobile),/Passed/);
+    assert.doesNotMatch(draw('',mobile),/REJECTED|PASSED/);
+  }
+  assert.deepEqual(model.steps.find(s=>s.id==='verify').results.map(r=>r.name),['PASSED','REJECTED']);
+});

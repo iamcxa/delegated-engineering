@@ -92,3 +92,7 @@ footer{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;
 @media(prefers-reduced-motion:no-preference){
   .routes path{transition:opacity .12s,stroke-width .12s}
 }
+
+.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}
+.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}
+.draw svg>path.lit.back{stroke:var(--back)}
