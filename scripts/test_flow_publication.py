@@ -1,4 +1,5 @@
 """Exercise the publication boundary of de flow with real child processes."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DE = ROOT / "bin/de"
 # Stop at the return from the first rename. The child otherwise runs the real command.
 INTERRUPT = """
-import os, runpy, signal, sys
+import fcntl, os, runpy, signal, sys
 from pathlib import Path
 de, fault, *args = sys.argv[1:]
 sys.path.insert(0, str(Path(de).parent))
@@ -21,6 +22,15 @@ replace = os.replace
 count = 0
 def interrupt(src, dst):
     global count
+    if fault == 'lock':
+        fd = os.open('.', os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            raise AssertionError('unlocked project')
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(fd)
     count += 1
     if fault in ('error', 'peer') and count == 2:
         raise OSError('injected rename failure')
@@ -43,13 +53,14 @@ class Publication(unittest.TestCase):
         self.base = Path(tmp.name)
         self.link = ['link', 'sample', 'inspect', '--to', 'target']
 
-    def cli(self, root, *args, fault=None, env=None, entry=DE):
+    def cli(self, root, *args, fault=None, env=None, entry=DE, request=None):
         command = [sys.executable, '-B']
         if fault:
             command += ['-c', INTERRUPT, str(entry), fault]
         else:
             command.append(str(entry))
-        return subprocess.run(command + ['flow', *args], cwd=root, env=env, capture_output=True)
+        return subprocess.run(command + ['flow', *args], cwd=root, env=env, capture_output=True,
+                              input=json.dumps(request).encode() if request else None)
 
     def ok(self, root, *args):
         done = self.cli(root, *args)
@@ -67,6 +78,180 @@ class Publication(unittest.TestCase):
     @staticmethod
     def pages(root):
         return {p.parent.name: p.read_bytes() for p in root.glob('docs/*/README.md')}
+
+    def apply(self, actions, fault=None, base=None):
+        if base is None:
+            base = {f'docs/{name}/README.md': hashlib.sha256(raw).hexdigest()
+                    for name, raw in self.pages(self.base).items()}
+        return self.cli(self.base, 'apply', fault=fault, request={'actions': actions, 'base': base})
+
+    def test_apply_names_unknown_action_field_and_writes_nothing(self):
+        result = self.apply([dict(kind='add', workflow='sample', titel='Typo')],
+                            base={'docs/sample/README.md': None})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b'titel', result.stderr)
+        self.assertEqual(self.pages(self.base), {})
+
+    def test_route_reports_missing_workflow_as_version_five_does(self):
+        result = self.cli(self.base, 'route', 'missing', 'start')
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, b'no workflow missing under docs/\n')
+
+    def test_command_and_apply_name_line_break_and_preserve_page(self):
+        self.ok(self.base, 'add', 'sample')
+        before = self.pages(self.base)
+        for separator in ('\u0085', '\u2028', '\u2029'):
+            text = 'one' + separator + 'two'
+            action = dict(kind='describe', workflow='sample', stage='start', text=text)
+            for verb in ('set', 'apply'):
+                with self.subTest(separator=ord(separator), verb=verb):
+                    result = (self.apply([action]) if verb == 'apply' else
+                              self.cli(self.base, 'set', 'sample', 'start', '--description', text))
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(b'line break', result.stderr)
+                    self.assertEqual(self.pages(self.base), before)
+
+    def test_check_hand_off_notes_and_switch_a_titled_target(self):
+        root = self.base / 'project'
+        self.seed(root, 'person', True)
+        self.ok(root, 'add', 'third')
+        page = root / 'docs/sample/README.md'
+        source = page.read_text()
+        opening = 'Open a card in target (`target`). Do not wait for it.'
+        titled = 'Open a card in Delivery Team (`target`).'
+        note = 'Give it the scope.'
+        for sentence, code in [
+                ('Use target, copy third and attach `notes`.', 0),
+                ('交給target處理。', 0),
+                ('Use old-target or target-next.', 1),
+                ('交給target2、target_extra 或 Xtarget 處理。', 1),
+                ('Use target and `third`.', 1),
+                ('Use `third`.', 1),
+                (titled + ' ' + note + ' Do not wait for it.', 0)]:
+            with self.subTest(sentence=sentence):
+                page.write_text(source.replace(opening, sentence))
+                result = self.cli(root, 'check', 'sample')
+                self.assertEqual(result.returncode, code, result.stdout)
+        self.ok(root, 'unlink', 'sample', 'inspect')
+        self.ok(root, 'link', 'sample', 'inspect', '--to', 'third')
+        self.assertNotIn(titled, page.read_text())
+        self.assertEqual(page.read_text().count('Do not wait for it.'), 1)
+        self.assertIn(note, page.read_text())
+        self.ok(root, 'check', 'sample')
+        custom = 'Send this to third.'
+        page.write_text(page.read_text().replace(opening.replace('target', 'third'), custom))
+        self.ok(root, 'check', 'sample')
+        self.ok(root, 'unlink', 'sample', 'inspect')
+        self.ok(root, 'link', 'sample', 'inspect', '--to', 'target')
+        self.assertIn(custom, page.read_text())
+        self.assertEqual(self.cli(root, 'check', 'sample').returncode, 1)
+
+    def test_switch_and_remove_hand_off_keep_words_and_report_unmatched_text(self):
+        root = self.base / 'project'
+        self.seed(root, 'person', True)
+        self.ok(root, 'add', 'third')
+        page = root / 'docs/sample/README.md'
+        source = page.read_text()
+        opening = 'Open a card in target (`target`). Do not wait for it.'
+        note = 'Give it the measurements.'
+        self.assertIn(opening, source)
+        page.write_text(source.replace(opening, opening + ' ' + note))
+        self.ok(root, 'unlink', 'sample', 'inspect')
+        self.assertNotIn(opening, page.read_text())
+        self.assertIn(note, page.read_text())
+        self.ok(root, 'link', 'sample', 'inspect', '--to', 'third')
+        listing = json.loads(self.cli(root, 'show', '--json', 'sample').stdout)
+        stages = listing['workflows'][0]['stages']
+        self.assertEqual(next(s['calls'] for s in stages if s['name'] == 'inspect'), 'third')
+        self.assertIn(note, page.read_text())
+        self.ok(root, 'check', 'sample')
+        custom = 'Ask the old workflow for its measurements.'
+        page.write_text(source.replace(opening, custom))
+        self.ok(root, 'unlink', 'sample', 'inspect')
+        self.assertIn(custom, page.read_text())
+        result = self.cli(root, 'check', 'sample')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b'stage inspect: check the hand-off text', result.stdout)
+
+    def test_apply_stale_batch_writes_nothing(self):
+        self.ok(self.base, 'add', 'sample')
+        before = self.pages(self.base)
+        actions = [dict(kind='add', workflow='target'), dict(kind='purpose', workflow='sample', text='New')]
+        result = self.apply(actions, base={'docs/target/README.md': None, 'docs/sample/README.md': '0'*64})
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(self.pages(self.base), before)
+
+    def test_apply_refuses_symbolic_link(self):
+        self.ok(self.base, 'add', 'sample')
+        (self.base / 'docs/alias').symlink_to('sample')
+        before = self.pages(self.base)
+        self.assertEqual(self.apply([dict(kind='purpose', workflow='alias', text='New')]).returncode, 2)
+        self.assertEqual(self.pages(self.base), before)
+
+    def test_apply_invalid_digest_is_refused_before_comparison(self):
+        for digest in ['a'*63, 'A'*64, 42]:
+            self.assertEqual(self.apply([], base={'docs/sample/README.md': digest}).returncode, 2)
+
+    def test_apply_hand_off_write_order(self):
+        for name in ('sample', 'target'):
+            self.ok(self.base, 'add', name)
+        link = dict(kind='link', workflow='target', stage='start', to='sample', wait=False)
+        for action, first in [(link, 'target'), (dict(kind='unlink', workflow='target', stage='start'), 'sample')]:
+            before = self.pages(self.base)
+            self.assertEqual(self.apply([action], fault='kill').returncode, -signal.SIGKILL)
+            self.assertEqual([k for k, v in self.pages(self.base).items() if v != before[k]], [first])
+            (self.base / f'docs/{first}/README.md').write_bytes(before[first])
+            self.assertEqual(self.apply([action]).returncode, 0)
+
+    def test_apply_holds_project_lock_at_publication(self):
+        self.ok(self.base, 'add', 'sample')
+        result = self.apply([dict(kind='purpose', workflow='sample', text='Changed.')], fault='lock')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_apply_breaks_a_cycle_before_writing_a_dependent_page(self):
+        for name in ('alpha', 'beta', 'gamma'):
+            self.ok(self.base, 'add', name)
+        self.ok(self.base, 'stage', 'add', 'gamma', 'inspect')
+        before = self.pages(self.base)
+        actions = [dict(kind='link', workflow=a, stage=stage, to=b, wait=False)
+                   for a, stage, b in [('beta', 'start', 'gamma'), ('gamma', 'start', 'beta'),
+                                       ('gamma', 'inspect', 'alpha')]]
+        self.assertEqual(self.apply(actions, fault='kill').returncode, -signal.SIGKILL)
+        self.assertEqual([k for k, v in self.pages(self.base).items() if v != before[k]], ['beta'])
+
+    def test_opposing_hand_offs_save_and_roll_back(self):
+        for name in ('target', 'sample'):
+            self.ok(self.base, 'add', name)
+        actions = [dict(kind='link', workflow=a, stage='start', to=b, wait=False)
+                   for a, b in [('target', 'sample'), ('sample', 'target')]]
+        before = self.pages(self.base)
+        self.assertEqual(self.apply(actions, fault='error').returncode, 2)
+        self.assertEqual(self.pages(self.base), before)
+        self.assertEqual(self.apply(actions).returncode, 0)
+        for name, raw in self.pages(self.base).items():
+            self.assertNotEqual(raw, before[name])
+
+    def test_command_holds_project_lock_at_publication(self):
+        self.ok(self.base, 'add', 'sample')
+        result = self.cli(self.base, 'set', 'sample', 'start', '--gate', fault='lock')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_commands_repair_a_missing_hand_off(self):
+        self.ok(self.base, 'add', 'sample')
+        self.ok(self.base, 'stage', 'add', 'sample', 'inspect')
+        self.ok(self.base, 'call', 'sample', 'inspect', '--to', 'ghost', '--wait')
+        page = self.base / 'docs/sample/README.md'
+        broken = page.read_bytes()
+        self.ok(self.base, 'result', 'sample', 'inspect', '--label', 'GO', '--end')
+        self.ok(self.base, 'link', 'sample', 'inspect', '--to', 'ghost', '--no-wait')
+        self.ok(self.base, 'unlink', 'sample', 'inspect')
+        self.ok(self.base, 'add', 'target')
+        self.ok(self.base, *self.link)
+        self.ok(self.base, 'check', 'sample')
+        page.write_bytes(broken)
+        self.ok(self.base, 'delete', 'sample', 'inspect', '--route', 'order:start=done', '--hand', 'none')
+        self.ok(self.base, 'check', 'sample')
+        self.assertFalse((self.base / 'docs/ghost').exists())
 
     def test_kill_and_retry(self):
         for opener in ['person', 'any']:

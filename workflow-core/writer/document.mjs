@@ -1,7 +1,8 @@
+import {validSkillName} from './skill-name.mjs';
 import { frontmatter as split } from './frontmatter.mjs';
 const q = (value) => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? { integer: String(v) } : v));
-function no(message) {
-  throw Error(message);
+function no(message, kind = 'other') {
+  throw Object.assign(Error(message), { kind });
 }
 const io = ['input-carries', 'input-from', 'output-results', 'output-hands-back'];
 const validName = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(s);
@@ -72,6 +73,34 @@ function visitBody(rows, first, visit) {
   }
   return fence;
 }
+export function hasSeparator(text) {
+  let found = false;
+  visitBody(text.split('\n'), 0, row => { if (row === '---') found = true; });
+  return found;
+}
+const waitSentence = wait => wait ? 'Wait for its result.' : 'Do not wait for it.';
+const handOffLead = to => `Open a card in ${to} (\`${to}\`).`;
+export function handOffSentence(to, wait) {
+  return handOffLead(to) + ' ' + waitSentence(wait);
+}
+function updateHandOff(value, target, action) {
+  const match = /^Open a card in .+? \(`([^`]+)`\)\./.exec(value);
+  const lead = match && match[1] === target ? match[0] : '';
+  const rest = value.slice(lead.length);
+  const [plain] = rest.split(/[\p{Quotation_Mark}\p{Ps}\p{Pe}\p{Pi}\p{Pf}ʼʻ՚*_~<>＜＞`]/u, 1);
+  let found = false;
+  const sentence = /(?:^|(?<=[.!?。！？]))([ \t]*)(?:Wait for its result\.|Do not wait for it\.)(?=$|[ \t]|(?!\p{Script=Latin})\p{L})/gu;
+  const note = plain.replace(sentence, (text, gap, start) => {
+    if (start + text.length === plain.length && plain !== rest) return text;
+    if (action.none || found) return gap.slice(1);
+    found = true;
+    return gap + waitSentence(action.wait);
+  }) + rest.slice(plain.length);
+  if (action.none) return lead ? { note: note.replace(/^ /, ''), detach: true } : { note };
+  const opening = !lead || action.to === target ? lead :
+    found ? handOffLead(action.to) : handOffSentence(action.to, action.wait);
+  return { note: opening + note };
+}
 export function sections(page) {
   const rows = page.split('\n');
   const header = rows.findIndex((row, index) => index > 0 && /^---[ \t]*$/.test(row));
@@ -95,12 +124,12 @@ export function clauses(body) {
 }
 function section(page, stage, strict = false) {
   const matches = sections(page).filter((s) => s.name === stage);
-  if (strict && (matches.length !== 1 || matches[0].openFence))
-    no('missing, duplicated or unclosed stage section');
+  if (strict && matches.length !== 1)
+    no('missing or duplicated stage section', matches.length === 0 ? 'other' : 'clauses');
   if (!matches.length) return '';
   return page.split('\n').slice(matches[0].start, matches[0].end).join('\n');
 }
-const instructions = 'Write here what a worker does in this stage and what it hands on.';
+export const instructions = 'Write here what a worker does in this stage and what it hands on.';
 export function write({ path, text, action }) {
   if (!validName(action.workflow) || path !== 'docs/' + action.workflow + '/README.md')
     no('workflow path mismatch');
@@ -132,7 +161,7 @@ function edit(page, a) {
   const { kind, workflow } = a,
     path = 'docs/' + workflow + '/README.md';
   if (kind === 'add') {
-    if (page !== null) no(path + ' exists');
+    if (page !== null) no(path + ' exists', 'taken');
     return (
       '---\ncommissioned-by: de flow add\nentity-type: task\nid-style: slug\nstages:\n  states:\n    - name: start\n      initial: true\n    - name: done\n      terminal: true\n---\n\n# ' +
       workflow +
@@ -141,7 +170,7 @@ function edit(page, a) {
       '\n\n### \x60done\x60\n\nThe end of the workflow: nothing more is done here.\n'
     );
   }
-  if (page === null) no('no workflow ' + workflow + ' under docs/');
+  if (page === null) no('no workflow ' + workflow + ' under docs/', 'gone');
   const eol = page.includes('\r\n') ? '\r\n' : '\n',
     rows = page.split(eol),
     h = split(page),
@@ -200,17 +229,18 @@ function edit(page, a) {
   const range = (i) => itemRange(rows, 'states', i);
   if (kind === 'stage') {
     if (!validName(stage) || /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(stage))
-      no('stage name is not unquoted text');
-    if (idx >= 0) no('stage ' + stage + ' exists in ' + path);
+      no('stage name is not unquoted text', 'taken');
+    if (idx >= 0) no('stage ' + stage + ' exists in ' + path, 'taken');
     const p = a.after ? names.indexOf(a.after) + 1 : states.findIndex((s) => s.terminal);
     if (a.after && (!p || states[p - 1].terminal)) no('invalid after');
     const pos = p < 0 ? names.length : p;
     const spans = sections(page);
-    if (spans.some((item) => item.name === stage)) no('stage ' + stage + ' exists in ' + path);
+    if (spans.some((item) => item.name === stage)) no('stage ' + stage + ' exists in ' + path, 'taken');
     if (a.after) section(page, a.after, true);
     const next = spans.filter((item) => item.name === names[pos] && item.name);
     const prev = spans.filter((item) => item.name === names[pos - 1] && item.name);
     if (next.length > 1 || (!next.length && prev.length !== 1)) no('expected one neighbouring stage section');
+    if (!next.length && prev[0].openFence) no('new stage would be inside a code fence', 'clauses');
     const anchor = next[0]?.start ?? prev[0].end;
     const block = ['### `' + stage + '`', '', instructions];
     if (anchor < rows.length && (rows[anchor] || anchor < rows.length - 1)) block.push('');
@@ -223,7 +253,7 @@ function edit(page, a) {
   if (kind === 'branch') {
     const tx = h.stages.transitions || [],
       ix = tx.findIndex((t) => t.from === stage && t.to === a.to);
-    if (ix < 0) no('no transition');
+    if (ix < 0) no('no transition', 'gone');
     if (tx[ix].label === a.text) return page;
     const [start, end] = itemRange(rows, 'transitions', ix);
     const at = rows.findIndex((row, i) => i >= start && i < end && row.slice(6).startsWith('label:'));
@@ -231,7 +261,7 @@ function edit(page, a) {
     rows.splice(at < 0 ? end : at, Number(at >= 0), lead + 'label: ' + q(one(a.text)));
     return src();
   }
-  if (idx < 0) no('no stage ' + stage + ' in ' + path);
+  if (idx < 0) no('no stage ' + stage + ' in ' + path, 'gone');
   const s = states[idx],
     patch = (k, lines) => {
       const [start, end] = range(idx);
@@ -258,7 +288,7 @@ function edit(page, a) {
   }
   if (kind === 'skills') {
     const items = a.skills.map((x) => x.name);
-    if (items.some((x) => !/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(x))) no('invalid skill name');
+    if (items.some((x) => !validSkillName(x))) no('invalid skill name');
     if (new Set(items).size !== items.length) no('duplicate skill');
     if (a.skills.some((x) => x.if !== undefined))
       patch('skills', [
@@ -266,7 +296,7 @@ function edit(page, a) {
         ...a.skills.flatMap((x) =>
           x.if === undefined
             ? ['        - ' + q(x.name)]
-            : ['        - skill: ' + q(x.name), '          if: ' + q(x.if)],
+            : ['        - skill: ' + q(x.name), '          if: ' + q(one(x.if))],
         ),
       ]);
     else field('skills', items.length ? items : undefined, '[' + items.map((x) => q(x)).join(', ') + ']');
@@ -282,10 +312,21 @@ function edit(page, a) {
         no('invalid answer');
       answers.add(parts[1]);
     }
+    const span = sections(page).find(row => row.name === s.name);
+    if (span) {
+      const body = rows.slice(span.start + 1, span.end).join('\n');
+      for (const { key, value, index } of clauses(body).reverse()) {
+        if (key !== 'hands to') continue;
+        const { note, detach } = updateHandOff(value, s.calls, a);
+        const i = span.start + 1 + index;
+        if (!note && a.none) rows.splice(i, rows[i + 1] === '' ? 2 : 1);
+        else rows[i] = detach ? note : '- **hands to:** ' + note;
+      }
+    }
     const vals = {
       calls: a.none ? undefined : a.to,
       wait: a.none ? undefined : !!a.wait,
-      'on-result': a.on,
+      'on-result': a.on ?? (a.wait && s.calls === a.to && s['on-result']?.length === 0 ? [] : undefined),
     };
     const [start, end] = range(idx);
     const pos = (k) => rows.findIndex((r, i) => i >= start && i < end && r.slice(6).startsWith(k + ':'));
@@ -303,15 +344,22 @@ function edit(page, a) {
       } else replaces.set(i, v === undefined ? [] : [rows[i].slice(0, 6) + line.slice(6)]);
     }
     if (a.none || a.noWith || a.with) {
-      const block = a.with
-        ? ['      with:', ...Object.entries(a.with).map(([k, v]) => '        ' + k + ': ' + q(v))]
+      const inputs = a.with && Object.fromEntries(Object.entries(a.with).map(([key, value]) => {
+        const old = s.with?.[key];
+        return [key, old != null && String(old) === value ? old : value];
+      }));
+      const block = inputs
+        ? ['      with:', ...Object.entries(inputs).map(([k, v]) => '        ' + k + ': ' + (typeof v === 'bigint' ? String(v) : q(v)))]
         : [];
       const i = pos('with');
       if (i < 0) block.forEach((line) => insert(end, line));
-      else if (q(s.with) !== q(a.with)) {
+      else if (q(s.with) !== q(inputs)) {
         replaces.set(i, block);
-        for (let j = i + 1; j < end; j++) {
-          if (!rows[j].trim() || rows[j].trimStart().startsWith('#')) continue;
+        for (let j = i + 1; j < rows.length; j++) {
+          if (!rows[j].trim()) continue;
+          if (/^ {8,}#/.test(rows[j])) no('move the comment in the with block before changing the hand-off');
+          if (j >= end) break;
+          if (rows[j].trimStart().startsWith('#')) continue;
           if (!/^        /.test(rows[j])) break;
           replaces.set(j, []);
         }
@@ -328,12 +376,12 @@ function edit(page, a) {
   }
   const loop = ['back-to', 'rounds', 'on-limit', 'tell', 'no-loop'].includes(kind);
   if (loop) {
-    const hasSection = sections(page).some((span) => span.name === stage);
-    const old = section(page, stage, kind !== 'no-loop' || hasSection),
+    const current = sections(page).find((span) => span.name === stage);
+    const old = section(page, stage, kind !== 'no-loop' || current),
       target = kind === 'back-to' ? a.to : s['feedback-to'];
-    if (kind !== 'no-loop' && !target) no('stage ' + stage + ' has no feedback-to: give --back-to');
+    if (kind !== 'no-loop' && !target) no('stage ' + stage + ' has no feedback-to: give --back-to', 'no-line');
     if (kind === 'back-to' && (names.indexOf(target) < 0 || names.indexOf(target) >= idx))
-      no('--back-to ' + target + ' is not earlier than ' + stage);
+      no('--back-to ' + target + ' is not earlier than ' + stage, 'forward');
     let next = old;
     if (kind === 'no-loop') {
       for (const k of [
@@ -380,7 +428,7 @@ function edit(page, a) {
                   : "when the returns are used up, answer PROTOCOL 10's three questions on the card, then run one last round on findings that each name their fix, re-align the scope, ask (the council first, PROTOCOL 12) or close the card as rejected.";
       const line = '- **' + k + ':** `' + v + '`: ' + message;
       const found = clauses(old).filter((c) => c.key === k);
-      if (found.length > 1) no('duplicate ' + k + ' clauses');
+      if (found.length > 1) no('duplicate ' + k + ' clauses', 'clauses');
       if (found.length) {
         const { index, value } = found[0];
         const lead = value.match(/^`([^`]*)`/);
@@ -391,7 +439,9 @@ function edit(page, a) {
           next = lines.join('\n');
         }
       } else {
-        const body = old.trimEnd();
+        if (current.openFence)
+          no('new clause would be inside a code fence', 'clauses');
+        const body = old.replace(/\n+$/, '');
         next =
           body +
           (body.split('\n').at(-1).startsWith('- ') ? '\n' : '\n\n') +

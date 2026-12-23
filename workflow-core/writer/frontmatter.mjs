@@ -152,11 +152,14 @@ export function frontmatter(page) {
       const cursor = { at: 0 };
       target[key] = nested.length ? parseBlock(nested, cursor) : inline(text);
       requireValue(cursor.at === nested.length, row);
-      if (maps.includes(key))
+      if (maps.includes(key) && !(key === 'end' && typeof target[key] === 'string'))
         requireValue(target[key] && typeof target[key] === 'object' && !Array.isArray(target[key]), row);
       if (['skills', 'steps'].includes(key)) requireValue(Array.isArray(target[key]), row);
     } else {
       target[key] = scalar(text ?? '');
+      // A decimal such as 2.0 loses its spelling when converted to a JS number.
+      if (inStages && section === 'states' && key === 'rounds' && !/^[1-9][0-9]*$/.test(text))
+        target[key] = text.trim();
       if (!inStages)
         requireValue(
           key === 'output-hands-back' ? typeof target[key] === 'string' : strings(target[key]),

@@ -1,4 +1,6 @@
 import decimal
+import fcntl
+import hashlib
 import json
 import math
 import os
@@ -7,11 +9,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 SHOW_SCHEMA = 1
 HELP = """Usage: de flow <command>
 
+  apply [root]  see de flow apply --help for actions and an example. Read {base, actions} on stdin; 0 saved, 3 stale base, 2 refused
   show [--json] [--keep-going] [workflow | root]  print every workflow's stages and lines, or one's
   view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
   add <name> [root]  write docs/<name>/README.md with stages start and done
@@ -22,9 +26,14 @@ HELP = """Usage: de flow <command>
   call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]  set a stage's hand-off
   branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
   make <workflow> <first-stage> --title <text> --first-title <text> [root]
+  workflow-title <workflow> --text <title> [root]
+  purpose <workflow> --text <text> [root]
+  openers <workflow> (--from <who> ... | --none) [root]
+  result <workflow> <stage> --label <result> (--to <stage> | --end | --none) [root]
+  return-to <workflow> <stage> --to <earlier-stage> [root]
   title <workflow> <stage> --text <title> [root]
   how <workflow> <stage> --text <instructions> [root]
-  link <workflow> <stage> --to <workflow> [--wait|--no-wait] [root]
+  link <workflow> <stage> --to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [root]
   unlink <workflow> <stage> [root]
   insert <workflow> <stage> --after <stage> --reach <source>=<result> ... [root]
   delete <workflow> <stage> --route <incoming>=<destination> ... --hand <replacement-stage|none> [root]
@@ -76,11 +85,28 @@ stage passes is left as it is. --none removes the hand-off and what it passes.
 The branch command writes the label of a line the page already holds under transitions: the condition
 under which a card goes from the stage to --to. It refuses a line the page does not hold.
 
-For delete, name each incoming edge with --route: order:PREVIOUS must go to the next
-surviving stage, return:SOURCE redirects feedback-to, answer:SOURCE:RESULT redirects
-a call result, and result:SOURCE:LABEL redirects a transition. --hand names the stage
-taking over the deleted hand-off, or none. Example: delete demo build --route
-order:scope=verify --route return:verify=scope --hand none. Writing needs Node.js 20.19.6 or later.
+Link sets the stage to open a card in the --to workflow and admits it on the receiving page.
+It adds a hands-to sentence and defaults to no wait. Use unlink before changing targets.
+Use --wait with --on for each answer and --with for each input, as for call.
+
+Use workflow-title to change the heading and any existing title field. purpose replaces the
+text beneath the heading (use --text "" to clear it). openers replaces the opener
+list and updates manual dispatch where the workflow has an on block.
+Use result to add or redirect a label. Use --end for the terminal stage or --none to
+remove a named line. For a waiting call, use the receiver's result names.
+Use return-to to change a return destination while keeping its custom instructions.
+
+Delete needs --hand even without a hand-off. Use --hand none to drop it or when
+there is none. A surviving stage without a hand-off can take it and its inputs.
+Keep the initial and terminal stages. Give --route KEY=STAGE for each incoming line.
+  order:PREVIOUS is required even with named results. It must go to the stage
+    immediately after the deleted one. To skip a stage, change a named line instead.
+  return:SOURCE redirects feedback-to to an earlier stage.
+  answer:SOURCE:RESULT redirects an on-result pair RESULT=deleted-stage to an
+    earlier stage of the caller. RESULT=next follows order and needs no answer route.
+  result:SOURCE:LABEL redirects a named transition.
+Example with scope, build and verify in order, where verify returns to build:
+  de flow delete demo build --route order:scope=verify --route return:verify=scope --hand none
 
 The check command also reports a hand-off whose --to workflow does not exist; whose --to workflow
 has a --from holding neither <workflow>/<stage> of the caller nor any; whose --on names a result
@@ -120,14 +146,17 @@ and skills and call writes a stage's with; link, unlink and delete also update o
 workflow's description.
 
 The commands that edit a page send its original text to the shared writer and prepare every
-changed page before replacing it. The writer accepts the version 5 grammar for edits, including
-a map for a declared end field. Link replaces the caller first; unlink and
-delete replace the called page first. If the process dies between renames, repeat the command
+changed page before replacing it. Writing needs Node.js 20.19.6 or later. The end field
+can hold text or a map. Link replaces the caller first. Both unlink and delete
+replace the called page first. If the process dies between renames, repeat the command
 to finish the pair. A caller whose target admits any can still pass check between renames. Each field loop sets is
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
-stage's section. set, io, call and branch write fields only. Names are lower case letters, digits and hyphens.
-A command given the same arguments again changes nothing, except the two that create something,
-which refuse a name that exists.
+stage's section. set, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
+In a hands-to line, call and link correct the first whole wait sentence and remove repeats.
+unlink and call --none remove those sentences. Other wording stays in place.
+Names are lower case letters, digits and hyphens.
+Use a new workflow name for add or make and a new stage name for stage add or insert.
+A second delete refuses the missing stage.
 
 Exit codes:
   0  done: a listing printed, a page written or already holding it, or check printed ok
@@ -135,7 +164,8 @@ Exit codes:
   2 a page holds a line the reader does not know (file, line number and line go to stderr,
     nothing else is printed) or cannot be read; also a bad name or option, a name that exists
     or does not, a stage with no section, a page that cannot be written, check of no such
-    workflow, a root that is not a folder: one line on stderr and nothing written.
+    workflow, a root that is not a folder: one line on stderr.
+  3  apply found a changed base. Read the pages again before retrying.
 """
 
 SECTIONS = ("defaults", "states", "transitions")
@@ -585,6 +615,13 @@ def flow_show(plugin_root, args):
 
 
 class Refuse(Exception):
+    def __init__(self, message, kind="other", index=None):
+        super().__init__(message)
+        self.kind = kind
+        self.index = index
+
+
+class Stale(Refuse):
     pass
 
 
@@ -595,10 +632,15 @@ FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 CLAUSE = re.compile(r"- \*\*([a-z-]+):\*\* (.*)")
 STAGE_HEADING = re.compile(r"### `([^`]+)`[ \t]*")
 USAGE = {
+    "workflow-title": "usage: de flow workflow-title <workflow> --text <title> [root]",
+    "purpose": "usage: de flow purpose <workflow> --text <text> [root]",
+    "openers": "usage: de flow openers <workflow> (--from <who> ... | --none) [root]",
+    "result": "usage: de flow result <workflow> <stage> --label <result> (--to <stage> | --end | --none) [root]",
+    "return-to": "usage: de flow return-to <workflow> <stage> --to <earlier-stage> [root]",
     "make": "usage: de flow make <workflow> <first-stage> --title <text> --first-title <text> [root]",
     "title": "usage: de flow title <workflow> <stage> --text <title> [root]",
     "how": "usage: de flow how <workflow> <stage> --text <instructions> [root]",
-    "link": "usage: de flow link <workflow> <stage> --to <workflow> [--wait|--no-wait] [root]",
+    "link": "usage: de flow link <workflow> <stage> --to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [root]",
     "unlink": "usage: de flow unlink <workflow> <stage> [root]",
     "insert": "usage: de flow insert <workflow> <stage> --after <stage> --reach <source>=<result> ... [root]",
     "delete": "usage: de flow delete <workflow> <stage> --route <incoming>=<destination> ... --hand <replacement-stage|none> [root]",
@@ -655,16 +697,27 @@ def check_name(value, what):
         raise Refuse(f"{what} {quote(value)} does not match [a-z0-9][a-z0-9-]*[a-z0-9]")
 
 
+def refusal(error, kind, index=None):
+    message = " ".join(str(error).split())
+    if os.environ.get("DE_FLOW_REFUSAL") == "json":
+        print(json.dumps(dict(kind=kind, message=message, index=index)), file=sys.stderr)
+    else:
+        print(message, file=sys.stderr)
+
+
 def guarded(command):
     def run(plugin_root, args):
         try:
             return command(args)
+        except Stale as error:
+            print(str(error), file=sys.stderr)
+            return 3
         except Refuse as error:
-            print(" ".join(str(error).split()), file=sys.stderr)
+            refusal(error, error.kind, error.index)
         except PageError as error:
             print(" ".join(str(error).split()), file=sys.stderr)
         except (OSError, UnicodeError, subprocess.SubprocessError) as error:
-            print(" ".join(f"cannot do it: {error}".split()), file=sys.stderr)
+            refusal(error, "locked" if isinstance(error, PermissionError) else "other")
         return 2
     return run
 
@@ -723,11 +776,25 @@ def is_opener(who):
             or bool(slash and NAME.fullmatch(workflow) and NAME.fullmatch(stage)))
 
 
+@contextmanager
+def project_lock(root):
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
 
 def flow_edit(kind, positional, options, actions, root_index=2):
     name = positional[0]
     check_name(name, "workflow name")
     root = root_folder(positional[root_index] if len(positional) > root_index else ".")
+    with project_lock(root):
+        return edit_locked(root, name, kind, positional, options, actions, root_index)
+
+
+def edit_locked(root, name, kind, positional, options, actions, root_index):
     pages = {}
     def load(workflow):
         check_name(workflow, "workflow name")
@@ -747,23 +814,46 @@ def flow_edit(kind, positional, options, actions, root_index=2):
         if root_index == 2:
             check_name(positional[1], "stage name")
             action["stage"] = positional[1]
-    if kind in ("link", "unlink", "delete") and raw is not None:
+    if kind in ("link", "unlink", "delete", "result") and raw is not None:
         data = parse_page(raw.replace("\r\n", "\n"), f"docs/{name}/README.md")
         state = next((s for s in data[1]["states"] if s["name"] == positional[1]), {}) if data else {}
         old = state.get("calls")
-        target = options.get("--to")
+        target = options.get("--to") if kind == "link" else None
+        if kind == "result":
+            if "--end" in options:
+                end = next((s["name"] for s in data[1]["states"] if s.get("terminal")), None)
+                if not end:
+                    raise Refuse("no terminal stage")
+                actions[0]["to"] = end
+            if not state.get("wait"):
+                old = None
         if old and target and old != target:
             raise Refuse("unlink the current hand-off before linking a different workflow")
         if old or target:
             load(old or target)
+    changed = written_pages(pages, actions)
+    caller = f"docs/{name}/README.md"
+    ordered = sorted(changed, key=lambda key: key != caller if kind == "link" else key == caller)
+    try:
+        publish(root, pages, changed, ordered)
+    except Stale as error:
+        raise Refuse(str(error)) from error
+    return 0
+
+
+def written_pages(pages, actions):
     path = Path(__file__).resolve().parents[1] / "workflow-core/writer/cli.mjs"
     try:
-        proc = subprocess.run(["node", str(path)], input=json.dumps(dict(pages=pages, actions=actions)),
+        proc = subprocess.run(["node", str(path), "--json-errors"], input=json.dumps(dict(pages=pages, actions=actions)),
                               capture_output=True, text=True, encoding="utf-8")
     except FileNotFoundError:
-        raise Refuse("writing workflow pages needs Node.js 20.19.6 or later")
+        raise Refuse("writing workflow pages needs Node.js 20.19.6 or later", "node")
     if proc.returncode:
-        raise Refuse(re.sub(r"^\d+: ", "", proc.stderr) or "the workflow writer failed")
+        try:
+            error = json.loads(proc.stderr)
+        except ValueError:
+            raise Refuse("the workflow writer failed")
+        raise Refuse(error["message"], error["kind"], error.get("index"))
     try:
         result = json.loads(proc.stdout)
     except ValueError:
@@ -774,9 +864,112 @@ def flow_edit(kind, positional, options, actions, root_index=2):
     for key, value in changed.items():
         if key not in pages or not isinstance(value, str) or not parse_page(value.replace("\r\n", "\n"), key):
             raise Refuse("invalid page from the workflow writer")
-    caller = f"docs/{name}/README.md"
-    ordered = sorted(changed, key=lambda key: key != caller if kind == "link" else key == caller)
-    publish(root, pages, changed, ordered)
+    return changed
+
+
+def action_schema():
+    schema = Path(__file__).resolve().parents[1] / "workflow-core/writer/actions.json"
+    return json.loads(schema.read_text(encoding="utf-8"))
+
+
+def apply_help():
+    print("""Usage: de flow apply [root] < request.json
+Send one JSON object on stdin. root defaults to the current project.
+{"base":{"docs/sample/README.md":"<sha256>"},"actions":[{"kind":"title","workflow":"sample","stage":"start","text":"Begin"}]}
+base maps every page read or changed, including receivers, to its current lowercase
+SHA-256 hex digest (shasum -a 256 FILE), or null if absent. Actions run in order.
+Use workflow and stage names as IDs. Each action needs "kind" plus the fields
+below. ? marks an optional key. The command in parentheses performs that edit.
+Use lowercase letters, digits and hyphens for IDs, at least two characters,
+beginning and ending with a letter or digit. Use an earlier stage for returns.
+""")
+    for kind, spec in action_schema().items():
+        fields = ", ".join(f"{key}: {value}" for key, value in spec["fields"].items())
+        print(f"  {kind} ({spec['command']})  {fields}")
+    print("""
+Use a terminal stage name for the end. For call, set to or set none to true.
+With wait true, on is a list like ["OK=next","RETRY=start"]. Use openers with
+from [] to clear the list. How takes the full instructions, including any
+- **Inputs:**, - **Outputs:**, - **Good:** and - **Bad:** lines.
+For delete, give routes like {"order:plan":"verify","return:verify":"plan"}.
+See de flow --help for the other route keys and hand-off rules.
+Example in a project without a sample workflow:
+
+  printf '%s\\n' '{"base":{"docs/sample/README.md":null},"actions":[{"kind":"add","workflow":"sample"}]}' | de flow apply
+
+Exit 0 saved (no stdout), 2 refused, 3 stale base (read the pages again).
+Set DE_FLOW_REFUSAL=json for structured writer errors on stderr with a zero-based
+action index when available.""")
+
+
+@guarded
+def flow_apply(args):
+    if args in (["--help"], ["-h"]):
+        apply_help()
+        return 0
+    if len(args) > 1:
+        raise Refuse("usage: de flow apply [root]")
+    root = root_folder(args[0] if args else ".").resolve()
+    try:
+        request = json.load(sys.stdin)
+    except ValueError as error:
+        raise Refuse("invalid edit request") from error
+    if not isinstance(request, dict) or not isinstance(request.get("base"), dict) or not isinstance(request.get("actions"), list):
+        raise Refuse("expected base and actions")
+    schema = action_schema()
+    for index, action in enumerate(request["actions"]):
+        kind = action.get("kind") if isinstance(action, dict) else None
+        if not isinstance(kind, str) or kind not in schema:
+            raise Refuse(f"{index}: unknown action", index=index)
+        fields = {field.rstrip("?") for field in schema[kind]["fields"]}
+        for key in action:
+            if key != "kind" and key not in fields:
+                raise Refuse(f"{index}: unknown field {key} for {kind}", index=index)
+    with project_lock(root):
+        pages = {}
+        for key, digest in request["base"].items():
+            if not re.fullmatch(r"docs/[a-z0-9][a-z0-9-]*[a-z0-9]/README\.md", key):
+                raise Refuse("invalid workflow page path")
+            path = root / key
+            if path.resolve() != path:
+                raise Refuse("workflow page path contains a symbolic link")
+            if digest is not None and not (isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)):
+                raise Refuse("invalid base digest")
+            try:
+                raw = path.read_bytes()
+            except FileNotFoundError:
+                raw = None
+            if (hashlib.sha256(raw).hexdigest() if raw is not None else None) != digest:
+                raise Stale(f"{key} changed")
+            pages[key] = raw.decode("utf-8") if raw is not None else None
+        changed = written_pages(pages, request["actions"])
+        # Respect each hand-off's publication order across the whole batch.
+        prerequisites = {key: set() for key in changed}
+        for key in changed:
+            def calls(text):
+                data = parse_page(text.replace("\r\n", "\n"), key) if text else None
+                return {s["calls"] for s in data[1]["states"] if s.get("calls")} if data else set()
+            before, after = calls(pages[key]), calls(changed[key])
+            for flow in before ^ after:
+                target = f"docs/{flow}/README.md"
+                if target in changed:
+                    first, last = (key, target) if flow in after else (target, key)
+                    prerequisites[last].add(first)
+        ordered = []
+        while prerequisites:
+            ready = [key for key, dependencies in prerequisites.items() if dependencies.issubset(ordered)]
+            if not ready:
+                # Follow outstanding dependencies until we enter a cycle.
+                trail = []
+                key = min(prerequisites)
+                while key not in trail:
+                    trail.append(key)
+                    key = min(prerequisites[key].intersection(prerequisites))
+                ready = [min(trail[trail.index(key):])]
+            ordered.extend(ready)
+            for key in ready:
+                del prerequisites[key]
+        publish(root, pages, changed, ordered)
     return 0
 
 
@@ -816,21 +1009,19 @@ def publish(root, pages, changed, ordered):
             if len(ordered) > 1 and pages[key] is not None:
                 backups[key] = temporary(path, pages[key], mode)
         if any(current(root / key) != before for key, before in pages.items()):
-            raise Refuse("a workflow page changed while preparing the edit")
+            raise Stale("a workflow page changed while preparing the edit")
         for key in ordered:
             os.replace(staged[key], root / key)
             installed.append(key)
     except OSError as error:
-        if installed:
-            key = installed[0]
+        for key in reversed(installed):
             path = root / key
-            if current(path) == changed[key]:
-                if key in backups:
-                    os.replace(backups[key], path)
-                else:
-                    path.unlink()
-                raise Refuse(f"could not replace the second page; restored {key}: {error}")
-            raise Refuse(f"could not replace the second page; {key} was edited again and was preserved")
+            if current(path) != changed[key]:
+                continue
+            if key in backups:
+                os.replace(backups[key], path)
+            else:
+                path.unlink()
         raise
     finally:
         for path in [*staged.values(), *backups.values()]:
@@ -994,7 +1185,12 @@ EDIT_OPTIONS = {
     "make": (("--title", "--first-title"), (), ()),
     "title": (("--text",), (), ()),
     "how": (("--text",), (), ()),
-    "link": (("--to",), (), ("--wait", "--no-wait")),
+    "workflow-title": (("--text",), (), ()),
+    "purpose": (("--text",), (), ()),
+    "openers": ((), ("--from",), ("--none",)),
+    "result": (("--label", "--to"), (), ("--end", "--none")),
+    "return-to": (("--to",), (), ()),
+    "link": (("--to",), ("--on", "--with"), ("--wait", "--no-wait")),
     "unlink": ((), (), ()),
     "insert": (("--after",), ("--reach",), ()),
     "delete": (("--hand",), ("--route",), ()),
@@ -1005,13 +1201,28 @@ def new_edit(kind):
     @guarded
     def run(args):
         opts, repeated, flags = EDIT_OPTIONS[kind]
-        options, pos = parse_args(args, USAGE[kind], opts, 2, 3, repeated=repeated, flags=flags)
+        count = 1 if kind in ("workflow-title", "purpose", "openers") else 2
+        options, pos = parse_args(args, USAGE[kind], opts, count, count + 1, repeated=repeated, flags=flags)
         def required(key):
             if key not in options or not options[key].strip():
                 raise Refuse(USAGE[kind])
             return options[key]
         action = {"kind": kind}
-        if kind in ("how", "title"):
+        if kind == "openers":
+            if ("--none" in options) == ("--from" in options):
+                raise Refuse(USAGE[kind])
+            action["from"] = options.get("--from", [])
+        elif kind == "result":
+            if sum(key in options for key in ("--to", "--end", "--none")) != 1:
+                raise Refuse(USAGE[kind])
+            action.update(label=required("--label"), to=options.get("--to"))
+        elif kind == "return-to":
+            action["to"] = required("--to")
+        elif kind == "purpose":
+            if "--text" not in options:
+                raise Refuse(USAGE[kind])
+            action["text"] = options["--text"]
+        elif kind in ("how", "title", "workflow-title"):
             action["text"] = required("--text") if kind == "how" else one_line_text(required("--text"), "--text")
         elif kind == "make":
             action.update(title=one_line_text(required("--title"), "--title"),
@@ -1020,6 +1231,16 @@ def new_edit(kind):
             if "--wait" in options and "--no-wait" in options:
                 raise Refuse(USAGE[kind])
             action.update(to=required("--to"), wait="--wait" in options)
+            if "--on" in options:
+                action["on"] = options["--on"]
+            if "--with" in options:
+                passed = {}
+                for pair in options["--with"]:
+                    key, sep, value = pair.partition("=")
+                    if not sep or not FIELD_NAME.fullmatch(key) or key in passed:
+                        raise Refuse(USAGE[kind])
+                    passed[key] = value
+                action["with"] = passed
         elif kind == "insert":
             action.update(after=required("--after"), reach=[])
             for pair in options.get("--reach", []):
@@ -1035,7 +1256,7 @@ def new_edit(kind):
                 if not sep or incoming in action["routes"]:
                     raise Refuse(USAGE[kind])
                 action["routes"][incoming] = destination
-        return flow_edit(kind, pos, options, [action])
+        return flow_edit(kind, pos, options, [action], count)
     return run
 
 
@@ -1155,9 +1376,13 @@ def flow_route(args):
     check_name(stage, "stage name")
     root = root_folder(positional[2] if len(positional) > 2 else ".")
     relative = f"docs/{name}/README.md"
-    parsed = parse_page((root / relative).read_bytes().decode("utf-8").replace("\r\n", "\n"), relative)
+    try:
+        raw = (root / relative).read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        raise Refuse(f"no workflow {name} under docs/")
+    parsed = parse_page(raw.decode("utf-8").replace("\r\n", "\n"), relative)
     if parsed is None:
-        raise Refuse(f"{relative} is not a workflow page")
+        raise Refuse(f"{relative} is not a workflow page: no stages block")
     states = parsed[1]["states"]
     names = [state["name"] for state in states]
     if stage not in names:
@@ -1170,6 +1395,20 @@ def flow_route(args):
     if not found:
         print(NO_ROUTES)
     return 0
+
+
+def wrong_hand_off(root, target, text):
+    if not target or target not in re.split(r"[^A-Za-z0-9_-]+", text):
+        return True
+    for name in re.findall(r"`([^`]+)`", text):
+        if name == target or not NAME.fullmatch(name):
+            continue
+        folder = root / "docs" / name
+        if folder.is_symlink() or (folder / "README.md").is_symlink():
+            continue
+        if called_page(root, name)[1] is None:
+            return True
+    return False
 
 
 def problems_of(root, name):
@@ -1207,6 +1446,9 @@ def problems_of(root, name):
             out.append(f"{relative}: stage {stage} has more than one ### section")
         for span in sections.get(stage, [])[:1]:
             for i in range(span[0] + 1, span[1]):
+                if not inside[i] and lines[i].startswith("- **hands to:** "):
+                    if wrong_hand_off(root, state.get("calls"), lines[i].partition(":** ")[2]):
+                        out.append(f"{relative}: stage {stage}: check the hand-off text, it may name another workflow")
                 match = None if inside[i] else CLAUSE.fullmatch(lines[i].rstrip("\n"))
                 if match and match[1] in LOOP_KEYS:
                     found_clauses.setdefault(match[1], []).append(match[2])

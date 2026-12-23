@@ -25,7 +25,7 @@ export type FlowWorkflow = {
   load?: unknown[]; on?: Record<string, unknown>; inputs?: Record<string, unknown>; outputs?: Record<string, unknown>; end?: FlowEnd; defaults?: Record<string, unknown>;
 };
 export type FlowSkill = { name: string; if?: string };
-export type FlowRefusal = 'no-line' | 'clauses' | 'taken' | 'gone' | 'forward' | 'locked' | 'other';
+export type FlowRefusal = 'no-line' | 'clauses' | 'taken' | 'gone' | 'forward' | 'locked' | 'node' | 'other';
 
 type Target = { workflow: string; stage: string };
 export type FlowAction =

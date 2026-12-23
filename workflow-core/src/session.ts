@@ -132,6 +132,7 @@ export function nameError(name: string, taken: string[], what: '流程' | '步�
 
 function refusalWords(kind: FlowRefusal, action: FlowAction): string {
   const page = pageOf(action.workflow);
+  if (kind === 'node') return '存檔需要 Node.js 20.19.6 或更新版本。';
   if (kind === 'no-line') return '這一步沒有回頭的線。先選不過時回到哪，再存一次。';
   if (kind === 'clauses') return `${page} 裡這一步的回頭規則寫重複了或放錯了位置。頁面要先修好，再存一次。`;
   if (kind === 'taken') return '這個代號不能用，或已經有了。復原這一項，換一個代號。';

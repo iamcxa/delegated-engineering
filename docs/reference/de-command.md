@@ -162,6 +162,7 @@ Holds: arguments and exit code pass through (`test_bp_runs_blueprint_with_its_ar
 The dev and review skills call `route` before a stage dispatch. People and agents can run the commands below. The Paseo workflow editor uses the commands for the edits it offers.
 
 ```
+de flow apply [root]
 de flow show [--json] [--keep-going] [workflow | root]
 de flow add <name> [root]
 de flow stage add <workflow> <stage> [--after <stage>] [root]
@@ -174,7 +175,12 @@ de flow branch <workflow> <stage> --to <stage> --if <text> [root]
 de flow make <workflow> <first-stage> --title <text> --first-title <text> [root]
 de flow title <workflow> <stage> --text <title> [root]
 de flow how <workflow> <stage> --text <instructions> [root]
-de flow link <workflow> <stage> --to <workflow> [--wait|--no-wait] [root]
+de flow workflow-title <workflow> --text <title> [root]
+de flow purpose <workflow> --text <text> [root]
+de flow openers <workflow> (--from <who> ... | --none) [root]
+de flow return-to <workflow> <stage> --to <earlier-stage> [root]
+de flow result <workflow> <stage> --label <result> (--to <stage> | --end | --none) [root]
+de flow link <workflow> <stage> --to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [root]
 de flow unlink <workflow> <stage> [root]
 de flow insert <workflow> <stage> --after <stage> --reach <source>=<result> ... [root]
 de flow delete <workflow> <stage> --route <incoming>=<destination> ... --hand <replacement-stage|none> [root]
@@ -182,15 +188,32 @@ de flow check <workflow> [root]
 de flow route <workflow> <stage> [root]
 ```
 
-Writing a workflow page requires Node.js 20.19.6 or later. The writer ships with the plugin and uses only Node's standard library. It follows the version 5 page grammar, including a mapping for a declared `end:` field. `show`, `check` and `route` run with Python alone.
+Writing a workflow page requires Node.js 20.19.6 or later. The writer ships with the plugin and uses only Node's standard library. The `end:` field accepts a map or plain text such as `end: archived`. `show`, `check` and `route` run with Python alone.
 
 `make` names the first stage and gives both the workflow and that stage a title. `title` sets an existing stage's title. `how` replaces its instructions and retains its loop and hand-off clauses. `insert` redirects each named result onto the new stage. For example, `--reach build=READY` selects the transition from build labelled READY.
 
-`link` writes the caller fields, its hand-off sentence and the receiver's opener lists, including a repeated declaration under `on.workflow_call.from`. `unlink` removes the hand-off. `delete` takes one `--route KEY=STAGE` per incoming route. Use `order:PREVIOUS` for the preceding stage, `result:SOURCE:LABEL` for a transition, `return:SOURCE` for feedback, and `answer:SOURCE:RESULT` for a call result. The order destination must be the next surviving stage. `--hand STAGE` transfers a deleted hand-off and `--hand none` drops it.
+`workflow-title` updates the heading and an existing title field. `purpose` replaces the text under that heading. Use `--text ""` to clear it. `openers` replaces the opener list, including manual dispatch when the page has an `on` block. Use `--none` to clear the list.
 
-The command prepares the pages, rereads its inputs and then replaces each README. If replacing the second page fails, it restores the first while it still matches the edit. A process killed between replacements leaves the caller calling without its named admission. Repeat the command to finish. Checking the caller reports the missing admission unless the receiver admits `any`.
+`result` adds or redirects a named line. `--end` selects the terminal stage and `--none` removes the named line. For a waiting call, a declared answer updates `on-result`. When the first named transition would hide an implied pass to the next step, the writer can preserve that destination as an explicit `PASSED` line. `return-to` redirects a return while preserving its custom instructions.
 
-Exit codes: 0 done, 1 `check` found a problem, 2 refused, cannot read or write, or wrong arguments. Run `de flow --help` for command usage.
+Use `how` with the whole instruction text for a step, including the `- **Inputs:**`, `- **Outputs:**`, `- **Good:**` and `- **Bad:**` lines. The writer retains working clauses separately.
+
+`add` and `make` require a new workflow name. `stage add` and `insert` require a new stage name. `delete` refuses a missing, initial or terminal stage.
+
+`link` sets the caller's hand-off, writes its hands-to sentence and admits the caller in the receiver's opener lists, including `on.workflow_call.from` when the page uses `on`. It defaults to no wait. Supply answers with `--wait --on RESULT=stage` and inputs with `--with key=text`. Use `unlink` before switching targets. It removes the call, its inputs and sentence, and the corresponding admission.
+
+`delete` always requires `--hand`. Use `--hand none` to drop the hand-off or when there is none. A surviving stage without a call can take it over, including its `with` inputs. Give one `--route KEY=STAGE` per incoming line.
+
+- `order:PREVIOUS` is required even when the predecessor has named results. Its destination must be the deleted stage's immediate successor.
+- `result:SOURCE:LABEL` redirects a named transition.
+- `return:SOURCE` redirects `feedback-to` to an earlier stage.
+- `answer:SOURCE:RESULT` redirects a waiting call's explicit `RESULT=deleted-stage` to an earlier stage of the caller. `RESULT=next` follows the stage order automatically.
+
+`apply` reads a JSON object from stdin. Its `base` maps each participating README path to the lowercase SHA-256 of its bytes, or null for a new page. Its `actions` are applied in order. Include both pages of a hand-off. The editor saves a batch with this command. Run `de flow apply --help` for the fields of every action and a working example.
+
+The command prepares all changed pages and rereads its inputs before replacing each README. A link replaces the caller first. Unlink and delete replace the receiver first. If a later replacement fails, the command rolls back earlier replacements that still match the edit. A process killed between replacements can leave a partial hand-off. Repeat the individual command to finish. Checking the caller reports the missing admission unless the receiver admits `any`.
+
+Exit codes are 0 for success, 1 for problems found by `check`, 2 for refusal or a read or write error, and 3 for a stale `apply` base. Read the pages again after a stale base.
 
 `view` opens a self-contained local HTML page. Select a step to read its return destination. Use `--out` to choose the file and `--no-open` to skip launching the browser.
 
@@ -198,7 +221,7 @@ Exit codes: 0 done, 1 `check` found a problem, 2 refused, cannot read or write, 
 
 `set` writes a stage's `description` (one line), its whole `skills` list in the order given (`<name>=<condition>` writes the skill with its `if`; `--no-skills` removes the list), its gate (`--gate` writes `gate: true`, `--no-gate` removes the line), and its condition (`--if` writes it, `--no-if` removes it). `loop --none` removes a stage's `feedback-to`, `rounds` and `on-limit`, a `tell` field it stores, and their clause bullets in the stage's section. `call --with key=text`, once per key, states the whole `with` map of the stage; `--no-with` removes it; with neither it is left as it is, and `--none` removes it with the hand-off. `branch` writes the `label` of a line the page already holds under `transitions` and refuses a line it does not hold. These edits change nothing when given the same arguments again, and exit 2 with nothing written for a workflow, stage or line that does not exist, an empty text or one with a line break, or two options that contradict each other.
 
-`show --json` prints `{"workflows": [{"name", "path", "stages", "lines"}]}`; when a single workflow is selected the object also carries `"schema": 1`; a workflow whose page has `stages: defaults:` also carries that map as `"defaults"`. A stage with `feedback-to` whose section holds a `- **feedback-to:**` bullet also carries `"tell"`, the sentence of that bullet after its leading value (the whole bullet text when it leads with no value); a stage without the bullet gets no `tell` from its section, and neither does one whose bullet is exactly the sentence `loop --back-to` writes when no `--tell` was given. A stage may also store a field of its own named `tell`. Text output prints it as any other field. `--json` without `--keep-going` prints that stored field as it is, of whatever type, and the bullet's sentence only when the stage stores none, so there `tell` can be either. `--json --keep-going` leaves the stored field out: a stage's `tell` is then the bullet's sentence or absent. With `--keep-going`, a page the reader refuses, or one that cannot be opened or decoded, does not stop the listing: the other workflows are printed as without the flag, the exit code is 0, and that page is named with the line `show` prints for it without the flag, in `--json` as a top-level `"unreadable": [{"path", "line"}]` (empty when every page reads) and in text on stderr. Without `--keep-going` such a page still exits 2 with nothing on stdout. The text output prints each stage's own fields and never the extracted `tell`. The Paseo plugin's workflow editor panel calls `de flow show --json --keep-going`, `de flow check`, `add`, `stage add`, `set`, `loop`, `io`, `call` and `branch`, one command per action. A `[root]` that is not a folder exits 2. An argument that is not a folder but names a page `docs/<workflow>/README.md` under the current folder lists that workflow alone. The fields `io` writes are keys of the workflow object, and those `call` writes are keys of the stage.
+`show --json` prints `{"workflows": [{"name", "path", "stages", "lines"}]}`; when a single workflow is selected the object also carries `"schema": 1`; a workflow whose page has `stages: defaults:` also carries that map as `"defaults"`. A stage with `feedback-to` whose section holds a `- **feedback-to:**` bullet also carries `"tell"`, the sentence of that bullet after its leading value (the whole bullet text when it leads with no value); a stage without the bullet gets no `tell` from its section, and neither does one whose bullet is exactly the sentence `loop --back-to` writes when no `--tell` was given. A stage may also store a field of its own named `tell`. Text output prints it as any other field. `--json` without `--keep-going` prints that stored field as it is, of whatever type, and the bullet's sentence only when the stage stores none, so there `tell` can be either. `--json --keep-going` leaves the stored field out: a stage's `tell` is then the bullet's sentence or absent. With `--keep-going`, a page the reader refuses, or one that cannot be opened or decoded, does not stop the listing: the other workflows are printed as without the flag, the exit code is 0, and that page is named with the line `show` prints for it without the flag, in `--json` as a top-level `"unreadable": [{"path", "line"}]` (empty when every page reads) and in text on stderr. Without `--keep-going` such a page still exits 2 with nothing on stdout. The text output prints each stage's own fields and never the extracted `tell`. A `[root]` that is not a folder exits 2. An argument that is not a folder but names a page `docs/<workflow>/README.md` under the current folder lists that workflow alone. The fields `io` writes are keys of the workflow object, and those `call` writes are keys of the stage.
 
 Holds (`scripts.test_de_flow`): with one refused page among three, `--keep-going` lists the other two as a project without that page lists them and names the refused page with its line, and does the same for a page with no read permission and for one that is not UTF-8; the text output and `--json` keep a stage's own `tell` field, text or number, beside a written bullet, while `--json --keep-going` carries the bullet's sentence; with `--keep-going` a stored `tell` field, text or number, is left out when there is no bullet or only the bullet `--back-to` writes, and a written bullet is carried; a `--tell` text is carried as `tell`, a second one replaces it, a bullet edited by hand is carried as found, and a stage with no bullet, or with the bullet `--back-to` writes by itself, has none; the usage line printed for a wrong option names `--keep-going` only when that option was given; a root that is a file or does not exist exits 2 (`test_show_refuses_a_root_that_is_not_a_folder`); a page with every field of `io` and `call`, rebuilt by commands from what `show --json` prints, has the same bytes (`test_a_page_with_every_field_replays_to_the_same_bytes`); each bad hand-off is one line of `check` (`test_check_prints_one_line_for_each_bad_hand_off`); a field that is not flat is refused (`test_fields_that_are_not_flat_are_refused`); `set`, `loop --none`, `call --with` and `branch` write what they are given on copies of the dev and review pages with editor fixture front matter, change nothing on a second run, restore the shipped bytes when given the shipped values, and write nothing when refused (`FlowStageFields`).
 
@@ -237,7 +260,7 @@ Holds (`scripts/test_de_watch.py`): the tick and status judge the same cards sto
 When a review rejects a stage's work, it returns to an earlier stage. These fields say where it goes, how many returns are allowed, and what happens when they run out. An entry marked "(not yet accepted by `de flow`)" is not yet in `de flow`; the test in `scripts/test_loop_standard.py` leaves it out of the comparison until `de flow` accepts it.
 
 - `feedback-to`: the stage the work returns to. That stage's builder does the returned work.
-- `rounds`: the number of returns allowed before `on-limit` applies.
+- `rounds`: the number of returns allowed before `on-limit` applies. Use a positive integer. Both `0` and `2.0` are invalid.
 - `on-limit`: what happens when the returns are used up. Values:
   - `ask`: the first officer asks the Captain and waits for his answer.
   - `rethink`: the first officer answers PROTOCOL 10's three questions on the card, then does one of: one last return on findings that each name their fix, back to `scope` to re-align, a question (the council first, PROTOCOL 12), or closing the card as rejected.
@@ -245,7 +268,7 @@ When a review rejects a stage's work, it returns to an earlier stage. These fiel
 
 ## A workflow's input, output and hand-offs
 
-A workflow says what it takes in and what it hands back, and a stage may hand its work to another workflow. `de flow io` writes the first four fields, at the top level of the page's front matter; `de flow call` writes the other three, on the stage. To update both ends together, use `link`, `unlink`, or the `--hand` option of `delete`. Each field has one type, given in its entry: a text, `true` or `false`, or a list of texts in `[ ]`. A value of another type is refused, and so is a nested value or a list written one item per line.
+A workflow says what it takes in and what it hands back, and a stage may hand its work to another workflow. `de flow io` writes the first four fields, at the top level of the page's front matter; `de flow call` writes the hand-off fields on the stage, including the optional `with` input map. To update both ends together, use `link`, `unlink`, or the `--hand` option of `delete`. Each field has one type, given in its entry: a text, `true` or `false`, or a list of texts in `[ ]`. A value of another type is refused, and so is a nested value or a list written one item per line.
 
 - `input-carries` (list of texts): the card fields a new card must have when it is opened, each a name starting with a letter or `_`, then letters, digits, `_` or `-`. `de flow` records them and does not enforce them when a card is opened. `--carries ''` writes an empty list.
 - `input-from` (list of texts): who may open a card, each `<workflow>/<stage>`, `person`, `any`, or `outside: <name>`. `--from ''` exits 2.
@@ -271,7 +294,7 @@ Holds (`scripts.test_de_flow`, class `FlowPageKeys`): the nested blocks come out
 
 ## A stage's results
 
-`results` (list of texts, on a stage) names the results the stage's worker may report. `de flow` has no command that writes it: it is edited by hand. `route` takes each word's destination from the other fields, the first of these that has it: the stage's `on-result` when its call waits (`next` is the next stage); a transition from the stage labelled with the word; and for `PASSED` the next stage, unless a transition leaves the stage, and for `REJECTED` the `feedback-to` stage. A line that goes to the `feedback-to` stage also gives `on-limit`, and `rounds` when set, if the stage has `on-limit`. A listed word none of these routes is one line of `check`, and `route` prints that no route is defined for it. `check` refuses a line break in a result or transition label, and `route` escapes a break so each route stays on one physical line. A stage without `results` lists what its fields route: its `on-result` words, its transition labels, and `PASSED` and `REJECTED` when it has `feedback-to`.
+`results` (list of texts, on a stage) names the results the stage's worker may report. `result` updates an existing list when adding or removing a named line. `route` takes each word's destination from the other fields, the first of these that has it: the stage's `on-result` when its call waits (`next` is the next stage); a transition from the stage labelled with the word; and for `PASSED` the next stage, unless a transition leaves the stage, and for `REJECTED` the `feedback-to` stage. A line that goes to the `feedback-to` stage also gives `on-limit`, and `rounds` when set, if the stage has `on-limit`. A listed word none of these routes is one line of `check`, and `route` prints that no route is defined for it. `check` refuses a line break in a result or transition label, and `route` escapes a break so each route stays on one physical line. A stage without `results` lists what its fields route: its `on-result` words, its transition labels, and `PASSED` and `REJECTED` when it has `feedback-to`.
 
 Holds (`scripts.test_de_flow`, class `FlowRoute`): each source of a destination has its own test; a call that does not wait routes nothing; `on-result` wins over `feedback-to`; `check` refuses a word no field routes; a `results` that is not a list of texts, and an unknown workflow or stage, exit 2.
 
