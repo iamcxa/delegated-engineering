@@ -51,8 +51,8 @@ export async function walkRestored({browser,url,folder,out,check}){
     await frame.locator('[data-limit]').selectOption('ask');await save();
     await select('plan');await at('end').click();
     check(await side.getByRole('button',{name:/filed.*Development workflow/}).count()===1,'LOST 3: plan terminal hand-off is on End');
-    assert.equal(await side.getByText('How a card finishes',{exact:true}).count(),1);
-    assert.equal(await side.getByText('The last step hands to',{exact:true}).count(),1);
+    assert.equal(await side.getByText('How a plan finishes',{exact:true}).count(),1);
+    assert.equal(await side.getByText('The last stage hands to',{exact:true}).count(),1);
     await screenshots('last-hand');await side.getByRole('button',{name:/filed.*Development workflow/}).click();
     await openPart(frame,'describe');await field('describe').fill('Send the agreed plan.');await save();
     assert((await readFile(pagePath('plan'),'utf8')).includes('Send the agreed plan.'));
@@ -109,7 +109,7 @@ export async function walkRestored({browser,url,folder,out,check}){
     const demo=bytes.replace('    - name: build\n','    - name: build\n      steps:\n        - uses: example-hook\n          at: before\n          if: "approved"\n').replace('calls: "review"','calls: "missing-example"');
     await writeFile(pagePath('dev'),demo);await writeFile(join(folder,'.delegated-engineering.yaml'),'extensions:\n  dev: [example-hook]\n');
     await tab.reload();await stage('build');
-    check((await side.innerText()).includes('example-hook · On · Before the step · Runs only if approved'),'LOST 7: Paseo shows extension timing, condition and project setting');
+    check((await side.innerText()).includes('example-hook · On · Before the stage · Runs only if approved'),'LOST 7: Paseo shows extension timing, condition and project setting');
     await stage('review');await at('problems').click();
     await frame.locator('.drawer>div').filter({hasText:'missing-example'}).getByRole('button').first().click();
     check(await frame.locator('#step-link option:checked').innerText()==='missing-example (missing)' && await frame.locator('#step-link').evaluate(el=>el===el.ownerDocument.activeElement),'LOST 18: missing hand-off links to its named target in the menu');

@@ -27,7 +27,7 @@ export function reader({root,header,stage,wide,document,changes,restore,editable
     header.querySelector('select').value=key;
     for(const link of root.querySelectorAll('nav button'))link.setAttribute('aria-current',String(link.dataset.arg===key));
   };
-  header.innerHTML=`<div class="row"><button class="btn" data-act="back-text">${icon('chevron-left')}${esc(T('Back to {0}',stage.title))}</button><b></b>
+  header.innerHTML=`<div class="row"><button class="btn" data-act="back-text">${icon('chevron-left')}${esc(T('Return to {0}',stage.title))}</button><b></b>
     <select id="jump" aria-label="${T('Jump to')}">${rows.map(r=>`<option value="${r.key}">${esc(label(r))}</option>`).join('')}</select></div>`;
   if(typing && root.querySelector('.reading')){
     for(const tag of root.querySelectorAll('[data-mark]'))tag.hidden=!(tag.dataset.mark in changes);

@@ -9,7 +9,7 @@ import {compareSnapshots} from './compare.mjs';
 import {allWorkflows,freeId,layoutWorkflows} from './workflows.mjs';
 import css from './editor.css';
 import {canvas} from './canvas.mjs';
-import {cardOpeners,outsideName,ZH} from './words.mjs';
+import {cardOpeners,outsideName,english,ZH} from './words.mjs';
 import {stepPanel} from './step-panel.mjs';
 import {pathOf, workflowOf, carry} from './pages.mjs';
 import {batch, changedPages} from '../writer/actions.mjs';
@@ -19,7 +19,7 @@ const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const options = (items, current) => items.map(([key,label]) => `<option value="${esc(key)}" ${key === current ? 'selected' : ''}>${esc(label)}</option>`).join('');
 const button = (act, label, arg = '', disabled = false, style = '') => `<button class="btn ${style}" data-act="${act}" data-arg="${esc(arg)}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;
 const changeLabels = {
-  title:'Name',what:'What it does',how:'How it is done',ask:'Ask me before the card goes on',
+  title:'Name',what:'What it does',how:'How it is done',ask:'Gate: wait for your decision',
   call:'Hands to another workflow',results:'Where results go',from:'Who opens a card here',
   skills:'Skills',order:'Step order',purpose:'What it is for',description:'What it does',
   brings:'What a card must bring',inputs:'What a card must bring',on:'Who opens a card here',
@@ -33,7 +33,7 @@ const equal = (a,b) => printable(a) === printable(b);
 
 export function mountWorkflowEditor(element, host) {
   const frame = element.ownerDocument.createElement('iframe');
-  frame.title = 'Workflow editor';
+  frame.title = /^zh/i.test(host.language) && host.kind==='paseo'?ZH['Workflow editor']:'Workflow editor';
   frame.setAttribute('sandbox', 'allow-same-origin');
   frame.style.cssText = 'width:100%;height:100%;border:0;display:block;flex:1';
   element.replaceChildren(frame);
@@ -43,7 +43,8 @@ export function mountWorkflowEditor(element, host) {
   const $ = q => doc.querySelector(q);
   const phone = () => win.innerWidth < 760;
   const zh = host.kind === 'paseo' && /^zh/i.test(host.language);
-  const T = (key,...args) => (zh ? ZH[key] ?? key : key).replace(/\{(\d+)\}/g, (_,i) => args[i]);
+  let pages, issues, flow, models, unreadable;
+  const T = (key,...args) => (zh ? ZH[key] ?? key : english(key,flow)).replace(/\{(\d+)\}/g, (_,i) => args[i]);
   doc.documentElement.lang = zh ? 'zh-Hant' : 'en';
   const theme = win.matchMedia('(prefers-color-scheme: dark)');
   const color = () => {doc.documentElement.className = (host.kind === 'review' ? 'review ' : 'de ') + (theme.matches ? 'dark' : 'light');};
@@ -108,11 +109,11 @@ export function mountWorkflowEditor(element, host) {
     panel = !s ? null : s.startsWith('@') ? {t:({'@wf':'workflow','@start':'start','@end':'end'})[s]} : {t:'step',s};
     feedbackOpen=false;render();return true;
   };
-  let pages, issues, flow, models, unreadable;
+
   const locked = () => !!offered || busy || !!stale || uncertain || !host.canEdit;
   const stepName = id => id === 'end' ? T('End') : flow?.allSteps.find(s => s.id === id)?.title || id;
   const targets = excluded => [...(flow?.steps ?? []).filter(s => s.id !== excluded).map(s => [s.id,s.title]), ...(flow?.terminal ? [['end',T('End')]] : [])];
-  const flag = id => entries.some(({actions}) => actions.some(a => a.workflow === workflow && a.stage === id)) ? 'Edited, not saved' : '';
+  const flag = id => entries.some(({actions}) => actions.some(a => a.workflow === workflow && a.stage === id)) ? 'Not saved yet' : '';
   const canMake=host.kind==='paseo' && host.canEdit;
   function originalPages(){
     const initial={...base.pages};
@@ -272,7 +273,7 @@ export function mountWorkflowEditor(element, host) {
         (s.calls ? section(T('{0} gets its cards from this step. Who hands to it instead?',s.calls),`<select id="hand">${options([['',T('Choose')],['-',T('None: it gets no cards from here')],...flow.steps.filter(x=>x.id!==s.id&&!x.calls).map(x=>[x.id,x.title])],'')}</select>`) : '') +
         (mentions.length ? `<p class="warnrow">${zh?'這些步驟的文字仍提到它':'These steps still mention it'} · ${esc(mentions.map(x=>x.title).join(', '))}</p>` : '') + button('delete',T('Delete step'),' ',false,'dang');
     }
-    const fb = host.kind==='review' && host.onFeedback ? (composer && host.feedbackInRoom && !phone()?'':button('compose','Give feedback on this step')) : '';
+    const fb = host.kind==='review' && host.onFeedback ? (composer && host.feedbackInRoom && !phone()?'':button('compose','Give feedback on this stage')) : '';
     const cards=host.kind==='paseo' && s.cards?button('cards',T('Show the card'),s.id):'';
     return stepPanel({s,flow,models,panel,host,...writing(s),extensions:base.extensions?.[workflow]??(base.extensions?[]:undefined),
       locked:locked(),hostButtons:fb+cards,canUndo:removal?.key===formKey('undo'),
@@ -331,7 +332,10 @@ export function mountWorkflowEditor(element, host) {
   }
   const layoutMap = () => {
     const map = $('.flows');
-    if (map) layoutWorkflows(map);
+    if(map && map.dataset.width!==String(map.parentElement.clientWidth)){
+      layoutWorkflows(map);
+      map.dataset.width=map.parentElement.clientWidth;
+    }
   };
   const observer = new win.ResizeObserver(()=>{fitPanel();layoutMap();});
   observer.observe($('.cv'));
@@ -619,7 +623,7 @@ export function mountWorkflowEditor(element, host) {
       return;
     }
     if(el.hasAttribute('data-limit') && el.value)add(T('When it goes wrong'),[action('on-limit',{value:el.value})],workflow+'/'+panel.s+'/on-limit');
-    if(el.hasAttribute('data-gate'))add(T('Ask me before the card goes on'),[action('gate',{on:el.checked})],workflow+'/'+panel.s+'/gate');
+    if(el.hasAttribute('data-gate'))add(T('Gate: wait for your decision'),[action('gate',{on:el.checked})],workflow+'/'+panel.s+'/gate');
     if(el.hasAttribute('data-skills'))add(T('Skills'),[action('skills',{skills:el.value.split(',').map(s=>s.trim()).filter(Boolean).map(s=>{const [name,...rest]=s.split('=');return rest.length?{name,if:rest.join('=')}:{name};})})],workflow+'/'+panel.s+'/skills');
     if(el.dataset.result && el.value)add(el.dataset.result,[action('result',{label:el.dataset.result,to:target(el.value)})],workflow+'/'+panel.s+'/result/'+el.dataset.result);
   });
@@ -742,7 +746,7 @@ export function mountWorkflowEditor(element, host) {
     }else if(act==='unlink'){
       removePart(()=>linkTo(workflow,panel.s,''));return;
     }else if(act==='ask'){
-      add(T('Ask me before the card goes on'),[action('gate',{on:true})],formKey('gate'));return;
+      add(T('Gate: wait for your decision'),[action('gate',{on:true})],formKey('gate'));return;
     }else if(act==='unskill'){
       const skills=skillList();skills.splice(Number(arg),1);removePart(()=>setSkills(skills));return;
     }else if(act==='insert'){
@@ -775,7 +779,11 @@ export function mountWorkflowEditor(element, host) {
     render();
   });
   derive(); if(flow && !phone() && flow.steps.length) panel={t:'step',s:flow.steps[0].id};
-  const resize=()=>render();win.addEventListener('resize',resize);
+  const resize=()=>{
+    if($('.flows'))layoutMap();
+    else render();
+  };
+  win.addEventListener('resize',resize);
   render();
   if(host.loadSkills) element.ownerDocument.defaultView.requestAnimationFrame(()=>setTimeout(async()=>{
     if(destroyed)return;

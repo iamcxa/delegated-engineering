@@ -40,7 +40,9 @@ export function workflowOf(pages, workflow, marks = {}) {
   if(titleLine?.startsWith('"')) {try{title=JSON.parse(titleLine);}catch{title=undefined;}}
   else if(titleLine?.startsWith("'"))title=titleLine.slice(1,-1).replaceAll("''","'");
   const heading=spans.find(s=>/^# /.test(lines[s.start]));
-  return {...model, purpose:heading?lines.slice(heading.start+1,heading.end).join('\n').trim():'', title:title || (heading && lines[heading.start].slice(2).trim()) || workflow, allSteps, steps:allSteps.filter(s=>!s.terminal), terminal, from: model['input-from'] ?? [], results: model['output-results'] ?? []};
+  const noun=key=>header.find(line=>line.startsWith(key+':'))?.match(/:\s*["']?([a-zA-Z][a-zA-Z -]*?)["']?\s*$/)?.[1];
+  const entity=noun('entity-label')??'card',plural=noun('entity-label-plural')??entity+'s';
+  return {...model, entity,plural,purpose:heading?lines.slice(heading.start+1,heading.end).join('\n').trim():'', title:title || (heading && lines[heading.start].slice(2).trim()) || workflow, allSteps, steps:allSteps.filter(s=>!s.terminal), terminal, from: model['input-from'] ?? [], results: model['output-results'] ?? []};
 }
 const printable = v => JSON.stringify(v, (_,n)=>typeof n === 'bigint'?String(n):n);
 const same = (a,b) => printable(a) === printable(b);

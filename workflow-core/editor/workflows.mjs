@@ -56,7 +56,7 @@ export function allWorkflows(models,{T,esc,button,canMake,dirty}) {
   }
   function box(f) {
     const title = esc(models[f].title), links = [];
-    const tag = dirty.has(f) ? `<span class="tags"><span class="tag new">${T('Edited, not saved')}</span></span>` : '';
+    const tag = dirty.has(f) ? `<span class="tags"><span class="tag new">${T('Not saved yet')}</span></span>` : '';
     const rows = steps.get(f).map((s,i) => {
       const id = esc(f+'/'+s.id), name = esc(s.title);
       let note = '';
@@ -76,7 +76,7 @@ export function allWorkflows(models,{T,esc,button,canMake,dirty}) {
         const from = esc(T('from')+' '+sources.get(f).join(T(', ')));
         note += `<div class="incoming" title="${from}">${from}</div>`;
       }
-      return `<div style="grid-row:${2*i+2}"><button class="fstep${s.ask?' asks':''}${s.calls?' call':''}" data-act="goto" data-arg="${id}" title="${name}"><span class="num">${i+1}</span><span class="fname">${name}</span>${s.ask?'<span class="ask">'+T('Asks you')+'</span>':''}</button>${note}</div>`;
+      return `<div style="grid-row:${2*i+2}"><button class="fstep${s.ask?' asks':''}${s.calls?' call':''}" data-act="goto" data-arg="${id}" title="${name}"><span class="num">${i+1}</span><span class="fname">${name}</span>${s.ask?'<span class="ask">'+T('Gate')+'</span>':''}</button>${note}</div>`;
     });
     return `<section class="fbox">${tag}<h2><button class="fcard" data-act="flow" data-arg="${esc(f)}" title="${title}"><span class="fname">${title}</span><span class="dim" aria-hidden="true">›</span></button></h2>${rows.join('')}${links.join('')}</section>`;
   }

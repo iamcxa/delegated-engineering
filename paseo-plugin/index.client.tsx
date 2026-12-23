@@ -15,9 +15,9 @@ export default function contribute(client: PluginClientContext) {
     Component: WatcherPanel,
   });
   const flowPanelId = 'flow';
-  const removeFlow = client.addWorkspacePanel({ id: flowPanelId, title: '流程編輯器', icon: 'Workflow', Component: FlowPanel });
+  const removeFlow = client.addWorkspacePanel({ id: flowPanelId, title: messages.message('flowTitle'), icon: 'Workflow', Component: FlowPanel });
   const removeFlowCommand = client.addCommandCenterItem({
-    id: 'open-flow', title: '開啟流程編輯器', icon: 'Workflow', context: 'workspace', keywords: ['workflow', 'flow', '流程'],
+    id: 'open-flow', title: messages.message('openFlow'), icon: 'Workflow', context: 'workspace', keywords: ['workflow', 'flow', '流程'],
     onSelect: ({ openPanel }) => openPanel(flowPanelId),
   });
   const buttons = new Map<string, PluginButtonRegistration<PluginText>>();

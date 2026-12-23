@@ -56,7 +56,7 @@ test('the open result selects just its own diagram path, retaining the saved lab
   assert.equal(draw('route:REJECTED').match(/ lit" marker-end/g).length,1);
   assert.doesNotMatch(draw(),/ lit"/);
   for(const mobile of [false,true]){
-    assert.match(draw('',mobile),/Not passed/);
+    assert.match(draw('',mobile),/Rejected/);
     assert.match(draw('',mobile),/Passed/);
     assert.doesNotMatch(draw('',mobile),/REJECTED|PASSED/);
   }

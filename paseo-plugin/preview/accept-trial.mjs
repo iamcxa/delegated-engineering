@@ -114,22 +114,22 @@ export async function walkResultHelp({browser,check,editor,out}) {
     try {
       await open('cut');
       await openPart(f,'done');const text = await results.innerText();
-      check(text.includes(zh?'執行的人就回報這個結果':'Whoever does this step reports the result') &&
-        text.includes(zh?'沒有另外列結果：做完就去「try」':'No results listed: when it is done the card goes to “try”'),name+' explains the default destination');
+      check(text.includes(zh?'執行的人就回報這個結果':'Whoever does this stage reports the result') &&
+        text.includes(zh?'沒有另外列結果：做完就去「try」':'No results listed: when it is done the plan goes to “try”'),name+' explains the default destination');
       if (canEdit) await openPart(f,'result');
       if (canEdit) check(await f.locator('#result').getAttribute('placeholder')===(zh?'例如：資料不夠':'For example: not enough data') &&
         await f.locator('#result').getAttribute('aria-label')===(zh?'結果名稱':'Result name'),name+' example retains the accessible name');
       await shot('empty');
       await open('try');
-      check((await results.innerText()).includes(zh?'沒通過':'Not passed') && (await results.innerText()).includes(zh?'退回 cut':'Back to cut'),name+' explains the feedback return');
+      check((await results.innerText()).includes(zh?'沒通過':'Rejected') && (await results.innerText()).includes(zh?'退回 cut':'Back to cut'),name+' explains the feedback return');
       await shot('named');
       await f.locator('#flow').selectOption('dev');
       await open('review');
       const waiting = await results.innerText();
       const expected = zh ? '「Review workflow」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。'
-        : 'When “Review workflow” ends, it reports one of these results and the card follows it. The names come from its end.';
+        : 'When “Review workflow” ends, it reports one of these results and the task follows it. The names come from its end.';
       check(await results.locator('p').count()===1 && await results.locator('p').innerText()===expected &&
-        waiting.includes(zh?'沒通過':'Not passed') && !waiting.includes(zh?'退回 build':'Back to build'),name+' distinguishes a called workflow answer');
+        waiting.includes(zh?'沒通過':'Rejected') && !waiting.includes(zh?'退回 build':'Back to build'),name+' distinguishes a called workflow answer');
       await shot('waiting');
     } finally { await page.close(); }
 
@@ -150,7 +150,7 @@ export async function walkResultHelp({browser,check,editor,out}) {
         : '“Documentation workflow” does not say how it can end.';
       const done=frame.locator('.phase').last().locator('[data-arg=done]');
       check(empty.length===1 && empty[0]===expected && await frame.locator('[data-arg=done] + .call-help').count()===1 &&
-        (await done.innerText()).includes(zh?'完成':'Done') && (await done.innerText()).includes('try'),
+        (await done.innerText()).includes(zh?'做完':'Done') && (await done.innerText()).includes('try'),
         name+' explains a waiting call below the single default destination');
       const named = await help('try');
       check(named.length===1 && named[0].includes(zh?'這些名稱來自它的結尾':'The names come from its end'),name+' keeps waiting help for local results');
@@ -183,7 +183,7 @@ export async function walkFirstResult({browser,check,editor}) {
 
 async function checkStepDetails({browser,locale,canEdit,editor,check,name}) {
   const zh=locale==='zh-TW', pages={...real};
-  const passed=zh?'通過':'Passed', rejected=zh?'沒通過':'Not passed';
+  const passed=zh?'通過':'Passed', rejected=zh?'沒通過':'Rejected';
   const change=(flow,pattern,text)=>{
     const path='docs/'+flow+'/README.md';
     pages[path]=real[path].replace(pattern,text);
@@ -235,7 +235,7 @@ stages:
     }
     await step('try');
     const detail=key=>part(f,key).locator('small').allTextContents();
-    check((await detail('route:REJECTED')).includes(zh?'最多 2 次，再不行就問我':'Up to 2 times, then ask me'),name+' plan/try shows the last return action');
+    check((await detail('route:REJECTED')).includes(zh?'最多 2 次，再不行就要你同意':'Up to 2 times, then ask me'),name+' plan/try shows the last return action');
     await flow('docs');await step('verify');
     check((await detail('route:REJECTED')).includes(zh?'這一步的退回次數沒有上限。':'This return has no limit.'),name+' docs/verify has unlimited returns');
     await flow('dev');await step('review');

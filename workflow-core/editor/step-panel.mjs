@@ -109,12 +109,12 @@ export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how
   const waiting=s.wait && s.calls;
   const noAnswers=called && !results.length;
   const callHelp=text=>'<p class="call-help">'+esc(text)+'</p>';
-  const limitNames=[['',T('Not chosen yet')],['ask',T('Ask me')],['rethink',T('The lead agent decides')],['close-rejected',T('Stop this card')]];
+  const limitNames=[['',T('Not chosen yet')],['ask',T('Ask me')],['rethink',T('The first officer decides')],['close-rejected',T('Stop this card')]];
   const returnSelect=`<label class="row">${T('Where to')}<select data-back aria-label="${T('Goes back to')}">${options([['',T(back?'Nowhere':'Choose a step')],...previous.map(x=>[x.id,T('Back to {0}',x.title)])],back??'')}</select></label>`;
   const rounds=draft('rounds')?.rounds??s.rounds??'';
   function returnSummary() {
     if(!rounds)return T('This return has no limit.');
-    const limit={ask:'Up to {0} times, then ask me',rethink:'Up to {0} times, then the lead agent decides',
+    const limit={ask:'Up to {0} times, then ask me',rethink:'Up to {0} times, then the first officer decides',
       'close-rejected':'Up to {0} times, then stop this card'}[s['on-limit']];
     return T(limit??'Up to {0} times',rounds);
   }
@@ -129,11 +129,11 @@ export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how
     const returning=r.key?.startsWith('return:'), ask=s.gate && !r.name;
     const key=r.extra?'return':r.name?'route:'+r.name:'done';
     const name=r.name?resultWord(r.name,T,results):T('Done');
-    const label=ask?T('Once you agree'):name;
+    const label=ask?T('Gate: you approve'):name;
     const to=returning?T('Back to {0}',stepName(back)):!r.name?destination:r.to?stepName(r.to):T('Not chosen yet');
     const symbol=returning||r.name==='REJECTED'?'undo-2':ask?'hand':!r.name||r.name==='PASSED'?'circle-check':'circle-help';
     const summary=esc(label)+' '+icon('arrow-right')+' <b>'+esc(to)+'</b>'+(returning?small(returnSummary()):'');
-    let body=ask && edit?`<label class="check"><input type="checkbox" data-gate checked>${T('Ask me before the card goes on')}</label>`:'';
+    let body=ask && edit?`<label class="check"><input type="checkbox" data-gate checked>${T('Gate: wait for your decision')}</label>`:'';
     if(returning)body+=returnForm();
     else if(r.name && edit){
       const choices=resultTargets(flow,s,r).map(x=>[x.terminal?'end':x.id,x.terminal?T('End'):x.title]);
@@ -145,7 +145,7 @@ export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how
   }
   function newResult() {
     const canReturn=!back && previous.length;
-    const choose=canReturn?`<label class="check"><input type="radio" name="kind" value="back" ${panel.back?'checked':''}>${T('Not passed: send back to an earlier step')}</label>
+    const choose=canReturn?`<label class="check"><input type="radio" name="kind" value="back" ${panel.back?'checked':''}>${T('Rejected: send back to an earlier step')}</label>
       <label class="check"><input type="radio" name="kind" value="other" ${!panel.back?'checked':''}>${T('Another situation')}</label>`:'';
     const other=`<label class="field">${T('What happens')}<input id="result" value="${formValue('result')}" aria-label="${T('Result name')}" placeholder="${T('For example: not enough data')}"></label>
       <small>${help}</small><label class="row">${T('Where to')}<select id="dest" aria-label="${T('Choose a step')}">${options(targets(s.id),panel.dest??next?.id??'end')}</select></label>`+button('route',T('Add'));
@@ -154,14 +154,14 @@ export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how
   let routes=waiting && !noAnswers?callHelp(T('When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.',titleOf(s.calls))):'';
   if(waiting && !called && !results.length)routes+='<p>'+esc(T('No results listed: when it is done the card goes to “{0}”',destination))+'</p>';
   if(s.gate && results.length){
-    const text=T('Whatever the result, the card waits for your approval.');
+    const text=T('Gate: the card waits for your decision on every result.');
     routes+=edit?`<label class="check step-line"><input type="checkbox" data-gate checked ${locked?'disabled':''}>${text}</label>`:line('','hand',text);
   }
   routes+=results.length?results.map(route).join(''):route({});
   if(noAnswers)routes+=callHelp(T('“{0}” does not say how it can end.',called.title));
   if(back && !results.some(r=>r.key?.startsWith('return:')))routes+=route({name:'REJECTED',key:'return:'+s.id,extra:true});
   const adding=edit && part==='result';
-  const ask=edit && !s.gate?`<button class="part add-part" data-act="ask" ${locked?'disabled':''}>${icon('hand')}${T('Ask me first')}</button>`:'';
+  const ask=edit && !s.gate?`<button class="part add-part" data-act="ask" ${locked?'disabled':''}>${icon('hand')}${T('Add a gate')}</button>`:'';
   const end=stage('flag','Where it goes','<div class="surface">'+routes+'</div>'+(adding?newResult()+adds(ask):adds(add('result','Add a result'),ask)));
   const undo=edit && canUndo?`<div class="step-undo" role="status">${T('Removed')} ${button('restore-part',T('Undo'),'',locked,'text-action')}</div>`:'';
   const missing=omitted(flow.stages[i],host.kind==='paseo').map(k=>k==='tell'?T('Return instructions'):k);

@@ -1,5 +1,6 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 const traditional = {
+  flowTitle: '流程編輯器', openFlow: '開啟流程編輯器',
   sourceNotFound: '看守資料找不到', expectedPath: '預期位置：{{path}}',
   installWatcherHint: '請在這台主機安裝看守：開啟已安裝的 Delegated Engineering 外掛裡的 watcher/README.md（Claude Code 的安裝位置：~/.claude/plugins/cache/<marketplace>/delegated-engineering/<版本>/watcher/README.md），照步驟安裝後，再重新開啟「看守活動」。',
   scheduleIntervalMinutes: '每 {{count}} 分鐘', scheduleIntervalHours: '每 {{count}} 小時', scheduleActual: '實際執行', scheduleExpression: '排程設定',
@@ -131,6 +132,7 @@ const traditional = {
 export const messages = defineTranslations({
   resources: {
     en: {
+      flowTitle: 'Workflow editor', openFlow: 'Open workflow editor',
       sourceNotFound: 'Watcher data not found', expectedPath: 'Expected location: {{path}}',
       installWatcherHint: 'Install the watcher on this host: open watcher/README.md in the installed Delegated Engineering plugin (Claude Code keeps it at ~/.claude/plugins/cache/<marketplace>/delegated-engineering/<version>/watcher/README.md), follow its install steps, then reopen 看守活動.',
       scheduleIntervalMinutes: 'Every {{count}} minutes', scheduleIntervalHours: 'Every {{count}} hours', scheduleActual: 'Actual run', scheduleExpression: 'Schedule expression',

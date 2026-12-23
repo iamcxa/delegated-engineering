@@ -28,7 +28,7 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
       const a = y(q.i) + (q.side < 0 ? 35 : 24 + (q.k * 9) % 18), b = q.j === n ? end + 22 : y(q.j) + 42 - (q.k * 16) % 36;
       const px = q.side < 0 ? x - 56 - q.k * LW : x + W + 22 + q.k * LW, ex = q.side < 0 ? x : x + W;
       line(`M${ex} ${a}H${px}V${b}H${ex + (q.side < 0 ? -4 : 4)}`, q.side < 0 ? 'back' : '', q.lit);
-      const mid = (a + b) / 2 - 16, to = q.j === n ? T('End') : w.steps[q.j].title;
+      const mid = (a + b) / 2 - 8, to = q.j === n ? T('End') : w.steps[q.j].title;
       out += `<div class="lbl ${q.side < 0 ? 'l' : 'r'}${q.lit?' lit':''}" data-dc-id="line-${m}" title="${esc(q.name)} → ${esc(to)}" style="top:${mid}px;${q.side < 0 ? `left:${px}px` : `left:${px + 6}px`}">${esc(q.name)}</div>`;
     });
     const bad = issues;
@@ -49,7 +49,7 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
     out += `<button class="pill${on('start')}" data-dc-id="start" data-act="start" title="${sources}" style="left:${x}px;top:30px;width:${W}px"><b>${T('Start')}</b> <span class="dim">${sources}</span></button>`;
     w.steps.forEach((s, i) => {
       const call = s.call && titleOf(s.call.to);
-      const caption=call?T(s.wait?'Handed over, waits for its result':'Handed over, does not wait'):
+      const caption=call?T(s.wait?'Handed to {0}, waiting for the result':'Handed to {0}, without waiting',call.replace(/ workflow$/,T(' workflow'))):
         (s.excerpt || (s.filler?'':T('Nothing says how it is done.'))).replace(/[`*#]/g,'').replace(/\s+/g,' ');
       out += `<button title="${esc(s.title)}" class="node${on('step', s.id)}${s.call ? ' call' : ''}${s.ask ? ' asks' : ''}${bad.some(b => b.s === s.id) ? ' flawed' : ''}" data-dc-id="step-${esc(s.id)}" data-act="step" data-arg="${esc(s.id)}" style="left:${x}px;top:${y(i)}px;width:${W}px;height:${H}px"><span class="node-head"><b>${esc(s.title.trim() || T('Unnamed step'))}</b>${tags(s)}</span><span class="dim">${esc(caption)}</span></button>`;
       const here = s.results.filter(r => idx(r.to) === i + 1), un = i + 1 < n && !w.steps.some(source => source.results.some(r => r.to === w.steps[i+1].id)) && !!s.results.length;
@@ -57,7 +57,8 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
       if (edit) out += `<button class="plus${S.panel && S.panel.t === 'add' && S.panel.after === s.id ? ' on' : ''}" data-dc-id="plus-${esc(s.id)}" data-act="plus" data-arg="${esc(s.id)}" aria-label="${esc(T('Add a step after {0}', s.title))}" style="left:${phone() ? 0 : cx - 12}px;top:${y(i) + H + G / 2 - (phone() ? 26 : 17)}px">+</button>`;
       if (label || un) out += `<div class="lbl m${here.some(r=>matches(s,r))?' lit':''}${un ? ' warn' : ''}" style="left:${phone() ? 52 : cx + 24}px;top:${y(i) + H + G / 2 - (phone() ? 5 : 4)}px;max-width:${phone() ? W - 52 : W / 2 - 1}px">${un ? T('no result leads here yet') : label}</div>`;
     });
-    out += `<button title="${esc(w.results.join(', '))}" class="pill end${on('end')}" data-dc-id="end" data-act="end" style="left:${x}px;top:${end}px;width:${W}px"><b>${T('End')}</b> <span class="dim">${esc(w.results.map(name=>resultWord(name,T,w.results)).join(', '))}</span></button>`;
+    const endResults=esc(w.results.map(name=>resultWord(name,T,w.results)).join(', '));
+    out += `<button title="${endResults}" class="pill end${on('end')}" data-dc-id="end" data-act="end" style="left:${x}px;top:${end}px;width:${W}px"><b>${T('End')}</b> <span class="dim">${endResults}</span></button>`;
     const mk = c => `<marker id="ar${c}" class="${c}" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" viewBox="0 0 8 8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`;
     return `<div class="draw" style="width:${phone() ? W : total}px;height:${end + 76}px">${phone() ? '' : `<svg width="${total}" height="${end + 70}" aria-hidden="true"><defs>${mk('')}${mk('back')}${mk('faint')}</defs>${L.join('')}</svg>`}${out}</div>`;
   }

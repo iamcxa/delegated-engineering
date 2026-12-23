@@ -62,7 +62,7 @@ export async function walkPanel({browser,check,out}){
   if(out)await mkdir(out,{recursive:true});
   for(const locale of ['zh-TW','en-US']){
     const zh=locale==='zh-TW', lang=zh?'zh-TW':'en';
-    const gate=zh?'不管是哪個結果，卡片都會等你同意才繼續。':'Whatever the result, the card waits for your approval.';
+    const gate=zh?'不管是哪個結果，卡片都會等你同意才繼續。':'Gate: the task waits for your decision on every result.';
     const prove=(ok,what)=>check(ok,lang+' '+what);
     const capture=async(page,state)=>{
       if(!out)return;
@@ -96,15 +96,15 @@ export async function walkPanel({browser,check,out}){
       await title.fill('build');
       prove(!await error.count(),'correcting the name clears the error');
       await step('verify');
-      prove((await side.locator('h3').allTextContents()).join('|')===(zh?'什麼時候開始|做這一步|做完去哪':'When it starts|Do this step|Where it goes'),'three stages in order');
-      prove(await side.locator('.skill-picker,.part-card').count()===0 && !(await side.locator('.phase').last().innerText()).includes('REJECTED') && (await side.locator('.phase').last().innerText()).includes(zh?'沒通過':'Not passed'),'summary has readable result words and no picker');
+      prove((await side.locator('h3').allTextContents()).join('|')===(zh?'什麼時候開始|做這一步|做完去哪':'When it starts|Do this stage|Where it goes'),'three stages in order');
+      prove(await side.locator('.skill-picker,.part-card').count()===0 && !(await side.locator('.phase').last().innerText()).includes('REJECTED') && (await side.locator('.phase').last().innerText()).includes(zh?'沒通過':'Rejected'),'summary has readable result words and no picker');
       prove(!await part(f,'if').count(),'no add control for an unenforced condition');
       const grip=f.locator('.grip');
       prove(await side.evaluate(el=>el.offsetWidth===460),'default panel width');
       await grip.press('ArrowLeft');
       prove(await side.evaluate(el=>el.offsetWidth===476),'resize with the keyboard');
       await grip.press('ArrowRight');
-      prove(await part(f,'route:REJECTED').locator('small').innerText()===(zh?'最多 2 次，再不行就由帶隊的 agent 決定':'Up to 2 times, then the lead agent decides'),
+      prove(await part(f,'route:REJECTED').locator('small').innerText()===(zh?'最多 2 次，再不行就由帶隊的 agent 決定':'Up to 2 times, then the first officer decides'),
         'dev/verify shows who decides at the limit');
       await capture(page,'open');
       const before=await pathStyles(), rejected=part(f,'route:REJECTED');
@@ -162,18 +162,18 @@ export async function walkPanel({browser,check,out}){
       await act('back-text').click();
       await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
       for(const [workflow,id,source] of [
-        ['council','frame',zh?'任何流程都可以開卡過來':'Cards can come from any workflow'],
-        ['docs','claim',zh?'目前沒有人或流程會開卡到這裡':'Nothing opens a card here yet'],
-        ['learn','proposed',zh?'卡片來自 nightly pass，或由人開卡':'Cards come from nightly pass, or a person'],
-        ['plan','intent',zh?'卡片來自 Learning workflow，或由人開卡':'Cards come from Learning workflow, or a person'],
-        ['review','intake',zh?'卡片來自 Development workflow，或由人開卡':'Cards come from Development workflow, or a person'],
-        ['dev','scope',zh?'卡片來自 Planning、Learning 或 Review workflow，或由人開卡':'Cards come from Planning, Learning or Review workflow, or a person']
+        ['council','frame',zh?'任何流程都可以開卡過來':'Councils can come from any workflow'],
+        ['docs','claim',zh?'目前沒有人或流程會開卡到這裡':'Nothing opens an update here yet'],
+        ['learn','proposed',zh?'卡片來自 nightly pass，或由人開卡':'Changes come from nightly pass, or a person opens one'],
+        ['plan','intent',zh?'卡片來自 Learning 流程，或由人開卡':'Plans come from the Learning workflow, or a person opens one'],
+        ['review','intake',zh?'卡片來自 Development 流程，或由人開卡':'Reviews come from the Development workflow, or a person opens one'],
+        ['dev','scope',zh?'卡片來自 Planning、Learning 或 Review 流程，或由人開卡':'Tasks come from the Planning, Learning or Review workflow, or a person opens one']
       ]){
         await f.locator('#flow').selectOption(workflow);
         await step(id);
         if(workflow==='learn'){
           const lines=await side.locator('.phase').last().locator('.step-line').allTextContents();
-          prove(lines[0]===gate && ['ruled','his','unavailable'].every((name,i)=>lines[i+1]?.startsWith(name+' ')),
+          prove(lines[0]===gate.replace('task','change') && ['ruled','his','unavailable'].every((name,i)=>lines[i+1]?.startsWith(name+' ')),
             'learn/proposed asks once above all three named answers');
         }
         prove(await side.locator('.predecessor').innerText()===source && await f.locator('[data-act=start] .dim').textContent()===source,
@@ -181,8 +181,8 @@ export async function walkPanel({browser,check,out}){
       }
       prove((await f.locator('.node[data-arg=scope] .tag').allTextContents()).includes(zh?'卡住 1':'Blocked 1'),'blocked badge uses the host language');
       const from=await side.locator('.predecessor').innerText();
-      prove(from.includes('Planning') && from.split('Learning').length===2 && from.includes('Review workflow') &&
-        !from.includes('filed') && from.includes(zh?'由人開卡':'or a person') && (await part(f,'done').innerText()).includes(zh?'你同意後':'Once you agree'),'first step shows sources and a single approval');
+      prove(from.includes('Planning') && from.split('Learning').length===2 && from.includes(zh?'Review 流程':'Review workflow') &&
+        !from.includes('filed') && from.includes(zh?'由人開卡':'or a person') && (await part(f,'done').innerText()).includes(zh?'你同意後':'Gate: you approve'),'first step shows sources and a single approval');
       await capture(page,'first-step');
       await open('menu');
       prove(await act('del').isDisabled(),'first step cannot be deleted');
@@ -252,7 +252,7 @@ export async function walkPanel({browser,check,out}){
         (await frame.locator('.node[data-arg=verify] .tag').allTextContents()).includes(condition.trim()),'diagram condition badge matches the panel');
       prove(['sample-check','sample-hook',zh?'有改到程式':'code changed',gate,zh?'資料不夠':'Not enough data',zh?'檢查修改':'Check the changes'].every(word=>summary.includes(word)),'all settings and step-wide approval');
       const words=await frame.locator('.phase').last().locator('.step-line').allTextContents();
-      prove(words[0]===gate && words[1].startsWith(zh?'通過 ':'Passed ') && words[2].includes(zh?'沒通過':'Not passed'),'Passed and Not passed precede other situations');
+      prove(words[0]===gate && words[1].startsWith(zh?'通過 ':'Passed ') && words[2].includes(zh?'沒通過':'Rejected'),'Passed and Rejected precede other situations');
       await capture(full,'full');
       for(const [key,remove,field] of [['if','clear-if','[data-field=if]'],['skill:0','unskill','[data-when]'],['route:REJECTED','no-loop','[data-rounds]']]){
         await edit(key);
@@ -293,7 +293,7 @@ export async function walkPanel({browser,check,out}){
       await read.locator('#flow').selectOption('learn');
       await read.locator('.node[data-arg=proposed]').click();
       const lines=await read.locator('.phase').last().locator('.step-line').allTextContents();
-      prove(lines[0]===gate && lines.length===4 && !await read.locator('[data-gate]').count(),'reader sees approval above the three answers without a checkbox');
+      prove(lines[0]===gate.replace('task','change') && lines.length===4 && !await read.locator('[data-gate]').count(),'reader sees approval above the three answers without a checkbox');
     }finally{await reader.close();}
   }
 
