@@ -661,7 +661,8 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.code(self.mcp("Council: docs/council/q-his.md.bak")), 2)
 
     def test_protocol_items(self):
-        for item in ("His: H2", "His: PROTOCOL 5", "His: 11", "His: 4", "His:\tH1", "His: PROTOCOL5"):
+        for item in ("His: H2", "His: PROTOCOL 5", "His: 11", "His: 4", "His:\tH1", "His: PROTOCOL5",
+                     "His: 8", "His: PROTOCOL 8", "His: PROTOCOL8", "His:\t8"):
             self.assertEqual(self.code(self.mcp(item)), 0, item)
         self.assertEqual(self.code(self.mcp("His: 9")), 2)
 

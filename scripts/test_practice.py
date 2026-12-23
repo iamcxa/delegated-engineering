@@ -45,6 +45,17 @@ class Practice(unittest.TestCase):
             practice.hook("submit", self.call)
         return out.getvalue()
 
+    def test_targeted_undo_preserves_later_undo_and_notices(self):
+        practice.append_line(self.directory, 'one', 'First line.')
+        practice.append_line(self.directory, 'two', 'Second line.')
+        practice.undo(self.directory, 'First line.')
+        self.assertEqual((self.directory / 'lines.md').read_text().splitlines(), ['Second line.'])
+        self.assertEqual((self.directory / 'undone.md').read_text().splitlines(), ['First line.'])
+        self.assertEqual([item['line'] for item in practice.pending(self.directory)], ['Second line.'])
+        practice.undo(self.directory)
+        self.assertEqual((self.directory / 'lines.md').read_text(), '')
+        self.assertEqual(set((self.directory / 'undone.md').read_text().splitlines()), {'First line.', 'Second line.'})
+
     def test_first_message_and_fixed_sender_filters_do_not_spawn(self):
         self.transcript_with_reply()
         with patch("practice.start_worker") as spawn:

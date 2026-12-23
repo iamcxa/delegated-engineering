@@ -15,6 +15,7 @@ from de_handoff import check_handoff
 from de_title import check_title
 from de_flow_view import flow_view
 from de_merge import merge
+from de_close import close
 from de_rulings import check_rulings
 from de_bp import run_blueprint
 from de_check_map import check_map
@@ -51,6 +52,7 @@ SUBCOMMANDS = {
     ("eval", "score"): score_eval,
     ("eval", "show"): show_eval,
     ("merge",): merge,
+    ("close",): close,
     ("check", "rulings"): check_rulings,
     ("check", "title"): check_title,
     ("check", "version"): check_version,

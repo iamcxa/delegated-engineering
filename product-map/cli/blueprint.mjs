@@ -11,7 +11,7 @@ import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
-const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'person-observed']
+const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'evidence-observed', 'person-observed']
 const UNREACHABLE = 'unreachable'
 
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
@@ -125,7 +125,7 @@ const COMMANDS = {
   },
   edit: {
     usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL]',
-    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused.',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, evidence-observed and person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused.',
   },
   export: {
     usage: 'export --out FILE.tldr',
