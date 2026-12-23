@@ -1,4 +1,4 @@
-import {openPart} from './step-controls.mjs';
+import {openPart,editInstructions} from './step-controls.mjs';
 // Exercise the shared editor through the same Paseo panel and server as the trial.
 import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -30,6 +30,7 @@ export async function walkRestored({browser,url,folder,out,check}){
     await tab.route('**/rpc',route);try{await fn();}finally{await tab.unroute('**/rpc',route);}
   };
   try {
+    await writeFile(pagePath('dev'),original.replace('    - name: build','    - name: build\n      if: "Existing condition"'));
     await tab.goto(url);await stage('build');
     await openPart(frame,'if');await field('if').fill('The work needs a second pass.');await save();
     check((await readFile(pagePath('dev'),'utf8')).includes('if: "The work needs a second pass."') && await frame.locator('.node[data-arg=build]').innerText().then(s=>s.includes('Only under a condition')),'LOST 1: a condition is drawn and saved');
@@ -42,7 +43,7 @@ export async function walkRestored({browser,url,folder,out,check}){
     check((await readFile(pagePath('dev'),'utf8')).includes('feedback-to: scope'),'LOST 2: set a return and limit');
     await frame.locator('[data-back]').selectOption('');assert.equal(await frame.locator('[data-rounds]').count(),0);await save();
     await stage('verify');
-    check((await side.innerText()).includes('A new worker') && await side.getByText('in its own working copy',{exact:true}).count()===1,'LOST 4: dev verify names a fresh worker with its own working copy');
+    check((await side.innerText()).includes('A new worker') && await side.getByText(/Works in a separate copy/).count()===1,'LOST 4: dev verify names a fresh worker with its own working copy');
     await select('docs','verify');await at('problems').click();
     await frame.locator('.drawer').filter({hasText:'This return has no limit.'}).getByRole('button',{name:'verify'}).click();
     check(await frame.locator('[data-rounds]').evaluate(el=>el===el.ownerDocument.activeElement),'LOST 5: docs verify note opens the limit field');
@@ -68,8 +69,9 @@ export async function walkRestored({browser,url,folder,out,check}){
     check(await frame.locator('.drawer').innerText().then(s=>s.includes('Development workflow')&&s.includes('build')&&s.includes('Inspect the draft value.')),'LOST 8: drawer identifies workflow, step and proposed value');
     await field('describe').fill(before);
     check(await at('save').isDisabled() && !await at('changes').count(),'LOST 9: restoring a field to its saved value removes the draft');
-    await openPart(frame,'how');await field('how').fill('~~~');
-    check(await side.locator('.field-error').innerText().then(s=>s.includes('code fences')) && await at('save').isDisabled(),'LOST 10: refused instructions retain input and explain the field');
+    await (await editInstructions(frame)).fill('~~~');
+    check(await frame.locator('.reader .field-error').innerText().then(s=>s.includes('code fences')) && await at('save').isDisabled(),'LOST 10: refused instructions retain input and explain the field');
+    await at('back-text').click();
     if(!await at('discard-all').isVisible())await at('changes').click();
     await at('discard-all').click();await at('confirm-discard').click();
     await openPart(frame,'describe');await field('describe').fill('A refused save should stay here.');

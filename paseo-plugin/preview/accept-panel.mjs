@@ -1,6 +1,6 @@
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {part,openPart} from './step-controls.mjs';
+import {part,openPart,editInstructions} from './step-controls.mjs';
 import {batch} from '../../workflow-core/dist/writer.mjs';
 
 const pages={};
@@ -69,7 +69,7 @@ export async function walkPanel({browser,check,out}){
       await page.mouse.move(1,1);
       await page.screenshot({path:join(out,'panel-'+state+'-'+lang+'.png')});
     };
-    let condition;
+
     const page=await mount(browser,locale);
     const f=page.frameLocator('iframe'), side=f.locator('.side');
     const act=name=>f.locator('[data-act="'+name+'"]').first();
@@ -86,8 +86,8 @@ export async function walkPanel({browser,check,out}){
       const title=f.locator('[data-field=title]'), error=side.locator('.field-error');
       await title.fill('');
       const message=await error.innerText();
-      await open('how');
-      prove(await error.isVisible() && await error.innerText()===message && await part(f,'menu').getAttribute('aria-invalid')==='true','name error remains visible while editing instructions');
+      await open('result');
+      prove(await error.isVisible() && await error.innerText()===message && await part(f,'menu').getAttribute('aria-invalid')==='true','name error remains visible while adding a result');
       await open('title');
       prove(await title.inputValue()==='', 'invalid name is kept');
       await part(f,'title').click();
@@ -98,7 +98,12 @@ export async function walkPanel({browser,check,out}){
       await step('verify');
       prove((await side.locator('h3').allTextContents()).join('|')===(zh?'什麼時候開始|做這一步|做完去哪':'When it starts|Do this step|Where it goes'),'three stages in order');
       prove(await side.locator('.skill-picker,.part-card').count()===0 && !(await side.locator('.phase').last().innerText()).includes('REJECTED') && (await side.locator('.phase').last().innerText()).includes(zh?'沒通過':'Not passed'),'summary has readable result words and no picker');
-      condition=await part(f,'if').innerText();
+      prove(!await part(f,'if').count(),'no add control for an unenforced condition');
+      const grip=f.locator('.grip');
+      prove(await side.evaluate(el=>el.offsetWidth===460),'default panel width');
+      await grip.press('ArrowLeft');
+      prove(await side.evaluate(el=>el.offsetWidth===476),'resize with the keyboard');
+      await grip.press('ArrowRight');
       prove(await part(f,'route:REJECTED').locator('small').innerText()===(zh?'最多 2 次，再不行就由帶隊的 agent 決定':'Up to 2 times, then the lead agent decides'),
         'dev/verify shows who decides at the limit');
       await capture(page,'open');
@@ -137,13 +142,24 @@ export async function walkPanel({browser,check,out}){
       await act('restore-part').click();
       prove(await f.locator('[data-result=Sample]').inputValue()==='scope','undo restores the exact result');
       await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
-      await open('how');
-      await f.locator('[data-field=how]').fill('Try a second example.');
-      await open('if');
-      prove(await side.locator('[data-open=if] .lab').innerText()===(zh?'條件':'Condition') &&
-        await side.locator('[data-open=if] .field + small').innerText()===(zh?'條件不成立就跳過這一步。':'When it is not met, this step is skipped.'),'condition explains when a step is skipped');
-      await open('how');
-      prove(await f.locator('[data-field=how]').inputValue()==='Try a second example.' && await side.locator('.part-card').count()===1,'instructions survive switching parts');
+      const instructions=await editInstructions(f);
+      await instructions.fill('Try a second example.');
+      await act('back-text').click();
+      const good=side.locator('[data-act=read][data-arg=Good]');
+      await good.press('Enter');
+      await f.locator('[data-section=Good] [data-act=edit-text]').click();
+      await instructions.fill('The result is clear.');
+      await f.locator('[data-section=Good] [data-act=revert-text]').click();
+      prove((await instructions.inputValue()).startsWith('it ran the proof') && await f.locator('nav [data-mark]:visible').count()===1,'revert only the selected section');
+      await act('recover-text').click();
+      prove(await instructions.inputValue()==='The result is clear.' && await f.locator('nav [data-mark]:visible').count()===2,'recover section text alongside the other change');
+      await instructions.press('Escape');
+      prove((await good.innerText()).includes('The result is clear.') && await good.locator('.tag').count()===1,'Escape retains unsaved text on its panel row');
+      await editInstructions(f);
+      prove(await instructions.inputValue()==='Try a second example.' && await instructions.count()===1,'instructions survive switching parts');
+      await instructions.fill('~~~');
+      prove(await f.locator('article:has(textarea) .field-error').isVisible() && await act('save').isDisabled(),'invalid instructions marked next to their field');
+      await act('back-text').click();
       await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
       for(const [workflow,id,source] of [
         ['council','frame',zh?'任何流程都可以開卡過來':'Cards can come from any workflow'],
@@ -191,7 +207,7 @@ export async function walkPanel({browser,check,out}){
       await page.setViewportSize({width:390,height:844});
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       await capture(page,'phone');
-      for(const key of ['route:REJECTED','skill','result','if','menu']){
+      for(const key of ['route:REJECTED','skill','result','menu']){
         await open(key);
         prove(await side.evaluate(el=>el.clientWidth===390 && el.scrollWidth<=el.clientWidth &&
           [...el.querySelectorAll('button,select,input:not([type=checkbox],[type=radio]),label.check')].every(n=>{
@@ -206,8 +222,8 @@ export async function walkPanel({browser,check,out}){
       await frame.locator('.node[data-arg=build]').click();
       await openPart(frame,'menu');
       const controls=frame.locator('.add-part,.step-menu button');
-      prove(await frame.locator('[data-act=restore]').isVisible() && await controls.count()===8 &&
-        await controls.evaluateAll(nodes=>nodes.every(n=>n.disabled)), 'local draft disables all five adds and three menu items');
+      prove(await frame.locator('[data-act=restore]').isVisible() && await controls.count()===7 &&
+        await controls.evaluateAll(nodes=>nodes.every(n=>n.disabled)), 'local draft disables all four adds and three menu items');
     }finally{await locked.close();}
 
     const custom=await mount(browser,locale,{customReturn:true});
@@ -227,7 +243,12 @@ export async function walkPanel({browser,check,out}){
     try{
       await frame.locator('.node[data-arg=verify]').click();
       const summary=await frame.locator('.side').innerText();
-      prove(condition.trim()===(zh?'有條件才做':'Only under a condition') &&
+      const condition=zh?'有條件才做':'Only under a condition';
+      await edit('if');
+      prove(await frame.locator('[data-open=if] .lab').innerText()===(zh?'條件':'Condition') &&
+        await frame.locator('[data-open=if] .field + small').innerText()===(zh?'沒有保證會照做。':'This condition is not guaranteed to be followed.'),'existing condition explains the lack of a guarantee');
+      await edit('if');
+      prove(
         (await frame.locator('.node[data-arg=verify] .tag').allTextContents()).includes(condition.trim()),'diagram condition badge matches the panel');
       prove(['sample-check','sample-hook',zh?'有改到程式':'code changed',gate,zh?'資料不夠':'Not enough data',zh?'檢查修改':'Check the changes'].every(word=>summary.includes(word)),'all settings and step-wide approval');
       const words=await frame.locator('.phase').last().locator('.step-line').allTextContents();
@@ -244,7 +265,7 @@ export async function walkPanel({browser,check,out}){
       await edit('if');await click('clear-if');await edit('describe');
       await frame.locator('[data-field=describe]').fill('Second edit');
       prove(await frame.locator('.step-undo').count()===0,'next edit clears removal undo');
-      await edit('how');await click('save');
+      await edit('result');await click('save');
       await frame.locator('[data-open=if] .field-error').waitFor();
       prove(await frame.locator('.part-card').count()===1 && await frame.locator('[data-field=if]').inputValue()==='','refusal reopens the right part beside its field');
     }finally{await full.close();}
@@ -255,12 +276,14 @@ export async function walkPanel({browser,check,out}){
       await read.locator('.node[data-arg=verify]').click();
       prove(await read.locator('.phase').count()===3 && !await read.locator('.side input,.side select,.side .add-part,.side [data-arg=menu]').count(),'reader has no edit controls');
       await capture(reader,'read-only');
-      await openPart(read,'how');
-      prove((await read.locator('.how-text').innerText()).length>150,'reader can expand the full instructions');
-      prove(await read.locator('.part-card').evaluate(card=>{
-        const rect=card.getBoundingClientRect(), panel=card.closest('aside').getBoundingClientRect();
-        return rect.height>panel.height && rect.top>=panel.top && rect.top<=panel.top+16;
-      }),'oversized open part starts in view');
+      await read.locator('[data-act=read][data-arg=how]').click();
+      prove((await read.locator('.reading').innerText()).length>150 && !await read.locator('.reader button[data-act=edit-text]').count(),'reader can expand full instructions without editing');
+      await read.locator('[data-act=jump-text]').last().click();
+      prove(await read.locator('article').last().evaluate(card=>{
+        const rect=card.getBoundingClientRect(), list=card.parentElement.getBoundingClientRect();
+        return rect.top>=list.top && rect.top<list.bottom;
+      }),'index brings a distant section into view');
+      await read.locator('[data-act=back-text]').click();
       if(!zh){
         await read.locator('[data-act=compose]').click();
         await read.locator('.compose textarea').fill('Sample feedback');
@@ -281,7 +304,7 @@ export async function walkPanel({browser,check,out}){
     await f.getByRole('button',{name:'Import SKILL.md'}).click();
     const paste=f.locator('.skill-import textarea');
     await paste.fill('---\nname: sample-import\ndescription: Use on request. Second sentence.\n---\nPrivate sample text.');
-    await openPart(f,'how');await openPart(f,'skill');
+    await openPart(f,'result');await openPart(f,'skill');
     check((await paste.inputValue()).includes('Private sample text.'),'Review keeps the import text when switching parts');
     await f.locator('.skill-import button').click();
     await openPart(f,'skill:0');

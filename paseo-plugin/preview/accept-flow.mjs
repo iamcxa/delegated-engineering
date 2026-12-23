@@ -1,5 +1,5 @@
 import {walkPanel} from './accept-panel.mjs';
-import {openPart} from './step-controls.mjs';
+import {openPart,editInstructions} from './step-controls.mjs';
 // Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
 import {walkTracing,walkResultHelp,walkFirstResult} from './accept-trial.mjs';
 import {walkAll,walkLocked} from './accept-all.mjs';
@@ -59,7 +59,7 @@ try {
   check(await readFile(file,'utf8')===other,'stale save writes nothing');
   await act('mine').click();await saved();
   await f.locator('[data-act=plus][data-arg=build]').click();await f.locator('#name').fill('Peer check');await act('insert').click();
-  await openPart(f,'how');await f.locator('[data-field=how]').fill('Compare the reviewed result.');await saved();
+  await (await editInstructions(f)).fill('Compare the reviewed result.');await saved();await act('back-text').click();
   check((await readFile(file,'utf8')).includes('Compare the reviewed result.'),'added step and instructions saved');
   await openPart(f,'result');await f.locator('#result').fill('Accepted');await f.locator('#dest').selectOption('verify');await act('route').click();await saved();
   check((await readFile(file,'utf8')).includes('label: "Accepted"'),'result and destination saved');
@@ -147,7 +147,7 @@ try {
   const fileOf=name=>join(folder,'docs',name,'README.md');
   const pair=async()=>Object.fromEntries(await Promise.all([plan,ship].map(async name=>['docs/'+name+'/README.md',await readFile(fileOf(name),'utf8')])));
   const created=await pair();
-  await openPart(f,'how');check(await f.locator('[data-field=how]').inputValue()==='' && await f.locator('[data-act=step]>.dim').first().innerText()==='' && created['docs/ship-work/README.md'].includes('Write here what a worker does') && await act('save').isDisabled(),'untouched instructions have an empty field, blank card and original bytes');
+  const blank=await (await editInstructions(f)).inputValue();await act('back-text').click();check(blank==='' && await f.locator('[data-act=step]>.dim').first().innerText()==='' && created['docs/ship-work/README.md'].includes('Write here what a worker does') && await act('save').isDisabled(),'untouched instructions have an empty field, blank card and original bytes');
   check(Object.values(created).every(t=>t.includes('terminal: true')),'empty project saves two new workflow pages');
   const compareSave=async(actions,label)=>{
     const before=await pair(), want=batch({pages:before,actions}).pages;

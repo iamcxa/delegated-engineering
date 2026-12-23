@@ -247,7 +247,7 @@ stages:
       await f.locator('#step-link').selectOption('council');
       check(await given.inputValue()==='' && await f.locator('#step-link').inputValue()==='council',name+' shared input is cleared on a target change');
       await given.fill('NEW');
-      await openPart(f,'how');await openPart(f,'link');
+      await openPart(f,'result');await openPart(f,'link');
       check(await given.inputValue()==='NEW' && await f.locator('#step-link').inputValue()==='council' && !await side.locator('.field-error').count(),name+' edits now belong to the new target');
       await f.locator('#wait').uncheck();
       await openPart(f,'link');

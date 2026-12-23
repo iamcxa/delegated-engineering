@@ -181,3 +181,19 @@ code{font:12.5px/18px ui-monospace,Menlo,monospace;background:color-mix(in srgb,
   .part-card .row select{min-width:120px}
   .step-menu{top:48px}
 }
+
+[hidden],.reading-text>:not(.reader){display:none!important}
+.reader{display:flex;flex:1;min-width:0;gap:24px;padding:8px;background:var(--soft);border-radius:6px}
+.reader nav{width:232px;flex:none;overflow:auto}
+.reader nav h3,.reader nav small{padding:18px 12px 8px;font-size:13px;color:var(--dim);font-weight:400}
+.reader nav button{width:100%;display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 12px;margin-bottom:2px;border-radius:8px}
+.reader nav button[aria-current=true],.reader nav button:hover{background:var(--surface)}
+.reading{flex:1;position:relative;overflow:auto;overflow-wrap:anywhere}
+.reader article{max-width:860px;background:var(--card);border-radius:12px;padding:20px 24px;margin-bottom:12px}
+.reader article h3{font-size:15px}
+.reader [data-tools]{margin-left:auto}
+.reader .prose,.reader textarea{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:15px;line-height:26px;margin-top:10px}
+.reader textarea{display:block;min-height:120px;overflow:hidden;resize:none;padding:14px 16px;margin-bottom:8px}
+.reader textarea:focus{border-color:var(--focus);outline:none}
+.reader article p{margin:10px 0 0;font-size:14px}
+#jump{display:none}

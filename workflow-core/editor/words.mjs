@@ -37,6 +37,7 @@ export function cardSources(flow,titleOf,T) {
 }
 
 export const ZH = {
+    'This condition is not guaranteed to be followed.':'沒有保證會照做。',
     'Blocked':'卡住','Schedule: {0}':'排程：{0}','{0} ({1})':'{0}（{1}）',
     'Whatever the result, the card waits for your approval.':'不管是哪個結果，卡片都會等你同意才繼續。',
     'Up to {0} times, then ask me':'最多 {0} 次，再不行就問我',

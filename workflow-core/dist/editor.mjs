@@ -1,3 +1,748 @@
+// workflow-core/editor/standard.mjs
+var standard = ["Inputs", "Outputs", "Good", "Bad"];
+function splitStandard(text) {
+  const blocks2 = [];
+  let fence, current;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+    const item = !fence && line.match(/^- \*\*([^*:]+):?\*\*:?[\t ]*/);
+    if (item || !current || current.label && !fence && !marker && /^\S/.test(line)) {
+      current = { label: item?.[1] ?? "", prefix: item?.[0] ?? "", raw: "" };
+      blocks2.push(current);
+    }
+    current.raw += line;
+    if (marker && !fence) fence = marker;
+    else if (marker?.startsWith(fence) && marker === line.trim()) fence = void 0;
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const [index, block] of blocks2.entries()) {
+    const { label, prefix, raw } = block;
+    block.key = standard.includes(label) && !seen.has(label) ? label : "body" + index;
+    seen.add(label);
+    const body = raw.slice(prefix.length);
+    block.value = body.trim();
+    block.before = prefix + body.slice(0, body.length - body.trimStart().length);
+    block.after = body.slice(body.trimEnd().length);
+  }
+  const rows = standard.map((key) => blocks2.find((b) => b.key === key) ?? { key, label: key, value: "" });
+  const rest = blocks2.filter((b) => !standard.includes(b.key) && (b.value || b.label));
+  if (!rest.some((b) => !b.label)) rest.unshift({ key: "intro", label: "", value: "" });
+  return { text, blocks: blocks2, rows: [...rows, ...rest] };
+}
+function joinStandard({ text, blocks: blocks2, rows }, changes = {}) {
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const parts2 = blocks2.map((b) => {
+    const value = changes[b.key];
+    if (value == null || value === b.value) return b.raw;
+    const body = b.label ? value.replace(/\r?\n(?=\S)/g, "\n  ") : value;
+    return (b.value ? b.before : b.prefix) + (b.label && !/\s$/.test(b.prefix) ? " " : "") + body.replace(/\r?\n/g, newline) + b.after;
+  });
+  const inserted = /* @__PURE__ */ new Map();
+  for (const [i, row] of rows.slice(0, 4).entries()) {
+    const value = changes[row.key];
+    if (row.raw || !value?.trim()) continue;
+    const next = blocks2.findIndex((b) => standard.indexOf(b.key) > i);
+    const last = blocks2.findLastIndex((b) => standard.includes(b.key));
+    const firstLabel = blocks2.findIndex((b) => b.label);
+    const at = next >= 0 ? next : last >= 0 ? last + 1 : firstLabel >= 0 ? firstLabel : blocks2.length;
+    const item = "- **" + row.key + ":** " + value.replace(/\r?\n/g, "\n").replace(/\n(?=\S)/g, "\n  ").replaceAll("\n", newline);
+    if (at === blocks2.length) parts2.push((parts2.join("") && !parts2.at(-1).endsWith("\n") ? newline : "") + item);
+    else inserted.set(at, (inserted.get(at) ?? "") + item + newline);
+  }
+  for (const [index, value] of inserted) {
+    parts2[index] = value + parts2[index];
+  }
+  if (changes.intro) parts2.unshift(changes.intro + (parts2.length ? newline + newline : ""));
+  return parts2.join("");
+}
+
+// workflow-core/editor/icons.mjs
+var icons = {
+  "log-in": '<path d="m10 17 5-5-5-5" /><path d="M15 12H3" /><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />',
+  "play": '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />',
+  "flag": '<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" />',
+  "ellipsis": '<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />',
+  "x": '<path d="M18 6 6 18" /><path d="m6 6 12 12" />',
+  "puzzle": '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />',
+  "file-text": '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />',
+  "user-round": '<circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" />',
+  "workflow": '<rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" />',
+  "circle-check": '<circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" />',
+  "circle-help": '<circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" />',
+  "undo-2": '<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />',
+  "arrow-right": '<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />',
+  "funnel": '<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" />',
+  "plus": '<path d="M5 12h14" /><path d="M12 5v14" />',
+  "chevron-down": '<path d="m6 9 6 6 6-6" />',
+  "search": '<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />',
+  "hand": '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" /><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />',
+  "chevron-left": '<path d="m15 18-6-6 6-6" />',
+  "chevron-right": '<path d="m9 18 6-6-6-6" />',
+  "package-open": '<path d="M12 22v-9" /><path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.66 1.66 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z" /><path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13" /><path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.64 1.64 0 0 0 1.63 0z" />',
+  "package-check": '<path d="M12 22V12" /><path d="m16 17 2 2 4-4" /><path d="M21 11.127V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.729l7 4a2 2 0 0 0 2 .001l1.32-.753" /><path d="M3.29 7 12 12l8.71-5" /><path d="m7.5 4.27 8.997 5.148" />',
+  "pencil": '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
+  "circle-x": '<circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" />'
+};
+function icon(name2) {
+  return `<svg aria-hidden="true" class="step-icon icon-${name2}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name2]}</svg>`;
+}
+
+// workflow-core/editor/words.mjs
+function resultWord(name2, T, names) {
+  const label = name2 === "PASSED" ? T("Passed") : name2 === "REJECTED" ? T("Not passed") : name2;
+  return names.some((r) => (r.name ?? r) === label) ? name2 : label;
+}
+function cardOpeners(flow) {
+  const on = flow.on;
+  if (flow["input-from"] || !on) return flow.from;
+  const callers = on.workflow_call?.from;
+  const keys = Array.isArray(callers) ? callers.flatMap((item) => typeof item === "string" ? [item] : item?.flow ? [item.flow + "/" + item.step] : []) : [];
+  if (Array.isArray(on.schedule)) for (const item of on.schedule) keys.push("outside: " + (item.name ?? item.cron ?? ""));
+  if (Object.hasOwn(on, "workflow_dispatch")) keys.push("person");
+  return keys;
+}
+function outsideName(flow, key, T) {
+  const name2 = key.slice(8).trim();
+  const schedule = flow.on?.schedule;
+  if (flow["input-from"] || !Array.isArray(schedule)) return name2;
+  const item = schedule.find((entry) => (entry.name ?? entry.cron) === name2);
+  if (!item) return name2;
+  return T("Schedule: {0}", item.name && item.cron ? T("{0} ({1})", name2, item.cron) : name2);
+}
+function cardSources(flow, titleOf, T) {
+  const from = cardOpeners(flow);
+  if (from.includes("any")) return T("Cards can come from any workflow");
+  if (!from.length) return T("Nothing opens a card here yet");
+  const person = from.includes("person");
+  const ids = new Set(from.filter((k) => k !== "person").map((k) => k.startsWith("outside:") ? k : k.split("/")[0]));
+  const names = [...ids].map((id) => id.startsWith("outside:") ? outsideName(flow, id, T) : titleOf(id));
+  if (!names.length) return T("Cards come from {0}", T("a person"));
+  const last = names.pop();
+  const common = last.endsWith(" workflow") && names.every((name2) => name2.endsWith(" workflow"));
+  const list = names.length ? T("{0} or {1}", names.map((name2) => common ? name2.slice(0, -9) : name2).join(T(", ")), last) : last;
+  return T("Cards come from {0}", person ? T("{0}, or a person", list) : list);
+}
+var ZH = {
+  "This condition is not guaranteed to be followed.": "沒有保證會照做。",
+  "Blocked": "卡住",
+  "Schedule: {0}": "排程：{0}",
+  "{0} ({1})": "{0}（{1}）",
+  "Whatever the result, the card waits for your approval.": "不管是哪個結果，卡片都會等你同意才繼續。",
+  "Up to {0} times, then ask me": "最多 {0} 次，再不行就問我",
+  "Up to {0} times, then the lead agent decides": "最多 {0} 次，再不行就由帶隊的 agent 決定",
+  "Up to {0} times, then stop this card": "最多 {0} 次，再不行就停下這張卡",
+  "Condition": "條件",
+  "When it is not met, this step is skipped.": "條件不成立就跳過這一步。",
+  "Cards can come from any workflow": "任何流程都可以開卡過來",
+  "Nothing opens a card here yet": "目前沒有人或流程會開卡到這裡",
+  "What happens": "什麼情況",
+  "Cards come from {0}": "卡片來自 {0}",
+  "{0} or {1}": "{0} 或 {1}",
+  "{0}, or a person": "{0}，或由人開卡",
+  "Step options": "步驟選項",
+  "Rename": "重新命名",
+  "One-line description": "一句話說明",
+  "When it starts": "什麼時候開始",
+  "After {0}": "接在 {0} 後面",
+  "Only under a condition": "有條件才做",
+  "Only if {0}": "{0}才做",
+  "Otherwise it is skipped": "不然就跳過",
+  "Remove condition": "拿掉條件",
+  "Do this step": "做這一步",
+  "Handed to {0}": "交給 {0}",
+  "Hand to another workflow": "交給別的流程",
+  "Remove hand-off": "拿掉交接",
+  "Add a skill": "加 skill",
+  "Use a skill": "用 skill",
+  "Remove skill": "拿掉 skill",
+  "Where it goes": "做完去哪",
+  "Where to": "去哪",
+  "Then": "再不行就",
+  "times": "次",
+  "Done": "完成",
+  "Not passed: send back to an earlier step": "沒通過，退回前面的步驟",
+  "Another situation": "其他情況",
+  "Whoever does this step reports the result when it happens and the card goes that way.": "遇到這個情況，執行的人就回報這個結果，卡片就照它走。",
+  "Back to {0}": "退回 {0}",
+  "Up to {0} times": "最多 {0} 次",
+  "Ask me": "問我",
+  "The lead agent decides": "由帶隊的 agent 決定",
+  "Stop this card": "停下這張卡",
+  "Remove this result": "拿掉這種結果",
+  "Ask me first": "先問我",
+  "Once you agree": "你同意後",
+  "Removed": "已拿掉",
+  "Passed": "通過",
+  "Not passed": "沒通過",
+  "When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.": "這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。",
+  "No results listed: when it is done the card goes to “{0}”": "沒有另外列結果：做完就去「{0}」",
+  "When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.": "「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。",
+  "“{0}” does not say how it can end.": "「{0}」沒有寫它會有哪些結果。",
+  "Not passed, goes back": "沒通過，退回",
+  "For example: not enough data": "例如：資料不夠",
+  "from": "來自",
+  ", ": "、",
+  "→ {0} ({1})": "→ {0}（{1}）",
+  "{0} (not included here)": "{0}（未包含在這裡）",
+  "None": "無",
+  "Choose a return destination first.": "請先選擇退回目的地。",
+  "That name is already in use or unavailable.": "這個名稱已被使用或不能使用。",
+  "The workflow or step is missing. Read the pages again.": "找不到流程或步驟，請重新讀取頁面。",
+  "Check the section headings, code fences and working clauses.": "請檢查段落標題、程式碼區塊及流程規則。",
+  "This file cannot be written. Check its permissions.": "無法寫入這個檔案，請檢查權限。",
+  "Writing requires Node.js 20.19.6 or later.": "寫入流程需要 Node.js 20.19.6 或更新版本。",
+  "The workflow writer is unavailable.": "目前無法使用流程寫入工具。",
+  "Enter a description on one line.": "請輸入單行說明。",
+  "Enter a name on one line.": "請輸入單行名稱。",
+  "Enter a condition on one line.": "請輸入單行條件。",
+  "Enter instructions with complete code fences and no stage heading or working clause.": "請輸入操作說明，程式碼區塊須完整，且不能包含步驟標題或流程規則。",
+  "Choose a valid result and destination.": "請選擇有效的結果及目的地。",
+  "Use valid, distinct names for these inputs or results.": "請為輸入或結果使用有效且不重複的名稱。",
+  "Choose a valid skill name and use it only once.": "請使用有效且不重複的 skill 名稱。",
+  "The writer could not apply this change. Check the value and try again.": "無法套用這項修改，請檢查內容後再試。",
+  "Changed since you opened it: {0}. Your edits are kept.": "開啟後已變更：{0}。你的修改已保留。",
+  "workflow pages": "流程頁面",
+  "Save receipt missing. It is unknown whether these pages were saved: {0}.": "未收到儲存結果，無法確定這些頁面是否已儲存：{0}。",
+  "Read again": "重新讀取",
+  "The workflow writer is unavailable. This workflow is read-only.": "目前無法使用流程寫入工具，這個流程只能閱讀。",
+  "This file is not valid UTF-8.": "檔案不是有效的 UTF-8 文字。",
+  "This file could not be opened.": "無法開啟這個檔案。",
+  "The workflow page could not be parsed.": "無法解析這個流程頁面。",
+  "This change no longer fits the current page.": "這項修改無法套用到目前的頁面。",
+  "Discard all {0} unsaved changes?": "要放棄全部 {0} 項尚未儲存的修改嗎？",
+  "Discard all": "全部放棄",
+  "Discard all changes": "放棄全部修改",
+  "The pages could not be read. Your edits are kept.": "無法讀取頁面，你的修改已保留。",
+  "Save confirmed by reading the pages.": "已重新讀取頁面，確認儲存成功。",
+  "Runs only if": "只在這個條件下執行",
+  "Goes back to": "退回到",
+  "Nowhere": "不退回",
+  "Not chosen yet": "尚未選擇",
+  "A new worker": "新的工作者",
+  "in its own working copy": "在自己的工作副本裡做",
+  "This return has no limit.": "這一步的退回次數沒有上限。",
+  "{0} (missing)": "{0}（找不到）",
+  "Setting unknown": "無設定可查",
+  "On": "已開啟",
+  "Off": "未開啟",
+  "Before reporting": "回報之前",
+  "Before archiving": "歸檔之前",
+  "Before the step": "在這一步之前",
+  "After the step": "在這一步之後",
+  "During the step": "在這一步中",
+  "This step needs one matching section in the page.": "頁面中需要一個對應這一步的段落。",
+  "Choose an earlier step for this return.": "請選擇前面的步驟作為退回目的地。",
+  "Enter a whole number greater than zero.": "請輸入大於零的整數。",
+  "Choose a workflow to wait for before routing its answers.": "請先選擇要等待的流程，再指定結果的去向。",
+  "The workflow “{0}” is missing.": "找不到流程「{0}」。",
+  "The workflow “{0}” cannot be read.": "無法讀取流程「{0}」。",
+  "The receiving workflow does not list this step as an opener.": "接手的流程未列出這個來源步驟。",
+  "The hand-off and the receiving workflow specify different inputs.": "交接所列的輸入與接手流程不同。",
+  "The receiving workflow does not declare “{0}”.": "接手的流程未宣告「{0}」這個結果。",
+  "Choose where “{0}” goes after the hand-off.": "請選擇交接後「{0}」要去哪一步。",
+  "Review this step before saving.": "請先檢查這一步再儲存。",
+  "Find or add a skill": "搜尋或新增 skill",
+  "Available skills": "可用的 skill",
+  "Loading skills…": "正在載入 skill…",
+  "Checked this project, your own skills and installed plugins.": "已查找這個專案、你的個人 skill 及已安裝的外掛。",
+  "Add {0}": "新增 {0}",
+  "Project": "專案",
+  "User": "你的",
+  "This project": "這個專案",
+  "Installed plugins": "已安裝的外掛",
+  "Yours": "你的",
+  "Plugin": "外掛",
+  "Used in a workflow": "流程已使用",
+  "Imported": "已匯入",
+  "Not found on this computer": "這台電腦找不到",
+  "Only on your computer": "只在你的電腦上",
+  "Type a skill name to search or add it.": "輸入 skill 名稱來搜尋或新增。",
+  "This step already uses that skill.": "這一步已經用了這個 skill。",
+  "Use letters, digits, underscores, periods, colons or hyphens. Start with a letter, digit or underscore.": "名稱只能使用英文字母、數字、底線、句點、冒號或連字號，開頭須為英文字母、數字或底線。",
+  "This step cannot be edited now.": "目前無法編輯這一步。",
+  "Import SKILL.md": "匯入 SKILL.md",
+  "Paste SKILL.md": "貼上 SKILL.md",
+  "Choose SKILL.md": "選擇 SKILL.md",
+  "Use skill": "使用這個 skill",
+  "The file stays in this browser and is never saved.": "檔案只會在這個瀏覽器中讀取，不會儲存。",
+  "Choose text no larger than 256 KB.": "請選擇不超過 256 KB 的文字。",
+  "Use a SKILL.md with a valid name in its front matter.": "請使用在檔頭填有有效名稱的 SKILL.md。",
+  "Choose a UTF-8 text file.": "請使用 UTF-8 文字檔。",
+  "All workflows": "所有流程",
+  "New workflow": "新流程",
+  "Edit workflow": "編輯流程",
+  "Workflow details": "流程內容",
+  "Close": "關閉",
+  "Back": "返回",
+  "Cancel": "取消",
+  "Save": "存檔",
+  "Save to file": "存到檔案",
+  "Undo": "復原",
+  "Drop": "放棄",
+  "Editing": "編輯中",
+  "Not saved": "還沒存",
+  "saves to {0}": "存到 {0}",
+  "new, will be {0}": "新的，會存成 {0}",
+  "the file changed on disk. Your changes are kept: {0}.": "檔案在別處被改過。你的修改都還在：{0} 項。",
+  "Continue on the new file": "接到新的檔案",
+  "Your changes that need a choice: {0}": "要你選的修改：{0} 項",
+  "Make the choice first": "先選好才能存",
+  "Continue first": "先按上面的接續",
+  "Start": "開始",
+  "End": "結束",
+  "from {0}": "來自：{0}",
+  "a person": "人",
+  "nobody yet": "還沒有人",
+  "Asks you": "問你",
+  "New, not saved": "新的，還沒存",
+  "Edited, not saved": "改過，還沒存",
+  "Needs a choice": "要你選",
+  "{0} card": "{0} 張卡",
+  "{0} cards": "{0} 張卡",
+  "Hands to: {0}": "交給：{0}",
+  "no result leads here yet": "還沒有結果走到這裡",
+  "Add a step after {0}": "在「{0}」後面加一步",
+  "Step {0}": "第 {0} 步",
+  "Name": "名稱",
+  "What it does": "做什麼",
+  "How it is done": "怎麼做",
+  "Skills": "要用的 skill",
+  "Add": "加入",
+  "Skill name": "skill 名稱",
+  "When to use it": "什麼時候用",
+  "always": "每次都用",
+  "when {0}": "{0} 時用",
+  "Hands to another workflow": "交給別的流程",
+  "Not handed over": "不交給別的流程",
+  "Wait, and use its result": "等它的結果",
+  "Do not wait": "不等",
+  "What the new card gets": "新的卡會拿到",
+  "Who does it (set by Spacedock)": "誰做（由 Spacedock 決定）",
+  "The worker already on this card": "這張卡原本的工作者",
+  "{0}, through its own steps": "「{0}」，照它自己的步驟",
+  "Where results go": "結果去哪",
+  "Add a result": "加一種結果",
+  "Result name": "結果名稱",
+  "Remove result {0}": "拿掉結果「{0}」",
+  "Choose a step": "選一個步驟",
+  "Ask me before the card goes on": "往下走之前先問我",
+  "When it goes wrong": "出問題時",
+  "Try again up to": "最多重做",
+  "times, then": "次，然後",
+  "ask me": "問我",
+  "stop the card": "停下這張卡",
+  "think again from the start": "回頭重想",
+  "Delete step": "刪除步驟",
+  "The first step cannot be deleted.": "第一步不能刪除。",
+  "A card is at this step. Move it on first.": "有卡停在這一步，先讓它往下走。",
+  "Show the card": "看那張卡",
+  "The agent reads this line in the step:": "agent 在這一步會讀到：",
+  "Add a step": "加一步",
+  "Between {0} and {1}": "在「{0}」和「{1}」之間",
+  "Which results go on to {0}?": "哪些結果會接到「{0}」？",
+  "Which results lead to the new step?": "哪些結果會走到新步驟？",
+  "Goes to {0} today.": "現在去「{0}」。",
+  "Ends the card today. Tick it and the card goes on instead.": "現在會結束這張卡；勾了就會繼續往下走。",
+  "Pick at least one result. Otherwise no card reaches this step.": "至少勾一個，不然沒有卡會走到這一步。",
+  "Give the step a name.": "請先取名字。",
+  "Delete “{0}”?": "要刪除「{0}」嗎？",
+  "Choose where each result goes instead.": "選好這些結果改去哪裡。",
+  "Next in order: {0}": "照順序是：{0}",
+  "{0} gets its cards from this step. Who hands to it instead?": "「{0}」的卡是這一步交過去的，改由誰交？",
+  "Choose a step, or none": "選一個步驟，或都不交",
+  "None: it gets no cards from here": "都不交：它不會再從這裡收到卡",
+  "Choose every line first.": "每一項都選好才能刪。",
+  "Nothing leads here by name. The card goes on to {0}.": "沒有結果指名走到這裡。卡會直接到「{0}」。",
+  "Who opens a card here": "誰會開卡到這裡",
+  "A person": "人",
+  "Remove {0}": "拿掉「{0}」",
+  "Connect a step of another workflow": "接上別的流程的某一步",
+  "Choose": "請選擇",
+  "What a card must bring": "卡要帶什麼來",
+  "Where cards come from": "卡片從哪裡來",
+  "How a card finishes": "卡片怎麼結束",
+  "The last step hands to": "最後一步交給",
+  "Last step": "最後一步",
+  "Results it can end with": "可以用哪些結果結束",
+  "What it leaves": "留下什麼",
+  "Go on to another workflow": "接著到別的流程",
+  "Choose a workflow": "選一個流程",
+  "Adds one last step before End that opens the new card.": "會在結束之前加一步，由它開新的卡。",
+  "Hand to {0}": "交給「{0}」",
+  "New workflow…": "新流程…",
+  "What it is for": "用來做什麼",
+  "What comes in is set on Start. What goes out is set on End.": "收什麼在「開始」設定，交出什麼在「結束」設定。",
+  "Workflow name": "流程名稱",
+  "First step": "第一步",
+  "Will be saved as {0}": "會存成 {0}",
+  "Create": "建立",
+  "No workflows in this project": "這個專案還沒有流程",
+  "A workflow is the steps a card goes through.": "流程就是一張卡要走過的步驟。",
+  "Workflows here: {0}. Open one to edit it.": "這裡有 {0} 個流程，點一個打開。",
+  "Describe how to do this step.": "寫下這一步要怎麼做。",
+  "{0} step": "{0} 步",
+  "{0} steps": "{0} 步",
+  "Loading…": "讀取中…",
+  "Saving…": "存檔中…",
+  "the file could not be written. Your changes are kept: {0}.": "檔案寫不進去。你的修改都還在：{0} 項。",
+  "Try again": "再試一次",
+  "This page cannot be read": "這一頁讀不出來",
+  "Line 14 is not in a form this editor knows. The file was not changed.": "第 14 行的寫法編輯器看不懂。檔案沒有被動過。",
+  "Save writes {0}": "存檔會寫入 {0}",
+  "The other save changed: {0}": "別人那次存檔改了：{0}",
+  "Extensions: {0}": "擴充：{0}",
+  "What the new card gets ({0})": "新的卡會拿到（{0}）",
+  "You and the other save both changed this. Theirs: “{0}”": "你和別人都改了這裡。對方寫的是「{0}」",
+  "Keep mine": "留我的",
+  "Use theirs": "用對方的",
+  "Make a choice for each marked change": "標紅的修改都要選",
+  "Undo, with its edits: {0}": "復原，連同它的修改：{0} 項",
+  "Drop, with its edits: {0}": "放棄，連同它的修改：{0} 項",
+  "Remove “{0}” and what you wrote in it?": "要拿掉「{0}」和你寫在裡面的內容嗎？",
+  "These go too:": "這些會一起不見：",
+  "Remove them": "都拿掉",
+  "Keep them": "留著",
+  "No step can be added before the first step.": "第一步之前不能加步驟。",
+  "Every workflow already uses this name.": "每個流程都已經用了這個名字。",
+  "Unnamed step": "還沒取名的步驟",
+  "It has no name.": "還沒取名。",
+  "What you wrote in this step goes too.": "你在這一步寫的內容會一起不見。",
+  "Another step has this name.": "已經有一步叫這個名字。",
+  "Another workflow has this name.": "已經有流程叫這個名字。",
+  "Give the workflow a name.": "請先取流程名稱。",
+  "Fix the name first": "先把名稱改好",
+  "Results are one English word each; a space becomes -. Not usable: {0}": "每個結果是一個英文字，空格會變成 -。不能用：{0}",
+  "The agent reports one of these words.": "agent 會回報其中一個字。",
+  "Until your last save it handed to {0}. {0} gets no cards from this step now.": "上次存檔時它會交給「{0}」。現在「{0}」不會再從這一步收到卡。",
+  "{0} no longer hands over. The step stays there and needs a way of working.": "「{0}」不再交過來。那一步還在，要補上怎麼做。",
+  "Nobody opens a card here.": "沒有人會開卡到這裡。",
+  "Nothing says how it is done.": "沒寫怎麼做。",
+  "waits for the result": "會等結果",
+  "does not wait": "不等結果",
+  "Problem": "有問題",
+  "result": "結果",
+  "Problems: {0}": "問題：{0}",
+  "No problems": "沒有問題",
+  "Unsaved changes: {0}": "還沒存：{0} 項",
+  "No unsaved changes": "沒有還沒存的修改",
+  "You can still save. Problems stay listed.": "還是可以存，問題會繼續列著。",
+  "Open step": "打開那一步",
+  "Open": "打開",
+  "No result leads here.": "沒有任何結果走到這裡。",
+  "No line says where “{0}” goes.": "沒寫「{0}」要去哪裡。",
+  "It hands to {0}, which is not here.": "它要交給 {0}，但找不到這個流程。",
+  "Added step “{0}”": "加了步驟「{0}」",
+  "Deleted step “{0}”": "刪了步驟「{0}」",
+  "{0}: {1}": "{0}：{1}",
+  "“{0}” goes to {1}": "「{0}」改去「{1}」",
+  "removed result “{0}”": "拿掉結果「{0}」",
+  "hands to {0}": "交給「{0}」",
+  "no longer hands over": "不再交給別的流程",
+  "New workflow “{0}”": "新流程「{0}」",
+  "who opens a card": "誰會開卡",
+  "Writes {0}": "會寫入 {0}",
+  "This step is no longer here.": "這一步已經不在了。",
+  "There is no “{0}” any more. Reach the step from": "已經沒有「{0}」了。改由哪個結果走到這一步：",
+  "Saved: {0}": "已存：{0}",
+  "Extensions": "擴充",
+  "name": "名稱",
+  "More": "更多"
+};
+
+// workflow-core/editor/step-fields.mjs
+function resultTargets(flow, step, result) {
+  const waiting = step.wait && (result.key?.startsWith("answer:") || result.answer);
+  const returning = result.key?.startsWith("return:");
+  if (!waiting && !returning) return flow.allSteps.filter((s) => s.id !== step.id);
+  const index = flow.allSteps.indexOf(step);
+  return flow.allSteps.filter((_, i) => i < index || waiting && i === index + 1);
+}
+function issueWords(code) {
+  return {
+    section: "This step needs one matching section in the page.",
+    "return-target": "Choose an earlier step for this return.",
+    rounds: "Enter a whole number greater than zero.",
+    "unexpected-results": "Choose a workflow to wait for before routing its answers.",
+    "missing-workflow": "The workflow “{0}” is missing.",
+    "unreadable-workflow": "The workflow “{0}” cannot be read.",
+    "missing-opener": "The receiving workflow does not list this step as an opener.",
+    input: "The hand-off and the receiving workflow specify different inputs.",
+    "unknown-result": "The receiving workflow does not declare “{0}”.",
+    "unanswered-result": "Choose where “{0}” goes after the hand-off.",
+    "unreadable-page": "This page cannot be read."
+  }[code] ?? "Review this step before saving.";
+}
+function extensionState(join, enabled, T) {
+  return [
+    join.uses,
+    enabled === void 0 ? T("Setting unknown") : enabled.includes(join.uses) ? T("On") : T("Off"),
+    join.at === "before-report" ? T("Before reporting") : join.at === "before-archive" ? T("Before archiving") : join.at === "before" ? T("Before the step") : join.at === "after" ? T("After the step") : join.at || T("During the step"),
+    join.if ? T("Runs only if") + " " + join.if : ""
+  ].filter(Boolean).join(" · ");
+}
+
+// workflow-core/editor/step-panel.mjs
+var shown = new Set("name title description skills if gate fresh worktree initial terminal feedback-to rounds on-limit calls wait on-result results with steps".split(" "));
+function omitted(stage, extensions) {
+  return Object.keys(stage).filter((key) => !shown.has(key) || key === "steps" && !extensions || ["with", "wait", "on-result"].includes(key) && !stage.calls || ["rounds", "on-limit"].includes(key) && !stage["feedback-to"]);
+}
+var sectionIcons = { Inputs: "package-open", Outputs: "package-check", Good: "circle-check", Bad: "circle-x" };
+function rich(value, esc2) {
+  return esc2(value).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+}
+function stepPanel({
+  s,
+  flow,
+  models,
+  panel,
+  host,
+  document = splitStandard(s.how),
+  changes = {},
+  extensions,
+  locked,
+  hostButtons,
+  canUndo,
+  T,
+  esc: esc2,
+  button: button2,
+  options: options2,
+  field,
+  formValue,
+  draft,
+  destinations,
+  targets,
+  stepName,
+  skillMark
+}) {
+  const edit2 = host.canEdit, part = panel.part;
+  const i = flow.allSteps.indexOf(s), next = flow.allSteps[i + 1];
+  const titleOf = (id) => models[id]?.title ?? id;
+  const small = (text) => text ? `<small>${esc2(text)}</small>` : "";
+  const stage = (symbol, title, body) => `<section class="phase">
+    <div class="grow"><h3>${icon(symbol)}${T(title)}</h3>${body}</div></section>`;
+  const control = (key, body, style = "", disabled = false) => `<button class="part ${style}" ${disabled ? "disabled" : ""} data-act="part" data-arg="${esc2(key)}" aria-expanded="${part === key}">${body}</button>`;
+  const add = (key, label) => edit2 && part !== key ? control(key, icon({ skill: "puzzle", link: "workflow" }[key] ?? "plus") + T(label), "add-part", locked) : "";
+  const adds = (...items) => items.some(Boolean) ? `<div class="step-adds">${items.filter(Boolean).join("")}</div>` : "";
+  const remove = (act, label, arg = "") => button2(act, T(label), arg, false, "text-action remove");
+  const card = (key, symbol, title, body, close = "Collapse") => `<div class="part-card" data-open="${esc2(key)}">
+    <div class="row">${icon(symbol)}<b class="grow">${esc2(title)}</b>${control(key, T(close), "text-action")}</div>
+    ${edit2 ? `<fieldset ${locked ? "disabled" : ""}>${body}</fieldset>` : body}</div>`;
+  function line(key, symbol, summary, title, body) {
+    if (key && part === key) return card(key, symbol, title, body);
+    const content = icon(symbol) + '<span class="grow">' + summary + "</span>";
+    return key ? control(key, content + icon("chevron-down"), "step-line") : '<div class="step-line">' + content + "</div>";
+  }
+  const menu = edit2 ? `<button class="part icon-button" data-act="part" data-arg="menu" aria-label="${T("Step options")}" aria-expanded="${part === "menu"}">${icon("ellipsis")}</button>` : "";
+  const header = `<div class="phead"><div class="row"><small class="grow">${T("Step {0}", i + 1)}</small>
+    ${menu}<button class="part icon-button" data-act="close" aria-label="${T("Close")}">${icon("x")}</button></div>
+    <h2>${esc2(s.title)}</h2>${small(s.what)}${s.gate ? '<span class="tag ask">' + icon("hand") + T("Gate") + "</span>" : ""}
+    ${edit2 && part === "menu" ? `<div class="step-menu">${control("title", T("Rename"), "", locked)}${control("describe", T("One-line description"), "", locked)}
+      ${button2("del", T("Delete step"), s.id, locked || !i || s.terminal || !!s.cards, "text-action remove")}</div>` : ""}
+    ${hostButtons}</div>`;
+  const metadata = edit2 && (part === "title" || part === "describe") ? card(part, "file-text", T(part === "title" ? "Rename" : "One-line description"), part === "title" ? field("title", "Name", s.title) : field("describe", "What it does", s.what, true)) : "";
+  const begins = i ? T("After {0}", flow.allSteps[i - 1].title) : cardSources(flow, titleOf, T);
+  const condition = edit2 && part === "if" ? card(
+    "if",
+    "funnel",
+    T("Only under a condition"),
+    field("if", "Condition", s.if ?? "") + small(T("This condition is not guaranteed to be followed.")) + remove("clear-if", "Remove condition")
+  ) : s.if ? line(edit2 ? "if" : "", "funnel", esc2(T("Only if {0}", s.if)) + small(T("This condition is not guaranteed to be followed."))) : "";
+  const start = stage("log-in", "When it starts", '<div class="predecessor">' + esc2(begins) + "</div>" + condition);
+  const fresh = !i || s.fresh;
+  const copy = s.worktree ? T("Works in a separate copy, leaving the main one alone") : "";
+  const note = T(fresh ? "Has not seen the earlier conversation" : "Knows the earlier work. A new worker takes over if unavailable.");
+  const heading = (symbol, label, hint = "", dirty = false) => `<span class="topic">${icon(symbol)}${esc2(label)}
+    ${dirty ? '<span class="tag ask">' + T("Not saved yet") + "</span>" : ""}<span class="hint">${hint}</span></span>`;
+  const worker = `<div class="surface"><div class="piece">${heading("user-round", T("Who"), T("View only here"))}
+    <div class="excerpt">${T(fresh ? "A new worker" : "The previous worker continues")}</div>${small([note, copy].filter(Boolean).join(T("; ")))}</div></div>`;
+  function handoff() {
+    const name2 = T("Handed to {0}", titleOf(s.calls));
+    const target = models[s.calls];
+    const inputs = [.../* @__PURE__ */ new Set([...Object.keys(target?.inputs ?? {}), ...Object.keys(s.with ?? {})])];
+    const carries = target?.["input-carries"] ?? [];
+    const values = inputs.map((k) => {
+      const label = esc2(T("What the new card gets ({0})", k)), value = esc2(s.with?.[k]);
+      return edit2 ? `<label class="field">${label}<input data-give="${esc2(k)}" value="${value}"></label>` : `<p>${label} · ${value}</p>`;
+    }).join("");
+    const choose = `<select id="step-link" aria-label="${T("Choose a workflow")}">${options2([
+      ["", T("Not handed over")],
+      ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [],
+      ...destinations()
+    ], s.calls ?? "")}</select>`;
+    const wait = `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>`;
+    const received = inputs.length ? values : small(carries.length ? T("{0} receives {1}", titleOf(s.calls), carries.join(T(", "))) : "") + small(T("There are no separate fields to fill in."));
+    const body = edit2 ? choose + (s.calls ? wait + received + remove("unlink", "Remove hand-off") : "") : small(T(s.wait ? "Wait, and use its result" : "Do not wait")) + received;
+    const detail = [T(s.wait ? "waits for the result" : "does not wait"), copy].filter(Boolean).join(" · ");
+    return s.calls ? line("link", "workflow", esc2(name2) + small(detail) + small(T("{0} uses its own stages", titleOf(s.calls))), name2, body) : card("link", "workflow", T("Hand to another workflow"), body);
+  }
+  function piece(key, label, value, dirty, more = "") {
+    const hint = (value || key === "how" ? "" : T("Not written separately")) + icon("chevron-right");
+    return `<button class="piece part" data-act="read" data-arg="${key}" aria-label="${esc2(T("Open {0} in the wide view", label))}">
+      ${heading(sectionIcons[key] ?? "file-text", label, hint, dirty)}
+      ${value ? '<span class="excerpt">' + rich(value.replace(/^#+ /, "").replace(/\s+/g, " "), esc2) + "</span>" : ""}${more}</button>`;
+  }
+  const standards = '<div class="standard">' + T("Standard") + '</div><div class="surface">' + document.rows.slice(0, 4).map((r) => piece(r.key, T(r.key), changes[r.key] ?? r.value, r.key in changes)).join("") + "</div>";
+  const other = document.rows.slice(4);
+  const prose = other.filter((r) => !r.label).map((r) => changes[r.key] ?? r.value).join(" ").trim();
+  const extras = other.filter((r) => r.label).map((r) => r.label);
+  const how = '<div class="surface">' + piece(
+    "how",
+    T("How"),
+    prose || T("Nothing says how it is done."),
+    other.some((r) => r.key in changes),
+    extras.length ? '<small class="also">' + esc2(T("Also: {0}", extras.join(T(", ")))) + "</small>" : ""
+  ) + "</div>";
+  const skills = (s.skills ?? []).map((skill, index) => {
+    const name2 = typeof skill === "string" ? skill : skill.skill;
+    const when = draft("skills")?.skills[index]?.if ?? skill.if;
+    const form = `<label class="field">${T("When to use it")}<input data-when="${index}" placeholder="${T("always")}" value="${esc2(when)}"></label>`;
+    return line(edit2 ? "skill:" + index : "", "puzzle", "<b>" + esc2(name2) + "</b>" + small(when || T("always")) + skillMark(name2), name2, skillMark(name2) + form + remove("unskill", "Remove skill", index));
+  }).join("");
+  const ext = host.kind === "paseo" && s.steps?.length ? line("", "puzzle", T("Extensions") + s.steps.map((join) => small(extensionState(join, extensions, T))).join("")) : "";
+  const picker = edit2 && part === "skill" ? card("skill", "puzzle", T("Add a skill"), '<div class="skill-picker"></div>') : "";
+  const work = stage("play", "Do this step", standards + how + ext + (s.calls ? '<div class="surface">' + handoff() + "</div>" : worker) + skills + picker + (edit2 && !s.calls && part === "link" ? handoff() : "") + (picker ? "" : !s.calls ? adds(add("link", "Hand to another workflow"), add("skill", "Use a skill")) : ""));
+  const called = s.wait && models[s.calls];
+  const results = [...s.displayResults];
+  const previous = flow.allSteps.slice(0, i);
+  const back = s["feedback-to"];
+  const destination = next && !next.terminal ? next.title : T("End");
+  const help = T("Whoever does this step reports the result when it happens and the card goes that way.");
+  const waiting = s.wait && s.calls;
+  const noAnswers = called && !results.length;
+  const callHelp = (text) => '<p class="call-help">' + esc2(text) + "</p>";
+  const limitNames = [["", T("Not chosen yet")], ["ask", T("Ask me")], ["rethink", T("The lead agent decides")], ["close-rejected", T("Stop this card")]];
+  const returnSelect = `<label class="row">${T("Where to")}<select data-back aria-label="${T("Goes back to")}">${options2([["", T(back ? "Nowhere" : "Choose a step")], ...previous.map((x) => [x.id, T("Back to {0}", x.title)])], back ?? "")}</select></label>`;
+  const rounds = draft("rounds")?.rounds ?? s.rounds ?? "";
+  function returnSummary() {
+    if (!rounds) return T("This return has no limit.");
+    const limit = {
+      ask: "Up to {0} times, then ask me",
+      rethink: "Up to {0} times, then the lead agent decides",
+      "close-rejected": "Up to {0} times, then stop this card"
+    }[s["on-limit"]];
+    return T(limit ?? "Up to {0} times", rounds);
+  }
+  function returnForm() {
+    if (!edit2) return small(rounds ? T("Up to {0} times", rounds) : T("This return has no limit.")) + small(limitNames.find(([key]) => key === (s["on-limit"] ?? ""))?.[1]);
+    return returnSelect + `<label class="row">${T("Try again up to")}<input type="number" min="1" data-rounds value="${esc2(rounds)}">${T("times")}</label>
+      <label class="row">${T("Then")}<select data-limit>${options2(limitNames, s["on-limit"] ?? "")}</select></label>` + remove("no-loop", "Remove this result");
+  }
+  const rank = (r) => r.name === "PASSED" ? 0 : r.name === "REJECTED" ? 1 : 2;
+  results.sort((a, b) => rank(a) - rank(b));
+  function route(r) {
+    const returning = r.key?.startsWith("return:"), ask2 = s.gate && !r.name;
+    const key = r.extra ? "return" : r.name ? "route:" + r.name : "done";
+    const name2 = r.name ? resultWord(r.name, T, results) : T("Done");
+    const label = ask2 ? T("Once you agree") : name2;
+    const to = returning ? T("Back to {0}", stepName(back)) : !r.name ? destination : r.to ? stepName(r.to) : T("Not chosen yet");
+    const symbol = returning || r.name === "REJECTED" ? "undo-2" : ask2 ? "hand" : !r.name || r.name === "PASSED" ? "circle-check" : "circle-help";
+    const summary = esc2(label) + " " + icon("arrow-right") + " <b>" + esc2(to) + "</b>" + (returning ? small(returnSummary()) : "");
+    let body = ask2 && edit2 ? `<label class="check"><input type="checkbox" data-gate checked>${T("Ask me before the card goes on")}</label>` : "";
+    if (returning) body += returnForm();
+    else if (r.name && edit2) {
+      const choices = resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title]);
+      body += `<label class="row">${T("Where to")}<select data-result="${esc2(r.name)}">${options2([["", T("Choose a step")], ...choices], r.to)}</select></label>` + remove("unroute", "Remove this result", r.name);
+    } else if (r.name || waiting) body += `<p>${esc2(to)}</p>`;
+    if (!waiting && !returning) body += small(help);
+    if (!r.name && !waiting) body += small(T("No results listed: when it is done the card goes to “{0}”", destination));
+    return line(key, symbol, summary, name2, body);
+  }
+  function newResult() {
+    const canReturn = !back && previous.length;
+    const choose = canReturn ? `<label class="check"><input type="radio" name="kind" value="back" ${panel.back ? "checked" : ""}>${T("Not passed: send back to an earlier step")}</label>
+      <label class="check"><input type="radio" name="kind" value="other" ${!panel.back ? "checked" : ""}>${T("Another situation")}</label>` : "";
+    const other2 = `<label class="field">${T("What happens")}<input id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("For example: not enough data")}"></label>
+      <small>${help}</small><label class="row">${T("Where to")}<select id="dest" aria-label="${T("Choose a step")}">${options2(targets(s.id), panel.dest ?? next?.id ?? "end")}</select></label>` + button2("route", T("Add"));
+    return card("result", "circle-help", T("Add a result"), choose + (canReturn && panel.back ? returnSelect : other2));
+  }
+  let routes = waiting && !noAnswers ? callHelp(T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", titleOf(s.calls))) : "";
+  if (waiting && !called && !results.length) routes += "<p>" + esc2(T("No results listed: when it is done the card goes to “{0}”", destination)) + "</p>";
+  if (s.gate && results.length) {
+    const text = T("Whatever the result, the card waits for your approval.");
+    routes += edit2 ? `<label class="check step-line"><input type="checkbox" data-gate checked ${locked ? "disabled" : ""}>${text}</label>` : line("", "hand", text);
+  }
+  routes += results.length ? results.map(route).join("") : route({});
+  if (noAnswers) routes += callHelp(T("“{0}” does not say how it can end.", called.title));
+  if (back && !results.some((r) => r.key?.startsWith("return:"))) routes += route({ name: "REJECTED", key: "return:" + s.id, extra: true });
+  const adding = edit2 && part === "result";
+  const ask = edit2 && !s.gate ? `<button class="part add-part" data-act="ask" ${locked ? "disabled" : ""}>${icon("hand")}${T("Ask me first")}</button>` : "";
+  const end = stage("flag", "Where it goes", '<div class="surface">' + routes + "</div>" + (adding ? newResult() + adds(ask) : adds(add("result", "Add a result"), ask)));
+  const undo = edit2 && canUndo ? `<div class="step-undo" role="status">${T("Removed")} ${button2("restore-part", T("Undo"), "", locked, "text-action")}</div>` : "";
+  const missing = omitted(flow.stages[i], host.kind === "paseo").map((k) => k === "tell" ? T("Return instructions") : k);
+  const message = missing.length ? T("See {0} in {1}", missing.join(T(", ")), flow.path) : T(edit2 ? "All of this stage’s page text is here. Open any part to read or edit" : "All of this stage’s page text is here. Open any part to read");
+  return header + '<div class="panel-body">' + metadata + start + work + end + undo + '<small class="coverage">' + icon(missing.length ? "circle-help" : "circle-check") + esc2(message) + "</small></div>";
+}
+
+// workflow-core/editor/reader.mjs
+function reader({ root, header, stage, wide, document, changes, restore, editable, locked, T, esc: esc2, typing }) {
+  const { rows } = document;
+  const label = (r) => r.key in sectionIcons ? T(r.key) : r.label || T("Instructions");
+  const button2 = (act, key, name2, symbol) => `<button class="btn" data-act="${act}" data-arg="${key}" ${locked ? "disabled" : ""}>${icon(symbol)}${esc2(T(name2))}</button>`;
+  const mark = (key) => `<span class="tag ask" data-mark="${key}" ${key in changes ? "" : "hidden"}>${T("Not saved yet")}</span>`;
+  const tools = (key) => {
+    if (!editable) return "";
+    const row = rows.find((r) => r.key === key);
+    const edit2 = wide.edit === key ? "" : button2("edit-text", key, row.value ? "Edit" : "Write this section", row.value ? "pencil" : "plus");
+    return edit2 + (key in changes ? button2("revert-text", key, "Revert to file", "undo-2") : restore?.key === key ? button2("recover-text", key, "Bring back my text", "undo-2") : "");
+  };
+  const resize = () => {
+    const field = root.querySelector("textarea");
+    if (!field) return;
+    const list2 = field.closest(".reading"), top = list2.scrollTop;
+    field.style.height = "0px";
+    field.style.height = field.scrollHeight + 2 + "px";
+    list2.scrollTop = top;
+  };
+  const activate = (key) => {
+    wide.key = key;
+    header.querySelector("b").textContent = label(rows.find((r) => r.key === key));
+    header.querySelector("select").value = key;
+    for (const link of root.querySelectorAll("nav button")) link.setAttribute("aria-current", String(link.dataset.arg === key));
+  };
+  header.innerHTML = `<div class="row"><button class="btn" data-act="back-text">${icon("chevron-left")}${esc2(T("Back to {0}", stage.title))}</button><b></b>
+    <select id="jump" aria-label="${T("Jump to")}">${rows.map((r) => `<option value="${r.key}">${esc2(label(r))}</option>`).join("")}</select></div>`;
+  if (typing && root.querySelector(".reading")) {
+    for (const tag of root.querySelectorAll("[data-mark]")) tag.hidden = !(tag.dataset.mark in changes);
+    for (const el of root.querySelectorAll("[data-tools]")) el.innerHTML = tools(el.dataset.tools);
+    activate(wide.key);
+    resize();
+    return;
+  }
+  const emblem = (r) => sectionIcons[r.key] ? icon(sectionIcons[r.key]) : "";
+  root.innerHTML = `<nav>${rows.map((r, i) => `${i === 0 || i === 4 ? "<h3>" + T(i ? "How" : "Standard") + "</h3>" : ""}
+    <button class="part" data-act="jump-text" data-arg="${r.key}">${emblem(r)}<span class="grow">${esc2(label(r))}</span>${mark(r.key)}</button>`).join("")}
+    <small>${T("All stage text is here. See the panel for the worker and routes.")}</small></nav>
+    <div class="reading">${rows.map((r) => {
+    const value = changes[r.key] ?? r.value;
+    const edit2 = wide.edit === r.key && editable;
+    return `<article tabindex="-1" data-section="${r.key}"><div class="row wrap">${emblem(r)}<h3>${esc2(label(r))}</h3>${mark(r.key)}
+        <div class="row wrap" data-tools="${r.key}">${tools(r.key)}</div></div>
+        ${edit2 ? `<textarea aria-label="${esc2(label(r))}" data-text="${r.key}" ${locked ? "disabled" : ""}>${esc2(value)}</textarea>
+        <small>${T("The worker doing this stage will read this section.")}</small>` : value ? '<div class="prose">' + rich(value, esc2) + "</div>" : '<p class="dim">' + T(r.key in sectionIcons ? "Not written separately. It may be in How." : "Nothing written here yet.") + "</p>"}</article>`;
+  }).join("")}</div>`;
+  const list = root.querySelector(".reading");
+  const articles = [...list.children];
+  const current = articles.find((el) => el.dataset.section === wide.key) ?? articles[0];
+  activate(current.dataset.section);
+  resize();
+  list.scrollTop = wide.top ?? Math.max(0, current.offsetTop - list.clientHeight * 0.55);
+  root.querySelector("nav").scrollTop = wide.index ?? 0;
+  root.querySelector("nav").onscroll = (e) => {
+    wide.index = e.target.scrollTop;
+  };
+  if (wide.focus) {
+    (current.querySelector("textarea") ?? current).focus({ preventScroll: true });
+    delete wide.focus;
+  }
+  list.onscroll = () => {
+    if (wide.top === list.scrollTop) return;
+    wide.top = list.scrollTop;
+    const active = articles.findLast((el) => el.offsetTop <= list.scrollTop + 28) ?? articles[0];
+    activate(active.dataset.section);
+  };
+  wide.top = list.scrollTop;
+}
+
 // workflow-core/writer/skill-name.mjs
 var validSkillName = (name2) => typeof name2 === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(name2);
 
@@ -1144,38 +1889,6 @@ function entryDetails(entry, models, T, keptRoutes) {
   }).join("\n");
 }
 
-// workflow-core/editor/step-fields.mjs
-function resultTargets(flow, step, result) {
-  const waiting = step.wait && (result.key?.startsWith("answer:") || result.answer);
-  const returning = result.key?.startsWith("return:");
-  if (!waiting && !returning) return flow.allSteps.filter((s) => s.id !== step.id);
-  const index = flow.allSteps.indexOf(step);
-  return flow.allSteps.filter((_, i) => i < index || waiting && i === index + 1);
-}
-function issueWords(code) {
-  return {
-    section: "This step needs one matching section in the page.",
-    "return-target": "Choose an earlier step for this return.",
-    rounds: "Enter a whole number greater than zero.",
-    "unexpected-results": "Choose a workflow to wait for before routing its answers.",
-    "missing-workflow": "The workflow “{0}” is missing.",
-    "unreadable-workflow": "The workflow “{0}” cannot be read.",
-    "missing-opener": "The receiving workflow does not list this step as an opener.",
-    input: "The hand-off and the receiving workflow specify different inputs.",
-    "unknown-result": "The receiving workflow does not declare “{0}”.",
-    "unanswered-result": "Choose where “{0}” goes after the hand-off.",
-    "unreadable-page": "This page cannot be read."
-  }[code] ?? "Review this step before saving.";
-}
-function extensionState(join, enabled, T) {
-  return [
-    join.uses,
-    enabled === void 0 ? T("Setting unknown") : enabled.includes(join.uses) ? T("On") : T("Off"),
-    join.at === "before-report" ? T("Before reporting") : join.at === "before-archive" ? T("Before archiving") : join.at === "before" ? T("Before the step") : join.at === "after" ? T("After the step") : join.at || T("During the step"),
-    join.if ? T("Runs only if") + " " + join.if : ""
-  ].filter(Boolean).join(" · ");
-}
-
 // workflow-core/editor/skills.mjs
 function skillError(name2, selected) {
   if (!validSkillName(name2)) return "Use letters, digits, underscores, periods, colons or hyphens. Start with a letter, digit or underscore.";
@@ -1209,37 +1922,6 @@ function skillRows(catalog, used, imports, query) {
 function firstSentence(description) {
   const value = description.trim();
   return new Intl.Segmenter(void 0, { granularity: "sentence" }).segment(value)[Symbol.iterator]().next().value?.segment.trim() ?? "";
-}
-
-// workflow-core/editor/icons.mjs
-var icons = {
-  "log-in": '<path d="m10 17 5-5-5-5" /><path d="M15 12H3" /><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />',
-  "play": '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />',
-  "flag": '<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" />',
-  "ellipsis": '<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />',
-  "x": '<path d="M18 6 6 18" /><path d="m6 6 12 12" />',
-  "puzzle": '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />',
-  "file-text": '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />',
-  "user-round": '<circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" />',
-  "workflow": '<rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" />',
-  "circle-check": '<circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" />',
-  "circle-help": '<circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" />',
-  "undo-2": '<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />',
-  "arrow-right": '<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />',
-  "funnel": '<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" />',
-  "plus": '<path d="M5 12h14" /><path d="M12 5v14" />',
-  "chevron-down": '<path d="m6 9 6 6 6-6" />',
-  "search": '<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />',
-  "hand": '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" /><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />',
-  "chevron-left": '<path d="m15 18-6-6 6-6" />',
-  "chevron-right": '<path d="m9 18 6-6-6-6" />',
-  "package-open": '<path d="M12 22v-9" /><path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.66 1.66 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z" /><path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13" /><path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.64 1.64 0 0 0 1.63 0z" />',
-  "package-check": '<path d="M12 22V12" /><path d="m16 17 2 2 4-4" /><path d="M21 11.127V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.729l7 4a2 2 0 0 0 2 .001l1.32-.753" /><path d="M3.29 7 12 12l8.71-5" /><path d="m7.5 4.27 8.997 5.148" />',
-  "pencil": '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
-  "circle-x": '<circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" />'
-};
-function icon(name2) {
-  return `<svg aria-hidden="true" class="step-icon icon-${name2}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name2]}</svg>`;
 }
 
 // workflow-core/node_modules/yaml/browser/dist/nodes/identity.js
@@ -7997,368 +8679,7 @@ function traceRoutes(map2, svg, routes, groups) {
 }
 
 // workflow-core/editor/editor.css
-var editor_default = ':root{--ok:#176337;--surface:#f5f6f5;--shadow:#0003;--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--surface:#2c2f2e;--ok:#7fcf9a;--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n.mapped .fstep{position:relative;z-index:2}\n.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}\n.hits path:focus{outline:none}\n.tracing .routes path:not(.hot){opacity:.2}\n.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}\n.tracing .fstep:not(.hot) .ask{color:var(--dim)}\n.tracing .hand:not(.hot)::before{opacity:.2}\n.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}\n.tracing .hand.hot{background:var(--call);color:var(--card)}\n.tracing .hand.hot::before{height:3px}\n@media(prefers-reduced-motion:no-preference){\n  .routes path{transition:opacity .12s,stroke-width .12s}\n}\n\n.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}\n.draw:has(svg>path.lit) .lbl:not(.lit){opacity:.4}\n.draw .lbl.lit{font-weight:650}\n.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}\n.draw svg>path.lit.back{stroke:var(--back)}\n\n.grip{width:8px;cursor:col-resize;touch-action:none;flex:none;align-self:stretch;position:relative}\n.grip::before{content:"";position:absolute;top:45%;height:10%;left:3px;width:2px;background:var(--edge);border-radius:2px}\n.grip:hover::before,.grip:focus::before{background:var(--focus)}\n.step-panel{padding:0;font-size:14px;line-height:22px;overflow-wrap:anywhere;scroll-padding-top:90px}\n.step-panel .phead{padding:16px 20px;border-bottom:1px solid var(--line)}\n.step-panel h2{font-size:18px;line-height:26px;font-weight:600}\n.step-panel .phead>.row{gap:6px}\n.step-panel .phead>.btn,.phead .tag{margin-top:10px}\n.step-panel small,.reader small{display:block;color:var(--dim);font-size:12px;line-height:16px;font-weight:400}\n.step-icon{width:16px;height:16px;flex:none;color:var(--dim)}\n.step-icon path{stroke:currentColor;stroke-width:2}\n.icon-arrow-right,.icon-plus{width:15px;height:15px;vertical-align:-2px}\n.step-line .icon-undo-2{color:var(--back)}\n.icon-hand{color:var(--ask)}\n.step-line .icon-circle-check{color:var(--ok)}\n.part,.text-action{font:inherit;background:transparent;color:inherit;cursor:pointer;border:0;padding:0;text-align:left;border-radius:5px}\n.part[aria-invalid=true]{color:var(--warn)}\n.part:disabled{opacity:.6;cursor:not-allowed}\n.part:enabled:hover,.text-action:enabled:hover{background:var(--soft)}\n.icon-button{width:24px;height:16px;display:grid;place-items:center;flex:none}\n.step-menu{display:grid;position:absolute;top:42px;right:32px;background:var(--card);border:1px solid var(--edge);border-radius:8px;box-shadow:0 6px 20px var(--shadow);padding:6px;z-index:3}\n.step-menu button{padding:7px 12px}\n.panel-body{padding:20px;display:flex;flex-direction:column;gap:24px;min-height:calc(100% - 108px)}\n.phase h3{display:flex;align-items:center;gap:8px;font-size:15px;line-height:24px;font-weight:600;margin-bottom:10px}\n.phase h3 svg{width:18px;height:18px}\n.predecessor{color:var(--dim)}\n.surface{border-radius:10px;background:var(--surface);padding:4px 16px}\n.surface+.surface{margin-top:12px}\n.standard,.topic{font-size:13px;font-weight:500;line-height:18px}\n.standard{margin-bottom:8px}\n.topic,.hint,.coverage,.tag{display:flex;gap:7px;align-items:center;color:var(--dim)}\n.topic svg{width:14px;height:14px}\n.hint{margin-left:auto;font-weight:400}\n.step-panel .coverage{display:flex;margin-top:auto}\n.step-panel .piece{width:100%;padding:12px 0;display:block}\n.surface>:is(.piece,.step-line):not(:first-child){border-top:1px solid var(--line);border-radius:0}\n.excerpt{margin-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}\n[data-arg=how] .excerpt{-webkit-line-clamp:3}\n.step-panel .also{font-size:13px;line-height:20px;margin-top:8px}\ncode{font:12.5px/18px ui-monospace,Menlo,monospace;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:1px 4px;border-radius:4px}\n.step-line{display:flex;gap:10px;align-items:flex-start;padding:13px 0;width:100%}\n.step-line>.step-icon{margin-top:3px}\n.step-line small{margin-top:3px}\n.step-line .grow b{font-weight:600}\n.step-adds{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}\n.add-part{display:flex;align-items:center;gap:6px;min-height:28px;border:1px solid var(--line);padding:0 10px;border-radius:6px;font-size:14px;font-weight:500}\n.add-part .step-icon{color:var(--dim)}\n.part-card{scroll-margin-block:12px 52px;border:1px solid var(--edge);border-radius:8px;padding:12px;margin:6px 0}\n.part-card fieldset{min-width:0;margin:0;border:0;padding:0;font-size:14px}\n.part-card fieldset>label,.part-card fieldset>select,.part-card fieldset>.btn,.part-card fieldset>small{margin-top:10px}\n.part-card #result{margin-top:4px}\n.part-card .row select{flex:1;min-width:0}\n.part-card select,.part-card input:not([type=checkbox],[type=radio]){max-width:100%;min-height:32px;padding:4px 8px;background:var(--card)}\n.part-card input[data-rounds]:not([type=checkbox]){width:56px}\n.part-card textarea[data-field=how]{min-height:14em}\n.text-action{font-size:14px;text-decoration:underline;text-underline-offset:3px;min-height:24px}\n.text-action.remove:not(:disabled){color:var(--warn)}\n.call-help{color:var(--dim);font-size:14px}\n.step-undo{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--soft);border:1px solid var(--edge);border-radius:7px;z-index:1}\n.skill-search{position:relative}\n.skill-search svg{position:absolute;top:50%;left:8px;transform:translateY(-50%);color:var(--dim)}\n.skill-search #skill{padding-left:32px}\n.step-panel .skill-picker{margin-bottom:0}\n.step-panel .skill-group{padding:2px 0;font-size:12px}\n.step-panel .skill-picker [role=option]{gap:0 8px}\n.step-panel .skill-description{font-size:13px}\n\n.step-panel .skill-picker [role=listbox]{border:0;padding:0}\n.step-panel .skill-picker [role=option]{padding:4px 2px}\n.step-panel .skill-picker strong{font-weight:500}\n@media(max-width:759px){\n  .side{width:100%!important}\n  .step-panel button,.step-panel .btn,.step-panel .skill-picker [role=option],.step-panel select,.step-panel input:not([type=checkbox],[type=radio]),.step-panel textarea{min-width:44px;min-height:44px}\n  .step-panel .step-line{align-items:center}\n  .part-card{scroll-margin-bottom:64px}\n  .step-panel .icon-button{justify-content:center}\n  .step-panel .step-line>.grow{align-self:center}\n  .step-panel .step-line>.step-icon{align-self:flex-start;margin-top:5px}\n  .part-card .row{flex-wrap:wrap}\n  .part-card .row select{min-width:120px}\n  .step-menu{top:48px}\n}\n';
-
-// workflow-core/editor/words.mjs
-function resultWord(name2, T, names) {
-  const label = name2 === "PASSED" ? T("Passed") : name2 === "REJECTED" ? T("Not passed") : name2;
-  return names.some((r) => (r.name ?? r) === label) ? name2 : label;
-}
-function cardOpeners(flow) {
-  const on = flow.on;
-  if (flow["input-from"] || !on) return flow.from;
-  const callers = on.workflow_call?.from;
-  const keys = Array.isArray(callers) ? callers.flatMap((item) => typeof item === "string" ? [item] : item?.flow ? [item.flow + "/" + item.step] : []) : [];
-  if (Array.isArray(on.schedule)) for (const item of on.schedule) keys.push("outside: " + (item.name ?? item.cron ?? ""));
-  if (Object.hasOwn(on, "workflow_dispatch")) keys.push("person");
-  return keys;
-}
-function outsideName(flow, key, T) {
-  const name2 = key.slice(8).trim();
-  const schedule = flow.on?.schedule;
-  if (flow["input-from"] || !Array.isArray(schedule)) return name2;
-  const item = schedule.find((entry) => (entry.name ?? entry.cron) === name2);
-  if (!item) return name2;
-  return T("Schedule: {0}", item.name && item.cron ? T("{0} ({1})", name2, item.cron) : name2);
-}
-function cardSources(flow, titleOf, T) {
-  const from = cardOpeners(flow);
-  if (from.includes("any")) return T("Cards can come from any workflow");
-  if (!from.length) return T("Nothing opens a card here yet");
-  const person = from.includes("person");
-  const ids = new Set(from.filter((k) => k !== "person").map((k) => k.startsWith("outside:") ? k : k.split("/")[0]));
-  const names = [...ids].map((id) => id.startsWith("outside:") ? outsideName(flow, id, T) : titleOf(id));
-  if (!names.length) return T("Cards come from {0}", T("a person"));
-  const last = names.pop();
-  const common = last.endsWith(" workflow") && names.every((name2) => name2.endsWith(" workflow"));
-  const list = names.length ? T("{0} or {1}", names.map((name2) => common ? name2.slice(0, -9) : name2).join(T(", ")), last) : last;
-  return T("Cards come from {0}", person ? T("{0}, or a person", list) : list);
-}
-var ZH = {
-  "Blocked": "卡住",
-  "Schedule: {0}": "排程：{0}",
-  "{0} ({1})": "{0}（{1}）",
-  "Whatever the result, the card waits for your approval.": "不管是哪個結果，卡片都會等你同意才繼續。",
-  "Up to {0} times, then ask me": "最多 {0} 次，再不行就問我",
-  "Up to {0} times, then the lead agent decides": "最多 {0} 次，再不行就由帶隊的 agent 決定",
-  "Up to {0} times, then stop this card": "最多 {0} 次，再不行就停下這張卡",
-  "Condition": "條件",
-  "When it is not met, this step is skipped.": "條件不成立就跳過這一步。",
-  "Cards can come from any workflow": "任何流程都可以開卡過來",
-  "Nothing opens a card here yet": "目前沒有人或流程會開卡到這裡",
-  "What happens": "什麼情況",
-  "Cards come from {0}": "卡片來自 {0}",
-  "{0} or {1}": "{0} 或 {1}",
-  "{0}, or a person": "{0}，或由人開卡",
-  "Step options": "步驟選項",
-  "Rename": "重新命名",
-  "One-line description": "一句話說明",
-  "When it starts": "什麼時候開始",
-  "After {0}": "接在 {0} 後面",
-  "Only under a condition": "有條件才做",
-  "Only if {0}": "{0}才做",
-  "Otherwise it is skipped": "不然就跳過",
-  "Remove condition": "拿掉條件",
-  "Do this step": "做這一步",
-  "Handed to {0}": "交給 {0}",
-  "Hand to another workflow": "交給別的流程",
-  "Remove hand-off": "拿掉交接",
-  "Add a skill": "加 skill",
-  "Use a skill": "用 skill",
-  "Remove skill": "拿掉 skill",
-  "Where it goes": "做完去哪",
-  "Where to": "去哪",
-  "Then": "再不行就",
-  "times": "次",
-  "Done": "完成",
-  "Not passed: send back to an earlier step": "沒通過，退回前面的步驟",
-  "Another situation": "其他情況",
-  "Whoever does this step reports the result when it happens and the card goes that way.": "遇到這個情況，執行的人就回報這個結果，卡片就照它走。",
-  "Back to {0}": "退回 {0}",
-  "Up to {0} times": "最多 {0} 次",
-  "Ask me": "問我",
-  "The lead agent decides": "由帶隊的 agent 決定",
-  "Stop this card": "停下這張卡",
-  "Remove this result": "拿掉這種結果",
-  "Ask me first": "先問我",
-  "Once you agree": "你同意後",
-  "Removed": "已拿掉",
-  "Passed": "通過",
-  "Not passed": "沒通過",
-  "When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.": "這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。",
-  "No results listed: when it is done the card goes to “{0}”": "沒有另外列結果：做完就去「{0}」",
-  "When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.": "「{0}」做完時會回報其中一個結果，卡片就照它走。這些名稱來自它的結尾。",
-  "“{0}” does not say how it can end.": "「{0}」沒有寫它會有哪些結果。",
-  "Not passed, goes back": "沒通過，退回",
-  "For example: not enough data": "例如：資料不夠",
-  "from": "來自",
-  ", ": "、",
-  "→ {0} ({1})": "→ {0}（{1}）",
-  "{0} (not included here)": "{0}（未包含在這裡）",
-  "None": "無",
-  "Choose a return destination first.": "請先選擇退回目的地。",
-  "That name is already in use or unavailable.": "這個名稱已被使用或不能使用。",
-  "The workflow or step is missing. Read the pages again.": "找不到流程或步驟，請重新讀取頁面。",
-  "Check the section headings, code fences and working clauses.": "請檢查段落標題、程式碼區塊及流程規則。",
-  "This file cannot be written. Check its permissions.": "無法寫入這個檔案，請檢查權限。",
-  "Writing requires Node.js 20.19.6 or later.": "寫入流程需要 Node.js 20.19.6 或更新版本。",
-  "The workflow writer is unavailable.": "目前無法使用流程寫入工具。",
-  "Enter a description on one line.": "請輸入單行說明。",
-  "Enter a name on one line.": "請輸入單行名稱。",
-  "Enter a condition on one line.": "請輸入單行條件。",
-  "Enter instructions with complete code fences and no stage heading or working clause.": "請輸入操作說明，程式碼區塊須完整，且不能包含步驟標題或流程規則。",
-  "Choose a valid result and destination.": "請選擇有效的結果及目的地。",
-  "Use valid, distinct names for these inputs or results.": "請為輸入或結果使用有效且不重複的名稱。",
-  "Choose a valid skill name and use it only once.": "請使用有效且不重複的 skill 名稱。",
-  "The writer could not apply this change. Check the value and try again.": "無法套用這項修改，請檢查內容後再試。",
-  "Changed since you opened it: {0}. Your edits are kept.": "開啟後已變更：{0}。你的修改已保留。",
-  "workflow pages": "流程頁面",
-  "Save receipt missing. It is unknown whether these pages were saved: {0}.": "未收到儲存結果，無法確定這些頁面是否已儲存：{0}。",
-  "Read again": "重新讀取",
-  "The workflow writer is unavailable. This workflow is read-only.": "目前無法使用流程寫入工具，這個流程只能閱讀。",
-  "This file is not valid UTF-8.": "檔案不是有效的 UTF-8 文字。",
-  "This file could not be opened.": "無法開啟這個檔案。",
-  "The workflow page could not be parsed.": "無法解析這個流程頁面。",
-  "This change no longer fits the current page.": "這項修改無法套用到目前的頁面。",
-  "Discard all {0} unsaved changes?": "要放棄全部 {0} 項尚未儲存的修改嗎？",
-  "Discard all": "全部放棄",
-  "Discard all changes": "放棄全部修改",
-  "The pages could not be read. Your edits are kept.": "無法讀取頁面，你的修改已保留。",
-  "Save confirmed by reading the pages.": "已重新讀取頁面，確認儲存成功。",
-  "Runs only if": "只在這個條件下執行",
-  "Goes back to": "退回到",
-  "Nowhere": "不退回",
-  "Not chosen yet": "尚未選擇",
-  "A new worker": "新的工作者",
-  "in its own working copy": "在自己的工作副本裡做",
-  "This return has no limit.": "這一步的退回次數沒有上限。",
-  "{0} (missing)": "{0}（找不到）",
-  "Setting unknown": "無設定可查",
-  "On": "已開啟",
-  "Off": "未開啟",
-  "Before reporting": "回報之前",
-  "Before archiving": "歸檔之前",
-  "Before the step": "在這一步之前",
-  "After the step": "在這一步之後",
-  "During the step": "在這一步中",
-  "This step needs one matching section in the page.": "頁面中需要一個對應這一步的段落。",
-  "Choose an earlier step for this return.": "請選擇前面的步驟作為退回目的地。",
-  "Enter a whole number greater than zero.": "請輸入大於零的整數。",
-  "Choose a workflow to wait for before routing its answers.": "請先選擇要等待的流程，再指定結果的去向。",
-  "The workflow “{0}” is missing.": "找不到流程「{0}」。",
-  "The workflow “{0}” cannot be read.": "無法讀取流程「{0}」。",
-  "The receiving workflow does not list this step as an opener.": "接手的流程未列出這個來源步驟。",
-  "The hand-off and the receiving workflow specify different inputs.": "交接所列的輸入與接手流程不同。",
-  "The receiving workflow does not declare “{0}”.": "接手的流程未宣告「{0}」這個結果。",
-  "Choose where “{0}” goes after the hand-off.": "請選擇交接後「{0}」要去哪一步。",
-  "Review this step before saving.": "請先檢查這一步再儲存。",
-  "Find or add a skill": "搜尋或新增 skill",
-  "Available skills": "可用的 skill",
-  "Loading skills…": "正在載入 skill…",
-  "Checked this project, your own skills and installed plugins.": "已查找這個專案、你的個人 skill 及已安裝的外掛。",
-  "Add {0}": "新增 {0}",
-  "Project": "專案",
-  "User": "你的",
-  "This project": "這個專案",
-  "Installed plugins": "已安裝的外掛",
-  "Yours": "你的",
-  "Plugin": "外掛",
-  "Used in a workflow": "流程已使用",
-  "Imported": "已匯入",
-  "Not found on this computer": "這台電腦找不到",
-  "Only on your computer": "只在你的電腦上",
-  "Type a skill name to search or add it.": "輸入 skill 名稱來搜尋或新增。",
-  "This step already uses that skill.": "這一步已經用了這個 skill。",
-  "Use letters, digits, underscores, periods, colons or hyphens. Start with a letter, digit or underscore.": "名稱只能使用英文字母、數字、底線、句點、冒號或連字號，開頭須為英文字母、數字或底線。",
-  "This step cannot be edited now.": "目前無法編輯這一步。",
-  "Import SKILL.md": "匯入 SKILL.md",
-  "Paste SKILL.md": "貼上 SKILL.md",
-  "Choose SKILL.md": "選擇 SKILL.md",
-  "Use skill": "使用這個 skill",
-  "The file stays in this browser and is never saved.": "檔案只會在這個瀏覽器中讀取，不會儲存。",
-  "Choose text no larger than 256 KB.": "請選擇不超過 256 KB 的文字。",
-  "Use a SKILL.md with a valid name in its front matter.": "請使用在檔頭填有有效名稱的 SKILL.md。",
-  "Choose a UTF-8 text file.": "請使用 UTF-8 文字檔。",
-  "All workflows": "所有流程",
-  "New workflow": "新流程",
-  "Edit workflow": "編輯流程",
-  "Workflow details": "流程內容",
-  "Close": "關閉",
-  "Back": "返回",
-  "Cancel": "取消",
-  "Save": "存檔",
-  "Save to file": "存到檔案",
-  "Undo": "復原",
-  "Drop": "放棄",
-  "Editing": "編輯中",
-  "Not saved": "還沒存",
-  "saves to {0}": "存到 {0}",
-  "new, will be {0}": "新的，會存成 {0}",
-  "the file changed on disk. Your changes are kept: {0}.": "檔案在別處被改過。你的修改都還在：{0} 項。",
-  "Continue on the new file": "接到新的檔案",
-  "Your changes that need a choice: {0}": "要你選的修改：{0} 項",
-  "Make the choice first": "先選好才能存",
-  "Continue first": "先按上面的接續",
-  "Start": "開始",
-  "End": "結束",
-  "from {0}": "來自：{0}",
-  "a person": "人",
-  "nobody yet": "還沒有人",
-  "Asks you": "問你",
-  "New, not saved": "新的，還沒存",
-  "Edited, not saved": "改過，還沒存",
-  "Needs a choice": "要你選",
-  "{0} card": "{0} 張卡",
-  "{0} cards": "{0} 張卡",
-  "Hands to: {0}": "交給：{0}",
-  "no result leads here yet": "還沒有結果走到這裡",
-  "Add a step after {0}": "在「{0}」後面加一步",
-  "Step {0}": "第 {0} 步",
-  "Name": "名稱",
-  "What it does": "做什麼",
-  "How it is done": "怎麼做",
-  "Skills": "要用的 skill",
-  "Add": "加入",
-  "Skill name": "skill 名稱",
-  "When to use it": "什麼時候用",
-  "always": "每次都用",
-  "when {0}": "{0} 時用",
-  "Hands to another workflow": "交給別的流程",
-  "Not handed over": "不交給別的流程",
-  "Wait, and use its result": "等它的結果",
-  "Do not wait": "不等",
-  "What the new card gets": "新的卡會拿到",
-  "Who does it (set by Spacedock)": "誰做（由 Spacedock 決定）",
-  "The worker already on this card": "這張卡原本的工作者",
-  "{0}, through its own steps": "「{0}」，照它自己的步驟",
-  "Where results go": "結果去哪",
-  "Add a result": "加一種結果",
-  "Result name": "結果名稱",
-  "Remove result {0}": "拿掉結果「{0}」",
-  "Choose a step": "選一個步驟",
-  "Ask me before the card goes on": "往下走之前先問我",
-  "When it goes wrong": "出問題時",
-  "Try again up to": "最多重做",
-  "times, then": "次，然後",
-  "ask me": "問我",
-  "stop the card": "停下這張卡",
-  "think again from the start": "回頭重想",
-  "Delete step": "刪除步驟",
-  "The first step cannot be deleted.": "第一步不能刪除。",
-  "A card is at this step. Move it on first.": "有卡停在這一步，先讓它往下走。",
-  "Show the card": "看那張卡",
-  "The agent reads this line in the step:": "agent 在這一步會讀到：",
-  "Add a step": "加一步",
-  "Between {0} and {1}": "在「{0}」和「{1}」之間",
-  "Which results go on to {0}?": "哪些結果會接到「{0}」？",
-  "Which results lead to the new step?": "哪些結果會走到新步驟？",
-  "Goes to {0} today.": "現在去「{0}」。",
-  "Ends the card today. Tick it and the card goes on instead.": "現在會結束這張卡；勾了就會繼續往下走。",
-  "Pick at least one result. Otherwise no card reaches this step.": "至少勾一個，不然沒有卡會走到這一步。",
-  "Give the step a name.": "請先取名字。",
-  "Delete “{0}”?": "要刪除「{0}」嗎？",
-  "Choose where each result goes instead.": "選好這些結果改去哪裡。",
-  "Next in order: {0}": "照順序是：{0}",
-  "{0} gets its cards from this step. Who hands to it instead?": "「{0}」的卡是這一步交過去的，改由誰交？",
-  "Choose a step, or none": "選一個步驟，或都不交",
-  "None: it gets no cards from here": "都不交：它不會再從這裡收到卡",
-  "Choose every line first.": "每一項都選好才能刪。",
-  "Nothing leads here by name. The card goes on to {0}.": "沒有結果指名走到這裡。卡會直接到「{0}」。",
-  "Who opens a card here": "誰會開卡到這裡",
-  "A person": "人",
-  "Remove {0}": "拿掉「{0}」",
-  "Connect a step of another workflow": "接上別的流程的某一步",
-  "Choose": "請選擇",
-  "What a card must bring": "卡要帶什麼來",
-  "Where cards come from": "卡片從哪裡來",
-  "How a card finishes": "卡片怎麼結束",
-  "The last step hands to": "最後一步交給",
-  "Last step": "最後一步",
-  "Results it can end with": "可以用哪些結果結束",
-  "What it leaves": "留下什麼",
-  "Go on to another workflow": "接著到別的流程",
-  "Choose a workflow": "選一個流程",
-  "Adds one last step before End that opens the new card.": "會在結束之前加一步，由它開新的卡。",
-  "Hand to {0}": "交給「{0}」",
-  "New workflow…": "新流程…",
-  "What it is for": "用來做什麼",
-  "What comes in is set on Start. What goes out is set on End.": "收什麼在「開始」設定，交出什麼在「結束」設定。",
-  "Workflow name": "流程名稱",
-  "First step": "第一步",
-  "Will be saved as {0}": "會存成 {0}",
-  "Create": "建立",
-  "No workflows in this project": "這個專案還沒有流程",
-  "A workflow is the steps a card goes through.": "流程就是一張卡要走過的步驟。",
-  "Workflows here: {0}. Open one to edit it.": "這裡有 {0} 個流程，點一個打開。",
-  "Describe how to do this step.": "寫下這一步要怎麼做。",
-  "{0} step": "{0} 步",
-  "{0} steps": "{0} 步",
-  "Loading…": "讀取中…",
-  "Saving…": "存檔中…",
-  "the file could not be written. Your changes are kept: {0}.": "檔案寫不進去。你的修改都還在：{0} 項。",
-  "Try again": "再試一次",
-  "This page cannot be read": "這一頁讀不出來",
-  "Line 14 is not in a form this editor knows. The file was not changed.": "第 14 行的寫法編輯器看不懂。檔案沒有被動過。",
-  "Save writes {0}": "存檔會寫入 {0}",
-  "The other save changed: {0}": "別人那次存檔改了：{0}",
-  "Extensions: {0}": "擴充：{0}",
-  "What the new card gets ({0})": "新的卡會拿到（{0}）",
-  "You and the other save both changed this. Theirs: “{0}”": "你和別人都改了這裡。對方寫的是「{0}」",
-  "Keep mine": "留我的",
-  "Use theirs": "用對方的",
-  "Make a choice for each marked change": "標紅的修改都要選",
-  "Undo, with its edits: {0}": "復原，連同它的修改：{0} 項",
-  "Drop, with its edits: {0}": "放棄，連同它的修改：{0} 項",
-  "Remove “{0}” and what you wrote in it?": "要拿掉「{0}」和你寫在裡面的內容嗎？",
-  "These go too:": "這些會一起不見：",
-  "Remove them": "都拿掉",
-  "Keep them": "留著",
-  "No step can be added before the first step.": "第一步之前不能加步驟。",
-  "Every workflow already uses this name.": "每個流程都已經用了這個名字。",
-  "Unnamed step": "還沒取名的步驟",
-  "It has no name.": "還沒取名。",
-  "What you wrote in this step goes too.": "你在這一步寫的內容會一起不見。",
-  "Another step has this name.": "已經有一步叫這個名字。",
-  "Another workflow has this name.": "已經有流程叫這個名字。",
-  "Give the workflow a name.": "請先取流程名稱。",
-  "Fix the name first": "先把名稱改好",
-  "Results are one English word each; a space becomes -. Not usable: {0}": "每個結果是一個英文字，空格會變成 -。不能用：{0}",
-  "The agent reports one of these words.": "agent 會回報其中一個字。",
-  "Until your last save it handed to {0}. {0} gets no cards from this step now.": "上次存檔時它會交給「{0}」。現在「{0}」不會再從這一步收到卡。",
-  "{0} no longer hands over. The step stays there and needs a way of working.": "「{0}」不再交過來。那一步還在，要補上怎麼做。",
-  "Nobody opens a card here.": "沒有人會開卡到這裡。",
-  "Nothing says how it is done.": "沒寫怎麼做。",
-  "waits for the result": "會等結果",
-  "does not wait": "不等結果",
-  "Problem": "有問題",
-  "result": "結果",
-  "Problems: {0}": "問題：{0}",
-  "No problems": "沒有問題",
-  "Unsaved changes: {0}": "還沒存：{0} 項",
-  "No unsaved changes": "沒有還沒存的修改",
-  "You can still save. Problems stay listed.": "還是可以存，問題會繼續列著。",
-  "Open step": "打開那一步",
-  "Open": "打開",
-  "No result leads here.": "沒有任何結果走到這裡。",
-  "No line says where “{0}” goes.": "沒寫「{0}」要去哪裡。",
-  "It hands to {0}, which is not here.": "它要交給 {0}，但找不到這個流程。",
-  "Added step “{0}”": "加了步驟「{0}」",
-  "Deleted step “{0}”": "刪了步驟「{0}」",
-  "{0}: {1}": "{0}：{1}",
-  "“{0}” goes to {1}": "「{0}」改去「{1}」",
-  "removed result “{0}”": "拿掉結果「{0}」",
-  "hands to {0}": "交給「{0}」",
-  "no longer hands over": "不再交給別的流程",
-  "New workflow “{0}”": "新流程「{0}」",
-  "who opens a card": "誰會開卡",
-  "Writes {0}": "會寫入 {0}",
-  "This step is no longer here.": "這一步已經不在了。",
-  "There is no “{0}” any more. Reach the step from": "已經沒有「{0}」了。改由哪個結果走到這一步：",
-  "Saved: {0}": "已存：{0}",
-  "Extensions": "擴充",
-  "name": "名稱",
-  "More": "更多"
-};
+var editor_default = ':root{--ok:#176337;--surface:#f5f6f5;--shadow:#0003;--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--surface:#2c2f2e;--ok:#7fcf9a;--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n.mapped .fstep{position:relative;z-index:2}\n.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}\n.hits path:focus{outline:none}\n.tracing .routes path:not(.hot){opacity:.2}\n.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}\n.tracing .fstep:not(.hot) .ask{color:var(--dim)}\n.tracing .hand:not(.hot)::before{opacity:.2}\n.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}\n.tracing .hand.hot{background:var(--call);color:var(--card)}\n.tracing .hand.hot::before{height:3px}\n@media(prefers-reduced-motion:no-preference){\n  .routes path{transition:opacity .12s,stroke-width .12s}\n}\n\n.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}\n.draw:has(svg>path.lit) .lbl:not(.lit){opacity:.4}\n.draw .lbl.lit{font-weight:650}\n.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}\n.draw svg>path.lit.back{stroke:var(--back)}\n\n.grip{width:8px;cursor:col-resize;touch-action:none;flex:none;align-self:stretch;position:relative}\n.grip::before{content:"";position:absolute;top:45%;height:10%;left:3px;width:2px;background:var(--edge);border-radius:2px}\n.grip:hover::before,.grip:focus::before{background:var(--focus)}\n.step-panel{padding:0;font-size:14px;line-height:22px;overflow-wrap:anywhere;scroll-padding-top:90px}\n.step-panel .phead{padding:16px 20px;border-bottom:1px solid var(--line)}\n.step-panel h2{font-size:18px;line-height:26px;font-weight:600}\n.step-panel .phead>.row{gap:6px}\n.step-panel .phead>.btn,.phead .tag{margin-top:10px}\n.step-panel small,.reader small{display:block;color:var(--dim);font-size:12px;line-height:16px;font-weight:400}\n.step-icon{width:16px;height:16px;flex:none;color:var(--dim)}\n.step-icon path{stroke:currentColor;stroke-width:2}\n.icon-arrow-right,.icon-plus{width:15px;height:15px;vertical-align:-2px}\n.step-line .icon-undo-2{color:var(--back)}\n.icon-hand{color:var(--ask)}\n.step-line .icon-circle-check{color:var(--ok)}\n.part,.text-action{font:inherit;background:transparent;color:inherit;cursor:pointer;border:0;padding:0;text-align:left;border-radius:5px}\n.part[aria-invalid=true]{color:var(--warn)}\n.part:disabled{opacity:.6;cursor:not-allowed}\n.part:enabled:hover,.text-action:enabled:hover{background:var(--soft)}\n.icon-button{width:24px;height:16px;display:grid;place-items:center;flex:none}\n.step-menu{display:grid;position:absolute;top:42px;right:32px;background:var(--card);border:1px solid var(--edge);border-radius:8px;box-shadow:0 6px 20px var(--shadow);padding:6px;z-index:3}\n.step-menu button{padding:7px 12px}\n.panel-body{padding:20px;display:flex;flex-direction:column;gap:24px;min-height:calc(100% - 108px)}\n.phase h3{display:flex;align-items:center;gap:8px;font-size:15px;line-height:24px;font-weight:600;margin-bottom:10px}\n.phase h3 svg{width:18px;height:18px}\n.predecessor{color:var(--dim)}\n.surface{border-radius:10px;background:var(--surface);padding:4px 16px}\n.surface+.surface{margin-top:12px}\n.standard,.topic{font-size:13px;font-weight:500;line-height:18px}\n.standard{margin-bottom:8px}\n.topic,.hint,.coverage,.tag{display:flex;gap:7px;align-items:center;color:var(--dim)}\n.topic svg{width:14px;height:14px}\n.hint{margin-left:auto;font-weight:400}\n.step-panel .coverage{display:flex;margin-top:auto}\n.step-panel .piece{width:100%;padding:12px 0;display:block}\n.surface>:is(.piece,.step-line):not(:first-child){border-top:1px solid var(--line);border-radius:0}\n.excerpt{margin-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}\n[data-arg=how] .excerpt{-webkit-line-clamp:3}\n.step-panel .also{font-size:13px;line-height:20px;margin-top:8px}\ncode{font:12.5px/18px ui-monospace,Menlo,monospace;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:1px 4px;border-radius:4px}\n.step-line{display:flex;gap:10px;align-items:flex-start;padding:13px 0;width:100%}\n.step-line>.step-icon{margin-top:3px}\n.step-line small{margin-top:3px}\n.step-line .grow b{font-weight:600}\n.step-adds{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}\n.add-part{display:flex;align-items:center;gap:6px;min-height:28px;border:1px solid var(--line);padding:0 10px;border-radius:6px;font-size:14px;font-weight:500}\n.add-part .step-icon{color:var(--dim)}\n.part-card{scroll-margin-block:12px 52px;border:1px solid var(--edge);border-radius:8px;padding:12px;margin:6px 0}\n.part-card fieldset{min-width:0;margin:0;border:0;padding:0;font-size:14px}\n.part-card fieldset>label,.part-card fieldset>select,.part-card fieldset>.btn,.part-card fieldset>small{margin-top:10px}\n.part-card #result{margin-top:4px}\n.part-card .row select{flex:1;min-width:0}\n.part-card select,.part-card input:not([type=checkbox],[type=radio]){max-width:100%;min-height:32px;padding:4px 8px;background:var(--card)}\n.part-card input[data-rounds]:not([type=checkbox]){width:56px}\n.part-card textarea[data-field=how]{min-height:14em}\n.text-action{font-size:14px;text-decoration:underline;text-underline-offset:3px;min-height:24px}\n.text-action.remove:not(:disabled){color:var(--warn)}\n.call-help{color:var(--dim);font-size:14px}\n.step-undo{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--soft);border:1px solid var(--edge);border-radius:7px;z-index:1}\n.skill-search{position:relative}\n.skill-search svg{position:absolute;top:50%;left:8px;transform:translateY(-50%);color:var(--dim)}\n.skill-search #skill{padding-left:32px}\n.step-panel .skill-picker{margin-bottom:0}\n.step-panel .skill-group{padding:2px 0;font-size:12px}\n.step-panel .skill-picker [role=option]{gap:0 8px}\n.step-panel .skill-description{font-size:13px}\n\n.step-panel .skill-picker [role=listbox]{border:0;padding:0}\n.step-panel .skill-picker [role=option]{padding:4px 2px}\n.step-panel .skill-picker strong{font-weight:500}\n@media(max-width:759px){\n  .side{width:100%!important}\n  .step-panel button,.step-panel .btn,.step-panel .skill-picker [role=option],.step-panel select,.step-panel input:not([type=checkbox],[type=radio]),.step-panel textarea{min-width:44px;min-height:44px}\n  .step-panel .step-line{align-items:center}\n  .part-card{scroll-margin-bottom:64px}\n  .step-panel .icon-button{justify-content:center}\n  .step-panel .step-line>.grow{align-self:center}\n  .step-panel .step-line>.step-icon{align-self:flex-start;margin-top:5px}\n  .part-card .row{flex-wrap:wrap}\n  .part-card .row select{min-width:120px}\n  .step-menu{top:48px}\n}\n\n[hidden],.reading-text>:not(.reader){display:none!important}\n.reader{display:flex;flex:1;min-width:0;gap:24px;padding:8px;background:var(--soft);border-radius:6px}\n.reader nav{width:232px;flex:none;overflow:auto}\n.reader nav h3,.reader nav small{padding:18px 12px 8px;font-size:13px;color:var(--dim);font-weight:400}\n.reader nav button{width:100%;display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 12px;margin-bottom:2px;border-radius:8px}\n.reader nav button[aria-current=true],.reader nav button:hover{background:var(--surface)}\n.reading{flex:1;position:relative;overflow:auto;overflow-wrap:anywhere}\n.reader article{max-width:860px;background:var(--card);border-radius:12px;padding:20px 24px;margin-bottom:12px}\n.reader article h3{font-size:15px}\n.reader [data-tools]{margin-left:auto}\n.reader .prose,.reader textarea{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:15px;line-height:26px;margin-top:10px}\n.reader textarea{display:block;min-height:120px;overflow:hidden;resize:none;padding:14px 16px;margin-bottom:8px}\n.reader textarea:focus{border-color:var(--focus);outline:none}\n.reader article p{margin:10px 0 0;font-size:14px}\n#jump{display:none}\n';
 
 // workflow-core/editor/canvas.mjs
 function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, host, issues, flag, titleOf }) {
@@ -8426,230 +8747,6 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
   out += `<button class="pill${on("end")}" data-dc-id="end" data-act="end" style="left:${x}px;top:${end}px;width:${W}px"><b>${T("End")}</b> <span class="dim">${esc2(w.results.map((name2) => resultWord(name2, T, w.results)).join(", "))}</span></button>`;
   const mk = (c) => `<marker id="ar${c}" class="${c}" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" viewBox="0 0 8 8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>`;
   return `<div class="draw" style="width:${phone() ? W : total}px;height:${end + 76}px">${phone() ? "" : `<svg width="${total}" height="${end + 70}" aria-hidden="true"><defs>${mk("")}${mk("back")}${mk("faint")}</defs>${L.join("")}</svg>`}${out}</div>`;
-}
-
-// workflow-core/editor/standard.mjs
-var standard = ["Inputs", "Outputs", "Good", "Bad"];
-function splitStandard(text) {
-  const blocks2 = [];
-  let fence, current;
-  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
-    const item = !fence && line.match(/^- \*\*([^*:]+):?\*\*:?[\t ]*/);
-    if (item || !current || current.label && !fence && !marker && /^\S/.test(line)) {
-      current = { label: item?.[1] ?? "", prefix: item?.[0] ?? "", raw: "" };
-      blocks2.push(current);
-    }
-    current.raw += line;
-    if (marker && !fence) fence = marker;
-    else if (marker?.startsWith(fence) && marker === line.trim()) fence = void 0;
-  }
-  const seen = /* @__PURE__ */ new Set();
-  for (const [index, block] of blocks2.entries()) {
-    const { label, prefix, raw } = block;
-    block.key = standard.includes(label) && !seen.has(label) ? label : "body" + index;
-    seen.add(label);
-    const body = raw.slice(prefix.length);
-    block.value = body.trim();
-    block.before = prefix + body.slice(0, body.length - body.trimStart().length);
-    block.after = body.slice(body.trimEnd().length);
-  }
-  const rows = standard.map((key) => blocks2.find((b) => b.key === key) ?? { key, label: key, value: "" });
-  const rest = blocks2.filter((b) => !standard.includes(b.key) && (b.value || b.label));
-  if (!rest.some((b) => !b.label)) rest.unshift({ key: "intro", label: "", value: "" });
-  return { text, blocks: blocks2, rows: [...rows, ...rest] };
-}
-
-// workflow-core/editor/step-panel.mjs
-var shown = new Set("name title description skills if gate fresh worktree initial terminal feedback-to rounds on-limit calls wait on-result results with steps".split(" "));
-function omitted(stage, extensions) {
-  return Object.keys(stage).filter((key) => !shown.has(key) || key === "steps" && !extensions || ["with", "wait", "on-result"].includes(key) && !stage.calls || ["rounds", "on-limit"].includes(key) && !stage["feedback-to"]);
-}
-var sectionIcons = { Inputs: "package-open", Outputs: "package-check", Good: "circle-check", Bad: "circle-x" };
-function rich(value, esc2) {
-  return esc2(value).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
-}
-function stepPanel({
-  s,
-  flow,
-  models,
-  panel,
-  host,
-  document = splitStandard(s.how),
-  changes = {},
-  extensions,
-  locked,
-  hostButtons,
-  canUndo,
-  T,
-  esc: esc2,
-  button: button2,
-  options: options2,
-  field,
-  formValue,
-  draft,
-  destinations,
-  targets,
-  stepName,
-  skillMark
-}) {
-  const edit2 = host.canEdit, part = panel.part;
-  const i = flow.allSteps.indexOf(s), next = flow.allSteps[i + 1];
-  const titleOf = (id) => models[id]?.title ?? id;
-  const small = (text) => text ? `<small>${esc2(text)}</small>` : "";
-  const stage = (symbol, title, body) => `<section class="phase">
-    <div class="grow"><h3>${icon(symbol)}${T(title)}</h3>${body}</div></section>`;
-  const control = (key, body, style = "", disabled = false) => `<button class="part ${style}" ${disabled ? "disabled" : ""} data-act="part" data-arg="${esc2(key)}" aria-expanded="${part === key}">${body}</button>`;
-  const add = (key, label) => edit2 && part !== key ? control(key, icon({ skill: "puzzle", link: "workflow" }[key] ?? "plus") + T(label), "add-part", locked) : "";
-  const adds = (...items) => items.some(Boolean) ? `<div class="step-adds">${items.filter(Boolean).join("")}</div>` : "";
-  const remove = (act, label, arg = "") => button2(act, T(label), arg, false, "text-action remove");
-  const card = (key, symbol, title, body, close = "Collapse") => `<div class="part-card" data-open="${esc2(key)}">
-    <div class="row">${icon(symbol)}<b class="grow">${esc2(title)}</b>${control(key, T(close), "text-action")}</div>
-    ${edit2 ? `<fieldset ${locked ? "disabled" : ""}>${body}</fieldset>` : body}</div>`;
-  function line(key, symbol, summary, title, body) {
-    if (key && part === key) return card(key, symbol, title, body);
-    const content = icon(symbol) + '<span class="grow">' + summary + "</span>";
-    return key ? control(key, content + icon("chevron-down"), "step-line") : '<div class="step-line">' + content + "</div>";
-  }
-  const menu = edit2 ? `<button class="part icon-button" data-act="part" data-arg="menu" aria-label="${T("Step options")}" aria-expanded="${part === "menu"}">${icon("ellipsis")}</button>` : "";
-  const header = `<div class="phead"><div class="row"><small class="grow">${T("Step {0}", i + 1)}</small>
-    ${menu}<button class="part icon-button" data-act="close" aria-label="${T("Close")}">${icon("x")}</button></div>
-    <h2>${esc2(s.title)}</h2>${small(s.what)}${s.gate ? '<span class="tag ask">' + icon("hand") + T("Gate") + "</span>" : ""}
-    ${edit2 && part === "menu" ? `<div class="step-menu">${control("title", T("Rename"), "", locked)}${control("describe", T("One-line description"), "", locked)}
-      ${button2("del", T("Delete step"), s.id, locked || !i || s.terminal || !!s.cards, "text-action remove")}</div>` : ""}
-    ${hostButtons}</div>`;
-  const metadata = edit2 && (part === "title" || part === "describe") ? card(part, "file-text", T(part === "title" ? "Rename" : "One-line description"), part === "title" ? field("title", "Name", s.title) : field("describe", "What it does", s.what, true)) : "";
-  const begins = i ? T("After {0}", flow.allSteps[i - 1].title) : cardSources(flow, titleOf, T);
-  const condition = edit2 && part === "if" ? card(
-    "if",
-    "funnel",
-    T("Only under a condition"),
-    field("if", "Condition", s.if ?? "") + small(T("This condition is not guaranteed to be followed.")) + remove("clear-if", "Remove condition")
-  ) : s.if ? line(edit2 ? "if" : "", "funnel", esc2(T("Only if {0}", s.if)) + small(T("This condition is not guaranteed to be followed."))) : "";
-  const start = stage("log-in", "When it starts", '<div class="predecessor">' + esc2(begins) + "</div>" + condition);
-  const fresh = !i || s.fresh;
-  const copy = s.worktree ? T("Works in a separate copy, leaving the main one alone") : "";
-  const note = T(fresh ? "Has not seen the earlier conversation" : "Knows the earlier work. A new worker takes over if unavailable.");
-  const heading = (symbol, label, hint = "", dirty = false) => `<span class="topic">${icon(symbol)}${esc2(label)}
-    ${dirty ? '<span class="tag ask">' + T("Not saved yet") + "</span>" : ""}<span class="hint">${hint}</span></span>`;
-  const worker = `<div class="surface"><div class="piece">${heading("user-round", T("Who"), T("View only here"))}
-    <div class="excerpt">${T(fresh ? "A new worker" : "The previous worker continues")}</div>${small([note, copy].filter(Boolean).join(T("; ")))}</div></div>`;
-  function handoff() {
-    const name2 = T("Handed to {0}", titleOf(s.calls));
-    const target = models[s.calls];
-    const inputs = [.../* @__PURE__ */ new Set([...Object.keys(target?.inputs ?? {}), ...Object.keys(s.with ?? {})])];
-    const carries = target?.["input-carries"] ?? [];
-    const values = inputs.map((k) => {
-      const label = esc2(T("What the new card gets ({0})", k)), value = esc2(s.with?.[k]);
-      return edit2 ? `<label class="field">${label}<input data-give="${esc2(k)}" value="${value}"></label>` : `<p>${label} · ${value}</p>`;
-    }).join("");
-    const choose = `<select id="step-link" aria-label="${T("Choose a workflow")}">${options2([
-      ["", T("Not handed over")],
-      ...s.calls && !models[s.calls] ? [[s.calls, T("{0} (missing)", s.calls)]] : [],
-      ...destinations()
-    ], s.calls ?? "")}</select>`;
-    const wait = `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>`;
-    const received = inputs.length ? values : small(carries.length ? T("{0} receives {1}", titleOf(s.calls), carries.join(T(", "))) : "") + small(T("There are no separate fields to fill in."));
-    const body = edit2 ? choose + (s.calls ? wait + received + remove("unlink", "Remove hand-off") : "") : small(T(s.wait ? "Wait, and use its result" : "Do not wait")) + received;
-    const detail = [T(s.wait ? "waits for the result" : "does not wait"), copy].filter(Boolean).join(" · ");
-    return s.calls ? line("link", "workflow", esc2(name2) + small(detail) + small(T("{0} uses its own stages", titleOf(s.calls))), name2, body) : card("link", "workflow", T("Hand to another workflow"), body);
-  }
-  function piece(key, label, value, dirty, more = "") {
-    const hint = (value || key === "how" ? "" : T("Not written separately")) + icon("chevron-right");
-    return `<button class="piece part" data-act="read" data-arg="${key}" aria-label="${esc2(T("Open {0} in the wide view", label))}">
-      ${heading(sectionIcons[key] ?? "file-text", label, hint, dirty)}
-      ${value ? '<span class="excerpt">' + rich(value.replace(/^#+ /, "").replace(/\s+/g, " "), esc2) + "</span>" : ""}${more}</button>`;
-  }
-  const standards = '<div class="standard">' + T("Standard") + '</div><div class="surface">' + document.rows.slice(0, 4).map((r) => piece(r.key, T(r.key), changes[r.key] ?? r.value, r.key in changes)).join("") + "</div>";
-  const other = document.rows.slice(4);
-  const prose = other.filter((r) => !r.label).map((r) => changes[r.key] ?? r.value).join(" ").trim();
-  const extras = other.filter((r) => r.label).map((r) => r.label);
-  const how = '<div class="surface">' + piece(
-    "how",
-    T("How"),
-    prose || T("Nothing says how it is done."),
-    other.some((r) => r.key in changes),
-    extras.length ? '<small class="also">' + esc2(T("Also: {0}", extras.join(T(", ")))) + "</small>" : ""
-  ) + "</div>";
-  const skills = (s.skills ?? []).map((skill, index) => {
-    const name2 = typeof skill === "string" ? skill : skill.skill;
-    const when = draft("skills")?.skills[index]?.if ?? skill.if;
-    const form = `<label class="field">${T("When to use it")}<input data-when="${index}" placeholder="${T("always")}" value="${esc2(when)}"></label>`;
-    return line(edit2 ? "skill:" + index : "", "puzzle", "<b>" + esc2(name2) + "</b>" + small(when || T("always")) + skillMark(name2), name2, skillMark(name2) + form + remove("unskill", "Remove skill", index));
-  }).join("");
-  const ext = host.kind === "paseo" && s.steps?.length ? line("", "puzzle", T("Extensions") + s.steps.map((join) => small(extensionState(join, extensions, T))).join("")) : "";
-  const picker = edit2 && part === "skill" ? card("skill", "puzzle", T("Add a skill"), '<div class="skill-picker"></div>') : "";
-  const work = stage("play", "Do this step", standards + how + ext + (s.calls ? '<div class="surface">' + handoff() + "</div>" : worker) + skills + picker + (edit2 && !s.calls && part === "link" ? handoff() : "") + (picker ? "" : !s.calls ? adds(add("link", "Hand to another workflow"), add("skill", "Use a skill")) : ""));
-  const called = s.wait && models[s.calls];
-  const results = [...s.displayResults];
-  const previous = flow.allSteps.slice(0, i);
-  const back = s["feedback-to"];
-  const destination = next && !next.terminal ? next.title : T("End");
-  const help = T("Whoever does this step reports the result when it happens and the card goes that way.");
-  const waiting = s.wait && s.calls;
-  const noAnswers = called && !results.length;
-  const callHelp = (text) => '<p class="call-help">' + esc2(text) + "</p>";
-  const limitNames = [["", T("Not chosen yet")], ["ask", T("Ask me")], ["rethink", T("The lead agent decides")], ["close-rejected", T("Stop this card")]];
-  const returnSelect = `<label class="row">${T("Where to")}<select data-back aria-label="${T("Goes back to")}">${options2([["", T(back ? "Nowhere" : "Choose a step")], ...previous.map((x) => [x.id, T("Back to {0}", x.title)])], back ?? "")}</select></label>`;
-  const rounds = draft("rounds")?.rounds ?? s.rounds ?? "";
-  function returnSummary() {
-    if (!rounds) return T("This return has no limit.");
-    const limit = {
-      ask: "Up to {0} times, then ask me",
-      rethink: "Up to {0} times, then the lead agent decides",
-      "close-rejected": "Up to {0} times, then stop this card"
-    }[s["on-limit"]];
-    return T(limit ?? "Up to {0} times", rounds);
-  }
-  function returnForm() {
-    if (!edit2) return small(rounds ? T("Up to {0} times", rounds) : T("This return has no limit.")) + small(limitNames.find(([key]) => key === (s["on-limit"] ?? ""))?.[1]);
-    return returnSelect + `<label class="row">${T("Try again up to")}<input type="number" min="1" data-rounds value="${esc2(rounds)}">${T("times")}</label>
-      <label class="row">${T("Then")}<select data-limit>${options2(limitNames, s["on-limit"] ?? "")}</select></label>` + remove("no-loop", "Remove this result");
-  }
-  const rank = (r) => r.name === "PASSED" ? 0 : r.name === "REJECTED" ? 1 : 2;
-  results.sort((a, b) => rank(a) - rank(b));
-  function route(r) {
-    const returning = r.key?.startsWith("return:"), ask2 = s.gate && !r.name;
-    const key = r.extra ? "return" : r.name ? "route:" + r.name : "done";
-    const name2 = r.name ? resultWord(r.name, T, results) : T("Done");
-    const label = ask2 ? T("Once you agree") : name2;
-    const to = returning ? T("Back to {0}", stepName(back)) : !r.name ? destination : r.to ? stepName(r.to) : T("Not chosen yet");
-    const symbol = returning || r.name === "REJECTED" ? "undo-2" : ask2 ? "hand" : !r.name || r.name === "PASSED" ? "circle-check" : "circle-help";
-    const summary = esc2(label) + " " + icon("arrow-right") + " <b>" + esc2(to) + "</b>" + (returning ? small(returnSummary()) : "");
-    let body = ask2 && edit2 ? `<label class="check"><input type="checkbox" data-gate checked>${T("Ask me before the card goes on")}</label>` : "";
-    if (returning) body += returnForm();
-    else if (r.name && edit2) {
-      const choices = resultTargets(flow, s, r).map((x) => [x.terminal ? "end" : x.id, x.terminal ? T("End") : x.title]);
-      body += `<label class="row">${T("Where to")}<select data-result="${esc2(r.name)}">${options2([["", T("Choose a step")], ...choices], r.to)}</select></label>` + remove("unroute", "Remove this result", r.name);
-    } else if (r.name || waiting) body += `<p>${esc2(to)}</p>`;
-    if (!waiting && !returning) body += small(help);
-    if (!r.name && !waiting) body += small(T("No results listed: when it is done the card goes to “{0}”", destination));
-    return line(key, symbol, summary, name2, body);
-  }
-  function newResult() {
-    const canReturn = !back && previous.length;
-    const choose = canReturn ? `<label class="check"><input type="radio" name="kind" value="back" ${panel.back ? "checked" : ""}>${T("Not passed: send back to an earlier step")}</label>
-      <label class="check"><input type="radio" name="kind" value="other" ${!panel.back ? "checked" : ""}>${T("Another situation")}</label>` : "";
-    const other2 = `<label class="field">${T("What happens")}<input id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("For example: not enough data")}"></label>
-      <small>${help}</small><label class="row">${T("Where to")}<select id="dest" aria-label="${T("Choose a step")}">${options2(targets(s.id), panel.dest ?? next?.id ?? "end")}</select></label>` + button2("route", T("Add"));
-    return card("result", "circle-help", T("Add a result"), choose + (canReturn && panel.back ? returnSelect : other2));
-  }
-  let routes = waiting && !noAnswers ? callHelp(T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", titleOf(s.calls))) : "";
-  if (waiting && !called && !results.length) routes += "<p>" + esc2(T("No results listed: when it is done the card goes to “{0}”", destination)) + "</p>";
-  if (s.gate && results.length) {
-    const text = T("Whatever the result, the card waits for your approval.");
-    routes += edit2 ? `<label class="check step-line"><input type="checkbox" data-gate checked ${locked ? "disabled" : ""}>${text}</label>` : line("", "hand", text);
-  }
-  routes += results.length ? results.map(route).join("") : route({});
-  if (noAnswers) routes += callHelp(T("“{0}” does not say how it can end.", called.title));
-  if (back && !results.some((r) => r.key?.startsWith("return:"))) routes += route({ name: "REJECTED", key: "return:" + s.id, extra: true });
-  const adding = edit2 && part === "result";
-  const ask = edit2 && !s.gate ? `<button class="part add-part" data-act="ask" ${locked ? "disabled" : ""}>${icon("hand")}${T("Ask me first")}</button>` : "";
-  const end = stage("flag", "Where it goes", '<div class="surface">' + routes + "</div>" + (adding ? newResult() + adds(ask) : adds(add("result", "Add a result"), ask)));
-  const undo = edit2 && canUndo ? `<div class="step-undo" role="status">${T("Removed")} ${button2("restore-part", T("Undo"), "", locked, "text-action")}</div>` : "";
-  const missing = omitted(flow.stages[i], host.kind === "paseo").map((k) => k === "tell" ? T("Return instructions") : k);
-  const message = missing.length ? T("See {0} in {1}", missing.join(T(", ")), flow.path) : T(edit2 ? "All of this stage’s page text is here. Open any part to read or edit" : "All of this stage’s page text is here. Open any part to read");
-  return header + '<div class="panel-body">' + metadata + start + work + end + undo + '<small class="coverage">' + icon(missing.length ? "circle-help" : "circle-check") + esc2(message) + "</small></div>";
 }
 
 // workflow-core/writer/problems.mjs
@@ -8751,7 +8848,7 @@ function mountWorkflowEditor(element, host) {
   const style = doc.createElement("style");
   style.textContent = editor_default;
   doc.head.append(style);
-  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><div class="grip" role="separator" aria-orientation="vertical" tabindex="0"></div><aside class="side"></aside></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
+  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><div class="grip" role="separator" aria-orientation="vertical" tabindex="0"></div><aside class="side"></aside><div class="reader" hidden></div></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
   const $ = (q2) => doc.querySelector(q2);
   const phone = () => win.innerWidth < 760;
   const zh = host.kind === "paseo" && /^zh/i.test(host.language);
@@ -8904,10 +9001,44 @@ function mountWorkflowEditor(element, host) {
       s.feedbackCount = comments.filter((f) => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
     }
   }
-  function add(label, actions, key, typing = false) {
+  let recovery;
+  function writing(stage) {
+    const entry = entries.find((e) => e.key === formKey("how"));
+    const source = entry?.source ?? entry?.actions[0].text ?? stage.how;
+    return { source, document: splitStandard(source), changes: entry?.edits ?? {} };
+  }
+  function changeText(key, value, revert = false, typing = false) {
+    const { source, document, changes: changes2 } = writing(flow.allSteps.find((s) => s.id === panel.s));
+    const edits = { ...changes2 }, row = document.rows.find((r) => r.key === key);
+    if (revert || row.value === value) delete edits[key];
+    else edits[key] = value;
+    const text = joinStandard(document, edits);
+    panel.wide.edit = key;
+    panel.wide.key = key;
+    if (revert) recovery = { key, value: changes2[key], stage: formKey("how") };
+    add(T("How"), [action("how", { text })], formKey("how"), typing, { source, edits, last: key }, revert);
+  }
+  function jumpText(key) {
+    panel.wide = { key, origin: panel.wide?.origin ?? key, focus: true };
+    render();
+    const article = $('[data-section="' + key + '"]');
+    if (article) {
+      const list = $(".reading");
+      list.scrollTop = article.offsetTop - 8;
+      panel.wide.top = list.scrollTop;
+    }
+  }
+  function backText() {
+    const key = panel.wide.origin;
+    delete panel.wide;
+    render();
+    $('.side [data-act=read][data-arg="' + key + '"]')?.focus();
+  }
+  function add(label, actions, key, typing = false, details = {}, reverting = false) {
     if (locked()) return;
     removal = void 0;
-    const e = { label, actions, key, part: panel?.t === "step" ? panel.part : void 0 };
+    if (!reverting) recovery = void 0;
+    const e = { ...details, label, actions, key, part: panel?.t === "step" ? panel.part : void 0 };
     let i = key ? entries.findLastIndex((item) => item.key === key) : -1;
     if (i >= 0 && actions[0].kind === "link" && entries.slice(i + 1).some((item) => item.actions.some((a) => a.workflow === actions[0].workflow && a.stage === actions[0].stage && (a.kind === "link" || a.kind === "unlink")))) i = -1;
     saveError = null;
@@ -8997,6 +9128,7 @@ function mountWorkflowEditor(element, host) {
       models,
       panel,
       host,
+      ...writing(s),
       extensions: base.extensions?.[workflow] ?? (base.extensions ? [] : void 0),
       locked: locked(),
       hostButtons: fb + cards,
@@ -9113,7 +9245,25 @@ function mountWorkflowEditor(element, host) {
       row.insertAdjacentHTML("beforeend", " " + button("reread", T("Read again"), "", busy));
       $(".cv").prepend(row);
     }
-    const side = $(".side");
+    const side = $(".side"), wide = selected && panel.wide;
+    const root = $(".reader");
+    root.hidden = !wide;
+    $(".mid").classList.toggle("reading-text", !!wide);
+    if (wide) {
+      reader({
+        root,
+        header: $("header"),
+        stage: selected,
+        wide,
+        ...writing(selected),
+        restore: recovery?.stage === formKey("how") ? recovery : null,
+        editable: host.canEdit,
+        locked: locked(),
+        T,
+        esc,
+        typing
+      });
+    } else root.replaceChildren();
     side.classList.toggle("step-panel", panel?.t === "step");
     if (!typing) {
       const place = workflow + "/" + panel?.t + "/" + panel?.s;
@@ -9155,10 +9305,23 @@ function mountWorkflowEditor(element, host) {
       }
       side.scrollTop = pos;
     }
-    for (const node of side.querySelectorAll(".field-error")) node.remove();
+    for (const node of doc.querySelectorAll(".field-error")) node.remove();
     for (const node of side.querySelectorAll("[aria-invalid]")) node.removeAttribute("aria-invalid");
-    for (const { action: a, message, part } of errors) {
+    for (const { action: a, message, part, entry } of errors) {
       if (a.workflow !== workflow || a.stage && a.stage !== panel?.s) continue;
+      if (part === "how") {
+        const key = entry?.last ?? "body0";
+        const anchor = wide ? root.querySelector('[data-section="' + key + '"]') : side.querySelector('[data-act=read][data-arg="' + (key.startsWith("body") || key === "intro" ? "how" : key) + '"]');
+        if (anchor) {
+          const note = doc.createElement("p");
+          note.className = "bad field-error";
+          note.role = "status";
+          note.textContent = message;
+          if (wide) anchor.append(note);
+          else anchor.after(note);
+          continue;
+        }
+      }
       const field2 = part === "result" ? "#result" : part?.startsWith("skill:") ? "[data-when]" : fieldSelector(a);
       const closed = part && part !== panel?.part;
       const metadata = closed && (part === "title" || part === "describe");
@@ -9252,7 +9415,7 @@ function mountWorkflowEditor(element, host) {
         else $(".fbcol").append(area);
       }
     }
-    if (!typing && panel?.t === "step") revealPart();
+    if (!wide && !typing && panel?.t === "step") revealPart();
     if (!typing && side.querySelector(".part-card .field-error")) side.querySelector(".part-card .field-error").scrollIntoView({ block: "nearest" });
     layoutMap();
   }
@@ -9307,6 +9470,7 @@ function mountWorkflowEditor(element, host) {
       previous = base;
       versionNumber = current.versionNumber ?? (Number(current.version) || versionNumber + 1);
     }
+    recovery = void 0;
     removal = void 0;
     base = current;
     entries = [];
@@ -9350,6 +9514,10 @@ function mountWorkflowEditor(element, host) {
     }
   }
   doc.addEventListener("input", (e) => {
+    if (e.target.dataset.text && !locked()) {
+      changeText(e.target.dataset.text, e.target.value, false, true);
+      return;
+    }
     const kind = e.target.dataset.field;
     if (kind === "if") $("[data-act=clear-if]").hidden = !e.target.value.trim();
     if (removal && e.target.closest(".side")) {
@@ -9415,6 +9583,10 @@ function mountWorkflowEditor(element, host) {
       render();
       return;
     }
+    if (el.id === "jump") {
+      jumpText(el.value);
+      return;
+    }
     if (el.id === "flow") {
       workflow = el.value;
       panel = null;
@@ -9472,6 +9644,11 @@ function mountWorkflowEditor(element, host) {
   doc.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (event.key === "Escape") {
+      if (panel?.wide && !drawer && !confirmDiscard) {
+        event.preventDefault();
+        backText();
+        return;
+      }
       if (confirmDiscard) confirmDiscard = false;
       else if (confirmUndo != null) confirmUndo = null;
       else if (more) more = false;
@@ -9502,6 +9679,29 @@ function mountWorkflowEditor(element, host) {
     const b = event.target.closest("[data-act]");
     if (!b || b.disabled) return;
     const { act, arg } = b.dataset;
+    if (act === "read" || act === "jump-text") {
+      const key = arg === "how" ? writing(flow.allSteps.find((s) => s.id === panel.s)).document.rows[4].key : arg;
+      jumpText(key);
+      if (act === "read") panel.wide.origin = arg;
+      return;
+    }
+    if (act === "back-text") {
+      backText();
+      return;
+    }
+    if (act === "edit-text" && !locked()) {
+      Object.assign(panel.wide, { edit: arg, key: arg, focus: true });
+      render();
+      return;
+    }
+    if (act === "revert-text" && !locked()) {
+      changeText(arg, "", true);
+      return;
+    }
+    if (act === "recover-text" && !locked()) {
+      changeText(arg, recovery.value);
+      return;
+    }
     if (act === "part" && panel?.t === "step") {
       togglePart(arg);
       return;
@@ -9525,7 +9725,14 @@ function mountWorkflowEditor(element, host) {
       const issue = issues[Number(arg)];
       if (issue) {
         selectPlace(workflow, issue.s);
-        if (panel?.t === "step") panel.part = issue.part;
+        if (panel?.t === "step") {
+          if (issue.part === "how") {
+            drawer = "";
+            jumpText(writing(flow.allSteps.find((s) => s.id === panel.s)).document.rows[4].key);
+            return;
+          }
+          panel.part = issue.part;
+        }
         drawer = "";
         render();
         if (issue.field) $(issue.field)?.focus();
@@ -9607,6 +9814,7 @@ function mountWorkflowEditor(element, host) {
       try {
         if (uncertain) base = await readAgain();
         else if (stale) base = stale;
+        recovery = void 0;
         removal = void 0;
         entries = [];
         formDrafts = {};

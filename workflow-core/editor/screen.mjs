@@ -1,3 +1,5 @@
+import {splitStandard,joinStandard} from './standard.mjs';
+import {reader} from './reader.mjs';
 import {entryDetails,fieldSelector,pathsChanged,refusalText,sameField} from './draft-fields.mjs';
 import {issueWords} from './step-fields.mjs';
 import {skillError, skillNote, firstSentence} from './skills.mjs';
@@ -36,7 +38,7 @@ export function mountWorkflowEditor(element, host) {
   element.replaceChildren(frame);
   const doc = frame.contentDocument, win = frame.contentWindow;
   const style = doc.createElement('style'); style.textContent = css; doc.head.append(style);
-  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><div class="grip" role="separator" aria-orientation="vertical" tabindex="0"></div><aside class="side"></aside></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
+  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><div class="grip" role="separator" aria-orientation="vertical" tabindex="0"></div><aside class="side"></aside><div class="reader" hidden></div></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
   const $ = q => doc.querySelector(q);
   const phone = () => win.innerWidth < 760;
   const zh = host.kind === 'paseo' && /^zh/i.test(host.language);
@@ -150,10 +152,43 @@ export function mountWorkflowEditor(element, host) {
       s.feedbackCount = comments.filter(f => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
     }
   }
-  function add(label, actions, key, typing = false) {
+  let recovery;
+  function writing(stage){
+    const entry=entries.find(e=>e.key===formKey('how'));
+    const source=entry?.source??entry?.actions[0].text??stage.how;
+    return {source,document:splitStandard(source),changes:entry?.edits??{}};
+  }
+  function changeText(key,value,revert=false,typing=false){
+    const {source,document,changes}=writing(flow.allSteps.find(s=>s.id===panel.s));
+    const edits={...changes},row=document.rows.find(r=>r.key===key);
+    if(revert || row.value===value)delete edits[key];else edits[key]=value;
+    const text=joinStandard(document,edits);
+    panel.wide.edit=key;
+    panel.wide.key=key;
+    if(revert)recovery={key,value:changes[key],stage:formKey('how')};
+    add(T('How'),[action('how',{text})],formKey('how'),typing,{source,edits,last:key},revert);
+  }
+  function jumpText(key){
+    panel.wide={key,origin:panel.wide?.origin??key,focus:true};
+    render();
+    const article=$('[data-section="'+key+'"]');
+    if(article){
+      const list=$('.reading');
+      list.scrollTop=article.offsetTop-8;
+      panel.wide.top=list.scrollTop;
+    }
+  }
+  function backText(){
+    const key=panel.wide.origin;
+    delete panel.wide;
+    render();
+    $('.side [data-act=read][data-arg="'+key+'"]')?.focus();
+  }
+  function add(label, actions, key, typing = false,details={},reverting=false) {
     if (locked()) return;
     removal=undefined;
-    const e = { label, actions, key, part:panel?.t==='step'?panel.part:undefined };
+    if(!reverting)recovery=undefined;
+    const e = { ...details,label, actions, key, part:panel?.t==='step'?panel.part:undefined };
     let i = key ? entries.findLastIndex(item => item.key === key) : -1;
     if(i>=0 && actions[0].kind==='link' && entries.slice(i+1).some(item=>item.actions.some(a=>
       a.workflow===actions[0].workflow && a.stage===actions[0].stage && (a.kind==='link'||a.kind==='unlink'))))i=-1;
@@ -238,7 +273,7 @@ export function mountWorkflowEditor(element, host) {
     }
     const fb = host.kind==='review' && host.onFeedback ? (composer && host.feedbackInRoom && !phone()?'':button('compose','Give feedback on this step')) : '';
     const cards=host.kind==='paseo' && s.cards?button('cards',T('Show the card'),s.id):'';
-    return stepPanel({s,flow,models,panel,host,extensions:base.extensions?.[workflow]??(base.extensions?[]:undefined),
+    return stepPanel({s,flow,models,panel,host,...writing(s),extensions:base.extensions?.[workflow]??(base.extensions?[]:undefined),
       locked:locked(),hostButtons:fb+cards,canUndo:removal?.key===formKey('undo'),
       T,esc,button,field,options,formValue,destinations,targets,stepName,skillMark,
       draft:key=>entries.findLast(e=>e.key===formKey(key))?.actions[0]});
@@ -330,7 +365,14 @@ export function mountWorkflowEditor(element, host) {
       row.insertAdjacentHTML('beforeend',' '+button('reread',T('Read again'),'',busy));
       $('.cv').prepend(row);
     }
-    const side = $('.side');
+    const side = $('.side'),wide=selected && panel.wide;
+    const root=$('.reader');
+    root.hidden=!wide;
+    $('.mid').classList.toggle('reading-text',!!wide);
+    if(wide){
+      reader({root,header:$('header'),stage:selected,wide,...writing(selected),restore:recovery?.stage===formKey('how')?recovery:null,
+        editable:host.canEdit,locked:locked(),T,esc,typing});
+    }else root.replaceChildren();
     side.classList.toggle('step-panel',panel?.t==='step');
     if (!typing) {
       const place=workflow+'/'+panel?.t+'/'+panel?.s;
@@ -357,10 +399,20 @@ export function mountWorkflowEditor(element, host) {
         });
       }
       side.scrollTop=pos;}
-    for(const node of side.querySelectorAll('.field-error'))node.remove();
+    for(const node of doc.querySelectorAll('.field-error'))node.remove();
     for(const node of side.querySelectorAll('[aria-invalid]'))node.removeAttribute('aria-invalid');
-    for(const {action:a,message,part} of errors){
+    for(const {action:a,message,part,entry} of errors){
       if(a.workflow!==workflow || a.stage && a.stage!==panel?.s)continue;
+      if(part==='how'){
+        const key=entry?.last??'body0';
+        const anchor=wide?root.querySelector('[data-section="'+key+'"]'):side.querySelector('[data-act=read][data-arg="'+(key.startsWith('body')||key==='intro'?'how':key)+'"]');
+        if(anchor){
+          const note=doc.createElement('p');
+          note.className='bad field-error';note.role='status';note.textContent=message;
+          if(wide)anchor.append(note);else anchor.after(note);
+          continue;
+        }
+      }
       const field=part==='result'?'#result':part?.startsWith('skill:')?'[data-when]':fieldSelector(a);
       const closed=part && part!==panel?.part;
       const metadata=closed && (part==='title' || part==='describe');
@@ -412,7 +464,7 @@ export function mountWorkflowEditor(element, host) {
         };const area=doc.createElement('div');area.className='compose';area.append(label,send);if(inPanel)$('.side .phead')?.after(area);else $('.fbcol').append(area);
       }
     }
-    if(!typing && panel?.t==='step')revealPart();
+    if(!wide && !typing && panel?.t==='step')revealPart();
     if(!typing && side.querySelector('.part-card .field-error'))side.querySelector('.part-card .field-error').scrollIntoView({block:'nearest'});
     layoutMap();
   }
@@ -465,7 +517,7 @@ export function mountWorkflowEditor(element, host) {
     if(host.kind==='review' && current.version!==base.version){
       previous=base;versionNumber=current.versionNumber??(Number(current.version)||versionNumber+1);
     }
-    removal=undefined;base=current;entries=[];saveError=null;drawer='';
+    recovery=undefined;removal=undefined;base=current;entries=[];saveError=null;drawer='';
   }
   async function save(){
     if(locked()||entries.some(e=>e.error||e.conflict))return;
@@ -487,6 +539,9 @@ export function mountWorkflowEditor(element, host) {
     finally{busy=false;render();}
   }
   doc.addEventListener('input',e=>{
+    if(e.target.dataset.text && !locked()){
+      changeText(e.target.dataset.text,e.target.value,false,true);return;
+    }
     const kind=e.target.dataset.field;
     if(kind==='if')$('[data-act=clear-if]').hidden=!e.target.value.trim();
     if(removal && e.target.closest('.side')){
@@ -531,6 +586,7 @@ export function mountWorkflowEditor(element, host) {
       entry.actions=entry.actions.map(a=>a.kind==='result' && a.label===entry.conflict.label ? {...a,label:el.value}:a);
       delete entry.conflict;render();return;
     }
+    if(el.id==='jump'){jumpText(el.value);return;}
     if(el.id==='flow'){workflow=el.value;panel=null;render();return;}
     if(locked()||!panel)return;
     if(el.name==='kind'){panel.back=el.value==='back';render();$('.part-card input:checked')?.focus();return;}
@@ -562,6 +618,7 @@ export function mountWorkflowEditor(element, host) {
   doc.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing)return;
     if(event.key==='Escape'){
+      if(panel?.wide && !drawer && !confirmDiscard){event.preventDefault();backText();return;}
       if(confirmDiscard)confirmDiscard=false;else if(confirmUndo!=null)confirmUndo=null;else if(more)more=false;
       else if(panel?.t==='step' && panel.part && (event.target===doc.body || event.target.closest('.side'))){
         event.preventDefault();togglePart(panel.part);return;
@@ -578,11 +635,21 @@ export function mountWorkflowEditor(element, host) {
   doc.addEventListener('click',async event=>{
     const b=event.target.closest('[data-act]');if(!b||b.disabled)return;
     const {act,arg}=b.dataset;
+    if(act==='read' || act==='jump-text'){
+      const key=arg==='how'?writing(flow.allSteps.find(s=>s.id===panel.s)).document.rows[4].key:arg;
+      jumpText(key);if(act==='read')panel.wide.origin=arg;return;
+    }
+    if(act==='back-text'){backText();return;}
+    if(act==='edit-text' && !locked()){
+      Object.assign(panel.wide,{edit:arg,key:arg,focus:true});render();return;
+    }
+    if(act==='revert-text' && !locked()){changeText(arg,'',true);return;}
+    if(act==='recover-text' && !locked()){changeText(arg,recovery.value);return;}
     if(act==='part' && panel?.t==='step'){togglePart(arg);return;}
     if(act==='more'){more=!more;render();return;}
     more=false;
     if(act==='download' && flow){const url=URL.createObjectURL(new Blob([pages[flow.path]],{type:'text/markdown'}));const link=element.ownerDocument.createElement('a');link.href=url;link.download=workflow+'-README.md';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
-    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);if(panel?.t==='step')panel.part=issue.part;drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
+    if(act==='issue'){const issue=issues[Number(arg)];if(issue){selectPlace(workflow,issue.s);if(panel?.t==='step'){if(issue.part==='how'){drawer='';jumpText(writing(flow.allSteps.find(s=>s.id===panel.s)).document.rows[4].key);return;}panel.part=issue.part;}drawer='';render();if(issue.field)$(issue.field)?.focus();}return;}
     if(act==='place'){const c=changes[Number(arg)];if(c.kind==='deleted'){workflow=c.workflow;const old=workflowOf(previous.pages,c.workflow);panel={t:'deleted',title:c.title,body:old.allSteps.find(s=>s.id===c.stage)?.how??''};}else{selectPlace(c.workflow,c.stage);return;}}
     else if(act==='feedback'){feedbackOpen=!feedbackOpen;composer=feedbackOpen;}
     else if(act==='changes'||act==='problems'||act==='since') drawer=drawer===act?'':act;
@@ -609,7 +676,7 @@ export function mountWorkflowEditor(element, host) {
       busy=true;render();
       try{
         if(uncertain)base=await readAgain();else if(stale)base=stale;
-        removal=undefined;entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
+        recovery=undefined;removal=undefined;entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{confirmDiscard=false;busy=false;render();}return;
     }
