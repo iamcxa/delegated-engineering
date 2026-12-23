@@ -200,7 +200,7 @@ Use `how` with the whole instruction text for a step, including the `- **Inputs:
 
 `add` and `make` require a new workflow name. `stage add` and `insert` require a new stage name. `delete` refuses a missing, initial or terminal stage.
 
-`link` sets the caller's hand-off, writes its hands-to sentence and admits the caller in the receiver's opener lists, including `on.workflow_call.from` when the page uses `on`. It defaults to no wait. Supply answers with `--wait --on RESULT=stage` and inputs with `--with key=text`. Use `unlink` before switching targets. It removes the call, its inputs and sentence, and the corresponding admission.
+`link` sets the caller's hand-off, writes its hands-to sentence and admits the caller in the receiver's opener lists, including `on.workflow_call.from` when the page uses `on`. It defaults to no wait. Supply answers with `--wait --on RESULT=stage` and inputs with `--with key=text`. Use `unlink` before switching targets. It removes the call, its inputs and sentence, and the corresponding admission. A wait sentence next to or after a quote, bracket, backtick or other mark stays as written.
 
 `delete` always requires `--hand`. Use `--hand none` to drop the hand-off or when there is none. A surviving stage without a call can take it over, including its `with` inputs. Give one `--route KEY=STAGE` per incoming line.
 
@@ -209,7 +209,7 @@ Use `how` with the whole instruction text for a step, including the `- **Inputs:
 - `return:SOURCE` redirects `feedback-to` to an earlier stage.
 - `answer:SOURCE:RESULT` redirects a waiting call's explicit `RESULT=deleted-stage` to an earlier stage of the caller. `RESULT=next` follows the stage order automatically.
 
-`apply` reads a JSON object from stdin. Its `base` maps each participating README path to the lowercase SHA-256 of its bytes, or null for a new page. Its `actions` are applied in order. Include both pages of a hand-off. The editor saves a batch with this command. Run `de flow apply --help` for the fields of every action and a working example.
+`apply` reads a JSON object from stdin. Its `base` maps each participating README path to the lowercase SHA-256 of its bytes, or null for a new page. Its `actions` are applied in order. Include both pages of a hand-off. Run `de flow apply --help` for the fields of every action and a working example.
 
 The command prepares all changed pages and rereads its inputs before replacing each README. A link replaces the caller first. Unlink and delete replace the receiver first. If a later replacement fails, the command rolls back earlier replacements that still match the edit. A process killed between replacements can leave a partial hand-off. Repeat the individual command to finish. Checking the caller reports the missing admission unless the receiver admits `any`.
 

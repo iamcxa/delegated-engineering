@@ -153,7 +153,9 @@ to finish the pair. A caller whose target admits any can still pass check betwee
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
 stage's section. set, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
 In a hands-to line, call and link correct the first whole wait sentence and remove repeats.
-unlink and call --none remove those sentences. Other wording stays in place.
+unlink and call --none remove those sentences.
+A wait sentence next to or after a quote, bracket, backtick or other mark stays as written.
+Other wording stays in place.
 Names are lower case letters, digits and hyphens.
 Use a new workflow name for add or make and a new stage name for stage add or insert.
 A second delete refuses the missing stage.
