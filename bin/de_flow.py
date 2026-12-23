@@ -119,9 +119,8 @@ twice (`on:` and input-from, `inputs:` and input-carries, `outputs:` and output-
 output-hands-back), it reports a pair that disagrees.
 
 The view command writes one self-contained page that a plain browser opens (no Paseo needed): the workflow drawn as the
-flow screen draws it, with the data of `show --json` inside. It prints the page's path and opens it; --no-open only
-writes it, --out names the file. Edits made on the page are listed there as the `de flow` commands that make them;
-the page writes nothing.
+flow screen draws it, with the original workflow pages embedded. It prints the page's path and opens it; --no-open only
+writes it, --out names the file. The viewer is read-only.
 
 The route command prints one line per result of the stage, its destination taken from the fields
 only, or one line saying none is defined. The results are the stage's `results:` list. A word goes

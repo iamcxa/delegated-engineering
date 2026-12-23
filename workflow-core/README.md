@@ -1,13 +1,13 @@
 # workflow-core
 
-The shared document writer, viewer and editor for workflows. The viewer draws the graph of its steps (nodes, loop lines, branch nodes, labels, start and end) and the sheet of a step. The Paseo plugin draws the same component in the middle of its flow screen; `de flow view` draws it alone in a plain browser.
+Paseo and Review mount the shared workflow editor. The same editor opens read-only in the standalone HTML page that `de flow view` creates. All three use the same workflow page reader.
 
 ```sh
 de flow view dev                     # writes one self-contained HTML page and opens it
 de flow view dev --no-open --out dev.html
 ```
 
-The page writes nothing. An edit is a draft; the draft bar lists it as the exact command lines (`de flow loop dev verify --back-to build`) with a copy button. Run the lines in the project folder. `?theme=dark` or `?theme=light` picks the colours; with neither, the browser's choice.
+The browser page is read-only. Select a step to see its instructions, results and return destination. To change a workflow, use the Paseo editor or run `de flow` commands in the project. The page follows the browser’s colour preference.
 
 ## Data in: `de flow show --json <workflow>`, schema 1
 
@@ -22,29 +22,27 @@ A stage: `name` and, when stated, `title`, `description`, `skills` (a name or `{
 A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a transition, `label`.
 `src/types.ts` states these as types; the plugin's zod schemas are checked against them at compile time (`sameTypes` in `paseo-plugin/shared/flow.ts`).
 
-## Events out: operations
+## Editor actions
 
-Each edit offered by the viewer is a `FlowAction` defined in the shared model. `operationArgs` gives the arguments of the one `de flow` command each stands for, `commandLine` the shell line. The plugin saves with the same function. Each resulting write command calls the document writer below.
+The editor previews changes with the shared writer. Paseo saves the ordered actions with `de flow apply`, which checks the original page digests before writing. Run `de flow apply --help` for the request format and the corresponding commands.
 
 ## Document writer
 
 Run `node workflow-core/writer/cli.mjs` with Node.js 20.19.6 or later. It reads one JSON request on stdin. Supply `pages` keyed by project-relative workflow README paths, with each value its UTF-8 text or null for an absent page, and an ordered `actions` array. It returns a JSON object containing only changed entries under `pages`. A refused action exits 2, reports its zero-based index on stderr and leaves stdout empty. The module entry point is `batch({pages, actions})` in `writer/actions.mjs`. Its adjacent declaration describes the actions. `changedPages(before, after)` compares exact texts. `read({path, text})` in `writer/document.mjs` builds the model, and `problems(pages, workflow)` in `writer/problems.mjs` lists structural and hand-off issues for the supplied pages. Storage and permissions belong to the host. No installation step or third-party dependency is needed.
 
+Run `npm ci --prefix workflow-core` before rebuilding the browser bundle. The skill picker uses the YAML parser at build time to read SKILL.md front matter.
+
 ## Files
 
-- `src/viewer.tsx` draws the graph and step sheet. Its external dependencies are React and React Native. Each host supplies an icon component.
-- `src/` holds the draft session, graph layout, labels, menu choices, operations and types. These modules have no UI dependencies and can also run on the plugin server.
-- `browser/standalone.tsx`, `browser/icons.tsx` and `browser/schema.js` adapt the shared viewer for `de flow view`.
-- `dist/viewer.js` bundles the browser adapter and the shared viewer. Run `DE_VIEW_DEPS=<folder with esbuild, react, react-dom, react-native-web> node build.mjs` to rebuild it. A test checks `dist/viewer.sources.sha256` against both sets of sources.
+- `editor/screen.mjs` mounts the editor. The host supplies workflow pages and decides whether they can be edited.
+- `browser/standalone.tsx` mounts the same screen in read-only mode with the README texts embedded by `de flow view`.
+- `src/` includes the listing parser, types and earlier viewer and session used by tests.
+- `dist/viewer.js` bundles the standalone entry point and the shared editor. Run `DE_VIEW_DEPS=<folder with esbuild, react, react-dom, react-native-web> node build.mjs` to rebuild the browser bundles. The build records their source hash in `dist/viewer.sources.sha256`.
 
 Run `node workflow-core/build.mjs` from the repository root to package `src/` in `paseo-plugin/shared/workflow-core/`. The adjacent hash records those files. Run the same command with `--check` to detect drift without writing. Set `DE_VIEW_DEPS` to rebuild the browser bundle as well.
 
-## The menus
-
-Where a failing step goes, and what a waited-for result does, list every step. A step the tool would refuse (`de flow loop --back-to`, `de flow call --on` take only an earlier step) is disabled with its own reason: 就是這一步, or 只能回到前面的步驟. The first step has one line under the menu: 這是第一步，前面沒有步驟可以回. When a page states `end:` bad exits, 結束（沒達成） is listed as a disabled row, because no command writes `end:`.
-
 ## Tests
 
-`npm test` here: the menus, the operations, the bundle's freshness, and `test/cli-agrees.test.js`, which runs `de flow loop` and `de flow call` on a scratch copy of `docs/dev` and checks that the enabled menu entries are exactly the ones the commands accept. `test/shots.mjs` takes screenshots (needs playwright-core and Chrome).
+Run `npm test` here for the writer, the shared editor and bundle freshness. `test/commands.test.js` compares each action in the catalogue with its command and replays the batch through `de flow apply`. The earlier viewer’s menu and command checks remain in `test/cli-agrees.test.js`. The browser walk in `../paseo-plugin/preview/accept-flow.mjs` exercises the current editor and the read-only HTML page.
 
 The existing `plugin` CI job runs the writer tests, including version 5 decisions and whole-page fingerprints for LF, CRLF and missing final newlines. To regenerate the matrix fingerprints, unpack commit `fbec6f5a6032ff4733da82b2006eca2975a2aeb6` of this repository into a scratch directory. Run `node workflow-core/test/legacy-replay.mjs --record <unpacked directory>` from the current checkout and compare stdout with `workflow-core/test/legacy-v5.json`. The fixture generator uses local example pages and needs no network access. The Python unit shards exercise the CLI, publication failures and retry against real files.
