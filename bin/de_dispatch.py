@@ -49,7 +49,7 @@ class Models:
             raise ValueError('MODELS.md needs one column each for Claude, Codex and Gemini')
 
     def cell(self, level, family):
-        key = level if level.startswith(('normal ', 'special ')) or level == 'first officer' else 'normal ' + level
+        key = level if level.startswith(('normal ', 'special ')) or level.endswith('first officer') else 'normal ' + level
         row = self.rows.get(key, [])
         index = self.headers.index(family)
         cell = row[index] if index < len(row) else ''
@@ -70,9 +70,10 @@ class Models:
         if role == 'nightly':
             level, family = self.nightly(override)
         if role == 'fo':
-            seat = self.cell('first officer', family)
+            row = 'special first officer' if special else 'first officer'
+            seat = self.cell(row, family)
             if family == 'claude' and model:
-                cell = self.rows['first officer'][self.headers.index(family)]
+                cell = self.rows[row][self.headers.index(family)]
                 choices = re.findall(r'([\w.-]+) at (\w+)', cell)
                 selected = next((pair for pair in choices if pair[0] == model), None)
                 if selected:
@@ -154,15 +155,16 @@ def command(plugin_root, args):
     else:
         if not options.level or options.override is not None:
             parser.error('supply --level without --override')
+        order = ('claude', 'codex', 'gemini') if options.role == 'fo' else ('codex', 'claude', 'gemini')
         if options.after and options.family:
             if options.role not in ('verify', 'review'):
                 parser.error('choose --after or --family')
             if options.family == options.after:
                 parser.error('--family must differ from --after')
         if options.after and not options.family:
-            options.family = next(f for f in ('codex', 'claude', 'gemini') if f != options.after)
+            options.family = next(f for f in order if f != options.after)
         elif not options.family:
-            options.family = 'codex'
+            options.family = order[0]
     project = options.project
     if project is None and options.role == 'nightly':
         project = Path(os.environ.get('DE_NIGHTLY_PROJECT') or '.')

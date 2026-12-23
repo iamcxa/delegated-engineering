@@ -126,12 +126,18 @@ class DispatchTest(unittest.TestCase):
 
     def test_officer_council_and_nightly(self):
         for family, provider, effort in [('codex','codex/gpt-6.3-astra','medium'),
-                                         ('claude','claude/claude-opus-5-6','medium'),
+                                         ('claude','claude/claude-sonnet-5-6','high'),
                                          ('gemini','antigravity/gemini-pro-orchestrator-argon',None)]:
             result = self.call('--role','fo','--level','simple','--family',family)
             data = json.loads(result.stdout)
             self.assertEqual(data['provider'], provider)
             self.assertEqual(data['settings'].get('thinkingOptionId'), effort)
+        for flags, provider, effort in [((), 'claude/claude-sonnet-5-6', 'high'),
+                                        (('--special',), 'claude/claude-opus-5-6', 'medium'),
+                                        (('--after', 'claude'), 'codex/gpt-6.3-astra', 'medium'),
+                                        (('--after', 'codex'), 'claude/claude-sonnet-5-6', 'high')]:
+            data = json.loads(self.call('--role', 'fo', '--level', 'complex', *flags).stdout)
+            self.assertEqual((data['provider'], data['settings']['thinkingOptionId']), (provider, effort))
         alt = self.call('--role','fo','--level','medium','--family','claude','--model','claude-fable-5-2')
         self.assertEqual(alt.returncode, 2)
         result = self.call('--role','council','--level','complex','--family','codex')
