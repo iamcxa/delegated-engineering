@@ -23,7 +23,7 @@ Screen-level IA alone can leave a shared component's rules undocumented: each ta
 
 **Protects:** none
 
-A component's IA is one page listing every place, role and state it appears in, and one set of rules that covers them all. The design-align skill asks for it at the first step of the ladder. Any new component rule is settled in that page before the state is drawn or built. This extends 0004, which rules that a component is the same for every role.
+A component's IA is one page listing every place, role and state it appears in, and one set of rules that covers them all. The design-align skill asks for it at the first step of the ladder. Any new component rule is settled in that page before the state is drawn or built. The page is owed from the first use; its entry in the IA index is owed once a design folder shows the component. Each item has one condition that decides whether it shows. Later work reads the page first and updates whatever its change makes incomplete or wrong. This extends 0004, which rules that a component is the same for every role.
 
 ## Consequences
 
