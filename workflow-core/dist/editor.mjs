@@ -1145,10 +1145,6 @@ function entryDetails(entry, models, T, keptRoutes) {
 }
 
 // workflow-core/editor/step-fields.mjs
-function workerText(step, titleOf, T) {
-  const who = step.calls ? T("{0}, through its own steps", titleOf(step.calls)) : step.fresh ? T("A new worker") : T("The worker already on this card");
-  return step.worktree ? who + " · " + T("in its own working copy") : who;
-}
 function resultTargets(flow, step, result) {
   const waiting = step.wait && (result.key?.startsWith("answer:") || result.answer);
   const returning = result.key?.startsWith("return:");
@@ -1234,7 +1230,13 @@ var icons = {
   "plus": '<path d="M5 12h14" /><path d="M12 5v14" />',
   "chevron-down": '<path d="m6 9 6 6 6-6" />',
   "search": '<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />',
-  "hand": '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" /><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />'
+  "hand": '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" /><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" /><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />',
+  "chevron-left": '<path d="m15 18-6-6 6-6" />',
+  "chevron-right": '<path d="m9 18 6-6-6-6" />',
+  "package-open": '<path d="M12 22v-9" /><path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.66 1.66 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z" /><path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13" /><path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.64 1.64 0 0 0 1.63 0z" />',
+  "package-check": '<path d="M12 22V12" /><path d="m16 17 2 2 4-4" /><path d="M21 11.127V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.729l7 4a2 2 0 0 0 2 .001l1.32-.753" /><path d="M3.29 7 12 12l8.71-5" /><path d="m7.5 4.27 8.997 5.148" />',
+  "pencil": '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
+  "circle-x": '<circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" />'
 };
 function icon(name2) {
   return `<svg aria-hidden="true" class="step-icon icon-${name2}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name2]}</svg>`;
@@ -7995,7 +7997,7 @@ function traceRoutes(map2, svg, routes, groups) {
 }
 
 // workflow-core/editor/editor.css
-var editor_default = ':root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n.mapped .fstep{position:relative;z-index:2}\n.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}\n.hits path:focus{outline:none}\n.tracing .routes path:not(.hot){opacity:.2}\n.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}\n.tracing .fstep:not(.hot) .ask{color:var(--dim)}\n.tracing .hand:not(.hot)::before{opacity:.2}\n.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}\n.tracing .hand.hot{background:var(--call);color:var(--card)}\n.tracing .hand.hot::before{height:3px}\n@media(prefers-reduced-motion:no-preference){\n  .routes path{transition:opacity .12s,stroke-width .12s}\n}\n\n.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}\n.draw:has(svg>path.lit) .lbl:not(.lit){opacity:.4}\n.draw .lbl.lit{font-weight:650}\n.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}\n.draw svg>path.lit.back{stroke:var(--back)}\n\n.step-panel{padding:16px 18px;font-size:15px;line-height:1.5;overflow-wrap:anywhere}\n.step-panel .phead{position:relative;padding:0 0 16px;border:0}\n.step-panel h2{font-size:19px;line-height:1.3}\n.step-panel .phead>.row{gap:0}\n.step-panel .phead>.btn{margin-top:8px;font-size:14px}\n.step-panel small{display:block;font-size:13px;font-weight:400;color:var(--dim)}\n.step-icon{width:18px;height:18px;flex:none;color:color-mix(in srgb,var(--ink) 35%,var(--dim))}\n.step-icon path{stroke:currentColor;stroke-width:2}\n.icon-arrow-right,.icon-plus{width:15px;height:15px;vertical-align:-2px}\n.icon-chevron-down{color:var(--edge)}\n.icon-undo-2{color:var(--back)}\n.icon-hand{color:var(--ask)}\n.icon-circle-check{color:#237349}\n.dark .icon-circle-check{color:#7fcf9a}\n.part,.text-action{font:inherit;background:transparent;color:inherit;cursor:pointer;border:0;padding:0;text-align:left;border-radius:5px}\n.part[aria-invalid=true]{color:var(--warn)}\n.part:disabled{opacity:.6;cursor:not-allowed}\n.part:enabled:hover,.text-action:enabled:hover{background:var(--soft)}\n.icon-button{width:32px;height:32px;display:grid;place-items:center;flex:none}\n.step-menu{display:grid;position:absolute;top:42px;right:32px;background:var(--card);border:1px solid var(--edge);border-radius:8px;box-shadow:0 6px 20px #0003;padding:6px;z-index:3}\n.step-menu button{padding:7px 12px}\n.phase{position:relative;display:flex;gap:14px;padding-bottom:16px}\n.phase:not(:last-of-type)::before{content:"";position:absolute;top:38px;bottom:2px;left:17px;border-left:2px solid var(--line)}\n.phase-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;border:1.5px solid var(--edge);background:var(--soft)}\n.phase h3{font-size:17px;line-height:36px}\n.predecessor{color:var(--dim);padding:2px 0}\n.step-line{display:flex;gap:10px;align-items:flex-start;padding:6px 0;width:100%}\n.step-line>.step-icon{margin-top:2px}\n.step-line .grow{font-weight:500}\n.step-line .grow b{font-weight:650}\n.how-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:3em;overflow:hidden;font-size:14px;font-weight:400;color:color-mix(in srgb,var(--ink) 70%,var(--dim));mask-image:linear-gradient(#000 50%,#0008)}\n.how-text{white-space:pre-wrap;margin-top:8px;font-size:14px}\n.step-adds{display:flex;flex-wrap:wrap;gap:2px 18px;padding-top:6px}\n.add-part{display:flex;align-items:center;gap:5px;min-height:24px;color:var(--dim);font-size:14px}\n.part-card{scroll-margin-block:12px 52px;border:1.5px solid var(--ink);border-radius:8px;padding:12px;margin:6px 0}\n.part-card fieldset{margin:0;border:0;padding:0;font-size:14px}\n.part-card fieldset>label,.part-card fieldset>select,.part-card fieldset>.btn,.part-card fieldset>small{margin-top:10px}\n.part-card #result{margin-top:4px}\n.part-card .row select{flex:1;min-width:0}\n.part-card select,.part-card input:not([type=checkbox],[type=radio]){max-width:100%;min-height:32px;padding:4px 8px;background:var(--card)}\n.part-card input[data-rounds]:not([type=checkbox]){width:56px}\n.part-card textarea[data-field=how]{min-height:14em}\n.text-action{font-size:14px;text-decoration:underline;text-underline-offset:3px;min-height:24px}\n.text-action.remove:not(:disabled){color:var(--warn)}\n.call-help{color:var(--dim);font-size:14px}\n.step-undo{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--soft);border:1px solid var(--edge);border-radius:7px;z-index:1}\n.skill-search{position:relative}\n.skill-search svg{position:absolute;top:50%;left:8px;transform:translateY(-50%);color:var(--dim)}\n.skill-search #skill{padding-left:32px}\n.step-panel .skill-picker{margin-bottom:0}\n.step-panel .skill-group{padding:2px 0;font-size:12px}\n.step-panel .skill-picker [role=option]{gap:0 8px}\n.step-panel .skill-description{font-size:13px}\n\n.step-panel .skill-picker [role=listbox]{border:0;padding:0}\n.step-panel .skill-picker [role=option]{padding:4px 2px}\n.step-panel .skill-picker strong{font-weight:500}\n@media(max-width:759px){\n  .step-panel{padding:12px}\n  .step-panel button,.step-panel .btn,.step-panel .skill-picker [role=option],.step-panel select,.step-panel input:not([type=checkbox],[type=radio]),.step-panel textarea{min-width:44px;min-height:44px}\n  .step-panel .part{display:flex;align-items:center}\n  .part-card{scroll-margin-bottom:64px}\n  .step-panel .icon-button{justify-content:center}\n  .step-panel .step-line>.grow{align-self:center}\n  .step-panel .step-line>.step-icon{align-self:flex-start;margin-top:5px}\n  .part-card .row{flex-wrap:wrap}\n  .part-card .row select{min-width:120px}\n  .step-menu{top:48px}\n}\n';
+var editor_default = ':root{--ok:#176337;--surface:#f5f6f5;--shadow:#0003;--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#d8d8d3;--edge:#8b8b85;--soft:#efefec;--accent:#1c1c1a;--on-accent:#fff;--ask:#a6500a;--ask-bg:#fdf3ea;--call:#6a3fc4;--back:#0c7265;--warn:#a3341b;--warn-bg:#fdf0ec;--new:#1756c4;--focus:#1756c4;--host:#ebebe8}\n.review{--bg:#fafafb;--line:#dfe3eb;--host:#f2f3f6;--accent:#8a5a00}\n.dark{--surface:#2c2f2e;--ok:#7fcf9a;--bg:#151514;--card:#1f1f1e;--ink:#f0f0ec;--dim:#a9a9a2;--line:#3a3a37;--edge:#84847d;--soft:#2a2a28;--accent:#f0f0ec;--on-accent:#151514;--ask:#f0a35e;--ask-bg:#2e2319;--call:#b69af5;--back:#4fc4b2;--warn:#f39a83;--warn-bg:#33201b;--new:#8db6ff;--focus:#8db6ff;--host:#0e0e0d}\n.review.dark{--bg:#050506;--card:#141519;--line:#2c2f38;--soft:#20222a;--host:#17181c;--accent:#ffd479;--on-accent:#1b1400}\n*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",system-ui,sans-serif;overflow:hidden}\nh1{font-size:18px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}h3{font-size:14px;margin:0}p{margin:6px 0}\n.row{display:flex;gap:8px;align-items:center}.wrap{flex-wrap:wrap}.sp{flex:1}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:12.5px}\n.btn,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:34px;max-width:100%}.btn.s{padding:3px 9px;font-size:13px;min-height:28px;white-space:nowrap}.btn:hover:not(:disabled),select:hover{background:var(--soft)}\n.btn:disabled{color:var(--dim);border-color:var(--line);background:var(--soft);cursor:not-allowed}.btn.pri:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.dang:not(:disabled){color:var(--warn);border-color:var(--warn)}.btn.x{border:0;background:none;padding:2px 7px;min-height:26px;font-size:16px;color:var(--dim)}\nselect.big{font-weight:650;font-size:17px;border-color:transparent;background:none;padding-left:4px}select.unset{color:var(--dim)}\n:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}\n.sample{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 12px;font-size:12.5px;background:repeating-linear-gradient(135deg,var(--soft) 0 9px,var(--bg) 9px 18px);border-bottom:1px dashed var(--edge);flex:none}\n.app{flex:1;min-height:0;display:flex;flex-direction:column}.host{display:flex;gap:10px;align-items:center;background:var(--host);border-bottom:1px solid var(--line);padding:7px 16px;flex:none}\n.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--card)}\n.state{display:flex;gap:10px;align-items:center;padding:7px 16px;background:var(--soft);border-bottom:1px solid var(--line);min-height:40px}.mid{flex:1;display:flex;min-height:0}\n.cv{flex:1;min-width:0;overflow:auto;position:relative}.draw{position:relative;margin:0 auto}.draw svg{position:absolute;inset:0}\nsvg path{stroke:var(--edge);stroke-width:1.4;fill:none}svg .back{stroke:var(--back);stroke-dasharray:5 4}svg .faint{stroke:var(--line)}marker path{fill:var(--edge);stroke:none}marker.back path{fill:var(--back);stroke:none}marker.faint path{fill:var(--line)}\n.pill,.node,.plus,.fcard,.fstep,.hand,.fb{font:inherit;color:var(--ink);text-align:left;cursor:pointer}.pill{position:absolute;height:44px;border:1px solid var(--edge);border-radius:22px;background:var(--soft);padding:0 18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.node{position:absolute;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:9px 12px;display:flex;flex-direction:column;justify-content:center}.node b,.node>.dim{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.node.asks{border-color:var(--ask);background:var(--ask-bg)}.node.call{border-left:4px solid var(--call)}\n.node:hover,.pill:hover{border-color:var(--ink)}.node.on,.pill.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--ink)}\n.tags{position:absolute;right:9px;top:-12px;display:flex;gap:4px}.tag{font-size:11.5px;line-height:18px;border:1px solid var(--edge);border-radius:9px;background:var(--card);padding:0 7px;white-space:nowrap;color:var(--ink)}.tag.ask{color:var(--ask);border-color:var(--ask)}.tag.new{color:var(--new);border-color:var(--new)}.tag.ver{color:var(--back);border-color:var(--back)}\n.plus{position:absolute;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;background:var(--card);padding:0;text-align:center;font-size:17px;line-height:22px}.plus:hover,.plus.on{background:var(--ink);color:var(--card)}\n.lbl{position:absolute;font-size:12.5px;line-height:16px;width:90px;color:var(--dim);overflow-wrap:anywhere}.lbl.l{text-align:right;color:var(--back)}.lbl.m{width:max-content;transform:translateY(-50%);background:var(--bg);padding:2px 4px}.lbl.warn{color:var(--warn);font-style:italic}\n.side{width:360px;flex:none;border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:0 16px 20px}.side[hidden]{display:none}.phead{position:sticky;top:0;background:var(--card);padding:12px 0 8px;border-bottom:1px solid var(--line);z-index:2}.phead .wrap{margin-top:4px}\n.sec{border-top:1px solid var(--line);padding:10px 0}.field{display:block;padding:9px 0 4px}.field.gone{display:none}.lab{font-size:12.5px;color:var(--dim);margin-bottom:4px;display:block}.lab.gap{margin-top:12px}\n.bad{color:var(--warn);font-size:12.5px;margin:2px 0}.bad:empty{display:none}.block{display:block}.skill{border:1px solid var(--line);border-radius:7px;padding:4px 6px 6px 10px;margin:5px 0}.tag.prob{background:var(--warn);border-color:var(--warn);color:var(--card);font-weight:700}.inside{margin-left:22px}.state:empty{display:none}.dialog ul{margin:0;padding-left:20px}.item .grow{padding:3px 0}\ninput:not([type=checkbox],[type=radio]),textarea{font:inherit;width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:7px 9px;min-height:34px;resize:vertical}input.mini{flex:1;width:auto;min-width:90px}\n.res{margin:5px 0}.res select{max-width:190px}.warnrow{background:var(--warn-bg);color:var(--ink);border-left:3px solid var(--warn);padding:6px 8px;border-radius:0 6px 6px 0}.chip{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding-left:9px;font-size:13px}.item{border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 10px;margin:4px 0}\n.radio{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check{display:flex;gap:8px;align-items:center;cursor:pointer}.check.two{align-items:flex-start;margin:8px 0}.check.two .dim{display:block}.said{font-size:13px}.said #said{background:var(--soft);border-left:3px solid var(--call);padding:7px 9px;border-radius:0 6px 6px 0}\nfooter{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;flex:none}footer:empty{display:none}.drawer{max-height:190px;overflow:auto;margin-bottom:8px}.drawer .row{padding:4px 0}.drawer .warnrow{padding:6px 8px}.why{max-width:420px;overflow:hidden;text-overflow:ellipsis}\n.fbcol{width:270px;flex:none;border-left:1px solid var(--line);background:var(--host);padding:12px;overflow:auto}.fbcol:empty{display:none}.fb{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:8px}.fb[data-act=noop]{cursor:default}.compose{margin-top:14px;display:grid;gap:6px}\n.empty{text-align:center;padding-top:150px}.veil{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}.dialog{background:var(--card);border-radius:12px;padding:20px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.dialog .row{flex-wrap:wrap}pre{margin:0;width:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}\n#toast span{position:fixed;left:50%;bottom:calc(var(--foot,58px) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:9px;padding:9px 16px;z-index:30;max-width:90vw}\n.sheet{position:fixed;inset:0;background:var(--card);z-index:15;padding:16px}.wide{display:flex;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:52px;text-align:left;align-items:center}\n@media(max-width:759px){.btn,.btn.s,select,input:not([type=checkbox],[type=radio]){min-height:44px}.btn.x{min-width:44px;min-height:44px}.check,.radio label{min-height:44px;align-items:center;display:flex;gap:8px}.sample{font-size:11px;flex-wrap:nowrap;overflow-x:auto}.sample .btn{min-height:28px;font-size:12px}.host{display:none}header{padding:7px 10px}header select{flex:1 1 0;min-width:0;padding-left:8px;font-weight:650}.state{padding:7px 12px}.cv{padding:0 14px}.plus{width:44px;height:44px;line-height:40px}header .sp{display:none}\n.side{position:absolute;inset:0;width:100%;z-index:5;border:0}.mid{position:relative}.fbcol{display:none;position:fixed;inset:0;width:100%;z-index:12}.fbon .fbcol{display:block}.why{flex-basis:100%;order:9}footer{padding:8px 10px}.barrow .btn{padding:6px 9px;font-size:13px}}\n\n.btn{white-space:nowrap}.side fieldset{min-width:0}.sec .row.wrap select{max-width:100%}\n\n.fbcol[hidden]{display:none}.main,.mid{min-width:0}.draw{max-width:none;flex:none}.cv{overflow:auto;overscroll-behavior:contain}.compose label{display:block}\n\n.side .field+.sec{margin-top:8px}.side>.field+.btn{margin-top:8px}\n.skill-picker{margin:8px 0}.skill-picker [role=listbox]{max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:3px}.skill-picker [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;width:100%;min-height:40px;padding:7px 8px;border:0;border-radius:5px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer}.skill-picker [role=option]:hover,.skill-picker [aria-selected=true]{background:var(--soft)}.skill-picker strong{overflow-wrap:anywhere}.skill-picker small,.skill-description{color:var(--dim)}.skill-description{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skill-picker>.btn,.skill-import label{display:block;margin-top:8px}.skill-note{color:var(--dim);font-size:12.5px}.skill-import{padding:8px 0}.skill-import textarea,.skill-import input{display:block}\n\n.retry-fields{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}.retry-fields>.field:first-child{flex:1 1 5.5em}.retry-fields>.field:last-child{flex:2 1 11em}.retry-fields select{width:100%}\n\n.skill-picker .skill-group{padding:7px 8px 2px;margin:0}\n\n.cv:has(.flows){padding:0}\n.flows{position:relative;margin:16px 12px}\n.fcol{display:flex;flex-direction:column;gap:16px}\n.flows:not(.mapped) .fcol{margin-bottom:16px}\n.fbox{position:relative;display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:11px;background:var(--card);padding:6px}\n.fbox h2{grid-row:1}\n.fcard,.fstep,.hand{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:7px;background:var(--card);line-height:20px}\n.fcard{justify-content:space-between;font-size:14.5px;font-weight:650;padding:7px 8px}\n.fname,.full,.missing{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.fstep{padding:7px 10px;margin-top:5px;border:1px solid var(--line)}\n.fstep .num{font-size:12px;color:var(--dim);min-width:12px}\n.fstep.asks{background:var(--ask-bg);border-color:var(--ask)}\n.fstep .ask{color:var(--ask);font-size:12px;margin-left:auto;white-space:nowrap}\n.fstep.call{border-left:4px solid var(--call)}\n.fcard:hover,.fstep:hover,.hand:hover{background:var(--soft)}\n.hand,.incoming,.missing{font-size:12.5px;color:var(--call);padding:4px 10px 4px 32px}\n.incoming,.missing{color:var(--dim);overflow-wrap:anywhere;padding-bottom:6px}\n.flows svg,.short,.mapped .full,.mapped .incoming{display:none}\n.flows.mapped{width:max-content;display:flex;margin:26px auto;padding-top:var(--over)}\n.mapped .fcol{width:236px;gap:32px;margin-right:var(--gutter)}\n.mapped .fcard,.mapped .fstep{min-height:36px}\n.mapped .fcard{min-height:34px}\n.flows:not(.mapped) .hand{grid-row:var(--row)}\n.mapped .hand{position:absolute;left:calc(100% + 1px);width:max-content;min-height:0;transform:translateY(-50%);font-size:11.5px;line-height:18px;padding:2px 6px;border-radius:12px;border:1px solid var(--call);z-index:2;white-space:nowrap}\n.mapped .hand.reverse{left:auto;right:calc(100% + 1px)}\n.mapped .hand::before{content:"";position:absolute;right:100%;width:8px;height:1.6px;background:var(--call)}\n.mapped .hand.reverse::before{right:auto;left:100%}\n.mapped .short{display:block}\n.flows.mapped svg{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}\n.flows marker path{fill:var(--call)}\n.halo path{stroke:var(--bg);stroke-width:9}\n.routes path{stroke:var(--call);stroke-width:1.6;marker-end:url(#handoff)}\n.routes path.hot{stroke-width:3}\n.mapped .fstep{position:relative;z-index:2}\n.hits path{pointer-events:stroke;stroke:transparent;stroke-width:12}\n.hits path:focus{outline:none}\n.tracing .routes path:not(.hot){opacity:.2}\n.tracing :is(.fcard,.fstep,.hand,.tag):not(.hot){color:var(--dim);border-color:var(--line);background:var(--soft)}\n.tracing .fstep:not(.hot) .ask{color:var(--dim)}\n.tracing .hand:not(.hot)::before{opacity:.2}\n.tracing .fstep.hot,.tracing .hand.hot{box-shadow:0 0 0 2px var(--call)}\n.tracing .hand.hot{background:var(--call);color:var(--card)}\n.tracing .hand.hot::before{height:3px}\n@media(prefers-reduced-motion:no-preference){\n  .routes path{transition:opacity .12s,stroke-width .12s}\n}\n\n.draw svg:has(>path.lit)>path:not(.lit){opacity:.28}\n.draw:has(svg>path.lit) .lbl:not(.lit){opacity:.4}\n.draw .lbl.lit{font-weight:650}\n.draw svg>path.lit{stroke:var(--ink);stroke-width:4;stroke-dasharray:none}\n.draw svg>path.lit.back{stroke:var(--back)}\n\n.grip{width:8px;cursor:col-resize;touch-action:none;flex:none;align-self:stretch;position:relative}\n.grip::before{content:"";position:absolute;top:45%;height:10%;left:3px;width:2px;background:var(--edge);border-radius:2px}\n.grip:hover::before,.grip:focus::before{background:var(--focus)}\n.step-panel{padding:0;font-size:14px;line-height:22px;overflow-wrap:anywhere;scroll-padding-top:90px}\n.step-panel .phead{padding:16px 20px;border-bottom:1px solid var(--line)}\n.step-panel h2{font-size:18px;line-height:26px;font-weight:600}\n.step-panel .phead>.row{gap:6px}\n.step-panel .phead>.btn,.phead .tag{margin-top:10px}\n.step-panel small,.reader small{display:block;color:var(--dim);font-size:12px;line-height:16px;font-weight:400}\n.step-icon{width:16px;height:16px;flex:none;color:var(--dim)}\n.step-icon path{stroke:currentColor;stroke-width:2}\n.icon-arrow-right,.icon-plus{width:15px;height:15px;vertical-align:-2px}\n.step-line .icon-undo-2{color:var(--back)}\n.icon-hand{color:var(--ask)}\n.step-line .icon-circle-check{color:var(--ok)}\n.part,.text-action{font:inherit;background:transparent;color:inherit;cursor:pointer;border:0;padding:0;text-align:left;border-radius:5px}\n.part[aria-invalid=true]{color:var(--warn)}\n.part:disabled{opacity:.6;cursor:not-allowed}\n.part:enabled:hover,.text-action:enabled:hover{background:var(--soft)}\n.icon-button{width:24px;height:16px;display:grid;place-items:center;flex:none}\n.step-menu{display:grid;position:absolute;top:42px;right:32px;background:var(--card);border:1px solid var(--edge);border-radius:8px;box-shadow:0 6px 20px var(--shadow);padding:6px;z-index:3}\n.step-menu button{padding:7px 12px}\n.panel-body{padding:20px;display:flex;flex-direction:column;gap:24px;min-height:calc(100% - 108px)}\n.phase h3{display:flex;align-items:center;gap:8px;font-size:15px;line-height:24px;font-weight:600;margin-bottom:10px}\n.phase h3 svg{width:18px;height:18px}\n.predecessor{color:var(--dim)}\n.surface{border-radius:10px;background:var(--surface);padding:4px 16px}\n.surface+.surface{margin-top:12px}\n.standard,.topic{font-size:13px;font-weight:500;line-height:18px}\n.standard{margin-bottom:8px}\n.topic,.hint,.coverage,.tag{display:flex;gap:7px;align-items:center;color:var(--dim)}\n.topic svg{width:14px;height:14px}\n.hint{margin-left:auto;font-weight:400}\n.step-panel .coverage{display:flex;margin-top:auto}\n.step-panel .piece{width:100%;padding:12px 0;display:block}\n.surface>:is(.piece,.step-line):not(:first-child){border-top:1px solid var(--line);border-radius:0}\n.excerpt{margin-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}\n[data-arg=how] .excerpt{-webkit-line-clamp:3}\n.step-panel .also{font-size:13px;line-height:20px;margin-top:8px}\ncode{font:12.5px/18px ui-monospace,Menlo,monospace;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:1px 4px;border-radius:4px}\n.step-line{display:flex;gap:10px;align-items:flex-start;padding:13px 0;width:100%}\n.step-line>.step-icon{margin-top:3px}\n.step-line small{margin-top:3px}\n.step-line .grow b{font-weight:600}\n.step-adds{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}\n.add-part{display:flex;align-items:center;gap:6px;min-height:28px;border:1px solid var(--line);padding:0 10px;border-radius:6px;font-size:14px;font-weight:500}\n.add-part .step-icon{color:var(--dim)}\n.part-card{scroll-margin-block:12px 52px;border:1px solid var(--edge);border-radius:8px;padding:12px;margin:6px 0}\n.part-card fieldset{min-width:0;margin:0;border:0;padding:0;font-size:14px}\n.part-card fieldset>label,.part-card fieldset>select,.part-card fieldset>.btn,.part-card fieldset>small{margin-top:10px}\n.part-card #result{margin-top:4px}\n.part-card .row select{flex:1;min-width:0}\n.part-card select,.part-card input:not([type=checkbox],[type=radio]){max-width:100%;min-height:32px;padding:4px 8px;background:var(--card)}\n.part-card input[data-rounds]:not([type=checkbox]){width:56px}\n.part-card textarea[data-field=how]{min-height:14em}\n.text-action{font-size:14px;text-decoration:underline;text-underline-offset:3px;min-height:24px}\n.text-action.remove:not(:disabled){color:var(--warn)}\n.call-help{color:var(--dim);font-size:14px}\n.step-undo{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--soft);border:1px solid var(--edge);border-radius:7px;z-index:1}\n.skill-search{position:relative}\n.skill-search svg{position:absolute;top:50%;left:8px;transform:translateY(-50%);color:var(--dim)}\n.skill-search #skill{padding-left:32px}\n.step-panel .skill-picker{margin-bottom:0}\n.step-panel .skill-group{padding:2px 0;font-size:12px}\n.step-panel .skill-picker [role=option]{gap:0 8px}\n.step-panel .skill-description{font-size:13px}\n\n.step-panel .skill-picker [role=listbox]{border:0;padding:0}\n.step-panel .skill-picker [role=option]{padding:4px 2px}\n.step-panel .skill-picker strong{font-weight:500}\n@media(max-width:759px){\n  .side{width:100%!important}\n  .step-panel button,.step-panel .btn,.step-panel .skill-picker [role=option],.step-panel select,.step-panel input:not([type=checkbox],[type=radio]),.step-panel textarea{min-width:44px;min-height:44px}\n  .step-panel .step-line{align-items:center}\n  .part-card{scroll-margin-bottom:64px}\n  .step-panel .icon-button{justify-content:center}\n  .step-panel .step-line>.grow{align-self:center}\n  .step-panel .step-line>.step-icon{align-self:flex-start;margin-top:5px}\n  .part-card .row{flex-wrap:wrap}\n  .part-card .row select{min-width:120px}\n  .step-menu{top:48px}\n}\n';
 
 // workflow-core/editor/words.mjs
 function resultWord(name2, T, names) {
@@ -8426,13 +8428,55 @@ function canvas({ flow, phone, innerWidth, locked, stepName, T, esc: esc2, S, ho
   return `<div class="draw" style="width:${phone() ? W : total}px;height:${end + 76}px">${phone() ? "" : `<svg width="${total}" height="${end + 70}" aria-hidden="true"><defs>${mk("")}${mk("back")}${mk("faint")}</defs>${L.join("")}</svg>`}${out}</div>`;
 }
 
+// workflow-core/editor/standard.mjs
+var standard = ["Inputs", "Outputs", "Good", "Bad"];
+function splitStandard(text) {
+  const blocks2 = [];
+  let fence, current;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+    const item = !fence && line.match(/^- \*\*([^*:]+):?\*\*:?[\t ]*/);
+    if (item || !current || current.label && !fence && !marker && /^\S/.test(line)) {
+      current = { label: item?.[1] ?? "", prefix: item?.[0] ?? "", raw: "" };
+      blocks2.push(current);
+    }
+    current.raw += line;
+    if (marker && !fence) fence = marker;
+    else if (marker?.startsWith(fence) && marker === line.trim()) fence = void 0;
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const [index, block] of blocks2.entries()) {
+    const { label, prefix, raw } = block;
+    block.key = standard.includes(label) && !seen.has(label) ? label : "body" + index;
+    seen.add(label);
+    const body = raw.slice(prefix.length);
+    block.value = body.trim();
+    block.before = prefix + body.slice(0, body.length - body.trimStart().length);
+    block.after = body.slice(body.trimEnd().length);
+  }
+  const rows = standard.map((key) => blocks2.find((b) => b.key === key) ?? { key, label: key, value: "" });
+  const rest = blocks2.filter((b) => !standard.includes(b.key) && (b.value || b.label));
+  if (!rest.some((b) => !b.label)) rest.unshift({ key: "intro", label: "", value: "" });
+  return { text, blocks: blocks2, rows: [...rows, ...rest] };
+}
+
 // workflow-core/editor/step-panel.mjs
+var shown = new Set("name title description skills if gate fresh worktree initial terminal feedback-to rounds on-limit calls wait on-result results with steps".split(" "));
+function omitted(stage, extensions) {
+  return Object.keys(stage).filter((key) => !shown.has(key) || key === "steps" && !extensions || ["with", "wait", "on-result"].includes(key) && !stage.calls || ["rounds", "on-limit"].includes(key) && !stage["feedback-to"]);
+}
+var sectionIcons = { Inputs: "package-open", Outputs: "package-check", Good: "circle-check", Bad: "circle-x" };
+function rich(value, esc2) {
+  return esc2(value).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+}
 function stepPanel({
   s,
   flow,
   models,
   panel,
   host,
+  document = splitStandard(s.how),
+  changes = {},
   extensions,
   locked,
   hostButtons,
@@ -8454,12 +8498,12 @@ function stepPanel({
   const titleOf = (id) => models[id]?.title ?? id;
   const small = (text) => text ? `<small>${esc2(text)}</small>` : "";
   const stage = (symbol, title, body) => `<section class="phase">
-    <span class="phase-icon">${icon(symbol)}</span><div class="grow"><h3>${T(title)}</h3>${body}</div></section>`;
+    <div class="grow"><h3>${icon(symbol)}${T(title)}</h3>${body}</div></section>`;
   const control = (key, body, style = "", disabled = false) => `<button class="part ${style}" ${disabled ? "disabled" : ""} data-act="part" data-arg="${esc2(key)}" aria-expanded="${part === key}">${body}</button>`;
-  const add = (key, label) => edit2 && part !== key ? control(key, icon("plus") + T(label), "add-part", locked) : "";
+  const add = (key, label) => edit2 && part !== key ? control(key, icon({ skill: "puzzle", link: "workflow" }[key] ?? "plus") + T(label), "add-part", locked) : "";
   const adds = (...items) => items.some(Boolean) ? `<div class="step-adds">${items.filter(Boolean).join("")}</div>` : "";
   const remove = (act, label, arg = "") => button2(act, T(label), arg, false, "text-action remove");
-  const card = (key, symbol, title, body, close = "Done") => `<div class="part-card" data-open="${esc2(key)}">
+  const card = (key, symbol, title, body, close = "Collapse") => `<div class="part-card" data-open="${esc2(key)}">
     <div class="row">${icon(symbol)}<b class="grow">${esc2(title)}</b>${control(key, T(close), "text-action")}</div>
     ${edit2 ? `<fieldset ${locked ? "disabled" : ""}>${body}</fieldset>` : body}</div>`;
   function line(key, symbol, summary, title, body) {
@@ -8468,8 +8512,9 @@ function stepPanel({
     return key ? control(key, content + icon("chevron-down"), "step-line") : '<div class="step-line">' + content + "</div>";
   }
   const menu = edit2 ? `<button class="part icon-button" data-act="part" data-arg="menu" aria-label="${T("Step options")}" aria-expanded="${part === "menu"}">${icon("ellipsis")}</button>` : "";
-  const header = `<div class="phead"><div class="row"><div class="grow"><h2>${esc2(s.title)}</h2>${small(s.what)}${small(T("Step {0}", i + 1))}</div>
+  const header = `<div class="phead"><div class="row"><small class="grow">${T("Step {0}", i + 1)}</small>
     ${menu}<button class="part icon-button" data-act="close" aria-label="${T("Close")}">${icon("x")}</button></div>
+    <h2>${esc2(s.title)}</h2>${small(s.what)}${s.gate ? '<span class="tag ask">' + icon("hand") + T("Gate") + "</span>" : ""}
     ${edit2 && part === "menu" ? `<div class="step-menu">${control("title", T("Rename"), "", locked)}${control("describe", T("One-line description"), "", locked)}
       ${button2("del", T("Delete step"), s.id, locked || !i || s.terminal || !!s.cards, "text-action remove")}</div>` : ""}
     ${hostButtons}</div>`;
@@ -8479,14 +8524,21 @@ function stepPanel({
     "if",
     "funnel",
     T("Only under a condition"),
-    field("if", "Condition", s.if ?? "") + small(T("When it is not met, this step is skipped.")) + remove("clear-if", "Remove condition")
-  ) : s.if ? line(edit2 ? "if" : "", "funnel", esc2(T("Only if {0}", s.if)) + small(T("Otherwise it is skipped"))) : adds(add("if", "Only under a condition"));
+    field("if", "Condition", s.if ?? "") + small(T("This condition is not guaranteed to be followed.")) + remove("clear-if", "Remove condition")
+  ) : s.if ? line(edit2 ? "if" : "", "funnel", esc2(T("Only if {0}", s.if)) + small(T("This condition is not guaranteed to be followed."))) : "";
   const start = stage("log-in", "When it starts", '<div class="predecessor">' + esc2(begins) + "</div>" + condition);
-  const copy = s.worktree ? T("in its own working copy") : "";
-  const worker = line("", "user-round", esc2(workerText({ ...s, worktree: false }, titleOf, T)) + small(copy));
+  const fresh = !i || s.fresh;
+  const copy = s.worktree ? T("Works in a separate copy, leaving the main one alone") : "";
+  const note = T(fresh ? "Has not seen the earlier conversation" : "Knows the earlier work. A new worker takes over if unavailable.");
+  const heading = (symbol, label, hint = "", dirty = false) => `<span class="topic">${icon(symbol)}${esc2(label)}
+    ${dirty ? '<span class="tag ask">' + T("Not saved yet") + "</span>" : ""}<span class="hint">${hint}</span></span>`;
+  const worker = `<div class="surface"><div class="piece">${heading("user-round", T("Who"), T("View only here"))}
+    <div class="excerpt">${T(fresh ? "A new worker" : "The previous worker continues")}</div>${small([note, copy].filter(Boolean).join(T("; ")))}</div></div>`;
   function handoff() {
     const name2 = T("Handed to {0}", titleOf(s.calls));
-    const inputs = Object.keys(models[s.calls]?.inputs ?? s.with ?? {});
+    const target = models[s.calls];
+    const inputs = [.../* @__PURE__ */ new Set([...Object.keys(target?.inputs ?? {}), ...Object.keys(s.with ?? {})])];
+    const carries = target?.["input-carries"] ?? [];
     const values = inputs.map((k) => {
       const label = esc2(T("What the new card gets ({0})", k)), value = esc2(s.with?.[k]);
       return edit2 ? `<label class="field">${label}<input data-give="${esc2(k)}" value="${value}"></label>` : `<p>${label} · ${value}</p>`;
@@ -8497,17 +8549,28 @@ function stepPanel({
       ...destinations()
     ], s.calls ?? "")}</select>`;
     const wait = `<label class="check"><input id="wait" type="checkbox" ${s.wait ? "checked" : ""}>${T("Wait, and use its result")}</label>`;
-    const body = edit2 ? choose + (s.calls ? wait + values + remove("unlink", "Remove hand-off") : "") : small(T(s.wait ? "Wait, and use its result" : "Do not wait")) + values;
+    const received = inputs.length ? values : small(carries.length ? T("{0} receives {1}", titleOf(s.calls), carries.join(T(", "))) : "") + small(T("There are no separate fields to fill in."));
+    const body = edit2 ? choose + (s.calls ? wait + received + remove("unlink", "Remove hand-off") : "") : small(T(s.wait ? "Wait, and use its result" : "Do not wait")) + received;
     const detail = [T(s.wait ? "waits for the result" : "does not wait"), copy].filter(Boolean).join(" · ");
-    return s.calls ? line("link", "workflow", esc2(name2) + small(detail), name2, body) : card("link", "workflow", T("Hand to another workflow"), body, "Cancel");
+    return s.calls ? line("link", "workflow", esc2(name2) + small(detail) + small(T("{0} uses its own stages", titleOf(s.calls))), name2, body) : card("link", "workflow", T("Hand to another workflow"), body);
   }
-  const how = line(
+  function piece(key, label, value, dirty, more = "") {
+    const hint = (value || key === "how" ? "" : T("Not written separately")) + icon("chevron-right");
+    return `<button class="piece part" data-act="read" data-arg="${key}" aria-label="${esc2(T("Open {0} in the wide view", label))}">
+      ${heading(sectionIcons[key] ?? "file-text", label, hint, dirty)}
+      ${value ? '<span class="excerpt">' + rich(value.replace(/^#+ /, "").replace(/\s+/g, " "), esc2) + "</span>" : ""}${more}</button>`;
+  }
+  const standards = '<div class="standard">' + T("Standard") + '</div><div class="surface">' + document.rows.slice(0, 4).map((r) => piece(r.key, T(r.key), changes[r.key] ?? r.value, r.key in changes)).join("") + "</div>";
+  const other = document.rows.slice(4);
+  const prose = other.filter((r) => !r.label).map((r) => changes[r.key] ?? r.value).join(" ").trim();
+  const extras = other.filter((r) => r.label).map((r) => r.label);
+  const how = '<div class="surface">' + piece(
     "how",
-    "file-text",
-    T("How it is done") + `<span class="how-preview">${esc2(s.how || T("Nothing says how it is done."))}</span>`,
-    T("How it is done"),
-    edit2 ? field("how", "How it is done", s.how, true) : `<div class="how-text">${esc2(s.how || "—")}</div>`
-  );
+    T("How"),
+    prose || T("Nothing says how it is done."),
+    other.some((r) => r.key in changes),
+    extras.length ? '<small class="also">' + esc2(T("Also: {0}", extras.join(T(", ")))) + "</small>" : ""
+  ) + "</div>";
   const skills = (s.skills ?? []).map((skill, index) => {
     const name2 = typeof skill === "string" ? skill : skill.skill;
     const when = draft("skills")?.skills[index]?.if ?? skill.if;
@@ -8515,8 +8578,8 @@ function stepPanel({
     return line(edit2 ? "skill:" + index : "", "puzzle", "<b>" + esc2(name2) + "</b>" + small(when || T("always")) + skillMark(name2), name2, skillMark(name2) + form + remove("unskill", "Remove skill", index));
   }).join("");
   const ext = host.kind === "paseo" && s.steps?.length ? line("", "puzzle", T("Extensions") + s.steps.map((join) => small(extensionState(join, extensions, T))).join("")) : "";
-  const picker = edit2 && part === "skill" ? card("skill", "puzzle", T("Add a skill"), '<div class="skill-picker"></div>', "Cancel") : "";
-  const work = stage("play", "Do this step", (s.calls ? handoff() : worker) + how + skills + ext + picker + (edit2 && !s.calls && part === "link" ? handoff() : "") + (picker ? "" : adds(add("skill", "Use a skill"), !s.calls && add("link", "Hand to another workflow"))));
+  const picker = edit2 && part === "skill" ? card("skill", "puzzle", T("Add a skill"), '<div class="skill-picker"></div>') : "";
+  const work = stage("play", "Do this step", standards + how + ext + (s.calls ? '<div class="surface">' + handoff() + "</div>" : worker) + skills + picker + (edit2 && !s.calls && part === "link" ? handoff() : "") + (picker ? "" : !s.calls ? adds(add("link", "Hand to another workflow"), add("skill", "Use a skill")) : ""));
   const called = s.wait && models[s.calls];
   const results = [...s.displayResults];
   const previous = flow.allSteps.slice(0, i);
@@ -8567,9 +8630,9 @@ function stepPanel({
     const canReturn = !back && previous.length;
     const choose = canReturn ? `<label class="check"><input type="radio" name="kind" value="back" ${panel.back ? "checked" : ""}>${T("Not passed: send back to an earlier step")}</label>
       <label class="check"><input type="radio" name="kind" value="other" ${!panel.back ? "checked" : ""}>${T("Another situation")}</label>` : "";
-    const other = `<label class="field">${T("What happens")}<input id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("For example: not enough data")}"></label>
+    const other2 = `<label class="field">${T("What happens")}<input id="result" value="${formValue("result")}" aria-label="${T("Result name")}" placeholder="${T("For example: not enough data")}"></label>
       <small>${help}</small><label class="row">${T("Where to")}<select id="dest" aria-label="${T("Choose a step")}">${options2(targets(s.id), panel.dest ?? next?.id ?? "end")}</select></label>` + button2("route", T("Add"));
-    return card("result", "circle-help", T("Add a result"), choose + (canReturn && panel.back ? returnSelect : other), "Cancel");
+    return card("result", "circle-help", T("Add a result"), choose + (canReturn && panel.back ? returnSelect : other2));
   }
   let routes = waiting && !noAnswers ? callHelp(T("When “{0}” ends, it reports one of these results and the card follows it. The names come from its end.", titleOf(s.calls))) : "";
   if (waiting && !called && !results.length) routes += "<p>" + esc2(T("No results listed: when it is done the card goes to “{0}”", destination)) + "</p>";
@@ -8581,10 +8644,12 @@ function stepPanel({
   if (noAnswers) routes += callHelp(T("“{0}” does not say how it can end.", called.title));
   if (back && !results.some((r) => r.key?.startsWith("return:"))) routes += route({ name: "REJECTED", key: "return:" + s.id, extra: true });
   const adding = edit2 && part === "result";
-  const ask = edit2 && !s.gate ? `<button class="part add-part" data-act="ask" ${locked ? "disabled" : ""}>${icon("plus")}${T("Ask me first")}</button>` : "";
-  const end = stage("flag", "Where it goes", routes + (adding ? newResult() + adds(ask) : adds(add("result", "Add a result"), ask)));
+  const ask = edit2 && !s.gate ? `<button class="part add-part" data-act="ask" ${locked ? "disabled" : ""}>${icon("hand")}${T("Ask me first")}</button>` : "";
+  const end = stage("flag", "Where it goes", '<div class="surface">' + routes + "</div>" + (adding ? newResult() + adds(ask) : adds(add("result", "Add a result"), ask)));
   const undo = edit2 && canUndo ? `<div class="step-undo" role="status">${T("Removed")} ${button2("restore-part", T("Undo"), "", locked, "text-action")}</div>` : "";
-  return header + metadata + start + work + end + undo;
+  const missing = omitted(flow.stages[i], host.kind === "paseo").map((k) => k === "tell" ? T("Return instructions") : k);
+  const message = missing.length ? T("See {0} in {1}", missing.join(T(", ")), flow.path) : T(edit2 ? "All of this stage’s page text is here. Open any part to read or edit" : "All of this stage’s page text is here. Open any part to read");
+  return header + '<div class="panel-body">' + metadata + start + work + end + undo + '<small class="coverage">' + icon(missing.length ? "circle-help" : "circle-check") + esc2(message) + "</small></div>";
 }
 
 // workflow-core/writer/problems.mjs
@@ -8686,7 +8751,7 @@ function mountWorkflowEditor(element, host) {
   const style = doc.createElement("style");
   style.textContent = editor_default;
   doc.head.append(style);
-  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><aside class="side"></aside></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
+  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><div class="grip" role="separator" aria-orientation="vertical" tabindex="0"></div><aside class="side"></aside></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
   const $ = (q2) => doc.querySelector(q2);
   const phone = () => win.innerWidth < 760;
   const zh = host.kind === "paseo" && /^zh/i.test(host.language);
@@ -8698,6 +8763,45 @@ function mountWorkflowEditor(element, host) {
   };
   color();
   theme.addEventListener("change", color);
+  const grip = $(".grip"), sidePanel = $(".side");
+  grip.setAttribute("aria-label", T("Stage panel width"));
+  const storage = () => element.ownerDocument.defaultView.localStorage;
+  const widthKey = "workflow.panel.width";
+  let width = 460;
+  try {
+    width = Number(storage().getItem(widthKey)) || width;
+  } catch {
+  }
+  function fitPanel(value) {
+    const max = $(".mid").clientWidth - 392;
+    const size = Math.max(320, Math.min(max, value ?? width));
+    grip.hidden = sidePanel.hidden || phone() || max < 320;
+    if (grip.hidden) return;
+    sidePanel.style.width = size + "px";
+    for (const [attr, n] of Object.entries({ min: 320, max, now: size })) grip.setAttribute("aria-value" + attr, n);
+    if (value !== void 0) {
+      width = size;
+      try {
+        storage().setItem(widthKey, String(size));
+      } catch {
+      }
+    }
+  }
+  let start;
+  grip.onpointerdown = (e) => {
+    grip.setPointerCapture(e.pointerId);
+    start = e.clientX + sidePanel.offsetWidth;
+  };
+  grip.onpointermove = (e) => {
+    if (grip.hasPointerCapture(e.pointerId)) fitPanel(start - e.clientX);
+  };
+  grip.onkeydown = (e) => {
+    const delta = { ArrowLeft: 16, ArrowRight: -16, Home: -Infinity, End: Infinity }[e.key];
+    if (delta) {
+      e.preventDefault();
+      fitPanel(sidePanel.offsetWidth + delta);
+    }
+  };
   let removal;
   let confirmDiscard = false, stalePaths = [], saveError, unknownPaths = [];
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split("/")[1], panel = null, drawer = "", busy = false, stale, uncertain = false, notice = "", destroyed = false, confirmUndo;
@@ -8713,9 +8817,9 @@ function mountWorkflowEditor(element, host) {
   const store = () => {
     if (!draftKey || offered) return;
     try {
-      const storage = element.ownerDocument.defaultView.localStorage;
-      if (entries.length || feedbackDraft || Object.keys(formDrafts).length) storage.setItem(draftKey, JSON.stringify({ base, entries, feedbackDraft, formDrafts, workflow, panel, uncertain }));
-      else storage.removeItem(draftKey);
+      const storage2 = element.ownerDocument.defaultView.localStorage;
+      if (entries.length || feedbackDraft || Object.keys(formDrafts).length) storage2.setItem(draftKey, JSON.stringify({ base, entries, feedbackDraft, formDrafts, workflow, panel, uncertain }));
+      else storage2.removeItem(draftKey);
       storageError = "";
     } catch {
       storageError = zh ? "無法保留本機草稿，請先不要關閉。" : "Local storage is unavailable. Keep this editor open.";
@@ -8926,8 +9030,9 @@ function mountWorkflowEditor(element, host) {
     const card = $(".part-card");
     if (!card) return;
     const bounds = $(".side").getBoundingClientRect(), rect = card.getBoundingClientRect();
-    if (rect.top < bounds.top || rect.bottom > bounds.bottom - 12) {
-      card.scrollIntoView({ block: rect.height + 76 > bounds.height ? "start" : "nearest" });
+    if (rect.top < bounds.top + $(".phead").offsetHeight || rect.bottom > bounds.bottom - 12) {
+      const head = $(".phead").offsetHeight;
+      $(".side").scrollTop += rect.height + head + 76 > bounds.height || rect.top < bounds.top + head ? rect.top - bounds.top - head - 12 : rect.bottom - bounds.bottom + 64;
     }
   }
   function removePart(apply) {
@@ -8972,7 +9077,10 @@ function mountWorkflowEditor(element, host) {
     const map2 = $(".flows");
     if (map2) layoutWorkflows(map2);
   };
-  const observer = new win.ResizeObserver(layoutMap);
+  const observer = new win.ResizeObserver(() => {
+    fitPanel();
+    layoutMap();
+  });
   observer.observe($(".cv"));
   function render(typing = false) {
     if (destroyed) return;
@@ -9067,6 +9175,7 @@ function mountWorkflowEditor(element, host) {
       }
     }
     side.hidden = !panel || !side.innerHTML;
+    fitPanel();
     if (host.kind === "review") {
       $(".app").classList.toggle("fbon", feedbackOpen);
     }
@@ -9143,7 +9252,7 @@ function mountWorkflowEditor(element, host) {
         else $(".fbcol").append(area);
       }
     }
-    if (!typing) revealPart();
+    if (!typing && panel?.t === "step") revealPart();
     if (!typing && side.querySelector(".part-card .field-error")) side.querySelector(".part-card .field-error").scrollIntoView({ block: "nearest" });
     layoutMap();
   }

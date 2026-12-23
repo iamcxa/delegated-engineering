@@ -36,7 +36,7 @@ export function mountWorkflowEditor(element, host) {
   element.replaceChildren(frame);
   const doc = frame.contentDocument, win = frame.contentWindow;
   const style = doc.createElement('style'); style.textContent = css; doc.head.append(style);
-  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><aside class="side"></aside></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
+  doc.body.innerHTML = '<div class="app"><div class="body"><main class="main"><header></header><div class="state" role="status"></div><div class="mid"><div class="cv"></div><div class="grip" role="separator" aria-orientation="vertical" tabindex="0"></div><aside class="side"></aside></div><footer></footer></main><aside class="fbcol"></aside></div></div>';
   const $ = q => doc.querySelector(q);
   const phone = () => win.innerWidth < 760;
   const zh = host.kind === 'paseo' && /^zh/i.test(host.language);
@@ -45,6 +45,34 @@ export function mountWorkflowEditor(element, host) {
   const theme = win.matchMedia('(prefers-color-scheme: dark)');
   const color = () => {doc.documentElement.className = (host.kind === 'review' ? 'review ' : 'de ') + (theme.matches ? 'dark' : 'light');};
   color(); theme.addEventListener('change',color);
+  const grip=$('.grip'),sidePanel=$('.side');
+  grip.setAttribute('aria-label',T('Stage panel width'));
+  const storage=()=>element.ownerDocument.defaultView.localStorage;
+  const widthKey='workflow.panel.width';
+  let width=460;
+  try{width=Number(storage().getItem(widthKey))||width;}catch{}
+  function fitPanel(value){
+    const max=$('.mid').clientWidth-392;
+    const size=Math.max(320,Math.min(max,value??width));
+    grip.hidden=sidePanel.hidden || phone() || max<320;
+    if(grip.hidden)return;
+    sidePanel.style.width=size+'px';
+    for(const [attr,n] of Object.entries({min:320,max,now:size}))grip.setAttribute('aria-value'+attr,n);
+    if(value!==undefined){
+      width=size;
+      try{storage().setItem(widthKey,String(size));}catch{}
+    }
+  }
+  let start;
+  grip.onpointerdown=e=>{
+    grip.setPointerCapture(e.pointerId);
+    start=e.clientX+sidePanel.offsetWidth;
+  };
+  grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))fitPanel(start-e.clientX);};
+  grip.onkeydown=e=>{
+    const delta={ArrowLeft:16,ArrowRight:-16,Home:-Infinity,End:Infinity}[e.key];
+    if(delta){e.preventDefault();fitPanel(sidePanel.offsetWidth+delta);}
+  };
   let removal;
   let confirmDiscard=false, stalePaths=[], saveError, unknownPaths=[];
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split('/')[1],
@@ -232,8 +260,10 @@ export function mountWorkflowEditor(element, host) {
     const card=$('.part-card');
     if(!card)return;
     const bounds=$('.side').getBoundingClientRect(), rect=card.getBoundingClientRect();
-    if(rect.top<bounds.top || rect.bottom>bounds.bottom-12){
-      card.scrollIntoView({block:rect.height+76>bounds.height?'start':'nearest'});
+    if(rect.top<bounds.top+$('.phead').offsetHeight || rect.bottom>bounds.bottom-12){
+      const head=$('.phead').offsetHeight;
+      $('.side').scrollTop+=rect.height+head+76>bounds.height || rect.top<bounds.top+head?
+        rect.top-bounds.top-head-12:rect.bottom-bounds.bottom+64;
     }
   }
   function removePart(apply) {
@@ -267,7 +297,7 @@ export function mountWorkflowEditor(element, host) {
     const map = $('.flows');
     if (map) layoutWorkflows(map);
   };
-  const observer = new win.ResizeObserver(layoutMap);
+  const observer = new win.ResizeObserver(()=>{fitPanel();layoutMap();});
   observer.observe($('.cv'));
   function render(typing=false) {
     if (destroyed) return;
@@ -344,7 +374,7 @@ export function mountWorkflowEditor(element, host) {
         (el.closest('label')??el).after(note);
       }
     }
-    side.hidden=!panel || !side.innerHTML;
+    side.hidden=!panel || !side.innerHTML;fitPanel();
     if (host.kind==='review') {
       $('.app').classList.toggle('fbon',feedbackOpen);
 
@@ -382,7 +412,7 @@ export function mountWorkflowEditor(element, host) {
         };const area=doc.createElement('div');area.className='compose';area.append(label,send);if(inPanel)$('.side .phead')?.after(area);else $('.fbcol').append(area);
       }
     }
-    if(!typing)revealPart();
+    if(!typing && panel?.t==='step')revealPart();
     if(!typing && side.querySelector('.part-card .field-error'))side.querySelector('.part-card .field-error').scrollIntoView({block:'nearest'});
     layoutMap();
   }

@@ -34,3 +34,15 @@ test('missing items are added in template order',()=>{
   const model=splitStandard('Intro\n\n- **Walk:** a');
   assert.equal(joinStandard(model,{Good:'x\nmore',Bad:'b',Inputs:'i'}),'Intro\n\n- **Inputs:** i\n- **Good:** x\n  more\n- **Bad:** b\n- **Walk:** a');
 });
+
+import {omitted} from '../editor/step-panel.mjs';
+test('the coverage note accounts for custom return text, unknown keys and hidden extensions',()=>{
+  const stage={name:'try',gate:true,'feedback-to':'build',tell:'Explain why',model:'sample',steps:[{uses:'sample'}]};
+  assert.deepEqual(omitted(stage,true),['tell','model']);
+  assert.deepEqual(omitted(stage,false),['tell','model','steps']);
+  for(const workflow of ['plan','dev','docs','council','learn','review']){
+    const path=pathOf(workflow);
+    const model=workflowOf({[path]:readFileSync(new URL('../../'+path,import.meta.url),'utf8')},workflow);
+    for(const step of model.stages)assert.deepEqual(omitted(step,true),[]);
+  }
+});
