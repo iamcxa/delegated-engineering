@@ -1,0 +1,5 @@
+{
+  "id": "de-entry",
+  "name": "Delegated Engineering entry",
+  "requirements": { "paseo": ">=0.21.5" }
+}

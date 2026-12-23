@@ -4,6 +4,7 @@ The detail behind the [architecture pictures](../architecture.md). Each page bel
 
 | Page | Governs |
 | --- | --- |
+| [Assigned roles](entry.md) | standalone DE Core and the isolated Paseo entry trial |
 | [Workflows](workflows.md) | the five workflows, their stages in order, the loops inside each, how a task moves between them, who decides what, and the skills that enter them |
 | [The `de` command](de-command.md) | `bin/de`, its subcommands and exit codes, and what a change to each must keep |
 | [Scripts and hooks](scripts-and-hooks.md) | the programs under `scripts/` the workflows call, who calls whom, what each must keep, and `hooks/` |
@@ -19,4 +20,4 @@ These are the owner's rules. The [documentation workflow](../docs/README.md) tak
 
 ## Not covered yet
 
-No page claims `product-map/`, `paseo-plugin/`, `blueprint-plugin/`, `watcher/` beyond its skill, `extensions/*/skills/`, or `docs/adr/`.
+No page claims `product-map/`, the Fleet panel under `paseo-plugin/`, `blueprint-plugin/`, `watcher/` beyond its skill, `extensions/*/skills/`, or `docs/adr/`.

@@ -23,8 +23,12 @@ def check_eval(plugin_root, args):
                 value = (Path(reward) / 'reward.txt').read_text().strip()
                 if result.returncode or value not in ('0', '1'):
                     raise ValueError('verifier failed or returned invalid reward')
+                note = Path(reward) / 'detail.txt'
+                if note.is_file():
+                    detail = note.read_text().strip()
+                else:
+                    detail = 'card found' if value == '1' else 'card not found'
                 code = 0 if value == '1' else 1
-                detail = 'card found' if code == 0 else 'card not found'
         except (OSError, ValueError, RuntimeError) as exc:
             detail = str(exc)
     print(json.dumps({'case': name, 'pass': code == 0, 'detail': detail}))

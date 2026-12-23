@@ -29,6 +29,10 @@ The workflow pages call programs in `scripts/`; the Claude Code hooks in `hooks/
 
 ## The programs
 
+### `package_entry.py` builds an isolated candidate
+
+`python3 -I -B scripts/package_entry.py <new-directory>` builds a portable Core and a Paseo server plugin from committed HEAD using Git and Python 3.10+. It prints the version and package digest as JSON and refuses an existing directory. A failed build can leave partial files. [Assigned roles](entry.md) describes the terminal and host checks. No native hook calls it.
+
 ### `learn.py`: the learning measure
 Subcommands `evidence <workflow dir> <slug>`, `entry <workflow dir> <slug>`, `numbers <LEARNING.md> [--since <key>]`, `check [<root>] [--hook]`, `guard`, `guard --after`. Called by the dev `learn` stage, the learn skill and workflow, the anchor skill (`entry`), and three hooks. `check` also runs `bin/de check rulings` (20 seconds at most) when the main checkout has `docs/plan/.spacedock-state/rulings.md`: it prints the unmarked rulings, or the reason Progress or its baseline could not be read, and never changes the exit code. When the plan workflow's state checkout or the ledger file is missing it prints that it skipped the check. Exit 1 for `numbers` on an unreadable row or anchor numbers line, for `check` when a closed card lacks its close proof (always 0 with `--hook`), for any other usage; 2 from the two `guard` forms to refuse.
 
@@ -207,6 +211,8 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 - CI runs the tests (`unittest discover`), checks changed test assertions, installs Spacedock, and the title workflow runs `bin/de check title`.
 
 ## Checks
+
+`python3 -B -m unittest scripts.test_core_entry` builds the candidate twice and exercises the isolated terminal and damaged packages.
 
 Run from the repository root. Each command runs a program or tests and passes on exit status 0. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
