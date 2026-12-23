@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.12.0](https://github.com/iamcxa/delegated-engineering/compare/v0.11.0...v0.12.0) (2026-12-23)
+
+
+### Features
+
+* **design-align:** a component has one IA for every place, role and state ([#382](https://github.com/iamcxa/delegated-engineering/issues/382)) ([e0f5cfd](https://github.com/iamcxa/delegated-engineering/commit/e0f5cfdb359eb77143e72211e9867acf03521102))
+* **dispatch:** first officers prefer Claude, Sonnet by default ([#380](https://github.com/iamcxa/delegated-engineering/issues/380)) ([5ac9719](https://github.com/iamcxa/delegated-engineering/commit/5ac9719047694e35299a44873b5329303ed0c398))
+* **flow:** write every workflow edit through one shared writer ([#378](https://github.com/iamcxa/delegated-engineering/issues/378)) ([4a7b172](https://github.com/iamcxa/delegated-engineering/commit/4a7b172d8e9e564b88af4ba2ba0f8a4c2f336a28))
+
 ## [0.11.0](https://github.com/iamcxa/delegated-engineering/compare/v0.10.0...v0.11.0) (2026-12-22)
 
 
