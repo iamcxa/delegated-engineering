@@ -27,4 +27,4 @@ A component's IA is one page listing every place, role and state it appears in, 
 
 ## Consequences
 
-The first use of a component costs one short page. What would reopen this: pages that nobody reads before changing the component.
+The first use of a component costs one short page. The page claims the component's source files, so the docs check names it when they change; no check proves that a first page was written. What would reopen this: pages that nobody reads before changing the component.
