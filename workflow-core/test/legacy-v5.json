@@ -1,0 +1,147 @@
+{
+  "mixed fields": {
+    "count": 645,
+    "refused": 57,
+    "bytes": "7606c7b2073a62b387c6001ede4537e7d431e503042aebdd2e3e6b2815873111"
+  },
+  "call and io": {
+    "count": 768,
+    "refused": 0,
+    "bytes": "1349e824d9bc9cc69d8f6936e7bf216c1e6fa8b361c7bf8be47ebf8aeb491320"
+  },
+  "single-0": {
+    "count": 28,
+    "refused": 18,
+    "bytes": "9c121ea8eedbed95e0a9dd4777d83d70bdde0fad6812193094613c78b37fa90a"
+  },
+  "edgeCases-0": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "faa5aa7b35d3821b719e88bdbeee4ecc2807796053db72a4f26e03826ec2754a"
+  },
+  "sequences-0": {
+    "count": 315,
+    "refused": 60,
+    "bytes": "b2a9540d6f9775dcd98cf6fb6e062992519aa64b63f36c7325088b9331e2f5ea"
+  },
+  "single-1": {
+    "count": 28,
+    "refused": 14,
+    "bytes": "40cde1c5d8a7b83f9a64bdb64817c47b8d66e8a89d39627aad00cee348494337"
+  },
+  "edgeCases-1": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "1ad1b7429d012bc3baf63b795ea0c961676cc03f13029ab6328aba8faa8041c0"
+  },
+  "sequences-1": {
+    "count": 315,
+    "refused": 54,
+    "bytes": "cc3365bbe638321f2d48ec0cf9340de2b5a09b58f1f28b0dad9387e37d094672"
+  },
+  "single-2": {
+    "count": 28,
+    "refused": 14,
+    "bytes": "54c9955629e4dcfde1f66b8ef720fe8c7b68cf30a79828293ab6df98ca0789eb"
+  },
+  "edgeCases-2": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "bb552572998f8960484ca73fe797c78d21407de85ca0e51defc64aa31f523f91"
+  },
+  "sequences-2": {
+    "count": 315,
+    "refused": 54,
+    "bytes": "d4da52fb971e9aeb009daf63d05492dc8164c2bff243f0169c5fcd1efe9dd05a"
+  },
+  "single-3": {
+    "count": 28,
+    "refused": 18,
+    "bytes": "926d2538a1fcff283e95b00ceb859c63f9b8c2a504752fed074c660eb1ab0c59"
+  },
+  "edgeCases-3": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "d867d55257a4bad70ee09b073481573f2510537260a8de7429533696b7836f61"
+  },
+  "sequences-3": {
+    "count": 315,
+    "refused": 60,
+    "bytes": "aeb2117c8f501d86fe526ce5c01413069759d4772d77e7ac5dcf2d96031eaffe"
+  },
+  "single-4": {
+    "count": 28,
+    "refused": 14,
+    "bytes": "6e66f38cc95479f982a9ec43fbc7431c033e5e613e78214705a66f5d1d0b58fb"
+  },
+  "edgeCases-4": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "41ebf0fd635807ba3910c78d59c291ea94ffffc53388218d6530565f5a3f4148"
+  },
+  "sequences-4": {
+    "count": 315,
+    "refused": 54,
+    "bytes": "b4659e2e91c1a31523b3f8fc5b4554bb1c6738f2f594fdbc2275cf560e334a3e"
+  },
+  "single-5": {
+    "count": 28,
+    "refused": 14,
+    "bytes": "aab1f9eda0f71bb75d5eb678492a62990fafecb54d3c164475a0e784ce01d685"
+  },
+  "edgeCases-5": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "41758a0638ead7260594d8609f9b755a6dac70198635a541b5e744f19e72e923"
+  },
+  "sequences-5": {
+    "count": 315,
+    "refused": 54,
+    "bytes": "aabd7ca17b7679e19eae1fc8c0d480288872ea099013647fd28473370b2d91dc"
+  },
+  "single-6": {
+    "count": 28,
+    "refused": 18,
+    "bytes": "7e0d3d7dd588c93caf5bceebf9c2f2b157a1b667aef1b61cb07113846a8db7be"
+  },
+  "edgeCases-6": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "faa5aa7b35d3821b719e88bdbeee4ecc2807796053db72a4f26e03826ec2754a"
+  },
+  "sequences-6": {
+    "count": 315,
+    "refused": 60,
+    "bytes": "c3c5f1925f81283bc63a190c9cef94452f72da3a4fa656bd4ddf0bd9e331fdf4"
+  },
+  "single-7": {
+    "count": 28,
+    "refused": 14,
+    "bytes": "f2f6eda961701900bb500c73ebf6920c1392046ac9e868d4a1a1648fdb9be9b0"
+  },
+  "edgeCases-7": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "1ad1b7429d012bc3baf63b795ea0c961676cc03f13029ab6328aba8faa8041c0"
+  },
+  "sequences-7": {
+    "count": 315,
+    "refused": 54,
+    "bytes": "180a1c97b0cb3f526c8cfd9072d0dca4ed1d24f545b7b952ff2617e7e65cc017"
+  },
+  "single-8": {
+    "count": 28,
+    "refused": 14,
+    "bytes": "36a578a56c994a9cf74a1ed00267cf440d09117560d95e55b68743a7a85a8ce1"
+  },
+  "edgeCases-8": {
+    "count": 21,
+    "refused": 9,
+    "bytes": "bb552572998f8960484ca73fe797c78d21407de85ca0e51defc64aa31f523f91"
+  },
+  "sequences-8": {
+    "count": 315,
+    "refused": 54,
+    "bytes": "b7e31c3cbf39841b416841f1ebb4cce0be672adc142251c9f227b0c587e6d2d3"
+  }
+}

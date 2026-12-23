@@ -1,6 +1,6 @@
 # workflow-core
 
-The viewer and editor of one workflow: the graph of its steps (nodes, loop lines, branch nodes, labels, start and end) and the sheet of a step. The Paseo plugin draws the same component in the middle of its flow screen; `de flow view` draws it alone in a plain browser.
+The shared document writer, viewer and editor for workflows. The viewer draws the graph of its steps (nodes, loop lines, branch nodes, labels, start and end) and the sheet of a step. The Paseo plugin draws the same component in the middle of its flow screen; `de flow view` draws it alone in a plain browser.
 
 ```sh
 de flow view dev                     # writes one self-contained HTML page and opens it
@@ -24,7 +24,11 @@ A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a trans
 
 ## Events out: operations
 
-Every edit is a `FlowAction` defined in the shared model. `operationArgs` gives the arguments of the one `de flow` command each stands for, `commandLine` the shell line. The plugin saves with the same function.
+Each edit offered by the viewer is a `FlowAction` defined in the shared model. `operationArgs` gives the arguments of the one `de flow` command each stands for, `commandLine` the shell line. The plugin saves with the same function. Each resulting write command calls the document writer below.
+
+## Document writer
+
+Run `node workflow-core/writer/cli.mjs` with Node.js 20.19.6 or later. It reads one JSON request on stdin. Supply `pages` keyed by project-relative workflow README paths, with each value its UTF-8 text or null for an absent page, and an ordered `actions` array. It returns a JSON object containing only changed entries under `pages`. A refused action exits 2, reports its zero-based index on stderr and leaves stdout empty. The module entry point is `batch({pages, actions})` in `writer/actions.mjs`. Its adjacent declaration describes the actions. `changedPages(before, after)` compares exact texts. `read({path, text})` in `writer/document.mjs` builds the model, and `problems(pages, workflow)` in `writer/problems.mjs` lists structural and hand-off issues for the supplied pages. Storage and permissions belong to the host. No installation step or third-party dependency is needed.
 
 ## Files
 
@@ -42,3 +46,5 @@ Where a failing step goes, and what a waited-for result does, list every step. A
 ## Tests
 
 `npm test` here: the menus, the operations, the bundle's freshness, and `test/cli-agrees.test.js`, which runs `de flow loop` and `de flow call` on a scratch copy of `docs/dev` and checks that the enabled menu entries are exactly the ones the commands accept. `test/shots.mjs` takes screenshots (needs playwright-core and Chrome).
+
+The existing `plugin` CI job runs the writer tests, including version 5 decisions and whole-page fingerprints for LF, CRLF and missing final newlines. To regenerate the matrix fingerprints, unpack commit `fbec6f5a6032ff4733da82b2006eca2975a2aeb6` of this repository into a scratch directory. Run `node workflow-core/test/legacy-replay.mjs --record <unpacked directory>` from the current checkout and compare stdout with `workflow-core/test/legacy-v5.json`. The fixture generator uses local example pages and needs no network access. The Python unit shards exercise the CLI, publication failures and retry against real files.

@@ -1,5 +1,5 @@
 import { fieldNamePattern, flowNamePattern, lineBreaks, roundsPattern, skillNamePattern, type FlowAction, type FlowReadResult, type FlowRefusal, type FlowSaveResult, type FlowSkill, type FlowStage, type FlowWorkflow } from './types.ts';
-import { LIMITS, flowName, graphOf, ordered, rememberTitles, pageOf, skillTitle, skillsOf, stageName, type Graph } from './model.ts';
+import { LIMITS, flowName, graphOf, ordered, pageOf, skillTitle, skillsOf, stageName, type Graph } from './model.ts';
 
 export type FlowRpc = {
   read: () => Promise<FlowReadResult>;
@@ -104,21 +104,21 @@ export function settle(base: FlowWorkflow[], draft: FlowAction[]) {
   return { model, kept };
 }
 
-export function describe(action: FlowAction) {
+export function describe(action: FlowAction, page?: FlowWorkflow) {
   if (action.kind === 'add') return `新增流程 ${action.workflow}`;
   if (action.kind === 'io') return `${flowName(action.workflow)}：改了流程的進出設定`;
-  const name = stageName(action.workflow, action.stage);
-  if (action.kind === 'stage') return `加一步 ${action.stage}${action.after ? `，在${stageName(action.workflow, action.after)}之後` : '，在最後'}`;
+  const name = stageName(action.workflow, action.stage, page);
+  if (action.kind === 'stage') return `加一步 ${action.stage}${action.after ? `，在${stageName(action.workflow, action.after, page)}之後` : '，在最後'}`;
   if (action.kind === 'gate') return `${name}：走下一步前${action.on ? '要先問你' : '不用問你'}`;
   if (action.kind === 'if') return action.text?.trim() ? `${name}：只在「${action.text.trim()}」時才跑` : `${name}：不再有條件，每次都跑`;
   if (action.kind === 'describe') return `${name}：說明改成「${action.text}」`;
   if (action.kind === 'skills') return `${name}：做法改成 ${action.skills.length ? action.skills.map(skill => skillTitle(skill.name) + (skill.if ? `（有條件）` : '')).join('、') : '不指定'}`;
-  if (action.kind === 'back-to') return `${name}：不過時回到${stageName(action.workflow, action.to)}`;
+  if (action.kind === 'back-to') return `${name}：不過時回到${stageName(action.workflow, action.to, page)}`;
   if (action.kind === 'no-loop') return `${name}：不過時不回頭`;
   if (action.kind === 'rounds') return `${name}：最多重做 ${action.rounds} 次`;
   if (action.kind === 'on-limit') return `${name}：次數用完時${LIMITS[action.value]}`;
   if (action.kind === 'tell') return `${name}：退回時告訴工作者「${action.text}」`;
-  if (action.kind === 'branch') return `${name}：往${stageName(action.workflow, action.to)}的條件改成「${action.text}」`;
+  if (action.kind === 'branch') return `${name}：往${stageName(action.workflow, action.to, page)}的條件改成「${action.text}」`;
   return action.none ? `${name}：不再交給別的流程` : `${name}：交給「${flowName(action.to ?? '')}」流程 · ${action.wait ? '等結果' : '不等'}`;
 }
 
@@ -132,6 +132,7 @@ export function nameError(name: string, taken: string[], what: '流程' | '步�
 
 function refusalWords(kind: FlowRefusal, action: FlowAction): string {
   const page = pageOf(action.workflow);
+  if (kind === 'node') return '存檔需要 Node.js 20.19.6 或更新版本。';
   if (kind === 'no-line') return '這一步沒有回頭的線。先選不過時回到哪，再存一次。';
   if (kind === 'clauses') return `${page} 裡這一步的回頭規則寫重複了或放錯了位置。頁面要先修好，再存一次。`;
   if (kind === 'taken') return '這個代號不能用，或已經有了。復原這一項，換一個代號。';
@@ -202,7 +203,7 @@ export class FlowSession {
     this.changed();
   }
 
-  get shown() { return this.read?.state === 'shown' ? this.read : undefined; }
+  get shown() { return this.read && 'workflows' in this.read ? this.read : undefined; }
   get base() { return this.shown?.workflows ?? []; }
   get unreadable() { return this.shown?.unreadable ?? []; }
   get ready() { return !!this.shown; }
@@ -210,7 +211,6 @@ export class FlowSession {
   get narrow() { return this.width < 760; }
   get workflows() {
     if (this.settled?.base !== this.base || this.settled.draft !== this.draft) this.settled = { base: this.base, draft: this.draft, model: ordered(settle(this.base, this.draft).model) };
-    rememberTitles(this.settled.model);
     return this.settled.model;
   }
   get flow() { return this.workflows.find(flow => flow.name === this.ui.flow); }
@@ -241,7 +241,7 @@ export class FlowSession {
   touchedBy(stage: string, kinds: FlowAction['kind'][]) {
     return this.draft.some(action => action.workflow === this.ui.flow && 'stage' in action && action.stage === stage && kinds.includes(action.kind));
   }
-  get lines() { return this.draft.map((action, index) => ({ index, workflow: action.workflow, text: describe(action) })); }
+  get lines() { return this.draft.map((action, index) => ({ index, workflow: action.workflow, text: describe(action, this.workflows.find(f => f.name === action.workflow)) })); }
   get draftPages() { return [...new Set(this.draft.map(action => pageOf(action.workflow)))]; }
 
   // The digests flow.save needs for the pages this draft touches, or undefined when the reading gave none for a page that exists.

@@ -25,7 +25,7 @@ export type FlowWorkflow = {
   load?: unknown[]; on?: Record<string, unknown>; inputs?: Record<string, unknown>; outputs?: Record<string, unknown>; end?: FlowEnd; defaults?: Record<string, unknown>;
 };
 export type FlowSkill = { name: string; if?: string };
-export type FlowRefusal = 'no-line' | 'clauses' | 'taken' | 'gone' | 'forward' | 'locked' | 'other';
+export type FlowRefusal = 'no-line' | 'clauses' | 'taken' | 'gone' | 'forward' | 'locked' | 'node' | 'other';
 
 type Target = { workflow: string; stage: string };
 export type FlowAction =
@@ -45,9 +45,7 @@ export type FlowAction =
   | ({ kind: 'call'; to?: string; wait?: boolean; on?: string[]; none?: boolean; with?: Record<string, string>; noWith?: boolean } & Target);
 
 export type FlowReadResult =
-  | { state: 'no-workspace' }
-  | { state: 'no-tool'; why: 'absent' | 'unusable' | 'list' | 'copies' | 'unsure' }
-  | { state: 'refused'; project: string }
+  | { state: string }
   | { state: 'shown'; project: string; workflows: FlowWorkflow[]; unreadable: { path: string; row?: number }[]; committed: string[];
     digests?: Record<string, string>; extensions?: Record<string, string[]>; skills?: string[] };
 export type FlowSaveResult =

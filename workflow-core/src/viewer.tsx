@@ -166,7 +166,7 @@ export function viewerOf({ t, session, Icon, commands = false }: { t: ReturnType
   const overview = ui.flow === 'overview';
   const selected = ui.sel?.t === 'step' ? session.stage : undefined;
   const sheetOpen = !!flow && !!ui.sel && (ui.sel.t === 'flow' || !!selected);
-  const title = (name: string) => stageName(ui.flow, name);
+  const title = (name: string) => stageName(ui.flow, name, flow);
 
   /* ---------- the graph of one flow ---------- */
   const legend = (!narrow || ui.legend) && (
@@ -386,7 +386,7 @@ export function viewerOf({ t, session, Icon, commands = false }: { t: ReturnType
     const kind = kindOf(stage);
     const fresh = session.isNew(stage.name);
     const file = session.fileStage;
-    const named = stageName(ui.flow, stage.name) !== stage.name;
+    const named = stageName(ui.flow, stage.name, flow) !== stage.name;
     const skills = skillsOf(stage);
     const loop = stage['feedback-to'];
     const failWord = stage.gate ? '你說不行' : '不過';
@@ -408,7 +408,7 @@ export function viewerOf({ t, session, Icon, commands = false }: { t: ReturnType
             {iconBtn('sheet-close', 'x', narrow ? '關閉' : '關閉 Esc', () => session.select(null))}
           </View>
           <View style={{ ...row, gap: 8, alignItems: 'baseline' }}>
-            <Text testID="sheet-title" style={{ ...text, fontSize: named ? 18 : 16, lineHeight: 24, fontWeight: '600', ...(named ? {} : mono) }}>{stageName(ui.flow, stage.name)}</Text>
+            <Text testID="sheet-title" style={{ ...text, fontSize: named ? 18 : 16, lineHeight: 24, fontWeight: '600', ...(named ? {} : mono) }}>{stageName(ui.flow, stage.name, flow)}</Text>
             {named && <Text style={raw}>{stage.name}</Text>}
           </View>
           {!named && hint(fresh ? '這一步是新加的，只有英文代號；步驟的中文名在流程頁沒有欄位。' : '這一步是專案自己加的，標籤表裡沒有它的中文名，所以顯示原名。')}
@@ -509,8 +509,8 @@ export function viewerOf({ t, session, Icon, commands = false }: { t: ReturnType
     const call = on.workflow_call as { from?: unknown } | undefined;
     const callers = Array.isArray(call?.from) ? call.from.map(who => (typeof who === 'string' ? who : `${(who as { flow?: string }).flow}/${(who as { step?: string }).step}`)) : [];
     const timed = Array.isArray(on.schedule) ? (on.schedule as { name?: string; cron?: string }[]) : [];
-    const openers = drawn.on ? [...('workflow_dispatch' in on ? ['你手動開一張'] : []), ...callers.map(who => `${openerWord(who)}交過來`), ...timed.map(item => `排程：${item.name ?? ''}${item.cron ? `（${item.cron}）` : ''}`)]
-      : (drawn['input-from'] ?? []).map(openerWord);
+    const openers = drawn.on ? [...('workflow_dispatch' in on ? ['你手動開一張'] : []), ...callers.map(who => `${openerWord(who, flows)}交過來`), ...timed.map(item => `排程：${item.name ?? ''}${item.cron ? `（${item.cron}）` : ''}`)]
+      : (drawn['input-from'] ?? []).map(who => openerWord(who, flows));
     const inputs = Object.entries((drawn.inputs ?? {}) as Record<string, { description?: unknown }>);
     const carried = inputs.length ? inputs.map(([key, value]) => [key, typeof value?.description === 'string' ? value.description : ''] as const) : (drawn['input-carries'] ?? []).map(key => [key, ''] as const);
     const outputs = (drawn.outputs ?? {}) as { results?: unknown; description?: unknown };

@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { flowRead, flowSave, type FlowWorkflow } from '../shared/flow.ts';
+import { flowRead, flowSave, type FlowReadResult, type FlowWorkflow } from '../shared/flow.ts';
 import { boardOf, flowHasName, flowName, flowSummary, pageOf } from '../shared/workflow-core/model.ts';
 import { FlowSession } from '../shared/workflow-core/session.ts';
 import { tokensOf, viewerOf } from '../shared/workflow-core/viewer.tsx';
@@ -12,7 +12,8 @@ type PluginTheme = PluginWorkspacePanelProps['theme'];
 export function FlowView({ theme, session }: { theme: PluginTheme; session: FlowSession }) {
   const t = tokensOf(theme.colors);
   const view = viewerOf({ t, session, Icon: ({ name, size, color }) => <Icon name={name} size={size} color={color} /> });
-  const { ui, read, locked, abs, btn, canvas, dot, draftBar, empty, flow, flows, graph, hint, icon, iconBtn, input, legend, line, link, mono, muted, narrow, note, overview, press, raw, row, sheet, sheetOpen, small, text } = view;
+  const read = session.read as FlowReadResult | undefined;
+  const { ui, locked, abs, btn, canvas, dot, draftBar, empty, flow, flows, graph, hint, icon, iconBtn, input, legend, line, link, mono, muted, narrow, note, overview, press, raw, row, sheet, sheetOpen, small, text } = view;
   /* ---------- states with no flow to draw ---------- */
   const centred = (id: string, head: string, body: string, action?: ReactNode, art?: ReactNode) => (
     <View testID={id} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
