@@ -23,7 +23,7 @@
                                carries `Council: docs/council/<slug>.md` (read from the split-root state checkout
                                `docs/council/.spacedock-state/` when not beside the page) naming a finished card whose `verdict:`
                                and tally both say `his`, or whose `verdict: unavailable` gives a reason under
-                               `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5 or 11
+                               `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5, 8 or 11
 """
 import hashlib
 import json
@@ -51,7 +51,7 @@ def seated(kind, cost="standard"):
     return [models.resolve(CLASS_LEVEL[kind], family, "council", cost=cost) for family in PROVIDERS]
 
 
-ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|11)\b"
+ITEM = r"(?:PROTOCOL[ \t]*)?(H[1-5]|3|4|5|8|11)\b"
 BULLET = re.compile(r"^[ \t]*[-*+](?:[ \t]|$)")
 MEMBER = re.compile(r"^[ \t]*[-*][ \t]+`?([\w.-]+)`?[ \t]+\((\w+)\)"
                     r"(?:[ \t]+for[ \t]+`?([\w.-]+)`?)?:[ \t]*`?(.*?)`?[ \t]*$")
@@ -434,7 +434,7 @@ def guard(call):
         return 2, f"{ref.group(1)}: {why}. A ruled question is not asked: act on its choice (delegated-engineering:council)."
     return 2, ("A question to him first goes through the council (delegated-engineering:council). Put "
                "`Council: docs/council/<slug>.md` (a finished card that tallies `his`) in its background, or "
-               "`His: <PROTOCOL item>` (H1 to H5, 3, 4, 5 or 11) when PROTOCOL keeps it his.")
+               "`His: <PROTOCOL item>` (H1 to H5, 3, 4, 5, 8 or 11) when PROTOCOL keeps it his.")
 
 
 def main(argv):
