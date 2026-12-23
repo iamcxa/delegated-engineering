@@ -76,7 +76,7 @@ export async function walkPanel({browser,check,out}){
     const step=id=>f.locator('.node[data-arg="'+id+'"]').click();
     const open=id=>openPart(f,id);
     const focused=el=>el.evaluate(node=>node===node.ownerDocument.activeElement);
-    const pathStyles=()=>f.locator('.draw svg>path').evaluateAll(nodes=>nodes.map(node=>{
+    const pathStyles=()=>f.locator('.draw>svg>path').evaluateAll(nodes=>nodes.map(node=>{
       const style=node.ownerDocument.defaultView.getComputedStyle(node);
       return [style.strokeWidth,style.opacity,style.strokeDasharray].join('/');
     }));

@@ -1,3 +1,4 @@
+import {icon} from './icons.mjs';
 import {splitStandard,joinStandard} from './standard.mjs';
 import {reader} from './reader.mjs';
 import {entryDetails,fieldSelector,pathsChanged,refusalText,sameField} from './draft-fields.mjs';
@@ -54,7 +55,7 @@ export function mountWorkflowEditor(element, host) {
   let width=460;
   try{width=Number(storage().getItem(widthKey))||width;}catch{}
   function fitPanel(value){
-    const max=$('.mid').clientWidth-392;
+    const max=$('.mid').clientWidth-368;
     const size=Math.max(320,Math.min(max,value??width));
     grip.hidden=sidePanel.hidden || phone() || max<320;
     if(grip.hidden)return;
@@ -356,6 +357,7 @@ export function mountWorkflowEditor(element, host) {
     }
     const changed = Object.keys(changedPages(originalPages(),pages));
     $('.state').innerHTML = `<span class="grow">${esc(notice || (host.writerUnavailable ? T('The workflow writer is unavailable. This workflow is read-only.') : stale ? T('Changed since you opened it: {0}. Your edits are kept.',(stalePaths.length?stalePaths:pathsChanged(base.pages,stale.pages)).join(', ')||T('workflow pages')) : uncertain ? T('Save receipt missing. It is unknown whether these pages were saved: {0}.', (unknownPaths.length?unknownPaths:changed).join(', ')) : [host.canEdit?T('Editing'):(zh?'唯讀':'Read-only'), host.kind==='review' ? (host.canEdit?'based on version '+(versionNumber||base.version)+' · everyone with the link sees the version you save':'version '+(versionNumber||base.version)+' · you do not have edit access') : flow && host.canEdit && T('saves to {0}',changed.join(', ')||flow.path)].filter(Boolean).join(' · ')))}</span>${stale ? button('continue',T('Continue on the new file')) : uncertain ? button('reload',T('Read again')) : ''}`;
+    $('.state').hidden=!!(!notice && !host.writerUnavailable && !stale && !uncertain && !offered && !storageError && host.canEdit && host.kind==='paseo');
     if (offered) $('.state').innerHTML = esc(zh?'這個專案有一份本機草稿。':'There is a local draft for this project.') + button('restore',zh?'接續草稿':'Resume draft') + button('discard-local',T('Drop'));
     if (storageError) $('.state').append(doc.createTextNode(storageError));
     $('.cv').innerHTML = flow ? canvas({flow:()=>flow,phone,innerWidth:win.innerWidth,locked,stepName,T,esc,S:{panel},host:{runs:host.kind==='paseo',feedback:host.kind==='review'},issues:issues.filter(p=>!p.note),flag,titleOf:f=>models[f]?.title??f}) : (!Object.keys(models).length && unreadable.length?'':allWorkflows(models,{T,esc,button,canMake:canMake&&!locked(),dirty:new Set(changed.map(p=>p.split('/')[1]))}));
@@ -373,6 +375,12 @@ export function mountWorkflowEditor(element, host) {
       reader({root,header:$('header'),stage:selected,wide,...writing(selected),restore:recovery?.stage===formKey('how')?recovery:null,
         editable:host.canEdit,locked:locked(),T,esc,typing});
     }else root.replaceChildren();
+    if(flow){
+      const bar=$('header .row');
+      bar.querySelector('[data-act=all]')?.insertAdjacentHTML('afterbegin',icon('chevron-left'));
+      bar.querySelector('[data-act=workflow]')?.insertAdjacentHTML('afterbegin',icon('pencil'));
+      if(host.kind==='paseo')bar.insertAdjacentHTML('beforeend','<span class="filename">'+esc(T('File: {0}',changed.join(', ')||flow.path))+'</span>');
+    }
     side.classList.toggle('step-panel',panel?.t==='step');
     if (!typing) {
       const place=workflow+'/'+panel?.t+'/'+panel?.s;
@@ -436,7 +444,7 @@ export function mountWorkflowEditor(element, host) {
     const discard=(drawer==='changes'||stale||uncertain||saveError) && entries.length ?
       (confirmDiscard?'<div role="alertdialog">'+esc(T('Discard all {0} unsaved changes?',entries.length))+' '+button('confirm-discard',T('Discard all'))+button('cancel-discard',T('Keep them'))+'</div>':button('discard-all',T('Discard all changes'))):'';
     $('footer').innerHTML = discard+(confirmUndo != null ? `<div role="alertdialog">${T('These go too:')} ${esc(undoGroup(confirmUndo).map(i=>entries[i].label).join(' · '))} ${button('drop',T('Remove them'))}${button('keep',T('Keep them'))}</div>`:'') + (rows ? '<div class="drawer">'+rows+'</div>':'') +
-      `<div class="row wrap barrow">${issues.length?button('problems',T('Problems: {0}',issues.length)):'<span class="dim">'+T('No problems')+'</span>'}${entries.length?button('changes',T('Unsaved changes: {0}',entries.length)):'<span class="dim">'+T('No unsaved changes')+'</span>'}<span class="sp"></span>${previous?button('since','Changed since version '+previous.version+': '+changes.length):''}${host.canEdit?button('save',busy?T('Saving…'):host.kind==='review'?(Number.isFinite(versionNumber)?'Save as version '+(versionNumber+1):'Save as new version'):T('Save to file'),'',!entries.length||locked()||failed||!!feedbackDraft,'pri'):''}</div>`;
+      `<div class="row wrap barrow">${issues.length?button('problems',T('Problems: {0}',issues.length)):'<span class="dim">'+T('No problems')+'</span>'}<span class="dot">·</span>${entries.length?button('changes',T('Not saved yet: {0}',entries.length)):'<span class="dim">'+T('All saved')+'</span>'}<span class="sp"></span>${previous?button('since','Changed since version '+previous.version+': '+changes.length):''}${host.canEdit?button('save',busy?T('Saving…'):host.kind==='review'?(Number.isFinite(versionNumber)?'Save as version '+(versionNumber+1):'Save as new version'):T('Save to file'),'',!entries.length||locked()||failed||!!feedbackDraft,'pri'):''}</div>`;
     if(host.kind==='review' && flow && !phone())$('header .row').insertAdjacentHTML('beforeend',button('download','Download this workflow'));
     if (host.kind==='review' && !typing) {
       $('.fbcol').replaceChildren();const heading=doc.createElement('div');heading.className='row';$('.fbcol').append(heading);
