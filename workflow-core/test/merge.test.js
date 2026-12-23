@@ -173,7 +173,7 @@ function whole(base,mine,theirs){
   assert.equal(standard.useTheirs(result.text,result.parts[0],theirs),theirs);
 }
 
-test('P1 deleting versus moving a paragraph never restores it silently',()=>{
+test('deleting versus moving a paragraph never restores it silently',()=>{
   const g='- **Good:** g.',b='- **Bad:** b.',x='X para.';
   whole(g+'\n\n'+x+'\n\n'+b,g+'\n'+b,g+'\n'+b+'\n\n'+x);
   const removal=standard.mergeStandard(g+'\n'+b+'\n\n'+x,g+'\n\n'+x,g);
@@ -181,12 +181,12 @@ test('P1 deleting versus moving a paragraph never restores it silently',()=>{
   else assert.ok(removal.parts[0].whole);
 });
 
-test('P1 moving the same paragraph to two places offers the two originals once',()=>{
+test('moving the same paragraph to two places offers the two originals once',()=>{
   const i='- **Inputs:** i.',g='- **Good:** g.',b='- **Bad:** b.',x='X para.';
   whole([i,g,'',x,'',b].join('\n'),[i,'',x,'',g,b].join('\n'),[i,g,b,'',x].join('\n'));
 });
 
-test('P2 an added paragraph stays outside Inputs when Inputs changes',()=>{
+test('an added paragraph stays outside Inputs when Inputs changes',()=>{
   const base='- **Inputs:** i.\n- **Good:** g.';
   const added=base.replace('\n','\n\nX para theirs.\n\n');
   const edit=base.replace('i.','i mine.');
@@ -196,7 +196,7 @@ test('P2 an added paragraph stays outside Inputs when Inputs changes',()=>{
   }
 });
 
-test('P2 inserting an item before free text leaves a blank line',()=>{
+test('inserting an item before free text leaves a blank line',()=>{
   for(const nl of ['\n','\r\n']){
     const base='- **Inputs:** i.'+nl+nl+'X para.';
     const text=standard.joinStandard(standard.splitStandard(base),{Good:'Ready.'});
@@ -204,13 +204,13 @@ test('P2 inserting an item before free text leaves a blank line',()=>{
   }
 });
 
-test('P3 an unindented fence stays verbatim between separately edited values',()=>{
+test('an unindented fence stays verbatim between separately edited values',()=>{
   const base='- **Good:** g.\n\n~~~sh\nrun\n~~~\n\n- **Bad:** b.';
   const mine=base.replace('g.','new.'),theirs=base.replace('b.','other.');
   assert.deepEqual(standard.mergeStandard(base,mine,theirs),{text:mine.replace('b.','other.'),parts:[]});
 });
 
-test('P5 keeping a changed paragraph against a move never keeps two copies',()=>{
+test('keeping a changed paragraph against a move never keeps two copies',()=>{
   const base='- **Bad:** b.\n\nX para.';
   whole(base,base+'\nMine.','X para.\n\n- **Bad:** updated.');
 });
@@ -225,12 +225,12 @@ test('removing versus editing a standard item asks about that item alone',()=>{
   }
 });
 
-test('P2 replacing the last item keeps a following paragraph separate',()=>{
+test('replacing the last item keeps a following paragraph separate',()=>{
   const base='- **Bad:** old',mine='- **Good:** new',theirs=base+'\n\nFree.';
   assert.deepEqual(standard.mergeStandard(base,mine,theirs),{text:mine+'\n\nFree.',parts:[]});
 });
 
-test('P1 removing Inputs and changing the opening both keep the paragraph between items',()=>{
+test('removing Inputs and changing the opening both keep the paragraph between items',()=>{
   const base='Opening.\n\n- **Inputs:** i.\n\nX para.\n\n- **Good:** g.';
   const edited=base.replace('Opening.','Opening mine.'),removed=base.replace('- **Inputs:** i.\n\n','');
   for(const [mine,theirs] of [[edited,removed],[removed,edited]]){

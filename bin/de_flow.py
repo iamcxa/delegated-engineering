@@ -153,7 +153,8 @@ written twice: as a field and as a bullet `- **<field>:** <sentence holding the 
 stage's section. set, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
 In a hands-to line, call and link correct the first whole wait sentence and remove repeats.
 unlink and call --none remove those sentences.
-A wait sentence next to or after a quote, bracket, backtick or other mark stays as written.
+After the opening, a wait sentence that follows a quote, bracket, backtick, `*`, `_`, `~`, `<` or `>` stays as written.
+A wait sentence touching a mark also stays as written, except when the mark is `.`, `!`, `?`, `。`, `！` or `？` immediately before it.
 Other wording stays in place.
 Names are lower case letters, digits and hyphens.
 Use a new workflow name for add or make and a new stage name for stage add or insert.

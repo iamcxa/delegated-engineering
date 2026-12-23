@@ -1,6 +1,6 @@
 # workflow-core
 
-Paseo and Review mount the shared workflow editor. The same editor opens read-only in the standalone HTML page that `de flow view` creates. All three use the same workflow page reader.
+Paseo shares the workflow editor with Review, a web app where people read and comment on a briefing in a workspace called a Room. The same editor opens read-only in the standalone HTML page that `de flow view` creates. All three use the same workflow page reader.
 
 ```sh
 de flow view dev                     # writes one self-contained HTML page and opens it
@@ -9,18 +9,22 @@ de flow view dev --no-open --out dev.html
 
 The browser page is read-only. Select a step to see its instructions, results and return destination. To change a workflow, use the Paseo editor or run `de flow` commands in the project. The page follows the browser’s colour preference.
 
-## Data in: `de flow show --json <workflow>`, schema 1
+## Output of `de flow show --json`
+
+The command lists workflows under `workflows`. Naming a workflow adds `schema`, and `--keep-going` adds `unreadable`.
 
 ```
 { "schema": 1, "workflows": [ <workflow> ], "unreadable"?: [{ "path", "line" }] }
 ```
 
-`schema` is `SHOW_SCHEMA` in `bin/de_flow.py` and `SCHEMA` in `browser/schema.js`; `readShown` refuses any other value. `de flow view <name>` embeds every workflow of the project (a hand-off shows what the other workflow takes and returns) and opens the one named.
+`schema` is `SHOW_SCHEMA` in `bin/de_flow.py` and `SCHEMA` in `browser/schema.js`. `readShown` refuses any other value.
+
+The browser page from `de flow view <name>` reads `pages`, a map from each workflow’s README path to its original text. It opens the named workflow and includes the others so you can inspect both sides of a hand-off.
 
 A workflow: `name`, `path`, `stages`, `lines` and, when its page states them, `description`, `input-carries`, `input-from`, `output-results`, `output-hands-back`, `load`, `on`, `inputs`, `outputs`, `defaults`, `end` (`{ good, bad: [{ when, at, resume }] }`).
 A stage: `name` and, when stated, `title`, `description`, `skills` (a name or `{ skill, if }`), `if`, `gate`, `fresh`, `worktree`, `initial`, `terminal`, `feedback-to`, `rounds`, `on-limit`, `tell`, `calls`, `wait`, `on-result`, `results`, `with`, `steps`.
 A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a transition, `label`.
-`src/types.ts` states these as types; the plugin's zod schemas are checked against them at compile time (`sameTypes` in `paseo-plugin/shared/flow.ts`).
+At compile time, `sameTypes` in `paseo-plugin/shared/flow.ts` compares the plugin’s Zod schemas with the types in `src/types.ts`. For `FlowReadResult`, it compares only the `shown` state.
 
 ## Editor actions
 
