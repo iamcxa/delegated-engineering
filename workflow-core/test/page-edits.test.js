@@ -270,7 +270,7 @@ test('wait edits skip lookalikes, code spans and fenced hand-off examples',()=>{
   assert.ok(edit(pages,unlink)[path].includes(note+' '+waitText(true)+'\n\n'+example));
 });
 
-test('P4 changing wait for the same hand-off updates the opening and preserves the note',()=>{
+test('changing wait for the same hand-off updates the opening and preserves the note',()=>{
   const link={kind:'link',stage:'build',to:'other',wait:false};
   for(const kind of ['link','call'])for(const nl of ['\n','\r\n'])for(const title of ['other','Delivery Team']){
     const pages=edit(base,link);

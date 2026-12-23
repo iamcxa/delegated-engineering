@@ -200,7 +200,7 @@ Use `how` with the whole instruction text for a step, including the `- **Inputs:
 
 `add` and `make` require a new workflow name. `stage add` and `insert` require a new stage name. `delete` refuses a missing, initial or terminal stage.
 
-`link` sets the caller's hand-off, writes its hands-to sentence and admits the caller in the receiver's opener lists, including `on.workflow_call.from` when the page uses `on`. It defaults to no wait. Supply answers with `--wait --on RESULT=stage` and inputs with `--with key=text`. Use `unlink` before switching targets. It removes the call, its inputs and sentence, and the corresponding admission.
+`link` sets the caller's hand-off, writes its hands-to sentence and admits the caller in the receiver's opener lists, including `on.workflow_call.from` when the page uses `on`. It defaults to no wait. Supply answers with `--wait --on RESULT=stage` and inputs with `--with key=text`. Use `unlink` before switching targets. It removes the call, its inputs and sentence, and the corresponding admission. A wait sentence next to or after a quote, bracket, backtick or other mark stays as written.
 
 `delete` always requires `--hand`. Use `--hand none` to drop the hand-off or when there is none. A surviving stage without a call can take it over, including its `with` inputs. Give one `--route KEY=STAGE` per incoming line.
 
