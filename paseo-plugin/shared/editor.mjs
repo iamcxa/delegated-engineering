@@ -797,23 +797,41 @@ function reader({ root, header, stage, wide, document, changes, restore, editabl
   const current = articles.find((el) => el.dataset.section === wide.key) ?? articles[0];
   activate(current.dataset.section);
   resize();
-  list.scrollTop = wide.top ?? Math.max(0, current.offsetTop - list.clientHeight * 0.55);
   root.querySelector("nav").scrollTop = wide.index ?? 0;
   root.querySelector("nav").onscroll = (e) => {
-    wide.index = e.target.scrollTop;
+    if (e.target.isConnected) wide.index = e.target.scrollTop;
   };
   if (wide.focus) {
     (current.querySelector("textarea") ?? current).focus({ preventScroll: true });
-    if (wide.edit && current.offsetTop < list.scrollTop) list.scrollTop = current.offsetTop - 8;
     delete wide.focus;
   }
+  let height, width, extent;
+  const fit = () => {
+    if (!list.isConnected || !list.clientHeight) return;
+    if (height === list.clientHeight && width === list.clientWidth && extent === list.scrollHeight) return;
+    height = list.clientHeight;
+    width = list.clientWidth;
+    extent = list.scrollHeight;
+    const chosen = articles.find((el) => el.dataset.section === wide.key);
+    const start = chosen.offsetTop, end = start + chosen.offsetHeight;
+    let top = wide.top ?? (wide.key.startsWith("body") ? start - 8 : 0);
+    if (chosen.offsetHeight > height) {
+      if (top < start || top >= end) top = start - 8;
+    } else {
+      top = Math.min(start, Math.max(top, end + 12 - height));
+    }
+    list.scrollTop = top;
+    wide.top = list.scrollTop;
+  };
   list.onscroll = () => {
+    if (!list.isConnected || !list.clientHeight) return;
+    fit();
     if (wide.top === list.scrollTop) return;
     wide.top = list.scrollTop;
     const active = articles.findLast((el) => el.offsetTop <= list.scrollTop + 28) ?? articles[0];
     activate(active.dataset.section);
   };
-  wide.top = list.scrollTop;
+  return fit;
 }
 
 // workflow-core/writer/skill-name.mjs
@@ -9140,13 +9158,6 @@ function mountWorkflowEditor(element, host) {
   function jumpText(key) {
     panel.wide = { key, origin: panel.wide?.origin ?? key, focus: true };
     render();
-    const article = $('[data-section="' + key + '"]');
-    if (article) {
-      const list = $(".reading");
-      const bottom = article.offsetTop + article.offsetHeight + 12;
-      list.scrollTop = article.offsetHeight > list.clientHeight || key.startsWith("body") ? article.offsetTop - 8 : Math.max(0, bottom - list.clientHeight);
-      panel.wide.top = list.scrollTop;
-    }
   }
   function backText() {
     const key = panel.wide.origin;
@@ -9333,11 +9344,14 @@ function mountWorkflowEditor(element, host) {
       map2.dataset.width = map2.parentElement.clientWidth;
     }
   };
+  let fitReader;
   const observer = new win.ResizeObserver(() => {
     fitPanel();
     layoutMap();
+    fitReader?.();
   });
   observer.observe($(".cv"));
+  observer.observe($(".reader"));
   function render(typing = false) {
     if (destroyed) return;
     derive();
@@ -9375,7 +9389,7 @@ function mountWorkflowEditor(element, host) {
     root.hidden = !wide;
     $(".mid").classList.toggle("reading-text", !!wide);
     if (wide) {
-      reader({
+      fitReader = reader({
         root,
         header: $("header"),
         stage: selected,
@@ -9387,8 +9401,11 @@ function mountWorkflowEditor(element, host) {
         T,
         esc,
         typing
-      });
-    } else root.replaceChildren();
+      }) ?? fitReader;
+    } else {
+      fitReader = void 0;
+      root.replaceChildren();
+    }
     if (flow) {
       const bar = $("header .row");
       bar.querySelector("[data-act=all]")?.insertAdjacentHTML("afterbegin", icon("chevron-left"));
@@ -9546,6 +9563,7 @@ function mountWorkflowEditor(element, host) {
         else $(".fbcol").append(area);
       }
     }
+    fitReader?.();
     if (!wide && !typing && panel?.t === "step") revealPart();
     if (!typing && side.querySelector(".part-card .field-error")) side.querySelector(".part-card .field-error").scrollIntoView({ block: "nearest" });
     layoutMap();

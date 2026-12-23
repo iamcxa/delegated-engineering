@@ -199,14 +199,6 @@ export function mountWorkflowEditor(element, host) {
   function jumpText(key){
     panel.wide={key,origin:panel.wide?.origin??key,focus:true};
     render();
-    const article=$('[data-section="'+key+'"]');
-    if(article){
-      const list=$('.reading');
-      const bottom=article.offsetTop+article.offsetHeight+12;
-      list.scrollTop=article.offsetHeight>list.clientHeight || key.startsWith('body')?
-        article.offsetTop-8:Math.max(0,bottom-list.clientHeight);
-      panel.wide.top=list.scrollTop;
-    }
   }
   function backText(){
     const key=panel.wide.origin;
@@ -365,8 +357,10 @@ export function mountWorkflowEditor(element, host) {
       map.dataset.width=map.parentElement.clientWidth;
     }
   };
-  const observer = new win.ResizeObserver(()=>{fitPanel();layoutMap();});
+  let fitReader;
+  const observer = new win.ResizeObserver(()=>{fitPanel();layoutMap();fitReader?.();});
   observer.observe($('.cv'));
+  observer.observe($('.reader'));
   function render(typing=false) {
     if (destroyed) return;
     derive();
@@ -404,9 +398,12 @@ export function mountWorkflowEditor(element, host) {
     root.hidden=!wide;
     $('.mid').classList.toggle('reading-text',!!wide);
     if(wide){
-      reader({root,header:$('header'),stage:selected,wide,...writing(selected),restore:recovery?.stage===formKey('how')?recovery:null,
-        editable:host.canEdit,locked:locked(),T,esc,typing});
-    }else root.replaceChildren();
+      fitReader=reader({root,header:$('header'),stage:selected,wide,...writing(selected),restore:recovery?.stage===formKey('how')?recovery:null,
+        editable:host.canEdit,locked:locked(),T,esc,typing})??fitReader;
+    }else{
+      fitReader=undefined;
+      root.replaceChildren();
+    }
     if(flow){
       const bar=$('header .row');
       bar.querySelector('[data-act=all]')?.insertAdjacentHTML('afterbegin',icon('chevron-left'));
@@ -504,6 +501,7 @@ export function mountWorkflowEditor(element, host) {
         };const area=doc.createElement('div');area.className='compose';area.append(label,send);if(inPanel)$('.side .phead')?.after(area);else $('.fbcol').append(area);
       }
     }
+    fitReader?.();
     if(!wide && !typing && panel?.t==='step')revealPart();
     if(!typing && side.querySelector('.part-card .field-error'))side.querySelector('.part-card .field-error').scrollIntoView({block:'nearest'});
     layoutMap();

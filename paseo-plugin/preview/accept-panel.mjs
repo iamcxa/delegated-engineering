@@ -356,6 +356,17 @@ export async function walkPanel({browser,check,out}){
     }finally{await reader.close();}
   }
 
+  for(const width of [390,1440]){
+    const editor=await mount(browser,'en-US');
+    try{
+      await editor.setViewportSize({width,height:480});
+      const frame=editor.frameLocator('iframe');
+      await frame.locator('.side [data-act=close]').click();
+      await frame.locator('.node[data-arg=verify]').click();
+      await frame.locator('[data-act=read][data-arg=Good]').click();
+      await checkSectionResize(editor,check,'Paseo');
+    }finally{await editor.close();}
+  }
   await walkReviewSave(browser,check);
   const review=await mount(browser,'en-US',{kind:'review'});
   const f=review.frameLocator('iframe');
@@ -416,12 +427,37 @@ async function checkComposer(frame,check,width,phone=false){
   },{width,phone}),'Review composer spacing, focus and button at '+width);
 }
 
+async function checkSectionResize(page,check,host){
+  const {width}=page.viewportSize();
+  const frame=page.frameLocator('iframe');
+  const list=frame.locator('.reading');
+  const expectGood=async what=>{
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    check(await list.evaluate(el=>{
+      const doc=el.ownerDocument,good=el.querySelector('[data-section=Good]').getBoundingClientRect(),rect=el.getBoundingClientRect();
+      return doc.querySelector('#jump').value==='Good' && doc.querySelector('nav [aria-current=true]').dataset.arg==='Good' &&
+        good.top>=rect.top-1 && good.bottom<=rect.bottom+1;
+    }),host+' '+width+' Good selected and visible '+what);
+  };
+  await expectGood('on open');
+  for(const height of [365,920,430]){
+    await page.setViewportSize({width,height});
+    await expectGood('at height '+height);
+  }
+  await list.hover();
+  await page.mouse.wheel(0,-2000);
+  await frame.locator('nav [data-arg=Inputs][aria-current=true]').waitFor({state:'attached'});
+  check(await frame.locator('#jump').inputValue()==='Inputs' && await list.evaluate(el=>el.scrollTop===0),
+    host+' '+width+' user scroll updates the section');
+}
+
 async function walkReviewSave(browser,check){
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(4500);
   const longName='Shipping one issue with a detailed checklist';
   const snapshot={pages:{...pages},version:'base-id'};
   snapshot.pages['docs/review/README.md']=snapshot.pages['docs/review/README.md'].replace('# Review workflow','# '+longName);
+  Object.assign(snapshot.pages,batch({pages:snapshot.pages,actions:[{kind:'how',workflow:'dev',stage:'learn',text:'Read the result when it comes back.'}]}).pages);
   const frame=page.frameLocator('iframe');
   const mount=current=>page.evaluate(async({bundle,current})=>{
     const {mountWorkflowEditor}=await import(URL.createObjectURL(new Blob([bundle],{type:'text/javascript'})));
@@ -454,7 +490,16 @@ async function walkReviewSave(browser,check){
     await frame.locator('.state').filter({hasText:'Saved:'}).waitFor();
     const saved=await page.evaluate(()=>window.saved);
     const stored=await page.evaluate(()=>Object.entries(sessionStorage));
+    for(const width of [390,1440]){
+      await page.setViewportSize({width,height:480});
+      await page.reload();
+      if(width===1440)await page.evaluate(items=>{for(const [key,value] of items)sessionStorage.setItem(key,value);},stored);
+      await mount(saved);
+      await checkSectionResize(page,check,'Review');
+    }
+    await page.setViewportSize({width:1440,height:900});
     await page.reload();
+    await page.evaluate(items=>{for(const [key,value] of items)sessionStorage.setItem(key,value);},stored);
     await mount(saved);
     check(await frame.locator('[data-act=back-text]').innerText()==='Return to learn' &&
       await frame.locator('nav [aria-current=true]').innerText()==='Good' &&

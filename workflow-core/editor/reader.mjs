@@ -54,19 +54,37 @@ export function reader({root,header,stage,wide,document,changes,restore,editable
   const current=articles.find(el=>el.dataset.section===wide.key)??articles[0];
   activate(current.dataset.section);
   resize();
-  list.scrollTop=wide.top??Math.max(0,current.offsetTop-list.clientHeight*.55);
   root.querySelector('nav').scrollTop=wide.index??0;
-  root.querySelector('nav').onscroll=e=>{wide.index=e.target.scrollTop;};
+  root.querySelector('nav').onscroll=e=>{if(e.target.isConnected)wide.index=e.target.scrollTop;};
   if(wide.focus){
     (current.querySelector('textarea')??current).focus({preventScroll:true});
-    if(wide.edit && current.offsetTop<list.scrollTop)list.scrollTop=current.offsetTop-8;
     delete wide.focus;
   }
+  let height,width,extent;
+  const fit=()=>{
+    if(!list.isConnected || !list.clientHeight)return;
+    if(height===list.clientHeight && width===list.clientWidth && extent===list.scrollHeight)return;
+    height=list.clientHeight;
+    width=list.clientWidth;
+    extent=list.scrollHeight;
+    const chosen=articles.find(el=>el.dataset.section===wide.key);
+    const start=chosen.offsetTop,end=start+chosen.offsetHeight;
+    let top=wide.top??(wide.key.startsWith('body')?start-8:0);
+    if(chosen.offsetHeight>height){
+      if(top<start || top>=end)top=start-8;
+    }else{
+      top=Math.min(start,Math.max(top,end+12-height));
+    }
+    list.scrollTop=top;
+    wide.top=list.scrollTop;
+  };
   list.onscroll=()=>{
+    if(!list.isConnected || !list.clientHeight)return;
+    fit();
     if(wide.top===list.scrollTop)return;
     wide.top=list.scrollTop;
     const active=articles.findLast(el=>el.offsetTop<=list.scrollTop+28)??articles[0];
     activate(active.dataset.section);
   };
-  wide.top=list.scrollTop;
+  return fit;
 }
