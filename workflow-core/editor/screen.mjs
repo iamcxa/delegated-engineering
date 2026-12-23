@@ -279,7 +279,7 @@ export function mountWorkflowEditor(element, host) {
     const fb = host.kind==='review' && host.onFeedback ? (composer && host.feedbackInRoom && !phone()?'':button('compose','Give feedback on this stage')) : '';
     const cards=host.kind==='paseo' && s.cards?button('cards',T('Show the card'),s.id):'';
     return stepPanel({s,flow,models,panel,host,...writing(s),extensions:base.extensions?.[workflow]??(base.extensions?[]:undefined),
-      locked:locked(),hostButtons:fb+cards,canUndo:removal?.key===formKey('undo'),
+      locked:locked(),feedbackButton:fb,cardsButton:cards,canUndo:removal?.key===formKey('undo'),
       T,esc,button,field,options,formValue,destinations,targets,stepName,skillMark,
       draft:key=>entries.findLast(e=>e.key===formKey(key))?.actions[0]});
   }

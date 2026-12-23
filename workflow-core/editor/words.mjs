@@ -66,7 +66,7 @@ export const ZH = {
     'All stage text is here. See the panel for the worker and routes.':'這一步在流程頁寫的文字都在這裡。誰來做、做完去哪，在右側欄位。',
     'Has not seen the earlier conversation':'沒看過前面的對話','The previous worker continues':'前一步的 agent 接著做',
     'Knows the earlier work. A new worker takes over if unavailable.':'看過前面的內容，叫不到時會換新的',
-    'Works in a separate copy, leaving the main one alone':'在另一份程式碼裡做，不動主要那份',
+    'works in a separate copy, leaving the main one alone':'在另一份程式碼裡做，不動主要那份',
     '{0} receives {1}':'{0} 要收到 {1}','There are no separate fields to fill in.':'沒有可以分開填的欄位。',
     '{0} uses its own stages':'由 {0} 自己的步驟來做',
     'Gate: you approve':'你同意後','Add a gate':'先要你同意',

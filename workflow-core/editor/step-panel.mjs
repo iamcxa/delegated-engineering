@@ -15,7 +15,7 @@ export function rich(value,esc){
   return esc(value).replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
 }
 
-export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how),changes={},extensions,locked,hostButtons,canUndo,
+export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how),changes={},extensions,locked,feedbackButton,cardsButton,canUndo,
   T,esc,button,options,field,formValue,draft,destinations,targets,stepName,skillMark}) {
   const edit=host.canEdit, part=panel.part;
   const i=flow.allSteps.indexOf(s), next=flow.allSteps[i+1];
@@ -37,12 +37,14 @@ export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how
   }
 
   const menu=edit?`<button class="part icon-button" data-act="part" data-arg="menu" aria-label="${T('Step options')}" aria-expanded="${part==='menu'}">${icon('ellipsis')}</button>`:'';
+  const badge=s.gate?'<span class="tag ask">'+icon('hand')+T('Gate')+'</span>':'';
+  const actions=feedbackButton?`<div class="row stage-actions">${badge}${feedbackButton}</div>`:badge;
   const header=`<div class="phead"><div class="row"><small class="grow">${T('Step {0}',i+1)}</small>
     ${menu}<button class="part icon-button" data-act="close" aria-label="${T('Close')}">${icon('x')}</button></div>
-    <h2>${esc(s.title)}</h2>${small(s.what)}${s.gate?'<span class="tag ask">'+icon('hand')+T('Gate')+'</span>':''}
+    <h2>${esc(s.title)}</h2>${small(s.what)}${actions}
     ${edit && part==='menu'?`<div class="step-menu">${control('title',T('Rename'),'',locked)}${control('describe',T('One-line description'),'',locked)}
       ${button('del',T('Delete step'),s.id,locked||!i||s.terminal||!!s.cards,'text-action remove')}</div>`:''}
-    ${hostButtons}</div>`;
+    ${cardsButton}</div>`;
   const metadata=edit && (part==='title'||part==='describe')?
     card(part,'file-text',T(part==='title'?'Rename':'One-line description'),part==='title'?field('title','Name',s.title):field('describe','What it does',s.what,true)):'';
   const begins=i?T('After {0}',flow.allSteps[i-1].title):cardSources(flow,titleOf,T);
@@ -52,7 +54,7 @@ export function stepPanel({s,flow,models,panel,host,document=splitStandard(s.how
   const start=stage('log-in','When it starts','<div class="predecessor">'+esc(begins)+'</div>'+condition);
 
   const fresh=!i || s.fresh;
-  const copy=s.worktree?T('Works in a separate copy, leaving the main one alone'):'';
+  const copy=s.worktree?T('works in a separate copy, leaving the main one alone'):'';
   const note=T(fresh?'Has not seen the earlier conversation':'Knows the earlier work. A new worker takes over if unavailable.');
   const heading=(symbol,label,hint='',dirty=false)=>`<span class="topic">${icon(symbol)}${esc(label)}
     ${dirty?'<span class="tag ask">'+T('Not saved yet')+'</span>':''}<span class="hint">${hint}</span></span>`;

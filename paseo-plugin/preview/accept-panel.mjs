@@ -99,6 +99,15 @@ export async function walkPanel({browser,check,out}){
       prove((await side.locator('h3').allTextContents()).join('|')===(zh?'什麼時候開始|做這一步|做完去哪':'When it starts|Do this stage|Where it goes'),'three stages in order');
       prove(await side.locator('.skill-picker,.part-card').count()===0 && !(await side.locator('.phase').last().innerText()).includes('REJECTED') && (await side.locator('.phase').last().innerText()).includes(zh?'沒通過':'Rejected'),'summary has readable result words and no picker');
       prove(!await part(f,'if').count(),'no add control for an unenforced condition');
+      if(!zh){
+        prove((await side.innerText()).includes('Has not seen the earlier conversation; works in a separate copy'),'Who continues the sentence in lower case');
+        prove(await f.locator('.node.on').evaluate(node=>{
+          const style=node.ownerDocument.defaultView.getComputedStyle(node);
+          const palette=node.ownerDocument.createElement('canvas').getContext('2d');
+          palette.fillStyle=style.borderColor;
+          return palette.fillStyle===style.getPropertyValue('--accent').trim();
+        }),'light selection uses the green accent');
+      }
       const grip=f.locator('.grip');
       prove(await side.evaluate(el=>el.offsetWidth===460),'default panel width');
       await grip.press('ArrowLeft');
@@ -107,6 +116,12 @@ export async function walkPanel({browser,check,out}){
       prove(await part(f,'route:REJECTED').locator('small').innerText()===(zh?'最多 2 次，再不行就由帶隊的 agent 決定':'Up to 2 times, then the first officer decides'),
         'dev/verify shows who decides at the limit');
       await capture(page,'open');
+      const labelTone=el=>{
+        const style=el.ownerDocument.defaultView.getComputedStyle(el);
+        return [style.color,style.backgroundColor].join('/');
+      };
+      const desktopReturn=await f.locator('.lbl.l').first().evaluate(labelTone);
+      const desktopPass=await f.locator('.lbl.m').first().evaluate(labelTone);
       const before=await pathStyles(), rejected=part(f,'route:REJECTED');
       await rejected.press('Enter');
       const lit=await pathStyles();
@@ -213,6 +228,11 @@ export async function walkPanel({browser,check,out}){
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       await capture(page,'phone');
       prove(await f.locator('.draw [data-act]').evaluateAll(nodes=>nodes.length>0 && nodes.every(n=>n.offsetHeight>=44)),'phone diagram targets are 44px high');
+      const results=f.locator('.phone-results .lbl');
+      const pass=results.filter({hasText:(zh?'通過':'Passed')+' → review'}).first();
+      const back=results.filter({hasText:(zh?'沒通過':'Rejected')+' → build'}).first();
+      prove(desktopPass!==desktopReturn && await pass.evaluate(labelTone)===desktopPass &&
+        await back.evaluate(labelTone)===desktopReturn,'phone forward and return colours match the diagram lines on desktop');
       const readRow=side.locator('[data-act=read]');
       prove(await readRow.count()===5 && await readRow.evaluateAll(rows=>rows.every(el=>el.getAttribute('aria-label') && el.offsetHeight>=44)), 'all standard and How rows are labelled phone targets');
       await readRow.first().click();
@@ -222,8 +242,14 @@ export async function walkPanel({browser,check,out}){
       prove(await field.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.offsetHeight>800 && el.closest('.reading').scrollWidth<=el.closest('.reading').clientWidth),'long phone edit grows without inner scroll');
       prove(await f.locator('header button,#jump,.reader article button,footer button').evaluateAll(els=>els.every(el=>!el.offsetWidth || el.offsetHeight>=44)),'phone editor targets are 44px high');
       await act('back-text').click();
-      for(const key of ['route:REJECTED','skill','result','menu']){
+      const litTags=f.locator('.phone-results .lbl.lit');
+      for(const key of ['route:PASSED','route:REJECTED','skill','result','menu']){
         await open(key);
+        if(key.startsWith('route:')){
+          const selected=key==='route:PASSED'?pass:back;
+          prove(await litTags.count()===1 && await selected.evaluate(el=>el.classList.contains('lit')),
+            'only the selected phone result lights up for '+key);
+        }else if(key==='skill')prove(!await litTags.count(),'leaving the result clears the phone highlight');
         prove(await side.evaluate(el=>el.clientWidth===390 && el.scrollWidth<=el.clientWidth &&
           [...el.querySelectorAll('button,select,input:not([type=checkbox],[type=radio]),label.check')].every(n=>{
             const rect=n.getBoundingClientRect();return !rect.width || rect.height>=44 && rect.width>=44;
@@ -310,7 +336,9 @@ export async function walkPanel({browser,check,out}){
       }),'index brings a distant section into view');
       await read.locator('[data-act=back-text]').click();
       if(!zh){
-        await read.locator('[data-act=compose]').click();
+        const feedback=read.locator('[data-act=compose]');
+        prove(await feedback.evaluate(el=>el.offsetLeft===el.closest('.phead').querySelector('h2').offsetLeft),'feedback starts on the left without a Gate');
+        await feedback.click();
         await read.locator('.compose textarea').fill('Sample feedback');
         await read.locator('.compose button').click();
         prove(await reader.evaluate(()=>window.sent.stage==='verify' && window.sent.text==='Sample feedback'),'Review sends feedback on the selected step');
@@ -325,6 +353,24 @@ export async function walkPanel({browser,check,out}){
   const review=await mount(browser,'en-US',{kind:'review'});
   const f=review.frameLocator('iframe');
   try{
+    const aligned=()=>f.locator('.phead').evaluate(header=>{
+      const box=selector=>header.querySelector(selector).getBoundingClientRect();
+      const title=box('h2'),gate=box('.tag'),feedback=box('[data-act=compose]');
+      return feedback.height===28 && gate.left===title.left && feedback.right===title.right &&
+        gate.top+gate.height/2===feedback.top+feedback.height/2;
+    });
+    check(await aligned(),'Gate and feedback align across the Review header');
+    await f.locator('.grip').press('Home');
+    check(await aligned(),'Gate and feedback stay aligned at 320px');
+    await review.setViewportSize({width:280,height:844});
+    await f.locator('[data-act=more]').waitFor();
+    check(await f.locator('.phead').evaluate(header=>{
+      const feedback=header.querySelector('[data-act=compose]').getBoundingClientRect();
+      return feedback.height===44 && feedback.top>=header.querySelector('.tag').getBoundingClientRect().bottom &&
+        header.scrollWidth===header.clientWidth;
+    }),'phone feedback wraps below the Gate when space is short');
+    await review.setViewportSize({width:1440,height:900});
+    await f.locator('.grip').waitFor();
     await openPart(f,'skill');
     await f.getByRole('button',{name:'Import SKILL.md'}).click();
     const paste=f.locator('.skill-import textarea');

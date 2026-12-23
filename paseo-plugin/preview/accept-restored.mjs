@@ -43,7 +43,7 @@ export async function walkRestored({browser,url,folder,out,check}){
     check((await readFile(pagePath('dev'),'utf8')).includes('feedback-to: scope'),'LOST 2: set a return and limit');
     await frame.locator('[data-back]').selectOption('');assert.equal(await frame.locator('[data-rounds]').count(),0);await save();
     await stage('verify');
-    check((await side.innerText()).includes('A new worker') && await side.getByText(/Works in a separate copy/).count()===1,'LOST 4: dev verify names a fresh worker with its own working copy');
+    check((await side.innerText()).includes('A new worker') && await side.getByText(/works in a separate copy/).count()===1,'LOST 4: dev verify names a fresh worker with its own working copy');
     await select('docs','verify');await at('problems').click();
     await frame.locator('.drawer').filter({hasText:'This return has no limit.'}).getByRole('button',{name:'verify'}).click();
     check(await frame.locator('[data-rounds]').evaluate(el=>el===el.ownerDocument.activeElement),'LOST 5: docs verify note opens the limit field');

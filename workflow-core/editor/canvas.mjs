@@ -6,7 +6,9 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
     const word = (s,name) => resultWord(name,T,s.displayResults??s.results);
     const active = S.panel?.t === 'step' && S.panel;
     const matches = (s,r) => active?.s===s.id && active.part==='route:'+r.name;
-    const under = s => s.results.map(r => `${word(s,r.name)} → ${stepName(r.to)}`), rowsOf = s => under(s).reduce((t, l) => t + Math.ceil(l.length * 6.8 / (W - 56)), 0), gaps = w.steps.map(s => phone() ? Math.max(70, rowsOf(s) * 16 + 34) : GAP);
+    const resultText = (s,r) => `${word(s,r.name)} → ${stepName(r.to)}`;
+    const gaps = w.steps.map(s => phone() ? Math.max(70, 16 + s.results.reduce((height,r) =>
+      height + 8 + 18 * Math.ceil(resultText(s,r).length * 6.8 / (W - 72)), 0)) : GAP);
     const y = i => 120 + i * H + gaps.slice(0, i).reduce((a, b) => a + b, 0), end = y(n), idx = id => id === 'end' ? n : w.steps.findIndex(s => s.id === id);
     const jumps = [];
     if (!phone()) w.steps.forEach((s, i) => s.results.forEach(r => { const j = idx(r.to); if (j >= 0 && j !== i + 1) jumps.push({ i, j, name: word(s,r.name), lit: matches(s,r), side: j > i ? 1 : -1 }); }));
@@ -53,9 +55,18 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
         (s.excerpt || (s.filler?'':T('Nothing says how it is done.'))).replace(/[`*#]/g,'').replace(/\s+/g,' ');
       out += `<button title="${esc(s.title)}" class="node${on('step', s.id)}${s.call ? ' call' : ''}${s.ask ? ' asks' : ''}${bad.some(b => b.s === s.id) ? ' flawed' : ''}" data-dc-id="step-${esc(s.id)}" data-act="step" data-arg="${esc(s.id)}" style="left:${x}px;top:${y(i)}px;width:${W}px;height:${H}px"><span class="node-head"><b>${esc(s.title.trim() || T('Unnamed step'))}</b>${tags(s)}</span><span class="dim">${esc(caption)}</span></button>`;
       const here = s.results.filter(r => idx(r.to) === i + 1), un = i + 1 < n && !w.steps.some(source => source.results.some(r => r.to === w.steps[i+1].id)) && !!s.results.length;
-      const label = phone() ? under(s).map(esc).join('<br>') : esc(here.map(r=>word(s,r.name)).join(', ')), G = gaps[i];
+      const G = gaps[i];
       if (edit) out += `<button class="plus${S.panel && S.panel.t === 'add' && S.panel.after === s.id ? ' on' : ''}" data-dc-id="plus-${esc(s.id)}" data-act="plus" data-arg="${esc(s.id)}" aria-label="${esc(T('Add a step after {0}', s.title))}" style="left:${phone() ? 0 : cx - 12}px;top:${y(i) + H + G / 2 - (phone() ? 26 : 17)}px">+</button>`;
-      if (label || un) out += `<div class="lbl m${here.some(r=>matches(s,r))?' lit':''}${un ? ' warn' : ''}" style="left:${phone() ? 52 : cx + 24}px;top:${y(i) + H + G / 2 - (phone() ? 5 : 4)}px;max-width:${phone() ? W - 52 : W / 2 - 1}px">${un ? T('no result leads here yet') : label}</div>`;
+      if (phone() && !un && s.results.length) {
+        const labels = s.results.map(r => {
+          const j = idx(r.to);
+          return `<span class="lbl ${j >= 0 && j <= i ? 'l' : 'm'}${matches(s,r)?' lit':''}">${esc(resultText(s,r))}</span>`;
+        });
+        out += `<div class="phone-results" style="top:${y(i) + H + G / 2 - 5}px">${labels.join('')}</div>`;
+      } else if (here.length || un) {
+        const label = un ? T('no result leads here yet') : esc(here.map(r=>word(s,r.name)).join(', '));
+        out += `<div class="lbl m${here.some(r=>matches(s,r))?' lit':''}${un ? ' warn' : ''}" style="left:${phone() ? 52 : cx + 24}px;top:${y(i) + H + G / 2 - (phone() ? 5 : 4)}px;max-width:${phone() ? W - 52 : W / 2 - 1}px">${label}</div>`;
+      }
     });
     const endResults=esc(w.results.map(name=>resultWord(name,T,w.results)).join(', '));
     out += `<button title="${endResults}" class="pill end${on('end')}" data-dc-id="end" data-act="end" style="left:${x}px;top:${end}px;width:${W}px"><b>${T('End')}</b> <span class="dim">${endResults}</span></button>`;
