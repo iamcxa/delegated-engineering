@@ -59,6 +59,7 @@ export function mountWorkflowEditor(element, host) {
     const max=$('.mid').clientWidth-368;
     const size=Math.max(320,Math.min(max,value??width));
     grip.hidden=sidePanel.hidden || phone() || max<320;
+    $('.mid').classList.toggle('stacked',max<320);
     if(grip.hidden)return;
     sidePanel.style.width=size+'px';
     for(const [attr,n] of Object.entries({min:320,max,now:size}))grip.setAttribute('aria-value'+attr,n);
@@ -176,7 +177,9 @@ export function mountWorkflowEditor(element, host) {
     const article=$('[data-section="'+key+'"]');
     if(article){
       const list=$('.reading');
-      list.scrollTop=article.offsetTop-8;
+      const bottom=article.offsetTop+article.offsetHeight+12;
+      list.scrollTop=article.offsetHeight>list.clientHeight || key.startsWith('body')?
+        article.offsetTop-8:Math.max(0,bottom-list.clientHeight);
       panel.wide.top=list.scrollTop;
     }
   }

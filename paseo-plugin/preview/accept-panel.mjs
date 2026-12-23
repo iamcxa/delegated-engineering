@@ -183,6 +183,11 @@ export async function walkPanel({browser,check,out}){
       const from=await side.locator('.predecessor').innerText();
       prove(from.includes('Planning') && from.split('Learning').length===2 && from.includes(zh?'Review 流程':'Review workflow') &&
         !from.includes('filed') && from.includes(zh?'由人開卡':'or a person') && (await part(f,'done').innerText()).includes(zh?'你同意後':'Gate: you approve'),'first step shows sources and a single approval');
+      prove(await side.locator('.phead .tag').evaluate(el=>el.offsetWidth<el.parentElement.clientWidth/2),'Gate tag hugs its text');
+      prove(await f.locator('.draw>svg>path.back').evaluateAll(paths=>{
+        const [inner,outer]=paths.map(p=>p.getPointAtLength(p.getTotalLength()));
+        return outer.y<inner.y;
+      }),'outer return arrives above the inner return');
       await capture(page,'first-step');
       await open('menu');
       prove(await act('del').isDisabled(),'first step cannot be deleted');
@@ -207,6 +212,16 @@ export async function walkPanel({browser,check,out}){
       await page.setViewportSize({width:390,height:844});
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       await capture(page,'phone');
+      prove(await f.locator('.draw [data-act]').evaluateAll(nodes=>nodes.length>0 && nodes.every(n=>n.offsetHeight>=44)),'phone diagram targets are 44px high');
+      const readRow=side.locator('[data-act=read]');
+      prove(await readRow.count()===5 && await readRow.evaluateAll(rows=>rows.every(el=>el.getAttribute('aria-label') && el.offsetHeight>=44)), 'all standard and How rows are labelled phone targets');
+      await readRow.first().click();
+      await f.locator('#jump').selectOption('Outputs');
+      await f.locator('[data-section=Outputs] [data-act=edit-text]').click();
+      const field=f.locator('.reading textarea');
+      prove(await field.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.offsetHeight>800 && el.closest('.reading').scrollWidth<=el.closest('.reading').clientWidth),'long phone edit grows without inner scroll');
+      prove(await f.locator('header button,#jump,.reader article button,footer button').evaluateAll(els=>els.every(el=>!el.offsetWidth || el.offsetHeight>=44)),'phone editor targets are 44px high');
+      await act('back-text').click();
       for(const key of ['route:REJECTED','skill','result','menu']){
         await open(key);
         prove(await side.evaluate(el=>el.clientWidth===390 && el.scrollWidth<=el.clientWidth &&
@@ -219,6 +234,16 @@ export async function walkPanel({browser,check,out}){
     const locked=await mount(browser,locale,{localDraft:true});
     try{
       const frame=locked.frameLocator('iframe');
+      const grip=frame.locator('.grip'),box=await grip.boundingBox();
+      const mouse=await locked.context().newCDPSession(locked);
+      const drag=(type,x)=>mouse.send('Input.dispatchMouseEvent',{type,x,y:box.y+20,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+      await drag('mousePressed',box.x+4);
+      await drag('mouseMoved',box.x-76);
+      await drag('mouseReleased',box.x-76);
+      await mouse.detach();
+      prove(await locked.evaluate(()=>localStorage.getItem('workflow.panel.width')==='540'),'drag updates the remembered width');
+      await grip.press('End');
+      prove(await frame.locator('.cv').evaluate(el=>el.offsetWidth>=360),'width stops before the map gets too small');
       await frame.locator('.node[data-arg=build]').click();
       await openPart(frame,'menu');
       const controls=frame.locator('.add-part,.step-menu button');

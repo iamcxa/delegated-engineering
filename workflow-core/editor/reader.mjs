@@ -59,6 +59,7 @@ export function reader({root,header,stage,wide,document,changes,restore,editable
   root.querySelector('nav').onscroll=e=>{wide.index=e.target.scrollTop;};
   if(wide.focus){
     (current.querySelector('textarea')??current).focus({preventScroll:true});
+    if(wide.edit && current.offsetTop<list.scrollTop)list.scrollTop=current.offsetTop-8;
     delete wide.focus;
   }
   list.onscroll=()=>{
