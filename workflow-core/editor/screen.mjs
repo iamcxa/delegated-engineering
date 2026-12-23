@@ -9,7 +9,7 @@ import {compareSnapshots} from './compare.mjs';
 import {allWorkflows,freeId,layoutWorkflows} from './workflows.mjs';
 import css from './editor.css';
 import {canvas} from './canvas.mjs';
-import {cardOpeners,outsideName,english,ZH} from './words.mjs';
+import {cardOpeners,outsideName,english,reviewWord,ZH} from './words.mjs';
 import {stepPanel} from './step-panel.mjs';
 import {pathOf, workflowOf, carry} from './pages.mjs';
 import {batch, changedPages} from '../writer/actions.mjs';
@@ -44,7 +44,13 @@ export function mountWorkflowEditor(element, host) {
   const phone = () => win.innerWidth < 760;
   const zh = host.kind === 'paseo' && /^zh/i.test(host.language);
   let pages, issues, flow, models, unreadable;
-  const T = (key,...args) => (zh ? ZH[key] ?? key : english(key,flow)).replace(/\{(\d+)\}/g, (_,i) => args[i]);
+  const versionOf = snapshot => snapshot.versionNumber ?? (snapshot.version===host.snapshot.version ? host.versionNumber : undefined) ?? Number(snapshot.version);
+  let versionNumber=versionOf(host.snapshot);
+  const review = host.kind==='review';
+  const T = (key,...args) => {
+    const word = review ? reviewWord(key,versionNumber) : key;
+    return (zh ? ZH[word] ?? word : english(word,flow)).replace(/\{(\d+)\}/g, (_,i) => args[i]);
+  };
   doc.documentElement.lang = zh ? 'zh-Hant' : 'en';
   const theme = win.matchMedia('(prefers-color-scheme: dark)');
   const color = () => {doc.documentElement.className = (host.kind === 'review' ? 'review ' : 'de ') + (theme.matches ? 'dark' : 'light');};
@@ -83,6 +89,25 @@ export function mountWorkflowEditor(element, host) {
   let base = host.snapshot, entries = [], workflow = host.initialWorkflow ?? Object.keys(base.pages)[0]?.split('/')[1],
     panel = null, drawer = '', busy = false, stale, uncertain = false, notice = '', destroyed = false, confirmUndo;
   const draftKey = (host.canEdit || host.onFeedback) && host.draftKey ? 'de.workflow.draft.1.' + host.kind + '.' + host.draftKey : null;
+  const placeKey = review && host.draftKey ? 'de.workflow.place.1.review.'+host.draftKey : null;
+  function rememberPlace(version){
+    if(!placeKey)return;
+    try{
+      const storage=element.ownerDocument.defaultView.sessionStorage;
+      if(panel?.t!=='step')storage.removeItem(placeKey);
+      else storage.setItem(placeKey,JSON.stringify({version,workflow,stage:panel.s,section:panel.wide?.key}));
+    }catch{}
+  }
+  function savedPlace(){
+    if(!placeKey)return;
+    try{
+      const storage=element.ownerDocument.defaultView.sessionStorage;
+      const value=storage.getItem(placeKey);
+      storage.removeItem(placeKey);
+      const place=JSON.parse(value);
+      if(place?.version===base.version && models[place.workflow]?.allSteps.some(s=>s.id===place.stage))return place;
+    }catch{}
+  }
   let offered, storageError = '', formDrafts = {};
   const formKey = (field) => [workflow, panel?.s, field].join('/');
   const formValue = (field) => esc(formDrafts[formKey(field)] ?? '');
@@ -97,7 +122,7 @@ export function mountWorkflowEditor(element, host) {
       storageError='';
     }catch{storageError=zh?'無法保留本機草稿，請先不要關閉。':'Local storage is unavailable. Keep this editor open.';}
   };
-  let versionNumber=host.versionNumber ?? Number(base.version), composer=false;
+  let composer=false;
   let previous = host.previous, feedbackDraft, sending = false, changes = [], feedbackOpen = false, more = false;
   const comments = [...(host.feedback ?? [])];
   let catalog={skills:[],complete:false}, loadingSkills=!!host.loadSkills, refreshPicker;
@@ -532,6 +557,7 @@ export function mountWorkflowEditor(element, host) {
     if(host.kind==='review' && current.version!==base.version){
       previous=base;versionNumber=current.versionNumber??(Number(current.version)||versionNumber+1);
     }
+    rememberPlace(current.version);
     recovery=undefined;removal=undefined;base=current;entries=[];saveError=null;drawer='';
   }
   async function save(){
@@ -677,7 +703,7 @@ export function mountWorkflowEditor(element, host) {
     else if(act==='compose'){composer=true;feedbackOpen=phone();render();doc.querySelector('.compose textarea')?.focus();return;}
     else if(act==='restore' && offered){
       const saved=offered;offered=null;entries=saved.entries;formDrafts=saved.formDrafts??{};feedbackDraft=saved.feedbackDraft;composer=!!feedbackDraft;workflow=saved.workflow;panel=saved.panel;
-      if(!equal(saved.base.pages,base.pages) || saved.base.version!==base.version){stale=base;base=saved.base;}
+      if(!equal(saved.base.pages,base.pages) || saved.base.version!==base.version){stale=base;base=saved.base;versionNumber=versionOf(base);}
       uncertain=!stale && saved.uncertain;render();return;
     }
     else if(act==='discard-local' && offered){
@@ -691,6 +717,7 @@ export function mountWorkflowEditor(element, host) {
       busy=true;render();
       try{
         if(uncertain)base=await readAgain();else if(stale)base=stale;
+        versionNumber=versionOf(base);
         recovery=undefined;removal=undefined;entries=[];formDrafts={};pickerStates.clear();uncertain=false;stale=null;saveError=null;notice='';drawer='';confirmUndo=null;
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{confirmDiscard=false;busy=false;render();}return;
@@ -702,18 +729,18 @@ export function mountWorkflowEditor(element, host) {
       const rebased=carry(base.pages,stale.pages,pending.flatMap(e=>e.actions));
       let at=0;
       entries=pending.map(e=>({...e,conflict:rebased.slice(at,at+=e.actions.length).find(r=>r.conflict)?.conflict}));
-      base=stale;stale=null;drawer='changes';notice='';render();return;
+      base=stale;versionNumber=versionOf(base);stale=null;drawer='changes';notice='';render();return;
     }
     else if(act==='reread'){
       busy=true;render();
       try{const current=await readAgain();
         if(entries.length && pathsChanged(base.pages,current.pages).length){stale=current;stalePaths=pathsChanged(base.pages,current.pages);}
-        else base=current;
+        else {base=current;versionNumber=versionOf(base);}
         notice='';
       }catch{notice=T('The pages could not be read. Your edits are kept.');}
       finally{busy=false;render();}return;
     }
-    else if(act==='reload'){busy=true;try{const latest=await readAgain(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){acceptSave(latest);}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else base=latest;uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('The pages could not be read. Your edits are kept.');}finally{busy=false;render();}return;}
+    else if(act==='reload'){busy=true;try{const latest=await readAgain(); if(Object.entries(changedPages(originalPages(),pages)).every(([p,t])=>latest.pages[p]===t)){acceptSave(latest);}else if(pathsChanged(base.pages,latest.pages).length){stale=latest;stalePaths=pathsChanged(base.pages,latest.pages);}else {base=latest;versionNumber=versionOf(base);}uncertain=false;notice=entries.length?'':T('Save confirmed by reading the pages.');}catch{notice=T('The pages could not be read. Your edits are kept.');}finally{busy=false;render();}return;}
     else if(locked())return;
     else if(act==='new' && canMake){panel={...formDrafts.new,t:'new',title:formDrafts.new?.title??'',first:formDrafts.new?.first??''};}
     else if(act==='create' && canMake){
@@ -781,13 +808,25 @@ export function mountWorkflowEditor(element, host) {
     }
     render();
   });
-  derive(); if(flow && !phone() && flow.steps.length) panel={t:'step',s:flow.steps[0].id};
+  derive();
+  const place=savedPlace();
+  if(place){
+    workflow=place.workflow;
+    panel={t:'step',s:place.stage};
+  }else if(flow && !phone() && flow.steps.length)panel={t:'step',s:flow.steps[0].id};
   const resize=()=>{
     if($('.flows'))layoutMap();
     else render();
   };
   win.addEventListener('resize',resize);
-  render();
+  if(place?.section){
+    const stage=models[workflow].allSteps.find(s=>s.id===panel.s);
+    const index=writing(stage).document.rows.findIndex(r=>r.key===place.section);
+    if(index>=0){
+      jumpText(place.section);
+      if(index>=4)panel.wide.origin='how';
+    }else render();
+  }else render();
   if(host.loadSkills) element.ownerDocument.defaultView.requestAnimationFrame(()=>setTimeout(async()=>{
     if(destroyed)return;
     try{

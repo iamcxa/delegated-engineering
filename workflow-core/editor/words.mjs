@@ -37,6 +37,18 @@ export function cardSources(flow,titleOf,T) {
   return T('Cards come from {0}',person?T('{0}, or a person opens one',source):source);
 }
 
+const reviewWords = {
+  'Continue on the new file':'Continue on the new version',
+  'This file cannot be written. Check its permissions.':'This version cannot be saved. Check your edit access.',
+  'This file is not valid UTF-8.':'This workflow page is not valid UTF-8.',
+  'This file could not be opened.':'This workflow page could not be opened.',
+};
+
+export function reviewWord(key,version){
+  if(key==='Revert to file')return Number.isFinite(version)?'Revert to version '+version:'Revert to this version';
+  return reviewWords[key]??key;
+}
+
 export function english(key,flow){
   const card=flow?.entity??'card',cards=flow?.plural??'cards';
   return key.replace(/\b([Ss])tep(s?)\b/g,(_,c,s)=>c+'tage'+s)

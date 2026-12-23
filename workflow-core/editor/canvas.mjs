@@ -41,7 +41,10 @@ export function canvas({flow, phone, innerWidth, locked, stepName, T, esc, S, ho
       if (host.feedback && c) t.push(`<span class="tag">${c} comment${c > 1 ? 's' : ''}</span>`);
       if (d && d.kind !== 'gone' && !f) t.push(`<span class="tag ver">${d.kind === 'new' ? 'New' : 'Changed'}</span>`);
       if (s.if) t.push('<span class="tag">'+T('Only under a condition')+'</span>');
-      if (s.call) t.push(`<span class="tag handed">${icon('workflow')}${esc(titleOf(s.call.to))}</span>`);
+      if (s.call) {
+        const name = esc(titleOf(s.call.to));
+        t.push(`<span class="tag handed" title="${name}">${icon('workflow')}<span>${name}</span></span>`);
+      }
       if (s.ask) t.push(`<span class="tag ask">${icon('hand')}${T('Gate')}</span>`);
       if (f) t.push(`<span class="tag new">${T(f)}</span>`);
       return t.length ? `<span class="tags">${t.join('')}</span>` : '';

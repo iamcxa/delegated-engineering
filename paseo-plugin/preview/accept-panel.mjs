@@ -164,7 +164,9 @@ export async function walkPanel({browser,check,out}){
       await good.press('Enter');
       await f.locator('[data-section=Good] [data-act=edit-text]').click();
       await instructions.fill('The result is clear.');
-      await f.locator('[data-section=Good] [data-act=revert-text]').click();
+      const revert=f.locator('[data-section=Good] [data-act=revert-text]');
+      prove(await revert.innerText()===(zh?'改回檔案裡的版本':'Revert to file'),'Paseo reverts to the file');
+      await revert.click();
       prove((await instructions.inputValue()).startsWith('it ran the proof') && await f.locator('nav [data-mark]:visible').count()===1,'revert only the selected section');
       await act('recover-text').click();
       prove(await instructions.inputValue()==='The result is clear.' && await f.locator('nav [data-mark]:visible').count()===2,'recover section text alongside the other change');
@@ -236,6 +238,7 @@ export async function walkPanel({browser,check,out}){
       const readRow=side.locator('[data-act=read]');
       prove(await readRow.count()===5 && await readRow.evaluateAll(rows=>rows.every(el=>el.getAttribute('aria-label') && el.offsetHeight>=44)), 'all standard and How rows are labelled phone targets');
       await readRow.first().click();
+      prove(await f.locator('#jump').isVisible() && await f.locator('header b').isHidden(),'phone uses the selector alone for the current section');
       await f.locator('#jump').selectOption('Outputs');
       await f.locator('[data-section=Outputs] [data-act=edit-text]').click();
       const field=f.locator('.reading textarea');
@@ -339,6 +342,9 @@ export async function walkPanel({browser,check,out}){
         const feedback=read.locator('[data-act=compose]');
         prove(await feedback.evaluate(el=>el.offsetLeft===el.closest('.phead').querySelector('h2').offsetLeft),'feedback starts on the left without a Gate');
         await feedback.click();
+        await checkComposer(read,check,460);
+        await read.locator('.grip').press('Home');
+        await checkComposer(read,check,320);
         await read.locator('.compose textarea').fill('Sample feedback');
         await read.locator('.compose button').click();
         prove(await reader.evaluate(()=>window.sent.stage==='verify' && window.sent.text==='Sample feedback'),'Review sends feedback on the selected step');
@@ -350,6 +356,7 @@ export async function walkPanel({browser,check,out}){
     }finally{await reader.close();}
   }
 
+  await walkReviewSave(browser,check);
   const review=await mount(browser,'en-US',{kind:'review'});
   const f=review.frameLocator('iframe');
   try{
@@ -369,6 +376,9 @@ export async function walkPanel({browser,check,out}){
       return feedback.height===44 && feedback.top>=header.querySelector('.tag').getBoundingClientRect().bottom &&
         header.scrollWidth===header.clientWidth;
     }),'phone feedback wraps below the Gate when space is short');
+    await f.locator('[data-act=compose]').click();
+    await checkComposer(f,check,280,true);
+    await f.locator('.fbcol [data-act=feedback]').click();
     await review.setViewportSize({width:1440,height:900});
     await f.locator('.grip').waitFor();
     await openPart(f,'skill');
@@ -387,4 +397,80 @@ export async function walkPanel({browser,check,out}){
       request.actions[0].skills[0].name==='sample-import' && request.actions[0].skills[0].if==='After approval' &&
       !JSON.stringify(request).includes('Private sample text.'),'Review sends the skill and edited condition without the imported body');
   }finally{await review.close();}
+}
+
+
+async function checkComposer(frame,check,width,phone=false){
+  const composer=frame.locator('.compose');
+  await composer.locator('textarea').focus();
+  check(await composer.evaluate((el,{width,phone})=>{
+    const box=node=>node.getBoundingClientRect();
+    const panel=box(el.closest('.side,.fbcol')),label=box(el.querySelector('label'));
+    const field=el.querySelector('textarea'),input=box(field),button=box(el.querySelector('button'));
+    const style=field.ownerDocument.defaultView.getComputedStyle(field);
+    const padding=phone?16:21;
+    return panel.width===width && input.left-panel.left===padding && panel.right-input.right===padding &&
+      button.left===input.left && button.width<input.width && button.height===(phone?44:34) &&
+      input.top-label.top===30 && button.top-input.bottom===8 && style.outlineStyle!=='none' &&
+      el.scrollWidth===el.clientWidth;
+  },{width,phone}),'Review composer spacing, focus and button at '+width);
+}
+
+async function walkReviewSave(browser,check){
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(4500);
+  const longName='Shipping one issue with a detailed checklist';
+  const snapshot={pages:{...pages},version:'base-id'};
+  snapshot.pages['docs/review/README.md']=snapshot.pages['docs/review/README.md'].replace('# Review workflow','# '+longName);
+  const frame=page.frameLocator('iframe');
+  const mount=current=>page.evaluate(async({bundle,current})=>{
+    const {mountWorkflowEditor}=await import(URL.createObjectURL(new Blob([bundle],{type:'text/javascript'})));
+    document.body.style.cssText='margin:0;height:100vh';
+    mountWorkflowEditor(document.body,{kind:'review',language:'en',canEdit:true,draftKey:'sample-room',
+      snapshot:current,versionNumber:current.versionNumber??7,
+      save:async request=>{
+        const saved={pages:{...request.base.pages,...request.pages},version:'saved-id',versionNumber:8};
+        window.saved=saved;
+        return {status:'saved',current:saved};
+      }});
+  },{bundle,current});
+  try{
+    await page.route('https://editor.invalid/',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));
+    await page.goto('https://editor.invalid/');
+    await mount(snapshot);
+    await frame.locator('#flow').selectOption('dev');
+    check(await frame.locator('.node[data-arg=review] .handed').evaluate((tag,name)=>{
+      const text=tag.querySelector('span');
+      return tag.title===name && text.textContent===name && text.scrollWidth>text.clientWidth &&
+        tag.ownerDocument.defaultView.getComputedStyle(text).textOverflow==='ellipsis' && tag.parentElement.scrollWidth<=tag.parentElement.clientWidth;
+    },longName),'a long hand-off ends in an ellipsis with the full workflow title');
+    await frame.locator('.node[data-arg=learn]').click();
+    await frame.locator('[data-act=read][data-arg=Good]').click();
+    const good=frame.locator('[data-section=Good]');
+    await good.locator('[data-act=edit-text]').click();
+    await good.locator('textarea').fill('The example runs twice.');
+    check(await good.locator('[data-act=revert-text]').innerText()==='Revert to version 7','Review revert names the current version');
+    await frame.locator('[data-act=save]').click();
+    await frame.locator('.state').filter({hasText:'Saved:'}).waitFor();
+    const saved=await page.evaluate(()=>window.saved);
+    const stored=await page.evaluate(()=>Object.entries(sessionStorage));
+    await page.reload();
+    await mount(saved);
+    check(await frame.locator('[data-act=back-text]').innerText()==='Return to learn' &&
+      await frame.locator('nav [aria-current=true]').innerText()==='Good' &&
+      (await good.innerText()).includes('The example runs twice.'),'Review reload restores the saved workflow, last stage and wide section');
+    await good.locator('[data-act=edit-text]').click();
+    await good.locator('textarea').fill('One more example.');
+    check(await good.locator('[data-act=revert-text]').innerText()==='Revert to version 8','revert follows the new version');
+    await good.locator('[data-act=revert-text]').click();
+    await page.reload();
+    await mount(saved);
+    check(await frame.locator('#flow').inputValue()==='plan' && await frame.locator('.reader').isHidden(),'Review consumes the saved place once');
+    await page.evaluate(items=>{for(const [key,value] of items)sessionStorage.setItem(key,value);},stored);
+    saved.pages['docs/dev/README.md']=saved.pages['docs/dev/README.md'].replace('    - name: learn','    - name: finish');
+    await page.reload();
+    await mount(saved);
+    check(await frame.locator('#flow').inputValue()==='plan' && await frame.locator('.reader').isHidden() &&
+      await page.evaluate(()=>sessionStorage.length===0),'a missing stage discards the saved place');
+  }finally{await page.close();}
 }
