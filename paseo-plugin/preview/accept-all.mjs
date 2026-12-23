@@ -137,10 +137,11 @@ export async function walkLocked({browser,check,editor=new URL('../shared/editor
         const link = frame.locator(selector);
         const available = await link.count()===1;
         if (available) await link.click();
-        if(state!=='read-only')await openPart(frame,'describe');
+        if(state!=='read-only')await openPart(frame,'menu');
         check(available && await frame.locator('#flow').count()===1 && await frame.locator('#flow').inputValue()===workflow &&
           await frame.locator('.side h2').textContent()===step &&
-          (state==='read-only' ? !await act('save').count() : await act('save').isDisabled() && await frame.locator('[data-field=describe]').isDisabled()),
+          (state==='read-only' ? !await act('save').count() : await act('save').isDisabled() && await frame.locator('.step-menu [data-arg=describe]').isDisabled() &&
+            !await frame.locator('.side :is(input,textarea,select):enabled').count()),
           state+' opens '+workflow+'/'+step+' with editing locked');
       }
     } finally { await page.close(); }

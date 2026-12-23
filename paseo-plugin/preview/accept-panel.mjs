@@ -10,10 +10,23 @@ for(const id of ['plan','dev','learn','docs','council','review']){
 }
 const bundle=await readFile(new URL('../shared/editor.mjs',import.meta.url),'utf8');
 
-async function mount(browser,locale,{kind='paseo',canEdit=true,full=false}={}){
+async function mount(browser,locale,{kind='paseo',canEdit=true,full=false,localDraft=false,customReturn=false}={}){
   const page=await browser.newPage({locale,colorScheme:locale==='zh-TW'?'dark':'light',viewport:{width:1440,height:900}});
   page.setDefaultTimeout(4000);
   const snapshot={pages:{...pages},version:'1'};
+  if(localDraft){
+    await page.route('https://editor.invalid/',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));
+    await page.goto('https://editor.invalid/');
+    await page.evaluate(base=>localStorage.setItem('de.workflow.draft.1.paseo.test',JSON.stringify({base,entries:[],workflow:'dev'})),snapshot);
+  }
+  if(customReturn){
+    const path='docs/dev/README.md';
+    snapshot.pages[path]=pages[path].replace('stages:',`stages:
+  transitions:
+    - from: verify
+      to: scope
+      label: REJECTED`);
+  }
   if(full){
     const path='docs/dev/README.md';
     const actions=[
@@ -26,22 +39,22 @@ async function mount(browser,locale,{kind='paseo',canEdit=true,full=false}={}){
     snapshot.pages[path]=batch({pages,actions}).pages[path].replace('    - name: verify\n','    - name: verify\n      steps:\n        - uses: sample-hook\n          at: before\n');
     snapshot.extensions={dev:['sample-hook']};
   }
-  await page.evaluate(async ({bundle,kind,canEdit,snapshot})=>{
+  await page.evaluate(async ({bundle,kind,canEdit,snapshot,localDraft})=>{
     const url=URL.createObjectURL(new Blob([bundle],{type:'text/javascript'}));
     const {mountWorkflowEditor}=await import(url);
     URL.revokeObjectURL(url);
     document.body.style.cssText='height:100vh;margin:0';
-    mountWorkflowEditor(document.body,{kind,canEdit,snapshot,initialWorkflow:'dev',language:navigator.language,
+    mountWorkflowEditor(document.body,{kind,canEdit,snapshot,initialWorkflow:'dev',draftKey:localDraft?'test':undefined,language:navigator.language,
       feedbackInRoom:true,onFeedback:kind==='review'?async entry=>{window.sent=entry;}:undefined,
       allowSkillImport:kind==='review',
-      runMarks:kind==='paseo'?{dev:{scope:{total:1,cards:[{slug:'sample-card',title:'Sample card'}]}}}:undefined,
+      runMarks:kind==='paseo'?{dev:{scope:{blocked:1,total:1,cards:[{blocked:true,slug:'sample-card',title:'Sample card'}]}}}:undefined,
       loadSkills:async()=>({complete:true,skills:[
         {name:'sample-check',source:'project',description:'Check the work.'},
         {name:'sample-read',source:'project',description:'Read the decision.'}
       ]}),
       save:async request=>{window.request=request;return {status:'refused',actionIndex:0,kind:'locked',reason:'Save refused'};}
     });
-  },{bundle,kind,canEdit,snapshot});
+  },{bundle,kind,canEdit,snapshot,localDraft});
   return page;
 }
 
@@ -49,6 +62,7 @@ export async function walkPanel({browser,check,out}){
   if(out)await mkdir(out,{recursive:true});
   for(const locale of ['zh-TW','en-US']){
     const zh=locale==='zh-TW', lang=zh?'zh-TW':'en';
+    const gate=zh?'不管是哪個結果，卡片都會等你同意才繼續。':'Whatever the result, the card waits for your approval.';
     const prove=(ok,what)=>check(ok,lang+' '+what);
     const capture=async(page,state)=>{
       if(!out)return;
@@ -67,10 +81,26 @@ export async function walkPanel({browser,check,out}){
       return [style.strokeWidth,style.opacity,style.strokeDasharray].join('/');
     }));
     try{
+      await step('build');
+      await open('title');
+      const title=f.locator('[data-field=title]'), error=side.locator('.field-error');
+      await title.fill('');
+      const message=await error.innerText();
+      await open('how');
+      prove(await error.isVisible() && await error.innerText()===message && await part(f,'menu').getAttribute('aria-invalid')==='true','name error remains visible while editing instructions');
+      await open('title');
+      prove(await title.inputValue()==='', 'invalid name is kept');
+      await part(f,'title').click();
+      prove(await error.isVisible() && await error.innerText()===message && await part(f,'menu').getAttribute('aria-invalid')==='true','name error remains visible after Done');
+      await open('title');
+      await title.fill('build');
+      prove(!await error.count(),'correcting the name clears the error');
       await step('verify');
       prove((await side.locator('h3').allTextContents()).join('|')===(zh?'什麼時候開始|做這一步|做完去哪':'When it starts|Do this step|Where it goes'),'three stages in order');
       prove(await side.locator('.skill-picker,.part-card').count()===0 && !(await side.locator('.phase').last().innerText()).includes('REJECTED') && (await side.locator('.phase').last().innerText()).includes(zh?'沒通過':'Not passed'),'summary has readable result words and no picker');
       condition=await part(f,'if').innerText();
+      prove(await part(f,'route:REJECTED').locator('small').innerText()===(zh?'最多 2 次，再不行就由帶隊的 agent 決定':'Up to 2 times, then the lead agent decides'),
+        'dev/verify shows who decides at the limit');
       await capture(page,'open');
       const before=await pathStyles(), rejected=part(f,'route:REJECTED');
       await rejected.press('Enter');
@@ -125,9 +155,15 @@ export async function walkPanel({browser,check,out}){
       ]){
         await f.locator('#flow').selectOption(workflow);
         await step(id);
+        if(workflow==='learn'){
+          const lines=await side.locator('.phase').last().locator('.step-line').allTextContents();
+          prove(lines[0]===gate && ['ruled','his','unavailable'].every((name,i)=>lines[i+1]?.startsWith(name+' ')),
+            'learn/proposed asks once above all three named answers');
+        }
         prove(await side.locator('.predecessor').innerText()===source && await f.locator('[data-act=start] .dim').textContent()===source,
           workflow+' shows the same card sources in the panel and Start node');
       }
+      prove((await f.locator('.node[data-arg=scope] .tag').allTextContents()).includes(zh?'卡住 1':'Blocked 1'),'blocked badge uses the host language');
       const from=await side.locator('.predecessor').innerText();
       prove(from.includes('Planning') && from.split('Learning').length===2 && from.includes('Review workflow') &&
         !from.includes('filed') && from.includes(zh?'由人開卡':'or a person') && (await part(f,'done').innerText()).includes(zh?'你同意後':'Once you agree'),'first step shows sources and a single approval');
@@ -139,7 +175,10 @@ export async function walkPanel({browser,check,out}){
       prove(await act('ask').count()===1,'turn off the approval in its row');
       await act('ask').click();
       await open('result');await f.locator('#result').fill('Ready');await act('route').click();
-      prove((await part(f,'route:Ready').innerText()).includes(zh?'你同意後':'Once you agree') && await side.locator('.phase').last().locator('.step-line').count()===1,'single named result keeps approval on one line');
+      const rows=await side.locator('.phase').last().locator('.step-line').allTextContents();
+      prove(rows.length===2 && rows[0]===gate && rows[1].startsWith('Ready '),'single named result keeps its name and a separate approval');
+      await side.getByText(gate,{exact:true}).click();
+      prove(!await side.locator('[data-gate]').count() && await act('ask').isEnabled() && (await part(f,'route:Ready').innerText()).includes('Ready'),'turn off approval without removing the named result');
       await act('changes').click();await act('discard-all').click();await act('confirm-discard').click();
       await side.locator('[data-act=cards]').click();
       prove((await side.innerText()).includes('sample-card'),'Paseo shows the card');
@@ -161,6 +200,26 @@ export async function walkPanel({browser,check,out}){
       }
     }finally{await page.close();}
 
+    const locked=await mount(browser,locale,{localDraft:true});
+    try{
+      const frame=locked.frameLocator('iframe');
+      await frame.locator('.node[data-arg=build]').click();
+      await openPart(frame,'menu');
+      const controls=frame.locator('.add-part,.step-menu button');
+      prove(await frame.locator('[data-act=restore]').isVisible() && await controls.count()===8 &&
+        await controls.evaluateAll(nodes=>nodes.every(n=>n.disabled)), 'local draft disables all five adds and three menu items');
+    }finally{await locked.close();}
+
+    const custom=await mount(browser,locale,{customReturn:true});
+    try{
+      const frame=custom.frameLocator('iframe');
+      await frame.locator('.node[data-arg=verify]').click();
+      await openPart(frame,'return');
+      await frame.locator('[data-rounds]').fill('0');
+      prove(await frame.locator('[data-open=return] .field-error').isVisible() && await part(frame,'route:REJECTED').count()===1,
+        'invalid count is on the return even with a custom REJECTED');
+    }finally{await custom.close();}
+
     const full=await mount(browser,locale,{full:true});
     const frame=full.frameLocator('iframe');
     const edit=id=>openPart(frame,id);
@@ -170,9 +229,9 @@ export async function walkPanel({browser,check,out}){
       const summary=await frame.locator('.side').innerText();
       prove(condition.trim()===(zh?'有條件才做':'Only under a condition') &&
         (await frame.locator('.node[data-arg=verify] .tag').allTextContents()).includes(condition.trim()),'diagram condition badge matches the panel');
-      prove(['sample-check','sample-hook',zh?'有改到程式':'code changed',zh?'通過，你同意後':'Passed, once you agree',zh?'資料不夠':'Not enough data',zh?'檢查修改':'Check the changes'].every(word=>summary.includes(word)),'all settings and approval on the passing result');
+      prove(['sample-check','sample-hook',zh?'有改到程式':'code changed',gate,zh?'資料不夠':'Not enough data',zh?'檢查修改':'Check the changes'].every(word=>summary.includes(word)),'all settings and step-wide approval');
       const words=await frame.locator('.phase').last().locator('.step-line').allTextContents();
-      prove(words[0].includes(zh?'通過，你同意後':'Passed, once you agree') && words[1].includes(zh?'沒通過':'Not passed'),'Passed and Not passed precede other situations');
+      prove(words[0]===gate && words[1].startsWith(zh?'通過 ':'Passed ') && words[2].includes(zh?'沒通過':'Not passed'),'Passed and Not passed precede other situations');
       await capture(full,'full');
       for(const [key,remove,field] of [['if','clear-if','[data-field=if]'],['skill:0','unskill','[data-when]'],['route:REJECTED','no-loop','[data-rounds]']]){
         await edit(key);
@@ -208,6 +267,10 @@ export async function walkPanel({browser,check,out}){
         await read.locator('.compose button').click();
         prove(await reader.evaluate(()=>window.sent.stage==='verify' && window.sent.text==='Sample feedback'),'Review sends feedback on the selected step');
       }
+      await read.locator('#flow').selectOption('learn');
+      await read.locator('.node[data-arg=proposed]').click();
+      const lines=await read.locator('.phase').last().locator('.step-line').allTextContents();
+      prove(lines[0]===gate && lines.length===4 && !await read.locator('[data-gate]').count(),'reader sees approval above the three answers without a checkbox');
     }finally{await reader.close();}
   }
 

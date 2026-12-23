@@ -1,13 +1,34 @@
-export function resultWord(name,T) {
-  return name==='PASSED'?T('Passed'):name==='REJECTED'?T('Not passed'):name;
+export function resultWord(name,T,names) {
+  const label=name==='PASSED'?T('Passed'):name==='REJECTED'?T('Not passed'):name;
+  return names.some(r=>(r.name??r)===label)?name:label;
 }
 
-export function cardSources(from,titleOf,T) {
+export function cardOpeners(flow) {
+  const on=flow.on;
+  if(flow['input-from'] || !on)return flow.from;
+  const callers=on.workflow_call?.from;
+  const keys=Array.isArray(callers)?callers.flatMap(item=>typeof item==='string'?[item]:item?.flow?[item.flow+'/'+item.step]:[]):[];
+  if(Array.isArray(on.schedule))for(const item of on.schedule)keys.push('outside: '+(item.name??item.cron??''));
+  if(Object.hasOwn(on,'workflow_dispatch'))keys.push('person');
+  return keys;
+}
+
+export function outsideName(flow,key,T) {
+  const name=key.slice(8).trim();
+  const schedule=flow.on?.schedule;
+  if(flow['input-from'] || !Array.isArray(schedule))return name;
+  const item=schedule.find(entry=>(entry.name??entry.cron)===name);
+  if(!item)return name;
+  return T('Schedule: {0}',item.name && item.cron?T('{0} ({1})',name,item.cron):name);
+}
+
+export function cardSources(flow,titleOf,T) {
+  const from=cardOpeners(flow);
   if(from.includes('any'))return T('Cards can come from any workflow');
   if(!from.length)return T('Nothing opens a card here yet');
   const person=from.includes('person');
   const ids=new Set(from.filter(k=>k!=='person').map(k=>k.startsWith('outside:')?k:k.split('/')[0]));
-  const names=[...ids].map(id=>id.startsWith('outside:')?id.slice(8).trim():titleOf(id));
+  const names=[...ids].map(id=>id.startsWith('outside:')?outsideName(flow,id,T):titleOf(id));
   if(!names.length)return T('Cards come from {0}',T('a person'));
   const last=names.pop();
   const common=last.endsWith(' workflow') && names.every(name=>name.endsWith(' workflow'));
@@ -16,6 +37,11 @@ export function cardSources(from,titleOf,T) {
 }
 
 export const ZH = {
+    'Blocked':'卡住','Schedule: {0}':'排程：{0}','{0} ({1})':'{0}（{1}）',
+    'Whatever the result, the card waits for your approval.':'不管是哪個結果，卡片都會等你同意才繼續。',
+    'Up to {0} times, then ask me':'最多 {0} 次，再不行就問我',
+    'Up to {0} times, then the lead agent decides':'最多 {0} 次，再不行就由帶隊的 agent 決定',
+    'Up to {0} times, then stop this card':'最多 {0} 次，再不行就停下這張卡',
     'Condition':'條件','When it is not met, this step is skipped.':'條件不成立就跳過這一步。',
     'Cards can come from any workflow':'任何流程都可以開卡過來','Nothing opens a card here yet':'目前沒有人或流程會開卡到這裡',
     'What happens':'什麼情況','Cards come from {0}':'卡片來自 {0}','{0} or {1}':'{0} 或 {1}','{0}, or a person':'{0}，或由人開卡',
@@ -29,7 +55,7 @@ export const ZH = {
     'Whoever does this step reports the result when it happens and the card goes that way.':'遇到這個情況，執行的人就回報這個結果，卡片就照它走。',
     'Back to {0}':'退回 {0}','Up to {0} times':'最多 {0} 次','Ask me':'問我','The lead agent decides':'由帶隊的 agent 決定',
     'Stop this card':'停下這張卡','Remove this result':'拿掉這種結果','Ask me first':'先問我',
-    'Once you agree':'你同意後','{0}, once you agree':'{0}，你同意後','Removed':'已拿掉',
+    'Once you agree':'你同意後','Removed':'已拿掉',
     'Passed':'通過','Not passed':'沒通過',
     'When this step ends, whoever does it reports one of these results and the card follows it. You choose the names; write the situation in plain words.':'這一步做完時，執行的人回報其中一個結果，卡片就照它走。名稱自己取，寫成看得懂的情況。',
     'No results listed: when it is done the card goes to “{0}”':'沒有另外列結果：做完就去「{0}」',

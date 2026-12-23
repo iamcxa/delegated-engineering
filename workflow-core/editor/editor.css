@@ -114,7 +114,9 @@ footer{border-top:1px solid var(--line);background:var(--card);padding:8px 16px;
 .icon-circle-check{color:#237349}
 .dark .icon-circle-check{color:#7fcf9a}
 .part,.text-action{font:inherit;background:transparent;color:inherit;cursor:pointer;border:0;padding:0;text-align:left;border-radius:5px}
-.part:hover,.text-action:hover{background:var(--soft)}
+.part[aria-invalid=true]{color:var(--warn)}
+.part:disabled{opacity:.6;cursor:not-allowed}
+.part:enabled:hover,.text-action:enabled:hover{background:var(--soft)}
 .icon-button{width:32px;height:32px;display:grid;place-items:center;flex:none}
 .step-menu{display:grid;position:absolute;top:42px;right:32px;background:var(--card);border:1px solid var(--edge);border-radius:8px;box-shadow:0 6px 20px #0003;padding:6px;z-index:3}
 .step-menu button{padding:7px 12px}

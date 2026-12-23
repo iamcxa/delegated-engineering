@@ -6,7 +6,7 @@ import {compareSnapshots} from './compare.mjs';
 import {allWorkflows,freeId,layoutWorkflows} from './workflows.mjs';
 import css from './editor.css';
 import {canvas} from './canvas.mjs';
-import {ZH} from './words.mjs';
+import {cardOpeners,outsideName,ZH} from './words.mjs';
 import {stepPanel} from './step-panel.mjs';
 import {pathOf, workflowOf, carry} from './pages.mjs';
 import {batch, changedPages} from '../writer/actions.mjs';
@@ -92,6 +92,7 @@ export function mountWorkflowEditor(element, host) {
   const otherOptions=()=>Object.entries(models).filter(([f])=>f!==workflow).map(([id,m])=>[id,m.title]);
   const destinations=()=>[...otherOptions(),...(canMake?[['+new',T('New workflow…')]]:[])];
   const keptRoutes = new Map();
+  const returnPart=step=>step.results.some(r=>r.key?.startsWith('return:'))?'route:REJECTED':'return';
   function derive() {
     keptRoutes.clear();
     changes=compareSnapshots(previous,base);
@@ -108,10 +109,14 @@ export function mountWorkflowEditor(element, host) {
       try { models[name] = workflowOf(pages,name,host.runMarks?.[name]); } catch { unreadable.push({path,reason:'parse'}); }
     }
     flow = models[workflow];
-    issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, part:p.result?'route:'+p.result:p.code==='section'?'how':['rounds','return-target'].includes(p.code)?'route:REJECTED':'link',
+    issues = flow ? problems(pages,workflow).map(p => ({s:p.stage, part:p.result?'route:'+p.result:p.code==='section'?'how':['rounds','return-target'].includes(p.code)?returnPart(flow.allSteps.find(s=>s.id===p.stage)):'link',
       field:p.result?'[data-result]':p.code==='section'?'[data-field=how]':p.code==='rounds'?'[data-rounds]':p.code==='return-target'?'[data-back]':'#step-link', text:T(issueWords(p.code),p.result??p.target??'')})) : [];
     for (const s of flow?.allSteps ?? []) {
-      if(s['feedback-to'] && s.rounds==null)issues.push({s:s.id,part:'route:REJECTED',field:'[data-rounds]',note:true,text:T('This return has no limit.')});
+      s.displayResults=[...s.results];
+      if(s.wait)for(const name of models[s.calls]?.results??[]){
+        if(!s.displayResults.some(r=>r.name===name))s.displayResults.push({name,answer:true});
+      }
+      if(s['feedback-to'] && s.rounds==null)issues.push({s:s.id,part:returnPart(s),field:'[data-rounds]',note:true,text:T('This return has no limit.')});
       for (const r of s.results) if (!r.to) issues.push({s:s.id,part:'route:'+r.name,field:'[data-result]',text:T('No line says where “{0}” goes.',r.name)});
       s.difference = changes.find(c=>c.workflow===workflow && c.stage===s.id);
       s.feedbackCount = comments.filter(f => f.workflow === workflow && f.version === base.version && f.stage === s.id).length;
@@ -121,7 +126,9 @@ export function mountWorkflowEditor(element, host) {
     if (locked()) return;
     removal=undefined;
     const e = { label, actions, key, part:panel?.t==='step'?panel.part:undefined };
-    const i = key ? entries.findIndex(item => item.key === key) : -1;
+    let i = key ? entries.findLastIndex(item => item.key === key) : -1;
+    if(i>=0 && actions[0].kind==='link' && entries.slice(i+1).some(item=>item.actions.some(a=>
+      a.workflow===actions[0].workflow && a.stage===actions[0].stage && (a.kind==='link'||a.kind==='unlink'))))i=-1;
     saveError=null;
     if(key && actions.length===1){
       const before=originalPages();
@@ -163,13 +170,20 @@ export function mountWorkflowEditor(element, host) {
       `<label class="field"><span class="lab">${T('Workflow name')}</span><input data-new="title" value="${esc(panel.title||'')}"></label><label class="field"><span class="lab">${T('First step')}</span><input data-new="first" value="${esc(panel.first||'')}"></label><p id="new-path" class="dim"></p>`+button('create',T('Create'))+button('close',T('Cancel'));
     if(!flow)return '';
     const input=(id,label,value)=>`<label class="field"><span class="lab">${T(label)}</span><input data-io="${id}" value="${esc(draftValue(id,value))}"></label>`;
-    if(panel.t==='cards' && s) return head(s.title,T('Show the card')) + (host.runMarks?.[workflow]?.[s.id]?.cards??[]).map(c=>section(c.title||c.slug,esc(c.slug)+' · '+esc(c.blocked ? (zh?'卡住':'Blocked') : (zh?'進行中':'In progress')))).join('');
+    if(panel.t==='cards' && s) return head(s.title,T('Show the card')) + (host.runMarks?.[workflow]?.[s.id]?.cards??[]).map(c=>section(c.title||c.slug,esc(c.slug)+' · '+esc(c.blocked ? T('Blocked') : (zh?'進行中':'In progress')))).join('');
     if(panel.t==='deleted')return head(panel.title,'Deleted')+section('How it is done',esc(panel.body));
     if(panel.t==='start'){
       const sources=otherOptions().flatMap(([f])=>models[f].allSteps.filter(s=>!s.calls).map(s=>[f+'/'+s.id,models[f].title+' · '+s.title]));
-      const from=flow.from.map(k=>{const [f,id]=k.split('/'),source=models[f]?.allSteps.find(s=>s.id===id);return `<div class="row item"><span class="grow">${esc(source?models[f].title+' · '+source.title:k==='person'?T('A person'):k)}</span>${!locked() && (source||k==='person')?button('unsource','×',k,false,'x'):''}</div>`;}).join('');
+      const openers=cardOpeners(flow);
+      const from=openers.map(k=>{
+        const [f,id]=k.split('/'),source=models[f]?.allSteps.find(s=>s.id===id);
+        const label=source?models[f].title+' · '+source.title:k==='person'?T('A person'):
+          !flow['input-from'] && k.startsWith('outside:')?outsideName(flow,k,T):k;
+        const removable=k==='person' || source && (flow['input-from'] || source.calls===workflow);
+        return `<div class="row item"><span class="grow">${esc(label)}</span>${!locked() && removable?button('unsource','×',k,false,'x'):''}</div>`;
+      }).join('');
       return head(T('Start'),T('Where cards come from'))+section('Who opens a card here',from+(!locked()?
-        (!flow.from.includes('person')?button('person',T('A person')):'')+`<label class="field"><span class="lab">${T('Connect a step of another workflow')}</span><select id="source">${options([['',T('Choose')],...sources],'')}</select></label>`:''))+
+        (!openers.includes('person')?button('person',T('A person')):'')+`<label class="field"><span class="lab">${T('Connect a step of another workflow')}</span><select id="source">${options([['',T('Choose')],...sources],'')}</select></label>`:''))+
         (locked()?section('What a card must bring',esc(flow['input-carries']?.join(', '))):input('carries','What a card must bring',(flow['input-carries']??[]).join(', ')));
     }
     if(panel.t==='end'){
@@ -235,15 +249,15 @@ export function mountWorkflowEditor(element, host) {
     if(!to)entries=entries.filter(e=>!['rounds','on-limit'].some(k=>e.key===formKey(k)));
     add(T('Goes back to'),[to?action('return-to',{to}):action('no-loop',{})],formKey('back'));
     if(to && !entries.some(e=>e.error)){
-      panel.part=flow.allSteps.find(s=>s.id===panel.s).results.some(r=>r.key?.startsWith('return:'))?'route:REJECTED':'return';
+      panel.part=returnPart(flow.allSteps.find(s=>s.id===panel.s));
       panel.back=false;render();
     }
   }
   function partFor(a,entry,step) {
     switch(a.kind){
-      case 'gate':return step.results.length?'route:'+(step.results.find(r=>r.name==='PASSED')??step.results[0]).name:'done';
+      case 'gate':return step.displayResults.length?'gate':'done';
       case 'link':case 'unlink':return 'link';
-      case 'rounds':case 'on-limit':case 'return-to':case 'no-loop':return step['feedback-to']?'route:REJECTED':'result';
+      case 'rounds':case 'on-limit':case 'return-to':case 'no-loop':return step['feedback-to']?returnPart(step):'result';
       case 'skills':return entry?.part?.startsWith('skill:') && step.skills?.[Number(entry.part.slice(6))]?entry.part:'skill';
       case 'result':return step.results.some(r=>r.name===a.label)?'route:'+a.label:'result';
       default:return a.kind;
@@ -314,12 +328,18 @@ export function mountWorkflowEditor(element, host) {
       }
       side.scrollTop=pos;}
     for(const node of side.querySelectorAll('.field-error'))node.remove();
+    for(const node of side.querySelectorAll('[aria-invalid]'))node.removeAttribute('aria-invalid');
     for(const {action:a,message,part} of errors){
       if(a.workflow!==workflow || a.stage && a.stage!==panel?.s)continue;
       const field=part==='result'?'#result':part?.startsWith('skill:')?'[data-when]':fieldSelector(a);
-      const el=part && part!==panel?.part?[...side.querySelectorAll('[data-act=part]')].find(b=>b.dataset.arg===part)
-        :side.querySelector(field)??side.querySelector('.part-card fieldset');
+      const closed=part && part!==panel?.part;
+      const metadata=closed && (part==='title' || part==='describe');
+      const target=part==='gate'?side.querySelector('[data-gate],[data-act=ask]'):
+        closed?[...side.querySelectorAll('[data-act=part]')].find(b=>b.dataset.arg===part):side.querySelector(field);
+      const el=metadata?side.querySelector('.phead'):target??side.querySelector(closed?'.phead':'.part-card fieldset');
       if(el){
+        const mark=target??(metadata && side.querySelector('[data-arg=menu]'));
+        if(mark)mark.setAttribute('aria-invalid','true');
         const note=doc.createElement('p');note.className='bad field-error';note.role='status';note.textContent=message;
         (el.closest('label')??el).after(note);
       }
@@ -597,7 +617,11 @@ export function mountWorkflowEditor(element, host) {
     }
     else if(act==='person'||act==='unsource'){
       if(arg && arg!=='person'){const [f,stage]=arg.split('/');add(T('Who opens a card here'),[{kind:'unlink',workflow:f,stage}]);}
-      else add(T('Who opens a card here'),[{kind:'openers',workflow,from:act==='person'?[...flow.from,'person']:flow.from.filter(v=>v!=='person')}]);return;
+      else {
+        const from=cardOpeners(flow);
+        add(T('Who opens a card here'),[{kind:'openers',workflow,from:act==='person'?[...from,'person']:from.filter(v=>v!=='person')}]);
+      }
+      return;
     }
     else if(act==='mine'){delete entries[Number(arg)].conflict;}
     else if(act==='undo'){confirmUndo=Number(arg);}

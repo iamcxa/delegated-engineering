@@ -1,4 +1,4 @@
-import {openPart} from './step-controls.mjs';
+import {part,openPart} from './step-controls.mjs';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -18,7 +18,10 @@ async function mount(browser,{locale,theme,editor,pages=real,canEdit=true}) {
     URL.revokeObjectURL(url);
     document.body.style.cssText='height:100vh;margin:0';
     mountWorkflowEditor(document.body,{kind:'paseo',language:navigator.language,canEdit,
-      snapshot:{pages,version:'1'}});
+      snapshot:{pages,version:'1'},save:async request=>{
+        window.request=request;
+        return {status:'saved',current:{pages:{...pages,...request.pages},version:'2'}};
+      }});
   },{bundle,pages,canEdit});
   return page;
 }
@@ -130,6 +133,7 @@ export async function walkResultHelp({browser,check,editor,out}) {
       await shot('waiting');
     } finally { await page.close(); }
 
+    await checkStepDetails({browser,locale,canEdit,editor,check,name});
     const path = 'docs/plan/README.md';
     const plan = real[path].replace('name: cut','name: cut\n      calls: docs\n      wait: true')
       .replace('name: try','name: try\n      calls: docs\n      wait: true')
@@ -175,4 +179,82 @@ export async function walkFirstResult({browser,check,editor}) {
       check(await f.locator('[data-result]').count()===0 && await f.locator('.phase:last-of-type [data-arg=done]').count()===1 && await f.locator('[data-arg^="route:"]').count()===0 && await act('save').isDisabled(),locale+' undo removes both routes together');
     } finally {await page.close();}
   }
+}
+
+async function checkStepDetails({browser,locale,canEdit,editor,check,name}) {
+  const zh=locale==='zh-TW', pages={...real};
+  const passed=zh?'通過':'Passed', rejected=zh?'沒通過':'Not passed';
+  const change=(flow,pattern,text)=>{
+    const path='docs/'+flow+'/README.md';
+    pages[path]=real[path].replace(pattern,text);
+  };
+  change('plan','stages:',`on:
+  workflow_dispatch: {}
+  workflow_call:
+    from:
+      - flow: dev
+        step: build
+      - review/repair
+  schedule:
+    - name: nightly
+      cron: "5 0 * * *"
+stages:
+  transitions:
+    - from: intent
+      to: cut
+      label: PASSED
+    - from: intent
+      to: try
+      label: "${passed}"
+    - from: cut
+      to: intent
+      label: REJECTED
+    - from: cut
+      to: try
+      label: "${rejected}"`);
+  pages['docs/plan/README.md']=pages['docs/plan/README.md'].replace(/^input-from:.*\n/m,'');
+  for(const target of ['review','council'])change(target,'stages:','inputs:\n  topic: {}\nstages:');
+  const page=await mount(browser,{locale,theme:zh?'dark':'light',canEdit,editor,pages});
+  const f=page.frameLocator('iframe'), side=f.locator('.side');
+  const step=id=>f.locator('.node[data-arg="'+id+'"]').click();
+  const flow=id=>f.locator('#flow').selectOption(id);
+  try {
+    await step('intent');
+    const source=await side.locator('.predecessor').innerText();
+    const openers=[zh?'人':'person','Development workflow','Review workflow',zh?'排程':'Schedule','nightly','5 0 * * *'];
+    check(source===await f.locator('[data-act=start] .dim').textContent() && openers.every(word=>source.includes(word)),name+' manual, workflow and scheduled openers without input-from');
+    await f.locator('[data-act=start]').click();
+    const start=await side.innerText();
+    check(openers.every(word=>start.includes(word)) && start.includes('build') && start.includes('repair'),name+' Start lists opener steps and schedule');
+    for(const [id,key,label] of [['intent','PASSED',passed],['cut','REJECTED',rejected]]){
+      await step(id);
+      const labels=await f.locator('.draw .lbl').allTextContents();
+      check((await part(f,'route:'+key).innerText()).startsWith(key+' ') &&
+        (await part(f,'route:'+label).innerText()).startsWith(label+' ') && [key,label].every(word=>labels.includes(word)),
+        name+' preserves distinct '+key+' and '+label+' on the step and diagram');
+    }
+    await step('try');
+    const detail=key=>part(f,key).locator('small').allTextContents();
+    check((await detail('route:REJECTED')).includes(zh?'最多 2 次，再不行就問我':'Up to 2 times, then ask me'),name+' plan/try shows the last return action');
+    await flow('docs');await step('verify');
+    check((await detail('route:REJECTED')).includes(zh?'這一步的退回次數沒有上限。':'This return has no limit.'),name+' docs/verify has unlimited returns');
+    await flow('dev');await step('review');
+    check((await detail('link')).includes(zh?'會等結果':'waits for the result'),name+' closed hand-off waits');
+    if(canEdit){
+      await openPart(f,'link');
+      const given=f.locator('[data-give=topic]');
+      await given.fill('OLDDRAFT');
+      await f.locator('#step-link').selectOption('council');
+      check(await given.inputValue()==='' && await f.locator('#step-link').inputValue()==='council',name+' shared input is cleared on a target change');
+      await given.fill('NEW');
+      await openPart(f,'how');await openPart(f,'link');
+      check(await given.inputValue()==='NEW' && await f.locator('#step-link').inputValue()==='council' && !await side.locator('.field-error').count(),name+' edits now belong to the new target');
+      await f.locator('#wait').uncheck();
+      await openPart(f,'link');
+      check((await detail('link')).includes(zh?'不等結果':'does not wait'),name+' closed hand-off does not wait');
+      await f.locator('[data-act=save]').click();
+      const saved=await page.evaluate(()=>window.request.pages['docs/dev/README.md']);
+      check(saved.includes('topic: "NEW"') && !saved.includes('OLDDRAFT'),name+' the page sent to save holds only the new input');
+    }
+  } finally {await page.close();}
 }
