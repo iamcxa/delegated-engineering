@@ -25,7 +25,7 @@ A bare restatement can repeat the requested outcome while leaving a missed check
 
 [PROTOCOL 4](../../PROTOCOL.md#understanding-first) sets three moments for the two answers. The first officer gives them in the restatement of the instruction, before the Captain signs, and when the task closes. The second answer can include completed work that still needs to be put to the Captain. The first officer says when either check finds nothing. The Captain still confirms the understanding before work starts or is handed on.
 
-The [plan's signing package](../../workflows/plan/workflow/README.md#try) counts both answers within its three to five short PR FAQ answers. Related topics share an answer to make room. The FAQ covers what starts, cost, choices signing closes off, reversibility and risks. The [development page](../../workflows/dev/workflow/README.md) puts the answers in the scope question when one is asked and in the closing message the first officer sends after the last merge and its checks, including any walk, before learning starts. The [development skill](../../workflows/dev/skills/dev/SKILL.md) points to that message.
+The [plan's signing package](../../workflows/plan/workflow/README.md#try) counts both answers within its five short PR FAQ answers. Related topics share an answer to make room. The FAQ covers what starts, cost, choices signing closes off, reversibility and risks. The [development page](../../workflows/dev/workflow/README.md) puts the answers in the scope question when one is asked and in the closing message the first officer sends after the last merge and its checks, including any walk, before learning starts. The [development skill](../../workflows/dev/skills/dev/SKILL.md) points to that message.
 
 ## Consequences
 
