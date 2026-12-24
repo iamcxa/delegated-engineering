@@ -216,5 +216,3 @@ else
   fi
 fi
 paseo plugin logs "$panel" | tail -n 3
-
-exit 0

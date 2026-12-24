@@ -30,7 +30,7 @@ stages:
 
 # Learning workflow
 
-A repository adopts this file as `docs/learn/README.md`. One change is one smallest change of how the work is done: one line of a skill, a workflow page or PROTOCOL.md added, changed or removed. It starts from entries of the project's `LEARNING.md`, which development tasks without an anchor write at their `learn` stage, from a debrief over named days, or from the learning run, and it ends kept or reverted on a number. What binds: PROTOCOL.md at the plugin root.
+A repository adopts this file as `docs/learn/README.md`. One change is one smallest change of how the work is done: one line of a skill, a workflow page or PROTOCOL.md added, changed or removed. It starts from entries of the project's `LEARNING.md`, which development tasks without an anchor write at their `learn` stage, from a debrief over named days, or from the learning run, and it ends kept or reverted. What binds: PROTOCOL.md at the plugin root.
 
 The loop: a plan is cut into tasks; a task is built, verified and recorded; records become a change; an accepted change is itself planned and built like any other work, and the next plans and tasks run under it.
 

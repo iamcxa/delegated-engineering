@@ -8,7 +8,7 @@ Accepted
 
 ## Context
 
-On December 24, 34 learning proposals were waiting. The oldest had been open since December 7. Session-start notices pointed out waiting cards but did not give them decisions. The last nightly digest was dated December 12.
+Learning proposals were piling up undecided. Session-start notices pointed out waiting cards but did not give them decisions, and the nightly pass had stopped producing digests.
 
 ## Decision
 
