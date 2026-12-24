@@ -23,8 +23,8 @@ ADR 0018 keeps the editor and document writer in one shared core. Review's local
 **Protects:**
 - `.github/workflows/release-please.yml` — the editor release checks and publishes the package from the released commit.
 
-Release Please versions the editor package separately from the plugin. The npm publish job uses GitHub's identity for trusted publishing. Review's local preview takes its editor, writer and types from that package, with storage and permission checks in Review.
+Release Please tracks the npm version separately. An editor feature or fix also releases the plugin because the plugin runs the shared core. The first approved npm version is published by hand from the reviewed commit. Later npm releases use GitHub's identity for trusted publishing. Review's local preview takes its editor, writer and types from that package, with storage and permission checks in Review.
 
 ## Consequences
 
-Hosts can install an archive locally and upgrade by choosing a newer version. The first public publish and the package's public name require separate approval. The editor's npm release has its own tag. The plugin's existing release tags continue to drive the stable branch.
+Hosts can install an archive locally and upgrade by choosing a newer version. The first public publish and the package's public name require separate approval. Automated editor releases have their own tags. The plugin's existing release tags continue to drive the stable branch.

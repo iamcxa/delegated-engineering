@@ -7,7 +7,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "exclude-paths": ["docs/dev", "workflow-core"],
+      "exclude-paths": ["docs/dev"],
       "extra-files": [
         { "type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version" },
@@ -17,8 +17,7 @@
     "workflow-core": {
       "release-type": "node",
       "component": "workflow-editor",
-      "include-component-in-tag": true,
-      "initial-version": "0.1.0"
+      "include-component-in-tag": true
     }
   }
 }
