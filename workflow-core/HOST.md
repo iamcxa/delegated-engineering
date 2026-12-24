@@ -2,13 +2,13 @@
 
 Review is a web app where people read and comment on a briefing in a shared workspace called a Room.
 
-Both web hosts import `mountWorkflowEditor(element, host)` from `dist/editor.mjs`. The element gives the screen its available width and height. Mount once per project or briefing. Call the returned `destroy()` when leaving. The screen owns its draft, selection, problems and conflict choices. See [the TypeScript interface](editor/host.ts).
+Web hosts import `mountWorkflowEditor(element, host)` from the [editor package](README.md). Paseo uses the bundled editor from its own plugin tree. The element gives the screen its available width and height. Mount once per project or briefing. Call the returned `destroy()` when leaving. The screen owns its draft, selection, problems and conflict choices. See [the TypeScript interface](editor/host.ts).
 
 Supply original UTF-8 page strings keyed by `docs/<workflow>/README.md`. Null denotes an absent page. The version is an opaque host token. Review supplies English, its permission, the previous version and step-addressed feedback. Paseo supplies system language and optional card totals by workflow and step. End states come from the pages.
 
 On Save the screen sends its original snapshot, ordered actions and all changed pages. Review stores those changed pages together against the base version. Paseo applies the actions against the original page digests. On success return the complete new snapshot. Return stale with the latest complete snapshot if the base changed, or refused with a reason. A thrown error leaves the draft pending and requires a fresh read before retry. Feedback carries its own workflow, optional step and version.
 
-Import `batch` from `dist/writer.mjs` for the browser writer. Pass {pages, actions}. It returns {pages} containing only changed page texts, or throws the same indexed refusal as the CLI writer. It performs no I/O. The same module exports `problems(pages, workflow)`, which returns a list of issues with `path`, `code` and optional details such as `stage` or `target`, including `unreadable-page` for a missing or unreadable page.
+Import `batch` from the package’s `/writer` entry for the browser writer. Pass {pages, actions}. It returns {pages} containing only changed page texts, or throws the same indexed refusal as the CLI writer. It performs no I/O. The same module exports `problems(pages, workflow)`, which returns a list of issues with `path`, `code` and optional details such as `stage` or `target`, including `unreadable-page` for a missing or unreadable page.
 
 Call the mounted handle’s synchronous `pending()` before leaving a Room. It reports draft edits, unsent feedback and a save or feedback submission in progress.
 

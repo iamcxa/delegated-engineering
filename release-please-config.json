@@ -7,12 +7,18 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "exclude-paths": ["docs/dev"],
+      "exclude-paths": ["docs/dev", "workflow-core"],
       "extra-files": [
         { "type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/marketplace.json", "jsonpath": "$.plugins[?(@.name==\"delegated-engineering\")].version" }
       ]
+    },
+    "workflow-core": {
+      "release-type": "node",
+      "component": "workflow-editor",
+      "include-component-in-tag": true,
+      "initial-version": "0.1.0"
     }
   }
 }

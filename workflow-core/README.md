@@ -1,52 +1,150 @@
-# workflow-core
+# Workflow editor
 
-Paseo shares the workflow editor with Review, a web app where people read and comment on a briefing in a workspace called a Room. The same editor opens read-only in the standalone HTML page that `de flow view` creates. All three use the same workflow page reader.
+Embed a visual editor for workflow README files in a web page. Give it Markdown for one or more workflows. It returns edited Markdown when someone saves. A workflow README lists stages in its front matter and describes each stage in a Markdown section. Your product owns the files, permissions and storage.
+
+## Install
+
+From your project, or from an empty folder for the example below, run:
 
 ```sh
-de flow view dev                     # writes one self-contained HTML page and opens it
-de flow view dev --no-open --out dev.html
+npm install spacedock-workflow-editor@0.1.0
 ```
 
-The browser page is read-only. Select a step to see its instructions, results and return destination. To change a workflow, use the Paseo editor or run `de flow` commands in the project. The page follows the browser’s colour preference.
+With a local archive, run `npm install ./spacedock-workflow-editor-0.1.0.tgz` from the folder containing it. The package has no runtime dependencies and runs no install scripts. In a project with a bundler, import `mountWorkflowEditor` by package name. The browser-only example uses an import map to resolve that same name.
 
-## Output of `de flow show --json`
+## Try it
 
-The command lists workflows under `workflows`. Naming a workflow adds `schema`, and `--keep-going` adds `unreadable`.
+**1.** Save this as `article.md`:
 
+```markdown
+---
+commissioned-by: spacedock@0.1
+entity-type: article
+entity-label: article
+id-style: slug
+stages:
+  defaults:
+    worktree: false
+    concurrency: 2
+  states:
+    - name: outline
+      initial: true
+    - name: draft
+    - name: edit
+      feedback-to: draft
+      rounds: 3
+      fresh: true
+    - name: published
+      terminal: true
+---
+
+# Article workflow
+
+One article moves from an outline to publication.
+
+## Stages
+
+### `outline`
+
+Agree what the article says and who it is for.
+
+- **Inputs:** a topic and the reader it serves.
+- **Outputs:** an outline with one claim per section.
+- **Good:** each section answers one question the reader has.
+- **Bad:** a list of topics with no claim.
+
+### `draft`
+
+Write the full article from the outline.
+
+- **Inputs:** the approved outline.
+- **Outputs:** a complete draft.
+- **Good:** the first paragraph gives the answer.
+- **Bad:** claims with no source.
+
+### `edit`
+
+Check the draft against the outline and its sources.
+
+- **Inputs:** the draft.
+- **Outputs:** a verdict, with each fault quoted.
+- **Good:** every claim was checked.
+- **Bad:** comments on style only.
+
+### `published`
+
+The article is live.
 ```
-{ "schema": 1, "workflows": [ <workflow> ], "unreadable"?: [{ "path", "line" }] }
+
+**2.** Save this as `index.html`, run `python3 -m http.server 8000 --bind 127.0.0.1`, and open `http://127.0.0.1:8000`:
+
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow editor</title>
+<script type="importmap">
+  {"imports":{"spacedock-workflow-editor":"./node_modules/spacedock-workflow-editor/dist/editor.mjs"}}
+</script>
+<style>html, body { margin: 0; height: 100% } #editor { height: 100vh }</style>
+<div id="editor"></div>
+<script type="module">
+  import { mountWorkflowEditor } from 'spacedock-workflow-editor';
+
+  const path = 'docs/article/README.md';
+  const text = await (await fetch('./article.md')).text();
+  let current = { version: '1', pages: { [path]: text } };
+
+  const editor = mountWorkflowEditor(document.querySelector('#editor'), {
+    kind: 'paseo',
+    language: 'en',
+    canEdit: true,
+    draftKey: 'article-demo',
+    snapshot: current,
+
+    async loadSkills() {
+      return {
+        complete: true,
+        skills: [{ name: 'fact-check', description: 'Checks each claim against its source.', source: 'project' }],
+      };
+    },
+
+    async reload() { return current; },
+
+    async save({ base, pages }) {
+      if (base.version !== current.version) return { status: 'stale', current };
+      current = { version: String(Number(current.version) + 1), pages: { ...current.pages, ...pages } };
+      console.log(current.pages[path]);
+      return { status: 'saved', current };
+    },
+  });
+
+  // Call editor.destroy() when your app removes the editor.
+  window.addEventListener('beforeunload', event => { if (editor.pending()) event.preventDefault(); });
+</script>
+</html>
 ```
 
-`schema` is `SHOW_SCHEMA` in `bin/de_flow.py` and `SCHEMA` in `browser/schema.js`. `readShown` refuses any other value.
+Open the `draft` step, change the text under **Good**, and press **Save to file**. The new `README.md` appears in the browser console with only that line changed.
 
-The browser page from `de flow view <name>` reads `pages`, a map from each workflow’s README path to its original text. It opens the named workflow and includes the others so you can inspect both sides of a hand-off.
+The example keeps its changes in memory until you reload the page.
 
-A workflow: `name`, `path`, `stages`, `lines` and, when its page states them, `description`, `input-carries`, `input-from`, `output-results`, `output-hands-back`, `load`, `on`, `inputs`, `outputs`, `defaults`, `end` (`{ good, bad: [{ when, at, resume }] }`).
-A stage: `name` and, when stated, `title`, `description`, `skills` (a name or `{ skill, if }`), `if`, `gate`, `fresh`, `worktree`, `initial`, `terminal`, `feedback-to`, `rounds`, `on-limit`, `tell`, `calls`, `wait`, `on-result`, `results`, `with`, `steps`.
-A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a transition, `label`.
-At compile time, `sameTypes` in `paseo-plugin/shared/flow.ts` compares the plugin’s Zod schemas with the types in `src/types.ts`. For `FlowReadResult`, it compares only the `shown` state.
+## Connect it to your product
 
-## Editor actions
+Mount once inside an element with an explicit height. Allow about 760 px for the desktop layout. Use `kind: 'paseo'` with `language: 'en'` for the plain English view. Set `canEdit: false` for a read-only view. Call `destroy()` when your app removes the editor. Use `pending()` before navigation to check for unsaved work or requests in flight.
 
-The editor previews changes with the shared writer. Paseo saves the ordered actions with `de flow apply`, which checks the original page digests before writing. Run `de flow apply --help` for the request format and the corresponding commands.
+- **Load.** Supply the original UTF-8 source in `snapshot.pages` under keys like `docs/article/README.md`, regardless of where you store it. Use `null` for an absent page. The version token can be any string your server uses to identify the complete snapshot. Use a stable `draftKey` per project to offer to restore unsaved edits after navigation.
+- **Save.** Check permission and compare the base version on your server before writing. `save({ base, actions, pages })` receives the original snapshot, the ordered editing actions and the new text for each changed page. Apply the changes together and return `{ status: 'saved', current }` with the new complete snapshot.
+- **Stale save.** If someone saved first, return `{ status: 'stale', current }` with the latest complete snapshot. The editor keeps the draft and asks the reader to choose when edits conflict.
+- **Refused save.** Return `{ status: 'refused', kind: 'locked', reason: '…' }` when your host refuses a write. In the plain view, the reader sees the wording for known codes such as `locked`. The host's own `reason` is hidden in that view.
+- **Failed request.** Throw when you cannot confirm the outcome. The editor keeps the draft and calls `reload()` for a fresh complete snapshot before another write.
+- **Skills.** Optionally supply `loadSkills()` with names, descriptions and sources. Set `complete: true` only if all relevant sources were readable. Without a catalog, readers can pick a name the pages already use or type one. The editor saves the name and any usage text in the README. Your product holds the skill files.
 
-## Document writer
+The package exports TypeScript types such as `EditorHost`, `Snapshot`, `SaveRequest`, `SaveReply` and `SkillCatalog`. The ESM subpath `spacedock-workflow-editor/writer` works without a browser. Use `batch({ pages, actions })` to apply the ordered actions without I/O, `read({ path, text })` to parse a workflow, and `problems(pages, workflow)` to list issues. A refused batch throws with its zero-based action index.
 
-Run `node workflow-core/writer/cli.mjs` with Node.js 20.19.6 or later. It reads one JSON request on stdin. Supply `pages` keyed by project-relative workflow README paths, with each value its UTF-8 text or null for an absent page, and an ordered `actions` array. It returns a JSON object containing only changed entries under `pages`. A refused action exits 2, reports its zero-based index on stderr and leaves stdout empty. The module entry point is `batch({pages, actions})` in `writer/actions.mjs`. Its adjacent declaration describes the actions. `changedPages(before, after)` compares exact texts. `read({path, text})` in `writer/document.mjs` builds the model, and `problems(pages, workflow)` in `writer/problems.mjs` lists structural and hand-off issues for the supplied pages. Storage and permissions belong to the host. No installation step or third-party dependency is needed.
+## Limits and updates
 
-Run `npm ci --prefix workflow-core` before rebuilding the browser bundle. The skill picker uses the YAML parser at build time to read SKILL.md front matter.
+Your product supplies storage and any export of skill files. The editor does not run workflow steps or offer custom colours, fonts or button labels. Its public API consists of the two documented entry points and their types.
 
-## Files
-
-- `editor/screen.mjs` mounts the editor. The host supplies workflow pages and decides whether they can be edited.
-- `browser/standalone.tsx` mounts the same screen in read-only mode with the README texts embedded by `de flow view`.
-- `src/` includes the listing parser, types and earlier viewer and session used by tests.
-- `dist/viewer.js` bundles the standalone entry point and the shared editor. Run `DE_VIEW_DEPS=<folder with esbuild, react, react-dom, react-native-web> node build.mjs` to rebuild the browser bundles. The build records their source hash in `dist/viewer.sources.sha256`.
-
-Run `node workflow-core/build.mjs` from the repository root to package `src/` in `paseo-plugin/shared/workflow-core/`. The adjacent hash records those files. Run the same command with `--check` to detect drift without writing. Set `DE_VIEW_DEPS` to rebuild the browser bundle as well.
-
-## Tests
-
-Run `npm test` here for the writer, the shared editor and bundle freshness. `test/commands.test.js` compares each action in the catalogue with its command and replays the batch through `de flow apply`. The earlier viewer’s menu and command checks remain in `test/cli-agrees.test.js`. The browser walk in `../paseo-plugin/preview/accept-flow.mjs` exercises the current editor and the read-only HTML page.
-
-The existing `plugin` CI job runs the writer tests, including version 5 decisions and whole-page fingerprints for LF, CRLF and missing final newlines. To regenerate the matrix fingerprints, unpack commit `fbec6f5a6032ff4733da82b2006eca2975a2aeb6` of this repository into a scratch directory. Run `node workflow-core/test/legacy-replay.mjs --record <unpacked directory>` from the current checkout and compare stdout with `workflow-core/test/legacy-v5.json`. The fixture generator uses local example pages and needs no network access. The Python unit shards exercise the CLI, publication failures and retry against real files.
+Before 1.0, patch releases aim to preserve the public API within a minor version. Minor releases may change it. Pin an exact version if you want to review every update before accepting it. To upgrade, install the new version in the same project.

@@ -22,11 +22,11 @@ Claude Code uses the plugin's version to detect an update. Adopters need a stabl
 
 **Protects:**
 - `.github/workflows/next.yml` — green main builds publish the stamped edge version.
-- `.github/workflows/release-please.yml` — stable advances to the tag of a created release.
+- `.github/workflows/release-please.yml` — stable advances to the tag of a created plugin release.
 
 `de-edge` follows `next`. Unit tests and the offline behaviour check run on the same main commit before publication. The publisher takes its tree from that commit, stamps the two Claude manifests and uses the previous stamp as an additional parent so each publish fast-forwards. It skips a commit when the published main commit already contains it.
 
-`de-next` follows `stable`. The daily release process advances this branch to the published tag. Installers choose stable by default and choose edge with `DE_CHANNEL=edge`. Edge versions sort after the preceding stable release and before the corresponding plain version.
+`de-next` follows `stable`. The daily release process advances this branch to the published plugin tag. Installers choose stable by default and choose edge with `DE_CHANNEL=edge`. Edge versions sort after the preceding stable release and before the corresponding plain version.
 
 ## Consequences
 
