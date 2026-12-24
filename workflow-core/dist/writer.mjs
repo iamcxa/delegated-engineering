@@ -1124,5 +1124,6 @@ function batch({ pages, actions }, onKeptRoute) {
 export {
   batch,
   changedPages,
-  problems
+  problems,
+  read
 };

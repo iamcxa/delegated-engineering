@@ -1,4 +1,4 @@
-import type { FlowAction as EditorAction } from '../src/types.ts';
+import type { FlowAction as EditorAction } from '../src/types.js';
 
 type Step = { workflow: string; stage: string };
 export type FlowAction =

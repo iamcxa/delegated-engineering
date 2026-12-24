@@ -1,10 +1,38 @@
 {
-  "private": true,
+  "name": "spacedock-workflow-editor",
+  "version": "0.1.0",
+  "description": "Embed a workflow README editor in a web application.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iamcxa/delegated-engineering.git",
+    "directory": "workflow-core"
+  },
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/editor.d.mts",
+      "import": "./dist/editor.mjs"
+    },
+    "./writer": {
+      "types": "./dist/writer.d.mts",
+      "import": "./dist/writer.mjs"
+    }
+  },
+  "files": [
+    "dist/editor.mjs",
+    "dist/editor.d.mts",
+    "dist/writer.mjs",
+    "dist/writer.d.mts",
+    "dist/types/",
+    "LICENSE-yaml"
+  ],
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:types": "node build-package-types.mjs"
   },
   "devDependencies": {
+    "typescript": "5.9.3",
     "yaml": "2.9.1"
   }
 }

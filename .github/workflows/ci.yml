@@ -222,7 +222,9 @@ jobs:
           npm ci --prefix paseo-plugin
           npm test --prefix paseo-plugin
           npm run typecheck --prefix paseo-plugin
+          npm ci --prefix workflow-core
           npm test --prefix workflow-core
+          npm run build:types --prefix workflow-core -- --check
           node workflow-core/build.mjs --check
   panes:
     needs: changes
