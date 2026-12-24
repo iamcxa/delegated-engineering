@@ -8,6 +8,8 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:verify`
 
+For `whole`, follow [verify](../../workflow/README.md#verify) and use the named branch commit as the head in step 1. For `piece <n>`, use the [three checks](../../workflow/README.md#review) in place of steps 2–5. Apply `--require` to the piece carrying the ADR. Include the task slug for the review card's `task:`. Without either instruction, follow the full procedure below.
+
 When the card reserves a number or the task changes the database or adds an ADR file, run the candidate check in `delegated-engineering:number-guards`. Run `python3 <package>/extensions/adr/scripts/adr_lint.py <adr folder> --since <base>`; for an owed ADR add `--require <number>`. A missing owed ADR or build report ADR line returns to build; exit 1 returns to build and exit 2 is not a pass. Report no ADR folder as not applicable only when none is owed.
 
 1. Confirm the head you were told to check is the head of the pull request; say so with its id.

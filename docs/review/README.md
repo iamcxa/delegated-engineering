@@ -7,7 +7,7 @@ entity-label-plural: reviews
 trunk: main
 extensions: [progress]
 state: .spacedock-state
-generated-from: delegated-engineering@0.8.0
+generated-from: delegated-engineering@0.12.0
 input-carries: ["title", "pr"]
 input-from: ["dev/review", "person"]
 output-results: ["PASSED", "REJECTED"]
@@ -67,6 +67,10 @@ A finding with no quoted line or comment is dropped.
 ### `intake`
 
 The first officer pins what is reviewed.
+
+<!-- see docs/adr/0022-one-task-for-the-checked-whole.md -->
+
+For a piece on a task's cut list, name that task in `task:` and skip the no-task check for a small change.
 
 - **Outputs:** `repository`, `pr` and `head` read fresh from the host; the comments already on the pull request added to `## Findings` (`scripts/pr_comments.py`), each marked with whether it was written on this head.
 - **Bad:** a head taken from someone's report.
