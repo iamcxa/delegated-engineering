@@ -17,8 +17,8 @@ Use each reserved number from the card's `## Number guards`. For an owed ADR, wr
 3. Write tests under rule 1 of the review workflow page's "Rules of a round". Build the whole outcome on the task branch. On a return, pick the branch under **Returns** in the [development page](../../workflow/README.md#build). Run the proof named in the scope and paste its real output into your report. When the scope carries a generated-contract line, run its search before pushing and leave nothing it finds except the uses the scope names. Commit before checking the range.
 4. From the repository root, run `${CLAUDE_PLUGIN_ROOT}/bin/de check tests <branch-point>..<head>` on the pull request range from its branch point with the base branch before opening it; a refusal identifies a test matching page words, an error sentence or printed text, so replace it with an assertion on program behavior (exit status, parsed data or a file effect), or for printed text compared by another program add a `reader:` marker, following rule 1 of the review workflow page’s "Rules of a round".
 5. Follow the development page for this round:
-   - For a piece you were sent to make, push its branch and open a Draft against main.
-   - For a finding after the last merge of a cut, push the fix branch and report its exact commit.
+   - For a piece made at the cut, push its branch and open a Draft against main.
+   - For a fix after the last merge of a cut, use its own `Piece:` line. Push its branch, open a Draft against main and report its exact commit.
    - If the pull request is already open, push the fixes to it and report back.
    - Otherwise, if a try is owed and the card has no `Captain tried:` line, push and report the exact commit. Open no pull request.
    - If opening a single Draft after his yes, use the commit on that line without another commit. If no try is owed, push and open the Draft after the first build.

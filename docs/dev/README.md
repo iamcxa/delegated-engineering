@@ -132,7 +132,7 @@ A rejection returns to `build` without asking him and adds one to `returns`. The
 
 List on the task card each difference from the checked whole added at the cut or made to fix a finding. If the Captain would see a change made at the cut, have him try the checked piece and say yes before it merges.
 
-The first officer sends the task's builder to make each piece on its own branch from the start on its `Piece:` line. The builder takes only that piece's part of the checked whole and its listed differences. The builder opens the piece as a Draft against main. If it starts from another piece, wait until that piece is open or merged before opening the Draft. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
+The first officer sends the task's builder to make each piece on its own branch from the start on its `Piece:` line. The builder takes only that piece's part of the checked whole and its listed differences. The builder opens the piece as a Draft against main. If it starts from another piece, wait until that piece is open or merged before opening the Draft. Merge a piece that starts from another piece only after that other piece has merged. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
 
 1. It matches its part of the checked whole plus the differences listed on the card. Walk each listed difference and reuse the whole's walks for equal parts.
 2. It works without later pieces. Its pages promise nothing that needs them.
