@@ -152,7 +152,7 @@ def approve_progress(root, card, slug, ask, answer, reason):
     if last.get("application", {}).get("state") == "pending":
         resolution = last.get("resolution") or {}
         if resolution.get("decision") != "approve" or resolution.get("conn") != {"source": source, "quote": quote}:
-            raise ValueError(f"{slug}: pending gate does not match the Progress approval")
+            raise ValueError("pending gate does not match the Progress approval")
         state_command(root, "gate", "consume", slug)
         return
     state_command(root, "gate", "prepare", slug, "--question", ask["question"],
