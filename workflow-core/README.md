@@ -7,10 +7,10 @@ Embed a visual editor for workflow README files in a web page. Give it Markdown 
 From your project, or from an empty folder for the example below, run:
 
 ```sh
-npm install spacedock-workflow-editor@0.1.0
+npm install spacedock-workflow-editor
 ```
 
-From your project, run `npm install /path/to/spacedock-workflow-editor-0.1.0.tgz` with the archive’s actual path. The package has no runtime dependencies and runs no install scripts. In a project with a bundler, import `mountWorkflowEditor` by package name. The browser-only example uses an import map to resolve that same name.
+From your project, run `npm install /path/to/editor-archive.tgz` using the actual path and filename of the archive. The package has no runtime dependencies and runs no install scripts. In a project with a bundler, import `mountWorkflowEditor` by package name. The browser-only example uses an import map to resolve that same name.
 
 ## Try it
 

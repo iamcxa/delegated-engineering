@@ -4,6 +4,11 @@ import type { Pages } from './types/writer/actions.mjs';
 export type { FlowWorkflow } from './types/src/types.js';
 export { batch, changedPages, type FlowAction, type Pages } from './types/writer/actions.mjs';
 
+export type BatchRefusal = Error & {
+  index: number;
+  kind: 'line-break' | 'no-line' | 'forward' | 'taken' | 'gone' | 'clauses' | 'other';
+};
+
 export type WorkflowProblem =
   | { path: string; code: 'unreadable-page' }
   | { path: string; code: 'section' | 'hand-text' | 'unexpected-results'; stage: string }

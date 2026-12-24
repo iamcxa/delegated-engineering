@@ -17,7 +17,8 @@
     "workflow-core": {
       "release-type": "node",
       "component": "workflow-editor",
-      "include-component-in-tag": true
+      "include-component-in-tag": true,
+      "bump-minor-pre-major": true
     }
   }
 }

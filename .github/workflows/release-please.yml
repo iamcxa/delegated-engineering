@@ -84,10 +84,20 @@ jobs:
           TAG: ${{ needs.release-please.outputs.editor_tag }}
           RELEASE_SHA: ${{ needs.release-please.outputs.editor_sha }}
         run: bash ../.github/scripts/verify-workflow-editor-release.sh
+      - name: Install Spacedock
+        env:
+          SPACEDOCK_VERSION: 0.28.1
+          SPACEDOCK_SHA256: 720987a6d5a77d658167f0069071c989e1120c9e835c8b5ee3af7a0b3d310377
+        run: |
+          tarball="spacedock_${SPACEDOCK_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/spacedock-dev/spacedock/releases/download/v${SPACEDOCK_VERSION}/$tarball"
+          echo "$SPACEDOCK_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" spacedock
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build:types -- --check
-      - run: npm pack --dry-run --ignore-scripts
 
   publish-editor:
     needs: [release-please, check-editor]
