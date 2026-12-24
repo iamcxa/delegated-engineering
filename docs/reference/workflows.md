@@ -9,6 +9,7 @@ claims:
   - watcher/skills/watcher/SKILL.md
   - skills/design-align/SKILL.md
   - skills/design-director/SKILL.md
+  - skills/design-director/review-brief.md
   - agents/design-director.md
 ---
 
@@ -96,6 +97,8 @@ ADR 0002 sets the shape of a workflow: one engage skill named after the workflow
 | `council` | `council-member` |
 
 Beside the five: `delegated-engineering:watcher` (`watcher/skills/watcher/SKILL.md`) registers and verifies a Paseo watch, and `design-director` (`skills/design-director/SKILL.md`, agent in `agents/design-director.md`) reviews the pictures of a task whose surfaces include a screen. Neither holds a gate. `workflows/dev/_mods/triage.md` is a Spacedock mod that asks for a triage (`delegated-engineering:triage`, `workflows/dev/skills/triage/SKILL.md`) when an open card is not in the last report; only that mod names the skill.
+
+`design-align` records `First look:` on the calling card before a wireframe or mock-up is drawn and passes it in `UI proposal:` for pass 1a. The [review brief](../../skills/design-director/review-brief.md) records order, gap measurements and proximity in `first_glance:` for passes 1a and 2a. A failed check is MAJOR in 1a. Pass 2a records observations without findings from these rules and checks the built screen against the approved boards.
 
 ## Checks
 
