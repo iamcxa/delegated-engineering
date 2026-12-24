@@ -34,7 +34,7 @@ stages:
     worktree: false
   states:
     - name: intent
-      description: "The first officer restates what he wants and asks until aligned."
+      description: "The first officer restates the request under PROTOCOL 4 and asks until aligned."
       skills: ["delegated-engineering:shape", "delegated-engineering:read-adr"]
       initial: true
     - name: cut
