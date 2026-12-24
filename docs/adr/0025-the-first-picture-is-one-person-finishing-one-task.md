@@ -12,7 +12,7 @@ The first picture of a screen placed the data there was, and what the screen was
 
 ## Decision
 
-**Words:** 「Q3 A」 to 「可以，照這份做」, and for the shape of the first picture 「Q1 A」 to 「一個人做完一件事」 — the Captain, 2026-12-24 and 2026-12-25
+**Words:** Captain, 2026-12-24 and 2026-12-25, chose one person finishing one task as the first picture, then approved the plan that states it (private decision record).
 
 **Options considered:**
 - one task for one person, clickable, as the first picture (chosen)
