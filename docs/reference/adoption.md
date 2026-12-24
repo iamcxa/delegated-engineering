@@ -106,7 +106,7 @@ An extension is a folder with an `EXTENSION.md` that says what it joins and how.
 | `anchor` | the dev `learn` stage and plan filing: the first officer writes `<slug>/learning.md` beside the card with `delegated-engineering:anchor`, no learn worker is dispatched, and the close checks of `scripts/learn.py` read that file; `de close <slug>` applies an anchored development task’s practice, proposes repeated pain and syncs its linked map before archiving; this repository lists it for `dev` and `plan` | none beyond the plugin; the checks run from Claude Code hooks |
 | `progress` | plan, dev, learn: mirrors cards to the Paseo Progress panel after each Bash call | `paseo-progress`, Claude Code hooks |
 | `product-map` | plan filing: draws plans and tasks on a Blueprint map | Node 22.13 or later, `npm ci` in `product-map/` |
-| `design-canvas` | plan `cut`: draws wireframes, then mock-ups with two or three options and identity toggles, on the Paseo Design canvas; before showing a design, `de check design-size` must print `ok`; no project lists it | the Paseo `design_create` tool |
+| `design-canvas` | plan `cut`: draws wireframes, then mock-ups with two or three options and identity toggles, on the Paseo Design canvas; the calling card holds `First look:` before either drawing; before showing a design, `de check design-size` must print `ok`; no project lists it | the Paseo `design_create` tool |
 
 ## Versions and release
 
