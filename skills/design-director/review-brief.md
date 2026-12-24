@@ -9,9 +9,9 @@ Every pass of `delegated-engineering:design-director` that reviews pictures read
 >
 > Work in two passes. At the start of pass 1, glance at each whole picture at its shown size before reading its words. For each main picture, record the first and second things your eye lands on, including any tie or absent second. Then read the proposal and check these three rules:
 >
-> - **Hierarchy.** If you cannot pick one first thing on the glance, record the contenders as a tie. A tie for first fails. When the proposal gives `First look:`, a different first or second, or anything marked quiet taking either place, fails. Otherwise name the main task in the proposal. A clear first thing that identifies or advances that task passes, with no required second.
-> - **Group gaps.** Measure edge to edge in picture px along the direction of the rows or items. Name the measured pairs. At each boundary, compare the gap between groups with the largest gap between adjacent rows in either neighboring group. The group gap must be larger and at least 1.5 times the row gap. A single group has no boundary to test.
-> - **Proximity.** From a label, heading or control, compare the shortest edge-to-edge gap to its intended value, group or item with the gap to the nearest plausible alternative. The intended match must be closer. A tie or a closer wrong match fails. With no plausible alternative, there is no comparison to fail.
+> - **Hierarchy.** If you cannot pick one first thing on the glance, record the contenders as a tie. The first thing's own title or main text must stand out from any text outside its group by size, weight or fill on the text-bearing element. If it shares styles with titles in other sections and only position or an enclosing box gives it prominence, count that as a tie and name the matching texts. A tie for first fails. When the proposal gives `First look:`, a different first or second, or anything marked quiet taking either place, fails. Otherwise name the main task in the proposal and check that the first thing identifies or advances it. The proposal can leave the second place open.
+> - **Section gaps.** Main sections are blocks with different purposes. Exclude the page title or header. Where spacing alone separates adjacent main sections, the section gap must be at least 2 times the largest gap between adjacent rows in either section. Measure edge to edge in picture px and name the pairs. A divider or a container with its own fill or border already separates what it encloses. Skip that boundary and judge the contents on their own. Exclude gaps between controls within a form or card from row measurements.
+> - **Proximity.** From a label, heading or control, compare the shortest edge-to-edge gap to its intended value, group or item with the gap to the nearest plausible alternative. The intended match must be closer. A tie or a closer wrong match fails. With no plausible alternative, there is no comparison to fail. Within a section, use this check for sub-groups in place of a gap ratio. A sub-group heading must sit closer to its own rows than to the preceding rows.
 >
 > Check the layout at each size shown, including table rows and row groups, form fields and sections, and stacked groups on a phone. Record unavailable comparisons and why. A picture that passes the applicable checks gets no first-glance finding.
 >
@@ -37,9 +37,8 @@ Every pass of `delegated-engineering:design-director` that reviews pictures read
 >     - picture: <main picture path or state and size>
 >       first: <what the eye saw first, or tie with contenders>
 >       second: <what the eye saw second, or none>
->       hierarchy: <expected order and quiet from the proposal, and result>
->       row_gaps: <within-group pairs and gaps in px, or reason unavailable>
->       group_gaps: <between-group pairs and gaps in px and comparison result, or reason unavailable>
+>       hierarchy: <intended order and quiet if given, result, and any texts tied for style>
+>       gaps: <compared section and row pairs, gaps in px and result, or why comparison does not apply>
 >       proximity: <intended and competing pairs, gaps in px and result, or reason unavailable>
 >   findings:
 >     - severity: MAJOR or MINOR
