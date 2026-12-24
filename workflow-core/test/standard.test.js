@@ -16,7 +16,7 @@ for(const workflow of ['plan','dev','docs','council','learn','review']){
       for(const row of model.rows){
         const changed=joinStandard(model,{[row.key]:'Sample'});
         assert.equal(write(changed),file.replace(stage.how,()=>changed));
-        if(row.raw)assert.equal(changed,stage.how.replace(row.raw,()=>row.raw.replace(row.value,'Sample')));
+        if(row.raw)assert.equal(changed,stage.how.replace(row.raw,()=>row.raw.replace(row.value,row.label && !/\s$/.test(row.before)?' Sample':'Sample')));
         else assert.equal(splitStandard(changed).rows.find(r=>r.label===row.label).value,'Sample');
       }
     }
