@@ -15,13 +15,15 @@ export class PluginLookup extends Error {
 
 type Ran = { exit: number; stdout: string; stderr: string };
 
-export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
+export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv, input?: string) {
   return new Promise<Ran>((resolve, reject) => {
-    execFile(file, args, { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(file, args, { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (!error) return resolve({ exit: 0, stdout, stderr });
       if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });
       reject(error);
     });
+    child.stdin?.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') reject(error); });
+    child.stdin?.end(input);
   });
 }
 

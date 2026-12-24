@@ -209,35 +209,44 @@ test('the panel opens on Stopped cards, then Schedules and Council, with no Acti
 });
 
 test('the workspace panels are the watcher, with its bilingual title, and the workflow editor', async () => {
-  // A separate or hard-coded registration title would diverge from the panel heading.
   const filename = fileURLToPath(new URL('../index.client.tsx', import.meta.url));
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   });
-  const module = {} as { default: (client: object) => () => void };
-  compileFunction(outputText, ['exports', 'require'], { filename })(module, (name: string) => {
-    if (name === './client/messages') return messages;
-    if (name === './client/panel') return { WatcherPanel: () => null };
-    if (name === './client/flow.tsx') return { FlowPanel: () => null };
-    throw new Error(`Unexpected import ${name}`);
-  });
-  const titles = new Map<string, Parameters<PluginTranslationRuntime['resolve']>[0]>();
-  let removed = 0;
-  const stop = module.default({
-    addWorkspacePanel: (registration: { id: string; title: Parameters<PluginTranslationRuntime['resolve']>[0] }) => {
-      titles.set(registration.id, registration.title); return () => { removed++; };
-    },
-    addCommandCenterItem: () => () => { removed++; },
-    paseo: { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} } },
-  });
-  assert.deepEqual([...titles.keys()], ['activity', 'flow']);
-  for (const locale of ['en', 'zh-Hant'] as const) {
-    const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
-    assert.equal(runtime.resolve(titles.get('activity')!), say(locale, 'title'));
-    runtime.dispose();
+  for (const [language, tab, command] of [
+    ['zh-TW', '流程編輯器', '開啟流程編輯器'],
+    ['en-US', 'Workflow editor', 'Open workflow editor'],
+  ]) {
+    const module = {} as { default: (client: object) => () => void };
+    compileFunction(outputText, ['exports', 'require', 'navigator'], { filename })(module, (name: string) => {
+      if (name === './client/messages') return messages;
+      if (name === './client/panel') return { WatcherPanel: () => null };
+      if (name === './client/flow.tsx') return { FlowPanel: () => null };
+      throw new Error(`Unexpected import ${name}`);
+    }, { language });
+    const titles = new Map<string, Parameters<PluginTranslationRuntime['resolve']>[0]>();
+    let removed = 0;
+    const stop = module.default({
+      addWorkspacePanel: (registration: { id: string; title: Parameters<PluginTranslationRuntime['resolve']>[0] }) => {
+        titles.set(registration.id, registration.title); return () => { removed++; };
+      },
+      addCommandCenterItem: ({ id, title }: { id: string; title: string }) => {
+        assert.equal(id, 'open-flow');
+        assert.equal(title, command);
+        return () => { removed++; };
+      },
+      paseo: { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} } },
+    });
+    assert.deepEqual([...titles.keys()], ['activity', 'flow']);
+    for (const locale of ['en', 'zh-Hant'] as const) {
+      const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
+      assert.equal(runtime.resolve(titles.get('activity')!), say(locale, 'title'));
+      assert.equal(runtime.resolve(titles.get('flow')!), tab);
+      runtime.dispose();
+    }
+    stop();
+    assert.equal(removed, 3);
   }
-  stop();
-  assert.equal(removed, 3);
 });
 
 test('views regression: Traditional Chinese health heading reads 巡檢狀態 and English keeps Watcher checks', async () => {

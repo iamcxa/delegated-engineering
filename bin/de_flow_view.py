@@ -19,7 +19,7 @@ def page(plugin_root, shown, workflow):
     name = html.escape(workflow, quote=True)
     data = json.dumps(shown, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     return (f'<!doctype html>\n<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
-            f"<title>{name} · de flow view</title>\n<style>html,body{{height:100%}}#root{{display:flex;height:100dvh}}</style></head>\n"
+            f"<title>{name} · de flow view</title>\n<style>html,body{{height:100%;margin:0}}#root{{display:flex;height:100dvh}}</style></head>\n"
             f'<body><div id="root"></div>\n<script type="application/json" id="flow-data" data-workflow="{name}">{data}</script>\n'
             f"<script>\n{script.replace('</script', '<' + chr(92) + '/script')}\n</script></body></html>\n")
 
@@ -47,10 +47,11 @@ def flow_view(plugin_root, args):
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        flows = read_workflows(root_folder(rest[1] if len(rest) > 1 else "."), None)
+        root = root_folder(rest[1] if len(rest) > 1 else ".")
+        flows = read_workflows(root, None)
         if rest[0] not in [flow["name"] for flow in flows]:
             raise Refuse(f"no workflow {rest[0]} under docs/")
-        html = page(plugin_root, {"schema": SHOW_SCHEMA, "workflows": [with_tells(flow, False) for flow in flows]}, rest[0])
+        html = page(plugin_root, {"schema": SHOW_SCHEMA, "pages": {flow["path"]: (root / flow["path"]).read_bytes().decode("utf-8") for flow in flows}, "workflows": [with_tells(flow, False) for flow in flows]}, rest[0])
     except (Refuse, PageError) as error:
         print(error, file=sys.stderr)
         return 2
