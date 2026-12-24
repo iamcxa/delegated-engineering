@@ -10,7 +10,7 @@ From your project, or from an empty folder for the example below, run:
 npm install spacedock-workflow-editor@0.1.0
 ```
 
-With a local archive, run `npm install ./spacedock-workflow-editor-0.1.0.tgz` from the folder containing it. The package has no runtime dependencies and runs no install scripts. In a project with a bundler, import `mountWorkflowEditor` by package name. The browser-only example uses an import map to resolve that same name.
+From your project, run `npm install /path/to/spacedock-workflow-editor-0.1.0.tgz` with the archive’s actual path. The package has no runtime dependencies and runs no install scripts. In a project with a bundler, import `mountWorkflowEditor` by package name. The browser-only example uses an import map to resolve that same name.
 
 ## Try it
 
@@ -126,7 +126,7 @@ The article is live.
 </html>
 ```
 
-Open the `draft` step, change the text under **Good**, and press **Save to file**. The new `README.md` appears in the browser console with only that line changed.
+Open the `draft` stage, open the **Good · Full text** row, press **Edit**, then change the text and press **Save to file**. The new `README.md` appears in the browser console with only that line changed.
 
 The example keeps its changes in memory until you reload the page.
 
@@ -134,12 +134,28 @@ The example keeps its changes in memory until you reload the page.
 
 Mount once inside an element with an explicit height. Allow about 760 px for the desktop layout. Use `kind: 'paseo'` with `language: 'en'` for the plain English view. Set `canEdit: false` for a read-only view. Call `destroy()` when your app removes the editor. Use `pending()` before navigation to check for unsaved work or requests in flight.
 
+The editor renders in a same-origin `about:blank` iframe using workflow content supplied by the host. The host’s Content Security Policy must allow the mounting JavaScript and the editor’s inline stylesheet and style attributes. Chrome and WebKit worked with `frame-src 'none'` because the editor loads no separate page. The sandbox restricts forms, popups and top-level navigation. Chrome warns that `allow-scripts` with `allow-same-origin` can let same-origin scripts escape the sandbox. The frame sets `script-src 'none'` to block its own scripts. Treat the frame as part of the host, without a security boundary between them.
+
 - **Load.** Supply the original UTF-8 source in `snapshot.pages` under keys like `docs/article/README.md`, regardless of where you store it. Use `null` for an absent page. The version token can be any string your server uses to identify the complete snapshot. Use a stable `draftKey` per project to offer to restore unsaved edits after navigation.
 - **Save.** Check permission and compare the base version on your server before writing. `save({ base, actions, pages })` receives the original snapshot, the ordered editing actions and the new text for each changed page. Apply the changes together and return `{ status: 'saved', current }` with the new complete snapshot.
-- **Stale save.** If someone saved first, return `{ status: 'stale', current }` with the latest complete snapshot. The editor keeps the draft and asks the reader to choose when edits conflict.
-- **Refused save.** Return `{ status: 'refused', kind: 'locked', reason: '…' }` when your host refuses a write. In the plain view, the reader sees the wording for known codes such as `locked`. The host's own `reason` is hidden in that view.
-- **Failed request.** Throw when you cannot confirm the outcome. The editor keeps the draft and calls `reload()` for a fresh complete snapshot before another write.
-- **Skills.** Optionally supply `loadSkills()` with names, descriptions and sources. Set `complete: true` only if all relevant sources were readable. Without a catalog, readers can pick a name the pages already use or type one. The editor saves the name and any usage text in the README. Your product holds the skill files.
+- **Stale save.** If someone saved first, return `{ status: 'stale', current }` with the latest complete snapshot. Every stale reply pauses the save, even when the edits do not conflict. Press **Continue on the new file**, choose **Keep mine** or **Use theirs** for any text conflict, then press **Save to file** if edits remain.
+- **Refused save.** Return `{ status: 'refused', kind, reason }`. The plain English view hides the host’s `reason` and uses the messages below. No code describes a host freeze or a lock unrelated to file permissions. For the generic message, use `other` or omit `kind`, and leave out `actionIndex`.
+- **Failed request.** Throw when you cannot confirm the outcome. The editor keeps the draft and waits. Press **Read again** to call `reload()` and check whether the write landed. Confirming that you want to discard the draft also reloads.
+- **Skills.** Optionally supply `loadSkills()` with names, descriptions and sources. Set `complete: true` only if all relevant sources were readable. Without a catalog, readers can pick a name the pages already use or type one. Open the added skill and fill in **When to use it**. The stage’s `skills:` in the README front matter stores a bare name, or `skill:` and `if:` for a name with usage text. Your product holds the skill files.
+
+| Refusal `kind` | What the reader sees |
+| --- | --- |
+| `line-break` | Remove the line break. This field takes one line. |
+| `no-line` | Choose a return destination first. |
+| `forward` | Choose an earlier stage for this return. |
+| `taken` | That name is already in use or unavailable. |
+| `gone` | The workflow or stage is missing. Read the pages again. |
+| `clauses` | Check the section headings, code fences and working clauses. |
+| `locked` | This file cannot be written. Check its permissions. |
+| `node` | Writing requires Node.js 20.19.6 or later. |
+| `tool` | The workflow writer is unavailable. |
+
+For `other`, a missing `kind`, or an unrecognized code such as `freeze`, the view can show a field hint based on the zero-based `actionIndex`. For example, a rounds edit shows “Enter a whole number greater than zero.” Without an applicable hint it shows “The writer could not apply this change. Check the value and try again.” Avoid object-property names such as `constructor` as custom codes, which can make the view treat the reply as a failed request.
 
 The package exports TypeScript types such as `EditorHost`, `Snapshot`, `SaveRequest`, `SaveReply` and `SkillCatalog`. The ESM subpath `spacedock-workflow-editor/writer` works without a browser. Use `batch({ pages, actions })` to apply the ordered actions without I/O, `read({ path, text })` to parse a workflow, and `problems(pages, workflow)` to list issues. A refused batch throws with its zero-based action index.
 
