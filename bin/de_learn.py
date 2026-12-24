@@ -33,9 +33,9 @@ def next_run(package, root, closing, workspace, progress):
         fcntl.flock(lock, fcntl.LOCK_EX)
         name = "de-learn-" + hashlib.sha256(os.fsencode(root)).hexdigest()[:16]
         schedules = json.loads(read_command(root, "paseo", "schedule", "ls", "--all", "--json"))
-        for schedule in schedules:
-            if schedule["name"] != name:
-                continue
+        # Paseo's schedule list is ordered by creation time, oldest first.
+        schedule = next((item for item in reversed(schedules) if item["name"] == name), None)
+        if schedule:
             runs = json.loads(read_command(root, "paseo", "schedule", "logs", schedule["id"], "--json"))
             active = next((run for run in runs if run["status"] in ("queued", "starting", "running")), None)
             if active:
@@ -195,9 +195,12 @@ def ask_progress(root, cards, file, events, workspace, options, now):
            moment(event["ts"]).astimezone().date() == now.date() for event in asks):
         print(f"{slug}: a learning question has already been asked today")
         return
-    args = [options.title, options.question, "--option", "A=Adopt for trial | Record the approval and put the trial in the queue.",
-            "--option", "B=Decline this proposal | Retire it with your decision recorded.", "--recommend", options.recommend,
-            "--background", options.background, "--raised-by", marker]
+    labels = {"A": options.option_a, "B": options.option_b}
+    order = (options.recommend, "B" if options.recommend == "A" else "A")
+    args = [options.title, options.question]
+    for letter in order:
+        args.extend(["--option", f"{letter}={labels[letter]}"])
+    args.extend(["--recommend", options.recommend, "--background", options.background, "--raised-by", marker])
     refused, reason = guard({"tool_name": PROGRESS_TOOL, "cwd": str(root),
                              "tool_input": {"args": ["question", "ask", *args]}})
     if refused:
@@ -225,7 +228,16 @@ def learn(package, args, action):
         parser.add_argument("--question")
         parser.add_argument("--background")
         parser.add_argument("--recommend", choices=["A", "B"])
+        parser.add_argument("--option-a", metavar="LABEL | CONSEQUENCE")
+        parser.add_argument("--option-b", metavar="LABEL | CONSEQUENCE")
     options = parser.parse_args(args)
+    if action == "progress" and options.ask is not None:
+        if not re.fullmatch(SLUG, options.ask) or not all((options.title, options.question, options.background,
+                                                           options.recommend, options.option_a, options.option_b)):
+            parser.error("--ask requires a slug, --title, --question, --background, --recommend, --option-a and --option-b")
+        if any(not all(part.strip() for part in label.partition("|")[::2])
+               for label in (options.option_a, options.option_b)):
+            parser.error("--option-a and --option-b each require a label and consequence separated by |")
     sys.path.insert(0, str(package / "scripts"))
     from learn import anchor_on, main_root
     from state_root import resolve
@@ -260,10 +272,6 @@ def learn(package, args, action):
         fcntl.flock(lock, fcntl.LOCK_EX)
         events = events_at(file)
         if options.ask:
-            if not re.fullmatch(SLUG, options.ask) or not all(
-                (options.title, options.question, options.background, options.recommend)
-            ):
-                parser.error("--ask requires a slug, --title, --question, --background and --recommend")
             ask_progress(root, cards, file, events, workspace, options, now)
         else:
             resolve_progress(root, cards, events, now)

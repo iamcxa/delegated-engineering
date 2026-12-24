@@ -31,6 +31,8 @@ class Launch(unittest.TestCase):
             calls.append(args)
             if args[0] == "git":
                 return str(self.root / ".git")
+            if args[:3] == ("paseo", "schedule", "logs") and isinstance(logs, dict):
+                return json.dumps(logs.get(args[3], [{"status": "succeeded"}]))
             replies = {
                 ("paseo", "schedule", "ls"): schedules,
                 ("paseo", "schedule", "logs"): logs,
@@ -65,6 +67,19 @@ class Launch(unittest.TestCase):
             with self.subTest(logs=logs, agent=agent):
                 calls = self.run_with_daemon([{"id": "schedule", "name": self.name, "status": "active"}], logs, agent)
                 self.assertFalse(any(call[:3] == ("paseo", "schedule", "create") for call in calls))
+
+    def test_completed_schedule_with_working_run_needs_one_log_lookup(self):
+        history = [{"id": f"finished-{day}", "name": self.name, "status": "completed",
+                    "lastRunAt": f"2026-01-{day:02}T10:00:00Z", "nextRunAt": None}
+                   for day in range(1, 25)]
+        current = {"id": "current", "name": self.name, "status": "completed",
+                   "lastRunAt": None, "nextRunAt": None}
+        calls = self.run_with_daemon(history + [current],
+                                     {"current": [{"id": "run", "status": "running", "agentId": "agent"}]},
+                                     {"PendingPermissions": []})
+        self.assertEqual([call[3] for call in calls if call[:3] == ("paseo", "schedule", "logs")],
+                         ["current"])
+        self.assertFalse(any(call[:3] == ("paseo", "schedule", "create") for call in calls))
 
     def test_help_is_available_outside_an_adopted_project(self):
         call = subprocess.run([ROOT / "bin/de", "learn", "next", "--help"], cwd=self.root, capture_output=True)
@@ -127,6 +142,42 @@ class Progress(unittest.TestCase):
         self.assertEqual(prepare[:3], ("gate", "prepare", "change"))
         self.assertEqual(record[:5], ("gate", "record", "change", "--decision", "approve"))
         self.assertIn("--consume", record)
+
+    def call_ask(self, *options):
+        self.card.write_text("---\nstatus: proposed\n---\n")
+        (self.cards / "docs/learn").mkdir(parents=True, exist_ok=True)
+        (self.cards / "docs/learn/README.md").write_text("")
+        (self.cards / ".delegated-engineering.yaml").write_text("extensions:\n  dev: [anchor]\n")
+        workspace = "wks_a0a0a0a0a0a0a0a0"
+        with patch("learn.main_root", return_value=self.cards), patch("state_root.resolve", return_value=(self.cards, None)), \
+             patch.dict(os.environ, {"PASEO_WORKSPACE_ID": workspace}), \
+             patch.object(de_learn, "events_at", side_effect=[[], [{**self.ask, "ws": workspace}]]), \
+             patch.object(de_learn, "read_command", return_value=str(self.cards)) as run:
+            args = ["--ask", "change", "--title", "要試行嗎", "--question", "要採用這項變更嗎？",
+                    "--background", "試行前的評估", "--recommend", "B", *options]
+            if "--option-b" not in options:
+                with self.assertRaises(SystemExit) as refused:
+                    de_learn.learn(ROOT, args, "progress")
+                self.assertEqual(refused.exception.code, 2)
+                self.assertFalse(any(call.args[2:4] == ("question", "ask") for call in run.call_args_list))
+                self.command.assert_not_called()
+                return
+            self.assertEqual(de_learn.learn(ROOT, args, "progress"), 0)
+            sent, = [call for call in run.call_args_list if call.args[2:4] == ("question", "ask")]
+            self.assertEqual(sent.kwargs["env"]["PASEO_WORKSPACE_ID"], workspace)
+            values = [sent.args[j+1] for j,arg in enumerate(sent.args) if arg == "--option"]
+            self.assertEqual(values, ["B=" + options[3], "A=" + options[1]])
+        body = self.card.read_text()
+        for key, value in {"Workspace": workspace, "Question": self.ask["id"], "Asked": self.ask["ts"]}.items():
+            self.assertIn(f"{key}: {value}\n", body)
+        self.command.assert_called_once_with(self.cards.resolve(), "state", "commit", "change")
+
+    def test_ask_passes_both_labels_in_recommendation_order_and_records_event(self):
+        self.call_ask("--option-a", "同意試行 | 進入試行",
+                      "--option-b", "不採用 | 收起提案")
+
+    def test_ask_refuses_a_missing_label_before_calling_progress(self):
+        self.call_ask()
 
     def test_day_limit_applies_across_workspaces(self):
         other = self.cards / "other.md"
