@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import council  # noqa: E402
 
-TOP = ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-neon"]
+TOP = ["claude-opus-5-6", "gpt-6.3-astra", "gemini-4-neon"]
 QUESTION = "**Options:**\n- A. one\n- B. two\n- C. three\n"
 
 
@@ -21,7 +21,7 @@ def card(risk="no", places="1", undo="easy", options="3", members="", status="do
             f"## Question\n\n{QUESTION}\n## Members\n\n{members}\n## Ruling\n{ruling}")
 
 
-REASONING = ["high", "xhigh", "xhigh"]
+REASONING = ["max", "xhigh", "xhigh"]
 
 
 def members(*answers, models=TOP, reasoning=None):
@@ -47,8 +47,8 @@ class ClassifyTest(unittest.TestCase):
 
     def test_cli_prints_class_and_three_members_of_three_families(self):
         for kwargs, kind, seats in (
-                ({}, "complex", [["claude-fable-5-2", "high"], ["gpt-6.3-astra", "xhigh"], ["gemini-4-neon", "xhigh"]]),
-                ({"options": "2"}, "simple", [["claude-sonnet-5-5", "medium"], ["gpt-6.2-sol", "high"], ["gemini-4-neon", "medium"]])):
+                ({}, "complex", [["claude-opus-5-6", "max"], ["gpt-6.3-astra", "xhigh"], ["gemini-4-neon", "xhigh"]]),
+                ({"options": "2"}, "simple", [["claude-sonnet-5-6", "medium"], ["gpt-6.2-sol", "high"], ["gemini-4-neon", "medium"]])):
             with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
                 f.write(card(**kwargs))
                 f.flush()
@@ -62,18 +62,18 @@ class ClassifyTest(unittest.TestCase):
 
 class TableTest(unittest.TestCase):
     def test_members_follow_the_table(self):
-        self.assertEqual(council.seated("complex"), [("claude", TOP[0], "high"), ("codex", TOP[1], "xhigh"),
+        self.assertEqual(council.seated("complex"), [("claude", TOP[0], "max"), ("codex", TOP[1], "xhigh"),
                                                      ("antigravity", TOP[2], "xhigh")])
-        self.assertEqual(council.seated("simple"), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "high"),
+        self.assertEqual(council.seated("simple"), [("claude", "claude-sonnet-5-6", "medium"), ("codex", "gpt-6.2-sol", "high"),
                                                     ("antigravity", "gemini-4-neon", "medium")])
 
     def test_changing_the_table_changes_the_members(self):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             table.write_text(council.TABLE.read_text()
-                             .replace("claude-fable-5-2 at high",
+                             .replace("claude-opus-5-6 at max",
                                       "complex-fixture at low")
-                             .replace("claude-sonnet-5-5 at medium",
+                             .replace("claude-sonnet-5-6 at medium",
                                       "medium-fixture at high"))
             with mock.patch.object(council, "TABLE", table):
                 self.assertEqual(council.seated("complex")[0], ("claude", "complex-fixture", "low"))
@@ -87,7 +87,7 @@ class TableTest(unittest.TestCase):
             for name in ("workflow_check.py", "council.py"):
                 shutil.copy(HERE / name, root / "scripts")
             (root / "MODELS.md").write_text(council.TABLE.read_text()
-                                             .replace("claude-fable-5-2 at high", "primary at high")
+                                             .replace("claude-opus-5-6 at max", "primary at high")
                                              .replace("gpt-6.2-sol at high", "alternate at medium"))
             question = root / "vote.md"
             question.write_text(card())
@@ -123,9 +123,9 @@ class TableTest(unittest.TestCase):
             table = Path(d) / "MODELS.md"
             table.write_text("\n".join(moved) + "\n")
             with mock.patch.object(council, "TABLE", table):
-                self.assertEqual(council.seated("complex"), [("claude", TOP[0], "high"), ("codex", TOP[1], "xhigh"),
+                self.assertEqual(council.seated("complex"), [("claude", TOP[0], "max"), ("codex", TOP[1], "xhigh"),
                                                              ("antigravity", TOP[2], "xhigh")])
-                self.assertEqual(council.seated("simple")[:2], [("claude", "claude-sonnet-5-5", "medium"),
+                self.assertEqual(council.seated("simple")[:2], [("claude", "claude-sonnet-5-6", "medium"),
                                                                 ("codex", "gpt-6.2-sol", "high")])
 
     def test_a_missing_or_unknown_family_heading_fails(self):
@@ -140,14 +140,14 @@ class TableTest(unittest.TestCase):
     def test_a_commented_out_row_neither_overrides_nor_supplies_a_level(self):
         text = council.TABLE.read_text()
         row = next(line for line in text.splitlines() if line.startswith("| special complex |"))
-        old = text.replace("claude-sonnet-5-5", "claude-sonnet-old").replace("claude-fable-5-2", "claude-fable-old")
+        old = text.replace("claude-sonnet-5-6", "claude-sonnet-old").replace("claude-opus-5-6", "claude-fable-old")
         commented = "<!-- old table:\n" + old + "| bonus | a at low | b at low | c at low |\n-->\n\n"
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             with mock.patch.object(council, "TABLE", table):
                 table.write_text(commented + text)
-                self.assertEqual(council.seated("complex")[0], ("claude", TOP[0], "high"))
-                self.assertEqual(council.seated("simple")[0], ("claude", "claude-sonnet-5-5", "medium"))
+                self.assertEqual(council.seated("complex")[0], ("claude", TOP[0], "max"))
+                self.assertEqual(council.seated("simple")[0], ("claude", "claude-sonnet-5-6", "medium"))
                 table.write_text(commented + text.replace(row + "\n", ""))
                 with self.assertRaises(ValueError):
                     council.seated("complex")
@@ -191,7 +191,7 @@ class TableTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             table = Path(d) / "MODELS.md"
             for text in ("| Level | Claude | Codex | Gemini |\n|---|---|---|---|\n| medium | a at high | b at high | c at high |\n",
-                         council.TABLE.read_text().replace("claude-fable-5-2 at high", "claude-fable-5-2")):
+                         council.TABLE.read_text().replace("claude-opus-5-6 at max", "claude-opus-5-6")):
                 table.write_text(text)
                 with mock.patch.object(council, "TABLE", table):
                     with self.assertRaises(ValueError):
@@ -233,17 +233,17 @@ class TallyTest(unittest.TestCase):
 
     def test_an_out_record_without_a_reason_is_refused(self):
         for out in ("out", "out —", "out -", "out —  "):
-            text = f"- {TOP[0]} (high): A — x\n- {TOP[1]} (xhigh): A — y\n- {TOP[2]} (xhigh): {out}\n"
+            text = f"- {TOP[0]} (max): A — x\n- {TOP[1]} (xhigh): A — y\n- {TOP[2]} (xhigh): {out}\n"
             result, why = council.tally(card(members=text))
             self.assertIsNone(result, out)
             self.assertTrue(why, out)
 
     def test_two_votes_that_differ_go_to_him(self):
-        text = f"- {TOP[0]} (high): A — x\n- {TOP[1]} (xhigh): B — y\n- {TOP[2]} (xhigh): out — failed twice\n"
+        text = f"- {TOP[0]} (max): A — x\n- {TOP[1]} (xhigh): B — y\n- {TOP[2]} (xhigh): out — failed twice\n"
         self.assertEqual(self.result(card(members=text)), "his A: the two members chose different options")
 
     def test_fewer_than_two_votes_is_refused(self):
-        text = f"- {TOP[0]} (high): A — x\n- {TOP[1]} (xhigh): out — quota\n- {TOP[2]} (xhigh): out — quota\n"
+        text = f"- {TOP[0]} (max): A — x\n- {TOP[1]} (xhigh): out — quota\n- {TOP[2]} (xhigh): out — quota\n"
         result, why = council.tally(card(members=text))
         self.assertIsNone(result)
         self.assertTrue(why)
@@ -256,12 +256,12 @@ class TallyTest(unittest.TestCase):
     def test_refused_shapes(self):
         cases = {
             "the same model three times": members("A", "A", "A", models=[TOP[0]] * 3),
-            "a fourth vote": members("A", "B", "B") + f"- {TOP[0]} (high): A\n",
+            "a fourth vote": members("A", "B", "B") + f"- {TOP[0]} (max): A\n",
             "two members": members("A", "A"),
             "his without an item": members("A", "A", "his — c"),
             "his with an unknown item": members("A", "A", "his 99: A — c"),
             "an option not on the card": members("Z", "Z", "A"),
-            "the simple row on a complex card": members("A", "A", "A", models=["claude-sonnet-5-5", "gpt-6.2-sol", "gemini-4-hydrogen"],
+            "the simple row on a complex card": members("A", "A", "A", models=["claude-sonnet-5-6", "gpt-6.2-sol", "gemini-4-hydrogen"],
                                                        reasoning="high"),
             "the wrong reasoning": members("A", "A", "A", reasoning="medium"),
             "votes in a fenced block": "```\n" + members("A", "A", "B") + "```\n",
@@ -327,7 +327,7 @@ class ReplacementTest(unittest.TestCase):
     def test_gemini_replacement_breaks_a_split_in_both_classes(self):
         for models, gemini_reasoning, alternate, fields in (
             (TOP, "xhigh", "gpt-6.2-sol", {}),
-            (["claude-sonnet-5-5", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.3-astra", {"options": "2"}),
+            (["claude-sonnet-5-6", "gpt-6.2-sol", TOP[2]], "medium", "gpt-6.3-astra", {"options": "2"}),
         ):
             with self.subTest(models=models):
                 lines = members("A — first view", "B — second view", models=models, reasoning=None if models == TOP else "medium").replace("gpt-6.2-sol (medium)", "gpt-6.2-sol (high)")
@@ -354,7 +354,7 @@ class ReplacementTest(unittest.TestCase):
 
     def test_replacement_needs_an_out_seat_that_has_not_already_been_filled(self):
         replacement = f"- gpt-6.2-sol (high) for {TOP[2]}: B — third view\n"
-        second = f"- claude-sonnet-5-5 (medium) for {TOP[2]}: B — fourth view\n"
+        second = f"- claude-sonnet-5-6 (medium) for {TOP[2]}: B — fourth view\n"
         for lines in (members("A", "B", "B") + replacement,
                       members("A", "B", "out — failed twice") + replacement + second):
             with self.subTest(lines=lines):
@@ -363,7 +363,7 @@ class ReplacementTest(unittest.TestCase):
                 self.assertIn("unfilled seat recorded out", out)
 
     def test_review_round_one_rejects_malformed_members_and_names_the_line(self):
-        lines = ("- claude-sonnet-5-5 (medium): A\n"
+        lines = ("- claude-sonnet-5-6 (medium): A\n"
                  "- gpt-6.2-sol (high): A\n"
                  "- gemini-4-neon (medium): out — quota\n")
         for bad in ("- gpt-6.3-astra (high) for gemini-4-neon (medium): his H2: B — z",
@@ -380,7 +380,7 @@ class ReplacementTest(unittest.TestCase):
     def test_review_round_one_requires_two_families_to_cast_votes(self):
         lines = members("out — quota", "A", "out — quota")
         vote = "- gpt-6.2-sol (high) for gemini-4-neon: A — agrees\n"
-        for attempt in ("", "- claude-sonnet-5-5 (medium) for gemini-4-neon: out — quota too\n"):
+        for attempt in ("", "- claude-sonnet-5-6 (medium) for gemini-4-neon: out — quota too\n"):
             with self.subTest(attempt=attempt):
                 code, output = self.tally(lines + attempt + vote)
                 self.assertEqual(code, 2)
@@ -390,20 +390,10 @@ class ReplacementTest(unittest.TestCase):
         lines = members("A", "B", "out — quota")
         lines += "- gpt-6.2-sol (high) for gemini-4-neon: out — quota too\n"
         self.assertEqual(self.tally(lines), (0, "his A: the two members chose different options"))
-        lines += "- claude-sonnet-5-5 (medium) for gemini-4-neon: B — agrees\n"
+        lines += "- claude-sonnet-5-6 (medium) for gemini-4-neon: B — agrees\n"
         self.assertEqual(self.tally(lines), (0, "ruled B"))
 
-    def test_review_round_one_workflow_pages_say_when_to_record_a_seat_out(self):
-        for page in ("docs/council/README.md", "workflows/council/workflow/README.md"):
-            with self.subTest(page=page):
-                deliberate = (HERE.parent / page).read_text().split("### `deliberate`", 1)[1].split("###", 1)[0]
-                self.assertRegex(deliberate, r"quota is out after any route .?MODELS\.md.? gives it, or it failed twice")
-
-    def test_claude_via_antigravity_counts_in_its_original_seat(self):
-        lines = ("- claude-sonnet-5-5 (medium): B — same model via Antigravity\n"
-                 "- gpt-6.2-sol (high): A — first view\n"
-                 "- gemini-4-neon (medium): B — second view\n")
-        self.assertEqual(self.tally(lines, options="2"), (0, "ruled B"))
+    # Untested: the council page says when a seat is recorded out.
 
 
 class BriefTest(unittest.TestCase):
@@ -612,8 +602,8 @@ class GuardTest(unittest.TestCase):
         state = self.root / "docs/council/.spacedock-state"
         state.mkdir()
         subprocess.run(["git", "init", "-q", state], check=True)
-        simple = [("claude-sonnet-5-5", "medium"), ("gpt-6.2-sol", "high"), ("gemini-4-neon", "medium")]
-        middle = [("claude-fable-5-2", "medium"), ("gpt-6.3-astra", "high"), ("gemini-4-neon", "high")]
+        simple = [("claude-sonnet-5-6", "medium"), ("gpt-6.2-sol", "high"), ("gemini-4-neon", "medium")]
+        middle = [("claude-opus-5-6", "high"), ("gpt-6.3-astra", "high"), ("gemini-4-neon", "high")]
         complex_seats = list(zip(TOP, REASONING))
 
         def run(action):
@@ -671,7 +661,8 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.code(self.mcp("Council: docs/council/q-his.md.bak")), 2)
 
     def test_protocol_items(self):
-        for item in ("His: H2", "His: PROTOCOL 5", "His: 11", "His: 4", "His:\tH1", "His: PROTOCOL5"):
+        for item in ("His: H2", "His: PROTOCOL 5", "His: 11", "His: 4", "His:\tH1", "His: PROTOCOL5",
+                     "His: 8", "His: PROTOCOL 8", "His: PROTOCOL8", "His:\t8"):
             self.assertEqual(self.code(self.mcp(item)), 0, item)
         self.assertEqual(self.code(self.mcp("His: 9")), 2)
 

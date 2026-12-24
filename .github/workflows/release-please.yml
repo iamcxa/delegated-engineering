@@ -14,6 +14,10 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      editor_release_created: ${{ steps.release.outputs['workflow-core--release_created'] }}
+      editor_tag: ${{ steps.release.outputs['workflow-core--tag_name'] }}
+      editor_sha: ${{ steps.release.outputs['workflow-core--sha'] }}
     steps:
       - name: Check for GitHub App credentials
         id: check-creds
@@ -54,3 +58,70 @@ jobs:
       - name: Advance stable to the release tag
         if: steps.release.outputs.release_created == 'true'
         run: git push origin HEAD:refs/heads/stable
+
+  check-editor:
+    # see docs/adr/0023-versioned-workflow-editor-package.md
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.editor_release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: workflow-core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.release-please.outputs.editor_tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the released version
+        env:
+          TAG: ${{ needs.release-please.outputs.editor_tag }}
+          RELEASE_SHA: ${{ needs.release-please.outputs.editor_sha }}
+        run: bash ../.github/scripts/verify-workflow-editor-release.sh
+      - name: Install Spacedock
+        env:
+          SPACEDOCK_VERSION: 0.28.1
+          SPACEDOCK_SHA256: 720987a6d5a77d658167f0069071c989e1120c9e835c8b5ee3af7a0b3d310377
+        run: |
+          tarball="spacedock_${SPACEDOCK_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/spacedock-dev/spacedock/releases/download/v${SPACEDOCK_VERSION}/$tarball"
+          echo "$SPACEDOCK_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/bin" spacedock
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build:types -- --check
+
+  publish-editor:
+    needs: [release-please, check-editor]
+    if: ${{ !cancelled() && needs.release-please.outputs.editor_release_created == 'true' && needs.check-editor.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: workflow-core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.release-please.outputs.editor_tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the released version
+        env:
+          TAG: ${{ needs.release-please.outputs.editor_tag }}
+          RELEASE_SHA: ${{ needs.release-please.outputs.editor_sha }}
+        run: bash ../.github/scripts/verify-workflow-editor-release.sh
+      - run: npm publish --ignore-scripts

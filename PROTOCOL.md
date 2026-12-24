@@ -28,7 +28,7 @@ Meet one and you stop the work it blocks and tell the Captain yourself, at once,
 
 ## Understanding first
 
-**4** On the Captain's instruction, restate in your own words what he is asking. In that restatement, name any important question he has yet to ask. Say what he might ask that would reveal work you overlooked, and name the work. If either check turns up nothing, say so. Start the work, or hand it on, only after the Captain confirms the understanding is right.
+**4** On the Captain's instruction, restate in your own words what he is asking. Answer two questions only in that restatement, before he signs a plan or scope, and when a task closes. What important question has he not asked? What work should be done that neither of you has raised or done? If either check turns up nothing, say so. Start the work, or hand it on, only after the Captain confirms the understanding is right.
 
 **5** A narrowing of the scope goes to the Captain as a decision before anything is built.
 

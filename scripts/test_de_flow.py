@@ -195,7 +195,7 @@ class FlowShow(unittest.TestCase):
 
     def test_keep_going_json_carries_tell_only_from_a_written_bullet(self):
         section = "\n### `verify`\n\n- **feedback-to:** "
-        default = de_flow.clause_text("feedback-to", "build", "verify", None)[len("- **feedback-to:** "):]
+        default = "`build`: work rejected at `verify` goes back here."
         for stored in ("original", "2"):
             field = DEV.replace("      feedback-to: build\n", f"      feedback-to: build\n      tell: {stored}\n")
             pages = {"none": field, "default": field + section + default + "\n", "written": field + section + "`build`: written\n"}
@@ -422,7 +422,9 @@ class FlowShow(unittest.TestCase):
             self.refuses_in_process(root)
 
 
-NO_SPACEDOCK = {**os.environ, "PATH": "/nonexistent"}
+NODE_BIN = tempfile.TemporaryDirectory()
+Path(NODE_BIN.name, "node").symlink_to(shutil.which("node"))
+NO_SPACEDOCK = {**os.environ, "PATH": NODE_BIN.name}
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
@@ -1288,8 +1290,8 @@ class FlowRoute(unittest.TestCase):
     project = FlowShow.project
 
     def derived(self, root, stage):
-        page = de_flow.Page(root, "release", False)
-        return de_flow.routes_of(page.states, page.data.get("transitions", []), stage)
+        page = de_flow.parse_page((root / "docs/release/README.md").read_text(), "docs/release/README.md")[1]
+        return de_flow.routes_of(page["states"], page.get("transitions", []), stage)
 
     def routes(self, stage, page=ROUTED):
         root = self.project(release=page)
@@ -1398,6 +1400,318 @@ class FlowRoute(unittest.TestCase):
         self.assertEqual(run(root, "flow", "route", "release", "check").returncode, 2)
 
 
+CALLER = """---
+stages:
+  states:
+    - name: build
+      initial: true
+    - name: review
+      calls: "inspect"
+      wait: false
+%s    - name: done
+      terminal: true
+---
+
+### `build`
+
+### `review`
+
+### `done`
+"""
+
+CALLEE = """---
+input-carries: ["title", "pr"]
+input-from: ["release/review", "person"]
+output-results: ["PASSED"]
+output-hands-back: "a report"
+description: "a, b."
+load:
+  - file: "${{ plugin }}/PROTOCOL.md"
+on:
+  workflow_call:
+    from:
+      - flow: release
+        step: review
+  workflow_dispatch: {}
+inputs:
+  title:
+    description: "c, d."
+  pr:
+    description: "e: f"
+outputs:
+  results: ["PASSED"]
+  description: "a report"
+stages:
+  states:
+    - name: start
+      description: "Read it."
+      skills: ["delegated-engineering:review-diff"]
+      steps:
+        - uses: roborev
+          if: "extensions.roborev"
+          at: before-report
+    - name: done
+      terminal: true
+---
+
+### `start`
+
+### `done`
+"""
+
+
+def passing(*names):
+    return "      with:\n" + "".join(f'        {name}: "card {name}"\n' for name in names)
+
+
+class FlowPageKeys(unittest.TestCase):
+    scratch = FlowWrite.scratch
+    ok = FlowWrite.ok
+    page = FlowWrite.page
+
+    def project(self, caller_with="", callee=CALLEE):
+        root = self.scratch()
+        for name, text in (("release", CALLER % caller_with), ("inspect", callee)):
+            (root / "docs" / name).mkdir(parents=True)
+            self.page(root, name).write_text(text)
+        return root
+
+    def check(self, root, name):
+        result = run_bare(root, "flow", "check", name)
+        self.assertEqual(result.stderr, "")
+        return result.returncode, len(result.stdout.splitlines())
+
+    def test_nested_blocks_are_read_as_data(self):
+        root = self.project(passing("title", "pr"))
+        shown = run(root, "flow", "show", "--json", "inspect")
+        flow = json.loads(shown.stdout)["workflows"][0]
+        self.assertEqual(flow["description"], "a, b.")
+        self.assertEqual(flow["load"], [{"file": "${{ plugin }}/PROTOCOL.md"}])
+        self.assertEqual(flow["on"], {"workflow_call": {"from": [{"flow": "release", "step": "review"}]},
+                                      "workflow_dispatch": {}})
+        self.assertEqual(flow["inputs"], {"title": {"description": "c, d."},
+                                          "pr": {"description": "e: f"}})
+        self.assertEqual(flow["outputs"], {"results": ["PASSED"], "description": "a report"})
+        self.assertEqual((flow["stages"][0]["description"], flow["stages"][0]["skills"]),
+                         ("Read it.", ["delegated-engineering:review-diff"]))
+        self.assertEqual(flow["stages"][0]["steps"],
+                         [{"uses": "roborev", "if": "extensions.roborev", "at": "before-report"}])
+        self.assertEqual(stages(root)["stages"][1]["with"], {"title": "card title", "pr": "card pr"})
+
+    def test_show_takes_a_workflow_name(self):
+        root = self.project()
+        result = run(root, "flow", "show", "--json", "inspect")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual([flow["name"] for flow in json.loads(result.stdout)["workflows"]], ["inspect"])
+
+    def test_a_block_that_does_not_read_refuses_the_page(self):
+        for broken in (CALLEE.replace("        step: review", "        step: review:x"),
+                       CALLEE.replace("  workflow_dispatch: {}", "   workflow_dispatch: {}"),
+                       CALLEE.replace("on:\n", "on: person\n"),
+                       CALLEE.replace("inputs:\n", "inputs:\n  - title\n")):
+            root = self.project(callee=broken)
+            result = run(root, "flow", "show", "--json", "inspect")
+            self.assertEqual((result.returncode, result.stdout), (2, ""), broken)
+
+    def test_with_names_exactly_the_callees_inputs(self):
+        for names, problems in ((("title", "pr"), 0), (("title",), 1), (("title", "pr", "head"), 1),
+                                (("head",), 3)):
+            root = self.project(passing(*names))
+            self.assertEqual(self.check(root, "release"), (1, problems) if problems else (0, 1), names)
+        self.assertEqual(self.check(self.project(), "release"), (0, 1))
+
+    def test_a_page_that_states_one_thing_two_ways_is_reported(self):
+        self.assertEqual(self.check(self.project(), "inspect"), (0, 1))
+        for key, other in (('input-from: ["release/review", "person"]', 'input-from: ["release/review"]'),
+                           ('input-carries: ["title", "pr"]', 'input-carries: ["title"]'),
+                           ('output-results: ["PASSED"]', 'output-results: ["REJECTED"]'),
+                           ('output-hands-back: "a report"', 'output-hands-back: "a note"')):
+            root = self.project(callee=CALLEE.replace(key, other))
+            self.assertEqual(self.check(root, "inspect"), (1, 1), other)
+
+    def test_the_write_commands_leave_the_blocks_as_they_were(self):
+        root = self.project(passing("title", "pr"))
+        self.ok(root, "flow", "stage", "add", "release", "check", "--after", "build")
+        self.ok(root, "flow", "loop", "release", "review", "--back-to", "build", "--rounds", "2")
+        self.ok(root, "flow", "call", "release", "review", "--to", "inspect", "--wait", "--on", "PASSED=next")
+        self.ok(root, "flow", "io", "inspect", "--hands-back", "a note")
+        review = next(s for s in stages(root)["stages"] if s["name"] == "review")
+        self.assertEqual((review["with"], review["rounds"], review["wait"]),
+                         ({"title": "card title", "pr": "card pr"}, 2, True))
+        flow = stages(root, "inspect")
+        self.assertEqual((flow["output-hands-back"], flow["outputs"]["description"]), ("a note", "a report"))
+
+
+class FlowStageFields(unittest.TestCase):
+    scratch = FlowWrite.scratch
+    ok = FlowWrite.ok
+    page = FlowWrite.page
+    refused = FlowWrite.refused
+
+    def shipped(self):
+        root = self.scratch()
+        for name in ("dev", "review"):
+            (root / "docs" / name).mkdir(parents=True)
+            self.page(root, name).write_text((ROOT / "scripts/fixtures/flow-editor" / (name + ".md")).read_text() +
+                                            (ROOT / "docs" / name / "README.md").read_text().split("---\n", 2)[2])
+        return root
+
+    def stage(self, root, name, flow="dev"):
+        return next(s for s in stages(root, flow)["stages"] if s["name"] == name)
+
+    def twice(self, root, *args):
+        self.ok(root, *args)
+        written = tree(root)
+        self.ok(root, *args)
+        self.assertEqual(tree(root), written, args)
+
+    def test_set_writes_description_skills_and_gate_and_a_rerun_changes_nothing(self):
+        root = self.shipped()
+        before = self.stage(root, "build")
+        self.twice(root, "flow", "set", "dev", "build", "--description", 'Build "it": then open a pull request.',
+                   "--skill", "delegated-engineering:build", "--skill", "wave", "--gate")
+        build = self.stage(root, "build")
+        self.assertEqual(build, {**before, "description": 'Build "it": then open a pull request.',
+                                 "skills": ["delegated-engineering:build", "wave"], "gate": True})
+        self.assertLess(list(build).index("skills"), list(build).index("worktree"))
+        self.twice(root, "flow", "set", "dev", "build", "--skill", "wave=the direction is open", "--skill", "arc")
+        self.assertEqual(self.stage(root, "build")["skills"], [{"skill": "wave", "if": "the direction is open"}, "arc"])
+        build = self.stage(root, "build")
+        self.assertLess(list(build).index("skills"), list(build).index("worktree"))
+        self.twice(root, "flow", "set", "dev", "build", "--no-skills", "--no-gate")
+        self.assertEqual(self.stage(root, "build"), {key: value for key, value in build.items()
+                                                     if key not in ("skills", "gate")})
+        self.assertEqual(run_bare(root, "flow", "check", "dev").returncode, 0)
+
+    def test_set_writes_and_removes_a_stage_condition(self):
+        root = self.shipped()
+        before = self.stage(root, "build")
+        self.twice(root, "flow", "set", "dev", "build", "--if", "the direction is not settled")
+        self.assertEqual(self.stage(root, "build"), {**before, "if": "the direction is not settled"})
+        condition = "the direction is open"
+        self.twice(root, "flow", "set", "dev", "build", "--if", condition)
+        self.assertEqual(self.stage(root, "build"), {**before, "if": condition})
+        self.twice(root, "flow", "set", "dev", "build", "--no-if")
+        self.assertEqual(self.stage(root, "build"), before)
+        self.assertEqual(run_bare(root, "flow", "check", "dev").returncode, 0)
+
+    def test_set_restores_the_shipped_bytes(self):
+        root = self.shipped()
+        original = self.page(root, "dev").read_bytes()
+        self.ok(root, "flow", "set", "dev", "scope", "--no-gate", "--skill", "one")
+        self.assertNotIn("gate", self.stage(root, "scope"))
+        self.ok(root, "flow", "set", "dev", "scope", "--skill", "delegated-engineering:decision-records",
+                "--skill", "delegated-engineering:design-align=a ui task with no design he said yes to")
+        self.ok(root, "flow", "set", "dev", "scope", "--gate")
+        self.ok(root, "flow", "set", "dev", "build", "--skill", "delegated-engineering:build",
+                "--skill", "delegated-engineering:number-guards=the task adds a migration or an ADR")
+        self.ok(root, "flow", "set", "dev", "scope", "--description",
+                "The first officer states the task and its proof, and he confirms it.")
+        self.assertEqual(self.page(root, "dev").read_bytes(), original)
+
+    def test_set_on_a_stage_of_one_line_and_on_its_first_line(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        self.twice(root, "flow", "set", "release", "check", "--gate", "--skill", "a=b", "--description", "Check it.")
+        self.assertEqual(stages(root)["stages"][1], {"name": "check", "description": "Check it.",
+                                                     "skills": [{"skill": "a", "if": "b"}], "gate": True})
+        page = self.page(root)
+        page.write_text(page.read_text().replace("    - name: check\n      description", "    - description").replace(
+            "      gate: true\n", "      gate: true\n      name: check\n"))
+        self.assertEqual(stages(root)["stages"][1]["name"], "check")
+        updated = "Check it twice."
+        self.ok(root, "flow", "set", "release", "check", "--description", updated)
+        self.assertEqual(next(iter(stages(root)["stages"][1])), "description")
+        self.assertEqual(stages(root)["stages"][1]["description"], updated)
+        self.assertEqual(run_bare(root, "flow", "check", "release").returncode, 0)
+
+    def test_set_refusals_write_nothing(self):
+        root = self.shipped()
+        for args in (("dev", "build"), ("dev", "build", "--gate", "--no-gate"),
+                     ("dev", "build", "--skill", "a", "--no-skills"), ("dev", "build", "--skill", "a", "--skill", "a=x"),
+                     ("dev", "build", "--skill", "a b"), ("dev", "build", "--skill", "a="),
+                     ("dev", "build", "--description", " "), ("dev", "build", "--description", "a\nb"),
+                     ("dev", "nowhere", "--gate"), ("nowhere", "build", "--gate")):
+            self.refused(root, "flow", "set", *args)
+
+    def test_loop_none_takes_the_loop_back_out(self):
+        root = self.scratch()
+        self.ok(root, "flow", "add", "release")
+        self.ok(root, "flow", "stage", "add", "release", "check")
+        before = self.page(root).read_bytes()
+        self.ok(root, "flow", "loop", "release", "check", "--none")
+        self.assertEqual(self.page(root).read_bytes(), before)
+        self.ok(root, "flow", "loop", "release", "check", "--back-to", "start", "--rounds", "2", "--on-limit", "ask",
+                "--tell", "fix it")
+        self.twice(root, "flow", "loop", "release", "check", "--none")
+        self.assertEqual(self.page(root).read_bytes(), before)
+        self.refused(root, "flow", "loop", "release", "check", "--none", "--rounds", "2")
+        self.refused(root, "flow", "loop", "release", "nowhere", "--none")
+
+    def test_loop_none_on_a_shipped_page(self):
+        root = self.shipped()
+        verify = self.stage(root, "verify")
+        self.twice(root, "flow", "loop", "dev", "verify", "--none")
+        self.assertEqual(self.stage(root, "verify"),
+                         {key: value for key, value in verify.items() if key not in de_flow.LOOP_KEYS + ("tell",)})
+        text = self.page(root, "dev").read_text()
+        self.assertEqual([line for line in text.splitlines() if re.match(r"- \*\*(feedback-to|rounds|on-limit):", line)], [])
+        self.assertEqual(run_bare(root, "flow", "check", "dev").returncode, 0)
+
+    def test_call_states_what_it_passes(self):
+        root = self.shipped()
+        review = self.stage(root, "review")
+        call = ("flow", "call", "dev", "review", "--to", "review", "--wait", "--on", "PASSED=next", "--on", "REJECTED=build")
+        original = self.page(root, "dev").read_bytes()
+        self.ok(root, *call)
+        self.ok(root, *call, "--with", "title=the task's title", "--with", "pr=the task's pull request")
+        self.assertEqual(self.page(root, "dev").read_bytes(), original)
+        self.twice(root, *call, "--with", "pr=the pull request", "--with", "title=its title")
+        self.assertEqual(self.stage(root, "review"), {**review, "with": {"pr": "the pull request", "title": "its title"}})
+        self.assertEqual(list(self.stage(root, "review")["with"]), ["pr", "title"])
+        self.twice(root, *call, "--no-with")
+        self.assertEqual(self.stage(root, "review"), {key: value for key, value in review.items() if key != "with"})
+        self.twice(root, *call, "--with", "title=a title")
+        self.assertEqual(self.stage(root, "review")["with"], {"title": "a title"})
+        self.twice(root, "flow", "call", "dev", "review", "--none")
+        self.assertEqual(self.stage(root, "review"), {key: value for key, value in review.items()
+                                                      if key not in ("with", "calls", "wait", "on-result")})
+        for extra in (("--with", "title"), ("--with", "a b=c"), ("--with", "a=b", "--with", "a=c"),
+                      ("--with", "a= "), ("--with", "a=b", "--no-with")):
+            self.refused(root, *call, *extra)
+        self.refused(root, "flow", "call", "dev", "review", "--none", "--no-with")
+
+    def test_branch_writes_the_label_of_a_line_the_page_holds(self):
+        root = self.shipped()
+        before = stages(root, "review")
+        self.twice(root, "flow", "branch", "review", "review", "--to", "closed", "--if", 'nothing "left": to fix')
+        after = stages(root, "review")
+        label = {"from": "review", "to": "closed", "kind": "transition", "label": 'nothing "left": to fix'}
+        self.assertEqual(after["lines"], [label if line["to"] == "closed" and line["kind"] == "transition" else line
+                                          for line in before["lines"]])
+        self.assertEqual(after["stages"], before["stages"])
+        reopened = de_flow.parse_page((root / "docs/review/README.md").read_text(), "docs/review/README.md")[1]
+        self.assertIn({key: label[key] for key in ("from", "to", "label")}, reopened["transitions"])
+        for args in (("review", "review", "--to", "intake", "--if", "x"), ("review", "review", "--to", "closed"),
+                     ("review", "review", "--to", "closed", "--if", " "), ("dev", "build", "--to", "verify", "--if", "x")):
+            self.refused(root, "flow", "branch", *args)
+
+    def test_branch_adds_a_label_where_the_line_has_none(self):
+        root = self.scratch()
+        (root / "docs" / "review").mkdir(parents=True)
+        self.page(root, "review").write_text(REVIEW)
+        self.twice(root, "flow", "branch", "review", "repair", "--to", "review", "--if", "a new head")
+        self.assertTrue(self.page(root, "review").read_text().endswith(
+            '    - from: repair\n      to: review\n      label: "a new head"\n---\n'))
+
+    def test_show_json_carries_the_defaults(self):
+        root = self.shipped()
+        self.assertEqual(stages(root, "dev")["defaults"], {"concurrency": 2, "worktree": False})
+        self.ok(root, "flow", "add", "release")
+        self.assertNotIn("defaults", stages(root))
+
+
 class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
     def shipped(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -1408,6 +1722,27 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
             result = run(root, "flow", "show", "--json")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             return {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+
+    def test_fixture_page_keys_agree_with_their_lines_and_callers(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for page in (ROOT / "scripts/fixtures/flow-editor").glob("*.md"):
+                folder = root / "docs" / page.stem
+                folder.mkdir(parents=True)
+                shutil.copy(page, folder / "README.md")
+            result = run(root, "flow", "show", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            flows = {w["name"]: w for w in json.loads(result.stdout)["workflows"]}
+            self.assertEqual(set(flows), {"dev", "review", "plan", "learn", "council"})
+        for name, flow in flows.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(list(flow["inputs"]), flow["input-carries"])
+                self.assertEqual(sorted(de_flow.openers_of(flow["on"])), sorted(flow["input-from"]))
+                self.assertEqual(flow["outputs"], {"results": flow["output-results"],
+                                                   "description": flow["output-hands-back"]})
+                for stage in flow["stages"]:
+                    if "calls" in stage:
+                        self.assertEqual(list(stage["with"]), list(flows[stage["calls"]]["inputs"]), stage["name"])
 
     def test_dev_review_results_go_on_and_back_to_the_build(self):
         dev = self.shipped()["dev"]
@@ -1436,6 +1771,26 @@ class ShippedPagesDeclareTheirHandOffs(unittest.TestCase):
         self.assertIn("learn/proposed", flows["dev"]["input-from"])
         self.assertIn("learn/proposed", flows["plan"]["input-from"])
         self.assertEqual(flows["council"]["output-results"], ["ruled", "his", "unavailable"])
+
+
+class FlowViewTests(unittest.TestCase):
+    def test_view_writes_one_self_contained_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, "dev.html")
+            done = run(ROOT, "flow", "view", "dev", "--no-open", "--out", str(target))
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, str(target.resolve())), done.stderr)
+            page = target.read_text(encoding="utf-8")
+            holder = re.search(r'id="flow-data" data-workflow="([^"]+)"', page)
+            self.assertEqual(holder.group(1), target.stem)
+            self.assertNotRegex(page, r"""(src|href)=["']https?:""")
+            data = json.loads(re.search(r'id="flow-data"[^>]*>(.*?)</script>', page, re.S).group(1))
+            self.assertEqual(data["schema"], 1)
+            self.assertIn("dev", [flow["name"] for flow in data["workflows"]])
+            self.assertEqual(page.count("</script>"), 2)
+
+    def test_view_refuses_what_it_cannot_show(self):
+        self.assertEqual(run(ROOT, "flow", "view", "nosuch", "--no-open").returncode, 2)
+        self.assertEqual(run(ROOT, "flow", "view").returncode, 2)
 
 
 if __name__ == "__main__":

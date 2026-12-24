@@ -1,221 +1,189 @@
+import {walkPanel} from './accept-panel.mjs';
+import {openPart,editInstructions} from './step-controls.mjs';
+// Drive the actual panel and RPC handlers on a disposable copy of the project's pages.
+import {walkMount,walkFrame,walkPageEdits,walkDrafts,walkTracing,walkResultHelp,walkFirstResult} from './accept-trial.mjs';
+import {walkAll,walkLocked} from './accept-all.mjs';
+import {walkRestored} from './accept-restored.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {spawn,spawnSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {once} from 'node:events';
+import {createHash} from 'node:crypto';
+import {batch} from '../../workflow-core/dist/writer.mjs';
 
-const dependencies = process.env.WATCHER_PREVIEW_DEPS;
-assert.ok(dependencies, 'Set WATCHER_PREVIEW_DEPS to a folder containing esbuild, react-native-web, react-dom and playwright-core');
-const previewRequire = createRequire(join(resolve(dependencies), 'package.json'));
-const { build } = previewRequire('esbuild');
-const { chromium } = previewRequire('playwright-core');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const de = join(root, '..', 'bin', 'de');
-const localRequire = createRequire(import.meta.url);
-const folder = await mkdtemp(join(process.env.WATCHER_PREVIEW_TMP || tmpdir(), 'flow-'));
-const out = process.env.FLOW_ACCEPT_OUT && resolve(process.env.FLOW_ACCEPT_OUT);
-const palettes = {
-  light: { surface0: '#ffffff', surface1: '#fafafa', surface2: '#f0f0f0', border: '#bbbbbb', foreground: '#222222', foregroundMuted: '#5f5f5f',
-    accent: '#3b6fd6', accentForeground: '#ffffff', statusSuccess: '#2e7d4f', statusWarning: '#b25e00', statusDanger: '#c0392b' },
-  dark: { surface0: '#1c1c1c', surface1: '#232323', surface2: '#2c2c2c', border: '#3a3a3a', foreground: '#e8e8e8', foregroundMuted: '#9a9a9a',
-    accent: '#7aa2f7', accentForeground: '#1c1c1c', statusSuccess: '#4caf7a', statusWarning: '#d9a441', statusDanger: '#e06c75' },
-};
-const shim = `
-function rpc(name, input) { return fetch('/rpc', { method: 'POST', body: JSON.stringify({ name, input }) }).then(async r => {
-  if (!r.ok) throw Error(await r.text());
-  return r.json();
-}); }
-export const useRpc = (contract) => (input) => rpc(contract.name, input);
-`;
-const command = /\bde\s+flow\b|--[a-z]/;
-let browser;
+const deps=createRequire(join(resolve(process.env.WATCHER_BROWSER_DEPS??process.env.WATCHER_PREVIEW_DEPS),'package.json'));
+const {chromium,webkit}=deps('playwright-core');
+const preview=spawn(process.execPath,[fileURLToPath(new URL('editor.mjs',import.meta.url))],{env:{...process.env,FLOW_SYNTHETIC_SKILLS:'1'},stdio:['ignore','pipe','inherit']});
+let browser,scratch,checks=0;
+const check=(ok,label)=>{assert.ok(ok,label);checks++;console.log('PASS '+label);};
 try {
-  const cli = join(folder, 'paseo-stand-in');
-  await writeFile(cli, `#!/bin/sh\ncat <<'LIST'\n${JSON.stringify([{ id: 'demo', path: root }])}\nLIST\n`);
-  await chmod(cli, 0o755);
-  process.env.PASEO_CLI = cli;
-  let project = '';
-  let workspace = '';
-  const context = { paseo: { workspaces: { list: async () => ({ entries: [{ id: workspace, projectRootPath: project }], pageInfo: { hasMore: false } }) } } };
-  const server = await build({ absWorkingDir: root, entryPoints: ['index.server.ts'], platform: 'node',
-    target: 'node20', format: 'cjs', external: ['@getpaseo/plugin', 'zod'], bundle: true, write: false });
-  const handlers = new Map();
-  const factory = (0, eval)(`(function(require) { const module = { exports: {} }; const exports = module.exports;
-    ${server.outputFiles[0].text}\nreturn module.exports; })`);
-  factory(localRequire).default({ handle: (contract, run) => handlers.set(contract.name, { contract, run }) });
-  const calls = [];
-  const invoke = async ({ name, input }) => {
-    const { contract, run } = handlers.get(name);
-    if (name !== 'flow.read') calls.push(name === 'flow.save' ? `save ${input.changes.length}` : name);
-    return contract.output.parse(await run(contract.input.parse(input), context));
-  };
-  const client = await build({ absWorkingDir: root, stdin: { resolveDir: root, loader: 'tsx', contents: `
-    import { createRoot } from 'react-dom/client';
-    import { FlowPanel } from './client/flow';
-    const palettes = ${JSON.stringify(palettes)};
-    createRoot(document.getElementById('app')).render(
-      <FlowPanel theme={{ colors: palettes[new URLSearchParams(location.search).get('theme')] }}
-        workspaceId={new URLSearchParams(location.search).get('workspace')} layout={{ compact: false }} />);
-  ` }, bundle: true, jsx: 'automatic', platform: 'browser', write: false, define: { 'process.env.NODE_ENV': '"production"' },
-  alias: { 'react-native': previewRequire.resolve('react-native-web'), react: join(root, 'node_modules/react'),
-    'react-dom': join(resolve(dependencies), 'node_modules/react-dom') },
-  plugins: [{ name: 'preview-host', setup(plugin) {
-    plugin.onResolve({ filter: /^@getpaseo\/plugin\/client$/ }, () => ({ path: 'host', namespace: 'preview' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'preview' }, () => ({ contents: shim }));
-  } }] });
-  browser = await chromium.launch({ headless: true, executablePath: process.env.WATCHER_CHROME_BIN });
-  const url = 'http://flow-preview.test';
-  if (out) await mkdir(out, { recursive: true });
-  const width = Number(process.env.FLOW_ACCEPT_WIDTH || 1120);
-  const tool = (cwd, ...args) => spawnSync(de, args, { cwd, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } });
-
-  for (const theme of ['light', 'dark']) {
-    const open = async name => {
-      workspace = `${theme}-${name}`;
-      project = join(folder, workspace, 'my-project');
-      await mkdir(project, { recursive: true });
-      calls.length = 0;
-      const page = await browser.newPage({ viewport: { width, height: 864 } });
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      page.setDefaultTimeout(15_000);
-      await page.route(url + '/**', async route => {
-        const path = new URL(route.request().url()).pathname;
-        if (path === '/client.js') return route.fulfill({ contentType: 'text/javascript', body: client.outputFiles[0].text });
-        if (path === '/rpc') {
-          const call = route.request().postDataJSON();
-          try { return await route.fulfill({ json: await invoke(call) }); }
-          catch (error) { return route.fulfill({ status: 500, body: error.message }); }
-        }
-        return route.fulfill({ contentType: 'text/html', body:
-          `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><style>body{margin:0;background:${palettes[theme].surface0}}#app{display:flex;height:100dvh}</style><div id="app"></div><script defer src="/client.js"></script></html>` });
-      });
-      const node = id => page.getByTestId(id);
-      let step = 0;
-      const shot = async state => {
-        step += 1;
-        const read = await page.evaluate(() => document.body.innerText + ' ' + [...document.querySelectorAll('input')].map(input => input.placeholder + ' ' + input.value).join(' '));
-        assert.doesNotMatch(read, command, `${state} shows a command`);
-        if (out) await page.screenshot({ path: join(out, `${theme}-${name}-${String(step).padStart(2, '0')}-${state}.png`) });
-      };
-      const start = () => page.goto(`${url}/?theme=${theme}&workspace=${workspace}`);
-      return { page, node, shot, errors, start, steps: () => step };
-    };
-
-    {
-      const { page, node, shot, errors, start, steps } = await open('empty');
-      await start();
-      await node('flow-empty').waitFor();
-      assert.equal(await node('flow-add').count(), 0);
-      await shot('empty-project');
-      await node('flow-add-first').click();
-      await node('flow-dialog-name').waitFor();
-      await shot('name-the-first-workflow');
-      await node('flow-dialog-name').fill('Bad Name');
-      await node('flow-dialog-name').press('Enter');
-      assert.notEqual(await node('flow-dialog-error').innerText(), '');
-      await node('flow-dialog-name').fill('release');
-      await node('flow-dialog-name').press('Enter');
-      await node('flow-lane-release').waitFor();
-      assert.equal(await node('flow-bar-count').innerText(), '1');
-      await node('flow-slot-release').click();
-      await node('flow-dialog-name').fill('check');
-      await node('flow-dialog-ok').click();
-      await node('flow-stage-release-check').waitFor();
-      await node('flow-ret-open').click();
-      await node('flow-ret-opt-start').click();
-      await node('flow-arc-release-check').waitFor();
-      await shot('return-line-not-answered');
-      await node('flow-rounds').fill('2');
-      await node('flow-rounds').press('Enter');
-      await node('flow-limit-open').click();
-      await node('flow-limit-opt-ask').click();
-      await node('flow-tell').fill('把沒過的檢查修好再送回來');
-      await node('flow-tell').press('Enter');
-      assert.equal(await node('flow-bar-count').innerText(), '6');
-      await node('flow-bar-undo').click();
-      assert.equal(await node('flow-bar-count').innerText(), '5');
-      assert.equal(await node('flow-tell').inputValue(), '');
-      await node('flow-panel-close').click();
-      await node('flow-bar-list').click();
-      await node('flow-sheet').waitFor();
-      await shot('list-of-unsaved-changes');
-      assert.deepEqual(calls, [], 'a draft change reached the server before the save');
-      await node('flow-bar-save').click();
-      await shot('before-saving');
-      await node('flow-sheet-save').click();
-      await node('flow-toast').waitFor();
-      await node('flow-bar-count').waitFor({ state: 'detached' });
-      await shot('saved');
-      assert.deepEqual(calls, ['save 5']);
-      const other = join(folder, `${theme}-by-hand`);
-      await mkdir(other, { recursive: true });
-      for (const args of [['add', 'release'], ['stage', 'add', 'release', 'check'], ['loop', 'release', 'check', '--back-to', 'start'], ['loop', 'release', 'check', '--rounds', '2'], ['loop', 'release', 'check', '--on-limit', 'ask']]) {
-        assert.equal(tool(other, 'flow', ...args).status, 0);
+  const {url,scratch:folder}=JSON.parse((await once(preview.stdout,'data'))[0]);scratch=folder;
+  const de=fileURLToPath(new URL('../../bin/de',import.meta.url));
+  const path='docs/dev/README.md',file=join(folder,path),before=await readFile(file,'utf8');
+  browser=process.env.WATCHER_BROWSER==='webkit'?await webkit.launch():await chromium.launch({headless:true,executablePath:process.env.WATCHER_CHROME_BIN});
+  const ctx=await browser.newContext({locale:'en-US',viewport:{width:1280,height:900}});
+  const page=await ctx.newPage();page.setDefaultTimeout(7000);
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const f=page.frameLocator('iframe'),act=(id)=>f.locator('[data-act="'+id+'"]').first();
+  const openStep=async id=>f.locator('[data-act=step][data-arg="'+id+'"]').first().click();
+  const saved=async()=>{await act('save').click();await f.locator('.state').filter({hasText:'Saved:'}).waitFor();};
+  await walkMount({browser,url,check});
+  await walkFrame({browser,check});
+  await walkPageEdits({browser,check});
+  await walkDrafts({browser,check});
+  await walkPanel({browser,check,out:process.env.FLOW_PANEL_OUT});
+  await walkTracing({browser,check,out:process.env.FLOW_TRIAL_OUT});
+  await walkResultHelp({browser,check,out:process.env.FLOW_TRIAL_OUT});
+  await walkFirstResult({browser,check});
+  await walkLocked({browser,check});
+  await walkAll({browser,url,check,out:process.env.FLOW_ALL_OUT});
+  await page.goto(url);await openStep('build');
+  check(!(await f.locator('.cv').innerText()).includes('no result leads here yet'),'verify passes forward to review');
+  await openPart(f,'describe');await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
+  await act('changes').click();await act('undo').click();await act('drop').click();
+  check(await f.locator('[data-field=describe]').inputValue()==='','Undo restores the saved description');
+  await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
+  await saved();
+  const action={kind:'describe',workflow:'dev',stage:'build',text:'Build on the reviewed plan.'};
+  const after=await readFile(file,'utf8');
+  check(after===batch({pages:{[path]:before},actions:[action]}).pages[path],'panel save equals browser writer bytes');
+  const reference=join(folder,'reference');
+  await mkdir(join(reference,'docs/dev'),{recursive:true});await writeFile(join(reference,path),before);
+  const cli=spawnSync(de,['flow','apply',reference],{input:JSON.stringify({base:{[path]:createHash('sha256').update(before).digest('hex')},actions:[action]})});
+  check(cli.status===0 && await readFile(join(reference,path),'utf8')===after,'de flow apply produces identical bytes');
+  await f.locator('[data-field=describe]').fill('My pending edit.');
+  await page.reload();await act('restore').click();
+  check(await f.locator('[data-field=describe]').inputValue()==='My pending edit.','unfinished draft returns on this device');
+  const other=after.replace('Build on the reviewed plan.','Changed on disk.');
+  await writeFile(file,other);await act('save').click();await act('continue').click();
+  check(await f.locator('.drawer').innerText().then(t=>t.includes('Changed on disk.') && t.includes('My pending edit.')),'both sides of a changed field remain visible');
+  check(await readFile(file,'utf8')===other,'stale save writes nothing');
+  await act('mine').click();await saved();
+  await f.locator('[data-act=plus][data-arg=build]').click();await f.locator('#name').fill('Peer check');await act('insert').click();
+  await (await editInstructions(f)).fill('Compare the reviewed result.');await saved();await act('back-text').click();
+  check((await readFile(file,'utf8')).includes('Compare the reviewed result.'),'added step and instructions saved');
+  await openPart(f,'result');await f.locator('#result').fill('Accepted');await f.locator('#dest').selectOption('verify');await act('route').click();await saved();
+  check((await readFile(file,'utf8')).includes('label: "Accepted"'),'result and destination saved');
+  await openPart(f,'menu');await act('del').click();await act('delete').click();await saved();
+  check(!(await readFile(file,'utf8')).includes('name: peer-check'),'delete saves the surviving steps');
+  await f.locator('[data-act=plus][data-arg=verify]').click();await f.locator('#name').fill('Second look');await act('insert').click();await saved();
+  check((await readFile(file,'utf8')).includes('name: second-look'),'a step inserted on a named result is saved');
+  const out=process.env.FLOW_ACCEPT_OUT;
+  for(const [width,stage] of [[1280,'build'],[390,'verify']]){
+    await page.setViewportSize({width,height:900});
+    if(width<760 && await act('close').isVisible())await act('close').click();
+    await openStep(stage);
+    const picker=f.getByRole('combobox',{name:'Find or add a skill'});
+    await openPart(f,'skill');await picker.click();
+    await f.getByRole('option',{name:/sample-project/}).waitFor();
+    if(out){await mkdir(out,{recursive:true});await page.screenshot({path:join(out,`paseo-skill-picker-${width}.png`)});}
+    await picker.fill('specimen');await picker.press('ArrowDown');await picker.press('Enter');
+    check(await f.locator('.step-line b').filter({hasText:'sample-project'}).count()===1,'pick by description at '+width);
+    await openPart(f,'skill');await picker.fill('sample-project');await picker.press('Enter');
+    check((await f.locator('.skill-picker .bad').innerText()).includes('already uses') && await picker.inputValue()==='sample-project','duplicate keeps the typed search at '+width);
+    await picker.fill('sample-new-'+width);await picker.press('Escape');
+    check(await picker.getAttribute('aria-expanded')==='false','Escape closes the list at '+width);
+    await picker.click();await f.getByRole('option',{name:'Add sample-new-'+width}).click();await saved();
+    const actual=await readFile(file,'utf8');
+    check(actual.includes('sample-new-'+width) && actual.includes('sample-project') && !actual.includes('Inspect a synthetic specimen.'),'picked and typed skills saved by name at '+width);
+  }
+  await page.setViewportSize({width:1280,height:900});
+  if(out){
+    await mkdir(out,{recursive:true});
+    for(const width of [1280,390])for(const theme of ['light','dark']){
+      const context=await browser.newContext({locale:width===390?'zh-TW':'en-US',viewport:{width,height:900},colorScheme:theme});
+      const shot=await context.newPage();await shot.goto(url);const inner=shot.frameLocator('iframe');
+      await inner.locator('.node').first().waitFor();
+      if(width===1280)await inner.locator('[data-act=step][data-arg=verify]').click();
+      await shot.screenshot({path:join(out,`paseo-steps-${theme}-${width}.png`)});
+      if(width===390){await inner.locator('[data-act=step][data-arg=verify]').click();await shot.screenshot({path:join(out,`paseo-step-panel-${theme}-390.png`)});await inner.locator('[data-act=close]').click();}
+      if(width<760)await inner.locator('[data-act=more]').click();
+      await inner.locator('[data-act=all]').click();
+      await inner.locator('.fcard').first().waitFor();
+      await shot.screenshot({path:join(out,`paseo-project-workflows-${theme}-${width}.png`)});
+      if(process.env.FLOW_DESIGN){
+        await shot.goto('file://'+join(process.env.FLOW_DESIGN,'de.html'));
+        if(theme==='dark' && !(await shot.locator('html').getAttribute('class')).includes('dark'))await shot.locator('[data-act=s-dark]').click();
+        await shot.screenshot({path:join(out,`paseo-mock-${theme}-${width}.png`)});
       }
-      assert.deepEqual(await readFile(join(project, 'docs/release/README.md')), await readFile(join(other, 'docs/release/README.md')));
-      assert.equal(errors.length, 0, errors.join('\n'));
-      await page.close();
-      console.log(`PASS ${theme} empty project: ${steps()} states, five unsaved changes after one undo, one save call, the page equals the same commands run by hand`);
-    }
-
-    {
-      const { page, node, shot, errors, start, steps } = await open('five');
-      await writeFile(join(project, '.delegated-engineering.yaml'), 'state: .spacedock-state\n');
-      assert.equal(tool(project, 'pages', 'write', project).status, 0);
-      await start();
-      await node('flow-lane-dev').waitFor();
-      assert.equal(await page.locator('[data-testid^="flow-lane-head-"]').count(), 5);
-      await shot('five-workflows');
-      const mini = await node('flow-mini').evaluate(element => getComputedStyle(element).backgroundColor);
-      assert.equal(mini, await node('flow-screen').evaluate(element => getComputedStyle(element).backgroundColor), 'the minimap is not opaque');
-      const chip = await node('flow-in-council').boundingBox(), toggle = await node('flow-toggle-council').boundingBox();
-      assert.ok(chip.y + chip.height <= toggle.y, 'the collapse control covers the input line');
-      await node('flow-zoom-fit').click();
-      await shot('fit-to-size');
-      await node('flow-zoom-in').click();
-      await node('flow-zoom-in').click();
-      await node('flow-stage-dev-verify').click();
-      await node('flow-panel').waitFor();
-      await shot('stage-settings');
-      await node('flow-panel-expand').click();
-      await node('flow-full').waitFor();
-      await shot('stage-full-view');
-      await node('flow-full-close').click();
-      await node('flow-problem-dev-verify').click();
-      await node('flow-arc-label-dev-verify').waitFor();
-      assert.equal(await node('flow-exit-fail').getAttribute('aria-current'), 'true');
-      await shot('return-line-settings');
-      await node('flow-port-dev-review').click();
-      await node('flow-exit-chip-dev-review').waitFor();
-      await shot('hand-off-picked');
-      await node('flow-panel-close').click();
-      await node('flow-zoom-fit').click();
-      await node('flow-toggle-council').click();
-      await node('flow-toggle-plan').click();
-      await shot('two-workflows-closed');
-      await node('flow-legend-open').click();
-      await node('flow-legend').waitFor();
-      await shot('line-styles');
-      await node('flow-legend-open').click();
-      const before = await node('flow-stage-dev-build').boundingBox();
-      await page.mouse.move(900, 600);
-      await page.mouse.down();
-      await page.mouse.move(820, 545, { steps: 4 });
-      await page.mouse.up();
-      const after = await node('flow-stage-dev-build').boundingBox();
-      assert.deepEqual([Math.round(after.x - before.x), Math.round(after.y - before.y)], [-80, -55], 'a drag of the canvas did not move it by the same amount');
-      for (let i = 0; i < 4; i += 1) await node('flow-zoom-out').click();
-      await shot('zoomed-out');
-      assert.deepEqual(calls, []);
-      assert.equal(errors.length, 0, errors.join('\n'));
-      await page.close();
-      console.log(`PASS ${theme} five shipped pages: ${steps()} states, five lanes, canvas dragged by 80 and 55, an opaque minimap, no command text, nothing written`);
+      await context.close();
     }
   }
-} finally {
-  await browser?.close();
-  await rm(folder, { recursive: true, force: true });
-}
+  await page.setViewportSize({width:1180,height:900});
+  await act('all').click();
+  check(await f.locator('.flows').evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth),'project workflows fit the canvas at 1180');
+  const offline=join(folder,'offline.html');
+  const view=spawnSync(de,['flow','view','dev',folder,'--out',offline,'--no-open'],{encoding:'utf8'});
+  assert.equal(view.status,0,view.stderr);
+  const reader=await ctx.newPage();await reader.goto(pathToFileURL(offline).href);
+  const readonly=reader.frameLocator('iframe');
+  await readonly.locator('[data-act=step][data-arg=verify]').click();
+  check(await readonly.locator('.side h2').innerText()==='verify' && await readonly.locator('[data-act=save]').count()===0,'de flow view opens read-only from a local file');
+  await readonly.locator('[data-act=all]').click();
+  check(await readonly.locator('.fcard').count()===6 && !await readonly.locator('[data-act=new]').count(),'read-only list has no New workflow');
+  await reader.close();await page.setViewportSize({width:1280,height:900});
+  await walkRestored({browser,url,folder,out,check});
+  // Start with an actually empty project. All writes below use the same plugin RPC.
+  await rm(join(folder,'docs'),{recursive:true,force:true});await page.reload();
+  await f.locator('.empty').waitFor();
+  if(out){
+    for(const width of [1280,390])for(const theme of ['light','dark']){
+      const context=await browser.newContext({locale:width===390?'zh-TW':'en-US',viewport:{width,height:900},colorScheme:theme});
+      const shot=await context.newPage();await shot.goto(url);await shot.frameLocator('iframe').locator('.empty').waitFor();
+      await shot.screenshot({path:join(out,`paseo-empty-${theme}-${width}.png`)});
+      if(process.env.FLOW_DESIGN){
+        await shot.goto(pathToFileURL(join(process.env.FLOW_DESIGN,'de-empty.html')).href);
+        if(theme==='dark' && !(await shot.locator('html').getAttribute('class')).includes('dark'))await shot.locator('[data-act=s-dark]').click();
+        await shot.screenshot({path:join(out,`paseo-empty-mock-${theme}-${width}.png`)});
+      }
+      await context.close();
+    }
+  }
+  const make=async(title,first)=>{
+    await act('new').click();await f.locator('[data-new=title]').fill(title);await f.locator('[data-new=first]').fill(first);
+    await act('create').click();await f.locator('.phead').filter({hasText:first}).waitFor();
+  };
+  await make('Plan work','Read request');await act('all').click();await make('Ship work','Build it');await saved();
+  const plan='plan-work',ship='ship-work', first='read-request';
+  const fileOf=name=>join(folder,'docs',name,'README.md');
+  const pair=async()=>Object.fromEntries(await Promise.all([plan,ship].map(async name=>['docs/'+name+'/README.md',await readFile(fileOf(name),'utf8')])));
+  const created=await pair();
+  const blank=await (await editInstructions(f)).inputValue();await act('back-text').click();check(blank==='' && await f.locator('[data-act=step]>.dim').first().innerText()==='' && created['docs/ship-work/README.md'].includes('Write here what a worker does') && await act('save').isDisabled(),'untouched instructions have an empty field, blank card and original bytes');
+  check(Object.values(created).every(t=>t.includes('terminal: true')),'empty project saves two new workflow pages');
+  const compareSave=async(actions,label)=>{
+    const before=await pair(), want=batch({pages:before,actions}).pages;
+    await saved();const after=await pair();
+    check(equalPages(after,{...before,...want}),label);
+  };
+  const equalPages=(a,b)=>Object.keys(a).every(k=>a[k]===b[k]);
+  await act('start').click();await f.locator('#source').selectOption(plan+'/'+first);
+  await compareSave([{kind:'link',workflow:plan,stage:first,to:ship,wait:false}],'Start joins both pages in one save with writer-identical bytes');
+  await act('all').click();await f.locator('.hand').first().waitFor();
+  if(out)await page.screenshot({path:join(out,'paseo-workflows-light-1280.png')});
+  await f.locator('.fcard[data-arg="'+plan+'"]').click();await openStep(first);
+  await openPart(f,'link');await f.locator('#step-link').selectOption('');await compareSave([{kind:'unlink',workflow:plan,stage:first}],'removing a hand-off saves both pages together');
+  await openPart(f,'link');await f.locator('#step-link').selectOption(ship);
+  await openPart(f,'route:done');await f.locator('[data-result=done]').selectOption('end');
+  await compareSave([{kind:'link',workflow:plan,stage:first,to:ship,wait:true},{kind:'result',workflow:plan,stage:first,label:'done',to:'done'}],'a joining step waits for and routes the result');
+  await openPart(f,'link');await f.locator('#step-link').selectOption('');await saved();await act('end').click();
+  await f.locator('#end-link').selectOption(ship);await saved();const joined=await pair();
+  check(joined['docs/'+plan+'/README.md'].includes('Do not wait for it.') && joined['docs/'+ship+'/README.md'].includes(plan+'/hand-to-ship-work'),'End creates a final working hand-off and admits it on the other page');
+  for(const name of [plan,ship]){
+    const valid=spawnSync('spacedock',['status','--validate','--workflow-dir','docs/'+name],{cwd:folder,encoding:'utf8'});
+    check(valid.status===0 && valid.stdout.trim()==='VALID','spacedock validation for '+name);
+    const checked=spawnSync(de,['flow','check',name,folder],{encoding:'utf8'});
+    check(checked.status===0,'de flow check for '+name+': '+checked.stdout.trim());
+  }
+  if(out){
+    for(const [width,theme] of [[390,'light'],[390,'dark'],[1280,'dark']]){
+      await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:theme});
+      if(width<760)await act('more').click();await act('all').click();
+      await page.screenshot({path:join(out,`paseo-workflows-${theme}-${width}.png`)});
+      await f.locator('.fcard').first().click();
+    }
+  }
+  check(errors.length===0,errors.length?errors.join(' | '):'no browser page errors');console.log(checks+' browser checks passed');
+}finally{await browser?.close();preview.kill();if(scratch)await rm(scratch,{recursive:true,force:true});}

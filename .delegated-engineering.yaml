@@ -1,5 +1,5 @@
 # Written by `de pages write`. `state` and `extensions` are yours to edit; `version` and `pages` are not.
-version: 0.10.0
+version: 0.12.0
 state: .spacedock-state
 extensions:
   plan: [progress, product-map, anchor]
@@ -7,8 +7,8 @@ extensions:
   review: [progress]
   learn: [progress]
 pages:
-  plan: 3b9cfdffd18a0cbbb0fb866ab5e38a50a5e8b6ad0f42aec67157e4991331a5df
-  dev: 8b56a87c8513a5873ae0e12e741f8d15bf79505b9ad2e2f50bd9e6c911c33294
-  review: 91a9dba7b177655119306890aa8ac10d982e60f0d55435f7c7cb50ae58ce8a0d
-  council: 86960435900d42b9b6369930a488ff68503ff4f750dc4da4ce2b60c936e0c08d
-  learn: ecef4d0118c362477a573f491eba97b3be4cd2fed63402747653e2c57e56f6be
+  plan: 38579c620162b3c890538cb20c0931e6a12f93f7e5be2458f7827eb6252f5a23
+  dev: 383fa2d96c962d7880948fa3484657784f2e76dc5378b3ee0228823f0c695a80
+  review: cfb1da9fa741a75a722597212056922a6b985c9f0c709fdde3cb6ea5d3b8dc62
+  council: d6b9577cc52232c9acb86fa4b44e300b3f437c298b822fb52afe1f87d79a1cbd
+  learn: 25a92f3300c06ff32d62b1a8e8a4137dc5278e1e7de9a2091abdca2cbcf43d3e

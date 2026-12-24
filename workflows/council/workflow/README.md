@@ -40,7 +40,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `asked_by` (the task, re
 The first officer writes the question as he would have asked it.
 
 - **Outputs:** `## Question` (title, question, options, recommendation, background); `## Premises tried`: every premise of the question a command can settle, each a line saying what it shows and a fenced block with the info string `premise` whose first line is `$ <command>` and whose other lines are exactly what it printed; the four classifier fields; `class` from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/council.py classify <card>`.
-- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question asked at a gate or one that narrows a scope, which is his and never comes here, except a change at the learning workflow's `proposed` gate, which comes here as `learn/<slug>` unless it touches what PROTOCOL keeps his (see the learning workflow's `proposed`).
+- **Bad:** a premise a command could settle, left untried; a field chosen to get a class; a question about narrowing the scope or accepting the build he tried (PROTOCOL 5 and 8). Gate questions also stay with him except a change at the learning workflow's `proposed` gate, which comes here as `learn/<slug>` unless it touches what PROTOCOL keeps his (see the learning workflow's `proposed`).
 
 ### `check`
 
@@ -57,7 +57,7 @@ Three fresh members initially sit, one from each model family, and each decides 
 
 Dispatch each council seat in Paseo permission mode `auto`, as printed by `council.py classify`.
 
-- **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him. When Claude's quota is out, use the Antigravity route for the same seat if `MODELS.md` gives one. When a seat's quota is out after any route `MODELS.md` gives it, or it failed twice, record it as `- <model> (<reasoning>): out — <why>`, then its replacement as `- <model> (<reasoning>) for <out model>: <answer> — <reason>`; the replacement uses the other council row's reasoning and must be a different family from the out seat and a model not already sitting. Record a failed replacement with the same `for <out model>` line and `out — <why>` as its answer. It does not vote or fill the seat. The tally counts a replacement vote in place of the out seat and requires votes from at least two model families.
+- **Outputs:** `## Members`: one line per member, `- <model> (<reasoning>): <option letter> — <reason>` or `- <model> (<reasoning>): his <PROTOCOL item>: <option letter> — <reason>`, the option it would recommend to him. When a seat's quota is out, or it failed twice, record it as `- <model> (<reasoning>): out — <why>`, then its replacement as `- <model> (<reasoning>) for <out model>: <answer> — <reason>`; the replacement uses the other council row's reasoning and must be a different family from the out seat and a model not already sitting. Record a failed replacement with the same `for <out model>` line and `out — <why>` as its answer. It does not vote or fill the seat. The tally counts a replacement vote in place of the out seat and requires votes from at least two model families.
 - **Good:** each member decided from the brief `council.py brief` prints: his outcomes, protocol, ADRs and answered questions verbatim, and the facts the check found, not the first officer's account of them.
 - **Bad:** a member who saw another member's answer before giving its own.
 

@@ -7,7 +7,7 @@ entity-label-plural: plans
 trunk: main
 extensions: [progress, product-map, anchor]
 state: .spacedock-state
-generated-from: delegated-engineering@0.10.0
+generated-from: delegated-engineering@0.12.0
 input-carries: ["title"]
 input-from: ["person", "learn/proposed"]
 output-results: ["PASSED"]
@@ -43,7 +43,7 @@ A repository adopts this file as `docs/plan/README.md`. One plan takes one goal 
 
 ### `intent`
 
-The first officer restates the request under PROTOCOL 4. This surfaces any important question the Captain has yet to ask and any work the first officer overlooked, with the question that would expose it. Questions about what to build are as many as alignment needs. There is no gate at `intent`, and no separate confirmation is asked there. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
+The first officer restates the request under PROTOCOL 4. Questions about what to build are as many as alignment needs. There is no gate at `intent`, and no separate confirmation is asked there. Before the signing package is approved at `try`, the first officer may cut the plan and dispatch scratch tests of untried contracts. That is planning, not a handoff to build. His confirmation of the intent comes with his answer to the signing package, before any build starts or is handed on.
 
 - **Inputs:** his words. Before intent read ADRs in force with `delegated-engineering:read-adr`; apply each relevant ruling as `Precedent: ADR <n> — 「<Words line>」`. Engage `delegated-engineering:shape` for Jobs-to-be-Done and The Mom Test.
 - **Outputs:** `## Intent` in the plan: the outcome in his words with where and when he said them; for whom and the example he gave; what he would do or see to say yes; the bound (time, cost, deadline) or "he set none"; what he does not want. Trace each statement to his words.
@@ -92,7 +92,7 @@ A fresh worker on a model of another family than the one that cut, in its own wo
   - `## Tasks` with each result and its `Tried:` lines. Keep the plan-wide `Shortest path:`, `Does not touch:`, `Why not shorter:` and any `Split:` lines above the list, except on a plan already past `cut` when those lines became required.
   - The first task’s whole `## Scope`, with its own shortest-path lines and `Tried:` lines as it will be filed.
   - Something he can play: a screen, a command or a file he can open, whatever the plan builds.
-  - `## PR FAQ` for the plan signature. Write three to five short answers from his seat as the person signing the plan. Cover what starts, what it costs, which choices signing closes off, what can be undone and how, and what could go wrong. Group related consequences in one answer so the limit leaves room for every material cost, risk and limit on authority. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
+  - `## PR FAQ` for the plan signature. Write three to five short answers from his seat as the person signing the plan. Cover what starts, what it costs, which choices signing closes off, what can be undone and how, and what could go wrong. Group related consequences in one answer so the limit leaves room for every material cost, risk and limit on authority. Include both answers required by PROTOCOL 4 within the FAQ. Show a vertical list, never a two-column table. In Paseo use inline UI `List` with `comments: true`. Elsewhere put each question on a bold line with its answer beneath it.
 
   He may take it away and answer later. A follow-up question leaves the gate open. Wait for his explicit approval before filing tasks or handing work on to build. His approval after seeing the PR FAQ passes the intent, the task list and the first task’s scope as shown. Wireframe and mock-up approvals stand on their own. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word. Outward actions and merges follow the existing authority rules.
 - **File:** file each approved task (`spacedock new <task-slug> --workflow-dir <dev-dir> < <body>`, committed). Copy the first task’s whole `## Scope` unchanged and use the plan’s `try` answer at its development `scope` stage. For later tasks copy each contract, `Tried:`, `Handoff:` and `Walk: user` line verbatim into its `## Scope`; those tasks still have their own scope question.

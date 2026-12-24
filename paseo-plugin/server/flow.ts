@@ -1,10 +1,12 @@
+import { parseListing } from '../shared/workflow-core/read-shown.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { flowShown, type FlowAction, type FlowReadResult, type FlowRefusal } from '../shared/flow.ts';
+import { operationArgs } from '../shared/workflow-core/operations.ts';
+import { flowRefusal, flowShown, type FlowAction, type FlowReadResult, type FlowRefusal } from '../shared/flow.ts';
 
 export class PluginLookup extends Error {
   why: 'list' | 'copies' | 'unsure';
@@ -13,13 +15,15 @@ export class PluginLookup extends Error {
 
 type Ran = { exit: number; stdout: string; stderr: string };
 
-export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
+export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv, input?: string) {
   return new Promise<Ran>((resolve, reject) => {
-    execFile(file, args, { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(file, args, { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (!error) return resolve({ exit: 0, stdout, stderr });
       if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });
       reject(error);
     });
+    child.stdin?.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') reject(error); });
+    child.stdin?.end(input);
   });
 }
 
@@ -42,50 +46,41 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
   return [...folders][0];
 }
 
-export function flowArguments(action: FlowAction) {
-  if (action.kind === 'add') return ['flow', 'add', action.workflow];
-  if (action.kind === 'stage') return ['flow', 'stage', 'add', action.workflow, action.stage];
-  if (action.kind === 'io') return ['flow', 'io', action.workflow,
-    ...(action.carries ? ['--carries', action.carries.join(',')] : []),
-    ...(action.from ?? []).flatMap(who => ['--from', who]),
-    ...(action.results ? ['--results', action.results.join(',')] : []),
-    ...(action.handsBack !== undefined ? ['--hands-back', action.handsBack] : [])];
-  if (action.kind === 'call') return ['flow', 'call', action.workflow, action.stage,
-    ...(action.none ? ['--none'] : []), ...(action.to ? ['--to', action.to] : []),
-    ...(action.wait === undefined ? [] : [action.wait ? '--wait' : '--no-wait']),
-    ...(action.on ?? []).flatMap(pair => ['--on', pair])];
-  const option = action.kind === 'back-to' ? ['--back-to', action.to]
-    : action.kind === 'rounds' ? ['--rounds', action.rounds]
-      : action.kind === 'on-limit' ? ['--on-limit', action.value] : ['--tell', action.text];
-  return ['flow', 'loop', action.workflow, action.stage, ...option];
+export const flowArguments = (action: FlowAction) => operationArgs(action);
+
+function refusalOf(stderr: string): FlowRefusal {
+  try {
+    return flowRefusal.parse(JSON.parse(stderr).kind);
+  } catch {
+    return 'other';
+  }
 }
 
-// A rounds value is carried as its digits: a JSON number loses them above 2^53.
-function digits(this: unknown, key: string, value: unknown, context?: { source?: string }) {
-  if (key !== 'rounds') return value;
-  return typeof value === 'number' ? context?.source ?? String(value) : null;
+// The `extensions:` map of the project's settings file: which extensions are on, by workflow.
+export async function projectExtensions(root: string) {
+  const text = await readFile(join(root, '.delegated-engineering.yaml'), 'utf8').catch(() => undefined);
+  if (text === undefined) return undefined;
+  const out: Record<string, string[]> = {};
+  let inside = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\S/.test(line)) { inside = /^extensions:\s*$/.test(line); continue; }
+    const row = inside ? /^\s+([a-z0-9-]+):\s*\[(.*)\]\s*$/.exec(line) : null;
+    if (row) out[row[1]] = row[2].split(',').map(item => item.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+  }
+  return out;
 }
 
-// The tool's refusal sentence stays on the server: the screen gets only which kind it was.
-// Each row is one whole refusal line of the tool and the actions that can draw it.
-const page = 'docs/[a-z0-9-]+/README\\.md';
-const loop = ['back-to', 'rounds', 'on-limit', 'tell'];
-const refusals: [FlowRefusal, string[], string][] = [
-  ['locked', ['add', 'stage', ...loop], 'cannot do it: \\[Errno (1|13|30)\\] .*'],
-  ['no-line', loop, 'stage \\S+ has no feedback-to: give --back-to'],
-  ['clauses', loop, `${page}: stage \\S+ has two clauses for \\S+`],
-  ['clauses', loop, `${page}: the \\S+ clause for stage \\S+ would not land in its own section`],
-  ['taken', ['add'], `${page} exists`],
-  ['taken', ['stage'], `stage \\S+ exists in ${page}`],
-  ['taken', ['add', 'stage'], '(workflow|stage) name .+ does not match \\S+'],
-  ['taken', ['stage'], 'stage name \\S+ is not text the reader takes unquoted: .*'],
-  ['gone', ['stage', ...loop], 'no workflow \\S+ under docs/'],
-  ['gone', loop, `no stage \\S+ in ${page}`],
-  ['forward', ['back-to'], '--back-to \\S+ is not earlier than \\S+'],
-];
-function refusalOf(line: string, action: FlowAction): FlowRefusal {
-  if (/README\.md:[0-9]+:/.test(line)) return 'other';
-  return refusals.find(([, kinds, shape]) => kinds.includes(action.kind) && new RegExp(`^${shape}$`).test(line))?.[0] ?? 'other';
+async function shippedSkills(packageRoot: string) {
+  const manifest = await readFile(join(packageRoot, '.claude-plugin', 'plugin.json'), 'utf8').then(text => JSON.parse(text) as { name?: unknown }).catch(() => undefined);
+  if (typeof manifest?.name !== 'string') return [];
+  const folders = [join(packageRoot, 'skills'), ...(await readdir(join(packageRoot, 'workflows')).catch(() => [] as string[])).map(flow => join(packageRoot, 'workflows', flow, 'skills'))];
+  const names: string[] = [];
+  for (const folder of folders) {
+    for (const entry of await readdir(folder).catch(() => [] as string[])) {
+      if (await access(join(folder, entry, 'SKILL.md')).then(() => true, () => false)) names.push(`${manifest.name}:${entry}`);
+    }
+  }
+  return [...new Set(names)].sort();
 }
 
 const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
@@ -125,7 +120,7 @@ export class FlowTool {
   private async de(root: string, args: string[]) {
     const tool = await this.tool();
     if (!('de' in tool)) throw new Error('the tool is missing');
-    return run(tool.de, args, root);
+    return run(tool.de, args, root, { ...process.env, DE_FLOW_REFUSAL: 'json' });
   }
 
   read(root: string) { return this.inTurn(root, () => this.listing(root)); }
@@ -144,7 +139,7 @@ export class FlowTool {
     }
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project };
-    const listed = flowShown.parse(JSON.parse(shown.stdout, digits));
+    const listed = flowShown.parse(parseListing(shown.stdout));
     const underDocs = ({ path }: { path: string }) => /^docs\/[^/]+\/README\.md$/.test(path) && !path.startsWith('docs/../');
     const workflows = listed.workflows.filter(underDocs);
     const unreadable = listed.unreadable.filter(underDocs).map(({ path, line }) => {
@@ -154,7 +149,9 @@ export class FlowTool {
     const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
       .catch(() => ({ exit: 1, stdout: '' }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
+    const [extensions, skills] = [await projectExtensions(root), await shippedSkills(join(tool.de, '..', '..'))];
     return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name),
+      ...(extensions ? { extensions } : {}), ...(workflows.length && skills.length ? { skills } : {}),
       digests: Object.fromEntries(workflows.flatMap(flow => { const digest = hashed.get(flow.path); return digest ? [[flow.path, digest]] : []; })) };
   }
 
@@ -168,7 +165,7 @@ export class FlowTool {
   act(root: string, action: FlowAction) {
     return this.inTurn(root, async () => {
       const { exit, stderr } = await this.de(root, flowArguments(action));
-      return exit === 2 ? { exit, refusal: refusalOf(said(stderr).join(' '), action) } : { exit };
+      return exit === 2 ? { exit, refusal: refusalOf(stderr) } : { exit };
     });
   }
 
@@ -206,7 +203,7 @@ export class FlowTool {
           const { exit, stderr } = await this.de(root, flowArguments(action));
           if (exit === 2) {
             await restore();
-            return { state: 'refused-problem' as const, index, refusal: refusalOf(said(stderr).join(' '), action) };
+            return { state: 'refused-problem' as const, index, refusal: refusalOf(stderr) };
           }
           if (exit !== 0) throw new Error(`flow command exited ${exit}`);
         }

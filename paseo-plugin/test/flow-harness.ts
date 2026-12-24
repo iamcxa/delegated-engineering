@@ -1,3 +1,5 @@
+import * as choices from '../shared/workflow-core/choices.js';
+import * as operations from '../shared/workflow-core/operations.ts';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -12,8 +14,8 @@ import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import type { z } from 'zod';
 import contribute from '../index.server.ts';
-import * as layout from '../client/flow-layout.ts';
-import * as session from '../client/flow-session.ts';
+import * as model from '../shared/workflow-core/model.ts';
+import * as session from '../shared/workflow-core/session.ts';
 import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
@@ -27,6 +29,13 @@ export const walk: FlowAction[] = [
   { kind: 'rounds', workflow: 'release', stage: 'check', rounds: '2' },
   { kind: 'on-limit', workflow: 'release', stage: 'check', value: 'ask' },
   { kind: 'tell', workflow: 'release', stage: 'check', text: 'fix what "check" found, then send it back' },
+  { kind: 'stage', workflow: 'release', stage: 'try', after: 'start' },
+  { kind: 'describe', workflow: 'release', stage: 'try', text: 'The owner tries it by hand.' },
+  { kind: 'skills', workflow: 'release', stage: 'try', skills: [{ name: 'demo:build' }, { name: 'demo:guard', if: 'the scope names a number' }] },
+  { kind: 'gate', workflow: 'release', stage: 'try', on: true },
+  { kind: 'call', workflow: 'release', stage: 'check', to: 'review', wait: true, on: ['REJECTED=start'], with: { pr: 'the pull request under review' } },
+  { kind: 'no-loop', workflow: 'release', stage: 'check' },
+  { kind: 'call', workflow: 'release', stage: 'check', none: true },
 ];
 export const byHand = [
   ['flow', 'add', 'release'],
@@ -35,6 +44,13 @@ export const byHand = [
   ['flow', 'loop', 'release', 'check', '--rounds', '2'],
   ['flow', 'loop', 'release', 'check', '--on-limit', 'ask'],
   ['flow', 'loop', 'release', 'check', '--tell', 'fix what "check" found, then send it back'],
+  ['flow', 'stage', 'add', 'release', 'try', '--after', 'start'],
+  ['flow', 'set', 'release', 'try', '--description', 'The owner tries it by hand.'],
+  ['flow', 'set', 'release', 'try', '--skill', 'demo:build', '--skill', 'demo:guard=the scope names a number'],
+  ['flow', 'set', 'release', 'try', '--gate'],
+  ['flow', 'call', 'release', 'check', '--to', 'review', '--wait', '--on', 'REJECTED=start', '--with', 'pr=the pull request under review'],
+  ['flow', 'loop', 'release', 'check', '--none'],
+  ['flow', 'call', 'release', 'check', '--none'],
 ];
 
 export async function scratch(t: TestContext) {
@@ -108,17 +124,25 @@ type Element = ReactElement<Record<string, unknown>>;
 export type View = (props: { theme: { colors: Record<string, string> }; session: session.FlowSession }) => unknown;
 
 export async function loadView() {
-  const file = fileURLToPath(new URL('../client/flow.tsx', import.meta.url));
-  const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const modules: Record<string, unknown> = {
-    'react/jsx-runtime': jsx, react: {}, '@getpaseo/plugin/client': {}, '../shared/flow.ts': shared, './flow-session.ts': session, './flow-layout.ts': layout,
+  const compile = async (name: string, modules: Record<string, unknown>) => {
+    const file = fileURLToPath(new URL(name, import.meta.url));
+    const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    const output = {} as Record<string, unknown>;
+    compileFunction(code, ['exports', 'require'])(output, (key: string) => {
+      if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
+      return modules[key];
+    });
+    return output;
+  };
+  const common = {
+    'react/jsx-runtime': jsx, react: {},
+    '../shared/workflow-core/choices.js': choices, '../shared/workflow-core/operations.ts': operations,
+    '../shared/workflow-core/model.ts': model, '../shared/workflow-core/session.ts': session,
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
-  const output = {} as { FlowView: View };
-  compileFunction(code, ['exports', 'require'])(output, (key: string) => {
-    if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
-    return modules[key];
-  });
+  const viewer = await compile('../shared/workflow-core/viewer.tsx', { ...common, './choices.js': choices, './model.ts': model, './operations.ts': operations });
+  const output = await compile('./legacy-flow-view.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
+    '../shared/workflow-core/viewer.tsx': viewer }) as { FlowView: View };
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
   return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });

@@ -13,7 +13,9 @@ from de_dispatch import command as dispatch_model
 from de_walk import check_walk
 from de_handoff import check_handoff
 from de_title import check_title
+from de_flow_view import flow_view
 from de_merge import merge
+from de_close import close
 from de_rulings import check_rulings
 from de_bp import run_blueprint
 from de_check_map import check_map
@@ -27,7 +29,7 @@ from de_ia import check_ia
 from de_pages import pages_write
 from de_behind import check_behind
 from de_design_size import check_design_size
-from de_flow import flow_add, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_route, flow_show, flow_stage_add
+from de_flow import EDIT_OPTIONS, new_edit, flow_apply, flow_add, flow_branch, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_route, flow_set, flow_show, flow_stage_add
 
 
 def renamed(old, new, command):
@@ -50,6 +52,7 @@ SUBCOMMANDS = {
     ("eval", "score"): score_eval,
     ("eval", "show"): show_eval,
     ("merge",): merge,
+    ("close",): close,
     ("check", "rulings"): check_rulings,
     ("check", "title"): check_title,
     ("check", "version"): check_version,
@@ -69,12 +72,17 @@ SUBCOMMANDS = {
     **LEGACY,
     ("pages", "write"): pages_write,
     ("dispatch", "model"): dispatch_model,
+    **{("flow", kind): new_edit(kind) for kind in EDIT_OPTIONS},
+    ("flow", "apply"): flow_apply,
     ("flow", "show"): flow_show,
+    ("flow", "view"): flow_view,
     ("flow", "add"): flow_add,
     ("flow", "stage", "add"): flow_stage_add,
+    ("flow", "set"): flow_set,
     ("flow", "loop"): flow_loop,
     ("flow", "io"): flow_io,
     ("flow", "call"): flow_call,
+    ("flow", "branch"): flow_branch,
     ("flow", "check"): flow_check,
     ("flow", "route"): flow_route,
 }
@@ -87,7 +95,7 @@ def print_help(stream):
             print("  " + " ".join(command), file=stream)
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
-    print("de flow exit codes: 0 done, 1 check found a problem, 2 refused with nothing written (de flow --help)", file=stream)
+    print("de flow exit codes: 0 done, 1 check found a problem, 2 refused, 3 stale apply base (de flow --help)", file=stream)
     print("de fleet status prints the fleet; every other de fleet verb is the watcher command with the same arguments and exit code", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
     print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
@@ -99,7 +107,7 @@ def main(args, plugin_root):
     if args in ([], ["--help"], ["-h"]):
         print_help(sys.stdout)
         return 0
-    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in ("show", "add", "stage", "loop", "io", "call", "check", "route")):
+    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in ("apply", "show", "add", "stage", "set", "loop", "io", "call", "branch", "check", "route", "view", *EDIT_OPTIONS)):
         return flow_help(plugin_root, args[1:])
     prefix = max((key for key in SUBCOMMANDS if tuple(args[:len(key)]) == key),
                  key=len, default=None)
