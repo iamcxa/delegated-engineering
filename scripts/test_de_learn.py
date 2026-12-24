@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -128,11 +129,18 @@ class Progress(unittest.TestCase):
         self.assertEqual(first, self.ask)
         self.assertIsNone(then)
 
-    def test_expiry_is_strictly_after_seven_days_and_commits_before_archive(self):
-        deadline = self.at + timedelta(days=7)
-        de_learn.resolve_progress(self.cards, self.cards, [self.ask], deadline)
+    def test_expiry_waits_through_the_listed_local_day_and_commits_before_archive(self):
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, {"TZ": "Asia/Taipei"}))
+        time.tzset()
+        asked = datetime.fromisoformat("2026-12-25T01:07:00+08:00").isoformat()
+        self.card.write_text(self.card.read_text().replace(self.at.isoformat(), asked))
+        ask = {**self.ask, "ts": asked}
+        late_on_deadline = datetime.fromisoformat("2027-01-01T23:59:59.999999+08:00")
+        de_learn.resolve_progress(self.cards, self.cards, [ask], late_on_deadline)
         self.command.assert_not_called()
-        de_learn.resolve_progress(self.cards, self.cards, [self.ask], deadline + timedelta(milliseconds=1))
+        next_day = late_on_deadline + timedelta(microseconds=1)
+        de_learn.resolve_progress(self.cards, self.cards, [ask], next_day)
         self.assertEqual([call.args[1:] for call in self.command.call_args_list], [
             ("status", "--set", "change", "verdict=REJECTED"),
             ("state", "commit", "change"),

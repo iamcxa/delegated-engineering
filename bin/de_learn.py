@@ -102,10 +102,14 @@ def question_events(events, workspace, question, asked):
     return ask, answer
 
 
+def question_deadline(asked):
+    return (moment(asked) + timedelta(days=7)).astimezone().date()
+
+
 def set_question_wait(root, card, slug, asked):
     from learn import field, front
 
-    deadline = (moment(asked) + timedelta(days=7)).astimezone().date().isoformat()
+    deadline = question_deadline(asked).isoformat()
     header = front(card)
     if field(header, "decider") != "captain" or field(header, "decide_by") != deadline:
         state_command(root, "status", "--set", slug, "decider=captain", f"decide_by={deadline}")
@@ -163,14 +167,15 @@ def resolve_progress(root, cards, events, now):
             continue
         choice = answer["choice"] if answer else None
         # see docs/adr/0024-close-starts-learning-and-proposals-have-exits.md
-        if not answer and now <= moment(asked) + timedelta(days=7):
-            print(f"{slug}: {workspace}/{question} awaits the Captain until {moment(asked) + timedelta(days=7)}")
+        deadline = question_deadline(asked)
+        if not answer and now.astimezone().date() <= deadline:
+            print(f"{slug}: {workspace}/{question} awaits the Captain until {deadline}")
             continue
         if answer and choice not in ("A", "B"):
             print(f"{slug}: {workspace}/{question} needs interpretation of the Captain's words")
             continue
         reason = (f"Captain chose {choice} in Progress ({workspace}/{question})." if answer
-                  else f"Seven days without the Captain's choice in Progress ({workspace}/{question}).")
+                  else f"No choice in Progress ({workspace}/{question}) by the end of {deadline} local time.")
         if "\n## Proposal exit\n" not in body:
             card.write_text(body.rstrip() + f"\n\n## Proposal exit\n\n{reason}\n")
         if choice == "A":
