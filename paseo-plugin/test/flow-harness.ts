@@ -141,7 +141,7 @@ export async function loadView() {
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
   };
   const viewer = await compile('../shared/workflow-core/viewer.tsx', { ...common, './choices.js': choices, './model.ts': model, './operations.ts': operations });
-  const output = await compile('../client/flow.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
+  const output = await compile('./legacy-flow-view.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
     '../shared/workflow-core/viewer.tsx': viewer }) as { FlowView: View };
   const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
     'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
