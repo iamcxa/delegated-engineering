@@ -2,6 +2,7 @@ import { read, write, sections, clauses, itemRange, hasSeparator, handOffSentenc
 import { frontmatter } from './frontmatter.mjs';
 import actions from './actions.json' with { type: 'json' };
 
+export { read };
 export { problems } from './problems.mjs';
 
 const pathOf = (name) => `docs/${name}/README.md`;
