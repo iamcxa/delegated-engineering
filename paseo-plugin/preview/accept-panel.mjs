@@ -251,7 +251,7 @@ export async function walkPanel({browser,check,out}){
       for(const [workflow,id,source] of [
         ['council','frame',zh?'任何流程都可以開卡過來':'Councils can come from any workflow'],
         ['docs','claim',zh?'目前沒有人或流程會開卡到這裡':'Nothing opens an update here yet'],
-        ['learn','proposed',zh?'卡片來自 nightly pass，或由人開卡':'Changes come from nightly pass, or a person opens one'],
+        ['learn','proposed'],
         ['plan','intent',zh?'卡片來自 Learning 流程，或由人開卡':'Plans come from the Learning workflow, or a person opens one'],
         ['review','intake',zh?'卡片來自 Development 流程，或由人開卡':'Reviews come from the Development workflow, or a person opens one'],
         ['dev','scope',zh?'卡片來自 Planning、Learning 或 Review 流程，或由人開卡':'Tasks come from the Planning, Learning or Review workflow, or a person opens one']
@@ -277,11 +277,12 @@ export async function walkPanel({browser,check,out}){
           prove(lines[0]===gate.replace('task','change') && ['ruled','his','unavailable'].every((name,i)=>lines[i+1]?.startsWith(name)),
             'learn/proposed asks once above all three named answers');
         }
+        const cardSource=await side.locator('.predecessor small').innerText();
         prove(await side.locator('.predecessor').evaluate((el,title)=>{
           const detail=el.querySelector('small'),style=node=>node.ownerDocument.defaultView.getComputedStyle(node);
           return el.firstChild.textContent===title && style(detail).color!==style(el).color &&
             detail.getBoundingClientRect().top>=el.getBoundingClientRect().top+parseFloat(style(el).lineHeight);
-        },zh?'開始':'Start') && await side.locator('.predecessor small').innerText()===source && await f.locator('[data-act=start] .dim').textContent()===source,
+        },zh?'開始':'Start') && cardSource && (source===undefined || cardSource===source) && await f.locator('[data-act=start] .dim').textContent()===cardSource,
           workflow+' shows the same card sources in the panel and Start node');
       }
       prove((await f.locator('.node[data-arg=scope] .tag').allTextContents()).includes(zh?'卡住 1':'Blocked 1'),'blocked badge uses the host language');

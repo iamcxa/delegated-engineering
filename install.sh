@@ -4,7 +4,6 @@
 # Running it again updates what is installed. The default channel is de-next from stable. Set DE_CHANNEL=edge for de-edge from next.
 # DE_REF=<tag or branch> pins the plugin and the panel to that revision; a plugin registered at another source is removed and added again.
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
-# DE_NIGHTLY_PROJECT=<path of a project that adopted the learning workflow> also schedules its nightly pass at 01:00 (DE_TIMEZONE=<iana> overrides the host's zone, DE_NIGHTLY_PROVIDER=<provider>/<model> selects a MODELS.md cell, default medium Claude).
 set -euo pipefail
 
 repo=iamcxa/delegated-engineering
@@ -183,49 +182,7 @@ fi
 
 if ! command -v paseo >/dev/null 2>&1; then
   echo "Paseo is not on PATH: the watcher panel was not installed."
-  [ -z "${DE_NIGHTLY_PROJECT:-}" ] || echo "Paseo is not on PATH: the nightly pass was not scheduled; run it by hand (docs/learn/README.md, \"The nightly pass\")."
   exit 0
-fi
-scheduled() {
-  local id seen
-  for id in $(paseo schedule ls --all --json 2>/dev/null | awk -v n="\"name\": \"$1\"," '/"id": "/ { id = $2; gsub(/[",]/, "", id) } index($0, n) { print id }'); do
-    seen=$(paseo schedule inspect "$id" --json 2>/dev/null) || continue
-    if printf '%s\n' "$seen" | grep -Eq '^  "status": "active",?$' && printf '%s\n' "$seen" | grep -Fq "\"cwd\": \"$2\""; then
-      if printf '%s\n' "$seen" | grep -Eq '"archiveOnFinish": false'; then return 2; fi
-      return 0
-    fi
-  done
-  return 1
-}
-nightly_status=0
-if [ -n "${DE_NIGHTLY_PROJECT:-}" ]; then
-  project=$(cd "$DE_NIGHTLY_PROJECT" 2>/dev/null && pwd) || project=
-  installed=${installed:-$(user_install "")} || exit 2
-  if ! seat=$("$installed/bin/de" dispatch model --role nightly ${DE_NIGHTLY_PROVIDER+"--override=$DE_NIGHTLY_PROVIDER"}); then
-    echo "The nightly pass was not scheduled: the installed plugin refused the nightly selection." >&2
-    nightly_status=2
-  else
-  fields=$(python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-print(data["provider"], data["settings"]["thinkingOptionId"], data["settings"]["modeId"])
-' <<< "$seat") || exit 2
-  read -r provider effort mode <<< "$fields"
-  zone=${DE_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')}
-  name="de-nightly-pass-$(basename "${project:-none}")"
-  if [ -z "$project" ] || [ ! -f "$project/docs/learn/README.md" ]; then
-    echo "DE_NIGHTLY_PROJECT is not a project with docs/learn/README.md: the nightly pass was not scheduled." >&2
-  elif [ -z "$zone" ]; then
-    echo "The host's time zone could not be read; set DE_TIMEZONE=<iana> to schedule the nightly pass." >&2
-  elif scheduled "$name" "$project"; then
-    echo "The nightly pass is already scheduled ($name)."
-  elif [ $? -eq 2 ]; then
-    echo "The existing schedule $name keeps its runs' workspaces open; no schedule was made. Replace it: paseo schedule delete <id> and run this install again." >&2
-  elif ! paseo schedule create "Run the nightly pass of the learning workflow: load the delegated-engineering:learn skill and follow \"The nightly pass\" in docs/learn/README.md. Message nobody; the digest and any change at proposed are the result." \
-      --cron "0 1 * * *" --timezone "$zone" --name "$name" --cwd "$project" --provider "$provider" --thinking "$effort" --mode "$mode" --archive-on-finish; then
-    echo "The nightly pass was not scheduled; the rest continues." >&2
-  fi
-  fi
 fi
 source="git:$repo:paseo-plugin"
 ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
@@ -260,4 +217,4 @@ else
 fi
 paseo plugin logs "$panel" | tail -n 3
 
-exit "$nightly_status"
+exit 0

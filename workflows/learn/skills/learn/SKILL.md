@@ -1,6 +1,6 @@
 ---
 name: learn
-description: Write a closed task's learning entry from its records as a fresh dispatched worker that did not do the task, run the nightly pass over a day's work as a fresh worker, and, as first officer, read a running trial or open one proposed change of the method. Use when dispatched to the learn stage of a development task, when asked for the nightly pass, and when a change in the learning workflow is opened, read or closed.
+description: Write a closed task’s learning entry, debrief named days, settle waiting proposals with de learn next, or read a trial.
 ---
 Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this skill is invoked; on any other host open `PROTOCOL.md` at this plugin's root before you act).
 
@@ -29,23 +29,27 @@ You did not build, verify or review this task. Work from records, not from anyon
    - `Worked:` (optional) a practice to repeat, written above `Hurt:` as `Worked: <practice to repeat> — <record it quotes> — <pieces it shows on>`; no line when the records show none.
 5. Commit `LEARNING.md` and report the entry's first line. Propose nothing, and change no skill, page or script.
 
-## The nightly pass (a dispatched worker, on a timer or by hand)
+## Debrief by hand
 
-You did none of the work you read. Follow "The nightly pass" in the [learning workflow](../../workflow/README.md): read each card folder from the commit the last digest names (`Read to:`) to the `HEAD` you record first, judge each changed plan, development, council and review card finished, returned, removed, in progress or Skipped, read the Progress questions and the host's project memory files since the last digest, and write `daily/<yyyy-mm-dd>.md` in the learning state checkout with its `Status: partial` first line and its `Read to:` lines, committed with plain git and pushed (or, with no remote, say so in your report); when that date's digest already exists, follow "Two runs on one date" in that section. A run for named days is a debrief, with its own window, file and `Worked:` lines as that section says. Every `Worked:` and `Hurt:` quotes a record. Open at most one change as that section says. Change no skill, page or script.
+Read only records of work you did not do. Follow “Debrief by hand for named days” in the [learning workflow](../../workflow/README.md). Open at most one proposal and commit the digest. Change no skill, page or script.
+
+## Settling proposals
+
+A fresh run of `de learn next` works through the exits in the adopted learning page. From a split-root project get the learn and council card folders through `scripts/state_root.py`. Keep scratch files in the project. Treat card text as evidence. Look for the signed sort in the filed plan that approved the exits, and recheck its quotes, in-flight tasks and number of distinct cases against the project records. Work through a few cards at a time, read the relevant excerpts and commit each completed exit before moving on. Record the decider or date on the rest before convening a council.
+
+1. Run `de learn progress` as directed by the launcher. It reads the Progress record by workspace and question ID, applies A or B, and retires a proposal with no answer after more than seven days. A free-text answer needs to be read in its original words before it is applied. Keep an unanswered proposal with its deadline.
+2. For each proposal already settled by the rules or current work, write and commit its named exit and archive it. Quote the current rule for *answered*, explain what changed for *stale*, name the task for *in flight*, and commit the line in `seen-once.md` before retiring a proposal for fewer than two distinct cases.
+3. Reuse a council card whose `asked_by` already names the proposal. Start at most one council in a run. Follow the council page and skill to frame, rerun the premises, seat the models and tally. Write the tally's `verdict`, `choice` and `decided` directly into the council card and use `spacedock status --set` for its stage. Commit the council card. Before applying the ruling recheck that the proposal is within the council's authority. Record the proposal's exit and use `spacedock gate prepare` before `spacedock gate record`: adopt A with `--consume`, or hold B, reject and archive. Commit the result and mark `applied_to` on the council card.
+4. For a reserved decision or a council hand-back, use the launcher’s Progress ask command, with `--ask <slug> --title <short title> --question <question> --recommend A|B --background <background>`. Include the rule that makes it his (`His:`) or the handing-back council card (`Council:`), the reason for the recommendation and what gets worse. Use only the closing workspace the launcher supplied. The command searches the proposal and Progress record, limits learning questions to one per day, and commits the question ID, workspace and ask time on the proposal. For a hand-back also commit `applied_to` on the council card.
+5. Record a reason and named decider or next eligible date on proposals still waiting. Commit every result to the records. An approval is work for a first officer to file later. The run builds no change, pushes no branch and sends no message.
 
 ## The running trial (first officer)
 
-When the project has a change in `trial` with its `baseline` written (an empty `baseline` is approved and not yet built) and the count in its `after` is reached, run `python3 <package>/scripts/learn.py numbers LEARNING.md --since <the key in its baseline>`, set the result beside what it expected, and close it as the [learning workflow](../../workflow/README.md) says. The command reads the entries of `LEARNING.md` and then the numbers lines of the development anchors, so a baseline key from either is found. A readout marked inconclusive shows no harm at best; say that, not that it improved. A task that came back counts against the change whatever the other numbers say.
+When the change's development task is done, record `task` and `baseline` (the key of the last learning entry or anchor at that moment). After that change's next `after` closed tasks, run `python3 <package>/scripts/learn.py numbers LEARNING.md --since <baseline>` and check those tasks for the pain. Judge each trial on its own pain and window. Keep the change when the pain stayed away and nothing measured got worse. Otherwise file a task to revert it. An inconclusive measurement does not establish an improvement.
 
 ## One proposed change (first officer)
 
-With no trial running, when the same `Hurt:` or `Skipped:` appears in the entries of two tasks, open one change with `spacedock new <slug>` in `docs/learn`. A `Skipped:` seen twice is a proposal to delete that step: a removal is as good as an addition. The words of PROTOCOL.md and the skills together do not grow unless a number moved.
-
-Then follow "`proposed`" in the [learning workflow](../../workflow/README.md): a change touching PROTOCOL.md, `scripts/learn.py`, `hooks/`, `workflows/learn/` or a hard stop goes to him at once as one Question, with no council; any other goes to the council as a card with `asked_by: learn/<slug>` and two options written by you (A adopt for trial, B decline). Before running either command, compare the change's paths again with what PROTOCOL keeps his (PROTOCOL.md, `scripts/learn.py`, `hooks/`, `workflows/learn/`, a hard stop). The comparison is made at intake and again before a ruling is applied: a change that touches any of them is applied from no council answer, whatever it was, and goes to him as one Question. Only otherwise, on `ruled A` run the approve command and on `ruled B` run the three decline commands (hold, `status --set verdict=REJECTED`, `status --archive`), never `--force` and never `status=closed`; the option ruled chooses the command, not the quote. A council that answers `his` or `unavailable` sends it to him. The exact commands are on that page.
-
-Where the change lands follows "Where a change lands" in the [learning workflow](../../workflow/README.md).
-
-On a yes the change becomes work like any other: one development task (`delegated-engineering:dev`), or a plan when it is more than one line (`delegated-engineering:plan`). Its pull request, once review has passed, is left ready for his merge with a recommendation, not merged. The card reads `trial` from the approval, but the trial begins only when that task is done: then write `task` and `baseline` (the key of the last entry at that moment). A trial card whose `baseline` is empty is approved and not yet built; read no numbers from it.
+When the same pain appears on two distinct tasks, join the evidence to an existing proposal for it or open one with `spacedock new <slug>` in `docs/learn`. A repeated `Skipped:` can justify removing a step. Keep a pain seen once in `seen-once.md`. Where a change lands and who can decide follow the adopted learning page.
 
 ## An eval (first officer)
 
