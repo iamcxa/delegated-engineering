@@ -28,4 +28,4 @@ This extends ADR 0021. Keep one pull request unless several pieces can ship alon
 
 ## Consequences
 
-Equal parts reuse the whole's walks. Comparing main with the checked whole and walking the merged result costs one final pass. Learning still counts one pull request, the last.
+Equal parts reuse the whole's walks. The final pass compares the checked whole with main. If main moved, it also compares the copy with main after the merge into the copy. The walk runs on main at the last merge commit. Learning still counts one pull request, the last.

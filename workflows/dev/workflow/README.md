@@ -97,7 +97,7 @@ A worker writes an owed ADR with its reserved number following `delegated-engine
 
 ### `verify`
 
-**Before a cut**, run this stage on the whole tried commit in place of a pull request head. Have a separate reviewer who did not build it read the whole branch. Give both workers a list of every place that opens or uses a changed screen or command and what each could do before. For fixes follow **Returns** in `build`, then repeat both checks. Once both pass on the same commit and its walk check below passes, record the commit and enter `review`.
+**Before a cut**, run this stage on the whole tried commit in place of a pull request head. Have a separate reviewer who did not build it read the whole branch. Give both workers a list of every place that opens or uses a changed screen or command and what each could do before. For fixes follow **Returns** in `build`, then repeat both checks. Once both pass on the same commit and its walk check below passes, record `Checked whole: <commit>` on the task card and enter `review`.
 
 For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
 
@@ -123,25 +123,25 @@ A rejection returns to `build` without asking him and adds one to `returns`. The
 
 ### `review`
 
-**For a cut**, start from the recorded passing commit. The first officer lists the pieces in order on the task card before opening any Draft. No piece opens another task, whatever its size. Add each pull request number at opening and its merge commit at merge.
+**For a cut**, start from the commit on the `Checked whole:` line. The first officer lists the pieces in order on the task card before opening any Draft. No piece opens another task, whatever its size. Add each pull request number at opening and its merge commit at merge.
 
 - `Piece: <n> | <what it holds> | <starts from> | <pull request> | <merge>`
 - `Left out: <what stays out on purpose, or none>`
 
 List on the task card each difference from the checked whole added at the cut or made to fix a finding. If the Captain would see a change made at the cut, have him try the checked piece and say yes before it merges.
 
-Open each piece as a Draft. If it starts from another piece, open it once that piece is open or merged. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
+The first officer sends the task's builder to make each piece on its own branch from the start on its `Piece:` line. The builder takes only that piece's part of the checked whole and its listed differences. The builder opens the piece as a Draft against main. If it starts from another piece, wait until that piece is open or merged before opening the Draft. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
 
 1. It matches its part of the checked whole plus the differences listed on the card. Walk each listed difference and reuse the whole's walks for equal parts.
 2. It works without later pieces. Its pages promise nothing that needs them.
 3. Its own tests and CI ran.
 
-When the earlier piece changes or merges, bring the later piece up to date and repeat all three checks on its new exact head. Stay in `review` between pieces that pass. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
+When the earlier piece changes or merges, have the builder bring the later piece up to date. Repeat all three checks on its new exact head. Stay in `review` between pieces that pass. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
 
 **For every pull request**, the first officer opens its review with `delegated-engineering:review` after verification and waits for its verdict. A finding to fix puts the task back in `build`, including when the pull request is a piece.
 
 - **Outputs:** each review's slug and `verdict: PASSED`. The first officer sees each pull request through CI and merge under PROTOCOL 11.
-- **After the last merge of a cut**, if main moved in between, merge it into a copy of the checked whole. Compare the checked whole with main. List every differing file on the card, including files in conflict. Class each difference before resolving any conflicts. The four classes are main's own, left out on purpose, added at the cut or changed by a finding. Compare the merged result with main. Walk the merged result once. A difference that fits none of the four classes or a failed walk is a finding and returns the task to `build`. Once the comparison and walk pass, start `learn` with the last pull request. Send him one message at the end covering what changed for users, every visible difference, what went unchecked and how to undo it.
+- **After the last merge of a cut**, compare the commit on the `Checked whole:` line with main. List and class each difference on the card before resolving any conflicts, even when one file holds several differences. The four classes are main's own, left out on purpose, added at the cut or changed by a finding. If main moved in between, merge main into a copy of the checked whole and compare the copy with main. Have someone who did not build the change walk main once at the last merge commit. Save the report as `<task slug>/walk/<N>.md` beside the card. A difference that fits none of the four classes or a failed walk is a finding and returns the task to `build`. Once the comparison and walk pass, start `learn` with the last pull request. Send him one message at the end covering what changed for users, every visible difference, what went unchecked and how to undo it.
 - **Bad:** a review by the worker that built it, or on the builder's model family.
 
 ### `learn`
