@@ -55,7 +55,7 @@ def unanswered(value):
 def value_gaps(key, value):
     if unanswered(value):
         return [f"{key}: write an answer"]
-    if key == "Problem" and not value.startswith("unknown") and not re.search(r"\b\d{4}-\d\d-\d\d\b", value):
+    if key == "Problem" and not value.startswith("unknown") and not re.search(r"(?<!\d)\d{4}-\d\d-\d\d(?!\d)", value):
         return [f"{key}: give the date it happened (yyyy-mm-dd), or `unknown`"]
     if key.startswith("Step "):
         parts = [part.strip() for part in value.split("->")]

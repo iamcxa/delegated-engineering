@@ -8,11 +8,11 @@ Accepted
 
 ## Context
 
-The first picture of a screen placed the data there was, and what the screen was for and what had already been asked came out one round at a time. A trial on two screens, 12 drawings by readers of the same model family as the drawers, counted how many of 48 past complaints would come back: 17 with today's rules, 15 with the story, 16 with the story and layout measures. A second run of 4 drawings used a command that also asks for earlier wishes, and 5 came back (2026-12-25). Most of that gain came from the wishes carried in, not from the story alone.
+The first picture of a screen placed the data there was, and what the screen was for and what had already been asked came out one round at a time. A trial on two screens made 12 drawings; readers of the same model family as the drawers counted how many of 48 past complaints would come back: 17 with today's rules, 15 with the story, 16 with the story and layout measures. A second run of 4 drawings used a command that also asks for earlier wishes, and 5 came back (2026-12-25).
 
 ## Decision
 
-**Words:** 「Q3 A」 to 「可以，照這份做」, and for the shape of the first picture 「Q1 A」 to 「一個人做完一件事」 — the Captain, 2026-12-25
+**Words:** 「Q3 A」 to 「可以，照這份做」, and for the shape of the first picture 「Q1 A」 to 「一個人做完一件事」 — the Captain, 2026-12-24 and 2026-12-25
 
 **Options considered:**
 - one task for one person, clickable, as the first picture (chosen)

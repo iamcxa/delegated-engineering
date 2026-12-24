@@ -66,6 +66,9 @@ class DesignStoryTests(unittest.TestCase):
             with self.subTest(steps=3 + count):
                 self.assert_passes(COMPLETE[:7] + more[:count] + COMPLETE[7:])
 
+    def test_a_date_written_against_chinese_text_counts(self):
+        self.assert_passes(changed(3, 'Problem: 司機在2026-01-05來錯天'))
+
     def test_each_missing_line_is_one_gap(self):
         for number in (1, 2, 3, 4, 8, 9):
             with self.subTest(missing=COMPLETE[number - 1]):
