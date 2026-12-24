@@ -9,7 +9,7 @@ adr-path: docs/adr
 migrations-path: none
 extensions: [progress, anchor]
 state: .spacedock-state
-generated-from: delegated-engineering@0.8.0
+generated-from: delegated-engineering@0.12.0
 input-carries: ["title"]
 input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
 output-results: ["PASSED"]
@@ -83,10 +83,10 @@ A worker writes an owed ADR with its reserved number following `delegated-engine
 - **Before each try:** The first officer has that commit installed in a real host and walks it on real data. Put every approved picture beside the running screen at the same size. Fill in and try each required field of every form he will use. Each field must be in view with the action bar on screen. A blocked action must say what is missing. Fix every failure and every difference nobody decided, then repeat the checks on the new commit.
 - **Try:** Ask the Captain to try the checked commit by name (PROTOCOL 8). Without an answer follow PROTOCOL 7 and stay in `build`.
 - **Remarks:** Give each remark one class: IA, look, behaviour or bug. When his remark changes the scope, the first officer corrects `## Scope` to match his answer without asking a separate scope question. For IA, change the IA page first, then the build. For a shared piece, settle the rule on its component page and draw it with one, several and many items and on a second screen before changing the spot. For look or motion follow `delegated-engineering:design-align` ladder step 3. If he calls the same screen unclear twice, stop before a third arrangement and ask where he gets stuck on a real task (PROTOCOL 10). Collect all remarks into one new version, repeat the checks and ask him to try that commit.
-- **His yes:** Treat a yes with a remark as a remark first. On his yes to a tried commit with nothing left to change, the first officer records `Captain tried: <commit> | 「<his words>」` on the card and has the worker open one Draft pull request from that commit. Keep `captain_tried: no` until the pull request merges, then set it to `yes` only for a recorded yes. The map reads `yes` as finished.
-- **Returns:** On a return from verify or review, commit and push fixes on the existing pull request branch. After his yes, a fix that changes something he would see needs a new try and his yes at the new checked commit before the merge; update the `Captain tried:` line with that commit and his words.
-- **Pieces:** How to cut a tried commit into several pull requests is not covered yet, so the first officer lists each piece and every difference from the tried commit on the card and takes any difference he would see back to him.
-- **Outputs:** the change; the proof from `## Scope` run and its output recorded; the Draft's number set in `pr` by the first officer when it opens, before leaving `build`; on a return, the `Cases:` of the verify and review reports run, and `Case declined: <why>` for one it judges wrong, which the first officer rules on, not the checker.
+- **His yes:** Treat a yes with a remark as a remark first. On his yes to a tried commit with nothing left to change, the first officer records `Captain tried: <commit> | 「<his words>」` on the card. If no Draft is open and **Pieces** calls for one pull request, have the worker open it as a Draft from that commit. Keep `captain_tried: no` until the last pull request merges, then set it to `yes` only for a recorded yes. The map reads `yes` as finished.
+- **Returns:** On a return from verify or review, commit and push fixes on the existing pull request branch or, before a cut, the whole branch. After his yes, a fix that changes something he would see needs a new try and his yes at the new checked commit before the merge; update the `Captain tried:` line with that commit and his words.
+- **Pieces:** One pull request is the default. Cut a tried commit when several pieces can ship alone. Parts that need each other count as one. For a cut, enter `verify` without a Draft or `pr`.
+- **Outputs:** the change; the proof from `## Scope` run and its output recorded; for one pull request, the first officer sets `pr` to the Draft's number when it opens, before leaving `build`; on a return, the `Cases:` of the verify and review reports run, and `Case declined: <why>` for one it judges wrong, which the first officer rules on, not the checker.
 - **Evidence:** process records (task and review cards, stage reports, interview notes, real review content, host names, other people's names) stay in this private repository. A pull request body carries what changed and the tests run. An image is attached only when the change is seen on a screen, is made with demo data, and at most 5 per task, 200 KB each, kept in the task's folder (in the state checkout when the workflow has one; the pull request head carries no card).
 - **Pull request text:** The title is `<type>(<scope>): <what changes>`: a type release-please reads (`feat`, `fix`, `perf`, `revert`, `docs`, `style`, `refactor`, `test`, `build`, `ci`, `chore`), taken from what the change does and not from the branch name; the scope a module name or, where the project tracks issues, the one issue it closes; lower case, imperative, no full stop, 70 characters at most. A subject release-please cannot parse drops the change from every changelog with no sign, so before the pull request is opened `printf '%s\n' '<title>' | ${CLAUDE_PLUGIN_ROOT}/bin/de check title` must print `ok`, and each commit subject that will reach the trunk has the same shape. A title holding a single quote is written to a file and passed as `de check title < <file>`. The body follows the project's `.github/PULL_REQUEST_TEMPLATE.md` where there is one; otherwise it holds what changed, the tests run with what they printed, and the known limits. Each number or claim in it names the command and date that produced it. A change of more than 100 lines also holds `## Notes for the reviewer`: four to eight lines on what a reviewer cannot infer from the diff (a choice between designs, a deliberate fallback, a link between files), none on what reads plainly. A commit message that says always, never, only or exactly names the mechanism that makes it so, and carries the sign-off where the project requires one.
 - **Scratch:** every worker keeps its scratch files (clones, logs, diffs) under `/tmp/de-<slug>/` and nowhere else in `/tmp`.
@@ -94,7 +94,11 @@ A worker writes an owed ADR with its reserved number following `delegated-engine
 - **Past failures:** the dispatch carries the card's `## Past failures` section word for word (`past_failures.py section <card>`).
 - **Bad:** work outside the scope; a proof described and not run.
 
+<!-- see docs/adr/0022-one-task-for-the-checked-whole.md -->
+
 ### `verify`
+
+**Before a cut**, run this stage on the whole tried commit in place of a pull request head. Have a separate reviewer who did not build it read the whole branch. Give both workers a list of every place that opens or uses a changed screen or command and what each could do before. For fixes follow **Returns** in `build`, then repeat both checks. Once both pass on the same commit and its walk check below passes, record the commit and enter `review`.
 
 For a task with a reservation, database changes, or an added ADR file, run `python3 <package>/scripts/number_guards.py check --workflow-dir <main checkout>/docs/<w> --repo <candidate worktree> --task <card>` against the pull request head. Report the exit code and any findings.
 
@@ -120,9 +124,23 @@ A rejection returns to `build` without asking him and adds one to `returns`. The
 
 ### `review`
 
-The first officer opens a review of the task's pull request in the review workflow (`delegated-engineering:review`) and waits for its verdict; findings to fix return to `build`.
+**For a cut**, start from the recorded passing commit. The first officer lists the pieces in order on the task card before opening any Draft. No piece opens another task, whatever its size. Add each pull request number at opening and its merge commit at merge.
 
-- **Outputs:** the review's slug and its `verdict: PASSED`. The first officer then sees the pull request merged under PROTOCOL 11 before `learn` starts.
+- `Piece: <n> | <what it holds> | <starts from> | <pull request> | <merge>`
+- `Left out: <what stays out on purpose, or none>`
+
+Open each piece as a Draft. If it starts from another piece, open it once that piece is open or merged. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
+
+1. It matches its part of the checked whole. Do not repeat a walk for an equal part.
+2. It works without later pieces. Its pages promise nothing that needs them.
+3. Its own tests and CI ran.
+
+When the earlier piece changes or merges, bring the later piece up to date and repeat all three checks on its new exact head. Stay in `review` between pieces. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
+
+**For every pull request**, the first officer opens its review with `delegated-engineering:review` after verification and waits for its verdict. Findings to fix return to `build`.
+
+- **Outputs:** each review's slug and `verdict: PASSED`. The first officer sees each pull request through CI and merge under PROTOCOL 11.
+- **After the last merge of a cut**, compare main with the checked whole. If main moved in between, merge main into a copy of the whole first and compare that result with main. List each differing file on the card as main's own, left out on purpose, added at the cut or changed by a finding. Walk the merged result once. Only then start `learn` with the last pull request. Send him one message at the end covering what changed for users, every visible difference, what went unchecked and how to undo it.
 - **Bad:** a review by the worker that built it, or on the builder's model family.
 
 ### `learn`

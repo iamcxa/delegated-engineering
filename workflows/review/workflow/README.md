@@ -66,6 +66,10 @@ A finding with no quoted line or comment is dropped.
 
 The first officer pins what is reviewed.
 
+<!-- see docs/adr/0022-one-task-for-the-checked-whole.md -->
+
+For a piece on a task's cut list, name that task in `task:` and skip the no-task check for a small change.
+
 - **Outputs:** `repository`, `pr` and `head` read fresh from the host; the comments already on the pull request added to `## Findings` (`scripts/pr_comments.py`), each marked with whether it was written on this head.
 - **Bad:** a head taken from someone's report.
 
