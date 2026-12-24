@@ -132,7 +132,7 @@ The example keeps its changes in memory until you reload the page.
 
 ## Connect it to your product
 
-Mount once inside an element with an explicit height. Allow about 760 px for the desktop layout. Use `kind: 'paseo'` with `language: 'en'` for the plain English view. Set `canEdit: false` for a read-only view. Call `destroy()` when your app removes the editor. Use `pending()` before navigation to check for unsaved work or requests in flight.
+Mount once inside an element with an explicit height. Allow about 760 px of width for the desktop layout. Use `kind: 'paseo'` with `language: 'en'` for the plain English view. Set `canEdit: false` for a read-only view. Call `destroy()` when your app removes the editor. Use `pending()` before navigation to check for unsaved work or requests in flight.
 
 The editor renders in a same-origin `about:blank` iframe using workflow content supplied by the host. The host’s Content Security Policy must allow the mounting JavaScript and the editor’s inline stylesheet and style attributes. Chrome and WebKit worked with `frame-src 'none'` because the editor loads no separate page. The sandbox restricts forms, popups and top-level navigation. Chrome warns that `allow-scripts` with `allow-same-origin` can let same-origin scripts escape the sandbox. The frame sets `script-src 'none'` to block its own scripts. Treat the frame as part of the host, without a security boundary between them.
 
@@ -157,7 +157,7 @@ The editor renders in a same-origin `about:blank` iframe using workflow content 
 
 For `other`, a missing `kind`, or an unrecognized code such as `freeze`, the view can show a field hint based on the zero-based `actionIndex`. For example, a rounds edit shows “Enter a whole number greater than zero.” Without an applicable hint it shows “The writer could not apply this change. Check the value and try again.” Avoid object-property names such as `constructor` as custom codes, which can make the view treat the reply as a failed request.
 
-The package exports TypeScript types such as `EditorHost`, `Snapshot`, `SaveRequest`, `SaveReply` and `SkillCatalog`. The ESM subpath `spacedock-workflow-editor/writer` works without a browser. Use `batch({ pages, actions })` to apply the ordered actions without I/O, `read({ path, text })` to parse a workflow, and `problems(pages, workflow)` to list issues. A refused batch throws with its zero-based action index.
+The package exports TypeScript types such as `EditorHost`, `Snapshot`, `SaveRequest`, `SaveReply` and `SkillCatalog`. The ESM subpath `spacedock-workflow-editor/writer` works without a browser. Use `batch({ pages, actions })` to apply the ordered actions without I/O, `read({ path, text })` to parse a workflow, and `problems(pages, workflow)` to list issues. Pass the workflow’s folder name under `docs/` as `workflow`. A refused batch throws with its zero-based action index.
 
 ## Limits and updates
 
