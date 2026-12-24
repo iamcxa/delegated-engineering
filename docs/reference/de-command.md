@@ -139,9 +139,12 @@ Holds: a title is passed to `gh` as one literal argument, never through a shell 
 
 ### `de learn next`
 
-Run it in a project that lists the `anchor` extension for development or planning and adopts the learning workflow. Paseo starts one fresh agent in auto mode, with the model from `de dispatch model --role nightly`. If a run is still active in this project, the command prints its name, ID, and `working` or `permission request`. It starts one run at most, even from simultaneous callers in linked worktrees. An exit of 0 means the run started or was already active. Read the committed proposal and council records for its result.
+Run it in a project that lists the `anchor` extension for development or planning and adopts the learning workflow. Paseo starts one fresh agent in auto mode, with the model from `de dispatch model --role nightly`. If a run is still active in this project, the command prints its name, schedule ID, and `working` or `permission request`. It starts one run at most, even from simultaneous callers in linked worktrees. An exit of 0 means the run started or was already active. Read the committed proposal and council records for its result.
 
 `--closed dev/<slug>` or `--closed plan/<slug>` names the triggering card. The caller's `PASEO_WORKSPACE_ID` is the destination for any question. With the variable unset the run settles records but cannot ask a new question. `de learn progress` is the worker's readback and ask command. For `--ask`, supply `--title`, `--question`, `--background`, `--recommend`, and both `--option-a "label | consequence"` and `--option-b "label | consequence"`. Write the title, question, background, labels and consequences in the Captain’s language. A adopts and B declines. The recommended option is listed first. In a disposable clone, pass a project-local redirected Progress CLI and its matching state root together with `--progress-cli` and `--progress-state`.
+
+List waiting proposals with `spacedock status --workflow-dir docs/learn --where status=proposed --fields slug,decider,decide_by`. Each waiting proposal names the Captain or council. A date appears only when one exists. An ask records the Captain and the last local day before retirement. The bare `de learn progress` applies recorded answers and commits them.
+
 
 ## `de dispatch model`
 

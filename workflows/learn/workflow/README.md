@@ -36,7 +36,7 @@ The loop: a plan is cut into tasks; a task is built, verified and recorded; reco
 
 ## Schema
 
-Frontmatter: `title`, `status`, `started`, `completed`, `verdict` (`PASSED` kept, `REJECTED` reverted), `rests_on` (the `LEARNING.md` entries by task slug, or cards of the other workflows as `<workflow>/<slug>`), `expects` (one number and its direction: `minutes`, `returns`, `gate_attempts` or `findings`), `after` (how many closed tasks before it is read; five by default), `baseline` (the key of the last `LEARNING.md` entry when the trial began), `task` (the development task that made the change).
+Frontmatter: `title`, `status`, `decider` (`captain` or `council` for a waiting proposal), `decide_by` (only a real date, `yyyy-mm-dd`), `started`, `completed`, `verdict` (`PASSED` kept, `REJECTED` reverted), `rests_on` (the `LEARNING.md` entries by task slug, or cards of the other workflows as `<workflow>/<slug>`), `expects` (one number and its direction: `minutes`, `returns`, `gate_attempts` or `findings`), `after` (how many closed tasks before it is read; five by default), `baseline` (the key of the last `LEARNING.md` entry when the trial began), `task` (the development task that made the change).
 
 ## Stages
 
@@ -69,7 +69,7 @@ In this plugin's own repository (its root has `.claude-plugin/plugin.json` named
 
 ## Settling proposals
 
-In a project that lists `anchor` for development or planning, `de learn next` starts one fresh Paseo run. If the project already has a run in progress, it names that run and whether it is working or waiting for permission. When called at task or plan close, the closing workspace is the destination for a question; a manual call can use the workspace it runs in. The committed record is the result.
+In a project that lists `anchor` for development or planning, `de learn next` starts one fresh Paseo run. If the project already has a run in progress, it prints the same schedule ID and whether the run is working or waiting for permission. When called at task or plan close, the closing workspace is the destination for a question; a manual call can use the workspace it runs in. The committed record is the result.
 
 Check the current rules, the work in flight and the distinct tasks where the pain showed up. Write the exit and its reason under `## Proposal exit` on the proposal and commit before archiving it. Each proposal takes one exit:
 
@@ -81,7 +81,13 @@ Check the current rules, the work in flight and the distinct tasks where the pai
 - **The Captain's choice.** Leave it at `proposed` with the closing workspace, question ID and ask time under `## Progress decision`. Apply A as adoption and B as retirement. Keep his words verbatim if he gives them. Read the answer from the same workspace and question.
 - **Seven days without his choice.** Once more than seven days have passed since the Progress ask, write the reason, commit, set `verdict: REJECTED` and archive. A repeat of the pain can open another proposal that names this record.
 
-A run applies recorded answers and retires expired questions first, then clears what can be settled from the records. It takes at most one case to the council and asks at most one question. Ask at most one learning question per local day across workspaces in the project. Leave a named decider or the next eligible date on each proposal still waiting. Keep all run files inside the project.
+A run applies recorded answers and retires expired questions first, then clears what can be settled from the records. It takes at most one case to the council and asks at most one question. Ask at most one learning question per local day across workspaces in the project. Order waiting proposals by any order the Captain recorded, then oldest first. Record `decider` on each waiting proposal and keep its reason in the body. Write `decide_by` only for a real date. The ask command sets the decider to `captain` and the date to the last local day before the seven-day retirement. Leave a card with the correct decider, date and reason alone. Keep all run files inside the project.
+
+List the waiting proposals and their decision fields:
+
+```sh
+spacedock status --workflow-dir docs/learn --where status=proposed --fields slug,decider,decide_by
+```
 
 ## Debrief by hand for named days
 
@@ -105,6 +111,8 @@ A pain seen on one task goes to `seen-once.md`. When the same pain shows on two 
 ---
 title: Change name here
 status: proposed
+decider:
+# decide_by: yyyy-mm-dd
 started:
 completed:
 verdict:

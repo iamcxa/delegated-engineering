@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -56,6 +58,8 @@ class Launch(unittest.TestCase):
                             "--mode": "auto", "--cwd": str(self.root)}.items():
             self.assertEqual(created[created.index(flag) + 1], value)
         self.assertTrue({"--run-now", "--archive-on-finish"}.issubset(created))
+        self.assertIn("Do not call Follow-up or Progress tools.", created[3])
+        self.assertIn("The command below with --ask is your only contact with anyone outside the council.", created[3])
         self.assertIn((ROOT / "bin/de", "dispatch", "model", "--role", "nightly", "--project", str(self.root)), calls)
 
     def test_pending_or_working_run_prevents_a_start(self):
@@ -74,11 +78,13 @@ class Launch(unittest.TestCase):
                    for day in range(1, 25)]
         current = {"id": "current", "name": self.name, "status": "completed",
                    "lastRunAt": None, "nextRunAt": None}
-        calls = self.run_with_daemon(history + [current],
-                                     {"current": [{"id": "run", "status": "running", "agentId": "agent"}]},
-                                     {"PendingPermissions": []})
+        with redirect_stdout(io.StringIO()) as output:
+            calls = self.run_with_daemon(history + [current],
+                                         {"current": [{"id": "run", "status": "running", "agentId": "agent"}]},
+                                         {"PendingPermissions": []})
         self.assertEqual([call[3] for call in calls if call[:3] == ("paseo", "schedule", "logs")],
                          ["current"])
+        self.assertEqual(output.getvalue().split("(", 1)[1].split(")", 1)[0], "current")
         self.assertFalse(any(call[:3] == ("paseo", "schedule", "create") for call in calls))
 
     def test_help_is_available_outside_an_adopted_project(self):
@@ -170,7 +176,11 @@ class Progress(unittest.TestCase):
         body = self.card.read_text()
         for key, value in {"Workspace": workspace, "Question": self.ask["id"], "Asked": self.ask["ts"]}.items():
             self.assertIn(f"{key}: {value}\n", body)
-        self.command.assert_called_once_with(self.cards.resolve(), "state", "commit", "change")
+        deadline = (self.at + timedelta(days=7)).astimezone().date()
+        self.assertEqual([call.args[1:] for call in self.command.call_args_list], [
+            ("status", "--set", "change", "decider=captain", f"decide_by={deadline}"),
+            ("state", "commit", "change"),
+        ])
 
     def test_ask_passes_both_labels_in_recommendation_order_and_records_event(self):
         self.call_ask("--option-a", "同意試行 | 進入試行",
