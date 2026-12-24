@@ -16,6 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "bin"), str(ROOT / "scripts")]
 import de_learn
+import learn
 
 
 class Launch(unittest.TestCase):
@@ -206,6 +207,37 @@ class Progress(unittest.TestCase):
         self.assertFalse(any(call.args[2:4] == ("question", "ask") for call in command.call_args_list))
         self.command.assert_not_called()
 
+    def test_a_gate_answer_with_no_record_list_does_not_stop_the_later_cards(self):
+        for answer in ('{"version": 1}', '{"records": null, "version": 1}', '{"records": [{"stage": "proposed"}]}',
+                       '{"records": [{"stage": "proposed", "attempts": null}]}'):
+            with self.subTest(answer=answer):
+                self.command.reset_mock()
+                first, later = self.waiting("a-empty-gates", "Q2"), self.waiting("z-declined", "Q3")
+                self.card.unlink(missing_ok=True)
+                events = [first, later, {**first, "type": "question.answer", "choice": "A"},
+                          {**later, "type": "question.answer", "choice": "B"}]
+                with patch.object(de_learn, "read_command", return_value=answer):
+                    de_learn.resolve_progress(self.cards, self.cards, events, self.at)
+                self.assertIn(("status", "--archive", "z-declined"),
+                              [call.args[1:] for call in self.command.call_args_list])
+
+    def test_an_unexpected_error_reading_one_card_is_named_after_the_later_cards(self):
+        first, later = self.waiting("a-broken", "Q2"), self.waiting("z-declined", "Q3")
+        self.card.unlink()
+        read = learn.front
+
+        def front(card):
+            if card.stem == "a-broken":
+                raise RuntimeError
+            return read(card)
+
+        events = [first, later, {**later, "type": "question.answer", "choice": "B"}]
+        with patch("learn.front", side_effect=front), self.assertRaises(ValueError) as failed:
+            de_learn.resolve_progress(self.cards, self.cards, events, self.at)
+        self.assertIn("a-broken", str(failed.exception))
+        self.assertIn(("status", "--archive", "z-declined"),
+                      [call.args[1:] for call in self.command.call_args_list])
+
     def call_ask(self, *options):
         self.card.write_text("---\nstatus: proposed\n---\n")
         (self.cards / "docs/learn").mkdir(parents=True, exist_ok=True)
@@ -216,7 +248,7 @@ class Progress(unittest.TestCase):
              patch.dict(os.environ, {"PASEO_WORKSPACE_ID": workspace}), \
              patch.object(de_learn, "events_at", side_effect=[[], [{**self.ask, "ws": workspace}]]), \
              patch.object(de_learn, "read_command", side_effect=lambda root, *args, **kwargs:
-                          '{"records": []}' if args[1:3] == ("gate", "read") else str(self.cards)) as run:
+                          '{"records": null, "version": 1}' if args[1:3] == ("gate", "read") else str(self.cards)) as run:
             args = ["--ask", "change", "--title", "要試行嗎", "--question", "要採用這項變更嗎？",
                     "--background", "試行前的評估", "--recommend", "B", *options]
             if "--option-b" not in options:

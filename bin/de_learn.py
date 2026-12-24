@@ -130,8 +130,8 @@ def state_command(root, *args):
 
 def proposal_attempt(root, slug):
     gates = json.loads(read_command(root, spacedock_binary(), "gate", "read", slug, "--json", *WORKFLOW))
-    proposed = next((record for record in gates["records"] if record["stage"] == "proposed"), None)
-    attempts = proposed["attempts"] if proposed else []
+    proposed = next((record for record in gates.get("records") or [] if record["stage"] == "proposed"), None)
+    attempts = proposed.get("attempts") if proposed else None
     return attempts[-1] if attempts else {}
 
 
@@ -201,15 +201,15 @@ def resolve_progress(root, cards, events, now):
 
     failed = []
     for card in sorted([*cards.glob("*.md"), *cards.glob("*/index.md")]):
-        if not card.resolve().is_relative_to(cards.resolve()):
-            continue
-        if card.name == "README.md" or field(front(card), "status") != "proposed":
-            continue
         slug = card.parent.name if card.name == "index.md" else card.stem
         try:
+            if not card.resolve().is_relative_to(cards.resolve()):
+                continue
+            if card.name == "README.md" or field(front(card), "status") != "proposed":
+                continue
             resolve_proposal(root, card, slug, events, now)
-        except (ValueError, subprocess.SubprocessError) as error:
-            print(f"{slug}: not applied: {error}", file=sys.stderr)
+        except Exception as error:
+            print(f"{slug}: not applied: {type(error).__name__}: {error}", file=sys.stderr)
             failed.append(slug)
     if failed:
         raise ValueError(f"proposals not applied: {', '.join(failed)}")
