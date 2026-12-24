@@ -130,10 +130,11 @@ def progress_records(state_root):
     return records
 
 
-def find_ask(records, workspace, question, asked):
+def find_ask(records, slug, workspace, question, asked, asker):
     for events in records:
         ask, answer = question_events(events, workspace, question, asked)
-        if ask:
+        # Another project's record may hold the same workspace, number and time.
+        if ask and (ask.get("raisedBy"), ask.get("by")) == (f"learn/{slug}", asker):
             return events, ask, answer
     return None, None, None
 
@@ -236,7 +237,7 @@ def resolve_proposal(root, card, slug, records, now):
     if not recorded:
         return
     workspace, question, asked, asker = recorded.groups()
-    events, ask, answer = find_ask(records, workspace, question, asked)
+    events, ask, answer = find_ask(records, slug, workspace, question, asked, asker)
     if ask is None:
         print(f"{slug}: {workspace}/{question} missing from the Progress record")
         return

@@ -21,7 +21,7 @@ Learning proposals were piling up undecided. Session-start notices pointed out w
 **Recommended:** Start at close, with at most one question to the Captain a day and retirement after seven unanswered days.
 
 **Protects:**
-- `bin/de_learn.py` — the waiting period is measured from the recorded ask in the closing workspace.
+- `bin/de_learn.py` — the waiting period is measured from the recorded ask in the closing workspace, and only a question he could still answer is retired.
 
 In projects that list the anchor extension, a task or plan close starts a fresh small-model run. Each run can record one learning result from the closed card, using records as evidence. Count a pain from the second task it shows on. Keep the first occurrence in a seen-once list. Join evidence of the same pain to its open proposal. A change to a skill or workflow still goes through the existing checks and review.
 
@@ -29,4 +29,4 @@ Every proposal gets a named exit and reason. Apply existing answers first. Take 
 
 ## Consequences
 
-The installer drops the timer and the session hook drops proposal reminders. Named-day debriefs remain available. A proposal can reach a recorded decision without somebody starting a session or reading the agent's last message. The close trigger and the dig follow in the next delivery. An adopted change still needs an owner to build it. After 20 digs, count how many changes those digs led to adopting. If none were adopted, stop digging and keep settling proposals.
+The installer drops the timer and the session hook drops proposal reminders. Named-day debriefs remain available. A proposal can reach a recorded decision without somebody starting a session or reading the agent's last message. The close trigger and the dig follow in the next delivery. An adopted change still needs an owner to build it. A question is asked in the closing agent's folder and name, because Progress hands a press only to the asker and shows a question only in the record of its folder. An agent archived within the seven days, a later run or a withdrawal means he could not answer: the first officer ruled, under PROTOCOL 7, that the proposal then waits with him and is asked again, three asks in all. A closing agent whose Progress run is finished cannot ask. After 20 digs, count how many changes those digs led to adopting. If none were adopted, stop digging and keep settling proposals.

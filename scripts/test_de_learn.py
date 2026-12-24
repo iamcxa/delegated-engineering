@@ -367,6 +367,14 @@ class Progress(unittest.TestCase):
                                  [call.args[1:] for call in self.command.call_args_list])
                 self.assertIsNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
 
+    def test_an_answer_to_another_cards_or_agents_question_is_not_applied(self):
+        for other in ({"raisedBy": "learn/another"}, {"by": "someone-else"}):
+            with self.subTest(other=other):
+                ask = {**self.ask, **other}
+                answer = {**ask, "type": "question.answer", "choice": "B"}
+                de_learn.resolve_progress(self.cards, self.cards, [[ask, answer]], self.at)
+                self.command.assert_not_called()
+
     def test_a_recorded_answer_is_applied_without_looking_for_its_agent(self):
         self.agent.side_effect = AssertionError
         answer = {**self.ask, "type": "question.answer", "choice": "B"}
