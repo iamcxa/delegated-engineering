@@ -128,13 +128,27 @@ def state_command(root, *args):
     subprocess.run([spacedock_binary(), *args, *WORKFLOW], cwd=root, check=True, timeout=60)
 
 
-def approve_progress(root, card, slug, ask, answer, reason):
-    source = f"Progress {ask['ws']}/{ask['id']}"
-    quote = answer.get("words") or answer["choice"]
+def proposal_attempt(root, slug):
     gates = json.loads(read_command(root, spacedock_binary(), "gate", "read", slug, "--json", *WORKFLOW))
     proposed = next((record for record in gates["records"] if record["stage"] == "proposed"), None)
     attempts = proposed["attempts"] if proposed else []
-    last = attempts[-1] if attempts else {}
+    return attempts[-1] if attempts else {}
+
+
+def with_exit_reason(body, reason):
+    before, heading, after = body.partition("\n## Proposal exit\n")
+    if not heading:
+        return body.rstrip() + f"\n\n## Proposal exit\n\n{reason}\n"
+    following = re.search(r"(?m)^## ", after)
+    end = following.start() if following else len(after)
+    rest = f"\n{after[end:]}" if following else ""
+    return f"{before}{heading}{after[:end].rstrip()}\n\n{reason}\n{rest}"
+
+
+def approve_progress(root, card, slug, ask, answer, reason):
+    source = f"Progress {ask['ws']}/{ask['id']}"
+    quote = answer.get("words") or answer["choice"]
+    last = proposal_attempt(root, slug)
     if last.get("application", {}).get("state") == "pending":
         resolution = last.get("resolution") or {}
         if resolution.get("decision") != "approve" or resolution.get("conn") != {"source": source, "quote": quote}:
@@ -147,45 +161,58 @@ def approve_progress(root, card, slug, ask, answer, reason):
                   "--reason", reason, "--conn-quote", quote, "--conn-source", source, "--consume")
 
 
+def resolve_proposal(root, card, slug, events, now):
+    from learn import field, front
+
+    body = card.read_text()
+    recorded = PROGRESS_DECISION.search(body)
+    if not recorded:
+        return
+    workspace, question, asked = recorded.groups()
+    ask, answer = question_events(events, workspace, question, asked)
+    if ask is None:
+        print(f"{slug}: {workspace}/{question} missing from the Progress record")
+        return
+    choice = answer["choice"] if answer else None
+    # see docs/adr/0024-close-starts-learning-and-proposals-have-exits.md
+    deadline = question_deadline(asked)
+    if not answer and now.astimezone().date() <= deadline:
+        print(f"{slug}: {workspace}/{question} awaits the Captain until {deadline}")
+        return
+    if answer and choice not in ("A", "B"):
+        print(f"{slug}: {workspace}/{question} needs interpretation of the Captain's words")
+        return
+    reason = (f"Captain chose {choice} in Progress ({workspace}/{question})." if answer
+              else f"No choice in Progress ({workspace}/{question}) by the end of {deadline} local time.")
+    if reason not in body:
+        card.write_text(with_exit_reason(body, reason))
+    if choice == "A":
+        state_command(root, "state", "commit", slug)
+        approve_progress(root, card, slug, ask, answer, reason)
+    else:
+        if field(front(card), "verdict") != "REJECTED":
+            state_command(root, "status", "--set", slug, "verdict=REJECTED")
+        state_command(root, "state", "commit", slug)
+        state_command(root, "status", "--archive", slug)
+
+
 def resolve_progress(root, cards, events, now):
     from learn import field, front
 
+    failed = []
     for card in sorted([*cards.glob("*.md"), *cards.glob("*/index.md")]):
         if not card.resolve().is_relative_to(cards.resolve()):
             continue
         if card.name == "README.md" or field(front(card), "status") != "proposed":
             continue
-        body = card.read_text()
-        recorded = PROGRESS_DECISION.search(body)
-        if not recorded:
-            continue
         slug = card.parent.name if card.name == "index.md" else card.stem
-        workspace, question, asked = recorded.groups()
-        ask, answer = question_events(events, workspace, question, asked)
-        if ask is None:
-            print(f"{slug}: {workspace}/{question} missing from the Progress record")
-            continue
-        choice = answer["choice"] if answer else None
-        # see docs/adr/0024-close-starts-learning-and-proposals-have-exits.md
-        deadline = question_deadline(asked)
-        if not answer and now.astimezone().date() <= deadline:
-            print(f"{slug}: {workspace}/{question} awaits the Captain until {deadline}")
-            continue
-        if answer and choice not in ("A", "B"):
-            print(f"{slug}: {workspace}/{question} needs interpretation of the Captain's words")
-            continue
-        reason = (f"Captain chose {choice} in Progress ({workspace}/{question})." if answer
-                  else f"No choice in Progress ({workspace}/{question}) by the end of {deadline} local time.")
-        if "\n## Proposal exit\n" not in body:
-            card.write_text(body.rstrip() + f"\n\n## Proposal exit\n\n{reason}\n")
-        if choice == "A":
-            state_command(root, "state", "commit", slug)
-            approve_progress(root, card, slug, ask, answer, reason)
-        else:
-            if field(front(card), "verdict") != "REJECTED":
-                state_command(root, "status", "--set", slug, "verdict=REJECTED")
-            state_command(root, "state", "commit", slug)
-            state_command(root, "status", "--archive", slug)
+        try:
+            resolve_proposal(root, card, slug, events, now)
+        except (ValueError, subprocess.SubprocessError) as error:
+            print(f"{slug}: not applied: {error}", file=sys.stderr)
+            failed.append(slug)
+    if failed:
+        raise ValueError(f"proposals not applied: {', '.join(failed)}")
 
 
 def ask_progress(root, cards, file, events, workspace, options, now):
@@ -198,6 +225,10 @@ def ask_progress(root, cards, file, events, workspace, options, now):
     card = next((p for p in (cards / f"{slug}.md", cards / slug / "index.md") if p.is_file()), None)
     if not card or not card.resolve().is_relative_to(cards.resolve()) or field(front(card), "status") != "proposed":
         raise ValueError(f"{slug}: expected a proposed change")
+    last = proposal_attempt(root, slug)
+    if (last.get("application", {}).get("state") == "pending"
+            and (last.get("resolution") or {}).get("decision") == "approve"):
+        raise ValueError(f"{slug}: its gate already holds an approval; apply that approval, do not ask it again")
     body = card.read_text()
     if "\n## Progress decision\n" in body:
         if recorded := PROGRESS_DECISION.search(body):

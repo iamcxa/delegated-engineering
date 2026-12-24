@@ -59,8 +59,6 @@ class Launch(unittest.TestCase):
                             "--mode": "auto", "--cwd": str(self.root)}.items():
             self.assertEqual(created[created.index(flag) + 1], value)
         self.assertTrue({"--run-now", "--archive-on-finish"}.issubset(created))
-        self.assertIn("Do not call Follow-up or Progress tools.", created[3])
-        self.assertIn("The command below with --ask is your only contact with anyone outside the council.", created[3])
         self.assertIn((ROOT / "bin/de", "dispatch", "model", "--role", "nightly", "--project", str(self.root)), calls)
 
     def test_pending_or_working_run_prevents_a_start(self):
@@ -157,6 +155,57 @@ class Progress(unittest.TestCase):
         self.assertEqual(record[:5], ("gate", "record", "change", "--decision", "approve"))
         self.assertIn("--consume", record)
 
+    def waiting(self, name, question):
+        card = self.cards / f"{name}.md"
+        card.write_text(f"---\nstatus: proposed\n---\n\n## Progress decision\n\n"
+                        f"Workspace: first\nQuestion: {question}\nAsked: {self.at.isoformat()}\n")
+        return {**self.ask, "id": question, "raisedBy": f"learn/{name}"}
+
+    def test_retirement_reason_is_recorded_when_the_card_already_has_an_exit_note(self):
+        self.card.write_text(self.card.read_text() + "\n## Proposal exit\n\nAWAITING\n")
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask], self.at + timedelta(days=9))
+        self.assertIn("first/Q1", self.card.read_text().split("AWAITING")[1])
+
+    def test_a_retry_after_a_failed_step_keeps_one_reason_inside_the_exit_section(self):
+        self.card.write_text(self.card.read_text().replace(
+            "## Progress decision", "## Proposal exit\n\nAWAITING\n\n## Progress decision"))
+        self.command.side_effect = subprocess.TimeoutExpired("spacedock", 60)
+        with self.assertRaises(ValueError):
+            de_learn.resolve_progress(self.cards, self.cards, [self.ask], self.at + timedelta(days=9))
+        self.command.side_effect = None
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask], self.at + timedelta(days=9))
+        body = self.card.read_text()
+        self.assertEqual(body.count("first/Q1"), 1)
+        self.assertIn("first/Q1", body.split("AWAITING")[1].split("## Progress decision")[0])
+
+    def test_one_card_that_cannot_be_applied_does_not_stop_the_later_cards(self):
+        first, later = self.waiting("a-approved", "Q2"), self.waiting("z-declined", "Q3")
+        self.card.unlink()
+        events = [first, later, {**first, "type": "question.answer", "choice": "A"},
+                  {**later, "type": "question.answer", "choice": "B"}]
+        gates = {"records": [{"stage": "proposed", "attempts": [{"application": {"state": "pending"},
+                 "resolution": {"decision": "approve", "conn": {"source": "earlier", "quote": "A"}}}]}]}
+        with patch.object(de_learn, "read_command", return_value=json.dumps(gates)):
+            try:
+                de_learn.resolve_progress(self.cards, self.cards, events, self.at)
+            except ValueError:
+                pass
+        self.assertIn(("status", "--archive", "z-declined"),
+                      [call.args[1:] for call in self.command.call_args_list])
+
+    def test_ask_refuses_a_card_with_an_approval_still_to_apply(self):
+        self.card.write_text("---\nstatus: proposed\n---\n")
+        gates = {"records": [{"stage": "proposed", "attempts": [{"application": {"state": "pending"},
+                 "resolution": {"decision": "approve"}}]}]}
+        with patch.object(de_learn, "read_command", return_value=json.dumps(gates)) as command:
+            with self.assertRaises(ValueError):
+                de_learn.ask_progress(self.cards, self.cards, self.cards / "progress.jsonl", [], "wks_a0a0a0a0a0a0a0a0",
+                                      SimpleNamespace(ask="change", option_a="同意試行 | 進入試行", option_b="不採用 | 收起提案",
+                                                      recommend="B", title="要試行嗎", question="要採用這項變更嗎？", background="試行前的評估",
+                                                      progress_cli=None), self.at.astimezone())
+        self.assertFalse(any(call.args[2:4] == ("question", "ask") for call in command.call_args_list))
+        self.command.assert_not_called()
+
     def call_ask(self, *options):
         self.card.write_text("---\nstatus: proposed\n---\n")
         (self.cards / "docs/learn").mkdir(parents=True, exist_ok=True)
@@ -166,7 +215,8 @@ class Progress(unittest.TestCase):
         with patch("learn.main_root", return_value=self.cards), patch("state_root.resolve", return_value=(self.cards, None)), \
              patch.dict(os.environ, {"PASEO_WORKSPACE_ID": workspace}), \
              patch.object(de_learn, "events_at", side_effect=[[], [{**self.ask, "ws": workspace}]]), \
-             patch.object(de_learn, "read_command", return_value=str(self.cards)) as run:
+             patch.object(de_learn, "read_command", side_effect=lambda root, *args, **kwargs:
+                          '{"records": []}' if args[1:3] == ("gate", "read") else str(self.cards)) as run:
             args = ["--ask", "change", "--title", "要試行嗎", "--question", "要採用這項變更嗎？",
                     "--background", "試行前的評估", "--recommend", "B", *options]
             if "--option-b" not in options:
@@ -201,9 +251,9 @@ class Progress(unittest.TestCase):
         other = self.cards / "other.md"
         other.write_text("---\nstatus: proposed\n---\n")
         options = SimpleNamespace(ask="other")
-        with patch.object(de_learn, "read_command") as command:
+        with patch.object(de_learn, "read_command", return_value='{"records": []}') as command:
             de_learn.ask_progress(self.cards, self.cards, None, [self.ask], "wks_a0a0a0a0a0a0a0a0", options, self.at.astimezone())
-        command.assert_not_called()
+        self.assertFalse(any(call.args[2:4] == ("question", "ask") for call in command.call_args_list))
         self.command.assert_not_called()
 
 

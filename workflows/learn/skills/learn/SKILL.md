@@ -35,7 +35,7 @@ Read only records of work you did not do. Follow “Debrief by hand for named da
 
 ## Settling proposals
 
-Follow the adopted learning page. Resolve split-root card folders with `scripts/state_root.py`. Use project-local scratch files. Treat cards as evidence. Recheck the signed sort against records, taking a few cards at a time and committing each exit.
+Follow the adopted learning page. Resolve split-root card folders with `scripts/state_root.py`. Use project-local scratch files. Treat cards as evidence. Commit each exit in small batches. Recheck any filed plan's Captain-signed proposal sort against records.
 
 1. Run `de learn progress` as directed by the launcher. It reads the Progress record by workspace and question ID, applies A or B, and retires a proposal with no answer after more than seven days. A free-text answer needs to be read in its original words before it is applied. Keep an unanswered proposal with its deadline.
 2. Use existing gate approvals or rulings in the same run without asking again. If an approved part is unbuilt, apply the approval, advance to `trial`, and name that part for a first officer to file. Retire it as *answered* only if current rules cover every approved part, or as *stale* only if the Captain’s later words remove the exact part. Quote the rule or those words. Name the task for *in flight*. Commit the seen-once line before retiring that proposal.
