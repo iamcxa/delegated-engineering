@@ -2,7 +2,14 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
 export const cardReadCauses = ['read', 'containment', 'size', 'parse', 'missing'] as const;
-export const waitingProblemCauses = ['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString'] as const;
+export const waitingProblemCauses = [
+  'noUntil',
+  'noTime',
+  'unparseable',
+  'impossibleDate',
+  'multiline',
+  'notString',
+] as const;
 const waitingUnknown = z.object({ cause: z.enum(cardReadCauses), detail: z.string().optional() });
 export type WaitingUnknown = z.infer<typeof waitingUnknown>;
 
@@ -36,6 +43,10 @@ export const bridgeCards = defineRpc({
     quietMinutes: z.number().positive().nullable(),
     unreadableCards: z.array(z.object({ workflow: z.string(), slug: z.string(), reason: z.string() })),
     failed: z.array(z.string()),
-    missing: z.object({ agents: z.string().optional(), journal: z.string().optional(), waiting: waitingUnknown.optional() }),
+    missing: z.object({
+      agents: z.string().optional(),
+      journal: z.string().optional(),
+      waiting: waitingUnknown.optional(),
+    }),
   }),
 });

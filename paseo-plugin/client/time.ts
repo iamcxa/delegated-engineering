@@ -39,10 +39,19 @@ export function watchTime(value: string | number, now: number) {
   };
 }
 
-export function healthStatus(health: { state: 'complete' | 'missing' | 'unreadable'; finished?: string; result?: string } | undefined, now: number) {
+export function healthStatus(
+  health: { state: 'complete' | 'missing' | 'unreadable'; finished?: string; result?: string } | undefined,
+  now: number,
+) {
   if (!health) return 'loading';
   if (health.state !== 'complete') return health.state;
-  if (!health.finished || !health.result || !Number.isFinite(Date.parse(health.finished)) || Date.parse(health.finished) > now) return 'unreadable';
+  if (
+    !health.finished ||
+    !health.result ||
+    !Number.isFinite(Date.parse(health.finished)) ||
+    Date.parse(health.finished) > now
+  )
+    return 'unreadable';
   if (health.result !== 'ok') return 'degraded';
   return now - Date.parse(health.finished) > 8 * 60_000 ? 'overdue' : 'recent';
 }
@@ -50,7 +59,12 @@ export function healthStatus(health: { state: 'complete' | 'missing' | 'unreadab
 export function nextRelative(value: string, now: number, locale?: string): string | undefined {
   const minutes = Math.round((Date.parse(value) - now) / 60000);
   if (!Number.isFinite(minutes) || Math.abs(minutes) >= 7 * 24 * 60) return undefined;
-  const amount = Math.abs(minutes) < 60 ? minutes : Math.abs(minutes) < 24 * 60 ? Math.round(minutes / 60) : Math.round(minutes / (24 * 60));
+  const amount =
+    Math.abs(minutes) < 60
+      ? minutes
+      : Math.abs(minutes) < 24 * 60
+        ? Math.round(minutes / 60)
+        : Math.round(minutes / (24 * 60));
   const unit = Math.abs(minutes) < 60 ? 'minute' : Math.abs(minutes) < 24 * 60 ? 'hour' : 'day';
   return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(amount, unit);
 }
@@ -58,7 +72,28 @@ export function nextRelative(value: string, now: number, locale?: string): strin
 export function scheduleTime(value: string | number, now: number, zone: string, locale?: string) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return;
-  const formatter = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const exactFormatter = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-  return { absolute: formatter.format(date).replace(/\s/g, '\u00a0'), exact: `${exactFormatter.format(date)} ${zone}`, relative: nextRelative(date.toISOString(), now, locale) };
+  const formatter = new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const exactFormatter = new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  return {
+    absolute: formatter.format(date).replace(/\s/g, '\u00a0'),
+    exact: `${exactFormatter.format(date)} ${zone}`,
+    relative: nextRelative(date.toISOString(), now, locale),
+  };
 }

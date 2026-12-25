@@ -16,9 +16,18 @@ export default function contribute(client: PluginClientContext) {
   });
   const flowPanelId = 'flow';
   const zh = /^zh/i.test(navigator.language);
-  const removeFlow = client.addWorkspacePanel({ id: flowPanelId, title: zh ? '流程編輯器' : 'Workflow editor', icon: 'Workflow', Component: FlowPanel });
+  const removeFlow = client.addWorkspacePanel({
+    id: flowPanelId,
+    title: zh ? '流程編輯器' : 'Workflow editor',
+    icon: 'Workflow',
+    Component: FlowPanel,
+  });
   const removeFlowCommand = client.addCommandCenterItem({
-    id: 'open-flow', title: zh ? '開啟流程編輯器' : 'Open workflow editor', icon: 'Workflow', context: 'workspace', keywords: ['workflow', 'flow', '流程'],
+    id: 'open-flow',
+    title: zh ? '開啟流程編輯器' : 'Open workflow editor',
+    icon: 'Workflow',
+    context: 'workspace',
+    keywords: ['workflow', 'flow', '流程'],
     onSelect: ({ openPanel }) => openPanel(flowPanelId),
   });
   const buttons = new Map<string, PluginButtonRegistration<PluginText>>();
@@ -32,7 +41,7 @@ export default function contribute(client: PluginClientContext) {
       const page = await client.paseo.workspaces.list({ page: { limit: 100, cursor } });
       if (current !== generation) return;
       for (const workspace of page.entries) active.add(workspace.id);
-      cursor = page.pageInfo.hasMore ? page.pageInfo.nextCursor ?? undefined : undefined;
+      cursor = page.pageInfo.hasMore ? (page.pageInfo.nextCursor ?? undefined) : undefined;
     } while (cursor);
 
     for (const [id, button] of buttons) {
@@ -42,22 +51,26 @@ export default function contribute(client: PluginClientContext) {
     }
     for (const workspaceId of active) {
       if (buttons.has(workspaceId)) continue;
-      buttons.set(workspaceId, client.addHeaderButton({
-        id: 'watcher',
+      buttons.set(
         workspaceId,
-        button: {
-          title: messages.message('open'),
-          icon: 'Activity',
-          behavior: {
-            kind: 'action',
-            onPress: () => client.openPanel(panelId, { workspaceId, location: 'explorer' }),
+        client.addHeaderButton({
+          id: 'watcher',
+          workspaceId,
+          button: {
+            title: messages.message('open'),
+            icon: 'Activity',
+            behavior: {
+              kind: 'action',
+              onPress: () => client.openPanel(panelId, { workspaceId, location: 'explorer' }),
+            },
           },
-        },
-      }));
+        }),
+      );
     }
   }
 
-  const refresh = () => void refreshButtons().catch((error: unknown) => console.error('Watcher header registration failed', error));
+  const refresh = () =>
+    void refreshButtons().catch((error: unknown) => console.error('Watcher header registration failed', error));
   const unsubscribe = client.paseo.workspaces.subscribe(refresh);
   refresh();
   return () => {

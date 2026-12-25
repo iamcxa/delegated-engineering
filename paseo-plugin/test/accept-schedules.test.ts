@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../preview/accept-schedules.mjs', import.meta.url));
-const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 30_000 });
+const run = (...args: string[]) =>
+  spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 30_000 });
 
 test('the acceptance script refuses a non-loopback URL and a home without the synthetic marker', async t => {
   // It writes into the home it is given, so a real daemon home must stop it before any write.

@@ -12,8 +12,10 @@ export type Source =
 
 export async function resolveSource(fixtureDirectory: string | undefined, home = homedir()): Promise<Source> {
   if (fixtureDirectory) {
-    if (!isAbsolute(fixtureDirectory)
-      || await readFile(join(fixtureDirectory, '.watcher-preview'), 'utf8') !== 'synthetic\n') {
+    if (
+      !isAbsolute(fixtureDirectory) ||
+      (await readFile(join(fixtureDirectory, '.watcher-preview'), 'utf8')) !== 'synthetic\n'
+    ) {
       throw new Error('Watcher preview requires a synthetic fixture directory');
     }
     return { kind: 'fixture', directory: fixtureDirectory };

@@ -1,4 +1,4 @@
-import {skillCatalog} from './server/skill-catalog.ts';
+import { skillCatalog } from './server/skill-catalog.ts';
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,12 +18,17 @@ type Project = { root: string; key: string };
 const unreadableReasons = ['noFrontmatter', 'unreadFile', 'noStateCheckout'];
 
 async function perProject(fleet: FleetCommand, section: 'open' | 'closed' | 'council', projects: Project[]) {
-  const reads = await Promise.all(projects.map(async entry => ({ entry, read: await fleet.read(section, entry.root) })));
+  const reads = await Promise.all(
+    projects.map(async entry => ({ entry, read: await fleet.read(section, entry.root) })),
+  );
   const found: { key: string; project: FleetProject }[] = [];
   const failed = new Set<string>();
   const fleetFailed: Fleet['failed'] = [];
   for (const { entry, read } of reads) {
-    if ('failed' in read) { failed.add(failureText(read.failed)); continue; }
+    if ('failed' in read) {
+      failed.add(failureText(read.failed));
+      continue;
+    }
     fleetFailed.push(...read.fleet.failed);
     for (const project of read.fleet.projects) found.push({ key: entry.key, project });
   }
@@ -31,22 +36,40 @@ async function perProject(fleet: FleetCommand, section: 'open' | 'closed' | 'cou
 }
 
 function bridgeCard(key: string, row: NonNullable<FleetProject['open']>[number]): BridgeCard {
-  const ref = (agent: typeof row.worker) => agent ? { id: agent.id.slice(0, 8), name: agent.name ?? undefined, status: agent.status ?? undefined } : undefined;
+  const ref = (agent: typeof row.worker) =>
+    agent ? { id: agent.id.slice(0, 8), name: agent.name ?? undefined, status: agent.status ?? undefined } : undefined;
   return {
-    projectKey: key, workflow: row.workflow, slug: row.slug, title: row.title ?? undefined, stage: row.stage || undefined,
-    stageSince: row.stage_since ?? undefined, quietMinutes: row.quiet_minutes ?? undefined, stalled: row.stopped,
+    projectKey: key,
+    workflow: row.workflow,
+    slug: row.slug,
+    title: row.title ?? undefined,
+    stage: row.stage || undefined,
+    stageSince: row.stage_since ?? undefined,
+    quietMinutes: row.quiet_minutes ?? undefined,
+    stalled: row.stopped,
     waitingProblem: row.waiting_problem ?? undefined,
-    waitingUnknown: row.waiting_unreadable ? { cause: row.waiting_unreadable.cause, detail: row.waiting_unreadable.detail ?? undefined } : undefined,
-    worker: ref(row.worker), firstOfficer: ref(row.first_officer),
-    pr: row.pr ? { number: row.pr.number, state: row.pr.state ?? undefined, draft: row.pr.draft ?? undefined } : undefined,
+    waitingUnknown: row.waiting_unreadable
+      ? { cause: row.waiting_unreadable.cause, detail: row.waiting_unreadable.detail ?? undefined }
+      : undefined,
+    worker: ref(row.worker),
+    firstOfficer: ref(row.first_officer),
+    pr: row.pr
+      ? { number: row.pr.number, state: row.pr.state ?? undefined, draft: row.pr.draft ?? undefined }
+      : undefined,
     prMissing: row.pr_missing ?? undefined,
   };
 }
 
 function ledgerRow(key: string, row: NonNullable<FleetProject['closed']>[number]): Ledger['rows'][number] {
   return {
-    projectKey: key, workflow: row.workflow, slug: row.slug, completed: row.completed, goal: row.title || row.slug,
-    seat: row.owner ?? undefined, pr: row.pr || undefined, verdict: row.verdict || undefined,
+    projectKey: key,
+    workflow: row.workflow,
+    slug: row.slug,
+    completed: row.completed,
+    goal: row.title || row.slug,
+    seat: row.owner ?? undefined,
+    pr: row.pr || undefined,
+    verdict: row.verdict || undefined,
   };
 }
 
@@ -57,39 +80,53 @@ function healthOf(read: FleetRead) {
 }
 
 export default function contribute(server: PluginServerContext) {
-  return register(server,skillCatalog);
+  return register(server, skillCatalog);
 }
-export function register(server:PluginServerContext,loadSkills:typeof skillCatalog) {
+export function register(server: PluginServerContext, loadSkills: typeof skillCatalog) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
   let membership: Membership | undefined;
   const flow = new FlowTool();
   const fleet = new FleetCommand(() => flow.tool(), fixtureDirectory);
   const rootsOf = async (context: PluginHandlerContext, workspaceId: string, all: boolean | undefined) =>
     (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
-  server.handle(recent, async (request) => {
+  server.handle(recent, async request => {
     const source = await resolveSource(fixtureDirectory);
     if (source.kind === 'not-found') {
       // Paseo's schedules do not live in the watcher's folder, so they are read without it.
       const read = request?.schedules ? await fleet.read('schedules') : undefined;
-      return { source: source.kind, expectedPath: source.expectedPath, catalog: [], ...(!read ? {}
-        : 'failed' in read ? { failed: [failureText(read.failed)] }
-          : { schedules: read.fleet.schedules ?? undefined, failed: [...new Set(read.fleet.failed.map(said))] }) };
+      return {
+        source: source.kind,
+        expectedPath: source.expectedPath,
+        catalog: [],
+        ...(!read
+          ? {}
+          : 'failed' in read
+            ? { failed: [failureText(read.failed)] }
+            : { schedules: read.fleet.schedules ?? undefined, failed: [...new Set(read.fleet.failed.map(said))] }),
+      };
     }
     const directory = source.directory;
     const scheduleRead = async () => {
-      const delay = source.kind === 'fixture' ? await readFile(join(directory, '.schedule-delay'), 'utf8').catch(() => '') : '';
+      const delay =
+        source.kind === 'fixture' ? await readFile(join(directory, '.schedule-delay'), 'utf8').catch(() => '') : '';
       if (delay === 'synthetic delay\n') await new Promise(resolve => setTimeout(resolve, 5000));
       return fleet.read('schedules');
     };
     const [agents, health, schedules] = await Promise.all([
-      source.kind === 'fixture' ? readFile(join(directory, 'catalog.json'), 'utf8').then((raw) => catalog.parse(JSON.parse(raw))).catch(() => []) : [],
+      source.kind === 'fixture'
+        ? readFile(join(directory, 'catalog.json'), 'utf8')
+            .then(raw => catalog.parse(JSON.parse(raw)))
+            .catch(() => [])
+        : [],
       fleet.read('health'),
       request?.schedules ? scheduleRead() : undefined,
     ]);
-    const failed = [health, schedules].flatMap(read => !read ? [] : 'failed' in read ? [failureText(read.failed)] : read.fleet.failed.map(said));
+    const failed = [health, schedules].flatMap(read =>
+      !read ? [] : 'failed' in read ? [failureText(read.failed)] : read.fleet.failed.map(said),
+    );
     return {
       source: source.kind,
-      schedules: schedules && 'fleet' in schedules ? schedules.fleet.schedules ?? undefined : undefined,
+      schedules: schedules && 'fleet' in schedules ? (schedules.fleet.schedules ?? undefined) : undefined,
       health: healthOf(health),
       catalog: agents,
       failed: [...new Set(failed)],
@@ -99,9 +136,17 @@ export function register(server:PluginServerContext,loadSkills:typeof skillCatal
     const { found, failed, fleetFailed } = await perProject(fleet, 'closed', await rootsOf(context, workspaceId, all));
     const rows = found.flatMap(({ key, project }) => (project.closed ?? []).map(row => ledgerRow(key, row)));
     for (const entry of [...fleetFailed, ...found.flatMap(({ project }) => project.failed)]) failed.add(said(entry));
-    rows.sort((a, b) => (Date.parse(b.completed) || 0) - (Date.parse(a.completed) || 0)
-      || a.workflow.localeCompare(b.workflow) || a.slug.localeCompare(b.slug));
-    return { rows, noSeat: found.reduce((total, { project }) => total + (project.no_seat ?? []).length, 0), failed: [...failed].sort() };
+    rows.sort(
+      (a, b) =>
+        (Date.parse(b.completed) || 0) - (Date.parse(a.completed) || 0) ||
+        a.workflow.localeCompare(b.workflow) ||
+        a.slug.localeCompare(b.slug),
+    );
+    return {
+      rows,
+      noSeat: found.reduce((total, { project }) => total + (project.no_seat ?? []).length, 0),
+      failed: [...failed].sort(),
+    };
   });
   server.handle(councilCards, async ({ workspaceId, all }, context) => {
     const projects = await rootsOf(context, workspaceId, all);
@@ -110,11 +155,16 @@ export function register(server:PluginServerContext,loadSkills:typeof skillCatal
     for (const entry of [...fleetFailed, ...found.flatMap(({ project }) => project.failed)]) failed.add(said(entry));
     const adopted = found.filter(({ project }) => project.council?.adopted);
     const time = (card: { steps: { time: string; event: string }[] }) =>
-      Date.parse(card.steps.filter(step => ['opened', 'stage', 'council-ruled'].includes(step.event)).at(-1)?.time ?? '') || 0;
+      Date.parse(
+        card.steps.filter(step => ['opened', 'stage', 'council-ruled'].includes(step.event)).at(-1)?.time ?? '',
+      ) || 0;
     return {
-      state: adopted.length || failed.size ? 'found' as const : 'not-adopted' as const,
+      state: adopted.length || failed.size ? ('found' as const) : ('not-adopted' as const),
       unreadable: adopted.reduce((total, { project }) => total + project.council!.unreadable, 0),
-      cards: adopted.flatMap(({ key, project }) => project.council!.cards.map(card => ({ ...councilCard.parse(card), projectKey: key })))
+      cards: adopted
+        .flatMap(({ key, project }) =>
+          project.council!.cards.map(card => ({ ...councilCard.parse(card), projectKey: key })),
+        )
         .sort((a, b) => time(b) - time(a) || a.slug.localeCompare(b.slug) || a.projectKey.localeCompare(b.projectKey)),
       failed: [...failed].sort(),
     };
@@ -132,13 +182,17 @@ export function register(server:PluginServerContext,loadSkills:typeof skillCatal
         // The row itself carries a waiting field's fault; the entry would show it twice.
         if (entry.code === 'waiting') continue;
         const [workflow, ...slug] = entry.where.split(':');
-        if (entry.code && unreadableReasons.includes(entry.code)) unreadableCards.push({ workflow, slug: slug.join(':'), reason: entry.code });
+        if (entry.code && unreadableReasons.includes(entry.code))
+          unreadableCards.push({ workflow, slug: slug.join(':'), reason: entry.code });
         else failed.add(said(entry));
       }
     }
     const limits = found.flatMap(({ project }) => project.stopped_minutes ?? []);
     return {
-      state: found.some(({ project }) => project.workflows.length) || failed.size ? 'found' as const : 'not-adopted' as const,
+      state:
+        found.some(({ project }) => project.workflows.length) || failed.size
+          ? ('found' as const)
+          : ('not-adopted' as const),
       cards: found.flatMap(({ key, project }) => (project.open ?? []).map(row => bridgeCard(key, row))),
       unreadableCards,
       failed: [...failed].sort(),
@@ -149,22 +203,23 @@ export function register(server:PluginServerContext,loadSkills:typeof skillCatal
   });
   const flowRoot = async (workspaceId: string, paseo: PluginHandlerContext['paseo']) =>
     (await (membership ??= new Membership(paseo)).projectRoots(workspaceId))[0]?.root;
-  server.handle(readSkills,async({workspaceId},context)=>{
-    const root=await flowRoot(workspaceId,context.paseo);
-    return root?loadSkills(root):{complete:false,skills:[]};
+  server.handle(readSkills, async ({ workspaceId }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    return root ? loadSkills(root) : { complete: false, skills: [] };
   });
-  server.handle(readEditor, async ({workspaceId}, context) => {
-    const root=await flowRoot(workspaceId,context.paseo);
-    if(!root)return {pages:{},version:'',projectKey:'',availability:'no-project' as const};
-    const [snapshot,tool]=await Promise.all([editorSnapshot(root),flow.tool()]);
-    return 'de' in tool?snapshot:{...snapshot,availability:'no-writer' as const};
+  server.handle(readEditor, async ({ workspaceId }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    if (!root) return { pages: {}, version: '', projectKey: '', availability: 'no-project' as const };
+    const [snapshot, tool] = await Promise.all([editorSnapshot(root), flow.tool()]);
+    return 'de' in tool ? snapshot : { ...snapshot, availability: 'no-writer' as const };
   });
-  server.handle(applyEditor, async ({workspaceId,base,actions},context)=>{
-    const root=await flowRoot(workspaceId,context.paseo);
-    if(!root)throw Error('No project for this workspace');
-    const tool=await flow.tool();
-    if(!('de' in tool))return {status:'refused' as const,kind:'tool',reason:'The workflow writer is unavailable'};
-    return applyPages(tool.de,root,base,actions);
+  server.handle(applyEditor, async ({ workspaceId, base, actions }, context) => {
+    const root = await flowRoot(workspaceId, context.paseo);
+    if (!root) throw Error('No project for this workspace');
+    const tool = await flow.tool();
+    if (!('de' in tool))
+      return { status: 'refused' as const, kind: 'tool', reason: 'The workflow writer is unavailable' };
+    return applyPages(tool.de, root, base, actions);
   });
   server.handle(flowRead, async ({ workspaceId }, context) => {
     const root = await flowRoot(workspaceId, context.paseo);

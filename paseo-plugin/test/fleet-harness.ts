@@ -41,30 +41,59 @@ export async function fleetTools(t: TestContext, agents: unknown[] = [], prs: Re
 
 export function setEnv(t: TestContext, values: Record<string, string | undefined>) {
   const before = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
-  for (const [key, value] of Object.entries(values)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-  t.after(() => { for (const [key, value] of Object.entries(before)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
 }
 
 export function endpoint(roots: string[]) {
   const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
-  contribute({ handle: (contract: unknown, fn: (input: object, context: object) => Promise<unknown>) => handlers.set(contract, fn) } as unknown as PluginServerContext);
+  contribute({
+    handle: (contract: unknown, fn: (input: object, context: object) => Promise<unknown>) => handlers.set(contract, fn),
+  } as unknown as PluginServerContext);
   const entries = roots.map((root, index) => ({ id: 'ws' + index, projectRootPath: root }));
   const context = { paseo: { workspaces: { list: async () => ({ entries }) } } };
   return <T>(contract: { output: { parse(value: unknown): T } }, input: object = { workspaceId: 'ws0' }) =>
     handlers.get(contract)!(input, context).then(value => contract.output.parse(value));
 }
 
-const page = ['---', 'entity-type: demo', 'id-style: slug', 'trunk: main', 'stages:', '  states:', '    - name: intake', '      initial: true',
-  '    - name: build', '    - name: done', '      terminal: true', '---', ''].join('\n');
+const page = [
+  '---',
+  'entity-type: demo',
+  'id-style: slug',
+  'trunk: main',
+  'stages:',
+  '  states:',
+  '    - name: intake',
+  '      initial: true',
+  '    - name: build',
+  '    - name: done',
+  '      terminal: true',
+  '---',
+  '',
+].join('\n');
 
 // A project with one `dev` workflow; each card is committed `quiet` minutes before now, and `tree` gives it a worktree at that commit.
-export async function project(t: TestContext, cards: { slug: string; stage: string; quiet: number; fields?: string[]; tree?: true }[]) {
+export async function project(
+  t: TestContext,
+  cards: { slug: string; stage: string; quiet: number; fields?: string[]; tree?: true }[],
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'fleet-project-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = (when: number, ...args: string[]) => {
     const time = new Date(Date.now() - when * 60_000).toISOString();
-    return execFileSync('git', ['-C', root, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', ...args],
-      { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time } });
+    return execFileSync(
+      'git',
+      ['-C', root, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', '-c', 'commit.gpgsign=false', ...args],
+      { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time } },
+    );
   };
   git(0, 'init', '-q', '-b', 'main');
   await mkdir(join(root, 'docs', 'dev'), { recursive: true });
@@ -72,8 +101,17 @@ export async function project(t: TestContext, cards: { slug: string; stage: stri
   git(999, 'add', '.');
   git(999, 'commit', '-q', '-m', 'Workflow');
   for (const card of [...cards].sort((a, b) => b.quiet - a.quiet)) {
-    await writeFile(join(root, 'docs', 'dev', card.slug + '.md'),
-      ['---', `status: ${card.stage}`, ...(card.fields ?? []), ...(card.tree ? [`worktree: trees/${card.slug}`] : []), '---', ''].join('\n'));
+    await writeFile(
+      join(root, 'docs', 'dev', card.slug + '.md'),
+      [
+        '---',
+        `status: ${card.stage}`,
+        ...(card.fields ?? []),
+        ...(card.tree ? [`worktree: trees/${card.slug}`] : []),
+        '---',
+        '',
+      ].join('\n'),
+    );
     git(card.quiet, 'add', 'docs');
     git(card.quiet, 'commit', '-q', '-m', card.slug);
     if (card.tree) git(0, 'worktree', 'add', '-q', '--detach', join(root, 'trees', card.slug));
@@ -85,7 +123,13 @@ export async function watcherState(t: TestContext, watched: string[], files: Rec
   const state = await realpath(await mkdtemp(join(tmpdir(), 'fleet-state-')));
   t.after(() => rm(state, { recursive: true, force: true }));
   const all: Record<string, unknown> = {
-    'config/projects.json': watched.map(root => ({ root, notify: 'notifyagent', workflows: [join(root, 'docs', 'dev')] })), ...files };
+    'config/projects.json': watched.map(root => ({
+      root,
+      notify: 'notifyagent',
+      workflows: [join(root, 'docs', 'dev')],
+    })),
+    ...files,
+  };
   await writeFile(join(state, '.watcher-preview'), 'synthetic\n');
   for (const [name, value] of Object.entries(all)) {
     await mkdir(dirname(join(state, name)), { recursive: true });
@@ -98,5 +142,11 @@ export async function watcherState(t: TestContext, watched: string[], files: Rec
 const councilListing = z.object({ adopted: z.boolean(), unreadable: z.number().int(), cards: z.array(councilCard) });
 
 export async function councilRead(root: string) {
-  return councilListing.parse(JSON.parse(execFileSync('python3', ['-I', join(pluginFolder, 'scripts', 'timeline.py'), root, '--council', '--json'], { encoding: 'utf8' })));
+  return councilListing.parse(
+    JSON.parse(
+      execFileSync('python3', ['-I', join(pluginFolder, 'scripts', 'timeline.py'), root, '--council', '--json'], {
+        encoding: 'utf8',
+      }),
+    ),
+  );
 }

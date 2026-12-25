@@ -8,7 +8,10 @@ import { seedCouncilDemo } from './council-fixture.ts';
 
 process.env.TZ = 'Asia/Singapore';
 const dependencies = process.env.WATCHER_PREVIEW_DEPS;
-assert.ok(dependencies, 'Set WATCHER_PREVIEW_DEPS to a folder containing esbuild, react-native-web, react-dom and playwright-core');
+assert.ok(
+  dependencies,
+  'Set WATCHER_PREVIEW_DEPS to a folder containing esbuild, react-native-web, react-dom and playwright-core',
+);
 const previewRequire = createRequire(join(resolve(dependencies), 'package.json'));
 const { build } = previewRequire('esbuild');
 const { chromium } = previewRequire('playwright-core');
@@ -17,7 +20,7 @@ const localRequire = createRequire(import.meta.url);
 const folder = await mkdtemp(join(process.env.WATCHER_PREVIEW_TMP || tmpdir(), 'council-'));
 const start = Date.now();
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore' }).format(start);
-const format = (args) => args[0].replace(/{{(\w+)}}/g, (_, key) => String(args[1]?.[key] ?? ''));
+const format = args => args[0].replace(/{{(\w+)}}/g, (_, key) => String(args[1]?.[key] ?? ''));
 const shim = `
 const interpolate = ${format.toString()};
 export const defineTranslations = (def) => def;
@@ -33,8 +36,14 @@ function rpc(name, input) { return fetch('/rpc', { method: 'POST', body: JSON.st
 export const useRpc = (contract) => (input) => rpc(contract.name, input);
 `;
 const palette = {
-  foreground: '#e8e8e8', foregroundMuted: '#9a9a9a', border: '#3a3a3a', accent: '#7aa2f7',
-  surface0: '#1c1c1c', surface1: '#272727', statusSuccess: '#4caf7a', statusWarning: '#d9a441',
+  foreground: '#e8e8e8',
+  foregroundMuted: '#9a9a9a',
+  border: '#3a3a3a',
+  accent: '#7aa2f7',
+  surface0: '#1c1c1c',
+  surface1: '#272727',
+  statusSuccess: '#4caf7a',
+  statusWarning: '#d9a441',
 };
 let browser;
 try {
@@ -44,15 +53,25 @@ try {
     { id: 'two', projectId: 'project-b', projectRootPath: other, name: 'Demo two' },
     { id: 'copy', projectId: 'project-a', projectRootPath: local, name: 'Demo copy' },
   ];
-  const context = { paseo: {
-    workspaces: { list: async () => ({ entries, pageInfo: { hasMore: false } }) },
-    agents: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) },
-  } };
+  const context = {
+    paseo: {
+      workspaces: { list: async () => ({ entries, pageInfo: { hasMore: false } }) },
+      agents: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) },
+    },
+  };
   await writeFile(join(folder, '.watcher-preview'), 'synthetic\n');
   await writeFile(join(folder, 'alerts.log'), `${day}T02:35:00Z ACK synthetic journal row\n`);
   process.env.WATCHER_PREVIEW_FIXTURES = folder;
-  const server = await build({ absWorkingDir: root, entryPoints: ['index.server.ts'], platform: 'node',
-    target: 'node20', format: 'cjs', external: ['@getpaseo/plugin', 'zod'], bundle: true, write: false });
+  const server = await build({
+    absWorkingDir: root,
+    entryPoints: ['index.server.ts'],
+    platform: 'node',
+    target: 'node20',
+    format: 'cjs',
+    external: ['@getpaseo/plugin', 'zod'],
+    bundle: true,
+    write: false,
+  });
   const handlers = new Map();
   const factory = (0, eval)(`(function(require) { const module = { exports: {} }; const exports = module.exports;
     ${server.outputFiles[0].text}\nreturn module.exports; })`);
@@ -62,7 +81,12 @@ try {
     const { contract, run } = handlers.get(name);
     return contract.output.parse(await run(contract.input.parse(input), context));
   };
-  const client = await build({ absWorkingDir: root, stdin: { resolveDir: root, loader: 'tsx', contents: `
+  const client = await build({
+    absWorkingDir: root,
+    stdin: {
+      resolveDir: root,
+      loader: 'tsx',
+      contents: `
     import { createRoot } from 'react-dom/client';
     import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
     import { WatcherPanel } from './client/panel';
@@ -70,13 +94,28 @@ try {
       <WatcherPanel theme={{ colors: ${JSON.stringify(palette)} }} workspaceId="one" layout={{ compact: false }}
         host={{ id: 'demo', label: 'Demo' }} navigation={{ openAgent() {} }} />
     </QueryClientProvider>);
-  ` }, bundle: true, jsx: 'automatic', platform: 'browser', write: false, define: { 'process.env.NODE_ENV': '"production"' },
-  alias: { 'react-native': previewRequire.resolve('react-native-web'), react: join(root, 'node_modules/react'),
-    'react-dom': join(resolve(dependencies), 'node_modules/react-dom') },
-  plugins: [{ name: 'preview-host', setup(plugin) {
-    plugin.onResolve({ filter: /^@getpaseo\/plugin\/client$/ }, () => ({ path: 'host', namespace: 'preview' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'preview' }, () => ({ contents: shim }));
-  } }] });
+  `,
+    },
+    bundle: true,
+    jsx: 'automatic',
+    platform: 'browser',
+    write: false,
+    define: { 'process.env.NODE_ENV': '"production"' },
+    alias: {
+      'react-native': previewRequire.resolve('react-native-web'),
+      react: join(root, 'node_modules/react'),
+      'react-dom': join(resolve(dependencies), 'node_modules/react-dom'),
+    },
+    plugins: [
+      {
+        name: 'preview-host',
+        setup(plugin) {
+          plugin.onResolve({ filter: /^@getpaseo\/plugin\/client$/ }, () => ({ path: 'host', namespace: 'preview' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'preview' }, () => ({ contents: shim }));
+        },
+      },
+    ],
+  });
   browser = await chromium.launch({ headless: true, executablePath: process.env.WATCHER_CHROME_BIN });
   const page = await browser.newPage({ timezoneId: 'Asia/Singapore', viewport: { width: 560, height: 780 } });
   const url = 'http://watcher-preview.test';
@@ -86,26 +125,33 @@ try {
   page.on('pageerror', error => console.error('Preview page:', error.message));
   await page.route(url + '/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/client.js') return route.fulfill({ contentType: 'text/javascript', body: client.outputFiles[0].text });
+    if (path === '/client.js')
+      return route.fulfill({ contentType: 'text/javascript', body: client.outputFiles[0].text });
     if (path === '/rpc') {
       const call = route.request().postDataJSON();
-      try { return await route.fulfill({ json: await invoke(call) }); }
-      catch (error) {
+      try {
+        return await route.fulfill({ json: await invoke(call) });
+      } catch (error) {
         console.error('Preview RPC', call.name, error.message);
         return route.fulfill({ status: 500, body: error.message });
       }
     }
-    return route.fulfill({ contentType: 'text/html', body:
-      '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><style>body{margin:0;background:#1c1c1c}#app{display:flex;height:100dvh}</style><div id="app"></div><script defer src="/client.js"></script></html>' });
+    return route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><style>body{margin:0;background:#1c1c1c}#app{display:flex;height:100dvh}</style><div id="app"></div><script defer src="/client.js"></script></html>',
+    });
   });
   await page.goto(url);
   const node = id => page.getByTestId(id);
   const cards = node('council-list').locator('[data-testid^="council-row-"]');
   await node('watcher-tab-council').click();
-  await cards.first().waitFor().catch(async error => {
-    console.error('Visible preview:', await page.locator('body').innerText());
-    throw error;
-  });
+  await cards
+    .first()
+    .waitFor()
+    .catch(async error => {
+      console.error('Visible preview:', await page.locator('body').innerText());
+      throw error;
+    });
   await node('council-row-retry').click();
   await node('council-detail').waitFor();
   const detail = () => node('council-detail').innerText();
@@ -115,8 +161,11 @@ try {
   await node('council-back').click();
   await node('watcher-tab-council').click();
   await cards.first().waitFor();
-  assert.deepEqual(await cards.evaluateAll(rows => rows.map(row => row.getAttribute('data-testid'))),
-    ['council-row-logs', 'council-row-cache', 'council-row-retry']);
+  assert.deepEqual(await cards.evaluateAll(rows => rows.map(row => row.getAttribute('data-testid'))), [
+    'council-row-logs',
+    'council-row-cache',
+    'council-row-retry',
+  ]);
   assert.match(await node('council-row-logs').innerText(), /審議中/);
   assert.match(await node('council-row-cache').innerText(), /交給你/);
   await node('council-row-cache').click();
@@ -125,7 +174,9 @@ try {
   assert.equal((await detail()).match(/裁決/g)?.length, 2);
   assert.match(await detail(), /14 分（以紀錄時間算）/);
   await node('council-back').click();
-  console.log('PASS this project: activity/detail link, newest-first cards, running card, two rulings on rerun, record-time labels');
+  console.log(
+    'PASS this project: activity/detail link, newest-first cards, running card, two rulings on rerun, record-time labels',
+  );
   await node('watcher-council-scope').click();
   await page.getByRole('option', { name: '全部專案' }).click();
   await node('council-row-split').waitFor();
@@ -143,7 +194,10 @@ try {
     const design = await browser.newPage({ viewport: { width: 560, height: 780 } });
     await design.setContent(await readFile(process.env.WATCHER_DESIGN_HTML, 'utf8'));
     const style = (locator, properties) =>
-      locator.evaluate((element, names) => names.map(name => getComputedStyle(element).getPropertyValue(name)), properties);
+      locator.evaluate(
+        (element, names) => names.map(name => getComputedStyle(element).getPropertyValue(name)),
+        properties,
+      );
     await node('watcher-tab-council').click();
     await node('council-row-retry').waitFor();
     await design.locator('[data-v="cou"]').click();
@@ -151,12 +205,18 @@ try {
     const text = ['font-family', 'font-size', 'line-height', 'font-weight', 'color'];
     const retryRow = node('council-row-retry');
     assert.deepEqual(await style(retryRow, box), await style(design.locator('.card[data-c="c1"]'), box));
-    assert.deepEqual(await style(retryRow.getByText(retry), text), await style(design.locator('.card[data-c="c1"] > div').nth(1), text));
+    assert.deepEqual(
+      await style(retryRow.getByText(retry), text),
+      await style(design.locator('.card[data-c="c1"] > div').nth(1), text),
+    );
     await design.locator('.card[data-c="c1"]').click();
     await retryRow.click();
     await node('council-detail').waitFor();
     assert.deepEqual(await style(node('council-detail'), box), await style(design.locator('.det'), box));
-    assert.deepEqual(await style(node('council-detail').getByText(retry), text), await style(design.locator('.det > div').nth(1), text));
+    assert.deepEqual(
+      await style(node('council-detail').getByText(retry), text),
+      await style(design.locator('.det > div').nth(1), text),
+    );
     if (process.env.WATCHER_PREVIEW_PNG) await page.screenshot({ path: process.env.WATCHER_PREVIEW_PNG });
     console.log('PASS approved design: council card and detail type, theme colours, borders and spacing match');
     await design.close();

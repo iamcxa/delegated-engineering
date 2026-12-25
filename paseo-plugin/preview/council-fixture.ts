@@ -16,7 +16,8 @@ ${state ? 'state: ' + state + '\n' : ''}stages:
 ---
 `;
 const iso = (day: string, time: string) => day + 'T' + time + ':00+08:00';
-const git = (path: string, args: string[], env?: NodeJS.ProcessEnv) => execFileSync('git', ['-C', path, ...args], { env: { ...process.env, ...env }, stdio: 'pipe' });
+const git = (path: string, args: string[], env?: NodeJS.ProcessEnv) =>
+  execFileSync('git', ['-C', path, ...args], { env: { ...process.env, ...env }, stdio: 'pipe' });
 async function init(path: string) {
   await mkdir(path, { recursive: true });
   git(path, ['init', '-b', 'main']);
@@ -49,7 +50,8 @@ export const demoDay = '2026-02-03';
 export const previousDay = (day: string) => new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);
 
 export async function seedCouncilDemo(base: string, day = demoDay) {
-  const local = join(base, 'local'), other = join(base, 'other');
+  const local = join(base, 'local'),
+    other = join(base, 'other');
   await init(local);
   await put(local, 'docs/council/README.md', workflow('records'));
   await put(local, 'docs/plan/README.md', workflow());
@@ -66,7 +68,13 @@ export async function seedCouncilDemo(base: string, day = demoDay) {
   const cache = '快取放在哪裡？';
   const logs = '日誌保留幾天？';
   await write('retry', retry, 'frame', '09:02', 'asked_by: demo-api');
-  await write('retry', retry, 'done', '09:15', 'asked_by: demo-api\nverdict: ruled\nchoice: B\napplied_to: demo change');
+  await write(
+    'retry',
+    retry,
+    'done',
+    '09:15',
+    'asked_by: demo-api\nverdict: ruled\nchoice: B\napplied_to: demo change',
+  );
   await write('cache', cache, 'frame', '10:28');
   await write('cache', cache, 'done', '10:30', 'verdict: ruled\nchoice: B');
   await write('cache', cache, 'deliberate', '10:31');
@@ -78,7 +86,11 @@ export async function seedCouncilDemo(base: string, day = demoDay) {
   await put(other, 'docs/council/README.md', workflow());
   await put(other, 'docs/council/split.md', contents('要不要分開變更？', 'frame', 'asked_by: demo-other'));
   commit(other, day, '08:20');
-  await put(other, 'docs/council/split.md', contents('要不要分開變更？', 'done', 'asked_by: demo-other\nverdict: unavailable'));
+  await put(
+    other,
+    'docs/council/split.md',
+    contents('要不要分開變更？', 'done', 'asked_by: demo-other\nverdict: unavailable'),
+  );
   commit(other, day, '08:24');
   await mkdir(join(other, 'docs/council/_archive'));
   await rename(join(other, 'docs/council/split.md'), join(other, 'docs/council/_archive/split.md'));
@@ -91,7 +103,11 @@ export async function seedWorkflowDemo(root: string, merge = false) {
   const day = demoDay;
   const definition = (states: string, state = '') =>
     '---\nentity-type: demo\nid-style: slug\ntrunk: main\n' + state + 'stages:\n  states: ' + states + '\n---\n';
-  await put(root, 'docs/dev/README.md', definition('[{name: build, initial: true}, {name: verify, feedback-to: build}, {name: done, terminal: true}]'));
+  await put(
+    root,
+    'docs/dev/README.md',
+    definition('[{name: build, initial: true}, {name: verify, feedback-to: build}, {name: done, terminal: true}]'),
+  );
   await put(root, 'docs/dev/demo.md', contents('Demo development card', 'build', ''));
   commit(root, day, '08:00');
   if (merge) git(root, ['switch', '-c', 'demo-return']);
@@ -106,10 +122,15 @@ export async function seedWorkflowDemo(root: string, merge = false) {
     commit(root, day, '08:25');
     const stamp = iso(day, '08:30');
     git(root, ['merge', '--no-ff', '-m', 'Merge demo return', 'demo-return'], {
-      GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp,
+      GIT_AUTHOR_DATE: stamp,
+      GIT_COMMITTER_DATE: stamp,
     });
   }
-  const arbitrary = () => definition('[{name: start, initial: true, feedback-to: revise}, {name: revise}, {name: end, terminal: true}]', 'state: records\n');
+  const arbitrary = () =>
+    definition(
+      '[{name: start, initial: true, feedback-to: revise}, {name: revise}, {name: end, terminal: true}]',
+      'state: records\n',
+    );
   async function commission() {
     await put(root, 'docs/demo-flow/README.md', arbitrary());
     await put(root, 'docs/demo-flow/.gitignore', 'records/\n');
@@ -138,9 +159,20 @@ ${gate ? '      stage: ' + gate + '\n' : ''}      attempts:
         - id: gate-attempt:${id}
 ${stage ? '          stage: ' + stage + '\n' : ''}          resolution:
             decision: approve`;
-  await put(root, 'docs/plan/record.md', contents('record', 'done',
-    'gates:\n  records:\n' + attempt('one', 'scope', '') + '\n' + attempt('two', 'scope', 'build')));
-  await put(root, 'docs/plan/missing.md', contents('missing', 'done', 'gates:\n  records:\n' + attempt('three', '', '')));
+  await put(
+    root,
+    'docs/plan/record.md',
+    contents(
+      'record',
+      'done',
+      'gates:\n  records:\n' + attempt('one', 'scope', '') + '\n' + attempt('two', 'scope', 'build'),
+    ),
+  );
+  await put(
+    root,
+    'docs/plan/missing.md',
+    contents('missing', 'done', 'gates:\n  records:\n' + attempt('three', '', '')),
+  );
   await rm(join(root, 'docs/plan/remove.md'));
   commit(root, day, '08:10');
 }

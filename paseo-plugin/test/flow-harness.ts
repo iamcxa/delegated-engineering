@@ -31,9 +31,22 @@ export const walk: FlowAction[] = [
   { kind: 'tell', workflow: 'release', stage: 'check', text: 'fix what "check" found, then send it back' },
   { kind: 'stage', workflow: 'release', stage: 'try', after: 'start' },
   { kind: 'describe', workflow: 'release', stage: 'try', text: 'The owner tries it by hand.' },
-  { kind: 'skills', workflow: 'release', stage: 'try', skills: [{ name: 'demo:build' }, { name: 'demo:guard', if: 'the scope names a number' }] },
+  {
+    kind: 'skills',
+    workflow: 'release',
+    stage: 'try',
+    skills: [{ name: 'demo:build' }, { name: 'demo:guard', if: 'the scope names a number' }],
+  },
   { kind: 'gate', workflow: 'release', stage: 'try', on: true },
-  { kind: 'call', workflow: 'release', stage: 'check', to: 'review', wait: true, on: ['REJECTED=start'], with: { pr: 'the pull request under review' } },
+  {
+    kind: 'call',
+    workflow: 'release',
+    stage: 'check',
+    to: 'review',
+    wait: true,
+    on: ['REJECTED=start'],
+    with: { pr: 'the pull request under review' },
+  },
   { kind: 'no-loop', workflow: 'release', stage: 'check' },
   { kind: 'call', workflow: 'release', stage: 'check', none: true },
 ];
@@ -48,7 +61,19 @@ export const byHand = [
   ['flow', 'set', 'release', 'try', '--description', 'The owner tries it by hand.'],
   ['flow', 'set', 'release', 'try', '--skill', 'demo:build', '--skill', 'demo:guard=the scope names a number'],
   ['flow', 'set', 'release', 'try', '--gate'],
-  ['flow', 'call', 'release', 'check', '--to', 'review', '--wait', '--on', 'REJECTED=start', '--with', 'pr=the pull request under review'],
+  [
+    'flow',
+    'call',
+    'release',
+    'check',
+    '--to',
+    'review',
+    '--wait',
+    '--on',
+    'REJECTED=start',
+    '--with',
+    'pr=the pull request under review',
+  ],
   ['flow', 'loop', 'release', 'check', '--none'],
   ['flow', 'call', 'release', 'check', '--none'],
 ];
@@ -65,7 +90,10 @@ export async function installedAt(t: TestContext, folder: string, plugin: string
   await chmod(cli, 0o755);
   const before = process.env.PASEO_CLI;
   process.env.PASEO_CLI = cli;
-  t.after(() => { if (before === undefined) delete process.env.PASEO_CLI; else process.env.PASEO_CLI = before; });
+  t.after(() => {
+    if (before === undefined) delete process.env.PASEO_CLI;
+    else process.env.PASEO_CLI = before;
+  });
 }
 
 export async function toolAt(t: TestContext, folder: string, script: string, mode = 0o755) {
@@ -82,19 +110,33 @@ export async function toolAt(t: TestContext, folder: string, script: string, mod
 export async function slowTool(t: TestContext, folder: string, seconds: number) {
   const log = join(folder, 'tool-calls');
   await writeFile(log, '');
-  await toolAt(t, folder, `#!/bin/sh\ncase "$2" in show|check) ;; *) echo "$*" >> '${log}'; sleep ${seconds} ;; esac\nexec '${realDe}' "$@"\n`);
+  await toolAt(
+    t,
+    folder,
+    `#!/bin/sh\ncase "$2" in show|check) ;; *) echo "$*" >> '${log}'; sleep ${seconds} ;; esac\nexec '${realDe}' "$@"\n`,
+  );
   return async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean);
 }
 
 export function panelServer(root: string | undefined) {
   const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
-  contribute({ handle: (contract: { name: string }, run: never) => handlers.set(contract.name, run) } as unknown as PluginServerContext);
-  const context = { paseo: { workspaces: { list: async () => ({
-    entries: root ? [{ id: 'demo', projectRootPath: root }] : [], pageInfo: { hasMore: false },
-  }) } } };
+  contribute({
+    handle: (contract: { name: string }, run: never) => handlers.set(contract.name, run),
+  } as unknown as PluginServerContext);
+  const context = {
+    paseo: {
+      workspaces: {
+        list: async () => ({
+          entries: root ? [{ id: 'demo', projectRootPath: root }] : [],
+          pageInfo: { hasMore: false },
+        }),
+      },
+    },
+  };
   const call = <C extends { name: string; input: z.ZodType; output: z.ZodType }>(contract: C, input: object) =>
-    handlers.get(contract.name)!(contract.input.parse({ workspaceId: 'demo', ...input }), context)
-      .then(output => contract.output.parse(output) as z.infer<C['output']>);
+    handlers.get(contract.name)!(contract.input.parse({ workspaceId: 'demo', ...input }), context).then(
+      output => contract.output.parse(output) as z.infer<C['output']>,
+    );
   return {
     read: () => call(flowRead, {}),
     check: (workflow: string) => call(flowCheck, { workflow }),
@@ -112,13 +154,13 @@ export async function tree(folder: string): Promise<Record<string, string>> {
   return out;
 }
 
-
 export function fivePages(root: string) {
   writeFileSync(join(root, '.delegated-engineering.yaml'), 'state: .spacedock-state\n');
   execFileSync(realDe, ['pages', 'write', root], { cwd: root, stdio: 'pipe' });
 }
 
-export const de = (root: string, ...args: string[]) => execFileSync(realDe, ['flow', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+export const de = (root: string, ...args: string[]) =>
+  execFileSync(realDe, ['flow', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
 
 type Element = ReactElement<Record<string, unknown>>;
 export type View = (props: { theme: { colors: Record<string, string> }; session: session.FlowSession }) => unknown;
@@ -126,7 +168,9 @@ export type View = (props: { theme: { colors: Record<string, string> }; session:
 export async function loadView() {
   const compile = async (name: string, modules: Record<string, unknown>) => {
     const file = fileURLToPath(new URL(name, import.meta.url));
-    const code = ts.transpileModule(await readFile(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    const code = ts.transpileModule(await readFile(file, 'utf8'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
     const output = {} as Record<string, unknown>;
     compileFunction(code, ['exports', 'require'])(output, (key: string) => {
       if (!(key in modules)) throw new Error(`Unexpected import ${key}`);
@@ -135,16 +179,49 @@ export async function loadView() {
     return output;
   };
   const common = {
-    'react/jsx-runtime': jsx, react: {},
-    '../shared/workflow-core/choices.js': choices, '../shared/workflow-core/operations.ts': operations,
-    '../shared/workflow-core/model.ts': model, '../shared/workflow-core/session.ts': session,
-    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View' },
+    'react/jsx-runtime': jsx,
+    react: {},
+    '../shared/workflow-core/choices.js': choices,
+    '../shared/workflow-core/operations.ts': operations,
+    '../shared/workflow-core/model.ts': model,
+    '../shared/workflow-core/session.ts': session,
+    'react-native': {
+      Platform: { OS: 'web' },
+      Pressable: 'Pressable',
+      ScrollView: 'ScrollView',
+      Text: 'Text',
+      TextInput: 'TextInput',
+      View: 'View',
+    },
   };
-  const viewer = await compile('../shared/workflow-core/viewer.tsx', { ...common, './choices.js': choices, './model.ts': model, './operations.ts': operations });
-  const output = await compile('./legacy-flow-view.tsx', { ...common, '@getpaseo/plugin/client': {}, '@getpaseo/plugin/client/ui': { Icon: 'Icon' }, '../shared/flow.ts': shared,
-    '../shared/workflow-core/viewer.tsx': viewer }) as { FlowView: View };
-  const colors = Object.fromEntries(['surface0', 'surface1', 'surface2', 'border', 'foreground', 'foregroundMuted', 'accent', 'accentForeground',
-    'statusSuccess', 'statusWarning', 'statusDanger'].map(key => [key, `demo-${key}`]));
+  const viewer = await compile('../shared/workflow-core/viewer.tsx', {
+    ...common,
+    './choices.js': choices,
+    './model.ts': model,
+    './operations.ts': operations,
+  });
+  const output = (await compile('./legacy-flow-view.tsx', {
+    ...common,
+    '@getpaseo/plugin/client': {},
+    '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
+    '../shared/flow.ts': shared,
+    '../shared/workflow-core/viewer.tsx': viewer,
+  })) as { FlowView: View };
+  const colors = Object.fromEntries(
+    [
+      'surface0',
+      'surface1',
+      'surface2',
+      'border',
+      'foreground',
+      'foregroundMuted',
+      'accent',
+      'accentForeground',
+      'statusSuccess',
+      'statusWarning',
+      'statusDanger',
+    ].map(key => [key, `demo-${key}`]),
+  );
   return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });
 }
 
@@ -155,12 +232,19 @@ export function all(node: unknown, matches: (element: Element) => boolean): Elem
   return [...(matches(element) ? [element] : []), ...all(element.props.children, matches)];
 }
 export const byId = (node: unknown, id: string) => all(node, element => element.props.testID === id);
-export const ids = (node: unknown, prefix: string) => all(node, element => String(element.props.testID ?? '').startsWith(prefix)).map(element => String(element.props.testID));
+export const ids = (node: unknown, prefix: string) =>
+  all(node, element => String(element.props.testID ?? '').startsWith(prefix)).map(element =>
+    String(element.props.testID),
+  );
 
 export function readable(node: unknown): string {
   if (Array.isArray(node)) return node.map(readable).join(' ');
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (!node || typeof node !== 'object' || !('props' in node)) return '';
   const { children, placeholder, value, accessibilityLabel } = (node as Element).props;
-  return [placeholder, value, accessibilityLabel].filter(part => typeof part === 'string').join(' ') + ' ' + readable(children);
+  return (
+    [placeholder, value, accessibilityLabel].filter(part => typeof part === 'string').join(' ') +
+    ' ' +
+    readable(children)
+  );
 }

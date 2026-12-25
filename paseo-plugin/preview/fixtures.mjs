@@ -13,7 +13,13 @@ if (!scenarios.includes(scenario)) throw new Error('Unknown PREVIEW_HEALTH_SCENA
 const fixtureNow = Math.floor(Date.now() / 60_000) * 60_000;
 const stamp = minutes => new Date(fixtureNow - minutes * 60_000).toISOString();
 if (scenario !== 'missing') {
-  const heartbeat = scenario === 'unreadable' ? '{' : JSON.stringify({ finished: stamp(scenario === 'stale' ? 42 : 2), result: scenario === 'degraded' ? 'error' : 'ok' });
+  const heartbeat =
+    scenario === 'unreadable'
+      ? '{'
+      : JSON.stringify({
+          finished: stamp(scenario === 'stale' ? 42 : 2),
+          result: scenario === 'degraded' ? 'error' : 'ok',
+        });
   await writeFile(join(directory, 'heartbeat.json'), heartbeat);
 }
 await writeFile(join(directory, 'gap.json'), JSON.stringify({ from: stamp(45), to: stamp(26), minutes: 19 }));

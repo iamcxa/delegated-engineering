@@ -35,7 +35,13 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["node:*", "**/server/**", "@getpaseo/plugin/server", "@getpaseo/client", "@getpaseo/protocol"],
+                    "group": [
+                      "node:*",
+                      "**/server/**",
+                      "@getpaseo/plugin/server",
+                      "@getpaseo/client",
+                      "@getpaseo/protocol"
+                    ],
                     "message": "The screen has no Node.js and no server code; ask the server through a call defined in shared/."
                   }
                 ]
@@ -55,7 +61,14 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["react", "react-native", "**/client/**", "@getpaseo/plugin/client", "@getpaseo/client", "@getpaseo/protocol"],
+                    "group": [
+                      "react",
+                      "react-native",
+                      "**/client/**",
+                      "@getpaseo/plugin/client",
+                      "@getpaseo/client",
+                      "@getpaseo/protocol"
+                    ],
                     "message": "An installed copy has no development packages; take Paseo's types from @getpaseo/plugin/server."
                   }
                 ]
@@ -75,7 +88,17 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["node:*", "react", "react-native", "**/client/**", "**/server/**", "@getpaseo/plugin/client", "@getpaseo/plugin/server", "@getpaseo/client", "@getpaseo/protocol"],
+                    "group": [
+                      "node:*",
+                      "react",
+                      "react-native",
+                      "**/client/**",
+                      "**/server/**",
+                      "@getpaseo/plugin/client",
+                      "@getpaseo/plugin/server",
+                      "@getpaseo/client",
+                      "@getpaseo/protocol"
+                    ],
                     "message": "Both the screen and the server load shared/, so it holds only what runs in both."
                   }
                 ]

@@ -11,7 +11,15 @@ type WorkspaceInfo = { projectId: string; name: string; project: string };
  * workspace list for projects. A failed read is `failed` and is read again on `retry`; an agent the host
  * does not know is `unknown`, a positive answer that is kept.
  */
-export function useScopeLookups({ hostId, workspaceId, identities }: { hostId: string; workspaceId: string; identities: readonly Identity[] | undefined }) {
+export function useScopeLookups({
+  hostId,
+  workspaceId,
+  identities,
+}: {
+  hostId: string;
+  workspaceId: string;
+  identities: readonly Identity[] | undefined;
+}) {
   const hosts = useHosts();
   const cache = useRef(new Map<string, Lookup>());
   const settled = useRef(false);
@@ -26,20 +34,27 @@ export function useScopeLookups({ hostId, workspaceId, identities }: { hostId: s
   const agents = useQuery({
     queryKey: ['watcher-scope-agents', hostId, targets.map(target => target.ref).join('\n')],
     queryFn: async () => {
-      await Promise.all(targets.filter(target => {
-        const known = cache.current.get(target.ref);
-        return !known || known.state === 'failed';
-      }).map(async target => {
-        try {
-          const agent = (await getPaseoClient(target.serverId).agents.ref(target.id).refresh())?.agent;
-          cache.current.set(target.ref, classifyAgent(target.id, agent));
-        } catch {
-          cache.current.set(target.ref, { state: 'failed' });
-        }
-      }));
+      await Promise.all(
+        targets
+          .filter(target => {
+            const known = cache.current.get(target.ref);
+            return !known || known.state === 'failed';
+          })
+          .map(async target => {
+            try {
+              const agent = (await getPaseoClient(target.serverId).agents.ref(target.id).refresh())?.agent;
+              cache.current.set(target.ref, classifyAgent(target.id, agent));
+            } catch {
+              cache.current.set(target.ref, { state: 'failed' });
+            }
+          }),
+      );
       return new Map(cache.current);
     },
-    retry: false, staleTime: Infinity, gcTime: 0, placeholderData: previous => previous,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    placeholderData: previous => previous,
   });
   const workspaces = useQuery({
     queryKey: ['watcher-scope-workspaces', hostId],
@@ -47,22 +62,37 @@ export function useScopeLookups({ hostId, workspaceId, identities }: { hostId: s
       const found = new Map<string, WorkspaceInfo>();
       let cursor: string | undefined;
       for (let page = 0; page < 10; page++) {
-        const result = await getPaseoClient(hostId).workspaces.list({ page: { limit: 200, cursor }, includeBackground: true });
-        for (const entry of result.entries) found.set(entry.id, { projectId: entry.projectId, name: entry.title?.trim() || entry.name, project: entry.projectDisplayName });
+        const result = await getPaseoClient(hostId).workspaces.list({
+          page: { limit: 200, cursor },
+          includeBackground: true,
+        });
+        for (const entry of result.entries)
+          found.set(entry.id, {
+            projectId: entry.projectId,
+            name: entry.title?.trim() || entry.name,
+            project: entry.projectDisplayName,
+          });
         cursor = result.pageInfo.nextCursor ?? undefined;
         if (!result.pageInfo.hasMore || !cursor) break;
       }
       return found;
     },
-    retry: false, staleTime: 60_000, gcTime: 0,
+    retry: false,
+    staleTime: 60_000,
+    gcTime: 0,
   });
   // Ready once the agents the page named have been read; agents that appear later wait without hiding the list.
   if (identities && agents.data && !agents.isPlaceholderData) settled.current = true;
   const own = workspaces.data?.get(workspaceId);
   return {
-    lookups: agents.data, ready: settled.current,
+    lookups: agents.data,
+    ready: settled.current,
     projectOf: (id: string) => workspaces.data?.get(id)?.projectId,
-    own, repoReady: Boolean(own?.projectId),
-    retry: () => { void agents.refetch({ cancelRefetch: false }); void workspaces.refetch({ cancelRefetch: false }); },
+    own,
+    repoReady: Boolean(own?.projectId),
+    retry: () => {
+      void agents.refetch({ cancelRefetch: false });
+      void workspaces.refetch({ cancelRefetch: false });
+    },
   };
 }

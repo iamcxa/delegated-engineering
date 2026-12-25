@@ -2,10 +2,18 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
 export const ledger = z.object({
-  rows: z.array(z.object({
-    projectKey: z.string(), workflow: z.string(), slug: z.string(), completed: z.string(), goal: z.string(),
-    seat: z.string().optional(), pr: z.string().optional(), verdict: z.string().optional(),
-  })),
+  rows: z.array(
+    z.object({
+      projectKey: z.string(),
+      workflow: z.string(),
+      slug: z.string(),
+      completed: z.string(),
+      goal: z.string(),
+      seat: z.string().optional(),
+      pr: z.string().optional(),
+      verdict: z.string().optional(),
+    }),
+  ),
   noSeat: z.number().int().nonnegative(),
   failed: z.array(z.string()),
 });
