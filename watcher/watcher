@@ -1474,6 +1474,7 @@ def wake_notice(a, sender, event_id):
 
 
 def sender_pass(a, sender):
+    WORKTREES.clear()
     selected = sender_event_ids(sender)
     registered = sender_paseo(a, "inspect", sender)
     if registered.get("Id") != sender or registered.get("Archived") is not False:
@@ -1650,12 +1651,16 @@ def card_listing(root, definition):
     return [c for c in listing.get("entities", []) if isinstance(c, dict)] if isinstance(listing, dict) else []
 
 
+WORKTREES = {}  # one pass's answers, so each entry of a long-lived process clears it
+
+
 def registered_worktrees(root):
-    """Real paths of the worktrees git lists for the project root."""
-    rc, out, _ = run_in(root, ["git", "-c", "core.fsmonitor=false", "-C", root, "worktree", "list", "--porcelain"])
-    if rc != 0:
-        return set()
-    return {os.path.realpath(line[9:]) for line in out.splitlines() if line.startswith("worktree ")}
+    """Real paths of the worktrees git lists for the project root, the main checkout first; none when git cannot say."""
+    if root not in WORKTREES:
+        rc, out, _ = run_in(root, ["git", "-c", "core.fsmonitor=false", "-C", root, "worktree", "list", "--porcelain"])
+        WORKTREES[root] = [] if rc != 0 else [os.path.realpath(line[9:]) for line in out.splitlines()
+                                              if line.startswith("worktree ")]
+    return WORKTREES[root]
 
 
 def card_worktree(root, rel, trees):
@@ -1856,7 +1861,6 @@ def working_cards(root, definition, t=None, decisions=None):
     dispatch = tool_json([SPACEDOCK, "status", "--next", "--json", "--workflow-dir", definition], root)
     ready = {d.get("slug"): d for d in dispatch.get("dispatchable", []) if isinstance(d, dict)} \
         if isinstance(dispatch, dict) and isinstance(dispatch.get("dispatchable", []), list) else {}
-    trees = None
     cards = []
     for card in entities:
         slug, stage = card.get("slug"), card.get("status")
@@ -1871,8 +1875,7 @@ def working_cards(root, definition, t=None, decisions=None):
             continue
         rel = card.get("worktree")
         if isinstance(rel, str) and rel:
-            trees = registered_worktrees(root) if trees is None else trees
-            checked = card_worktree(root, rel, trees)
+            checked = card_worktree(root, rel, registered_worktrees(root))
             if checked is None:
                 log("STOPPED-WORK-ERROR %s worktree is not a registered worktree inside the project" % slug)
             rel = checked
@@ -1921,23 +1924,30 @@ INVALID_OWNER_LOGGED = set()
 
 
 def in_project(agent, root, roots):
-    """True when `root` is the most specific registered project root that contains the agent's working directory."""
+    """True when the agent's working directory belongs to the project at `root`: `root` is the most specific
+    registered project root that contains it, or no registered root does and it lies in a linked worktree of the
+    root's repository."""
     cwd = agent["cwd"]
-    inside = [r for r in set(roots) | {root} if cwd and r and (cwd == r or cwd.startswith(r + os.sep))]
-    return bool(root and inside and max(inside, key=len) == root)
+    if not cwd or not root:
+        return False
+    under = lambda folder: cwd == folder or cwd.startswith(folder + os.sep)
+    inside = [r for r in set(roots) | {root} if r and under(r)]
+    if inside:
+        return max(inside, key=len) == root
+    return any(under(tree) for tree in registered_worktrees(root)[1:])
 
 
 def seated_agents(agents, owner, root, roots):
-    """Ids of the live agents inside the project labelled `seat=<owner>`."""
+    """Ids of the live agents of the project (`in_project`) labelled `seat=<owner>`."""
     return {a["id"] for a in agents if owner and a["labels"].get("seat") == owner
             and a["status"] not in ("closed", "error") and in_project(a, root, roots)}
 
 
 def wake_targets(notify, worktree, slug, agents, host, owner=None, root=None, roots=None):
     """The agents a stopped card's notice may reach: whoever works in its worktree, and the card's first officer:
-    the live agent inside the project root labelled `seat=<owner>` when the card names an owner, else the one named
-    by the parent label of a worker labelled with this card, else `notify`. An agent belongs to the most specific
-    registered project root that contains its working directory."""
+    the live agent of the project labelled `seat=<owner>` when the card names an owner, else the one named
+    by the parent label of a worker labelled with this card, else `notify`. `in_project` says which agents are the
+    project's."""
     targets = {a["id"]: a for a in agents if worktree and a["cwd"] == worktree}
     if host == "local":
         roots = [os.path.realpath(p["root"]) for p in load_projects()] if roots is None else roots
@@ -2208,6 +2218,7 @@ def acted_step(t):
 
 def stopped_work_step(t):
     """Write wake notices for cards stopped in a working stage. One project failing does not stop the next."""
+    WORKTREES.clear()
     projects = load_projects()
     if not projects:
         return
