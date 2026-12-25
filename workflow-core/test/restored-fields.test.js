@@ -44,7 +44,7 @@ test('the unsaved drawer names the workflow, step, field and proposed value',()=
   assert.equal(entryDetails({actions:[a],label:'What it does'},{dev:flow},T),'Development workflow · build · What it does · Keep my words.');
   assert.equal(entryDetails({actions:[act('if','build',{text:'Ready'})],label:'build · 只在這個條件下執行'},{dev:flow},T),'Development workflow · build · 只在這個條件下執行 · Ready');
   assert.equal(sameField(pages,a),false);
-  assert.equal(sameField(pages,{...a,text:''}),true);
+  assert.equal(sameField(pages,{...a,text:step('build').description}),true);
 });
 test('writer refusals are rendered as field instructions',()=>{
   assert.equal(refusalText('other',act('rounds','verify'),T),'Enter a whole number greater than zero.');

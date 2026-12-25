@@ -44,7 +44,7 @@ stages:
     - name: rule
       description: "The tally decides; the first officer acts on it or asks him."
     - name: done
-      description: "Terminal."
+      description: "The ruling and where it went are on the card; the card is archived."
       terminal: true
 ---
 
