@@ -251,7 +251,7 @@ export async function walkPanel({browser,check,out}){
       for(const [workflow,id,source] of [
         ['council','frame',zh?'任何流程都可以開卡過來':'Councils can come from any workflow'],
         ['docs','claim',zh?'目前沒有人或流程會開卡到這裡':'Nothing opens an update here yet'],
-        ['learn','proposed',zh?'卡片來自 nightly pass，或由人開卡':'Changes come from nightly pass, or a person opens one'],
+        ['learn','proposed',zh?'卡片來自 人':'Changes come from a person'],
         ['plan','intent',zh?'卡片來自 Learning 流程，或由人開卡':'Plans come from the Learning workflow, or a person opens one'],
         ['review','intake',zh?'卡片來自 Development 流程，或由人開卡':'Reviews come from the Development workflow, or a person opens one'],
         ['dev','scope',zh?'卡片來自 Planning、Learning 或 Review 流程，或由人開卡':'Tasks come from the Planning, Learning or Review workflow, or a person opens one']

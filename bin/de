@@ -16,6 +16,7 @@ from de_title import check_title
 from de_flow_view import flow_view
 from de_merge import merge
 from de_close import close
+from de_learn import learn
 from de_rulings import check_rulings
 from de_bp import run_blueprint
 from de_check_map import check_map
@@ -53,6 +54,8 @@ SUBCOMMANDS = {
     ("eval", "show"): show_eval,
     ("merge",): merge,
     ("close",): close,
+    ("learn", "next"): lambda root, args: learn(root, args, "next"),
+    ("learn", "progress"): lambda root, args: learn(root, args, "progress"),
     ("check", "rulings"): check_rulings,
     ("check", "title"): check_title,
     ("check", "version"): check_version,

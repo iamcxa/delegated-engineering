@@ -600,27 +600,8 @@ def task_pages(root, kind="task"):
     return workflow_pages(root).get(kind, [])
 
 
-def waiting_changes(root):
-    """Slugs of changes at `proposed` in the learning workflow that no council card names in `asked_by`."""
-    slugs = []
-    for page in task_pages(root, "change"):
-        base = cards_folder(page.parent)
-        for card in [*base.glob("*.md"), *base.glob("*/index.md")]:
-            if card.name != "README.md" and re.sub(r"\s+#.*$", "", field(front(card), "status")).strip().strip("'\"") == "proposed":
-                slugs.append(card.stem if card.name != "index.md" else card.parent.name)
-    if not slugs:
-        return []
-    named = set()
-    for page in task_pages(root, "council"):
-        base = cards_folder(page.parent)
-        for card in [*base.glob("*.md"), *base.glob("*/index.md"), *base.glob("_archive/*.md"), *base.glob("_archive/*/index.md")]:
-            if card.name != "README.md":
-                named.add(re.sub(r"\s+#.*$", "", field(front(card), "asked_by")).strip().strip("'\""))
-    return [slug for slug in sorted(slugs) if f"learn/{slug}" not in named]
-
-
 def warm(root):
-    """Ask Spacedock for the task, learning and council card folders at once, so the lookups overlap; each answer is kept by `state_root.resolve`."""
+    """Ask Spacedock for the task card folders at once, so the lookups overlap; each answer is kept by `state_root.resolve`."""
     from concurrent.futures import ThreadPoolExecutor
 
     def look(page):
@@ -628,7 +609,7 @@ def warm(root):
             cards_folder(page.parent)
         except SystemExit:
             pass
-    pages = [p for kind in ("task", "change", "council") for p in task_pages(root, kind)]
+    pages = task_pages(root)
     with ThreadPoolExecutor(max_workers=max(1, len(pages))) as pool:
         list(pool.map(look, pages))
 
@@ -1112,11 +1093,6 @@ def main(argv):
         if hook:
             where = rest[0] if rest else "."
             session = Path(git(where, "rev-parse", "--show-toplevel") or where).resolve()
-            try:
-                for slug in waiting_changes(project):
-                    print(f"First officer: put learn/{slug} to the council.")
-            except SystemExit:
-                pass
             try:
                 print(subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "behind", str(session)],
                                      capture_output=True, text=True, timeout=BEHIND_TIMEOUT).stdout, end="")
