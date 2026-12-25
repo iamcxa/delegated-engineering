@@ -129,7 +129,7 @@ A rejection returns to `build` without asking him and adds one to `returns`. The
 
 ### `review`
 
-**For a cut**, start from the commit on the `Checked whole:` line. The first officer lists the pieces in order on the task card before opening any Draft, and writes there whether the task's work touches stored data, permissions or what cannot be undone, in which case every piece gets the full review. No piece opens another task, whatever its size. Add each pull request number at opening and its merge commit at merge.
+**For a cut**, start from the commit on the `Checked whole:` line. The first officer lists the pieces in order on the task card before opening any Draft. Before the first piece is sent, the first officer writes there which pieces themselves touch stored data, permissions or what cannot be undone; only those are read in full. No piece opens another task, whatever its size. Add each pull request number at opening and its merge commit at merge.
 
 - `Piece: <n> | <what it holds> | <starts from> | <pull request> | <merge>`
 - `Left out: <what stays out on purpose, or none>`

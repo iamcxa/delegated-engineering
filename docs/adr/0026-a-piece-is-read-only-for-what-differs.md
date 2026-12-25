@@ -12,7 +12,7 @@ Work the Captain had said yes to was checked as a whole and then read again, pie
 
 ## Decision
 
-**Words:** Captain, 2026-12-25, yes to the first officer's proposed scope (private decision record).
+**Words:** Captain, 2026-12-25, yes to the first officer's proposed scope, and later that day to reading in full only the piece that itself touches stored data, permissions or what cannot be undone (private decision record).
 
 **Options considered:**
 - One open look at the whole, least repairs, and pieces read only for what differs from it.
@@ -24,8 +24,8 @@ Work the Captain had said yes to was checked as a whole and then read again, pie
 - `workflows/dev/workflow/README.md` — how the whole is checked and repaired before a cut
 - `workflows/review/workflow/README.md` — what the reviewer of a piece reads
 
-This extends ADR 0021 and ADR 0022. Every piece still has a verifier who did not build it, a pull request review and CI on the exact version that is merged. When the task's work touches stored data, permissions or what cannot be undone, every one of its pieces is read in full; the first officer decides this on the card's cut list before the first piece is sent.
+This extends ADR 0021 and ADR 0022. Every piece still has a verifier who did not build it, a pull request review and CI on the exact version that is merged. A piece that itself touches stored data, permissions or what cannot be undone is read in full; the first officer writes on the cut list which pieces do, before the first piece is sent.
 
 ## Consequences
 
-A fault the look at the whole misses is less likely to be caught at a piece. At the `complex` level each trial pair found both known serious faults, but not every small one; at a lower level one pair of two missed a serious one. A repair can still bring a fault of its own, so the same two workers check the repairs. Wanted behaviour that needs more than a least repair waits for its own task. Work that touches stored data, permissions or what cannot be undone saves no reading time on its pieces, not even on those that touch none of the three.
+A fault the look at the whole misses is less likely to be caught at a piece. At the `complex` level each trial pair found both known serious faults, but not every small one; at a lower level one pair of two missed a serious one. A repair can still bring a fault of its own, so the same two workers check the repairs. Wanted behaviour that needs more than a least repair waits for its own task. A risky line put in the wrong piece loses one full reading; it is left to the look at the whole and to the comparison of each piece.
