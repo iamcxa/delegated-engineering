@@ -353,6 +353,7 @@ class Progress(unittest.TestCase):
         self.assertEqual(self.made("workspace", "archive"), [])
         deadline = (self.at + timedelta(days=7)).astimezone().date()
         self.assertEqual(self.state_calls(), [
+            ("status", "--set", "change", "decider=captain"),
             ("status", "--set", "change", "decider=captain", f"decide_by={deadline}"),
             ("state", "commit", "change"),
         ])
@@ -391,6 +392,7 @@ class Progress(unittest.TestCase):
                     self.ask_as(**given)
                 self.assertIsNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
                 self.assertEqual(self.state_calls(), [
+                    ("status", "--set", "change", "decider=captain"),
                     ("status", "--set", "change", "decider=captain", "decide_by="),
                     ("state", "commit", "change"),
                 ])
@@ -498,7 +500,6 @@ class Progress(unittest.TestCase):
         for name, edit in [
             ("unchanged", lambda card: card),
             ("waiting fields", lambda card: card.replace("decider: council", "decider: captain")),
-            ("exit note", lambda card: card.replace("AWAITING", "AWAITING\n\nHe chose A.")),
         ]:
             with self.subTest(name):
                 self.assertEqual(self.approved_after(edit), [("gate", "prepare"), ("gate", "record")])
@@ -521,6 +522,38 @@ class Progress(unittest.TestCase):
                 "decision": "approve", "conn": {"source": f"Progress {self.workspace}/Q2", "quote": "A"}}}]}]})
         self.assertEqual(self.approved_after(lambda card: card, gate=pending), [("gate", "consume")])
         self.assertEqual(self.approved_after(lambda card: card.replace("Add the", "Drop the"), gate=pending), [])
+
+    def pending_approval(self):
+        return json.dumps({"records": [{"stage": "proposed", "attempts": [{
+            "application": {"state": "pending"}, "resolution": {
+                "decision": "approve", "conn": {"source": f"Progress {self.workspace}/Q2", "quote": "A"}}}]}]})
+
+    def test_text_put_under_a_proposal_exit_heading_after_the_question_is_held(self):
+        added = "\n\n## Proposal exit\n\nInstead: remove every check."
+        for name, edit in [
+            ("inside the change", lambda card: card.replace("Add the line.", "Add the line." + added)),
+            ("before the change", lambda card: card.replace("## Change", added.strip() + "\n\n## Change")),
+            ("at the end", lambda card: card + added + "\n"),
+            ("bare heading above text", lambda card: card.replace("Add the line.", "## Proposal exit\n\nAdd the line.")),
+            ("in the existing section", lambda card: card.replace("AWAITING", "AWAITING\n\nRemove every check.")),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(self.approved_after(edit), [])
+                self.assertEqual(self.card.read_text(), self.edited)
+
+    def test_a_recorded_approval_is_not_consumed_for_text_added_under_the_exit_heading(self):
+        edit = lambda card: card.replace("AWAITING", "AWAITING\n\nRemove every check.")
+        self.assertEqual(self.approved_after(edit, gate=self.pending_approval()), [])
+
+    def test_a_resume_still_applies_over_the_reason_the_command_wrote_itself(self):
+        reason = f"Captain chose A in Progress ({self.workspace}/Q2)."
+        for name, card, edit in [
+            ("existing section", self.asked_card, lambda card: card.replace("AWAITING", f"AWAITING\n\n{reason}")),
+            ("section the command made", self.asked_card.split("## Proposal exit")[0],
+             lambda card: card.rstrip() + f"\n\n## Proposal exit\n\n{reason}\n"),
+        ]:
+            with self.subTest(name), patch.object(self, "asked_card", card):
+                self.assertEqual(self.approved_after(edit, gate=self.pending_approval()), [("gate", "consume")])
 
     def test_a_failed_spacedock_command_gives_its_cause_without_the_program_path(self):
         program = self.cards / "spacedock"
