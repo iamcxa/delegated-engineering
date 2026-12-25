@@ -17,7 +17,8 @@ from de_spacedock import binary as spacedock_binary
 SLUG = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 WORKFLOW = ("--workflow-dir", "docs/learn")
 PROGRESS_DECISION = re.compile(
-    r"(?m)^## Progress decision\n\nWorkspace: (\S+)\nQuestion: (Q\d+)\nAsked: (\S+)\nAsker: (\S+)$")
+    r"(?m)^## Progress decision\n\nWorkspace: (\S+)\nQuestion: (Q\d+)\nAsked: (\S+)\nAsker: (\S+)$"
+    r"(?:\nText: (\S+)$)?")
 POLLS, POLL_SECONDS = 60, 2
 
 
@@ -119,7 +120,7 @@ def question_events(events, workspace, question, asked):
 
 def own_ask(events, slug, recorded):
     """The ask and answer behind a card's section, only when this proposal's asker asked it."""
-    workspace, question, asked, asker = recorded.groups()
+    workspace, question, asked, asker, _ = recorded.groups()
     ask, answer = question_events(events, workspace, question, asked)
     # Card text proves nothing, and another agent may hold the same workspace, number and time.
     if ask is None or (ask.get("raisedBy"), ask.get("by")) != (f"learn/{slug}", asker):
@@ -188,9 +189,24 @@ def set_question_wait(root, card, slug, asked):
     return True
 
 
-def record_progress(root, card, slug, ask):
+def proposal_digest(root, card, slug, reason=""):
+    """Hash of the title and body, less what this command wrote on a waiting card."""
+    rows = json.loads(read_command(root, spacedock_binary(), "status", "--where", f"slug={slug}",
+                                   "--fields", "slug,title", "--json", *WORKFLOW))["entities"]
+    if not (rows and rows[0]["title"]):
+        raise ValueError(f"{slug}: Spacedock reads no title; write it as one line of text")
+    body = PROGRESS_DECISION.sub("", card.read_text(errors="replace").split("---", 2)[2], count=1)
+    if reason:
+        # A heading the command made ends the card; in an older section only the reason is its own.
+        own = re.escape(reason)
+        body = re.sub(rf"(?m)\n\n## Proposal exit\n\n{own}\s*\Z|\n\n{own}$", "", body, count=1)
+    text = json.dumps([rows[0]["title"], *filter(None, map(str.rstrip, body.splitlines()))])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def record_progress(root, card, slug, ask, text=None):
     section = (f"\n## Progress decision\n\nWorkspace: {ask['ws']}\nQuestion: {ask['id']}\n"
-               f"Asked: {ask['ts']}\nAsker: {ask['by']}\n")
+               f"Asked: {ask['ts']}\nAsker: {ask['by']}\n" + (f"Text: {text}\n" if text else ""))
     card.write_text(card.read_text().rstrip() + "\n" + section)
     set_question_wait(root, card, slug, ask["ts"])
     state_command(root, "state", "commit", slug)
@@ -254,7 +270,7 @@ def resolve_proposal(root, card, slug, events, now):
     recorded = PROGRESS_DECISION.search(body)
     if not recorded:
         return
-    workspace, question, asked, asker = recorded.groups()
+    workspace, question, asked, asker, text = recorded.groups()
     ask, answer = own_ask(events, slug, recorded)
     if ask is None:
         print(f"{slug}: {workspace}/{question} missing from the Progress record")
@@ -276,13 +292,17 @@ def resolve_proposal(root, card, slug, events, now):
             state_command(root, "state", "commit", slug)
         print(f"{slug}: {workspace}/{question} could not be answered; it stays with the Captain")
         return
+    reason = (f"Captain chose {choice} in Progress ({workspace}/{question})." if answer
+              else f"No choice in Progress ({workspace}/{question}) by the end of {deadline} local time.")
+    if answer and choice != "B" and text != proposal_digest(root, card, slug, reason):
+        why = "the proposal's text changed after the question" if text else "no text was recorded when it was asked"
+        print(f"{slug}: {workspace}/{question} not applied: {why}; the answer needs reading")
+        return
     words = (answer.get("words") or "").strip() if answer else ""
     only_the_letter = not words or re.fullmatch(rf"(?i)(?:{question}:?\s+)?A", words)
     if answer and (choice not in ("A", "B") or choice == "A" and not only_the_letter):
         print(f"{slug}: {workspace}/{question} needs interpretation of the Captain's words")
         return
-    reason = (f"Captain chose {choice} in Progress ({workspace}/{question})." if answer
-              else f"No choice in Progress ({workspace}/{question}) by the end of {deadline} local time.")
     if choice == "B" and words:
         reason += "\n\nHis words:\n\n" + "\n".join(f"> {line}" for line in words.splitlines())
     if reason not in body:
@@ -389,6 +409,8 @@ def ask_progress(package, root, cards, state_root, options, progress, now):
                              "tool_input": {"args": ["question", "ask", *args]}})
     if refused:
         raise ValueError(reason)
+    # Taken before the asker starts, so an edit while it comes up is a change.
+    text = proposal_digest(root, card, slug)
 
     cli = str(options.progress_cli or "paseo-progress")
     answer = shlex.join([cli, "question", "answer"])
@@ -421,7 +443,7 @@ def ask_progress(package, root, cards, state_root, options, progress, now):
             added = [event for event in mine(learning_asks(record))
                      if (event["ws"], event["by"]) == (workspace, asker)]
             if added:
-                record_progress(root, card, slug, added[-1])
+                record_progress(root, card, slug, added[-1], text)
                 print(f"{slug}: asked {workspace}/{added[-1]['id']} at {added[-1]['ts']}")
                 return
         drop_asker(root, f"{name} ({created['id']})", workspace, asker)
