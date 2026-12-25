@@ -101,7 +101,7 @@ A worker writes an owed ADR with its reserved number following `delegated-engine
 
 ### `verify`
 
-**Before a cut**, run this stage on the whole tried commit in place of a pull request head. The whole holds everything that will land, an owed ADR included. It gets one open look by two workers who did not build it: the verifier uses it and a reviewer reads the whole branch. Make any `Walk: agent` walk first, as **Walk** below says, then send the two at the same time. Both sit at the `complex` level whatever the scope's `Models:` line says; for each run `${CLAUDE_PLUGIN_ROOT}/bin/de dispatch model --task <slug> --role verify --level complex --after <family of the build>`. Give both a list of every place that opens or uses a changed screen or command and what each could do before. A suspected loss of a person's work is run and shown, never left as a note.
+**Before a cut**, run this stage on the whole tried commit in place of a pull request head. The whole holds everything that will land, an owed ADR included. It gets one open look by two workers who did not build it: the verifier uses it and a reviewer reads the whole branch. Make any `Walk: agent` walk first, as **Walk** below says, then send the two at the same time. Both sit at the `complex` level whatever the scope's `Models:` line says; for each run `${CLAUDE_PLUGIN_ROOT}/bin/de dispatch model --task <slug> --role verify --level complex --after <family of the build>`. Give both a list of every place that opens or uses a changed screen or command and what each could do before. A suspected loss of a person's work is run and shown, never left as a note, whatever rule 1 of the review workflow page's "Rules of a round" says about notes.
 
 For fixes follow **Returns** in `build`. The same two then check the repairs only: that each finding is gone at every way in, and what the repair commits touch. Once both pass on the same commit and its walk check below passes, record `Checked whole: <commit>` on the task card and enter `review`.
 
@@ -136,7 +136,7 @@ A rejection returns to `build` without asking him and adds one to `returns`. The
 
 List on the task card each difference from the checked whole added at the cut or made to fix a finding. If the Captain would see a change made at the cut, have him try the checked piece and say yes before it merges.
 
-The first officer sends the task's builder to make each piece on its own branch from the start on its `Piece:` line. The builder takes only that piece's part of the checked whole and its listed differences. The builder opens the piece as a Draft against main. If it starts from another piece, wait until that piece is open or merged before opening the Draft. Make and check pieces at the same time where one does not wait for another. `concurrency:` counts cards, not pieces: this task is one card, and each piece's review is one card on the review page. Merge a piece that starts from another piece only after that other piece has merged. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
+The first officer sends the task's builder to make each piece on its own branch from the start on its `Piece:` line. The builder takes only that piece's part of the checked whole and its listed differences. The builder opens the piece as a Draft against main. If it starts from another piece, wait until that piece is open or merged before opening the Draft. Make and check pieces at the same time where one does not wait for another. Open the review of a piece that starts from another piece, and merge it, only after that other piece has merged. Leave `pr` empty until the last piece's Draft opens, then set it to that number. Before each review, a fresh verifier from another model family checks just three things on the piece's exact head:
 
 1. It matches its part of the checked whole plus the differences listed on the card. Walk each listed difference and reuse the whole's walks for equal parts.
 2. It works without later pieces. Its pages promise nothing that needs them.
@@ -144,9 +144,9 @@ The first officer sends the task's builder to make each piece on its own branch 
 
 A failed check blocks the piece, whatever rule 1 of the review workflow page's "Rules of a round" says about notes.
 
-When the piece it starts from changes or merges, have the builder bring the later piece up to date. Repeat all three checks, and its review if that had passed, on its new exact head. Stay in `review` between pieces that pass. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
+When the piece it starts from changes or merges, have the builder bring the later piece up to date. Repeat all three checks on its new exact head. Stay in `review` between pieces that pass. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
 
-**For every pull request**, the first officer opens its review with `delegated-engineering:review` after verification and waits for its verdict. For a piece, the review page's `review` stage says what the reviewer is given and reads. A finding to fix puts the task back in `build`, including when the pull request is a piece.
+**For every pull request**, the first officer opens its review with `delegated-engineering:review` after verification and waits for its verdict. A finding to fix puts the task back in `build`, including when the pull request is a piece.
 
 - **Outputs:** each review's slug and `verdict: PASSED`. The first officer sees each pull request through CI and merge under PROTOCOL 11.
 - **After the last merge of a cut**, compare the commit on the `Checked whole:` line with main. List and class each difference on the card before resolving any conflicts, even when one file holds several differences. The four classes are main's own, left out on purpose, added at the cut or changed by a finding. If main moved in between, merge main into a copy of the checked whole and compare the copy with main. Have someone who did not build the change walk main once at the last merge commit. Save the report as `<task slug>/walk/<N>.md` beside the card. A difference that fits none of the four classes or a failed walk is a finding and returns the task to `build`.
@@ -181,7 +181,7 @@ This project's own risk surfaces, beside the ones the dev skill names and the AD
 
 ## Models
 
-Take the model and reasoning from the level in the scope's `Models:` line using `MODELS.md` at the plugin root. If no level is named, use `medium`. The two seats that check the whole **before a cut** always take `complex`. A later small fix round follows the fix-round rule in `MODELS.md`.
+Take the model and reasoning from the level in the scope's `Models:` line using `MODELS.md` at the plugin root. If no level is named, use `medium`. A later small fix round follows the fix-round rule in `MODELS.md`.
 
 - Dispatch the build on Codex first.
 - Verify and review run in another family than the build (PROTOCOL 9).

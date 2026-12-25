@@ -8,7 +8,7 @@ Accepted
 
 ## Context
 
-Work the Captain had said yes to was checked as a whole and then read again, piece by piece, as if it were new. Repairs added behaviour that the next round had to check again. In a timed run on finished work of a real product, one look at the whole by two workers, least repairs and pieces read for their differences took 1 h 34 min, without pull requests, CI, merges or waiting. Both known serious faults were found and repaired. In a separate trial, two checkers given one right piece and three wrong ones judged all four correctly.
+Work the Captain had said yes to was checked as a whole and then read again, piece by piece, as if it were new. Repairs added behaviour that the next round had to check again.
 
 ## Decision
 
@@ -28,4 +28,4 @@ This extends ADR 0021 and ADR 0022. Every piece still has a verifier who did not
 
 ## Consequences
 
-A fault the look at the whole misses is less likely to be caught at a piece. At the `complex` level each trial pair found both known serious faults, but not every small one; at a lower level one pair of two missed a serious one. A repair can still bring a fault of its own, so the same two workers check the repairs. Wanted behaviour that needs more than a least repair waits for its own task. A risky line put in the wrong piece loses one full reading; it is left to the look at the whole and to the comparison of each piece.
+A fault the look at the whole misses is less likely to be caught at a piece. The look can miss a small fault. A lower level missed more, so both seats take `complex`. A repair can still bring a fault of its own, so the same two workers check the repairs. Wanted behaviour that needs more than a least repair waits for its own task. A risky line put in the wrong piece loses one full reading; it is left to the look at the whole and to the comparison of each piece. A change main makes under an unchanged piece is left to that piece's checks and CI.
