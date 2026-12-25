@@ -5,7 +5,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "check": "node scripts/check.mjs",
+    "check": "biome check --error-on-warnings --diagnostic-level=warn && jscpd client server shared index.client.tsx index.server.ts --exit-code 1 --fail-on-empty && npm run typecheck && npm test",
     "test": "TZ=Asia/Singapore node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "preview": "zsh preview/launch.zsh"

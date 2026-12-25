@@ -5,28 +5,52 @@
     "includes": [
       "**/*.ts",
       "**/*.tsx",
+      "**/*.mts",
+      "**/*.cts",
       "**/*.js",
+      "**/*.jsx",
       "**/*.mjs",
+      "**/*.cjs",
       "!shared/editor.mjs",
       "!shared/skill-metadata.mjs",
       "!shared/workflow-core"
     ]
   },
-  "assist": { "enabled": false },
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
-  "javascript": { "formatter": { "quoteStyle": "single", "arrowParentheses": "asNeeded" } },
+  "assist": {
+    "enabled": false
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "arrowParentheses": "asNeeded"
+    }
+  },
   "linter": {
-    "domains": { "react": "recommended", "project": "recommended", "test": "recommended" },
+    "domains": {
+      "react": "recommended",
+      "project": "recommended",
+      "test": "recommended"
+    },
     "rules": {
       "preset": "recommended",
       "complexity": {
-        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } }
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 15
+          }
+        }
       }
     }
   },
   "overrides": [
     {
-      "includes": ["index.client.tsx", "client/**"],
+      "includes": ["index.client.*", "client/**"],
       "linter": {
         "rules": {
           "style": {
@@ -36,23 +60,29 @@
                 "patterns": [
                   {
                     "group": [
-                      "node:*",
                       "**/server/**",
+                      "**/index.server",
+                      "**/index.server.*",
                       "@getpaseo/plugin/server",
                       "@getpaseo/client",
-                      "@getpaseo/protocol"
+                      "@getpaseo/client/**",
+                      "@getpaseo/protocol",
+                      "@getpaseo/protocol/**"
                     ],
-                    "message": "The screen has no Node.js and no server code; ask the server through a call defined in shared/."
+                    "message": "The screen holds no server code; ask the server through a call defined in shared/."
                   }
                 ]
               }
             }
+          },
+          "correctness": {
+            "noNodejsModules": "error"
           }
         }
       }
     },
     {
-      "includes": ["index.server.ts", "server/**"],
+      "includes": ["index.server.*", "server/**"],
       "linter": {
         "rules": {
           "style": {
@@ -62,12 +92,20 @@
                 "patterns": [
                   {
                     "group": [
-                      "react",
-                      "react-native",
                       "**/client/**",
+                      "**/index.client",
+                      "**/index.client.*",
                       "@getpaseo/plugin/client",
+                      "react",
+                      "react/**",
+                      "react-native",
+                      "react-native/**",
+                      "@tanstack/react-query",
+                      "@tanstack/react-query/**",
                       "@getpaseo/client",
-                      "@getpaseo/protocol"
+                      "@getpaseo/client/**",
+                      "@getpaseo/protocol",
+                      "@getpaseo/protocol/**"
                     ],
                     "message": "An installed copy has no development packages; take Paseo's types from @getpaseo/plugin/server."
                   }
@@ -89,28 +127,46 @@
                 "patterns": [
                   {
                     "group": [
-                      "node:*",
-                      "react",
-                      "react-native",
                       "**/client/**",
+                      "**/index.client",
+                      "**/index.client.*",
                       "**/server/**",
+                      "**/index.server",
+                      "**/index.server.*",
                       "@getpaseo/plugin/client",
                       "@getpaseo/plugin/server",
+                      "react",
+                      "react/**",
+                      "react-native",
+                      "react-native/**",
+                      "@tanstack/react-query",
+                      "@tanstack/react-query/**",
                       "@getpaseo/client",
-                      "@getpaseo/protocol"
+                      "@getpaseo/client/**",
+                      "@getpaseo/protocol",
+                      "@getpaseo/protocol/**"
                     ],
                     "message": "Both the screen and the server load shared/, so it holds only what runs in both."
                   }
                 ]
               }
             }
+          },
+          "correctness": {
+            "noNodejsModules": "error"
           }
         }
       }
     },
     {
       "includes": ["test/**"],
-      "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off"
+          }
+        }
+      }
     }
   ]
 }
