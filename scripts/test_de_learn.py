@@ -127,7 +127,7 @@ def spacedock_reads(cards, other=None):
 
 class Progress(unittest.TestCase):
     workspace = "wks_a0a0a0a0a0a0a0a0"
-    unrecorded = "---\nstatus: proposed\ndecider: council\ndecide_by:\n---\n"
+    unrecorded = "---\ntitle: Change\nstatus: proposed\ndecider: council\ndecide_by:\n---\n"
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -138,7 +138,7 @@ class Progress(unittest.TestCase):
                     "question": "Adopt?", "raisedBy": "learn/change", "by": "asker"}
         self.card = self.cards / "change.md"
         deadline = (self.at + timedelta(days=7)).astimezone().date()
-        self.recorded = (f"---\nstatus: proposed\ndecider: captain\ndecide_by: {deadline}\n---\n\n"
+        self.recorded = (f"---\ntitle: Change\nstatus: proposed\ndecider: captain\ndecide_by: {deadline}\n---\n\n"
                          f"## Progress decision\n\nWorkspace: first\nQuestion: Q1\n"
                          f"Asked: {self.at.isoformat()}\nAsker: asker\n")
         self.card.write_text(self.recorded)
@@ -395,6 +395,9 @@ class Progress(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.ask_as(card=self.recorded)
         self.assertEqual(self.calls, [])
+        with self.assertRaises(ValueError):
+            self.ask_as(card=self.unrecorded.replace("title: Change\n", ""))
+        self.assertEqual(self.calls, [])
         self.record({**self.ask, "raisedBy": "learn/another"})
         self.ask_as()
         self.assertEqual(self.calls, [])
@@ -608,6 +611,30 @@ class Progress(unittest.TestCase):
         with patch.object(de_learn, "read_command", return_value='{"entities": []}'), self.assertRaises(ValueError):
             de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         self.command.assert_not_called()
+
+    # Real Spacedock answers "" for a title written as a list or a mapping.
+    def test_an_approval_is_not_applied_over_a_changed_title_spacedock_reads_as_empty(self):
+        read = spacedock_reads
+
+        def empty(cards, other=None):
+            titles = read(cards, other)
+
+            def respond(root, *args, env=None):
+                if args[1:3] != ("status", "--where"):
+                    return titles(root, *args, env=env)
+                return json.dumps({"entities": [{"slug": args[3].removeprefix("slug="), "title": ""}]})
+            return respond
+
+        for name, title in [("flow list", "[keep, x]"), ("flow mapping", "{do: keep}"),
+                            ("nested mapping", "\n  do: keep"), ("block list", "\n  - keep")]:
+            card = self.asked_card.replace("title: One line", "title: " + title)
+            with self.subTest(name), patch.object(self, "asked_card", card), \
+                    patch.object(sys.modules[__name__], "spacedock_reads", empty):
+                try:
+                    gates = self.approved_after(lambda card: card.replace("keep", "remove"))
+                except ValueError:
+                    gates = []  # refusing to ask about such a card also holds it
+                self.assertEqual(gates, [])
 
     def test_a_failed_spacedock_command_gives_its_cause_without_the_program_path(self):
         program = self.cards / "spacedock"

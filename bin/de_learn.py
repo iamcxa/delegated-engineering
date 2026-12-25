@@ -193,6 +193,8 @@ def proposal_digest(root, card, slug, reason=""):
     """Hash of the title and body, less what this command wrote on a waiting card."""
     rows = json.loads(read_command(root, spacedock_binary(), "status", "--where", f"slug={slug}",
                                    "--fields", "slug,title", "--json", *WORKFLOW))["entities"]
+    if not (rows and rows[0]["title"]):
+        raise ValueError(f"{slug}: Spacedock reads no title; write it as one line of text")
     body = PROGRESS_DECISION.sub("", card.read_text(errors="replace").split("---", 2)[2], count=1)
     if reason:
         # A heading the command made ends the card; in an older section only the reason is its own.
