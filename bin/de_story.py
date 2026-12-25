@@ -9,8 +9,13 @@ Never the whole screen with everything on it.
 Write these lines, and nothing else. Answer each from what you were given or can
 read; write `unknown` and what you would ask, never an invention.
 
+Settle the Goal first. Find where he said why he wants this screen and copy those
+words. The story shows that being met: it is the largest thing in step 1, and the
+last step leaves the person with it. What is easy to act out, like answering a
+question or pressing a button, is a step on the way unless he said it is why.
+
 Who: <one person and their role>
-Goal: <what they want done>
+Goal: <what they want done> | <his words on why he wants this screen> | <where they are recorded>
 Problem: <what really happened, with its date and where it is recorded>
 Ends when: <what can be seen on the screen when it is done>
 Step 1: <what they see> -> <the one thing they press or type> -> <what changes>
@@ -55,6 +60,10 @@ def unanswered(value):
 def value_gaps(key, value):
     if unanswered(value):
         return [f"{key}: write an answer"]
+    if key == "Goal":
+        parts = [part.strip() for part in value.split("|")]
+        if len(parts) != 3 or not all(parts):
+            return [f"{key}: write <what they want done> | <why this screen is wanted> | <where that is recorded>; `unknown | <what you searched>` as the last two when no reason was given"]
     if key == "Problem" and not value.startswith("unknown") and not re.search(r"(?<!\d)\d{4}-\d\d-\d\d(?!\d)", value):
         return [f"{key}: give the date it happened (yyyy-mm-dd), or `unknown`"]
     if key.startswith("Step "):

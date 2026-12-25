@@ -23,7 +23,7 @@ The first picture of a screen placed the data there was, and what the screen was
 
 **Protects:** none
 
-The first picture of a screen shown to him is one person finishing one real task in three to five steps he can click through, with what the screen already does and what was asked before in it. It replaces the grey wireframe step, and it is drawn only after `story.md` passes `de design story`. A yes to it is a yes to the direction, not to the whole mock-up.
+The first picture of a screen shown to him is one person finishing one real task in three to five steps he can click through, with what the screen already does and what was asked before in it. The goal of that story is the reason he gave for the screen. It replaces the grey wireframe step, and it is drawn only after `story.md` passes `de design story`. A yes to it is a yes to the direction, not to the whole mock-up.
 
 ## Consequences
 

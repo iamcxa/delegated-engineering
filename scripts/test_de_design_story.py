@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('Who:', 'Goal:', 'Problem:', 'Ends when:', 'Step ', 'Already there:', 'Asked before:')
 COMPLETE = [
     'Who: Ana, a warehouse clerk',
-    'Goal: move one delivery to another day',
+    'Goal: move one delivery to another day | so no driver comes on the wrong day | docs/dev/card.md',
     'Problem: a driver came on the wrong day on 2026-01-05 (log/deliveries)',
     'Ends when: the delivery shows its new day',
     'Step 1: the list of deliveries -> press the delivery -> it opens',
@@ -68,6 +68,19 @@ class DesignStoryTests(unittest.TestCase):
 
     def test_a_date_written_against_chinese_text_counts(self):
         self.assert_passes(changed(3, 'Problem: 司機在2026-01-05來錯天'))
+
+    def test_a_goal_without_its_reason_and_where_it_is_recorded_is_one_gap(self):
+        for line in ('Goal: move a delivery',
+                     'Goal: move a delivery | so no driver waits',
+                     'Goal: move a delivery |  | docs/dev/card.md',
+                     'Goal: move a delivery | so no driver waits |',
+                     'Goal: move a delivery | so no driver waits | docs/dev/card.md |',
+                     'Goal: move a delivery | <his words on why he wants this screen> | <where they are recorded>'):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(2, line), at=2)
+
+    def test_a_reason_never_given_passes_with_what_was_searched(self):
+        self.assert_passes(changed(2, 'Goal: move a delivery | unknown | docs/dev cards and docs/adr'))
 
     def test_each_missing_line_is_one_gap(self):
         for number in (1, 2, 3, 4, 8, 9):
