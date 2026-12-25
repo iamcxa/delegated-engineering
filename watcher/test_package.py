@@ -1443,6 +1443,40 @@ else:
             runtime["stopped_work_step"](datetime.now(timezone.utc))
         self.assertEqual(sorted(row["recipient"] for row in self.stopped() if row["slug"] == "stuck"), ["outer-seat"])
 
+    def test_an_agent_in_a_linked_worktree_belongs_to_the_worktrees_repository(self):
+        self.install()
+        root = self.scratch_project("project", [("stuck", "build")], age=45, bare=("stuck",))
+        other = self.scratch_project("other", [("idle", "build")], age=45)
+        outside = self.root.resolve()
+        linked, registered = outside / "linked", outside / "registered"
+        for tree in (linked, registered):
+            subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "--detach", str(tree)], check=True)
+        self.card_fields(root, "stuck", owner="seat-x")
+        self.write(self.instance / "projects.json", [{"root": str(root), "notify": "fallback"}, {"root": str(registered), "notify": "fallback"}])
+        seat = {"seat": "seat-x"}
+        self.set_agents(("fallback", "idle", root), ("linked-seat", "idle", linked, seat),
+                        ("registered-seat", "idle", registered, seat), ("foreign-seat", "idle", other, seat))
+        with self.installed_runtime() as runtime:
+            asked, run_in = [], runtime["run_in"]
+
+            def counted(cwd, cmd, *args, **kwargs):
+                if "worktree" in cmd:
+                    asked.append(cwd)
+                return run_in(cwd, cmd, *args, **kwargs)
+
+            with patch.dict(runtime, run_in=counted):
+                agents, roots = runtime["listed_agents"](), [str(root), str(registered)]
+                for _ in range(2):
+                    self.assertEqual(runtime["seated_agents"](agents, "seat-x", str(root), roots), {"linked-seat"})
+                self.assertEqual(asked, [str(root)])
+                self.assertIn("registered-seat", runtime["seated_agents"](agents, "seat-x", str(registered), roots))
+                runtime["stopped_work_step"](datetime.now(timezone.utc))
+            self.assertEqual([row["recipient"] for row in self.stopped() if row["slug"] == "stuck"], ["linked-seat"])
+            runtime["WORKTREES"].clear()
+            with patch.dict(runtime, run_in=lambda *args, **kwargs: (1, "", "no git")):
+                self.assertEqual(runtime["seated_agents"](agents, "seat-x", str(root), [str(root)]), set())
+                self.assertEqual(runtime["seated_agents"](agents, "seat-x", str(registered), [str(registered)]), {"registered-seat"})
+
     FORMS = [("folded", "waiting: >-\n  the captain reply\n  until {u}"), ("folded keep", "waiting: >\n  the captain reply until {u}"),
              ("literal", "waiting: |\n  the captain reply\n  until {u}"), ("literal strip", "waiting: |-\n  the captain reply until {u}"),
              ("plain continued", "waiting: the captain reply\n  until {u}"), ("double-quoted continued", 'waiting: "the captain reply\n  until {u}"'),
