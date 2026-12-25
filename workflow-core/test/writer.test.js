@@ -7,6 +7,8 @@ import { batch } from '../writer/actions.mjs';
 import { read } from '../writer/document.mjs';
 import { problems } from '../writer/problems.mjs';
 import { graphOf } from '../src/model.ts';
+import { refusalText } from '../editor/draft-fields.mjs';
+import { ZH } from '../editor/words.mjs';
 
 const page = 'docs/sample/README.md';
 const other = 'docs/target/README.md';
@@ -281,7 +283,7 @@ function disagreements(name, text) {
   const plain = (value) => (Array.isArray(value) ? value.map(String).sort() : value);
   const openers = m.on && [
     ...(m.on.workflow_call?.from ?? []).map((who) => (typeof who === 'string' ? who : who.flow + '/' + who.step)),
-    ...(m.on.schedule ?? []).map((who) => 'outside: ' + who.name),
+    ...(m.on.schedule ?? []).map((who) => 'outside: ' + (who.name ?? who.cron)),
     ...('workflow_dispatch' in m.on ? ['person'] : []),
   ];
   return [['input-from', openers], ['input-carries', m.inputs && Object.keys(m.inputs)],
@@ -411,24 +413,93 @@ test('a page without the block gets only its flat line', () => {
 test('an opener with settings or a comment the writer cannot place is not removed', () => {
   const schedule = (entry) => shipped.plan.replace('  workflow_dispatch: {}\n', '  workflow_dispatch: {}\n  schedule:\n' + entry)
     .replace('"learn/proposed"]', '"learn/proposed", "outside: mail"]');
+  const marked = schedule('    - name: mail\n');
+  // Each page next to the same page without what stops the removal.
   const cases = [
-    schedule('    - name: mail\n      cron: "0 9 * * 1"\n'),
-    schedule('    - name: mail\n      # weekly\n      zone: utc\n'),
-    shipped.plan.replace('        step: proposed\n', '        step: proposed\n        via: card\n'),
-    shipped.plan.replace('        step: proposed\n', '        # the gate\n        step: proposed\n'),
-    shipped.plan.replace('  workflow_dispatch: {}', '  workflow_dispatch:\n    inputs: {}'),
+    [schedule('    - name: mail\n      cron: "0 9 * * 1"\n'), marked],
+    [schedule('    - name: mail\n      # weekly\n      zone: utc\n'), marked],
+    [shipped.plan.replace('        step: proposed\n', '        step: proposed\n        via: card\n'), shipped.plan],
+    [shipped.plan.replace('        step: proposed\n', '        # the gate\n        step: proposed\n'), shipped.plan],
+    [shipped.plan.replace('  workflow_dispatch: {}', '  workflow_dispatch:\n    inputs: {}'), shipped.plan],
   ];
-  for (const source of cases) {
+  for (const [source, cleaned] of cases) {
     const pages = { [pathFor('plan')]: source };
     const keep = read({ path: pathFor('plan'), text: source })['input-from'];
-    for (const kind of ['io', 'openers'])
-      assert.throws(() => batch({ pages, actions: [
-        { kind: 'io', workflow: 'plan', carries: ['other'] },
-        { kind, workflow: 'plan', from: ['any'] },
-      ] }), /additional settings|comment/);
+    const remove = (text, kind) => batch({ pages: { [pathFor('plan')]: text }, actions: [
+      { kind: 'io', workflow: 'plan', carries: ['other'] },
+      { kind, workflow: 'plan', from: ['any'] },
+    ] }).pages[pathFor('plan')];
+    for (const kind of ['io', 'openers']) {
+      assert.throws(() => remove(source, kind));
+      const removed = remove(cleaned, kind);
+      assert.deepEqual(read({ path: pathFor('plan'), text: removed })['input-from'], ['any']);
+      assert.deepEqual(disagreements('plan', removed), []);
+    }
     // Kept entries keep their settings.
     const added = edit('plan', source, 'openers', { from: [...keep, 'any'] });
     assert.deepEqual(disagreements('plan', added), []);
     assert.equal(added.split('\n').length, source.split('\n').length + 1);
   }
+});
+
+const scheduled = (entry) => shipped.plan.replace('  workflow_dispatch: {}\n', '  workflow_dispatch: {}\n  schedule:\n' + entry);
+
+test('a comment ending a removed opener refuses the removal', () => {
+  const mail = scheduled('    - name: mail\n      # weekly\n').replace('"learn/proposed"]', '"learn/proposed", "outside: mail"]');
+  for (const [source, from] of [
+    [shipped.plan.replace('        step: proposed\n', '        step: proposed\n        # after the gate\n'), ['person']],
+    [shipped.plan.replace('  workflow_dispatch: {}\n', '  workflow_dispatch: {}\n    # only the captain\n'), ['learn/proposed']],
+    [mail, ['person', 'learn/proposed']],
+  ])
+    for (const kind of ['io', 'openers']) assert.throws(() => edit('plan', source, kind, { from }), /comment/);
+  // A comment level with the opener belongs to what follows it.
+  const after = shipped.plan.replace('        step: proposed\n', '        step: proposed\n      # next\n');
+  assert.match(edit('plan', after, 'openers', { from: ['person'] }), /      # next\n/);
+});
+
+test('a comment inside a removed input refuses the removal', () => {
+  const carried = edit('plan', shipped.plan, 'io', { carries: ['title'] });
+  for (const entry of ['  title:\n    # why\n    description: "a"\n', '  title:\n    description: "a"\n    # why\n', '  title: {}\n    # why\n']) {
+    const source = carried.replace(/^inputs:\n(?: .*\n)+/m, 'inputs:\n' + entry);
+    assert.throws(() => edit('plan', source, 'io', { carries: ['other'] }), /comment/);
+    assert.match(edit('plan', source, 'io', { carries: ['title', 'other'] }), /# why/);
+  }
+});
+
+test('a flow or step name a reader would not take as text is quoted', () => {
+  for (const who of ['2fa/scope', 'dev/2nd', 'on/scope', 'true/scope']) {
+    const [flow, step] = who.split('/');
+    for (const kind of ['io', 'openers']) {
+      const text = edit('plan', shipped.plan, kind, { from: ['person', who] });
+      assert.deepEqual(read({ path: pathFor('plan'), text }).on.workflow_call.from.map((e) => [e.flow, e.step]), [[flow, step]]);
+      assert.deepEqual(disagreements('plan', text), []);
+    }
+  }
+  assert.match(edit('plan', shipped.plan, 'openers', { from: ['dev/scope'] }), /      - flow: dev\n        step: scope\n/);
+});
+
+test('a link from a flow whose name needs quotes writes it quoted', () => {
+  const target = 'docs/target/README.md';
+  const base = batch({
+    pages: { 'docs/on/README.md': null, [target]: null },
+    actions: [{ kind: 'add', workflow: 'on' }, { kind: 'stage', workflow: 'on', stage: 'inspect' }, { kind: 'add', workflow: 'target' }],
+  }).pages;
+  const pages = { ...base, [target]: base[target].replace('stages:', 'on:\n  workflow_dispatch: {}\nstages:') };
+  const linked = batch({ pages, actions: [{ kind: 'link', workflow: 'on', stage: 'inspect', to: 'target' }] }).pages;
+  assert.match(linked[target], /- flow: "on"\n        step: inspect\n/);
+});
+
+test('a schedule entry with only a cron is named by it and keeps its lines', () => {
+  const source = scheduled('    - cron: "0 9 * * 1"\n').replace('  workflow_dispatch: {}\n', '')
+    .replace('"learn/proposed"]', '"learn/proposed", "outside: 0 9 * * 1"]');
+  const text = edit('plan', source, 'openers', { from: ['learn/proposed', 'outside: 0 9 * * 1', 'person'] });
+  assert.match(text, /    - cron: "0 9 \* \* 1"\n/);
+  assert.match(text, /  workflow_dispatch: \{\}\n/);
+  assert.deepEqual(disagreements('plan', text), []);
+});
+
+test('a refused openers action says to edit the file, in both languages', () => {
+  const english = 'This opener has extra settings or a comment in the file. Edit the file to remove it.';
+  assert.equal(refusalText('other', { kind: 'openers' }, (word) => word), english);
+  assert.equal(ZH[english], '這個來源在檔案裡有額外設定或註解，請直接改檔案來移除。');
 });

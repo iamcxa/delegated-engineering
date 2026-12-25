@@ -75,8 +75,9 @@ card must have. --from, once per opener: <workflow>/<stage>, person, any, or "ou
 --results: the result values a card can end with. --hands-back: what a card leaves when it ends.
 --carries and --results take a comma list, "" for none. Where the page also states on, inputs or
 outputs, io and openers write both forms: the line and the block. An opener or input that stays keeps
-its lines; removing an opener that has further settings or a comment inside it is refused. Neither
-command adds a block the page does not have, or a results or description line to its outputs.
+its lines; removing an opener that has further settings or a comment inside it, or an input that has
+a comment inside it, is refused. Neither command adds a block the page does not have, or a
+results or description line to its outputs.
 
 The call command states a stage's whole hand-off each time: the stage opens a card in the --to
 workflow. With --wait it holds until that card ends and reads its result; without it, or with
@@ -1308,7 +1309,8 @@ def openers_of(on):
     out = [who if isinstance(who, str) else f"{who.get('flow')}/{who.get('step')}"
            for who in (listed if isinstance(listed, list) else []) if isinstance(who, (str, dict))]
     timed = on.get("schedule")
-    out += [f"outside: {who.get('name')}" for who in (timed if isinstance(timed, list) else []) if isinstance(who, dict)]
+    out += [f"outside: {who.get('cron') if who.get('name') is None else who['name']}"
+            for who in (timed if isinstance(timed, list) else []) if isinstance(who, dict)]
     return out + (["person"] if "workflow_dispatch" in on else [])
 
 

@@ -431,6 +431,7 @@ var ZH = {
   "Choose a valid result and destination.": "請選擇有效的結果及目的地。",
   "Use valid, distinct names for these inputs or results.": "請為輸入或結果使用有效且不重複的名稱。",
   "Choose a valid skill name and use it only once.": "請使用有效且不重複的 skill 名稱。",
+  "This opener has extra settings or a comment in the file. Edit the file to remove it.": "這個來源在檔案裡有額外設定或註解，請直接改檔案來移除。",
   "The writer could not apply this change. Check the value and try again.": "無法套用這項修改，請檢查內容後再試。",
   "Changed since you opened it: {0}. Your edits are kept.": "開啟後已變更：{0}。你的修改已保留。",
   "workflow pages": "流程頁面",
@@ -1201,15 +1202,15 @@ function updateHandOff(value2, target, action) {
   const match = /^Open a card in .+? \(`([^`]+)`\)\./.exec(value2);
   const lead = match && match[1] === target ? match[0] : "";
   const rest2 = value2.slice(lead.length);
-  const [plain] = rest2.split(/[\p{Quotation_Mark}\p{Ps}\p{Pe}\p{Pi}\p{Pf}ʼʻ՚*_~<>＜＞`]/u, 1);
+  const [plain2] = rest2.split(/[\p{Quotation_Mark}\p{Ps}\p{Pe}\p{Pi}\p{Pf}ʼʻ՚*_~<>＜＞`]/u, 1);
   let found = false;
   const sentence = /(?:^|(?<=[.!?。！？]))([ \t]*)(?:Wait for its result\.|Do not wait for it\.)(?=$|[ \t]|(?!\p{Script=Latin})\p{L})/gu;
-  const note = plain.replace(sentence, (text, gap, start) => {
-    if (start + text.length === plain.length && plain !== rest2) return text;
+  const note = plain2.replace(sentence, (text, gap, start) => {
+    if (start + text.length === plain2.length && plain2 !== rest2) return text;
     if (action.none || found) return gap.slice(1);
     found = true;
     return gap + waitSentence(action.wait);
-  }) + rest2.slice(plain.length);
+  }) + rest2.slice(plain2.length);
   if (action.none) return lead ? { note: note.replace(/^ /, ""), detach: true } : { note };
   const opening = !lead || action.to === target ? lead : found ? handOffLead(action.to) : handOffSentence(action.to, action.wait);
   return { note: opening + note };
@@ -1651,6 +1652,20 @@ function blockEnd(rows, start, indent) {
   return end;
 }
 var indentOf = (row) => row.length - row.trimStart().length;
+function commented(rows, first) {
+  const indent = indentOf(rows[first]);
+  const end = blockEnd(rows, first, indent);
+  const isComment = (row) => row.trimStart().startsWith("#");
+  if (rows.slice(first, end).some(isComment)) return true;
+  for (let i = end; i < rows.length; i++) {
+    if (!rows[i].trim()) continue;
+    if (!isComment(rows[i])) return false;
+    if (indentOf(rows[i]) > indent) return true;
+  }
+  return false;
+}
+var plain = (word) => /^[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i.test(word) ? word : JSON.stringify(word);
+var timer = (entry) => "outside: " + (entry.name ?? entry.cron);
 var quoted = (items) => "[" + items.map((item) => JSON.stringify(item)).join(", ") + "]";
 var sameItems = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 function children(rows, at) {
@@ -1683,16 +1698,12 @@ function relist(rows, at, present, wanted, { lines, key = (entry) => entry, know
   const missing = new Set(wanted);
   const dropped = present.flatMap((entry, n) => missing.delete(key(entry)) ? [] : [[entry, starts[n]]]);
   for (const [entry, first] of dropped.reverse()) {
-    const end2 = blockEnd(rows, first, indentOf(rows[first]));
     requireEdit(
       typeof entry !== "object" || Object.keys(entry).every((k) => known.includes(k)),
       "the opener " + key(entry) + " has additional settings"
     );
-    requireEdit(
-      !rows.slice(first, end2).some((row) => row.trimStart().startsWith("#")),
-      "move the comment before removing " + key(entry)
-    );
-    rows.splice(first, end2 - first);
+    requireEdit(!commented(rows, first), "move the comment before removing " + key(entry));
+    rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
   }
   const { end, pad } = children(rows, at);
   rows.splice(end, 0, ...[...missing].flatMap(lines).map((line) => pad + line));
@@ -1767,6 +1778,7 @@ var DocumentSet = class {
       for (const key of Object.keys(model.inputs)) {
         if (carries.includes(key)) continue;
         const first = keyed(rows, at, key);
+        requireEdit(!commented(rows, first), "move the comment before removing " + key);
         rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
       }
       for (const key of carries) {
@@ -1781,6 +1793,7 @@ var DocumentSet = class {
         rows.splice(at + 1, 0, children(rows, at).pad + "workflow_dispatch: {}");
       else if (!from.includes("person") && manual !== void 0) {
         requireEdit(!Object.keys(model.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
+        requireEdit(!commented(rows, manual), "move the comment before removing person");
         rows.splice(manual, 1);
       }
       const calls = from.filter((who) => who !== "person" && !who.startsWith("outside: "));
@@ -1795,7 +1808,7 @@ var DocumentSet = class {
           known: ["flow", "step"],
           lines: (who) => {
             const [flow, step] = who.split("/");
-            return step ? ["- flow: " + flow, "  step: " + step] : ["- " + who];
+            return step ? ["- flow: " + plain(flow), "  step: " + plain(step)] : ["- " + plain(who)];
           }
         });
         if (rows[list].trimEnd().endsWith(":") && !children(rows, list).lines.length) rows.splice(list, 1);
@@ -1804,7 +1817,6 @@ var DocumentSet = class {
       const outside = from.filter((who) => who.startsWith("outside: "));
       const timed = model.on.schedule ?? [];
       requireEdit(Array.isArray(timed) && timed.every((entry) => typeof entry === "object"), "invalid on.schedule");
-      const timer = (entry) => "outside: " + entry.name;
       if (!sameItems(timed.map(timer), outside)) {
         const list = openKey(rows, at, "schedule");
         rows[list] = rows[list].replace(/: *\[ *\] *$/, ":");
@@ -1845,7 +1857,7 @@ var DocumentSet = class {
     const keys = listed.map((entry) => typeof entry === "string" ? entry : entry.flow + "/" + entry.step);
     const from = model["input-from"] ?? [
       ...keys,
-      ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name),
+      ...(model.on?.schedule ?? []).map(timer),
       ...model.on && Object.hasOwn(model.on, "workflow_dispatch") ? ["person"] : []
     ];
     const marker = "# de flow: inferred input-from";
@@ -1855,7 +1867,7 @@ var DocumentSet = class {
       this.field({ kind: "io", workflow: target, from: admit ? [...keep, key] : keep });
       if (!model["input-from"]) this.patch(target, /^input-from:/m, () => marker + " " + JSON.stringify(from) + "\ninput-from:");
       if (!admit && original.split(/\r?\n/).includes(marker + " " + JSON.stringify(keep))) {
-        const inferred = [...keys.filter((who) => who !== key), ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name), ...model.on && "workflow_dispatch" in model.on ? ["person"] : []];
+        const inferred = [...keys.filter((who) => who !== key), ...(model.on?.schedule ?? []).map(timer), ...model.on && "workflow_dispatch" in model.on ? ["person"] : []];
         if (keep.every((who) => inferred.includes(who)) && inferred.every((who) => keep.includes(who))) {
           this.patch(target, /^# de flow: inferred input-from [^\n]*\ninput-from:[^\n]*\n/m, () => "");
         }
@@ -1872,7 +1884,7 @@ var DocumentSet = class {
     };
     const call = find(on, 0, /^  workflow_call:/);
     const openers = call < 0 ? -1 : find(call, 2, /^    from:/);
-    const pair = ["      - flow: " + workflow, "        step: " + stage];
+    const pair = ["      - flow: " + plain(workflow), "        step: " + plain(stage)];
     if (call < 0) {
       rows[on] = "on:";
       rows.splice(on + 1, 0, "  # de flow: inferred workflow_call", "  workflow_call:", "    from:", ...pair);
@@ -2380,7 +2392,7 @@ function sameField(pages, a) {
 }
 var kindWords = { "line-break": "Remove the line break. This field takes one line.", "no-line": "Choose a return destination first.", forward: "Choose an earlier step for this return.", taken: "That name is already in use or unavailable.", gone: "The workflow or step is missing. Read the pages again.", clauses: "Check the section headings, code fences and working clauses.", locked: "This file cannot be written. Check its permissions.", node: "Writing requires Node.js 20.19.6 or later.", tool: "The workflow writer is unavailable." };
 function refusalText(kind, action, T) {
-  const word = kindWords[kind] ?? { rounds: "Enter a whole number greater than zero.", describe: "Enter a description on one line.", title: "Enter a name on one line.", if: "Enter a condition on one line.", how: "Enter instructions with complete code fences and no stage heading or working clause.", result: "Choose a valid result and destination.", io: "Use valid, distinct names for these inputs or results.", skills: "Choose a valid skill name and use it only once." }[action?.kind] ?? "The writer could not apply this change. Check the value and try again.";
+  const word = kindWords[kind] ?? { rounds: "Enter a whole number greater than zero.", describe: "Enter a description on one line.", title: "Enter a name on one line.", if: "Enter a condition on one line.", how: "Enter instructions with complete code fences and no stage heading or working clause.", result: "Choose a valid result and destination.", io: "Use valid, distinct names for these inputs or results.", skills: "Choose a valid skill name and use it only once.", openers: "This opener has extra settings or a comment in the file. Edit the file to remove it." }[action?.kind] ?? "The writer could not apply this change. Check the value and try again.";
   return T(word);
 }
 function fieldSelector(a) {

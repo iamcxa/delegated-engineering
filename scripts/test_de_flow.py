@@ -1529,6 +1529,19 @@ class FlowPageKeys(unittest.TestCase):
             root = self.project(callee=CALLEE.replace(key, other))
             self.assertEqual(self.check(root, "inspect"), (1, 1), other)
 
+    def test_a_schedule_entry_with_only_a_cron_is_named_by_it(self):
+        callee = (CALLEE.replace("  workflow_dispatch: {}\n",
+                                 '  workflow_dispatch: {}\n  schedule:\n    - cron: "0 9 * * 1"\n')
+                  .replace('"person"]', '"person", "outside: 0 9 * * 1"]'))
+        self.assertEqual(self.check(self.project(callee=callee), "inspect"), (0, 1))
+
+    def test_openers_quotes_a_name_that_would_not_read_as_text(self):
+        root = self.project()
+        self.ok(root, "flow", "openers", "inspect", "--from", "true/scope", "--from", "2fa/scope")
+        self.assertEqual(stages(root, "inspect")["on"]["workflow_call"]["from"],
+                         [{"flow": "true", "step": "scope"}, {"flow": "2fa", "step": "scope"}])
+        self.assertEqual(run_bare(root, "flow", "check", "inspect").stdout.count("disagree"), 0)
+
     def test_the_write_commands_keep_the_blocks_and_io_updates_them(self):
         root = self.project(passing("title", "pr"))
         self.ok(root, "flow", "stage", "add", "release", "check", "--after", "build")
