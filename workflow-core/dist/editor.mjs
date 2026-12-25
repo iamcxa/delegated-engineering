@@ -431,7 +431,8 @@ var ZH = {
   "Choose a valid result and destination.": "請選擇有效的結果及目的地。",
   "Use valid, distinct names for these inputs or results.": "請為輸入或結果使用有效且不重複的名稱。",
   "Choose a valid skill name and use it only once.": "請使用有效且不重複的 skill 名稱。",
-  "This opener has extra settings or a comment in the file. Edit the file to remove it.": "這個來源在檔案裡有額外設定或註解，請直接改檔案來移除。",
+  "This opener has extra settings in the file. Edit the file to remove it.": "這個來源在檔案裡有額外設定，請直接改檔案來移除。",
+  "This entry has a comment in the file. Edit the file to remove it.": "這一項在檔案裡有註解，請直接改檔案來移除。",
   "The writer could not apply this change. Check the value and try again.": "無法套用這項修改，請檢查內容後再試。",
   "Changed since you opened it: {0}. Your edits are kept.": "開啟後已變更：{0}。你的修改已保留。",
   "workflow pages": "流程頁面",
@@ -1702,7 +1703,7 @@ function relist(rows, at, present, wanted, { lines, key = (entry) => entry, know
       typeof entry !== "object" || Object.keys(entry).every((k) => known.includes(k)),
       "the opener " + key(entry) + " has additional settings"
     );
-    requireEdit(!commented(rows, first), "move the comment before removing " + key(entry));
+    requireEdit(!commented(rows, first), "move the comment before removing " + key(entry), "comment");
     rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
   }
   const { end, pad } = children(rows, at);
@@ -1778,7 +1779,7 @@ var DocumentSet = class {
       for (const key of Object.keys(model.inputs)) {
         if (carries.includes(key)) continue;
         const first = keyed(rows, at, key);
-        requireEdit(!commented(rows, first), "move the comment before removing " + key);
+        requireEdit(!commented(rows, first), "move the comment before removing " + key, "comment");
         rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
       }
       for (const key of carries) {
@@ -1793,7 +1794,7 @@ var DocumentSet = class {
         rows.splice(at + 1, 0, children(rows, at).pad + "workflow_dispatch: {}");
       else if (!from.includes("person") && manual !== void 0) {
         requireEdit(!Object.keys(model.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
-        requireEdit(!commented(rows, manual), "move the comment before removing person");
+        requireEdit(!commented(rows, manual), "move the comment before removing person", "comment");
         rows.splice(manual, 1);
       }
       const calls = from.filter((who) => who !== "person" && !who.startsWith("outside: "));
@@ -2390,9 +2391,9 @@ function sameField(pages, a) {
       return false;
   }
 }
-var kindWords = { "line-break": "Remove the line break. This field takes one line.", "no-line": "Choose a return destination first.", forward: "Choose an earlier step for this return.", taken: "That name is already in use or unavailable.", gone: "The workflow or step is missing. Read the pages again.", clauses: "Check the section headings, code fences and working clauses.", locked: "This file cannot be written. Check its permissions.", node: "Writing requires Node.js 20.19.6 or later.", tool: "The workflow writer is unavailable." };
+var kindWords = { comment: "This entry has a comment in the file. Edit the file to remove it.", "line-break": "Remove the line break. This field takes one line.", "no-line": "Choose a return destination first.", forward: "Choose an earlier step for this return.", taken: "That name is already in use or unavailable.", gone: "The workflow or step is missing. Read the pages again.", clauses: "Check the section headings, code fences and working clauses.", locked: "This file cannot be written. Check its permissions.", node: "Writing requires Node.js 20.19.6 or later.", tool: "The workflow writer is unavailable." };
 function refusalText(kind, action, T) {
-  const word = kindWords[kind] ?? { rounds: "Enter a whole number greater than zero.", describe: "Enter a description on one line.", title: "Enter a name on one line.", if: "Enter a condition on one line.", how: "Enter instructions with complete code fences and no stage heading or working clause.", result: "Choose a valid result and destination.", io: "Use valid, distinct names for these inputs or results.", skills: "Choose a valid skill name and use it only once.", openers: "This opener has extra settings or a comment in the file. Edit the file to remove it." }[action?.kind] ?? "The writer could not apply this change. Check the value and try again.";
+  const word = kindWords[kind] ?? { rounds: "Enter a whole number greater than zero.", describe: "Enter a description on one line.", title: "Enter a name on one line.", if: "Enter a condition on one line.", how: "Enter instructions with complete code fences and no stage heading or working clause.", result: "Choose a valid result and destination.", io: "Use valid, distinct names for these inputs or results.", skills: "Choose a valid skill name and use it only once.", openers: "This opener has extra settings in the file. Edit the file to remove it." }[action?.kind] ?? "The writer could not apply this change. Check the value and try again.";
   return T(word);
 }
 function fieldSelector(a) {

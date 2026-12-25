@@ -451,7 +451,7 @@ test('a comment ending a removed opener refuses the removal', () => {
     [shipped.plan.replace('  workflow_dispatch: {}\n', '  workflow_dispatch: {}\n    # only the captain\n'), ['learn/proposed']],
     [mail, ['person', 'learn/proposed']],
   ])
-    for (const kind of ['io', 'openers']) assert.throws(() => edit('plan', source, kind, { from }), /comment/);
+    for (const kind of ['io', 'openers']) assert.throws(() => edit('plan', source, kind, { from }), { kind: 'comment' });
   // A comment level with the opener belongs to what follows it.
   const after = shipped.plan.replace('        step: proposed\n', '        step: proposed\n      # next\n');
   assert.match(edit('plan', after, 'openers', { from: ['person'] }), /      # next\n/);
@@ -461,7 +461,7 @@ test('a comment inside a removed input refuses the removal', () => {
   const carried = edit('plan', shipped.plan, 'io', { carries: ['title'] });
   for (const entry of ['  title:\n    # why\n    description: "a"\n', '  title:\n    description: "a"\n    # why\n', '  title: {}\n    # why\n']) {
     const source = carried.replace(/^inputs:\n(?: .*\n)+/m, 'inputs:\n' + entry);
-    assert.throws(() => edit('plan', source, 'io', { carries: ['other'] }), /comment/);
+    assert.throws(() => edit('plan', source, 'io', { carries: ['other'] }), { kind: 'comment' });
     assert.match(edit('plan', source, 'io', { carries: ['title', 'other'] }), /# why/);
   }
 });
@@ -498,8 +498,11 @@ test('a schedule entry with only a cron is named by it and keeps its lines', () 
   assert.deepEqual(disagreements('plan', text), []);
 });
 
-test('a refused openers action says to edit the file, in both languages', () => {
-  const english = 'This opener has extra settings or a comment in the file. Edit the file to remove it.';
-  assert.equal(refusalText('other', { kind: 'openers' }, (word) => word), english);
-  assert.equal(ZH[english], '這個來源在檔案裡有額外設定或註解，請直接改檔案來移除。');
+test('a refused opener and a comment in the way have their own translated messages', () => {
+  const text = (kind, action) => refusalText(kind, { kind: action }, (word) => word);
+  const general = text('other', 'unlink');
+  const own = [text('other', 'openers'), text('comment', 'openers')];
+  assert.equal(text('comment', 'io'), own[1]);
+  assert.equal(new Set([general, ...own]).size, 3);
+  for (const word of own) assert.ok(ZH[word]);
 });

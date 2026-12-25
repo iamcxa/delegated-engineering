@@ -100,7 +100,7 @@ function relist(rows, at, present, wanted, { lines, key = (entry) => entry, know
       typeof entry !== 'object' || Object.keys(entry).every((k) => known.includes(k)),
       'the opener ' + key(entry) + ' has additional settings',
     );
-    requireEdit(!commented(rows, first), 'move the comment before removing ' + key(entry));
+    requireEdit(!commented(rows, first), 'move the comment before removing ' + key(entry), 'comment');
     rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
   }
   const { end, pad } = children(rows, at);
@@ -178,7 +178,7 @@ class DocumentSet {
       for (const key of Object.keys(model.inputs)) {
         if (carries.includes(key)) continue;
         const first = keyed(rows, at, key);
-        requireEdit(!commented(rows, first), 'move the comment before removing ' + key);
+        requireEdit(!commented(rows, first), 'move the comment before removing ' + key, 'comment');
         rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
       }
       for (const key of carries) {
@@ -193,7 +193,7 @@ class DocumentSet {
         rows.splice(at + 1, 0, children(rows, at).pad + 'workflow_dispatch: {}');
       else if (!from.includes('person') && manual !== undefined) {
         requireEdit(!Object.keys(model.on.workflow_dispatch ?? {}).length, 'this manual opener has additional settings');
-        requireEdit(!commented(rows, manual), 'move the comment before removing person');
+        requireEdit(!commented(rows, manual), 'move the comment before removing person', 'comment');
         rows.splice(manual, 1);
       }
 
