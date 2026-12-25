@@ -61,7 +61,7 @@ class Launch(unittest.TestCase):
             self.assertEqual(created[created.index(flag) + 1], value)
         self.assertTrue({"--run-now", "--archive-on-finish"}.issubset(created))
         self.assertIn((ROOT / "bin/de", "dispatch", "model", "--role", "nightly", "--project", str(self.root)), calls)
-        self.assertIn("--asker closing-agent", created[3])
+        self.assertIn("--workspace closing-workspace --asker closing-agent", created[3])
 
     def test_a_run_without_a_closing_agent_is_given_no_way_to_ask(self):
         calls = self.run_with_daemon([], [], closer="")
@@ -248,6 +248,28 @@ class Progress(unittest.TestCase):
         self.assertIn(("status", "--archive", "z-declined"),
                       [call.args[1:] for call in self.command.call_args_list])
 
+    def test_ask_through_the_command_needs_both_options_and_the_named_closer(self):
+        (self.cards / "docs/learn").mkdir(parents=True)
+        (self.cards / "docs/learn/README.md").write_text("")
+        (self.cards / ".delegated-engineering.yaml").write_text("extensions:\n  dev: [anchor]\n")
+        ask = ["--ask", "change", "--title", "要試行嗎", "--question", "要採用這項變更嗎？", "--background",
+               "試行前的評估", "--recommend", "B", "--option-a", "同意試行 | 進入試行"]
+        other = ["--option-b", "不採用 | 收起提案"]
+        closer = ["--workspace", self.workspace, "--asker", "closer"]
+        ambient = {"PASEO_WORKSPACE_ID": self.workspace, "PASEO_AGENT_ID": "the-run"}
+        with patch("learn.main_root", return_value=self.cards), patch.dict(os.environ, ambient), \
+             patch("state_root.resolve", return_value=(self.cards, None)), \
+             patch.object(de_learn, "read_command", return_value=str(self.cards)), \
+             patch.object(de_learn, "ask_progress", wraps=de_learn.ask_progress) as asked:
+            with self.assertRaises(SystemExit) as refused:
+                de_learn.learn(ROOT, ask + closer, "progress")
+            self.assertEqual(refused.exception.code, 2)
+            asked.assert_not_called()
+            for given in ([], closer[:2], closer[2:]):
+                with self.subTest(given=given), self.assertRaises(ValueError):
+                    de_learn.learn(ROOT, ask + other + given, "progress")
+        self.command.assert_not_called()
+
     def test_the_captains_words_on_a_declined_choice_stay_on_the_card(self):
         answer = {**self.ask, "type": "question.answer", "choice": "B", "words": "revisit after the release"}
         de_learn.resolve_progress(self.cards, self.cards, [[self.ask, answer]], self.at)
@@ -296,11 +318,10 @@ class Progress(unittest.TestCase):
 
         self.agent.side_effect = self.inspect
         options = options or SimpleNamespace(
-            ask="change", asker=asker, option_a="同意試行 | 進入試行", option_b="不採用 | 收起提案", recommend="B",
+            ask="change", asker=asker, workspace=self.workspace, option_a="同意試行 | 進入試行", option_b="不採用 | 收起提案", recommend="B",
             title="要試行嗎", question="要採用這項變更嗎？", background="試行前的評估", progress_cli=None)
         with patch.object(de_learn, "read_command", side_effect=respond):
-            de_learn.ask_progress(self.cards, self.cards, self.cards / "state", self.workspace, options,
-                                  self.at.astimezone())
+            de_learn.ask_progress(self.cards, self.cards, self.cards / "state", options, self.at.astimezone())
 
     def test_the_ask_runs_in_the_closing_agents_folder_and_name(self):
         self.record("another-project", {**self.ask, "id": "Q9", "ws": self.workspace,
