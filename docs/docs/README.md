@@ -6,21 +6,28 @@ entity-label: update
 entity-label-plural: updates
 trunk: main
 state: .spacedock-state
+description: "Keep the reference pages true of the trunk, one page after one merged change."
+load:
+  - file: "${{ plugin }}/PROTOCOL.md"
 stages:
   defaults:
     concurrency: 2
     worktree: false
   states:
     - name: claim
+      description: "The first officer opens the update when a reference page is false or incomplete on main."
       initial: true
     - name: run
+      description: "A fresh worker that did not build the change updates the page from the trunk."
       worktree: true
       fresh: true
     - name: verify
+      description: "A fresh worker that wrote neither checks each changed statement against the code."
       worktree: true
       fresh: true
       feedback-to: run
     - name: done
+      description: "The pull request takes the review workflow and is merged; the card is closed."
       terminal: true
 ---
 
