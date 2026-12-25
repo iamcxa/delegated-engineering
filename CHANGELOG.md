@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/iamcxa/delegated-engineering/compare/v0.13.0...v0.14.0) (2026-12-25)
+
+
+### Features
+
+* **flow:** carry GitHub Actions-style keys on every workflow page ([#395](https://github.com/iamcxa/delegated-engineering/issues/395)) ([a68fa8e](https://github.com/iamcxa/delegated-engineering/commit/a68fa8e387533c61e4a93c4e42ee9da7659b20b0))
+* **learn:** settle waiting proposals in one unattended run ([#389](https://github.com/iamcxa/delegated-engineering/issues/389)) ([62bfc46](https://github.com/iamcxa/delegated-engineering/commit/62bfc46633159da11a81a0d6f9cee67fcfadf97e))
+
+
+### Bug Fixes
+
+* **flow:** io and openers write both forms of a page ([#396](https://github.com/iamcxa/delegated-engineering/issues/396)) ([be6faab](https://github.com/iamcxa/delegated-engineering/commit/be6faab2307d09f2993dab01fe599d61b6d57058))
+* **learn:** apply an approval only to the proposal text that was asked about ([#393](https://github.com/iamcxa/delegated-engineering/issues/393)) ([a00300d](https://github.com/iamcxa/delegated-engineering/commit/a00300d83c3ef656a81ff37aadb934809a3227eb))
+* **watcher:** find an owner who works in a linked worktree ([#397](https://github.com/iamcxa/delegated-engineering/issues/397)) ([01beacf](https://github.com/iamcxa/delegated-engineering/commit/01beacf1a959207cfb017308a59a2e9456aa8e0d))
+
 ## [0.13.0](https://github.com/iamcxa/delegated-engineering/compare/v0.12.0...v0.13.0) (2026-12-24)
 
 
