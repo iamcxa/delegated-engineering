@@ -27,7 +27,7 @@ class Launch(unittest.TestCase):
         (self.root / ".git").mkdir()
         self.name = "de-learn-" + hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
 
-    def run_with_daemon(self, schedules, logs, agent=None, closer="closing-agent"):
+    def run_with_daemon(self, schedules, logs, agent=None):
         calls = []
 
         def respond(root, *args):
@@ -49,7 +49,7 @@ class Launch(unittest.TestCase):
             return json.dumps(replies[args[:3]])
 
         with patch.object(de_learn, "read_command", side_effect=respond):
-            self.assertEqual(de_learn.next_run(ROOT, self.root, "dev/sample", "closing-workspace", [], closer), 0)
+            self.assertEqual(de_learn.next_run(ROOT, self.root, "dev/sample", []), 0)
         return calls
 
     def test_commences_one_run_with_the_resolved_model_and_auto_mode(self):
@@ -61,12 +61,6 @@ class Launch(unittest.TestCase):
             self.assertEqual(created[created.index(flag) + 1], value)
         self.assertTrue({"--run-now", "--archive-on-finish"}.issubset(created))
         self.assertIn((ROOT / "bin/de", "dispatch", "model", "--role", "nightly", "--project", str(self.root)), calls)
-        self.assertIn("--workspace closing-workspace --asker closing-agent", created[3])
-
-    def test_a_run_without_a_closing_agent_is_given_no_way_to_ask(self):
-        calls = self.run_with_daemon([], [], closer="")
-        created, = [call for call in calls if call[:3] == ("paseo", "schedule", "create")]
-        self.assertNotIn("--asker", created[3])
 
     def test_pending_or_working_run_prevents_a_start(self):
         for logs, agent in [
@@ -110,6 +104,7 @@ class Launch(unittest.TestCase):
 
 class Progress(unittest.TestCase):
     workspace = "wks_a0a0a0a0a0a0a0a0"
+    unrecorded = "---\nstatus: proposed\ndecider: council\ndecide_by:\n---\n"
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -117,22 +112,29 @@ class Progress(unittest.TestCase):
         self.cards = Path(scratch.name)
         self.at = datetime.fromisoformat("2026-01-04T10:00:00+00:00")
         self.ask = {"type": "question.ask", "id": "Q1", "ws": "first", "ts": self.at.isoformat(),
-                    "question": "Adopt?", "raisedBy": "learn/change", "by": "closer"}
+                    "question": "Adopt?", "raisedBy": "learn/change", "by": "asker"}
         self.card = self.cards / "change.md"
-        self.card.write_text(f"---\nstatus: proposed\n---\n\n## Progress decision\n\n"
-                             f"Workspace: first\nQuestion: Q1\nAsked: {self.at.isoformat()}\nAsker: closer\n")
+        deadline = (self.at + timedelta(days=7)).astimezone().date()
+        self.recorded = (f"---\nstatus: proposed\ndecider: captain\ndecide_by: {deadline}\n---\n\n"
+                         f"## Progress decision\n\nWorkspace: first\nQuestion: Q1\n"
+                         f"Asked: {self.at.isoformat()}\nAsker: asker\n")
+        self.card.write_text(self.recorded)
         self.inspect = de_learn.agent_details
-        self.agent = self.enterContext(patch.object(de_learn, "agent_details", return_value={"Cwd": str(self.cards)}))
+        self.agent = self.enterContext(patch.object(de_learn, "agent_details", return_value={"Status": "idle"}))
         self.command_patch = patch.object(de_learn, "state_command")
         self.command = self.command_patch.start()
         self.commit_archive = de_learn.commit_archive
         patch.object(de_learn, "commit_archive").start()
+        patch.object(de_learn.time, "sleep").start()
         self.addCleanup(patch.stopall)
+
+    def state_calls(self):
+        return [call.args[1:] for call in self.command.call_args_list]
 
     def test_other_workspace_with_same_id_cannot_resolve_the_proposal(self):
         events = [self.ask, {**self.ask, "ws": "second"},
                   {**self.ask, "type": "question.answer", "ws": "second", "choice": "B"}]
-        de_learn.resolve_progress(self.cards, self.cards, [events], self.at)
+        de_learn.resolve_progress(self.cards, self.cards, events, self.at)
         self.command.assert_not_called()
 
     def test_a_reused_id_does_not_move_a_later_answer_to_an_earlier_ask(self):
@@ -147,13 +149,13 @@ class Progress(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"TZ": "Asia/Taipei"}))
         time.tzset()
         asked = datetime.fromisoformat("2026-12-25T01:07:00+08:00").isoformat()
-        self.card.write_text(self.card.read_text().replace(self.at.isoformat(), asked))
+        self.card.write_text(self.recorded.replace(self.at.isoformat(), asked).replace("2026-01-11", "2027-01-01"))
         ask = {**self.ask, "ts": asked}
         late_on_deadline = datetime.fromisoformat("2027-01-01T23:59:59.999999+08:00")
-        de_learn.resolve_progress(self.cards, self.cards, [[ask]], late_on_deadline)
+        de_learn.resolve_progress(self.cards, self.cards, [ask], late_on_deadline)
         self.command.assert_not_called()
         next_day = late_on_deadline + timedelta(microseconds=1)
-        de_learn.resolve_progress(self.cards, self.cards, [[ask]], next_day)
+        de_learn.resolve_progress(self.cards, self.cards, [ask], next_day)
         self.assertEqual([call.args[1:] for call in self.command.call_args_list], [
             ("status", "--set", "change", "verdict=REJECTED"),
             ("state", "commit", "change"),
@@ -163,7 +165,7 @@ class Progress(unittest.TestCase):
     def test_answer_a_prepares_the_gate_before_consuming_approval(self):
         answer = {**self.ask, "type": "question.answer", "choice": "A"}
         with patch.object(de_learn, "read_command", return_value='{"records": []}'):
-            de_learn.resolve_progress(self.cards, self.cards, [[self.ask, answer]], self.at)
+            de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         first, prepare, record, last = [call.args[1:] for call in self.command.call_args_list]
         self.assertEqual(last, first)
         self.assertEqual(first, ("state", "commit", "change"))
@@ -173,13 +175,12 @@ class Progress(unittest.TestCase):
 
     def waiting(self, name, question):
         card = self.cards / f"{name}.md"
-        card.write_text(f"---\nstatus: proposed\n---\n\n## Progress decision\n\n"
-                        f"Workspace: first\nQuestion: {question}\nAsked: {self.at.isoformat()}\nAsker: closer\n")
+        card.write_text(self.recorded.replace("Question: Q1", f"Question: {question}"))
         return {**self.ask, "id": question, "raisedBy": f"learn/{name}"}
 
     def test_retirement_reason_is_recorded_when_the_card_already_has_an_exit_note(self):
         self.card.write_text(self.card.read_text() + "\n## Proposal exit\n\nAWAITING\n")
-        de_learn.resolve_progress(self.cards, self.cards, [[self.ask]], self.at + timedelta(days=9))
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask], self.at + timedelta(days=9))
         self.assertIn("first/Q1", self.card.read_text().split("AWAITING")[1])
 
     def test_a_retry_after_a_failed_step_keeps_one_reason_inside_the_exit_section(self):
@@ -187,9 +188,9 @@ class Progress(unittest.TestCase):
             "## Progress decision", "## Proposal exit\n\nAWAITING\n\n## Progress decision"))
         self.command.side_effect = subprocess.TimeoutExpired("spacedock", 60)
         with self.assertRaises(ValueError):
-            de_learn.resolve_progress(self.cards, self.cards, [[self.ask]], self.at + timedelta(days=9))
+            de_learn.resolve_progress(self.cards, self.cards, [self.ask], self.at + timedelta(days=9))
         self.command.side_effect = None
-        de_learn.resolve_progress(self.cards, self.cards, [[self.ask]], self.at + timedelta(days=9))
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask], self.at + timedelta(days=9))
         body = self.card.read_text()
         self.assertEqual(body.count("first/Q1"), 1)
         self.assertIn("first/Q1", body.split("AWAITING")[1].split("## Progress decision")[0])
@@ -203,19 +204,11 @@ class Progress(unittest.TestCase):
                  "resolution": {"decision": "approve", "conn": {"source": "earlier", "quote": "A"}}}]}]}
         with patch.object(de_learn, "read_command", return_value=json.dumps(gates)):
             try:
-                de_learn.resolve_progress(self.cards, self.cards, [events], self.at)
+                de_learn.resolve_progress(self.cards, self.cards, events, self.at)
             except ValueError:
                 pass
         self.assertIn(("status", "--archive", "z-declined"),
                       [call.args[1:] for call in self.command.call_args_list])
-
-    def test_ask_refuses_a_card_with_an_approval_still_to_apply(self):
-        gates = {"records": [{"stage": "proposed", "attempts": [{"application": {"state": "pending"},
-                 "resolution": {"decision": "approve"}}]}]}
-        with self.assertRaises(ValueError):
-            self.ask_as("closer", gate=json.dumps(gates))
-        self.assertEqual(self.sent, [])
-        self.command.assert_not_called()
 
     def test_a_gate_answer_with_no_record_list_does_not_stop_the_later_cards(self):
         for answer in ('{"version": 1}', '{"records": null, "version": 1}', '{"records": [{"stage": "proposed"}]}',
@@ -227,7 +220,7 @@ class Progress(unittest.TestCase):
                 events = [first, later, {**first, "type": "question.answer", "choice": "A"},
                           {**later, "type": "question.answer", "choice": "B"}]
                 with patch.object(de_learn, "read_command", return_value=answer):
-                    de_learn.resolve_progress(self.cards, self.cards, [events], self.at)
+                    de_learn.resolve_progress(self.cards, self.cards, events, self.at)
                 self.assertIn(("status", "--archive", "z-declined"),
                               [call.args[1:] for call in self.command.call_args_list])
 
@@ -243,36 +236,36 @@ class Progress(unittest.TestCase):
 
         events = [first, later, {**later, "type": "question.answer", "choice": "B"}]
         with patch("learn.front", side_effect=front), self.assertRaises(ValueError) as failed:
-            de_learn.resolve_progress(self.cards, self.cards, [events], self.at)
+            de_learn.resolve_progress(self.cards, self.cards, events, self.at)
         self.assertIn("a-broken", str(failed.exception))
         self.assertIn(("status", "--archive", "z-declined"),
                       [call.args[1:] for call in self.command.call_args_list])
 
-    def test_ask_through_the_command_needs_both_options_and_the_named_closer(self):
+    def adopted(self):
         (self.cards / "docs/learn").mkdir(parents=True)
         (self.cards / "docs/learn/README.md").write_text("")
         (self.cards / ".delegated-engineering.yaml").write_text("extensions:\n  dev: [anchor]\n")
-        ask = ["--ask", "change", "--title", "要試行嗎", "--question", "要採用這項變更嗎？", "--background",
-               "試行前的評估", "--recommend", "B", "--option-a", "同意試行 | 進入試行"]
-        other = ["--option-b", "不採用 | 收起提案"]
-        closer = ["--workspace", self.workspace, "--asker", "closer"]
-        ambient = {"PASEO_WORKSPACE_ID": self.workspace, "PASEO_AGENT_ID": "the-run"}
-        with patch("learn.main_root", return_value=self.cards), patch.dict(os.environ, ambient), \
-             patch("state_root.resolve", return_value=(self.cards, None)), \
-             patch.object(de_learn, "read_command", return_value=str(self.cards)), \
-             patch.object(de_learn, "ask_progress", wraps=de_learn.ask_progress) as asked:
-            with self.assertRaises(SystemExit) as refused:
-                de_learn.learn(ROOT, ask + closer, "progress")
-            self.assertEqual(refused.exception.code, 2)
-            asked.assert_not_called()
-            for given in ([], closer[:2], closer[2:]):
-                with self.subTest(given=given), self.assertRaises(ValueError):
-                    de_learn.learn(ROOT, ask + other + given, "progress")
-        self.command.assert_not_called()
+        self.enterContext(patch("learn.main_root", return_value=self.cards))
+        self.enterContext(patch("state_root.resolve", return_value=(self.cards, None)))
+        self.enterContext(patch.object(de_learn, "read_command", return_value=str(self.cards)))
+
+    def test_ask_through_the_command_needs_both_options(self):
+        self.adopted()
+        with patch.object(de_learn, "ask_progress") as asked, self.assertRaises(SystemExit):
+            de_learn.learn(ROOT, ["--ask", "change", "--title", "t", "--question", "q", "--background", "b",
+                                  "--recommend", "B", "--option-a", "a | b"], "progress")
+        asked.assert_not_called()
+
+    def test_the_bare_command_cleans_up_even_when_a_card_fails(self):
+        self.adopted()
+        with patch.object(de_learn, "resolve_progress", side_effect=ValueError), \
+             patch.object(de_learn, "archive_askers") as cleaned, self.assertRaises(ValueError):
+            de_learn.learn(ROOT, [], "progress")
+        cleaned.assert_called_once()
 
     def test_the_captains_words_on_a_declined_choice_stay_on_the_card(self):
         answer = {**self.ask, "type": "question.answer", "choice": "B", "words": "revisit after the release"}
-        de_learn.resolve_progress(self.cards, self.cards, [[self.ask, answer]], self.at)
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         self.assertIn(answer["words"], self.card.read_text())
 
     def test_an_archived_inline_card_ends_committed(self):
@@ -292,134 +285,172 @@ class Progress(unittest.TestCase):
         self.assertEqual(git("status", "--porcelain"), "")
         self.assertEqual(git("ls-files"), "_archive/change.md\n")
 
-    def record(self, folder, *events):
-        file = self.cards / "state" / folder / "progress.jsonl"
+    def record(self, *events):
+        file = de_learn.progress_file(self.cards, self.cards / "state")
         file.parent.mkdir(parents=True, exist_ok=True)
         with file.open("a") as handle:
             handle.writelines(json.dumps(event) + "\n" for event in events)
 
-    def ask_as(self, asker, *, gate='{"records": null, "version": 1}', agent=None, card=None, options=None):
-        if card is not None:
-            self.card.write_text(card)
-        (self.cards / "closing").mkdir(exist_ok=True)
-        self.sent = []
-        details = agent or {"Archived": False, "Cwd": str(self.cards / "closing")}
+    def ask_as(self, *, card=None, gate='{"records": null}', runs=None, refuse=(), status="idle"):
+        """--ask against a host that names the asker's agent only on the second read of its run."""
+        self.card.write_text(self.unrecorded if card is None else card)
+        self.calls = []
+        named = {"status": "running", "workspaceId": self.workspace, "agentId": "asker"}
+        runs = [[{"status": "running", "workspaceId": self.workspace, "agentId": None}], [named]] \
+            if runs is None else runs
 
         def respond(root, *args, env=None):
             if args[1:3] == ("gate", "read"):
                 return gate
-            if args[:3] == ("paseo", "agent", "inspect"):
-                return json.dumps(details)
-            self.sent.append((root, args, env))
-            record = de_learn.record_of(self.cards / "state", root)
-            self.record(record.parent.name, {**self.ask, "id": "Q2", "ws": env["PASEO_WORKSPACE_ID"],
-                                             "by": env["PASEO_AGENT_ID"], "ts": self.at.isoformat()})
+            step = args[1:3] if args[0] != "cli" else ("question", "ask")
+            self.calls.append((root, args, env))
+            if step in refuse:
+                raise ValueError(f"{step[0]} refused")
+            if step == ("dispatch", "model"):
+                return json.dumps({"provider": "claude/example",
+                                   "settings": {"thinkingOptionId": "medium", "modeId": "auto"}})
+            if step == ("schedule", "create"):
+                return json.dumps({"id": "s1"})
+            if step == ("schedule", "inspect"):
+                return json.dumps({"runs": runs.pop(0) if len(runs) > 1 else runs[0]})
+            if step == ("question", "ask"):
+                self.record({**self.ask, "id": "Q2", "ws": env["PASEO_WORKSPACE_ID"], "by": env["PASEO_AGENT_ID"]})
             return ""
 
-        self.agent.side_effect = self.inspect
-        options = options or SimpleNamespace(
-            ask="change", asker=asker, workspace=self.workspace, option_a="同意試行 | 進入試行", option_b="不採用 | 收起提案", recommend="B",
-            title="要試行嗎", question="要採用這項變更嗎？", background="試行前的評估", progress_cli=None)
+        self.agent.return_value = {"Status": status}
+        options = SimpleNamespace(ask="change", option_a="同意試行 | 進入試行", option_b="不採用 | 收起提案",
+                                  recommend="B", title="要試行嗎", question="要採用這項變更嗎？",
+                                  background="試行前的評估", progress_cli="cli")
         with patch.object(de_learn, "read_command", side_effect=respond):
-            de_learn.ask_progress(self.cards, self.cards, self.cards / "state", options, self.at.astimezone())
+            de_learn.ask_progress(ROOT, self.cards, self.cards, self.cards / "state", options, [],
+                                  self.at.astimezone())
 
-    def test_the_ask_runs_in_the_closing_agents_folder_and_name(self):
-        self.record("another-project", {**self.ask, "id": "Q9", "ws": self.workspace,
-                                        "ts": (self.at - timedelta(days=2)).isoformat()})
-        self.ask_as("closer", card="---\nstatus: proposed\n---\n")
-        (folder, args, env), = self.sent
-        self.assertEqual(folder, str(self.cards / "closing"))
-        self.assertEqual((env["PASEO_AGENT_ID"], env["PASEO_AGENT_CWD"], env["PASEO_WORKSPACE_ID"]),
-                         ("closer", folder, self.workspace))
+    def made(self, *step):
+        return [args for _, args, _ in self.calls if args[1:3] == step]
+
+    def test_the_question_is_asked_in_the_name_of_one_new_asker(self):
+        self.ask_as()
+        create, = self.made("schedule", "create")
+        for flag, value in {"--max-runs": "1", "--mode": "auto", "--cwd": str(self.cards)}.items():
+            self.assertEqual(create[create.index(flag) + 1], value)
+        self.assertTrue({"--run-now", "--no-archive-on-finish"}.issubset(create))
+        (folder, args, env), = [call for call in self.calls if call[1][1:3] == ("question", "ask")]
+        self.assertEqual((folder, env["PASEO_AGENT_CWD"], env["PASEO_AGENT_ID"], env["PASEO_WORKSPACE_ID"]),
+                         (self.cards, str(self.cards), "asker", self.workspace))
         values = [args[j + 1] for j, arg in enumerate(args) if arg == "--option"]
         self.assertEqual(values, ["B=不採用 | 收起提案", "A=同意試行 | 進入試行"])
-        body = self.card.read_text()
-        self.assertEqual(de_learn.PROGRESS_DECISION.search(body).groups(),
-                         (self.workspace, "Q2", self.at.isoformat(), "closer"))
-        self.assertNotIn(str(self.cards), body)
+        self.assertEqual(de_learn.PROGRESS_DECISION.search(self.card.read_text()).groups(),
+                         (self.workspace, "Q2", self.at.isoformat(), "asker"))
+        self.assertEqual(self.made("workspace", "archive"), [])
         deadline = (self.at + timedelta(days=7)).astimezone().date()
-        self.assertEqual([call.args[1:] for call in self.command.call_args_list], [
+        self.assertEqual(self.state_calls(), [
             ("status", "--set", "change", "decider=captain", f"decide_by={deadline}"),
             ("state", "commit", "change"),
         ])
 
-    def test_an_archived_closing_agent_is_not_asked_through(self):
-        self.ask_as("closer", card="---\nstatus: proposed\n---\n",
-                    agent={"Archived": True, "Cwd": str(self.cards)})
-        self.assertEqual(self.sent, [])
-        self.assertIsNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
-        self.assertEqual(self.command.call_args_list[0].args[1:],
-                         ("status", "--set", "change", "decider=captain", "decide_by="))
-
-    def test_ask_without_the_closing_agent_sends_nothing(self):
+    def test_a_card_that_is_not_to_be_asked_starts_no_asker(self):
+        pending = '{"records": [{"stage": "proposed", "attempts": [{"application": {"state": "pending"}, ' \
+                  '"resolution": {"decision": "approve"}}]}]}'
         with self.assertRaises(ValueError):
-            self.ask_as("", card="---\nstatus: proposed\n---\n")
-        self.assertEqual(self.sent, [])
+            self.ask_as(gate=pending)
+        self.assertEqual(self.calls, [])
+        self.ask_as(card=self.recorded)
+        self.assertEqual(self.calls, [])
+        self.record({**self.ask, "raisedBy": "learn/another"})
+        self.ask_as()
+        self.assertEqual(self.calls, [])
 
-    def test_a_question_he_could_not_answer_is_kept_and_asked_three_times_in_all(self):
-        self.card.write_text("---\nstatus: proposed\n---\n")
-        for attempt in range(1, 4):
-            self.ask_as(f"closer-{attempt}")
-            self.assertEqual(len(self.sent), 1)
-            self.command.reset_mock()
-            self.agent.side_effect, self.agent.return_value = None, None
-            events = de_learn.progress_records(self.cards / "state")
-            de_learn.resolve_progress(self.cards, self.cards, events, self.at + timedelta(days=30))
-            self.assertEqual([call.args[1:] for call in self.command.call_args_list], [
-                ("status", "--set", "change", "decider=captain", "decide_by="),
-                ("state", "commit", "change"),
-            ])
-            self.assertEqual(len(de_learn.ANY_ASK.findall(self.card.read_text())), attempt)
-            self.command.reset_mock()
-            de_learn.resolve_progress(self.cards, self.cards, events, self.at + timedelta(days=30))
-            self.command.assert_not_called()
-            self.at += timedelta(days=1)
-        self.ask_as("closer-4")
-        self.assertEqual(self.sent, [])
+    def test_a_question_asked_but_not_recorded_is_recorded_without_a_second_asker(self):
+        self.record(self.ask)
+        self.ask_as()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(de_learn.PROGRESS_DECISION.search(self.card.read_text())[4], "asker")
 
-    def test_a_later_run_or_a_withdrawal_is_not_no_choice(self):
-        card = self.card.read_text()
-        for later in ({"type": "run.start", "ws": "first"}, {"type": "question.remove", "ws": "first", "id": "Q1"}):
-            with self.subTest(later=later):
-                self.card.write_text(card)
+    def test_a_failed_ask_leaves_the_card_undated_and_archives_the_asker(self):
+        gone = [[{"status": "failed", "workspaceId": self.workspace, "agentId": None}]]
+        for name, given, archived in [
+            ("no schedule", {"refuse": [("schedule", "create")]}, 0),
+            ("no run", {"runs": [[]]}, 0),
+            ("run failed", {"runs": gone}, 1),
+            ("ask refused", {"refuse": [("question", "ask")]}, 1),
+            ("still working", {"refuse": [("question", "ask")], "status": "running"}, 0),
+            ("archive refused", {"refuse": [("question", "ask"), ("workspace", "archive")]}, 1),
+        ]:
+            with self.subTest(name):
                 self.command.reset_mock()
-                de_learn.resolve_progress(self.cards, self.cards, [[self.ask, later]], self.at + timedelta(days=9))
-                self.assertNotIn(("status", "--set", "change", "verdict=REJECTED"),
-                                 [call.args[1:] for call in self.command.call_args_list])
+                with self.assertRaises(ValueError):
+                    self.ask_as(**given)
                 self.assertIsNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
+                self.assertEqual(self.state_calls(), [
+                    ("status", "--set", "change", "decider=captain", "decide_by="),
+                    ("state", "commit", "change"),
+                ])
+                calls = self.made("workspace", "archive")
+                self.assertEqual(len(calls), archived)
+                self.assertFalse(any("--force" in call for call in calls))
 
-    def test_an_answer_to_another_cards_or_agents_question_is_not_applied(self):
-        for other in ({"raisedBy": "learn/another"}, {"by": "someone-else"}):
-            with self.subTest(other=other):
-                ask = {**self.ask, **other}
-                answer = {**ask, "type": "question.answer", "choice": "B"}
-                de_learn.resolve_progress(self.cards, self.cards, [[ask, answer]], self.at)
-                self.command.assert_not_called()
+    def test_an_asker_he_cannot_answer_loses_the_date_once_and_is_not_retired(self):
+        self.agent.return_value = None
+        later = self.at + timedelta(days=30)
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask], later)
+        self.assertEqual(self.state_calls(), [
+            ("status", "--set", "change", "decider=captain", "decide_by="),
+            ("state", "commit", "change"),
+        ])
+        self.card.write_text(self.recorded.replace("decide_by: 2026-01-11", "decide_by:"))
+        self.command.reset_mock()
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask], later)
+        self.command.assert_not_called()
+        self.assertIsNotNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
+
+    def test_only_settled_askers_at_rest_are_archived(self):
+        def card(name, status, workspace):
+            file = self.cards / f"{name}.md"
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(self.recorded.replace("status: proposed", f"status: {status}")
+                            .replace("Workspace: first", f"Workspace: {workspace}")
+                            .replace("Asker: asker", f"Asker: {workspace}"))
+
+        card("change", "proposed", "open")
+        card("_archive/declined", "proposed", "declined")
+        card("trial", "trial", "adopted")
+        card("busy", "trial", "working")
+        card("own", "trial", "mine")
+        card("gone", "trial", "unlisted")
+        card("stuck", "trial", "refused")
+        archived = []
+
+        def respond(root, *args, env=None):
+            if args[1:3] == ("workspace", "ls"):
+                return json.dumps([{"workspaceId": name} for name in
+                                   ("open", "declined", "adopted", "working", "mine", "refused")])
+            if args[3] == "refused":
+                raise ValueError("refused")
+            archived.append(args[3])
+            return ""
+
+        self.agent.side_effect = lambda root, agent: {"Status": "running" if agent == "working" else "idle"}
+        with patch.object(de_learn, "read_command", side_effect=respond), \
+             patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "mine"}):
+            de_learn.archive_askers(self.cards, self.cards)
+        self.assertEqual(sorted(archived), ["adopted", "declined"])
 
     def test_a_recorded_answer_is_applied_without_looking_for_its_agent(self):
         self.agent.side_effect = AssertionError
         answer = {**self.ask, "type": "question.answer", "choice": "B"}
-        de_learn.resolve_progress(self.cards, self.cards, [[self.ask, answer]], self.at)
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         self.assertIn(("status", "--archive", "change"), [call.args[1:] for call in self.command.call_args_list])
 
     def test_only_an_unknown_or_archived_agent_counts_as_gone(self):
         def inspect(reply):
             with patch.object(de_learn, "read_command", side_effect=reply):
-                return self.inspect(self.cards, "closer")
+                return self.inspect(self.cards, "asker")
 
         self.assertIsNone(inspect(ValueError("AGENT_NOT_FOUND")))
         gone = {"Archived": False, "Cwd": str(self.cards / "removed")}
         self.assertIsNone(inspect([json.dumps(gone)]))
         with self.assertRaises(ValueError):
             inspect(ValueError("daemon is not running"))
-
-    def test_one_learning_question_a_day_counts_asks_on_archived_cards(self):
-        archived = self.cards / "_archive/old.md"
-        archived.parent.mkdir()
-        archived.write_text(self.card.read_text().replace("## Progress decision", "## Unanswered ask"))
-        self.ask_as("closer", card="---\nstatus: proposed\n---\n")
-        self.assertEqual(self.sent, [])
-        self.command.assert_not_called()
 
     def test_an_approval_with_more_than_the_letter_waits_to_be_read(self):
         card = self.card.read_text()
@@ -429,7 +460,7 @@ class Progress(unittest.TestCase):
                 self.command.reset_mock()
                 answer = {**self.ask, "type": "question.answer", "choice": "A", "words": words}
                 with patch.object(de_learn, "read_command", return_value='{"records": []}'):
-                    de_learn.resolve_progress(self.cards, self.cards, [[self.ask, answer]], self.at)
+                    de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
                 self.assertEqual(self.command.called, applied)
 
     def test_a_failed_spacedock_command_gives_its_cause_without_the_program_path(self):
