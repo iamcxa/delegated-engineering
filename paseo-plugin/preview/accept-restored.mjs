@@ -267,12 +267,13 @@ export async function walkRestored({ browser, url, folder, out, check }) {
     await rm(join(folder, 'docs/broken-sample'), { recursive: true });
     await at('reread').click();
     await frame.locator('.unreadable').waitFor({ state: 'detached' });
-    const demo = bytes
-      .replace(
-        '    - name: build\n',
-        '    - name: build\n      steps:\n        - uses: example-hook\n          at: before\n          if: "approved"\n',
-      )
-      .replace('calls: "review"', 'calls: "missing-example"');
+    // The build step lists its own hooks; a second steps key would make the page unreadable.
+    const hooked = bytes.replace(
+      /(\n {4}- name: build\n(?: {6}.*\n)*? {6}steps:\n)(?: {8}.*\n)+/,
+      '$1        - uses: example-hook\n          at: before\n          if: "approved"\n',
+    );
+    assert.notEqual(hooked, bytes, 'the build step has no steps block');
+    const demo = hooked.replace('calls: "review"', 'calls: "missing-example"');
     await writeFile(pagePath('dev'), demo);
     await writeFile(join(folder, '.delegated-engineering.yaml'), 'extensions:\n  dev: [example-hook]\n');
     await tab.reload();

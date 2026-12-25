@@ -83,7 +83,11 @@ try {
   await act('changes').click();
   await act('undo').click();
   await act('drop').click();
-  check((await f.locator('[data-field=describe]').inputValue()) === '', 'Undo restores the saved description');
+  check(
+    (await f.locator('[data-field=describe]').inputValue()) ===
+      'A worker builds the whole outcome in its own worktree; he tries it when there is something to try.',
+    'Undo restores the saved description',
+  );
   await f.locator('[data-field=describe]').fill('Build on the reviewed plan.');
   await saved();
   const action = { kind: 'describe', workflow: 'dev', stage: 'build', text: 'Build on the reviewed plan.' };
