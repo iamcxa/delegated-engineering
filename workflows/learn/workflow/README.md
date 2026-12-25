@@ -32,7 +32,7 @@ stages:
     worktree: false
   states:
     - name: proposed
-      description: "He rules on a change that touches what PROTOCOL keeps his; the council rules on any other."
+      description: "He rules on what PROTOCOL or this page keeps his; the council rules on the rest unless a settling run archives it first."
       initial: true
       gate: true
       calls: "council"
@@ -42,7 +42,7 @@ stages:
         title: "the change's title"
         asked_by: "learn/<slug> of this change"
     - name: trial
-      description: "The change is in force and tasks run under it."
+      description: "The change is approved; once built it is in force and tasks run under it."
     - name: closed
       description: "Kept or reverted on the evidence; a revert is a development task."
       terminal: true

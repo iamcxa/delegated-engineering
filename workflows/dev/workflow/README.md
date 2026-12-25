@@ -42,9 +42,10 @@ stages:
     - name: scope
       description: "The first officer states the task and its proof, and he confirms it."
       skills:
+        - "delegated-engineering:read-adr"
         - "delegated-engineering:decision-records"
         - skill: "delegated-engineering:design-align"
-          if: "a ui task with no design he said yes to"
+          if: "a ui task"
       initial: true
       gate: true
     - name: build
@@ -53,6 +54,12 @@ stages:
         - "delegated-engineering:build"
         - skill: "delegated-engineering:number-guards"
           if: "the task adds a migration or an ADR"
+        - skill: "delegated-engineering:read-adr"
+          if: "the scope owes an ADR"
+        - skill: "delegated-engineering:decision-records"
+          if: "a binding ruling applies"
+        - skill: "delegated-engineering:design-align"
+          if: "he remarks on look or motion"
       worktree: true
       steps:
         - uses: roborev

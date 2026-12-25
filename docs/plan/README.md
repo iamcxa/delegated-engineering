@@ -64,6 +64,9 @@ stages:
         - uses: product-map
           if: "extensions.product-map"
           at: before-archive
+        - uses: anchor
+          if: "extensions.anchor"
+          at: before-archive
 ---
 
 # Planning workflow

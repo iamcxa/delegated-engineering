@@ -37,7 +37,7 @@ stages:
       description: "Pin the head, read fresh from the host, and take in the comments already there."
       initial: true
     - name: review
-      description: "A fresh worker of another model family reads the change; every finding gets a disposition."
+      description: "A fresh worker reads the change, from another model family than the builder except on a colleague's pull request; every finding gets a disposition."
       skills: ["delegated-engineering:review-diff"]
       fresh: true
     - name: repair
