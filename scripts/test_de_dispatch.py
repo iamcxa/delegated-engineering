@@ -169,21 +169,9 @@ class DispatchTest(unittest.TestCase):
             self.assertEqual(run('--reasoning', 'high').returncode, 2)
             self.assertEqual(run('--model', 'fixture-model', '--reasoning', 'medium').returncode, 0)
 
-    def test_invalid_cost_and_nightly_project(self):
-        scheduled = self.project / 'scheduled'
-        scheduled.mkdir()
-        (scheduled / '.delegated-engineering.yaml').write_text('cost: low\n')
-        run = subprocess.run([ROOT / 'bin/de', 'dispatch', 'model', '--role', 'nightly'], cwd=self.project,
-            env={**os.environ, 'DE_NIGHTLY_PROJECT': str(scheduled)}, capture_output=True, text=True)
-        self.assertEqual(json.loads(run.stdout)['provider'], 'claude/claude-sonnet-5-6')
-        self.assertEqual(json.loads(run.stdout)['settings']['thinkingOptionId'], 'medium')
+    def test_invalid_cost_refuses_the_learning_seat(self):
         (self.project / '.delegated-engineering.yaml').write_text('cost: invalid\n')
         self.assertEqual(self.call('--role', 'nightly').returncode, 2)
-
-    def test_nightly_override_selects_table_cell_and_rejects_unknown(self):
-        result = self.call('--role', 'nightly', '--override', 'codex/gpt-6.2-sol')
-        self.assertEqual(json.loads(result.stdout)['settings']['thinkingOptionId'], 'high')
-        self.assertEqual(self.call('--role', 'nightly', '--override', 'codex/not-a-model').returncode, 2)
 
     def test_special_and_officer_can_select_another_listed_reasoning(self):
         special = self.call('--role', 'council', '--level', 'medium', '--family', 'codex', '--reasoning', 'xhigh')

@@ -184,6 +184,8 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 ## Hooks
 
+The session-start learning check reports missing learning and ruling evidence. Proposal decisions run through `de learn next`.
+
 `hooks/hooks.json` registers eight commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |

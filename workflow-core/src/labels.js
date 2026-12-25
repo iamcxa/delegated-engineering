@@ -44,7 +44,7 @@ export const MOVE_WORDS = {
 /** @type {Record<string, string>} */
 export const RESULT_WORDS = { PASSED: '通過', REJECTED: '不過', ruled: '裁決了', his: '交給你', unavailable: '議會開不成' };
 /** @type {Record<string, string>} */
-export const OPENER_WORDS = { person: '你', any: '任何流程', 'outside: nightly pass': '每晚的整理' };
+export const OPENER_WORDS = { person: '你', any: '任何流程' };
 /** @type {Record<string, string>} */
 export const AT_WORDS = { 'before-report': '回報之前', 'before-archive': '歸檔之前' };
 /** @type {Record<string, string>} */

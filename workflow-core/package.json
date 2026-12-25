@@ -1,6 +1,6 @@
 {
   "name": "spacedock-workflow-editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Embed a workflow README editor in a web application.",
   "license": "MIT",
   "repository": {

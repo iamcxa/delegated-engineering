@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0](https://github.com/iamcxa/delegated-engineering/compare/v0.12.0...v0.13.0) (2026-12-24)
+
+
+### Features
+
+* **design:** check what stands out first before a picture is shown ([#386](https://github.com/iamcxa/delegated-engineering/issues/386)) ([4f0702d](https://github.com/iamcxa/delegated-engineering/commit/4f0702d1ea8755b2e2109ab3dce4296a3ecd7346))
+* **flow:** edit and connect project workflows in Paseo ([#384](https://github.com/iamcxa/delegated-engineering/issues/384)) ([b117ca4](https://github.com/iamcxa/delegated-engineering/commit/b117ca4b925bbab308abf3b463ac13621ed5caaf))
+* **workflow-core:** package the workflow editor for npm ([#388](https://github.com/iamcxa/delegated-engineering/issues/388)) ([688180f](https://github.com/iamcxa/delegated-engineering/commit/688180ff1a815dbf701a5db4d4d2a070042fdd27))
+
+
+### Bug Fixes
+
+* **plan:** surface omissions and signing consequences ([#365](https://github.com/iamcxa/delegated-engineering/issues/365)) ([cb77df0](https://github.com/iamcxa/delegated-engineering/commit/cb77df084e47bdf55aae8598c6f5b36cd431b61b))
+
 ## [0.12.0](https://github.com/iamcxa/delegated-engineering/compare/v0.11.0...v0.12.0) (2026-12-23)
 
 
