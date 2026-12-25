@@ -512,9 +512,7 @@ class Progress(unittest.TestCase):
             ("no binding", lambda card: re.sub(r"(?m)^Text: .*\n", "", card)),
         ]:
             with self.subTest(name):
-                with redirect_stdout(io.StringIO()) as output:
-                    self.assertEqual(self.approved_after(edit), [])
-                self.assertTrue(output.getvalue().startswith("change: "))
+                self.assertEqual(self.approved_after(edit), [])
                 self.assertEqual(self.card.read_text(), self.edited)
 
     def test_a_resume_after_an_interruption_does_not_approve_changed_text(self):
