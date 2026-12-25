@@ -17,7 +17,8 @@ from de_spacedock import binary as spacedock_binary
 SLUG = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 WORKFLOW = ("--workflow-dir", "docs/learn")
 PROGRESS_DECISION = re.compile(
-    r"(?m)^## Progress decision\n\nWorkspace: (\S+)\nQuestion: (Q\d+)\nAsked: (\S+)\nAsker: (\S+)$")
+    r"(?m)^## Progress decision\n\nWorkspace: (\S+)\nQuestion: (Q\d+)\nAsked: (\S+)\nAsker: (\S+)$"
+    r"(?:\nText: (\S+)$)?")
 POLLS, POLL_SECONDS = 60, 2
 
 
@@ -119,7 +120,7 @@ def question_events(events, workspace, question, asked):
 
 def own_ask(events, slug, recorded):
     """The ask and answer behind a card's section, only when this proposal's asker asked it."""
-    workspace, question, asked, asker = recorded.groups()
+    workspace, question, asked, asker, _ = recorded.groups()
     ask, answer = question_events(events, workspace, question, asked)
     # Card text proves nothing, and another agent may hold the same workspace, number and time.
     if ask is None or (ask.get("raisedBy"), ask.get("by")) != (f"learn/{slug}", asker):
@@ -188,9 +189,21 @@ def set_question_wait(root, card, slug, asked):
     return True
 
 
-def record_progress(root, card, slug, ask):
+def proposal_digest(card):
+    """Hash of the title and body, less what this command writes on a waiting card."""
+    from learn import front
+
+    title = re.search(r"(?m)^title:.*(?:\n[ \t]+.*)*", front(card))
+    # The exit section goes first: it ends at the next heading, which may be the question's.
+    body = re.sub(r"(?ms)^## Proposal exit$.*?(?=^## |\Z)", "", card.read_text(errors="replace").split("---", 2)[2])
+    body = PROGRESS_DECISION.sub("", body, count=1)
+    text = "\n".join([title[0] if title else "", *filter(str.strip, body.splitlines())])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def record_progress(root, card, slug, ask, text=None):
     section = (f"\n## Progress decision\n\nWorkspace: {ask['ws']}\nQuestion: {ask['id']}\n"
-               f"Asked: {ask['ts']}\nAsker: {ask['by']}\n")
+               f"Asked: {ask['ts']}\nAsker: {ask['by']}\n" + (f"Text: {text}\n" if text else ""))
     card.write_text(card.read_text().rstrip() + "\n" + section)
     set_question_wait(root, card, slug, ask["ts"])
     state_command(root, "state", "commit", slug)
@@ -254,7 +267,7 @@ def resolve_proposal(root, card, slug, events, now):
     recorded = PROGRESS_DECISION.search(body)
     if not recorded:
         return
-    workspace, question, asked, asker = recorded.groups()
+    workspace, question, asked, asker, text = recorded.groups()
     ask, answer = own_ask(events, slug, recorded)
     if ask is None:
         print(f"{slug}: {workspace}/{question} missing from the Progress record")
@@ -275,6 +288,10 @@ def resolve_proposal(root, card, slug, events, now):
             leave_with_captain(root, slug)
             state_command(root, "state", "commit", slug)
         print(f"{slug}: {workspace}/{question} could not be answered; it stays with the Captain")
+        return
+    if answer and choice != "B" and text != proposal_digest(card):
+        print(f"{slug}: {workspace}/{question} not applied: the proposal's text changed after the question, "
+              "or was not recorded; the answer needs reading")
         return
     words = (answer.get("words") or "").strip() if answer else ""
     only_the_letter = not words or re.fullmatch(rf"(?i)(?:{question}:?\s+)?A", words)
@@ -365,6 +382,8 @@ def ask_progress(package, root, cards, state_root, options, progress, now):
         state_command(root, "state", "commit", slug)
         print(f"{slug}: the proposal already records a Progress question")
         return
+    # Taken before the asker starts, so an edit while it comes up is a change.
+    text = proposal_digest(card)
     marker = f"learn/{slug}"
     record = progress_file(root, state_root)
 
@@ -421,7 +440,7 @@ def ask_progress(package, root, cards, state_root, options, progress, now):
             added = [event for event in mine(learning_asks(record))
                      if (event["ws"], event["by"]) == (workspace, asker)]
             if added:
-                record_progress(root, card, slug, added[-1])
+                record_progress(root, card, slug, added[-1], text)
                 print(f"{slug}: asked {workspace}/{added[-1]['id']} at {added[-1]['ts']}")
                 return
         drop_asker(root, f"{name} ({created['id']})", workspace, asker)
