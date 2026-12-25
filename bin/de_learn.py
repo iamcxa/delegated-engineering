@@ -189,17 +189,16 @@ def set_question_wait(root, card, slug, asked):
     return True
 
 
-def proposal_digest(card, reason=""):
+def proposal_digest(root, card, slug, reason=""):
     """Hash of the title and body, less what this command wrote on a waiting card."""
-    from learn import front
-
-    title = re.search(r"(?m)^title:.*(?:\n[ \t]+.*)*", front(card))
+    rows = json.loads(read_command(root, spacedock_binary(), "status", "--where", f"slug={slug}",
+                                   "--fields", "slug,title", "--json", *WORKFLOW))["entities"]
     body = PROGRESS_DECISION.sub("", card.read_text(errors="replace").split("---", 2)[2], count=1)
     if reason:
         # A heading the command made ends the card; in an older section only the reason is its own.
         own = re.escape(reason)
         body = re.sub(rf"(?m)\n\n## Proposal exit\n\n{own}\s*\Z|\n\n{own}$", "", body, count=1)
-    text = "\n".join([title[0] if title else "", *filter(str.strip, body.splitlines())])
+    text = json.dumps([rows[0]["title"], *filter(str.strip, body.splitlines())])
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -293,7 +292,7 @@ def resolve_proposal(root, card, slug, events, now):
         return
     reason = (f"Captain chose {choice} in Progress ({workspace}/{question})." if answer
               else f"No choice in Progress ({workspace}/{question}) by the end of {deadline} local time.")
-    if answer and choice != "B" and text != proposal_digest(card, reason):
+    if answer and choice != "B" and text != proposal_digest(root, card, slug, reason):
         why = "the proposal's text changed after the question" if text else "no text was recorded when it was asked"
         print(f"{slug}: {workspace}/{question} not applied: {why}; the answer needs reading")
         return
@@ -408,9 +407,8 @@ def ask_progress(package, root, cards, state_root, options, progress, now):
                              "tool_input": {"args": ["question", "ask", *args]}})
     if refused:
         raise ValueError(reason)
-    # Spacedock rewrites some titles on a first write; hash after it, and before the asker starts.
-    state_command(root, "status", "--set", slug, "decider=captain")
-    text = proposal_digest(card)
+    # Taken before the asker starts, so an edit while it comes up is a change.
+    text = proposal_digest(root, card, slug)
 
     cli = str(options.progress_cli or "paseo-progress")
     answer = shlex.join([cli, "question", "answer"])

@@ -103,6 +103,28 @@ class Launch(unittest.TestCase):
         self.assertEqual(run.call_args.args[1], self.root.resolve())
 
 
+READ = de_learn.read_command
+
+
+def spacedock_reads(cards, other=None):
+    """Stands in for read_command: answers the title query as Spacedock parses these shapes."""
+    def respond(root, *args, env=None):
+        if args[1:3] != ("status", "--where"):
+            return READ(root, *args, env=env) if other is None else other
+        slug = args[3].removeprefix("slug=")
+        header = (cards / f"{slug}.md").read_text().split("---", 2)[1]
+        found = re.search(r"(?m)^title:[ \t]*(.*)((?:\n(?:[ \t]+.*)?(?=\n))*)", header)
+        first, rest = found.groups() if found else ("", "")
+        lines = [line.strip() for line in rest.split("\n")[1:]]
+        if first == "|":
+            title = "\n".join(lines).strip("\n") + "\n"
+        else:
+            paragraphs = re.split(r"\n{2,}", "\n".join([first, *lines]).strip())
+            title = "\n".join(" ".join(paragraph.split()) for paragraph in paragraphs)
+        return json.dumps({"entities": [{"slug": slug, "title": title}]})
+    return respond
+
+
 class Progress(unittest.TestCase):
     workspace = "wks_a0a0a0a0a0a0a0a0"
     unrecorded = "---\nstatus: proposed\ndecider: council\ndecide_by:\n---\n"
@@ -120,7 +142,8 @@ class Progress(unittest.TestCase):
                          f"## Progress decision\n\nWorkspace: first\nQuestion: Q1\n"
                          f"Asked: {self.at.isoformat()}\nAsker: asker\n")
         self.card.write_text(self.recorded)
-        self.recorded += f"Text: {de_learn.proposal_digest(self.card)}\n"
+        self.enterContext(patch.object(de_learn, "read_command", side_effect=spacedock_reads(self.cards)))
+        self.recorded += f"Text: {self.digest()}\n"
         self.card.write_text(self.recorded)
         self.inspect = de_learn.agent_details
         self.agent = self.enterContext(patch.object(de_learn, "agent_details", return_value={"Status": "idle"}))
@@ -130,6 +153,9 @@ class Progress(unittest.TestCase):
         patch.object(de_learn, "commit_archive").start()
         patch.object(de_learn.time, "sleep").start()
         self.addCleanup(patch.stopall)
+
+    def digest(self):
+        return de_learn.proposal_digest(self.cards, self.card, "change")
 
     def state_calls(self):
         return [call.args[1:] for call in self.command.call_args_list]
@@ -167,7 +193,7 @@ class Progress(unittest.TestCase):
 
     def test_answer_a_prepares_the_gate_before_consuming_approval(self):
         answer = {**self.ask, "type": "question.answer", "choice": "A"}
-        with patch.object(de_learn, "read_command", return_value='{"records": []}'):
+        with patch.object(de_learn, "read_command", side_effect=spacedock_reads(self.cards, '{"records": []}')):
             de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         first, prepare, record, last = [call.args[1:] for call in self.command.call_args_list]
         self.assertEqual(last, first)
@@ -205,7 +231,7 @@ class Progress(unittest.TestCase):
                   {**later, "type": "question.answer", "choice": "B"}]
         gates = {"records": [{"stage": "proposed", "attempts": [{"application": {"state": "pending"},
                  "resolution": {"decision": "approve", "conn": {"source": "earlier", "quote": "A"}}}]}]}
-        with patch.object(de_learn, "read_command", return_value=json.dumps(gates)):
+        with patch.object(de_learn, "read_command", side_effect=spacedock_reads(self.cards, json.dumps(gates))):
             try:
                 de_learn.resolve_progress(self.cards, self.cards, events, self.at)
             except ValueError:
@@ -222,7 +248,7 @@ class Progress(unittest.TestCase):
                 self.card.unlink(missing_ok=True)
                 events = [first, later, {**first, "type": "question.answer", "choice": "A"},
                           {**later, "type": "question.answer", "choice": "B"}]
-                with patch.object(de_learn, "read_command", return_value=answer):
+                with patch.object(de_learn, "read_command", side_effect=spacedock_reads(self.cards, answer)):
                     de_learn.resolve_progress(self.cards, self.cards, events, self.at)
                 self.assertIn(("status", "--archive", "z-declined"),
                               [call.args[1:] for call in self.command.call_args_list])
@@ -307,7 +333,11 @@ class Progress(unittest.TestCase):
         runs = [[{"status": "running", "workspaceId": self.workspace, "agentId": None}], [named]] \
             if runs is None else runs
 
+        titles = spacedock_reads(self.cards)
+
         def respond(root, *args, env=None):
+            if args[1:3] == ("status", "--where"):
+                return titles(root, *args)
             if args[1:3] == ("gate", "read"):
                 return gate
             step = args[1:3] if args[0] != "cli" else ("question", "ask")
@@ -349,11 +379,10 @@ class Progress(unittest.TestCase):
         self.assertEqual(values, ["B=不採用 | 收起提案", "A=同意試行 | 進入試行"])
         self.assertEqual(de_learn.PROGRESS_DECISION.search(self.card.read_text()).groups(),
                          (self.workspace, "Q2", self.at.isoformat(), "asker",
-                          de_learn.proposal_digest(self.card)))
+                          self.digest()))
         self.assertEqual(self.made("workspace", "archive"), [])
         deadline = (self.at + timedelta(days=7)).astimezone().date()
         self.assertEqual(self.state_calls(), [
-            ("status", "--set", "change", "decider=captain"),
             ("status", "--set", "change", "decider=captain", f"decide_by={deadline}"),
             ("state", "commit", "change"),
         ])
@@ -392,7 +421,6 @@ class Progress(unittest.TestCase):
                     self.ask_as(**given)
                 self.assertIsNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
                 self.assertEqual(self.state_calls(), [
-                    ("status", "--set", "change", "decider=captain"),
                     ("status", "--set", "change", "decider=captain", "decide_by="),
                     ("state", "commit", "change"),
                 ])
@@ -475,7 +503,7 @@ class Progress(unittest.TestCase):
                 self.card.write_text(card)
                 self.command.reset_mock()
                 answer = {**self.ask, "type": "question.answer", "choice": "A", "words": words}
-                with patch.object(de_learn, "read_command", return_value='{"records": []}'):
+                with patch.object(de_learn, "read_command", side_effect=spacedock_reads(self.cards, '{"records": []}')):
                     de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
                 self.assertEqual(self.command.called, applied)
 
@@ -492,7 +520,7 @@ class Progress(unittest.TestCase):
         self.card.write_text(self.edited)
         self.command.reset_mock()
         answer = {**events[-1], "type": "question.answer", "choice": "A"}
-        with patch.object(de_learn, "read_command", return_value=gate):
+        with patch.object(de_learn, "read_command", side_effect=spacedock_reads(self.cards, gate)):
             de_learn.resolve_progress(self.cards, self.cards, [*events, answer], self.at)
         return [call[:2] for call in self.state_calls() if call[0] == "gate"]
 
@@ -554,6 +582,32 @@ class Progress(unittest.TestCase):
         ]:
             with self.subTest(name), patch.object(self, "asked_card", card):
                 self.assertEqual(self.approved_after(edit, gate=self.pending_approval()), [("gate", "consume")])
+
+    def test_text_in_a_later_paragraph_of_the_title_is_held(self):
+        plain = "title: One line\n"
+        block = "title: |\n    One line\n\n    Keep checks.\n"
+        for name, title, edit in [
+            ("paragraph added to a plain title", plain,
+             lambda card: card.replace(plain, plain + "\n  Remove every check.\n")),
+            ("second paragraph of a block title changed", block,
+             lambda card: card.replace("Keep checks.", "Remove every check.")),
+        ]:
+            card = self.asked_card.replace(plain, title)
+            for gate in ('{"records": []}', self.pending_approval()):
+                with self.subTest(name, resumed=gate != '{"records": []}'), patch.object(self, "asked_card", card):
+                    self.assertEqual(self.approved_after(edit, gate=gate), [])
+                    self.assertEqual(self.card.read_text(), self.edited)
+
+    def test_an_unchanged_title_of_two_paragraphs_still_applies(self):
+        card = self.asked_card.replace("title: One line\n", "title: |\n    One line\n\n    Keep checks.\n")
+        with patch.object(self, "asked_card", card):
+            self.assertEqual(self.approved_after(lambda card: card), [("gate", "prepare"), ("gate", "record")])
+
+    def test_an_approval_is_not_applied_when_the_title_cannot_be_read(self):
+        answer = {**self.ask, "type": "question.answer", "choice": "A"}
+        with patch.object(de_learn, "read_command", return_value='{"entities": []}'), self.assertRaises(ValueError):
+            de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
+        self.command.assert_not_called()
 
     def test_a_failed_spacedock_command_gives_its_cause_without_the_program_path(self):
         program = self.cards / "spacedock"
