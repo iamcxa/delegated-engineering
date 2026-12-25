@@ -63,17 +63,17 @@ def value_gaps(key, value):
     if key == "Goal":
         parts = [part.strip() for part in value.split("|")]
         if len(parts) != 3 or not all(parts):
-            return [f"{key}: write <what they want done> | <why this screen is wanted> | <where that is recorded>; `unknown | <what you searched>` as the last two when no reason was given"]
+            return [f"{key}: write <what they want done> | <his words on why he wants this screen> | <where they are recorded>; `unknown | <what you searched>` as the last two when he never said"]
     if key == "Problem" and not value.startswith("unknown") and not re.search(r"(?<!\d)\d{4}-\d\d-\d\d(?!\d)", value):
         return [f"{key}: give the date it happened (yyyy-mm-dd), or `unknown`"]
     if key.startswith("Step "):
         parts = [part.strip() for part in value.split("->")]
         if len(parts) != 3 or not all(parts):
-            return [f"{key}: write <what they see> -> <what they press> -> <what changes>"]
+            return [f"{key}: write <what they see> -> <the one thing they press or type> -> <what changes>"]
     if key == "Already there" and value != "none":
         thing, _, place = value.rpartition("->")
         if not thing.strip() or not place.strip():
-            return [f"{key}: write <thing> -> <step n | the place that opens it>, or `none`"]
+            return [f"{key}: write <one thing the screen does today> -> <step n | the place that opens it>, or `none`"]
     if key == "Asked before":
         if value == "none" or re.match(r"none\s*\|", value):
             return [] if value.partition("|")[2].strip() else [f"{key}: write none | <what you searched>"]
@@ -83,9 +83,9 @@ def value_gaps(key, value):
         out = []
         wish, _, source = said.partition("|")
         if not wish.strip() or not source.strip():
-            out.append(f"{key}: no source; write <what he said> | <where it is recorded>")
+            out.append(f"{key}: no source; write <what he already said about screens like this> | <where it is recorded>")
         if not place.strip():
-            out.append(f"{key}: no place; end with -> <step n | the place that shows it>")
+            out.append(f"{key}: no place; end with -> <step n | the place that shows it | does not apply: why>")
         return out
     return []
 

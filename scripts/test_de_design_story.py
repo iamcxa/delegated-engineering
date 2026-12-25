@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,22 @@ class DesignStoryTests(unittest.TestCase):
         for count in (1, 2):
             with self.subTest(steps=3 + count):
                 self.assert_passes(COMPLETE[:7] + more[:count] + COMPLETE[7:])
+
+    def test_a_placeholder_from_a_gap_line_pasted_back_is_one_gap(self):
+        suggested = set()
+        for number, line in (
+            (2, 'Goal: move a delivery'),
+            (5, 'Step 1: a'),
+            (8, 'Already there: cancel a delivery'),
+            (9, 'Asked before: show the old day'),
+            (9, 'Asked before: none'),
+        ):
+            for gap in self.check(changed(number, line))[1]:
+                suggested.update(re.findall(r'<[^<>]*>', gap))
+        self.assertGreater(len(suggested), 5)
+        for placeholder in sorted(suggested):
+            with self.subTest(placeholder=placeholder):
+                self.assert_one_gap(changed(6, f'Step 2: a -> {placeholder} -> c'), at=6)
 
     def test_a_date_written_against_chinese_text_counts(self):
         self.assert_passes(changed(3, 'Problem: 司機在2026-01-05來錯天'))
