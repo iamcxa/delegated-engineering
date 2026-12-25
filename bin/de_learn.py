@@ -139,7 +139,8 @@ def agent_details(root, agent):
 
 
 def resting(details):
-    return details is not None and details["Status"] not in ("initializing", "running")
+    return (details is not None and details["Status"] not in ("initializing", "running")
+            and not details.get("PendingPermissions"))
 
 
 def asker_run(root, schedule):
@@ -157,17 +158,13 @@ def asker_run(root, schedule):
     return run
 
 
-def archive_workspace(root, workspace):
-    read_command(root, "paseo", "workspace", "archive", workspace, "--json")
-
-
 def drop_asker(root, name, workspace, asker):
     """Archive an asker that holds no question. Nothing records it, so a refusal is only reported."""
     why = "Paseo named no workspace" if not workspace else "its agent is still working or unknown"
     for _ in range(POLLS if workspace else 0):
         try:
             if asker is None or resting(agent_details(root, asker)):
-                return archive_workspace(root, workspace)
+                return read_command(root, "paseo", "workspace", "archive", workspace, "--json")
         except ValueError as error:
             why = str(error)
             break
@@ -345,7 +342,7 @@ def archive_askers(root, cards, events):
     for workspace, asker in sorted(settled):
         try:
             if workspace in listed and resting(agent_details(root, asker)):
-                archive_workspace(root, workspace)
+                read_command(root, "paseo", "workspace", "archive", workspace, "--json")
         except ValueError as error:
             print(f"asker workspace {workspace} not archived: {error}", file=sys.stderr)
 
