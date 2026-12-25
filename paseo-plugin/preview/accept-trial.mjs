@@ -146,6 +146,7 @@ export async function walkTracing({ browser, check, editor, out }) {
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function walkResultHelp({ browser, check, editor, out }) {
   for (const locale of ['en-US', 'zh-TW'])
     for (const canEdit of [true, false]) {
@@ -283,6 +284,7 @@ export async function walkFirstResult({ browser, check, editor }) {
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 async function checkStepDetails({ browser, locale, canEdit, editor, check, name }) {
   const zh = locale === 'zh-TW',
     pages = { ...real };
@@ -538,6 +540,7 @@ export async function walkDrafts({ browser, check }) {
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function walkPageEdits({ browser, check }) {
   const bundle = await readFile(new URL('../shared/editor.mjs', import.meta.url), 'utf8');
   const page = await browser.newPage({
@@ -575,6 +578,7 @@ export async function walkPageEdits({ browser, check }) {
           initialWorkflow: 'dev',
           snapshot: { pages, version },
           reload: async () => window.current,
+          // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
           save: async request => {
             window.current = { version: '2', pages: { ...pages, ...request.pages } };
             if (mode === 'lost' && !window.continued) {
@@ -923,6 +927,7 @@ export async function walkPageEdits({ browser, check }) {
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function walkMount({ browser, url, check }) {
   const bundle = await readFile(new URL('../shared/editor.mjs', import.meta.url), 'utf8');
   for (const host of ['Paseo', 'plain'])

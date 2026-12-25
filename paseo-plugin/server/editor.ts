@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { projectExtensions, run } from './flow.ts';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function editorSnapshot(project: string) {
   const root = await realpath(project),
     pages: Record<string, string | null> = {};

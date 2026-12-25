@@ -13,6 +13,7 @@ type Props = Pick<PluginWorkspacePanelProps, 'theme' | 'workspaceId'> & {
   select: (card: Selection | null) => void;
 };
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function CouncilPanel({ theme, workspaceId, all, selection, select }: Props) {
   const { locale, t } = useTranslation(messages);
   const read = useRpc(councilCards);

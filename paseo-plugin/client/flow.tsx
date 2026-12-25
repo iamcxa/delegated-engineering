@@ -16,10 +16,12 @@ export function FlowPanel({ workspaceId }: PluginWorkspacePanelProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt starts a new read; the language is taken as it is then
   useEffect(() => {
     let active = true,
       editor: { destroy(): void } | undefined;
     const reload = () => rpc.current.read({ workspaceId });
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
     const load = async () => {
       const [snapshot, cards] = await Promise.all([
         reload(),
@@ -37,7 +39,9 @@ export function FlowPanel({ workspaceId }: PluginWorkspacePanelProps) {
       > = Object.create(null);
       for (const card of cards?.cards ?? []) {
         if (!card.stage) continue;
+        // biome-ignore lint/suspicious/noAssignInExpressions: adds the workflow at its first card
         const flow = (runMarks[card.workflow] ??= Object.create(null));
+        // biome-ignore lint/suspicious/noAssignInExpressions: adds the stage at its first card
         const mark = (flow[card.stage] ??= { total: 0, blocked: 0, cards: [] });
         mark.cards.push({ slug: card.slug, title: card.title, blocked: card.stalled === true });
         mark.total++;
@@ -76,6 +80,8 @@ export function FlowPanel({ workspaceId }: PluginWorkspacePanelProps) {
       {loading && <p role="status">{zh ? '正在讀取流程。' : 'Loading workflows.'}</p>}
       {error && (
         <p role="status">
+          {/* biome-ignore lint/correctness/noReactNativeRawText: this panel draws HTML, not React Native */}
+          {/* biome-ignore lint/a11y/useButtonType: there is no form for it to submit */}
           {error} <button onClick={() => setAttempt(n => n + 1)}>{zh ? '重新讀取' : 'Read again'}</button>
         </p>
       )}

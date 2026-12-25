@@ -75,6 +75,7 @@ export function useTooltipLayer() {
 export function useTooltip(layer: TooltipLayer, text?: string) {
   const anchor = useRef<Control>(null);
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new text must also hide the old tooltip
   useEffect(() => {
     const node = anchor.current;
     return () => {
@@ -182,6 +183,7 @@ export function HintText({
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function TimeLabel({
   value,
   now,
@@ -268,6 +270,7 @@ export function TimeLabel({
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function OpenAgent({
   identity,
   currentHost,
@@ -290,6 +293,7 @@ export function OpenAgent({
   const serverId = identity?.id.trim() ? connectedServer(identity.host, currentHost, hosts) : undefined;
   const lookup = useQuery({
     queryKey: ['watcher-open-agent', serverId, identity?.id],
+    // biome-ignore lint/style/noNonNullAssertion: `enabled` runs this only when serverId is set, and that needs an identity
     queryFn: () => getPaseoClient(serverId!).agents.ref(identity!.id).refresh(),
     enabled: Boolean(navigation && serverId),
     retry: false,
@@ -400,6 +404,7 @@ export function PulseIcon({ color }: { color: string }) {
         const length = Math.hypot(x - startX, y - startY);
         return (
           <View
+            // biome-ignore lint/suspicious/noArrayIndexKey: the points are fixed and never move
             key={index}
             style={{
               position: 'absolute',

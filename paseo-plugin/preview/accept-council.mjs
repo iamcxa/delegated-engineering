@@ -47,7 +47,7 @@ const palette = {
 };
 let browser;
 try {
-  const { local, other, retry, cache, logs } = await seedCouncilDemo(folder, day);
+  const { local, other, retry, cache } = await seedCouncilDemo(folder, day);
   const entries = [
     { id: 'one', projectId: 'project-a', projectRootPath: local, name: 'Demo one' },
     { id: 'two', projectId: 'project-b', projectRootPath: other, name: 'Demo two' },
@@ -73,6 +73,8 @@ try {
     write: false,
   });
   const handlers = new Map();
+  // biome-ignore lint/complexity/noCommaOperator: makes eval run in the global scope
+  // biome-ignore lint/security/noGlobalEval: runs the bundle built just above
   const factory = (0, eval)(`(function(require) { const module = { exports: {} }; const exports = module.exports;
     ${server.outputFiles[0].text}\nreturn module.exports; })`);
   factory(localRequire).default({ handle: (contract, run) => handlers.set(contract.name, { contract, run }) });

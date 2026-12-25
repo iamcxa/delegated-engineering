@@ -24,6 +24,7 @@ async function header(file: string) {
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function skillCatalog(
   project: string,
   roots: Roots = {
@@ -72,6 +73,7 @@ export async function skillCatalog(
   ]))
     await scan(dir, 'user');
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   async function pluginSkills(name: string, location: string) {
     try {
       if (!(await stat(location)).isDirectory()) {

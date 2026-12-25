@@ -9,6 +9,7 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
 import { legacyLookups, legacyScope } from './legacy-scope.ts';
 
+// biome-ignore lint/suspicious/noExplicitAny: reads any React element tree
 type Node = { type: unknown; props: Record<string, any> };
 
 // Blocks: Schedules showing, refresh pressed -> the health query is refetched and the "refreshed" time is
@@ -131,6 +132,7 @@ test('the refresh button exists only on Schedules, refetches the schedule query 
     position = 0;
     return (root.type as (props: object) => Node)(root.props);
   };
+  // biome-ignore lint/suspicious/noExplicitAny: reads any React element tree
   const find = (node: any, id: string): Node[] =>
     Array.isArray(node)
       ? node.flatMap(child => find(child, id))

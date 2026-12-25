@@ -47,6 +47,7 @@ export function compareUpcoming(a: Schedule, b: Schedule): number {
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function Schedules({
   data,
   scoped,
@@ -103,6 +104,7 @@ export function Schedules({
   const dismiss = () => {
     detailHint.layer.hide();
     setDetail(null);
+    // biome-ignore lint/style/noNonNullAssertion: checked on this line; only opening another row changes it
     if (selected.current) requestAnimationFrame(() => rowRefs.current.get(selected.current!)?.focus());
   };
   const close = useRef<ElementRef<typeof Pressable>>(null);
@@ -128,6 +130,7 @@ export function Schedules({
     item.target.type === 'agent'
       ? (knownAgent(item)?.title[language(locale)] ?? item.target.agentId)
       : [t('scheduleNewAgent'), item.target.config?.provider].filter(Boolean).join(' · ');
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   const cadence = (item: Schedule) => {
     if (item.maxRuns === 1) {
       const planned =
@@ -177,6 +180,7 @@ export function Schedules({
     t(
       item.status === 'paused' ? 'schedulePaused' : item.status === 'completed' ? 'scheduleComplete' : 'scheduleActive',
     );
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   const row = (item: Schedule) => {
     const label = item.name || item.id;
     const open = () => {
@@ -196,6 +200,7 @@ export function Schedules({
             layout.compact &&
             item.maxRuns === 1 &&
             valid(item.nextRunAt) &&
+            // biome-ignore lint/style/noNonNullAssertion: `valid` above is false for a missing time
             !nextRelative(item.nextRunAt!, now, locale)
           ) && (
             <TimeLabel
@@ -222,6 +227,7 @@ export function Schedules({
           <HintText
             onPress={open}
             layer={mainHint.layer}
+            // biome-ignore lint/style/noNonNullAssertion: checked on this line
             tooltip={last(item) && data?.zone ? scheduleTime(last(item)!, now, data.zone, locale)?.exact : undefined}
             style={muted}
             numberOfLines={2}
@@ -263,6 +269,7 @@ export function Schedules({
     .filter(item => item.status === 'completed')
     .sort(
       (a, b) =>
+        // biome-ignore lint/style/noNonNullAssertion: checked on this line
         (last(b) ? Date.parse(last(b)!) : 0) - (last(a) ? Date.parse(last(a)!) : 0) ||
         (a.name ?? a.id).localeCompare(b.name ?? b.id) ||
         a.id.localeCompare(b.id),
@@ -486,6 +493,7 @@ export function Schedules({
                     leading:
                       label === t('scheduleTarget') && knownAgent(detail) ? (
                         <OpenAgent
+                          // biome-ignore lint/style/noNonNullAssertion: checked by the condition above
                           identity={{ id: knownAgent(detail)!.id, host: knownAgent(detail)!.host }}
                           currentHost={host.id}
                           navigation={navigation}
@@ -523,6 +531,7 @@ export function Schedules({
                   .slice()
                   .sort(
                     (a, b) =>
+                      // biome-ignore lint/style/noNonNullAssertion: a run with neither time compares as NaN, and the id decides
                       Date.parse(b.scheduledFor ?? b.startedAt!) - Date.parse(a.scheduledFor ?? a.startedAt!) ||
                       (a.id ?? '').localeCompare(b.id ?? ''),
                   )
@@ -544,6 +553,7 @@ export function Schedules({
                         now={now}
                         layer={detailHint.layer}
                         style={muted}
+                        // biome-ignore lint/style/noNonNullAssertion: a detail opens only from a loaded row
                         schedule={{ zone: data!.zone, locale, absolute: true }}
                       />
                       {StateBadge({

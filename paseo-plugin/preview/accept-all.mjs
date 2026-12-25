@@ -22,6 +22,7 @@ function clearRoutes(map) {
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function walkAll({ browser, url, check, out }) {
   for (const locale of ['zh-TW', 'en-US']) {
     const zh = locale === 'zh-TW';
@@ -126,6 +127,7 @@ export async function walkAll({ browser, url, check, out }) {
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function walkLocked({ browser, check, editor = new URL('../shared/editor.mjs', import.meta.url) }) {
   const bundle = await readFile(editor, 'utf8');
   const pages = {};

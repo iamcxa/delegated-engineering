@@ -33,6 +33,7 @@ export default function contribute(client: PluginClientContext) {
   const buttons = new Map<string, PluginButtonRegistration<PluginText>>();
   let generation = 0;
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   async function refreshButtons() {
     const current = ++generation;
     const active = new Set<string>();

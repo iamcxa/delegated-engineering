@@ -12,7 +12,6 @@ import * as messages from '../client/messages.ts';
 import * as scope from '../client/scope.ts';
 import { legacyScope } from './legacy-scope.ts';
 import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
-import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { recent } from '../shared/recent.ts';
 
 type Element = ReactElement<Record<string, unknown>>;
@@ -623,6 +622,7 @@ test('AC-1: a press holds hover-opened details until the status is pressed again
   // Blocks: a press during hover that toggles the details shut, or an Escape that the still-present pointer reopens.
   const panel = await mountPanel(baseSnapshot, t, 'en');
   const open = () => findElements(panel.render(), el => el.props.testID === 'watcher-health-details').length === 1;
+  // biome-ignore lint/suspicious/noShadowRestrictedNames: the old global escape is not used here
   const escape = () =>
     (byId(panel.render(), 'watcher-title-row').props.onKeyDown as (event: { key: string }) => void)({ key: 'Escape' });
   activate(byId(panel.render(), 'watcher-health-box'), 'onPointerEnter');

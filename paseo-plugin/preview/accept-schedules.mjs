@@ -339,6 +339,7 @@ try {
   const marked = seeded.find(item => item.id === 'sample-far');
   marked.name = `${marked.name} ${runId}`;
   await writeFile(join(scheduleDir, 'sample-far.json'), JSON.stringify(marked));
+  // biome-ignore lint/suspicious/useIterableCallbackReturn: parse is called to throw on a bad schedule; its value is not used
   seeded.forEach(item => StoredScheduleSchema.parse(item));
   target = seeded.find(item => item.id === 'sample-heartbeat-a').target.agentId;
   unknownTarget = seeded.find(item => item.id === 'sample-heartbeat-c').target.agentId;
@@ -670,8 +671,10 @@ try {
           const st = await lstat(scheduleDir);
           if (st.isDirectory()) await rmdir(scheduleDir);
           else if (st.isFile()) await rm(scheduleDir);
+          // biome-ignore lint/correctness/noUnsafeFinally: a failed clean-up must stop the walk
           else throw new Error('Unexpected preview schedule source');
         } catch (error) {
+          // biome-ignore lint/correctness/noUnsafeFinally: a failed clean-up must stop the walk
           if (error.code !== 'ENOENT') throw error;
         }
         await rename(saved, scheduleDir);

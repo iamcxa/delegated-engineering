@@ -88,7 +88,9 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   const flow = new FlowTool();
   const fleet = new FleetCommand(() => flow.tool(), fixtureDirectory);
   const rootsOf = async (context: PluginHandlerContext, workspaceId: string, all: boolean | undefined) =>
+    // biome-ignore lint/suspicious/noAssignInExpressions: makes one Membership, at the first call
     (membership ??= new Membership(context.paseo)).projectRoots(all ? undefined : workspaceId);
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   server.handle(recent, async request => {
     const source = await resolveSource(fixtureDirectory);
     if (source.kind === 'not-found') {
@@ -160,15 +162,18 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
       ) || 0;
     return {
       state: adopted.length || failed.size ? ('found' as const) : ('not-adopted' as const),
+      // biome-ignore lint/style/noNonNullAssertion: `adopted` holds only projects with a council
       unreadable: adopted.reduce((total, { project }) => total + project.council!.unreadable, 0),
       cards: adopted
         .flatMap(({ key, project }) =>
+          // biome-ignore lint/style/noNonNullAssertion: `adopted` holds only projects with a council
           project.council!.cards.map(card => ({ ...councilCard.parse(card), projectKey: key })),
         )
         .sort((a, b) => time(b) - time(a) || a.slug.localeCompare(b.slug) || a.projectKey.localeCompare(b.projectKey)),
       failed: [...failed].sort(),
     };
   });
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   server.handle(bridgeCards, async ({ workspaceId, all }, context) => {
     const empty = { cards: [], unreadableCards: [], failed: [], unreadable: 0, quietMinutes: null, missing: {} };
     const projects = await rootsOf(context, workspaceId, all);
@@ -202,6 +207,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     };
   });
   const flowRoot = async (workspaceId: string, paseo: PluginHandlerContext['paseo']) =>
+    // biome-ignore lint/suspicious/noAssignInExpressions: makes one Membership, at the first call
     (await (membership ??= new Membership(paseo)).projectRoots(workspaceId))[0]?.root;
   server.handle(readSkills, async ({ workspaceId }, context) => {
     const root = await flowRoot(workspaceId, context.paseo);

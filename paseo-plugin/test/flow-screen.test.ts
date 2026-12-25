@@ -264,7 +264,7 @@ test('changes made on a step sheet are saved as the same commands write them', a
 });
 
 test('a branch inserted on the screen is saved as the same commands write it, and its step shows the condition', async t => {
-  const { root, folder, session, press, type, count } = await opened(t, fivePages);
+  const { root, folder, session, press, count } = await opened(t, fivePages);
   const other = join(folder, 'other');
   await cp(root, other, { recursive: true });
 

@@ -8,6 +8,7 @@ import { messages } from './messages';
 
 type Props = Pick<PluginWorkspacePanelProps, 'theme' | 'workspaceId'> & { all: boolean };
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function BridgePanel({ theme, workspaceId, all }: Props) {
   const { t } = useTranslation(messages);
   const read = useRpc(bridgeCards);
@@ -107,6 +108,7 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
       <View testID={`bridge-time-${entry.slug}`} style={{ width: 84 }}>
         <Text style={{ color: '#f0787b', fontSize: 20, lineHeight: 24, fontWeight: '600' }}>
           {quietParts(entry.quietMinutes ?? 0).map((part, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts have no state and are drawn anew from the minutes
             <Text key={index}>
               {part.count}
               <Text style={{ fontSize: 12, fontWeight: '400' }}>{part.unit}</Text>
@@ -201,7 +203,10 @@ export function BridgePanel({ theme, workspaceId, all }: Props) {
                     key={entry.projectKey + entry.workflow + entry.slug}
                     testID={`bridge-problem-${entry.slug}`}
                     style={{ ...muted, color: colors.statusWarning }}
-                  >{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${problemLine(entry.waitingProblem!)}`}</Text>
+                  >{`${entry.workflow}/${entry.slug} · ${say('bridgeWaitingFieldProblem')} · ${
+                    // biome-ignore lint/style/noNonNullAssertion: `problems` holds only cards with a waitingProblem
+                    problemLine(entry.waitingProblem!)
+                  }`}</Text>
                 ))}
                 {unknowns.map(entry => (
                   <Text key={entry.projectKey + entry.workflow + entry.slug} style={muted}>

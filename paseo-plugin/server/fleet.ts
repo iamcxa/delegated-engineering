@@ -196,6 +196,7 @@ export class FleetCommand {
     return read;
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   private async command(only: Section, root?: string): Promise<FleetRead> {
     const args = ['fleet', 'status', '--json', '--only', only, ...(root ? ['--root', root] : [])];
     const failed = (why: Failure['why'], more: Pick<Failure, 'exit' | 'detail' | 'stderr'> = {}) => ({

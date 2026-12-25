@@ -167,6 +167,7 @@ async function checkPressed(page, check, out, label) {
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export async function walkPanel({ browser, check, out }) {
   if (out) await mkdir(out, { recursive: true });
   for (const locale of ['zh-TW', 'en-US']) {

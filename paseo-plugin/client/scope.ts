@@ -45,6 +45,7 @@ export function agentLookup(
  * the first lookups have settled; an agent not yet looked up after that is simply left out. `inScope` takes the key of an agent; a job
  * with no agent (no key) is in All only.
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function scheduleScope({
   choice,
   archived,

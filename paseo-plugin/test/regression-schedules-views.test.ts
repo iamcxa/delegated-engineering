@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { compileFunction } from 'node:vm';
@@ -37,6 +35,7 @@ test('behaviour 1 guard: Activity recent contract is still registered by the plu
 
 // The tests below render the whole panel, which exists on the revision before Schedules,
 // so there they fail on the missing behaviour and not on a missing module.
+// biome-ignore lint/suspicious/noExplicitAny: reads any React element tree
 type Node = { type: unknown; props: Record<string, any> };
 const MINUTE = 60_000;
 const first = 'synthetic-target-first';
@@ -199,6 +198,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     host: { id: 'preview', label: 'Preview' },
     navigation: { openAgent() {} },
   });
+  // biome-ignore lint/suspicious/noExplicitAny: reads any React element tree
   function expand(node: any, path: string): any {
     if (Array.isArray(node)) return node.map((child, index) => expand(child, `${path}.${child?.key ?? index}`));
     if (!node || typeof node !== 'object' || !('props' in node)) return node;
@@ -213,6 +213,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     return result;
   }
   const render = () => expand(root, 'root');
+  // biome-ignore lint/suspicious/noExplicitAny: reads any React element tree
   const find = (node: any, matches: (element: Node) => boolean): Node[] =>
     Array.isArray(node)
       ? node.flatMap(child => find(child, matches))
@@ -225,6 +226,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     assert.ok(element, `Expected ${id}`);
     return element;
   };
+  // biome-ignore lint/suspicious/noExplicitAny: reads any React element tree
   const words = (node: any): string =>
     Array.isArray(node)
       ? node.map(words).join('')

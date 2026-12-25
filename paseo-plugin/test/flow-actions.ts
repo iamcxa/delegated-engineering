@@ -2,6 +2,7 @@ import type { FlowAction } from '../../workflow-core/writer/actions.mjs';
 import type actions from '../../workflow-core/writer/actions.json';
 
 type Fields<A> = {
+  // biome-ignore lint/complexity/noBannedTypes: `{} extends Pick<A, K>` is how a type asks whether K is optional
   [K in Exclude<keyof A, 'kind'> & string]-?: {} extends Pick<A, K> ? `${K}?` : K;
 }[Exclude<keyof A, 'kind'> & string];
 

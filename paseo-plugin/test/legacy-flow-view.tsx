@@ -1,20 +1,22 @@
 // Frozen v5 client fixture for compatibility checks of the v5 RPC. Never imported by a plugin entry.
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 import type { ReactNode } from 'react';
-import { type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
+import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { FlowReadResult, FlowWorkflow } from '../shared/flow.ts';
 import { boardOf, flowHasName, flowName, flowSummary, pageOf } from '../shared/workflow-core/model.ts';
-import { FlowSession } from '../shared/workflow-core/session.ts';
+import type { FlowSession } from '../shared/workflow-core/session.ts';
 import { tokensOf, viewerOf } from '../shared/workflow-core/viewer.tsx';
 
 type PluginTheme = PluginWorkspacePanelProps['theme'];
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 export function FlowView({ theme, session }: { theme: PluginTheme; session: FlowSession }) {
   const t = tokensOf(theme.colors);
   const view = viewerOf({
     t,
     session,
+    // biome-ignore lint/correctness/noComponentHookFactories: only passes its values on and holds no state
     Icon: ({ name, size, color }) => <Icon name={name} size={size} color={color} />,
   });
   const read = session.read as FlowReadResult | undefined;
@@ -33,8 +35,6 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
     hint,
     icon,
     iconBtn,
-    input,
-    legend,
     line,
     link,
     mono,
@@ -566,7 +566,10 @@ export function FlowView({ theme, session }: { theme: PluginTheme; session: Flow
               })}
               {laid.lines.map((item, index) => (
                 <View
-                  key={`ol${index}`}
+                  key={`ol${
+                    // biome-ignore lint/suspicious/noArrayIndexKey: the lines have no state and are drawn anew each time
+                    index
+                  }`}
                   pointerEvents="none"
                   style={{ ...abs, left: item.at[0], top: item.at[1], backgroundColor: t.bg, paddingHorizontal: 4 }}
                 >

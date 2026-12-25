@@ -18,7 +18,7 @@ async function setup(t: Parameters<typeof scratch>[0]) {
 }
 
 test('a draft gives the bytes of the same commands run separately', async t => {
-  const { root, tool, original } = await setup(t);
+  const { root, original } = await setup(t);
   const other = join(root, '..', 'other');
   await mkdir(other);
   de(other, 'add', 'release');

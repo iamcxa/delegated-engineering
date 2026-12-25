@@ -135,6 +135,7 @@ export class FlowTool {
   async tool(): Promise<{ de: string } | { why: 'absent' | 'unusable' | 'list' | 'copies' | 'unsure' }> {
     let folder: string;
     try {
+      // biome-ignore lint/suspicious/noAssignInExpressions: keeps the first lookup for later calls
       folder = await (this.folder ??= this.pluginFolder());
     } catch (error) {
       this.folder = undefined;
@@ -231,6 +232,7 @@ export class FlowTool {
   }
 
   save(root: string, changes: FlowAction[], digests: Record<string, string>) {
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
     return this.inTurn(root, async () => {
       const workflows = [...new Set(changes.map(change => change.workflow))];
       const paths = workflows.map(workflow => `docs/${workflow}/README.md`);

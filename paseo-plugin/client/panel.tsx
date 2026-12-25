@@ -233,6 +233,7 @@ export function WatcherPanel(props: PluginWorkspacePanelProps) {
   return <WorkspacePanel key={JSON.stringify([props.host.id, props.workspaceId])} {...props} />;
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
 function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
   const colors = theme.colors;
   const padding = layout.compact ? 12 : 16;
@@ -336,6 +337,7 @@ function WorkspacePanel({ theme, layout, workspaceId, host, navigation }: Plugin
   type PointerInput = { nativeEvent?: object };
   const touchPointer = (event?: PointerInput) =>
     (event?.nativeEvent as { pointerType?: string } | undefined)?.pointerType === 'touch';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closeHealth only calls state setters, so an old copy does the same
   useEffect(() => {
     if (Platform.OS !== 'web' || !healthPinned) return;
     const outside = (event: { target: unknown }) => {
