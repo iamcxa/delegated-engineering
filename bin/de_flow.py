@@ -267,6 +267,7 @@ def indent_of(line):
     return len(lead)
 
 
+# see docs/adr/0012-workflow-pages-carry-github-actions-style-keys.md
 def read_block(rows, at):
     """The map or list that starts at rows[at], and the first row after it."""
     indent, listed = rows[at][0], rows[at][1].startswith("- ")
