@@ -1,5 +1,6 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { scopeRequest } from './recent.ts';
 
 export const cardReadCauses = ['read', 'containment', 'size', 'parse', 'missing'] as const;
 export const waitingProblemCauses = [
@@ -35,7 +36,7 @@ export type BridgeCard = z.infer<typeof bridgeCard>;
 
 export const bridgeCards = defineRpc({
   name: 'bridge.cards',
-  input: z.strictObject({ workspaceId: z.string().min(1).max(200), all: z.boolean().optional() }),
+  input: scopeRequest,
   output: z.object({
     state: z.enum(['found', 'not-adopted', 'no-workspace']),
     cards: z.array(bridgeCard),

@@ -11,6 +11,8 @@ export const catalog = z.array(
   }),
 );
 
+export const scopeRequest = z.strictObject({ workspaceId: z.string().min(1).max(200), all: z.boolean().optional() });
+
 export const health = z.object({
   state: z.enum(['complete', 'missing', 'unreadable']),
   finished: z.string().optional(),
