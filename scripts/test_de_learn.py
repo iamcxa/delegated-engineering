@@ -263,6 +263,11 @@ class Progress(unittest.TestCase):
             de_learn.learn(ROOT, [], "progress")
         cleaned.assert_called_once()
 
+    def test_a_question_a_later_run_dropped_is_not_retired_as_no_choice(self):
+        dropped = {"type": "run.start", "ws": "first", "by": "asker", "ts": self.at.isoformat()}
+        de_learn.resolve_progress(self.cards, self.cards, [self.ask, dropped], self.at + timedelta(days=8))
+        self.assertNotIn(("status", "--set", "change", "verdict=REJECTED"), self.state_calls())
+
     def test_the_captains_words_on_a_declined_choice_stay_on_the_card(self):
         answer = {**self.ask, "type": "question.answer", "choice": "B", "words": "revisit after the release"}
         de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
