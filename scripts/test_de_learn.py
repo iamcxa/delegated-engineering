@@ -404,7 +404,11 @@ class Progress(unittest.TestCase):
         self.assertIsNotNone(de_learn.PROGRESS_DECISION.search(self.card.read_text()))
 
     def test_only_settled_askers_at_rest_are_archived(self):
-        def card(name, status, workspace):
+        events = []
+
+        def card(name, status, workspace, asked_for=None):
+            slug = asked_for or name.rpartition("/")[2]
+            events.append({**self.ask, "ws": workspace, "by": workspace, "raisedBy": f"learn/{slug}"})
             file = self.cards / f"{name}.md"
             file.parent.mkdir(exist_ok=True)
             file.write_text(self.recorded.replace("status: proposed", f"status: {status}")
@@ -418,12 +422,13 @@ class Progress(unittest.TestCase):
         card("own", "trial", "mine")
         card("gone", "trial", "unlisted")
         card("stuck", "trial", "refused")
+        card("forged", "trial", "someone-elses", asked_for="another")
         archived = []
 
         def respond(root, *args, env=None):
             if args[1:3] == ("workspace", "ls"):
                 return json.dumps([{"workspaceId": name} for name in
-                                   ("open", "declined", "adopted", "working", "mine", "refused")])
+                                   ("open", "declined", "adopted", "working", "mine", "refused", "someone-elses")])
             if args[3] == "refused":
                 raise ValueError("refused")
             archived.append(args[3])
@@ -432,7 +437,7 @@ class Progress(unittest.TestCase):
         self.agent.side_effect = lambda root, agent: {"Status": "running" if agent == "working" else "idle"}
         with patch.object(de_learn, "read_command", side_effect=respond), \
              patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "mine"}):
-            de_learn.archive_askers(self.cards, self.cards)
+            de_learn.archive_askers(self.cards, self.cards, events)
         self.assertEqual(sorted(archived), ["adopted", "declined"])
 
     def test_a_recorded_answer_is_applied_without_looking_for_its_agent(self):

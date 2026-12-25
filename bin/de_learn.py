@@ -117,6 +117,16 @@ def question_events(events, workspace, question, asked):
     return ask, answer
 
 
+def own_ask(events, slug, recorded):
+    """The ask and answer behind a card's section, only when this proposal's asker asked it."""
+    workspace, question, asked, asker = recorded.groups()
+    ask, answer = question_events(events, workspace, question, asked)
+    # Card text proves nothing, and another agent may hold the same workspace, number and time.
+    if ask is None or (ask.get("raisedBy"), ask.get("by")) != (f"learn/{slug}", asker):
+        return None, None
+    return ask, answer
+
+
 def agent_details(root, agent):
     """What Paseo knows of an agent that can still be handed an answer, else None."""
     try:
@@ -248,9 +258,8 @@ def resolve_proposal(root, card, slug, events, now):
     if not recorded:
         return
     workspace, question, asked, asker = recorded.groups()
-    ask, answer = question_events(events, workspace, question, asked)
-    # Another proposal or agent may hold the same workspace, number and time.
-    if ask is None or (ask.get("raisedBy"), ask.get("by")) != (f"learn/{slug}", asker):
+    ask, answer = own_ask(events, slug, recorded)
+    if ask is None:
         print(f"{slug}: {workspace}/{question} missing from the Progress record")
         return
     choice = answer["choice"] if answer else None
@@ -310,7 +319,7 @@ def resolve_progress(root, cards, events, now):
         raise ValueError(f"proposals not applied: {', '.join(failed)}")
 
 
-def archive_askers(root, cards):
+def archive_askers(root, cards, events):
     """Archive the workspace of each asker whose question is settled. A refusal fails no card."""
     from learn import field, front
 
@@ -319,8 +328,10 @@ def archive_askers(root, cards):
         for card in cards.glob(pattern):
             if not card.resolve().is_relative_to(cards.resolve()):
                 continue
+            slug = card.parent.name if card.name == "index.md" else card.stem
             recorded = PROGRESS_DECISION.search(card.read_text(errors="replace"))
-            if recorded and (pattern.startswith("_archive") or field(front(card), "status") != "proposed"):
+            if (recorded and own_ask(events, slug, recorded)[0]
+                    and (pattern.startswith("_archive") or field(front(card), "status") != "proposed")):
                 settled.add((recorded[1], recorded[4]))
     settled = {pair for pair in settled if pair[0] != os.environ.get("PASEO_WORKSPACE_ID")}
     if not settled:
@@ -478,8 +489,9 @@ def learn(package, args, action):
         if options.ask:
             ask_progress(package, root, cards, state_root, options, progress, now)
         else:
+            events = events_at(progress_file(root, state_root))
             try:
-                resolve_progress(root, cards, events_at(progress_file(root, state_root)), now)
+                resolve_progress(root, cards, events, now)
             finally:
-                archive_askers(root, cards)
+                archive_askers(root, cards, events)
     return 0
