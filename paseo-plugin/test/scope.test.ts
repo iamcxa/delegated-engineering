@@ -9,16 +9,36 @@ const key = (id: string) => 'local/' + id;
 const found = (workspaceId: string, archived = false): Lookup => ({ state: 'found', workspaceId, archived });
 const projects: Record<string, string> = { A1: 'proj-a', A2: 'proj-a', B: 'proj-b' };
 const lookups = new Map<string, Lookup>([
-  [host + '/a1', found('A1')], [host + '/a2', found('A2')], [host + '/b', found('B')], [host + '/a1-old', found('A1', true)],
-  [host + '/gone', { state: 'unknown' }], [host + '/broken', { state: 'failed' }],
+  [host + '/a1', found('A1')],
+  [host + '/a2', found('A2')],
+  [host + '/b', found('B')],
+  [host + '/a1-old', found('A1', true)],
+  [host + '/gone', { state: 'unknown' }],
+  [host + '/broken', { state: 'failed' }],
 ]);
 const agents = ['a1', 'a2', 'b', 'a1-old', 'gone', 'broken'].map(agent);
-const inScoped = (result: ReturnType<typeof scheduleScope>) => agents.filter(a => result.inScope(key(a.id))).map(a => key(a.id));
-const ask = (choice: 'workspace' | 'repo' | 'all', archived = false, more: Partial<Parameters<typeof scheduleScope>[0]> = {}) => scheduleScope({
-  choice, archived, agents, currentHost: host, hosts, lookups, ready: true, workspaceId: 'A1', projectOf: id => projects[id], panelProject: 'proj-a', ...more,
-});
+const inScoped = (result: ReturnType<typeof scheduleScope>) =>
+  agents.filter(a => result.inScope(key(a.id))).map(a => key(a.id));
+const ask = (
+  choice: 'workspace' | 'repo' | 'all',
+  archived = false,
+  more: Partial<Parameters<typeof scheduleScope>[0]> = {},
+) =>
+  scheduleScope({
+    choice,
+    archived,
+    agents,
+    currentHost: host,
+    hosts,
+    lookups,
+    ready: true,
+    workspaceId: 'A1',
+    projectOf: id => projects[id],
+    panelProject: 'proj-a',
+    ...more,
+  });
 
-test('membership is each agent\'s own workspace; unresolved agents are in no workspace and stay under All', () => {
+test("membership is each agent's own workspace; unresolved agents are in no workspace and stay under All", () => {
   // Blocks: placing an agent by folder, or putting an unknown or failed lookup into a workspace or repo.
   assert.deepEqual(inScoped(ask('workspace')), [key('a1')]);
   assert.deepEqual(inScoped(ask('workspace', true)), [key('a1'), key('a1-old')]);
@@ -49,9 +69,23 @@ test('a schedule follows its target agent, and a job that starts a new agent is 
 
 test('the exact-ID read is classified: only an agent with its own id and a workspace is found', () => {
   // Blocks: placing an agent by a read that returned nothing, another agent, or no workspace; or losing its archived state.
-  assert.deepEqual(classifyAgent('a', { id: 'a', workspaceId: 'W', archivedAt: null }), { state: 'found', workspaceId: 'W', archived: false });
-  assert.deepEqual(classifyAgent('a', { id: 'a', workspaceId: 'W', archivedAt: '2026-12-01T00:00:00Z' }), { state: 'found', workspaceId: 'W', archived: true });
-  for (const read of [null, undefined, { id: 'other', workspaceId: 'W' }, { id: 'a', workspaceId: null }, { id: 'a' }]) {
+  assert.deepEqual(classifyAgent('a', { id: 'a', workspaceId: 'W', archivedAt: null }), {
+    state: 'found',
+    workspaceId: 'W',
+    archived: false,
+  });
+  assert.deepEqual(classifyAgent('a', { id: 'a', workspaceId: 'W', archivedAt: '2026-12-01T00:00:00Z' }), {
+    state: 'found',
+    workspaceId: 'W',
+    archived: true,
+  });
+  for (const read of [
+    null,
+    undefined,
+    { id: 'other', workspaceId: 'W' },
+    { id: 'a', workspaceId: null },
+    { id: 'a' },
+  ]) {
     assert.deepEqual(classifyAgent('a', read), { state: 'unknown' });
   }
 });

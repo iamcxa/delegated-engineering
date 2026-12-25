@@ -30,12 +30,13 @@ export class Membership {
     do {
       const list = await this.paseo.workspaces.list({
         filter: workspaceId ? { idPrefix: workspaceId } : undefined,
-        includeBackground: true, page: { limit: 200, cursor },
+        includeBackground: true,
+        page: { limit: 200, cursor },
       });
       for (const ws of list.entries) {
         if ((!workspaceId || ws.id === workspaceId) && ws.projectRootPath) roots.add(ws.projectRootPath);
       }
-      cursor = list.pageInfo?.hasMore ? list.pageInfo.nextCursor ?? undefined : undefined;
+      cursor = list.pageInfo?.hasMore ? (list.pageInfo.nextCursor ?? undefined) : undefined;
     } while (cursor);
     return [...roots].sort().map(root => ({ root, key: createHash('sha256').update(root).digest('hex') }));
   }
