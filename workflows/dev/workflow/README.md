@@ -142,7 +142,7 @@ The first officer sends the task's builder to make each piece on its own branch 
 
 A failed check blocks the piece, whatever rule 1 of the review workflow page's "Rules of a round" says about notes.
 
-When the earlier piece changes or merges, have the builder bring the later piece up to date. Repeat all three checks, and its review if that had passed, on its new exact head. Stay in `review` between pieces that pass. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
+When the piece it starts from changes or merges, have the builder bring the later piece up to date. Repeat all three checks, and its review if that had passed, on its new exact head. Stay in `review` between pieces that pass. Record each pass on its review card. Only a return through `verify` needs another verify report and `de check walk` on the piece. Repeat the three checks there and carry forward the whole's `Walk run:` lines with their original commits.
 
 **For every pull request**, the first officer opens its review with `delegated-engineering:review` after verification and waits for its verdict. For a piece, the review page's `review` stage says what the reviewer is given and reads. A finding to fix puts the task back in `build`, including when the pull request is a piece.
 

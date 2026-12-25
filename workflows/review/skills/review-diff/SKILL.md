@@ -8,7 +8,7 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:review-diff`
 
-For `whole`, there is no pull request yet: in step 1 confirm that the named commit is the branch head, and in step 2 read `git diff <base>...<commit>`. When the whole comes back repaired, check the repairs only, as **Before a cut** in the development page's [verify stage](../../../dev/workflow/README.md#verify) says. For `piece <n>`, unless the brief says it is read in full, compare the head with the `Checked whole:` commit and read only what the [review stage](../../workflow/README.md#review) names for a piece, in place of the whole change in steps 2 and 3; the private-matter check in step 3 still covers all of it. Without either instruction, follow every step below.
+For `whole`, follow **Before a cut** in the development page's [verify stage](../../../dev/workflow/README.md#verify) from the first look on. There is no pull request yet: in step 1 confirm that the named commit is the branch head, and in step 2 read `git diff <base>...<commit>`. When the whole comes back repaired, check the repairs only. For `piece <n>`, unless the brief says it is read in full, compare the head with the `Checked whole:` commit and read only what the [review stage](../../workflow/README.md#review) names for a piece, in place of the whole change in steps 2 and 3; the private-matter check in step 3 still covers all of it. Without either instruction, follow every step below.
 
 1. Confirm the head you were given is the pull request's head now; if it moved, say so and stop.
 2. Read the whole change (`gh pr diff <n>`) and the files around it that it depends on. Do not read the author's summary first.
