@@ -1656,11 +1656,12 @@ WORKTREES = {}  # one pass's answers, so each entry of a long-lived process clea
 
 def registered_worktrees(root):
     """Real paths of the worktrees git lists for the project root, the main checkout first; none when git cannot say."""
-    if root not in WORKTREES:
+    found = WORKTREES.get(root)
+    if found is None:
         rc, out, _ = run_in(root, ["git", "-c", "core.fsmonitor=false", "-C", root, "worktree", "list", "--porcelain"])
-        WORKTREES[root] = [] if rc != 0 else [os.path.realpath(line[9:]) for line in out.splitlines()
-                                              if line.startswith("worktree ")]
-    return WORKTREES[root]
+        found = WORKTREES[root] = [] if rc != 0 else [os.path.realpath(line[9:]) for line in out.splitlines()
+                                                      if line.startswith("worktree ")]
+    return found
 
 
 def card_worktree(root, rel, trees):

@@ -118,7 +118,7 @@ an install run from inside a Paseo workspace fills it from `PASEO_WORKSPACE_ID` 
 with no key gets nothing written, and `alerts.log` says so once a day:
 
 - a stopped card whose owner cannot be found (the card names an `owner` and no live agent is labelled `seat=<owner>`
-  inside the project), or whose delivered notice has no valid `acted` record after `unacted_minutes` (project setting,
+  in the project or a linked worktree of it), or whose delivered notice has no valid `acted` record after `unacted_minutes` (project setting,
   default 60), becomes a blocked ticket naming the card, stage, quiet time and owner;
 - a council card with `verdict: his`, no `applied_to` becomes a question; only a ruling `decided` within two days is newly filed, and a filed
   question stays until the card is applied or he answers it;
