@@ -1,0 +1,93 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "root": true,
+  "files": {
+    "includes": [
+      "**/*.ts",
+      "**/*.tsx",
+      "**/*.js",
+      "**/*.mjs",
+      "!shared/editor.mjs",
+      "!shared/skill-metadata.mjs",
+      "!shared/workflow-core"
+    ]
+  },
+  "assist": { "enabled": false },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
+  "javascript": { "formatter": { "quoteStyle": "single", "arrowParentheses": "asNeeded" } },
+  "linter": {
+    "domains": { "react": "recommended", "project": "recommended", "test": "recommended" },
+    "rules": {
+      "preset": "recommended",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["index.client.tsx", "client/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*", "**/server/**", "@getpaseo/plugin/server", "@getpaseo/client", "@getpaseo/protocol"],
+                    "message": "The screen has no Node.js and no server code; ask the server through a call defined in shared/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["index.server.ts", "server/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["react", "react-native", "**/client/**", "@getpaseo/plugin/client", "@getpaseo/client", "@getpaseo/protocol"],
+                    "message": "An installed copy has no development packages; take Paseo's types from @getpaseo/plugin/server."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["shared/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*", "react", "react-native", "**/client/**", "**/server/**", "@getpaseo/plugin/client", "@getpaseo/plugin/server", "@getpaseo/client", "@getpaseo/protocol"],
+                    "message": "Both the screen and the server load shared/, so it holds only what runs in both."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["test/**"],
+      "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
+    }
+  ]
+}
