@@ -200,7 +200,7 @@ def proposal_digest(root, card, slug, reason=""):
         # A heading the command made ends the card; in an older section only the reason is its own.
         own = re.escape(reason)
         body = re.sub(rf"(?m)\n\n## Proposal exit\n\n{own}\s*\Z|\n\n{own}$", "", body, count=1)
-    text = json.dumps([rows[0]["title"], *filter(str.strip, body.splitlines())])
+    text = json.dumps([rows[0]["title"], *filter(None, map(str.rstrip, body.splitlines()))])
     return hashlib.sha256(text.encode()).hexdigest()
 
 

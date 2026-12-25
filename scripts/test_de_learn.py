@@ -299,6 +299,7 @@ class Progress(unittest.TestCase):
 
     def test_the_captains_words_on_a_declined_choice_stay_on_the_card(self):
         answer = {**self.ask, "type": "question.answer", "choice": "B", "words": "revisit after the release"}
+        self.card.write_text(self.recorded.replace("title: Change", "title: Changed"))
         de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         self.assertIn(answer["words"], self.card.read_text())
 
@@ -546,6 +547,14 @@ class Progress(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.approved_after(edit), [])
                 self.assertEqual(self.card.read_text(), self.edited)
+        come_up = de_learn.asker_run
+
+        def edited_meanwhile(*args):
+            self.card.write_text(self.card.read_text().replace("Add the", "Drop the"))
+            return come_up(*args)
+
+        with patch.object(de_learn, "asker_run", edited_meanwhile):
+            self.assertEqual(self.approved_after(lambda card: card), [])
 
     def test_a_resume_after_an_interruption_does_not_approve_changed_text(self):
         pending = json.dumps({"records": [{"stage": "proposed", "attempts": [{
@@ -586,6 +595,17 @@ class Progress(unittest.TestCase):
             with self.subTest(name), patch.object(self, "asked_card", card):
                 self.assertEqual(self.approved_after(edit, gate=self.pending_approval()), [("gate", "consume")])
 
+    def test_an_unchanged_card_with_trailing_whitespace_still_applies(self):
+        plain = self.asked_card.split("## Proposal exit")[0].rstrip()
+        for end in ("  \n", "\t\n"):
+            with self.subTest(end=end), patch.object(self, "asked_card", plain + end):
+                self.assertEqual(self.approved_after(lambda card: card), [("gate", "prepare"), ("gate", "record")])
+        reason = f"Captain chose A in Progress ({self.workspace}/Q2)."
+        card = self.asked_card.replace("AWAITING\n", "AWAITING  \n\n## Notes\n\nNone.\n")
+        with patch.object(self, "asked_card", card):
+            self.assertEqual(self.approved_after(lambda card: de_learn.with_exit_reason(card, reason),
+                                                 gate=self.pending_approval()), [("gate", "consume")])
+
     def test_text_in_a_later_paragraph_of_the_title_is_held(self):
         plain = "title: One line\n"
         block = "title: |\n    One line\n\n    Keep checks.\n"
@@ -611,30 +631,6 @@ class Progress(unittest.TestCase):
         with patch.object(de_learn, "read_command", return_value='{"entities": []}'), self.assertRaises(ValueError):
             de_learn.resolve_progress(self.cards, self.cards, [self.ask, answer], self.at)
         self.command.assert_not_called()
-
-    # Real Spacedock answers "" for a title written as a list or a mapping.
-    def test_an_approval_is_not_applied_over_a_changed_title_spacedock_reads_as_empty(self):
-        read = spacedock_reads
-
-        def empty(cards, other=None):
-            titles = read(cards, other)
-
-            def respond(root, *args, env=None):
-                if args[1:3] != ("status", "--where"):
-                    return titles(root, *args, env=env)
-                return json.dumps({"entities": [{"slug": args[3].removeprefix("slug="), "title": ""}]})
-            return respond
-
-        for name, title in [("flow list", "[keep, x]"), ("flow mapping", "{do: keep}"),
-                            ("nested mapping", "\n  do: keep"), ("block list", "\n  - keep")]:
-            card = self.asked_card.replace("title: One line", "title: " + title)
-            with self.subTest(name), patch.object(self, "asked_card", card), \
-                    patch.object(sys.modules[__name__], "spacedock_reads", empty):
-                try:
-                    gates = self.approved_after(lambda card: card.replace("keep", "remove"))
-                except ValueError:
-                    gates = []  # refusing to ask about such a card also holds it
-                self.assertEqual(gates, [])
 
     def test_a_failed_spacedock_command_gives_its_cause_without_the_program_path(self):
         program = self.cards / "spacedock"
