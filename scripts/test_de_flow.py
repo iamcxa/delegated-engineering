@@ -1529,7 +1529,20 @@ class FlowPageKeys(unittest.TestCase):
             root = self.project(callee=CALLEE.replace(key, other))
             self.assertEqual(self.check(root, "inspect"), (1, 1), other)
 
-    def test_the_write_commands_leave_the_blocks_as_they_were(self):
+    def test_a_schedule_entry_with_only_a_cron_is_named_by_it(self):
+        callee = (CALLEE.replace("  workflow_dispatch: {}\n",
+                                 '  workflow_dispatch: {}\n  schedule:\n    - cron: "0 9 * * 1"\n')
+                  .replace('"person"]', '"person", "outside: 0 9 * * 1"]'))
+        self.assertEqual(self.check(self.project(callee=callee), "inspect"), (0, 1))
+
+    def test_openers_quotes_a_name_that_would_not_read_as_text(self):
+        root = self.project()
+        self.ok(root, "flow", "openers", "inspect", "--from", "true/scope", "--from", "2fa/scope")
+        self.assertEqual(stages(root, "inspect")["on"]["workflow_call"]["from"],
+                         [{"flow": "true", "step": "scope"}, {"flow": "2fa", "step": "scope"}])
+        self.assertEqual(run_bare(root, "flow", "check", "inspect").stdout.count("disagree"), 0)
+
+    def test_the_write_commands_keep_the_blocks_and_io_updates_them(self):
         root = self.project(passing("title", "pr"))
         self.ok(root, "flow", "stage", "add", "release", "check", "--after", "build")
         self.ok(root, "flow", "loop", "release", "review", "--back-to", "build", "--rounds", "2")
@@ -1539,7 +1552,19 @@ class FlowPageKeys(unittest.TestCase):
         self.assertEqual((review["with"], review["rounds"], review["wait"]),
                          ({"title": "card title", "pr": "card pr"}, 2, True))
         flow = stages(root, "inspect")
-        self.assertEqual((flow["output-hands-back"], flow["outputs"]["description"]), ("a note", "a report"))
+        self.assertEqual((flow["output-hands-back"], flow["outputs"]["description"]), ("a note", "a note"))
+
+    def test_io_and_openers_on_shipped_pages_leave_check_clean(self):
+        root = self.scratch()
+        for page in ROOT.glob("docs/*/README.md"):
+            (root / "docs" / page.parent.name).mkdir(parents=True)
+            shutil.copy(page, self.page(root, page.parent.name))
+        for args in (("flow", "io", "plan", "--results", "PASSED,DROPPED"),
+                     ("flow", "openers", "plan", "--from", "person"),
+                     ("flow", "io", "learn", "--carries", "title,rests_on")):
+            self.ok(root, *args)
+            result = run_bare(root, "flow", "check", args[2])
+            self.assertEqual((result.returncode, result.stdout), (0, "ok\n"), args)
 
 
 class FlowStageFields(unittest.TestCase):

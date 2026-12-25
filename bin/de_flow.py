@@ -73,7 +73,11 @@ stage stores, and their clauses in the stage's section.
 The io command sets each field it is given and leaves the others. --carries: the card fields a new
 card must have. --from, once per opener: <workflow>/<stage>, person, any, or "outside: <name>".
 --results: the result values a card can end with. --hands-back: what a card leaves when it ends.
---carries and --results take a comma list, "" for none.
+--carries and --results take a comma list, "" for none. Where the page also states on, inputs or
+outputs, io and openers write both forms: the line and the block. An opener or input that stays keeps
+its lines; removing an opener that has further settings or a comment inside it, or an input that has
+a comment inside it, is refused. Neither command adds a block the page does not have, or a
+results or description line to its outputs.
 
 The call command states a stage's whole hand-off each time: the stage opens a card in the --to
 workflow. With --wait it holds until that card ends and reads its result; without it, or with
@@ -91,7 +95,7 @@ Use --wait with --on for each answer and --with for each input, as for call.
 
 Use workflow-title to change the heading and any existing title field. purpose replaces the
 text beneath the heading (use --text "" to clear it). openers replaces the opener
-list and updates manual dispatch where the workflow has an on block.
+list, in input-from and in the on block where the page has one.
 Use result to add or redirect a label. Use --end for the terminal stage or --none to
 remove a named line. For a waiting call, use the receiver's result names.
 Use return-to to change a return destination while keeping its custom instructions.
@@ -141,8 +145,8 @@ The page keys description, load, on, inputs and outputs, and a stage's skills, s
 an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
 there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
 a block that does not read is refused like any other. Of these keys, set writes a stage's description
-and skills and call writes a stage's with; link, unlink and delete also update on.workflow_call.from. No command writes load, inputs, outputs, steps or a
-workflow's description.
+and skills and call writes a stage's with; link, unlink and delete also update on.workflow_call.from; io and openers update on, inputs,
+outputs.results and outputs.description. No command writes load, steps or a workflow's description.
 
 The commands that edit a page send its original text to the shared writer and prepare every
 changed page before replacing it. Writing needs Node.js 20.19.6 or later. The end field
@@ -1305,7 +1309,8 @@ def openers_of(on):
     out = [who if isinstance(who, str) else f"{who.get('flow')}/{who.get('step')}"
            for who in (listed if isinstance(listed, list) else []) if isinstance(who, (str, dict))]
     timed = on.get("schedule")
-    out += [f"outside: {who.get('name')}" for who in (timed if isinstance(timed, list) else []) if isinstance(who, dict)]
+    out += [f"outside: {who.get('cron') if who.get('name') is None else who['name']}"
+            for who in (timed if isinstance(timed, list) else []) if isinstance(who, dict)]
     return out + (["person"] if "workflow_dispatch" in on else [])
 
 

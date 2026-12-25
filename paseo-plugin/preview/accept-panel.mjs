@@ -1,5 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { part, openPart, editInstructions } from './step-controls.mjs';
 import { batch } from '../../workflow-core/dist/writer.mjs';
 
@@ -9,6 +10,14 @@ for (const id of ['plan', 'dev', 'learn', 'docs', 'council', 'review']) {
   pages[path] = await readFile(new URL('../../' + path, import.meta.url), 'utf8');
 }
 const bundle = await readFile(new URL('../shared/editor.mjs', import.meta.url), 'utf8');
+// What the first step of the Development page already lists; an import has to keep them.
+const scopeSkills = [
+  { name: 'delegated-engineering:read-adr' },
+  { name: 'delegated-engineering:decision-records' },
+  { name: 'delegated-engineering:design-align', if: 'a ui task' },
+];
+const skillPart = (f, name) =>
+  f.locator('.side [data-act=part][data-arg^="skill:"]').filter({ hasText: name }).getAttribute('data-arg');
 
 async function mount(
   browser,
@@ -162,7 +171,9 @@ async function checkPressed(page, check, out, label) {
   const zh = (await f.locator('html').getAttribute('lang')) === 'zh-Hant';
   check(
     !text.includes('rests_on') &&
-      text.includes(zh ? '標題、依據、預期的改變' : 'title, supporting evidence, expected change'),
+      (zh ? ['標題', '依據', '預期的改變'] : ['title', 'supporting evidence', 'expected change']).every(name =>
+        text.includes(name),
+      ),
     label + ' names the fields of a different hand-off in plain words',
   );
 }
@@ -572,12 +583,16 @@ export async function walkPanel({ browser, check, out }) {
           (await side.innerText()).includes('Review workflow'),
         'hand-off keeps target and wait',
       );
+      const given = await f
+        .locator('[data-give]')
+        .evaluateAll(fields => fields.map(el => [el.labels[0].firstChild.textContent, el.value]));
       prove(
         (await f.locator('#step-link').evaluate(el => el.labels[0].firstChild.textContent)) ===
           (zh ? '交給' : 'Handed to') &&
-          (await side.locator('.part-card').innerText()).includes(
-            zh ? '它會收到這一步的卡片，和它的 pull request' : "It receives this stage's card and its pull request",
-          ),
+          isDeepStrictEqual(given, [
+            [zh ? '新的卡會拿到（標題）' : 'What the new task gets (title)', "the task's title"],
+            [zh ? '新的卡會拿到（pull request）' : 'What the new task gets (pull request)', "the task's pull request"],
+          ]),
         'hand-off labels its destination and describes the card and pull request',
       );
       await capture(page, 'handed-off');
@@ -963,7 +978,7 @@ export async function walkPanel({ browser, check, out }) {
       'Review keeps the import text when switching parts',
     );
     await f.locator('.skill-import button').click();
-    await openPart(f, 'skill:0');
+    await openPart(f, await skillPart(f, 'sample-import'));
     check(
       (await f.locator('[data-when]').inputValue()) === 'Use on request.',
       'Review imports the first sentence into the skill condition',
@@ -974,8 +989,10 @@ export async function walkPanel({ browser, check, out }) {
     check(
       request.actions.length === 1 &&
         request.actions[0].kind === 'skills' &&
-        request.actions[0].skills[0].name === 'sample-import' &&
-        request.actions[0].skills[0].if === 'After approval' &&
+        isDeepStrictEqual(request.actions[0].skills, [
+          ...scopeSkills,
+          { name: 'sample-import', if: 'After approval' },
+        ]) &&
         !JSON.stringify(request).includes('Private sample text.'),
       'Review sends the skill and edited condition without the imported body',
     );
@@ -1197,12 +1214,12 @@ async function walkReviewFile(browser, check) {
       .locator('.skill-import input[type=file]')
       .setInputFiles({ name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from(text) });
     await f.locator('.skill-import button').click();
-    await part(f, 'skill:0').waitFor();
+    await skillPart(f, 'sample-file');
     await f.locator('[data-act=save]').click();
     const request = await page.evaluate(() => window.request);
-    const skill = request.actions[0].skills[0];
     check(
-      skill.name === 'sample-file' && skill.if === 'When needed.' && !JSON.stringify(request).includes('Example body.'),
+      isDeepStrictEqual(request.actions[0].skills, [...scopeSkills, { name: 'sample-file', if: 'When needed.' }]) &&
+        !JSON.stringify(request).includes('Example body.'),
       'Review imports a file and saves only the skill name and condition',
     );
   } finally {

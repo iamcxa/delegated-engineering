@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { batch } from '../../workflow-core/dist/writer.mjs';
 import { part, openPart } from './step-controls.mjs';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -290,13 +291,16 @@ async function checkStepDetails({ browser, locale, canEdit, editor, check, name 
     pages = { ...real };
   const passed = zh ? '通過' : 'Passed',
     rejected = zh ? '沒通過' : 'Rejected';
-  const change = (flow, pattern, text) => {
+  // The page's own block goes first: a second one would make the page unreadable.
+  const change = (flow, key, text) => {
     const path = 'docs/' + flow + '/README.md';
-    pages[path] = real[path].replace(pattern, text);
+    const rest = real[path].replace(new RegExp('^' + key + ':\\n(?: .*\\n)+', 'm'), '');
+    assert.notEqual(rest, real[path], path + ' has no ' + key + ' block');
+    pages[path] = rest.replace('stages:', text);
   };
   change(
     'plan',
-    'stages:',
+    'on',
     `on:
   workflow_dispatch: {}
   workflow_call:
@@ -323,7 +327,7 @@ stages:
       label: "${rejected}"`,
   );
   pages['docs/plan/README.md'] = pages['docs/plan/README.md'].replace(/^input-from:.*\n/m, '');
-  for (const target of ['review', 'council']) change(target, 'stages:', 'inputs:\n  topic: {}\nstages:');
+  for (const target of ['review', 'council']) change(target, 'inputs', 'inputs:\n  topic: {}\nstages:');
   const page = await mount(browser, { locale, theme: zh ? 'dark' : 'light', canEdit, editor, pages });
   const f = page.frameLocator('iframe'),
     side = f.locator('.side');

@@ -250,15 +250,15 @@ function updateHandOff(value, target, action) {
   const match = /^Open a card in .+? \(`([^`]+)`\)\./.exec(value);
   const lead = match && match[1] === target ? match[0] : "";
   const rest = value.slice(lead.length);
-  const [plain] = rest.split(/[\p{Quotation_Mark}\p{Ps}\p{Pe}\p{Pi}\p{Pf}ʼʻ՚*_~<>＜＞`]/u, 1);
+  const [plain2] = rest.split(/[\p{Quotation_Mark}\p{Ps}\p{Pe}\p{Pi}\p{Pf}ʼʻ՚*_~<>＜＞`]/u, 1);
   let found = false;
   const sentence = /(?:^|(?<=[.!?。！？]))([ \t]*)(?:Wait for its result\.|Do not wait for it\.)(?=$|[ \t]|(?!\p{Script=Latin})\p{L})/gu;
-  const note = plain.replace(sentence, (text, gap, start) => {
-    if (start + text.length === plain.length && plain !== rest) return text;
+  const note = plain2.replace(sentence, (text, gap, start) => {
+    if (start + text.length === plain2.length && plain2 !== rest) return text;
     if (action.none || found) return gap.slice(1);
     found = true;
     return gap + waitSentence(action.wait);
-  }) + rest.slice(plain.length);
+  }) + rest.slice(plain2.length);
   if (action.none) return lead ? { note: note.replace(/^ /, ""), detach: true } : { note };
   const opening = !lead || action.to === target ? lead : found ? handOffLead(action.to) : handOffSentence(action.to, action.wait);
   return { note: opening + note };
@@ -699,6 +699,63 @@ function blockEnd(rows, start, indent) {
   }
   return end;
 }
+var indentOf = (row) => row.length - row.trimStart().length;
+function commented(rows, first) {
+  const indent = indentOf(rows[first]);
+  const end = blockEnd(rows, first, indent);
+  const isComment = (row) => row.trimStart().startsWith("#");
+  if (rows.slice(first, end).some(isComment)) return true;
+  for (let i = end; i < rows.length; i++) {
+    if (!rows[i].trim()) continue;
+    if (!isComment(rows[i])) return false;
+    if (indentOf(rows[i]) > indent) return true;
+  }
+  return false;
+}
+var plain = (word) => /^[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i.test(word) ? word : JSON.stringify(word);
+var timer = (entry) => "outside: " + (entry.name ?? entry.cron);
+var quoted = (items) => "[" + items.map((item) => JSON.stringify(item)).join(", ") + "]";
+var sameItems = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+function children(rows, at) {
+  const end = blockEnd(rows, at, indentOf(rows[at]));
+  const nested = [];
+  for (let i = at + 1; i < end; i++)
+    if (rows[i].trim() && !rows[i].trimStart().startsWith("#")) nested.push(i);
+  const indent = nested.length ? indentOf(rows[nested[0]]) : indentOf(rows[at]) + 2;
+  return { end, pad: " ".repeat(indent), lines: nested.filter((i) => indentOf(rows[i]) === indent) };
+}
+var keyed = (rows, at, key) => children(rows, at).lines.find((i) => rows[i].trimStart().startsWith(key + ":"));
+function openKey(rows, at, key) {
+  let i = keyed(rows, at, key);
+  if (i === void 0) {
+    const { pad, end } = children(rows, at);
+    rows.splice(i = end, 0, pad + key + ":");
+  } else rows[i] = rows[i].replace(/: *\{\} *$/, ":");
+  return i;
+}
+function closeEmpty(rows, at, empty = " {}") {
+  if (rows[at].trimEnd().endsWith(":") && !children(rows, at).lines.length) rows[at] += empty;
+}
+function relist(rows, at, present, wanted, { lines, key = (entry) => entry, known = [] }) {
+  if (/^[^:]*: *\[/.test(rows[at])) {
+    rows[at] = rows[at].replace(/\[.*$/, () => quoted(wanted));
+    return;
+  }
+  const starts = children(rows, at).lines;
+  requireEdit(starts.length === present.length, "cannot locate list entries");
+  const missing = new Set(wanted);
+  const dropped = present.flatMap((entry, n) => missing.delete(key(entry)) ? [] : [[entry, starts[n]]]);
+  for (const [entry, first] of dropped.reverse()) {
+    requireEdit(
+      typeof entry !== "object" || Object.keys(entry).every((k) => known.includes(k)),
+      "the opener " + key(entry) + " has additional settings"
+    );
+    requireEdit(!commented(rows, first), "move the comment before removing " + key(entry), "comment");
+    rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
+  }
+  const { end, pad } = children(rows, at);
+  rows.splice(end, 0, ...[...missing].flatMap(lines).map((line) => pad + line));
+}
 var DocumentSet = class {
   constructor(pages) {
     this.pages = { ...pages };
@@ -750,6 +807,96 @@ var DocumentSet = class {
     const path = pathOf(action.workflow);
     this.pages[path] = write({ path, text: this.page(action.workflow), action });
   }
+  // A page may state these fields a second time in blocks (docs/adr/0012); `check` compares the two.
+  restate(workflow, action) {
+    const model = this.model(workflow);
+    const page = this.page(workflow);
+    const newline = page.includes("\r\n") ? "\r\n" : "\n";
+    const rows = page.split(newline);
+    const said = (field, key) => action[field] === void 0 ? void 0 : model[key];
+    const carries = said("carries", "input-carries"), from = said("from", "input-from"), results = said("results", "output-results"), handsBack = said("handsBack", "output-hands-back");
+    const block = (key, value, update) => {
+      if (value === void 0 || !model[key]) return;
+      const at = rows.findIndex((row) => row.startsWith(key + ":"));
+      rows[at] = rows[at].replace(/: *\{\} *$/, ":");
+      update(at);
+      closeEmpty(rows, at);
+    };
+    block("inputs", carries, (at) => {
+      for (const key of Object.keys(model.inputs)) {
+        if (carries.includes(key)) continue;
+        const first = keyed(rows, at, key);
+        requireEdit(!commented(rows, first), "move the comment before removing " + key, "comment");
+        rows.splice(first, blockEnd(rows, first, indentOf(rows[first])) - first);
+      }
+      for (const key of carries) {
+        if (Object.hasOwn(model.inputs, key)) continue;
+        const { end, pad } = children(rows, at);
+        rows.splice(end, 0, pad + key + ": {}");
+      }
+    });
+    block("on", from, (at) => {
+      const manual = keyed(rows, at, "workflow_dispatch");
+      if (from.includes("person") && manual === void 0)
+        rows.splice(at + 1, 0, children(rows, at).pad + "workflow_dispatch: {}");
+      else if (!from.includes("person") && manual !== void 0) {
+        requireEdit(!Object.keys(model.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
+        requireEdit(!commented(rows, manual), "move the comment before removing person", "comment");
+        rows.splice(manual, 1);
+      }
+      const calls = from.filter((who) => who !== "person" && !who.startsWith("outside: "));
+      const listed = model.on.workflow_call?.from ?? [];
+      requireEdit(Array.isArray(listed), "invalid workflow_call.from");
+      const caller = (entry) => typeof entry === "string" ? entry : entry.flow + "/" + entry.step;
+      if (!sameItems(listed.map(caller), calls)) {
+        const call = openKey(rows, at, "workflow_call");
+        const list = openKey(rows, call, "from");
+        relist(rows, list, listed, calls, {
+          key: caller,
+          known: ["flow", "step"],
+          lines: (who) => {
+            const [flow, step] = who.split("/");
+            return step ? ["- flow: " + plain(flow), "  step: " + plain(step)] : ["- " + plain(who)];
+          }
+        });
+        if (rows[list].trimEnd().endsWith(":") && !children(rows, list).lines.length) rows.splice(list, 1);
+        closeEmpty(rows, call);
+      }
+      const outside = from.filter((who) => who.startsWith("outside: "));
+      const timed = model.on.schedule ?? [];
+      requireEdit(Array.isArray(timed) && timed.every((entry) => typeof entry === "object"), "invalid on.schedule");
+      if (!sameItems(timed.map(timer), outside)) {
+        const list = openKey(rows, at, "schedule");
+        rows[list] = rows[list].replace(/: *\[ *\] *$/, ":");
+        relist(rows, list, timed, outside, {
+          key: timer,
+          known: ["name"],
+          lines: (who) => ["- name: " + JSON.stringify(who.slice("outside: ".length))]
+        });
+        if (!children(rows, list).lines.length) rows.splice(list, 1);
+      }
+    });
+    block("outputs", results ?? handsBack, (at) => {
+      const stated = (key, value) => value !== void 0 && Object.hasOwn(model.outputs, key);
+      const put = (key, text) => {
+        const i = keyed(rows, at, key);
+        requireEdit(blockEnd(rows, i, indentOf(rows[i])) === i + 1, "outputs." + key + " has additional settings");
+        rows[i] = rows[i].replace(/:.*$/, () => ": " + text);
+      };
+      if (stated("results", results)) {
+        const present = model.outputs.results;
+        if (!Array.isArray(present)) put("results", quoted(results));
+        else if (!sameItems(present, results)) {
+          const list = keyed(rows, at, "results");
+          relist(rows, list, present, results, { lines: (result) => ["- " + JSON.stringify(result)] });
+          closeEmpty(rows, list, " []");
+        }
+      }
+      if (stated("description", handsBack) && model.outputs.description !== handsBack)
+        put("description", JSON.stringify(handsBack));
+    });
+    this.pages[pathOf(workflow)] = rows.join(newline);
+  }
   opener(target, workflow, stage, admit) {
     const key = workflow + "/" + stage;
     const model = this.model(target);
@@ -758,7 +905,7 @@ var DocumentSet = class {
     const keys = listed.map((entry) => typeof entry === "string" ? entry : entry.flow + "/" + entry.step);
     const from = model["input-from"] ?? [
       ...keys,
-      ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name),
+      ...(model.on?.schedule ?? []).map(timer),
       ...model.on && Object.hasOwn(model.on, "workflow_dispatch") ? ["person"] : []
     ];
     const marker = "# de flow: inferred input-from";
@@ -768,7 +915,7 @@ var DocumentSet = class {
       this.field({ kind: "io", workflow: target, from: admit ? [...keep, key] : keep });
       if (!model["input-from"]) this.patch(target, /^input-from:/m, () => marker + " " + JSON.stringify(from) + "\ninput-from:");
       if (!admit && original.split(/\r?\n/).includes(marker + " " + JSON.stringify(keep))) {
-        const inferred = [...keys.filter((who) => who !== key), ...(model.on?.schedule ?? []).map((entry) => "outside: " + entry.name), ...model.on && "workflow_dispatch" in model.on ? ["person"] : []];
+        const inferred = [...keys.filter((who) => who !== key), ...(model.on?.schedule ?? []).map(timer), ...model.on && "workflow_dispatch" in model.on ? ["person"] : []];
         if (keep.every((who) => inferred.includes(who)) && inferred.every((who) => keep.includes(who))) {
           this.patch(target, /^# de flow: inferred input-from [^\n]*\ninput-from:[^\n]*\n/m, () => "");
         }
@@ -785,7 +932,7 @@ var DocumentSet = class {
     };
     const call = find(on, 0, /^  workflow_call:/);
     const openers = call < 0 ? -1 : find(call, 2, /^    from:/);
-    const pair = ["      - flow: " + workflow, "        step: " + stage];
+    const pair = ["      - flow: " + plain(workflow), "        step: " + plain(stage)];
     if (call < 0) {
       rows[on] = "on:";
       rows.splice(on + 1, 0, "  # de flow: inferred workflow_call", "  workflow_call:", "    from:", ...pair);
@@ -994,21 +1141,14 @@ var DocumentSet = class {
     }
     this.page(workflow);
     if (legacy.has(kind)) {
-      this.field(kind === "io" && action.from?.length === 0 ? { ...action, from: void 0 } : action);
+      const sent = kind === "io" && action.from?.length === 0 ? { ...action, from: void 0 } : action;
+      this.field(sent);
+      if (kind === "io") this.restate(workflow, sent);
       return;
     }
     if (kind === "openers") {
-      const before = this.model(workflow);
-      if (before.on) {
-        const has = Object.hasOwn(before.on, "workflow_dispatch"), want = action.from.includes("person");
-        if (want && !has) this.patch(workflow, /^on:(?: *\{\})? *$/m, () => "on:\n  workflow_dispatch: {}");
-        if (has && !want) {
-          requireEdit(!Object.keys(before.on.workflow_dispatch ?? {}).length, "this manual opener has additional settings");
-          if (Object.keys(before.on).length === 1) this.patch(workflow, /^on: *\n  workflow_dispatch: *\{\} *$/m, () => "on: {}");
-          else this.patch(workflow, /^  workflow_dispatch: *\{\} *\n/m, () => "");
-        }
-      }
       this.field({ ...action, kind: "io" });
+      this.restate(workflow, action);
       return;
     }
     if (kind === "workflow-title" || kind === "purpose") {
