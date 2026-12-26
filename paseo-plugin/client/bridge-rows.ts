@@ -6,5 +6,7 @@ export function unknownNote(unknown: WaitingUnknown | undefined, testID: string)
   return unknown ? { testID, whyKey: `bridgeWaitingWhy_${unknown.cause}`, detail: unknown.detail } : undefined;
 }
 
-export const rowUnknownNote = (card: { slug: string; waitingUnknown?: WaitingUnknown }) => unknownNote(card.waitingUnknown, `bridge-waiting-unknown-${card.slug}`);
-export const sourceUnknownNote = (missing: { waiting?: WaitingUnknown }) => unknownNote(missing.waiting, 'bridge-source-waiting-unknown');
+export const rowUnknownNote = (card: { slug: string; waitingUnknown?: WaitingUnknown }) =>
+  unknownNote(card.waitingUnknown, `bridge-waiting-unknown-${card.slug}`);
+export const sourceUnknownNote = (missing: { waiting?: WaitingUnknown }) =>
+  unknownNote(missing.waiting, 'bridge-source-waiting-unknown');

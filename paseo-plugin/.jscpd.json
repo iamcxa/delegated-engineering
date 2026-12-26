@@ -1,0 +1,7 @@
+{
+  "minTokens": 50,
+  "minLines": 5,
+  "ignore": ["shared/editor.mjs", "shared/skill-metadata.mjs", "shared/workflow-core/**"],
+  "reporters": ["console-full"],
+  "noTips": true
+}

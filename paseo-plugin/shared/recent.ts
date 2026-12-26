@@ -4,10 +4,14 @@ import { scheduleResult } from './schedules.ts';
 
 const identity = z.object({ host: z.string(), id: z.string() });
 export type Identity = z.infer<typeof identity>;
-export const catalog = z.array(identity.extend({
-  title: z.object({ en: z.string(), 'zh-Hant': z.string() }),
-  labels: z.record(z.string(), z.string()),
-}));
+export const catalog = z.array(
+  identity.extend({
+    title: z.object({ en: z.string(), 'zh-Hant': z.string() }),
+    labels: z.record(z.string(), z.string()),
+  }),
+);
+
+export const scopeRequest = z.strictObject({ workspaceId: z.string().min(1).max(200), all: z.boolean().optional() });
 
 export const health = z.object({
   state: z.enum(['complete', 'missing', 'unreadable']),

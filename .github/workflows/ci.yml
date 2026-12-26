@@ -220,8 +220,7 @@ jobs:
       - run: python3 -m pip install pyyaml
       - run: |
           npm ci --prefix paseo-plugin
-          npm test --prefix paseo-plugin
-          npm run typecheck --prefix paseo-plugin
+          npm run check --prefix paseo-plugin
           npm ci --prefix workflow-core
           npm test --prefix workflow-core
           npm run build:types --prefix workflow-core -- --check

@@ -21,9 +21,21 @@ const inputs: Record<string, string> = {
 };
 const forbidden: Record<string, string> = {
   'alerts.log': `2026-01-01T00:00:01Z ACK watch=${WATCH} must-not-be-read\n`,
-  [`watches/${WATCH}.json`]: JSON.stringify({ id: WATCH, status: 'active', created_at: stamp, target: 'preview-agent', host: 'local' }),
+  [`watches/${WATCH}.json`]: JSON.stringify({
+    id: WATCH,
+    status: 'active',
+    created_at: stamp,
+    target: 'preview-agent',
+    host: 'local',
+  }),
   [`watches/${WATCH}.lock`]: 'unused',
-  'channel.json': JSON.stringify({ id: WATCH, target: 'must-not-render', host: 'local', created_at: stamp, status: 'active' }),
+  'channel.json': JSON.stringify({
+    id: WATCH,
+    target: 'must-not-render',
+    host: 'local',
+    created_at: stamp,
+    status: 'active',
+  }),
   'tick.log': 'unused',
   'continuity/note.md': 'unused',
 };
@@ -31,14 +43,23 @@ const forbidden: Record<string, string> = {
 async function synthetic(t: TestContext) {
   const home = await mkdtemp(join(tmpdir(), 'watcher-real-read-'));
   const root = join(home, FIXED_STATE);
-  const previous = { HOME: process.env.HOME, XDG: process.env.XDG_STATE_HOME, FIXTURES: process.env.WATCHER_PREVIEW_FIXTURES };
+  const previous = {
+    HOME: process.env.HOME,
+    XDG: process.env.XDG_STATE_HOME,
+    FIXTURES: process.env.WATCHER_PREVIEW_FIXTURES,
+  };
   process.env.HOME = home;
   process.env.XDG_STATE_HOME = join(home, 'unrelated-xdg-state');
   delete process.env.WATCHER_PREVIEW_FIXTURES;
   await fleetTools(t);
   t.after(async () => {
-    for (const [key, value] of [['HOME', previous.HOME], ['XDG_STATE_HOME', previous.XDG], ['WATCHER_PREVIEW_FIXTURES', previous.FIXTURES]] as const) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    for (const [key, value] of [
+      ['HOME', previous.HOME],
+      ['XDG_STATE_HOME', previous.XDG],
+      ['WATCHER_PREVIEW_FIXTURES', previous.FIXTURES],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
     for (const path of await readdir(home, { recursive: true, withFileTypes: true })) {
       if (path.isDirectory()) await chmod(join(path.parentPath, path.name), 0o755).catch(() => {});
@@ -61,21 +82,39 @@ async function lockDown(root: string) {
 
 function rpc() {
   let handler!: () => Promise<Snapshot>;
-  contribute({ handle: (rpc: unknown, fn: typeof handler) => { if (rpc === recent) handler = fn; } } as unknown as PluginServerContext);
+  contribute({
+    handle: (rpc: unknown, fn: typeof handler) => {
+      if (rpc === recent) handler = fn;
+    },
+  } as unknown as PluginServerContext);
   return () => handler();
 }
 
 async function fingerprint(root: string) {
-  return Promise.all((await readdir(root, { recursive: true })).sort().map(async name => {
-    const info = await stat(join(root, name));
-    return [name, info.mode, info.mtimeMs, info.isFile() ? createHash('sha256').update(await readFile(join(root, name))).digest('hex') : null];
-  }));
+  return Promise.all(
+    (await readdir(root, { recursive: true })).sort().map(async name => {
+      const info = await stat(join(root, name));
+      return [
+        name,
+        info.mode,
+        info.mtimeMs,
+        info.isFile()
+          ? createHash('sha256')
+              .update(await readFile(join(root, name)))
+              .digest('hex')
+          : null,
+      ];
+    }),
+  );
 }
 
 test('resolver: HOME-relative fixed root, XDG ignored, absent state reported with its expected path', async t => {
   const { home, root } = await synthetic(t);
   assert.equal(FIXED_STATE, '.local/state/delegated-engineering/watcher');
-  assert.deepEqual(await resolveSource(undefined), { kind: 'not-found', expectedPath: '~/.local/state/delegated-engineering/watcher' });
+  assert.deepEqual(await resolveSource(undefined), {
+    kind: 'not-found',
+    expectedPath: '~/.local/state/delegated-engineering/watcher',
+  });
   await populate(root, inputs);
   const other = join(home, 'unrelated-xdg-state', 'delegated-engineering', 'watcher');
   await populate(other, { 'heartbeat.json': JSON.stringify({ finished: stamp, result: 'unrelated' }) });
@@ -124,7 +163,11 @@ test('precedence: a marked fixture beats the fixed root and an invalid marker ne
 test('not found: the RPC answers with the expected path and creates nothing', async t => {
   const { home } = await synthetic(t);
   const result = await rpc()();
-  assert.deepEqual(result, { source: 'not-found', expectedPath: '~/.local/state/delegated-engineering/watcher', catalog: [] });
+  assert.deepEqual(result, {
+    source: 'not-found',
+    expectedPath: '~/.local/state/delegated-engineering/watcher',
+    catalog: [],
+  });
   assert.deepEqual(await readdir(home), []);
 });
 

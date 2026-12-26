@@ -1529,7 +1529,20 @@ class FlowPageKeys(unittest.TestCase):
             root = self.project(callee=CALLEE.replace(key, other))
             self.assertEqual(self.check(root, "inspect"), (1, 1), other)
 
-    def test_the_write_commands_leave_the_blocks_as_they_were(self):
+    def test_a_schedule_entry_with_only_a_cron_is_named_by_it(self):
+        callee = (CALLEE.replace("  workflow_dispatch: {}\n",
+                                 '  workflow_dispatch: {}\n  schedule:\n    - cron: "0 9 * * 1"\n')
+                  .replace('"person"]', '"person", "outside: 0 9 * * 1"]'))
+        self.assertEqual(self.check(self.project(callee=callee), "inspect"), (0, 1))
+
+    def test_openers_quotes_a_name_that_would_not_read_as_text(self):
+        root = self.project()
+        self.ok(root, "flow", "openers", "inspect", "--from", "true/scope", "--from", "2fa/scope")
+        self.assertEqual(stages(root, "inspect")["on"]["workflow_call"]["from"],
+                         [{"flow": "true", "step": "scope"}, {"flow": "2fa", "step": "scope"}])
+        self.assertEqual(run_bare(root, "flow", "check", "inspect").stdout.count("disagree"), 0)
+
+    def test_the_write_commands_keep_the_blocks_and_io_updates_them(self):
         root = self.project(passing("title", "pr"))
         self.ok(root, "flow", "stage", "add", "release", "check", "--after", "build")
         self.ok(root, "flow", "loop", "release", "review", "--back-to", "build", "--rounds", "2")
@@ -1539,7 +1552,19 @@ class FlowPageKeys(unittest.TestCase):
         self.assertEqual((review["with"], review["rounds"], review["wait"]),
                          ({"title": "card title", "pr": "card pr"}, 2, True))
         flow = stages(root, "inspect")
-        self.assertEqual((flow["output-hands-back"], flow["outputs"]["description"]), ("a note", "a report"))
+        self.assertEqual((flow["output-hands-back"], flow["outputs"]["description"]), ("a note", "a note"))
+
+    def test_io_and_openers_on_shipped_pages_leave_check_clean(self):
+        root = self.scratch()
+        for page in ROOT.glob("docs/*/README.md"):
+            (root / "docs" / page.parent.name).mkdir(parents=True)
+            shutil.copy(page, self.page(root, page.parent.name))
+        for args in (("flow", "io", "plan", "--results", "PASSED,DROPPED"),
+                     ("flow", "openers", "plan", "--from", "person"),
+                     ("flow", "io", "learn", "--carries", "title,rests_on")):
+            self.ok(root, *args)
+            result = run_bare(root, "flow", "check", args[2])
+            self.assertEqual((result.returncode, result.stdout), (0, "ok\n"), args)
 
 
 class FlowStageFields(unittest.TestCase):
@@ -1791,6 +1816,150 @@ class FlowViewTests(unittest.TestCase):
     def test_view_refuses_what_it_cannot_show(self):
         self.assertEqual(run(ROOT, "flow", "view", "nosuch", "--no-open").returncode, 2)
         self.assertEqual(run(ROOT, "flow", "view").returncode, 2)
+
+
+class FlowRebuild(unittest.TestCase):
+    # see docs/adr/0027-a-command-may-write-any-field-of-a-workflow-page.md
+
+    EXCLUDED = {"commissioned-by", "generated-from", "extensions", "adr-path", "migrations-path"}
+
+    def fields(self, path):
+        text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        found, data = de_flow.parse_page(text, path.name)
+        fields = dict(data.get("header", {}))
+        # Neither reader keeps the project's own top-level keys, so they are read here.
+        for line in found[1].split("\n"):
+            pair = re.fullmatch(r"([a-z-]+):(?: (.+))?", line)
+            if not pair or pair[1] in fields or pair[1] in self.EXCLUDED or pair[1] == "stages":
+                continue
+            value = pair[2]
+            fields[pair[1]] = json.loads(value) if value.startswith('"') else value
+        for key in self.EXCLUDED:
+            fields.pop(key, None)
+        return fields, data.get("defaults", {}), data["states"], data.get("transitions", [])
+
+    def commands(self, name, fields, defaults, states, moves):
+        first, *middle, last = states
+        yield ["make", name, first["name"], "--title", name, "--first-title", first["name"],
+               "--last-stage", last["name"]]
+        page = ["page", name]
+        for key in ("description", "entity-type", "entity-label", "entity-label-plural", "trunk", "state"):
+            if key in fields:
+                page += [f"--{key}", fields[key]]
+        for entry in fields.get("load", []):
+            (kind, value), = entry.items()
+            page += ["--load", f"{kind}:{value}"]
+        if "concurrency" in defaults:
+            page += ["--default-concurrency", str(defaults["concurrency"])]
+        if "worktree" in defaults:
+            page += ["--default-worktree" if defaults["worktree"] else "--no-default-worktree"]
+        yield page
+        for state in middle:
+            yield ["stage", "add", name, state["name"]]
+        for state in states:
+            edit = []
+            if "description" in state:
+                edit += ["--description", state["description"]]
+            for skill in state.get("skills", []):
+                edit += ["--skill", skill if isinstance(skill, str) else f"{skill['skill']}={skill['if']}"]
+            edit += [f"--{key}" for key in ("gate", "fresh", "worktree") if state.get(key)]
+            if "results" in state:
+                edit += ["--results", ",".join(state["results"])]
+            for step in state.get("steps", []):
+                edit += ["--join", f"{step['uses']}@{step['at']}"]
+            if edit:
+                yield ["set", name, state["name"], *edit]
+            loop = [word for key, flag in (("feedback-to", "--back-to"), ("rounds", "--rounds"),
+                                           ("on-limit", "--on-limit"), ("tell", "--tell"))
+                    if key in state for word in (flag, str(state[key]))]
+            if loop:
+                yield ["loop", name, state["name"], *loop]
+            if "calls" in state:
+                call = ["call", name, state["name"], "--to", state["calls"]]
+                if "wait" in state:
+                    call.append("--wait" if state["wait"] else "--no-wait")
+                for answer in state.get("on-result", []):
+                    call += ["--on", answer]
+                for key, text in state.get("with", {}).items():
+                    call += ["--with", f"{key}={text}"]
+                yield call
+        for move in moves:
+            yield ["result", name, move["from"], "--label", move["label"], "--to", move["to"]]
+        # `result` keeps the move to the next stage as PASSED beside some first named lines.
+        names = [state["name"] for state in states]
+        for source in dict.fromkeys(move["from"] for move in moves):
+            named = [move for move in moves if move["from"] == source]
+            state = states[names.index(source)]
+            listed = state.get("results", "feedback-to" in state)
+            if ((named[0]["to"] != names[names.index(source) + 1] or listed)
+                    and not state.get("wait") and "PASSED" not in [move["label"] for move in named]):
+                yield ["result", name, source, "--label", "PASSED", "--none"]
+        io = []
+        if "input-carries" in fields:
+            io += ["--carries", ",".join(fields["input-carries"])]
+        for who in fields.get("input-from", []):
+            io += ["--from", who]
+        if "output-results" in fields:
+            io += ["--results", ",".join(fields["output-results"])]
+        if "output-hands-back" in fields:
+            io += ["--hands-back", fields["output-hands-back"]]
+        for key, stated in fields.get("inputs", {}).items():
+            io += ["--input", f"{key}={stated['description']}"]
+        if io:
+            yield ["io", name, *io]
+
+    def test_the_shipped_pages_are_rebuilt_by_commands_alone(self):
+        originals = sorted(path for path in ROOT.glob("docs/*/README.md")
+                           if re.search(r"^stages:", path.read_text(encoding="utf-8"), re.M))
+        self.assertTrue(originals)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for original in originals:
+            for command in self.commands(original.parent.name, *self.fields(original)):
+                result = run_bare(root, "flow", *command)
+                self.assertEqual((result.returncode, result.stderr), (0, ""), command)
+        for original in originals:
+            name = original.parent.name
+            with self.subTest(name):
+                checked = run_bare(root, "flow", "check", name)
+                self.assertEqual((checked.returncode, checked.stdout), (0, "ok\n"), checked.stderr)
+                fields, defaults, states, moves = self.fields(original)
+                built, built_defaults, built_states, built_moves = self.fields(root / "docs" / name / "README.md")
+                # `make` gives every new page a title, its first stage one, and these blocks, filled or not.
+                if "title" not in fields:
+                    built.pop("title", None)
+                if "title" not in states[0]:
+                    built_states[0].pop("title", None)
+                for key in ("on", "inputs", "outputs"):
+                    if key not in fields and built.get(key) == {}:
+                        del built[key]
+                self.assertEqual(built, fields)
+                self.assertEqual(built_defaults, defaults)
+                self.assertEqual(built_states, states)
+                self.assertEqual(built_moves, moves)
+
+    def test_odd_texts_are_read_back_as_given(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+
+        def ok(*args):
+            result = run_bare(root, "flow", *args)
+            self.assertEqual((result.returncode, result.stderr), (0, ""), args)
+            return result.stdout
+
+        ok("make", "odd", "first", "--title", "Odd", "--first-title", "First", "--last-stage", "closed")
+        ok("io", "odd", "--carries", "task")
+        for value in ("true", "2fa", "null", ".github/x.md", ".inf", "a: b", 'say "hi"', "it's", "$HOME",
+                      "# not a comment", "back\\slash", "a\tb"):
+            with self.subTest(value):
+                ok("page", "odd", "--description", value, "--load", f"file:{value}")
+                ok("io", "odd", "--input", f"task={value}")
+                flow = json.loads(ok("show", "--json", "odd"))["workflows"][0]
+                self.assertEqual((flow["description"], flow["load"], flow["inputs"]["task"]["description"]),
+                                 (value, [{"file": value}], value))
+        self.assertEqual([stage["name"] for stage in flow["stages"]], ["first", "closed"])
 
 
 if __name__ == "__main__":

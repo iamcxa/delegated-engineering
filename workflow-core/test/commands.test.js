@@ -45,6 +45,13 @@ test('every documented writer command produces the browser edit, then apply repr
   edit('openers', { from: ['person'] }, '--from', 'person');
   edit('io', { carries: ['task'], results: ['DONE'], handsBack: 'Report' },
     '--carries', 'task', '--results', 'DONE', '--hands-back', 'Report');
+  edit('io', { inputs: { task: 'The task: one line.' } }, '--input', 'task=The task: one line.');
+  edit('page', { description: 'Ship: one thing.', entityType: 'change', entityLabel: 'change', entityLabelPlural: 'changes',
+    trunk: 'main', load: [{ file: '${{ plugin }}/PROTOCOL.md' }, { skill: 'team:build' }],
+    concurrency: 2, worktree: false },
+    '--description', 'Ship: one thing.', '--entity-type', 'change', '--entity-label', 'change', '--entity-label-plural', 'changes',
+    '--trunk', 'main', '--load', 'file:${{ plugin }}/PROTOCOL.md', '--load', 'skill:team:build',
+    '--default-concurrency', '2', '--no-default-worktree');
   edit('stage', { stage: 'build', after: 'plan' }, '--after', 'plan');
   const stage = 'inspect';
   edit('stage', { stage });
@@ -54,6 +61,12 @@ test('every documented writer command produces the browser edit, then apply repr
   edit('how', { stage, text }, '--text', text);
   edit('skills', { stage, skills: [{ name: 'sample-check', if: '  when ready  ' }] }, '--skill', 'sample-check=  when ready  ');
   edit('gate', { stage, on: true }, '--gate');
+  edit('fresh', { stage, on: true }, '--fresh');
+  edit('worktree', { stage, on: true }, '--worktree');
+  edit('results', { stage, results: ['PASSED', 'RETRY'] }, '--results', 'PASSED,RETRY');
+  edit('results', { stage }, '--no-results');
+  edit('joins', { stage, joins: [{ extension: 'roborev', point: 'before-report' }] }, '--join', 'roborev@before-report');
+  edit('joins', { stage, joins: [] }, '--no-joins');
   edit('if', { stage, text: 'when ready' }, '--if', 'when ready');
   edit('back-to', { stage, to: 'plan' }, '--back-to', 'plan');
   edit('no-loop', { stage }, '--none');
@@ -129,6 +142,20 @@ for (const [name, initial, fields, args] of [
   }
   if(initial)assert.ok(expected[path].includes(initial.trimEnd()));
   else assert.ok(expected[path].includes('if: "first  pass"'));
+});
+
+// Apart from the page above: `check` asks for the state folder's checkout wherever a page names one.
+test('browser, apply and command agree on --last-stage and --state', t => {
+  const root = project(t), copy = project(t), path = 'docs/sample/README.md';
+  const actions = [
+    { kind: 'make', workflow: 'sample', stage: 'plan', title: 'Draft', firstTitle: 'Plan', lastStage: 'published' },
+    { kind: 'page', workflow: 'sample', state: '.spacedock-state' },
+  ];
+  flow(root, ['make', 'sample', 'plan', '--title', 'Draft', '--first-title', 'Plan', '--last-stage', 'published']);
+  flow(root, ['page', 'sample', '--state', '.spacedock-state']);
+  flow(copy, ['apply'], JSON.stringify({ base: { [path]: null }, actions }));
+  const expected = Buffer.from(batch({ pages: { [path]: null }, actions }).pages[path]);
+  for (const dir of [root, copy]) assert.deepEqual(readFileSync(join(dir, path)), expected);
 });
 
 test('the bundled writer recognises a hand-off id between Chinese characters', () => {

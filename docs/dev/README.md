@@ -9,35 +9,95 @@ adr-path: docs/adr
 migrations-path: none
 extensions: [progress, anchor]
 state: .spacedock-state
-generated-from: delegated-engineering@0.13.0
+generated-from: delegated-engineering@0.14.0
 input-carries: ["title"]
 input-from: ["plan/filed", "learn/closed", "learn/proposed", "review/repair", "person"]
 output-results: ["PASSED"]
 output-hands-back: "the change merged on the trunk, with its entry in LEARNING.md"
+description: "One outcome he can accept: he approves the scope, tries the result, and it is merged."
+load:
+  - file: "${{ plugin }}/PROTOCOL.md"
+  - skill: "delegated-engineering:dev"
+on:
+  workflow_call:
+    from:
+      - flow: plan
+        step: filed
+      - flow: learn
+        step: closed
+      - flow: learn
+        step: proposed
+      - flow: review
+        step: repair
+  workflow_dispatch: {}
+inputs:
+  title:
+    description: "The task, in one line."
+outputs:
+  results: ["PASSED"]
+  description: "the change merged on the trunk, with its entry in LEARNING.md"
 stages:
   defaults:
     concurrency: 2
     worktree: false
   states:
     - name: scope
+      description: "The first officer states the task and its proof, and he confirms it."
+      skills:
+        - "delegated-engineering:read-adr"
+        - "delegated-engineering:decision-records"
+        - skill: "delegated-engineering:design-align"
+          if: "a ui task"
       initial: true
       gate: true
     - name: build
+      description: "A worker builds the whole outcome in its own worktree; he tries it when there is something to try."
+      skills:
+        - "delegated-engineering:build"
+        - skill: "delegated-engineering:number-guards"
+          if: "the task adds a migration or an ADR"
+        - skill: "delegated-engineering:read-adr"
+          if: "the scope owes an ADR"
+        - skill: "delegated-engineering:decision-records"
+          if: "a binding ruling applies"
+        - skill: "delegated-engineering:design-align"
+          if: "he remarks on look or motion"
       worktree: true
+      steps:
+        - uses: roborev
+          if: "extensions.roborev"
+          at: before-report
     - name: verify
+      description: "Fresh workers who did not build it check the exact commit against the scope."
+      skills:
+        - "delegated-engineering:verify"
+        - skill: "delegated-engineering:design-director"
+          if: "the scope has a Design line"
       worktree: true
       fresh: true
       feedback-to: build
       rounds: 2
       on-limit: rethink
     - name: review
+      description: "Each pull request is reviewed; findings to fix return to build. Then it is merged."
+      skills: ["delegated-engineering:review"]
       calls: "review"
       wait: true
       on-result: ["PASSED=next", "REJECTED=build"]
       results: ["PASSED", "REJECTED"]
+      with:
+        title: "the task's title"
+        pr: "the task's pull request"
     - name: learn
+      description: "What the task taught is written down from its records."
+      skills:
+        - skill: "delegated-engineering:anchor"
+          if: "the project uses the anchor extension"
+        - skill: "delegated-engineering:learn"
+          if: "the project does not use the anchor extension"
       fresh: true
     - name: done
+      description: "The card is closed and archived; what the task left behind is cleaned up."
       terminal: true
 ---
 

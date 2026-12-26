@@ -41,7 +41,7 @@ export type FlowAction =
   | ({ kind: 'gate'; on: boolean } & Target)
   | ({ kind: 'if'; text?: string } & Target)
   | ({ kind: 'branch'; to: string; text: string } & Target)
-  | { kind: 'io'; workflow: string; carries?: string[]; from?: string[]; results?: string[]; handsBack?: string }
+  | { kind: 'io'; workflow: string; carries?: string[]; from?: string[]; results?: string[]; handsBack?: string; inputs?: Record<string, string> }
   | ({ kind: 'call'; to?: string; wait?: boolean; on?: string[]; none?: boolean; with?: Record<string, string>; noWith?: boolean } & Target);
 
 export type FlowReadResult =

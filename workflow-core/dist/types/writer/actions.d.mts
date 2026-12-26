@@ -4,10 +4,15 @@ type Step = { workflow: string; stage: string };
 export type FlowAction =
   | EditorAction
   | {kind: 'openers'; workflow: string; from: string[]}
+  | {kind: 'page'; workflow: string; description?: string; entityType?: string; entityLabel?: string; entityLabelPlural?: string;
+      trunk?: string; state?: string; load?: ({ file: string } | { skill: string })[]; concurrency?: number; worktree?: boolean}
   | {kind: 'workflow-title' | 'purpose'; workflow: string; text: string}
   | (Step &
       (
-        | { kind: 'make'; title: string; firstTitle: string }
+        | { kind: 'make'; title: string; firstTitle: string; lastStage?: string }
+        | { kind: 'fresh' | 'worktree'; on: boolean }
+        | { kind: 'results'; results?: string[] }
+        | { kind: 'joins'; joins: { extension: string; point: string }[] }
         | { kind: 'title' | 'how'; text: string }
         | { kind: 'insert'; after: string; reach: { from: string; label: string }[] }
         | { kind: 'link'; to: string; wait?: boolean; on?: string[]; with?: Record<string, string> }

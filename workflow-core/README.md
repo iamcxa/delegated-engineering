@@ -146,6 +146,7 @@ The editor renders in a same-origin `about:blank` iframe using workflow content 
 | Refusal `kind` | What the reader sees |
 | --- | --- |
 | `line-break` | Remove the line break. This field takes one line. |
+| `comment` | This entry has a comment in the file. Edit the file to remove it. |
 | `no-line` | Choose a return destination first. |
 | `forward` | Choose an earlier stage for this return. |
 | `taken` | That name is already in use or unavailable. |

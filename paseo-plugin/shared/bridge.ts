@@ -1,8 +1,16 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { scopeRequest } from './recent.ts';
 
 export const cardReadCauses = ['read', 'containment', 'size', 'parse', 'missing'] as const;
-export const waitingProblemCauses = ['noUntil', 'noTime', 'unparseable', 'impossibleDate', 'multiline', 'notString'] as const;
+export const waitingProblemCauses = [
+  'noUntil',
+  'noTime',
+  'unparseable',
+  'impossibleDate',
+  'multiline',
+  'notString',
+] as const;
 const waitingUnknown = z.object({ cause: z.enum(cardReadCauses), detail: z.string().optional() });
 export type WaitingUnknown = z.infer<typeof waitingUnknown>;
 
@@ -28,7 +36,7 @@ export type BridgeCard = z.infer<typeof bridgeCard>;
 
 export const bridgeCards = defineRpc({
   name: 'bridge.cards',
-  input: z.strictObject({ workspaceId: z.string().min(1).max(200), all: z.boolean().optional() }),
+  input: scopeRequest,
   output: z.object({
     state: z.enum(['found', 'not-adopted', 'no-workspace']),
     cards: z.array(bridgeCard),
@@ -36,6 +44,10 @@ export const bridgeCards = defineRpc({
     quietMinutes: z.number().positive().nullable(),
     unreadableCards: z.array(z.object({ workflow: z.string(), slug: z.string(), reason: z.string() })),
     failed: z.array(z.string()),
-    missing: z.object({ agents: z.string().optional(), journal: z.string().optional(), waiting: waitingUnknown.optional() }),
+    missing: z.object({
+      agents: z.string().optional(),
+      journal: z.string().optional(),
+      waiting: waitingUnknown.optional(),
+    }),
   }),
 });

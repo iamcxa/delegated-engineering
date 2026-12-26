@@ -10,19 +10,29 @@ import { flowRefusal, flowShown, type FlowAction, type FlowReadResult, type Flow
 
 export class PluginLookup extends Error {
   why: 'list' | 'copies' | 'unsure';
-  constructor(why: 'list' | 'copies' | 'unsure') { super(why); this.why = why; }
+  constructor(why: 'list' | 'copies' | 'unsure') {
+    super(why);
+    this.why = why;
+  }
 }
 
 type Ran = { exit: number; stdout: string; stderr: string };
 
 export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv, input?: string) {
   return new Promise<Ran>((resolve, reject) => {
-    const child = execFile(file, args, { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (!error) return resolve({ exit: 0, stdout, stderr });
-      if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });
-      reject(error);
+    const child = execFile(
+      file,
+      args,
+      { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (!error) return resolve({ exit: 0, stdout, stderr });
+        if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });
+        reject(error);
+      },
+    );
+    child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE') reject(error);
     });
-    child.stdin?.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') reject(error); });
     child.stdin?.end(input);
   });
 }
@@ -39,7 +49,11 @@ export async function installedPluginFolder(cli = process.env.PASEO_CLI || 'pase
   let unread = 0;
   for (const { path, enabled } of listed.parse(JSON.parse(stdout))) {
     if (!path || enabled === false) continue;
-    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8').then(text => JSON.parse(text)).catch(() => { unread += 1; });
+    const manifest = await readFile(join(path, 'paseo-plugin.json'), 'utf8')
+      .then(text => JSON.parse(text))
+      .catch(() => {
+        unread += 1;
+      });
     if (manifest?.id === manifestId) folders.add(await realpath(path));
   }
   if (folders.size !== 1) throw new PluginLookup(folders.size === 0 && unread > 0 ? 'unsure' : 'copies');
@@ -63,27 +77,51 @@ export async function projectExtensions(root: string) {
   const out: Record<string, string[]> = {};
   let inside = false;
   for (const line of text.split(/\r?\n/)) {
-    if (/^\S/.test(line)) { inside = /^extensions:\s*$/.test(line); continue; }
+    if (/^\S/.test(line)) {
+      inside = /^extensions:\s*$/.test(line);
+      continue;
+    }
     const row = inside ? /^\s+([a-z0-9-]+):\s*\[(.*)\]\s*$/.exec(line) : null;
-    if (row) out[row[1]] = row[2].split(',').map(item => item.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+    if (row)
+      out[row[1]] = row[2]
+        .split(',')
+        .map(item => item.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
   }
   return out;
 }
 
 async function shippedSkills(packageRoot: string) {
-  const manifest = await readFile(join(packageRoot, '.claude-plugin', 'plugin.json'), 'utf8').then(text => JSON.parse(text) as { name?: unknown }).catch(() => undefined);
+  const manifest = await readFile(join(packageRoot, '.claude-plugin', 'plugin.json'), 'utf8')
+    .then(text => JSON.parse(text) as { name?: unknown })
+    .catch(() => undefined);
   if (typeof manifest?.name !== 'string') return [];
-  const folders = [join(packageRoot, 'skills'), ...(await readdir(join(packageRoot, 'workflows')).catch(() => [] as string[])).map(flow => join(packageRoot, 'workflows', flow, 'skills'))];
+  const folders = [
+    join(packageRoot, 'skills'),
+    ...(await readdir(join(packageRoot, 'workflows')).catch(() => [] as string[])).map(flow =>
+      join(packageRoot, 'workflows', flow, 'skills'),
+    ),
+  ];
   const names: string[] = [];
   for (const folder of folders) {
     for (const entry of await readdir(folder).catch(() => [] as string[])) {
-      if (await access(join(folder, entry, 'SKILL.md')).then(() => true, () => false)) names.push(`${manifest.name}:${entry}`);
+      if (
+        await access(join(folder, entry, 'SKILL.md')).then(
+          () => true,
+          () => false,
+        )
+      )
+        names.push(`${manifest.name}:${entry}`);
     }
   }
   return [...new Set(names)].sort();
 }
 
-const said = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
+const said = (text: string) =>
+  text
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
 
 export class FlowTool {
   private pluginFolder: () => Promise<string>;
@@ -97,14 +135,19 @@ export class FlowTool {
   async tool(): Promise<{ de: string } | { why: 'absent' | 'unusable' | 'list' | 'copies' | 'unsure' }> {
     let folder: string;
     try {
+      // biome-ignore lint/suspicious/noAssignInExpressions: keeps the first lookup for later calls
       folder = await (this.folder ??= this.pluginFolder());
     } catch (error) {
       this.folder = undefined;
       return { why: error instanceof PluginLookup ? error.why : 'list' };
     }
     const de = join(folder, '..', 'bin', 'de');
-    return access(de, constants.X_OK).then(() => ({ de }),
-      (error: NodeJS.ErrnoException) => ({ why: error.code === 'ENOENT' ? 'absent' as const : 'unusable' as const }));
+    return access(de, constants.X_OK).then(
+      () => ({ de }),
+      (error: NodeJS.ErrnoException) => ({
+        why: error.code === 'ENOENT' ? ('absent' as const) : ('unusable' as const),
+      }),
+    );
   }
 
   // Calls for one project run one at a time, in the order they arrive, so a listing asked for
@@ -113,7 +156,9 @@ export class FlowTool {
     const turn = (this.last.get(root) ?? Promise.resolve()).then(call, call);
     const settled = turn.catch(() => undefined);
     this.last.set(root, settled);
-    void settled.then(() => { if (this.last.get(root) === settled) this.last.delete(root); });
+    void settled.then(() => {
+      if (this.last.get(root) === settled) this.last.delete(root);
+    });
     return turn;
   }
 
@@ -123,7 +168,9 @@ export class FlowTool {
     return run(tool.de, args, root, { ...process.env, DE_FLOW_REFUSAL: 'json' });
   }
 
-  read(root: string) { return this.inTurn(root, () => this.listing(root)); }
+  read(root: string) {
+    return this.inTurn(root, () => this.listing(root));
+  }
 
   private async listing(root: string): Promise<FlowReadResult> {
     const tool = await this.tool();
@@ -140,19 +187,34 @@ export class FlowTool {
     const shown = await run(tool.de, ['flow', 'show', '--json', '--keep-going'], root);
     if (shown.exit !== 0) return { state: 'refused', project };
     const listed = flowShown.parse(parseListing(shown.stdout));
-    const underDocs = ({ path }: { path: string }) => /^docs\/[^/]+\/README\.md$/.test(path) && !path.startsWith('docs/../');
+    const underDocs = ({ path }: { path: string }) =>
+      /^docs\/[^/]+\/README\.md$/.test(path) && !path.startsWith('docs/../');
     const workflows = listed.workflows.filter(underDocs);
     const unreadable = listed.unreadable.filter(underDocs).map(({ path, line }) => {
       const row = line.startsWith(`${path}:`) ? /^[0-9]+(?=:)/.exec(line.slice(path.length + 1))?.[0] : undefined;
       return { path, ...(row ? { row: Number(row) } : {}) };
     });
-    const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root)
-      .catch(() => ({ exit: 1, stdout: '' }));
+    const tree = await run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'docs'], root).catch(() => ({
+      exit: 1,
+      stdout: '',
+    }));
     const inHead = new Set(tree.exit === 0 ? tree.stdout.split('\0') : []);
     const [extensions, skills] = [await projectExtensions(root), await shippedSkills(join(tool.de, '..', '..'))];
-    return { state: 'shown', project, workflows, unreadable, committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name),
-      ...(extensions ? { extensions } : {}), ...(workflows.length && skills.length ? { skills } : {}),
-      digests: Object.fromEntries(workflows.flatMap(flow => { const digest = hashed.get(flow.path); return digest ? [[flow.path, digest]] : []; })) };
+    return {
+      state: 'shown',
+      project,
+      workflows,
+      unreadable,
+      committed: workflows.filter(flow => inHead.has(flow.path)).map(flow => flow.name),
+      ...(extensions ? { extensions } : {}),
+      ...(workflows.length && skills.length ? { skills } : {}),
+      digests: Object.fromEntries(
+        workflows.flatMap(flow => {
+          const digest = hashed.get(flow.path);
+          return digest ? [[flow.path, digest]] : [];
+        }),
+      ),
+    };
   }
 
   check(root: string, workflow: string) {
@@ -170,6 +232,7 @@ export class FlowTool {
   }
 
   save(root: string, changes: FlowAction[], digests: Record<string, string>) {
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
     return this.inTurn(root, async () => {
       const workflows = [...new Set(changes.map(change => change.workflow))];
       const paths = workflows.map(workflow => `docs/${workflow}/README.md`);
@@ -183,7 +246,11 @@ export class FlowTool {
         });
         originals.set(path, bytes);
         // An absent page is represented by the digest of empty bytes.
-        if (createHash('sha256').update(bytes ?? Buffer.alloc(0)).digest('hex') !== digests[path])
+        if (
+          createHash('sha256')
+            .update(bytes ?? Buffer.alloc(0))
+            .digest('hex') !== digests[path]
+        )
           changed.push({ path, text: bytes?.toString('utf8') ?? '' });
       }
       if (changed.length) return { state: 'refused-changed' as const, pages: changed };
@@ -211,7 +278,10 @@ export class FlowTool {
         for (const workflow of workflows) {
           const { exit, stdout } = await this.de(root, ['flow', 'check', workflow]);
           if (exit !== 0 && exit !== 1) throw new Error(`flow check exited ${exit}`);
-          problems.push({ workflow, lines: exit === 1 ? said(stdout).filter(line => !line.startsWith('spacedock:')) : [] });
+          problems.push({
+            workflow,
+            lines: exit === 1 ? said(stdout).filter(line => !line.startsWith('spacedock:')) : [],
+          });
         }
         return { state: 'saved' as const, problems };
       } catch (error) {
