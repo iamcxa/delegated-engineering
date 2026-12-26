@@ -57,12 +57,25 @@ function commented(rows, first) {
 }
 // Quoted where either reader would not take the bare word as text.
 const plain = (word) =>
-  /^[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i.test(word)
+  /^\.?[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n|\.nan|\.inf)$/i.test(word)
     ? word
     : JSON.stringify(word);
 const timer = (entry) => 'outside: ' + (entry.name ?? entry.cron);
 const quoted = (items) => '[' + items.map((item) => JSON.stringify(item)).join(', ') + ']';
 const sameItems = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+function freeText(value) {
+  requireEdit(!/[\x00-\x08\x0e-\x1f\x7f]/.test(oneLine(value)), 'remove the control character');
+  return value.trim();
+}
+const commentAfter = (row) => /(?:^|\s)#/.test(row.replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""'));
+// The front matter keys in the order the shipped pages have them: where an absent one is added.
+const pageKeys = ['commissioned-by', 'title', 'entity-type', 'id-style', 'entity-label', 'entity-label-plural',
+  'trunk', 'adr-path', 'migrations-path', 'extensions', 'state', 'generated-from', 'input-carries', 'input-from',
+  'output-results', 'output-hands-back', 'description', 'load', 'on', 'inputs', 'outputs', 'stages'];
+const pageFields = { description: 'description', entityType: 'entity-type', entityLabel: 'entity-label',
+  entityLabelPlural: 'entity-label-plural', trunk: 'trunk', state: 'state' };
+const extensionName = /^[a-z][a-z0-9-]*$/;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // The direct entries of the map or list opened on rows[at], and where a new one goes.
 function children(rows, at) {
   const end = blockEnd(rows, at, indentOf(rows[at]));
@@ -231,6 +244,12 @@ class DocumentSet {
       }
     });
     block('outputs', results ?? handsBack, (at) => {
+      // An empty block is a new page's, which states both (docs/adr/0027).
+      if (!Object.keys(model.outputs).length) {
+        const { end, pad } = children(rows, at);
+        rows.splice(end, 0, pad + 'results: ' + quoted(results ?? []), pad + 'description: ' + JSON.stringify(handsBack ?? ''));
+        return;
+      }
       // `check` compares a field only where the block states it, so none is added.
       const stated = (key, value) => value !== undefined && Object.hasOwn(model.outputs, key);
       const put = (key, text) => {
@@ -250,6 +269,153 @@ class DocumentSet {
       if (stated('description', handsBack) && model.outputs.description !== handsBack)
         put('description', JSON.stringify(handsBack));
     });
+    this.pages[pathOf(workflow)] = rows.join(newline);
+  }
+  // docs/adr/0027: the page's own fields, each written only when named.
+  pageFields(workflow, action) {
+    const model = this.model(workflow);
+    const page = this.page(workflow);
+    const newline = page.includes('\r\n') ? '\r\n' : '\n';
+    const rows = page.split(newline);
+    const header = () => rows.findIndex((row, i) => i > 0 && /^---[ \t]*$/.test(row));
+    const rowOf = (key) => rows.findIndex((row, i) => i < header() && row.startsWith(key + ':'));
+    const above = (at) => {
+      while (rows[at - 1]?.trimStart().startsWith('#')) at--;
+      return at;
+    };
+    const add = (key, lines) => {
+      const next = pageKeys.slice(pageKeys.indexOf(key) + 1).map(rowOf).find((at) => at >= 0) ?? header();
+      rows.splice(above(next), 0, ...lines);
+    };
+    const named = [...Object.keys(pageFields), 'load', 'concurrency', 'worktree'];
+    requireEdit(named.some((field) => action[field] !== undefined), 'name a field');
+
+    for (const [field, key] of Object.entries(pageFields)) {
+      if (action[field] === undefined) continue;
+      const value = freeText(action[field]);
+      const line = key + ': ' + (key === 'description' ? JSON.stringify(value) : plain(value));
+      const at = rowOf(key);
+      if (at < 0) {
+        add(key, [line]);
+        continue;
+      }
+      const old = rows[at].slice(key.length + 1).trim();
+      if (old === value || old === JSON.stringify(value) || old === line.slice(key.length + 2)) continue;
+      requireEdit(!commentAfter(rows[at]), 'move the comment before changing ' + key, 'comment');
+      requireEdit(blockEnd(rows, at, 0) === at + 1, key + ' has additional settings');
+      rows[at] = line;
+    }
+
+    if (action.load !== undefined) {
+      requireEdit(Array.isArray(action.load) && action.load.length, 'name what the page loads');
+      const entries = action.load.map((entry) => {
+        const [kind, ...more] = Object.keys(entry ?? {});
+        requireEdit(!more.length && (kind === 'file' || kind === 'skill'), 'a load entry is a file or a skill');
+        return [kind, freeText(entry[kind])];
+      });
+      const lines = ['load:', ...entries.map(([kind, value]) => '  - ' + kind + ': ' + plain(value))];
+      const present = model.load === undefined ? undefined
+        : [model.load].flat().map((entry) => Object.entries(entry));
+      const at = rowOf('load');
+      if (at < 0) add('load', lines);
+      else if (!same(present, entries.map((entry) => [entry]))) {
+        requireEdit(!commented(rows, at) && !commentAfter(rows[at]), 'move the comment before changing load', 'comment');
+        requireEdit(present.every((keys) => keys.length === 1 && ['file', 'skill'].includes(keys[0][0])),
+          'load has additional settings');
+        rows.splice(at, blockEnd(rows, at, 0) - at, ...lines);
+      }
+    }
+
+    const defaults = ['concurrency', 'worktree'].filter((key) => action[key] !== undefined);
+    if (defaults.length) {
+      requireEdit(action.concurrency === undefined || Number.isSafeInteger(action.concurrency) && action.concurrency > 0,
+        'concurrency is a whole number of 1 or more');
+      requireEdit(action.worktree === undefined || typeof action.worktree === 'boolean', 'expected a boolean worktree');
+      const stages = rowOf('stages');
+      let at = rows.findIndex((row, i) => i > stages && row.startsWith('  defaults:'));
+      if (at < 0 || at > header()) {
+        const states = rows.findIndex((row, i) => i > stages && row.startsWith('  states:'));
+        rows.splice((at = above(states)), 0, '  defaults:');
+      }
+      rows[at] = rows[at].replace(/: *\{\} *$/, ':');
+      for (const key of defaults) {
+        if (model.defaults?.[key] === action[key]) continue;
+        const i = keyed(rows, at, key);
+        const line = key + ': ' + action[key];
+        if (i === undefined) rows.splice(children(rows, at).end, 0, children(rows, at).pad + line);
+        else rows[i] = ' '.repeat(indentOf(rows[i])) + line;
+      }
+    }
+    this.pages[pathOf(workflow)] = rows.join(newline);
+  }
+  // Replace one key of a stage entry with `lines`, or remove it.
+  stageKey(workflow, index, key, lines = []) {
+    this.item(workflow, 'states', index, (rows) => {
+      const at = rows.findIndex((row) => row.slice(6).startsWith(key + ':'));
+      if (at < 0) return [...rows, ...lines];
+      requireEdit(indentOf(rows[at]) === 6, 'move ' + key + ' below the stage name');
+      requireEdit(!commented(rows, at), 'move the comment before changing ' + key, 'comment');
+      rows.splice(at, blockEnd(rows, at, 6) - at, ...lines);
+      return rows;
+    });
+  }
+  stageField(action, model, state) {
+    const { kind, workflow } = action;
+    const write = (key, lines) => this.stageKey(workflow, model.stages.indexOf(state), key, lines);
+    const flag = (key, value) => {
+      if (state[key] !== value) write(key, value === undefined ? [] : ['      ' + key + ': ' + value]);
+    };
+    if (kind === 'fresh' || kind === 'worktree') {
+      requireEdit(typeof action.on === 'boolean', 'expected a boolean ' + kind);
+      if (action.on) flag(kind, true);
+      else if (kind === 'fresh') flag(kind, undefined);
+      // Where stages default to a worktree, only an explicit false turns it off.
+      else if (model.defaults?.worktree === true) flag(kind, false);
+      else if (state[kind] === true) flag(kind, undefined);
+      return;
+    }
+    if (kind === 'results') {
+      const results = action.results;
+      requireEdit(results === undefined || Array.isArray(results) && new Set(results).size === results.length &&
+        results.every((word) => typeof word === 'string' && /^[A-Za-z][A-Za-z0-9_-]*$/.test(word)), 'invalid names');
+      if (!same(state.results, results)) write('results', results && ['      results: ' + quoted(results)]);
+      return;
+    }
+    const { joins } = action;
+    requireEdit(Array.isArray(joins) && joins.every((join) =>
+      extensionName.test(join?.extension ?? '') && extensionName.test(join.point ?? '')), 'name each extension and point');
+    requireEdit(new Set(joins.map((join) => join.extension + '@' + join.point)).size === joins.length, 'duplicate join');
+    const present = [state.steps ?? []].flat();
+    const wanted = joins.map((join) => [join.extension, 'extensions.' + join.extension, join.point]);
+    if (same(present.map((step) => [step.uses, step.if, step.at]), wanted) && present.every((step) => Object.keys(step).length === 3))
+      return;
+    requireEdit(present.every((step) => Object.keys(step).every((key) => ['uses', 'if', 'at'].includes(key)) &&
+      step.if === 'extensions.' + step.uses), 'steps has settings this command cannot write');
+    write('steps', wanted.length ? ['      steps:', ...wanted.flatMap(([uses, when, point]) =>
+      ['        - uses: ' + plain(uses), '          if: ' + JSON.stringify(when), '          at: ' + plain(point)])] : []);
+  }
+  describeInputs(workflow, texts) {
+    const model = this.model(workflow);
+    const page = this.page(workflow);
+    const newline = page.includes('\r\n') ? '\r\n' : '\n';
+    const rows = page.split(newline);
+    requireEdit(model.inputs, 'the page has no inputs block');
+    const top = rows.findIndex((row) => row.startsWith('inputs:'));
+    for (const [name, given] of Object.entries(texts)) {
+      requireEdit(Object.hasOwn(model.inputs, name), name + ' is not an input of ' + workflow);
+      const text = freeText(given);
+      const entry = model.inputs[name];
+      requireEdit(typeof entry === 'object', 'input ' + name + ' is not a map');
+      if (entry.description === text) continue;
+      const at = openKey(rows, top, name);
+      const line = 'description: ' + JSON.stringify(text);
+      const i = keyed(rows, at, 'description');
+      if (i === undefined) rows.splice(children(rows, at).end, 0, children(rows, at).pad + line);
+      else {
+        requireEdit(blockEnd(rows, i, indentOf(rows[i])) === i + 1, 'description has additional settings');
+        rows[i] = ' '.repeat(indentOf(rows[i])) + line;
+      }
+    }
     this.pages[pathOf(workflow)] = rows.join(newline);
   }
   opener(target, workflow, stage, admit) {
@@ -501,10 +667,15 @@ class DocumentSet {
     if (legacy.has(kind)) {
       // The public io command supplies one --from per opener.
       const sent = kind === 'io' && action.from?.length === 0 ? { ...action, from: undefined } : action;
-      this.field(sent);
-      if (kind === 'io') this.restate(workflow, sent);
+      const described = kind === 'io' && action.inputs !== undefined;
+      if (!described || [sent.carries, sent.from, sent.results, sent.handsBack].some((value) => value !== undefined)) {
+        this.field(sent);
+        if (kind === 'io') this.restate(workflow, sent);
+      }
+      if (described) this.describeInputs(workflow, action.inputs);
       return;
     }
+    if (kind === 'page') return this.pageFields(workflow, action);
     if (kind === 'openers') {
       this.field({ ...action, kind: 'io' });
       this.restate(workflow, action);
@@ -534,8 +705,12 @@ class DocumentSet {
     if (kind === 'make') {
       const title = oneLine(action.title),
         first = oneLine(action.firstTitle);
-      requireEdit(stage !== 'done', 'first stage cannot also be done');
+      const last = action.lastStage === undefined ? 'done' : name(action.lastStage);
+      requireEdit(stage !== last, 'first stage cannot also be the last');
       this.field({ kind: 'add', workflow });
+      this.patch(workflow, /name: done/, () => 'name: ' + plain(last));
+      this.patch(workflow, /### `done`/, () => '### `' + last + '`');
+      this.patch(workflow, /^stages:/m, () => 'on: {}\ninputs: {}\noutputs: {}\nstages:');
       this.patch(workflow, /name: start/, () => 'name: ' + stage + '\n      title: ' + JSON.stringify(first));
       this.patch(workflow, /### `start`/, () => '### `' + stage + '`');
       this.patch(workflow, /^# .*$/m, () => '# ' + title);
@@ -557,6 +732,7 @@ class DocumentSet {
     }
     const state = model.stages.find((s) => s.name === stage);
     requireEdit(state, 'step gone');
+    if (['fresh', 'worktree', 'results', 'joins'].includes(kind)) return this.stageField(action, model, state);
     if (kind==='return-to' && state['feedback-to']) this.rerouteReturn(workflow,state,action.to);
     else if (kind==='return-to') this.field({...action,kind:'back-to'});
     else if (kind === 'result') return this.result(action, model, state);

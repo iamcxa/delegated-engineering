@@ -1818,5 +1818,125 @@ class FlowViewTests(unittest.TestCase):
         self.assertEqual(run(ROOT, "flow", "view").returncode, 2)
 
 
+class FlowRebuild(unittest.TestCase):
+    """docs/adr/0027: `de flow` alone writes every field the shipped pages state."""
+
+    EXCLUDED = {"commissioned-by", "generated-from", "extensions", "adr-path", "migrations-path"}
+
+    def fields(self, path):
+        text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        found, data = de_flow.parse_page(text, path.name)
+        fields = dict(data.get("header", {}))
+        # Neither reader keeps the project's own top-level keys, so they are read here.
+        for line in found[1].split("\n"):
+            pair = re.fullmatch(r"([a-z-]+):(?: (.+))?", line)
+            if not pair or pair[1] in fields or pair[1] in self.EXCLUDED or pair[1] == "stages":
+                continue
+            value = pair[2]
+            fields[pair[1]] = json.loads(value) if value.startswith('"') else value
+        for key in self.EXCLUDED:
+            fields.pop(key, None)
+        return fields, data.get("defaults", {}), data["states"], data.get("transitions", [])
+
+    def commands(self, name, fields, defaults, states, moves):
+        first, *middle, last = states
+        yield ["make", name, first["name"], "--title", name, "--first-title", first["name"],
+               "--last-stage", last["name"]]
+        page = ["page", name]
+        for key in ("description", "entity-type", "entity-label", "entity-label-plural", "trunk", "state"):
+            if key in fields:
+                page += [f"--{key}", fields[key]]
+        for entry in fields.get("load", []):
+            (kind, value), = entry.items()
+            page += ["--load", f"{kind}:{value}"]
+        if "concurrency" in defaults:
+            page += ["--default-concurrency", str(defaults["concurrency"])]
+        if "worktree" in defaults:
+            page += ["--default-worktree" if defaults["worktree"] else "--no-default-worktree"]
+        yield page
+        for state in middle:
+            yield ["stage", "add", name, state["name"]]
+        for state in states:
+            edit = []
+            if "description" in state:
+                edit += ["--description", state["description"]]
+            for skill in state.get("skills", []):
+                edit += ["--skill", skill if isinstance(skill, str) else f"{skill['skill']}={skill['if']}"]
+            edit += [f"--{key}" for key in ("gate", "fresh", "worktree") if state.get(key)]
+            if "results" in state:
+                edit += ["--results", ",".join(state["results"])]
+            for step in state.get("steps", []):
+                edit += ["--join", f"{step['uses']}@{step['at']}"]
+            if edit:
+                yield ["set", name, state["name"], *edit]
+            loop = [word for key, flag in (("feedback-to", "--back-to"), ("rounds", "--rounds"),
+                                           ("on-limit", "--on-limit"), ("tell", "--tell"))
+                    if key in state for word in (flag, str(state[key]))]
+            if loop:
+                yield ["loop", name, state["name"], *loop]
+            if "calls" in state:
+                call = ["call", name, state["name"], "--to", state["calls"]]
+                if "wait" in state:
+                    call.append("--wait" if state["wait"] else "--no-wait")
+                for answer in state.get("on-result", []):
+                    call += ["--on", answer]
+                for key, text in state.get("with", {}).items():
+                    call += ["--with", f"{key}={text}"]
+                yield call
+        for move in moves:
+            yield ["result", name, move["from"], "--label", move["label"], "--to", move["to"]]
+        # A stage's first named result that skips the next stage keeps that move as PASSED.
+        names = [state["name"] for state in states]
+        for source in dict.fromkeys(move["from"] for move in moves):
+            named = [move for move in moves if move["from"] == source]
+            if (named[0]["to"] != names[names.index(source) + 1]
+                    and "PASSED" not in [move["label"] for move in named]):
+                yield ["result", name, source, "--label", "PASSED", "--none"]
+        io = []
+        if "input-carries" in fields:
+            io += ["--carries", ",".join(fields["input-carries"])]
+        for who in fields.get("input-from", []):
+            io += ["--from", who]
+        if "output-results" in fields:
+            io += ["--results", ",".join(fields["output-results"])]
+        if "output-hands-back" in fields:
+            io += ["--hands-back", fields["output-hands-back"]]
+        for key, stated in fields.get("inputs", {}).items():
+            io += ["--input", f"{key}={stated['description']}"]
+        if io:
+            yield ["io", name, *io]
+
+    def test_the_shipped_pages_are_rebuilt_by_commands_alone(self):
+        originals = sorted(path for path in ROOT.glob("docs/*/README.md")
+                           if re.search(r"^stages:", path.read_text(encoding="utf-8"), re.M))
+        self.assertTrue(originals)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for original in originals:
+            for command in self.commands(original.parent.name, *self.fields(original)):
+                result = run_bare(root, "flow", *command)
+                self.assertEqual((result.returncode, result.stderr), (0, ""), command)
+        for original in originals:
+            name = original.parent.name
+            with self.subTest(name):
+                checked = run_bare(root, "flow", "check", name)
+                self.assertEqual((checked.returncode, checked.stdout), (0, "ok\n"), checked.stderr)
+                fields, defaults, states, moves = self.fields(original)
+                built, built_defaults, built_states, built_moves = self.fields(root / "docs" / name / "README.md")
+                # `make` gives every new page a title, its first stage one, and these blocks, filled or not.
+                if "title" not in fields:
+                    built.pop("title", None)
+                if "title" not in states[0]:
+                    built_states[0].pop("title", None)
+                for key in ("on", "inputs", "outputs"):
+                    if key not in fields and built.get(key) == {}:
+                        del built[key]
+                self.assertEqual(built, fields)
+                self.assertEqual(built_defaults, defaults)
+                self.assertEqual(built_states, states)
+                self.assertEqual(built_moves, moves)
+
+
 if __name__ == "__main__":
     unittest.main()

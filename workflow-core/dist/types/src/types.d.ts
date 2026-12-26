@@ -121,6 +121,7 @@ export type FlowAction = {
     from?: string[];
     results?: string[];
     handsBack?: string;
+    inputs?: Record<string, string>;
 } | ({
     kind: 'call';
     to?: string;

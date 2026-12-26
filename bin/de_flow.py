@@ -644,7 +644,11 @@ USAGE = {
     "openers": "usage: de flow openers <workflow> (--from <who> ... | --none) [root]",
     "result": "usage: de flow result <workflow> <stage> --label <result> (--to <stage> | --end | --none) [root]",
     "return-to": "usage: de flow return-to <workflow> <stage> --to <earlier-stage> [root]",
-    "make": "usage: de flow make <workflow> <first-stage> --title <text> --first-title <text> [root]",
+    "make": "usage: de flow make <workflow> <first-stage> --title <text> --first-title <text> [--last-stage <name>] [root]",
+    "page": "usage: de flow page <workflow> [--description <text>] [--entity-type <name>] [--entity-label <text>] "
+            "[--entity-label-plural <text>] [--trunk <branch>] [--state <folder>] "
+            "[--load file:<path>|skill:<name>]... [--default-concurrency <n>] "
+            "[--default-worktree | --no-default-worktree] [root]",
     "title": "usage: de flow title <workflow> <stage> --text <title> [root]",
     "how": "usage: de flow how <workflow> <stage> --text <instructions> [root]",
     "link": "usage: de flow link <workflow> <stage> --to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [root]",
@@ -654,10 +658,12 @@ USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
     "set": "usage: de flow set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... "
-           "[--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]",
+           "[--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [--fresh | --no-fresh] "
+           "[--worktree | --no-worktree] [--results A,B | --no-results] [--join <extension>@<point>]... "
+           "[--no-joins] [root]",
     "loop": "usage: de flow loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] "
             "[--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]",
-    "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
+    "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [--input name=text]... [root]",
     "call": "usage: de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] "
             "[--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]",
     "branch": "usage: de flow branch <workflow> <stage> --to <stage> --if <text> [root]",
@@ -1057,10 +1063,13 @@ def flow_stage_add(args):
 
 @guarded
 def flow_set(args):
-    options, positional = parse_args(args, USAGE["set"], ("--description", "--if"), 2, 3, repeated=("--skill",),
-                                     flags=("--no-skills", "--gate", "--no-gate", "--no-if"))
-    if (not options or "--skill" in options and "--no-skills" in options or "--gate" in options and "--no-gate" in options
-            or "--if" in options and "--no-if" in options):
+    options, positional = parse_args(args, USAGE["set"], ("--description", "--if", "--results"), 2, 3,
+                                     repeated=("--skill", "--join"),
+                                     flags=("--no-skills", "--gate", "--no-gate", "--no-if", "--fresh", "--no-fresh",
+                                            "--worktree", "--no-worktree", "--no-results", "--no-joins"))
+    pairs = (("--skill", "--no-skills"), ("--gate", "--no-gate"), ("--if", "--no-if"), ("--fresh", "--no-fresh"),
+             ("--worktree", "--no-worktree"), ("--results", "--no-results"), ("--join", "--no-joins"))
+    if not options or any(one in options and other in options for one, other in pairs):
         raise Refuse(USAGE["set"])
     name, stage = positional[:2]
     check_name(name, "workflow name")
@@ -1079,6 +1088,21 @@ def flow_set(args):
         actions.append(dict(kind="gate", on="--gate" in options))
     if "--if" in options or "--no-if" in options:
         actions.append({"kind": "if", **({"text": one_line_text(options["--if"], "--if")} if "--if" in options else {})})
+    for kind in ("fresh", "worktree"):
+        if f"--{kind}" in options or f"--no-{kind}" in options:
+            actions.append(dict(kind=kind, on=f"--{kind}" in options))
+    if "--results" in options:
+        actions.append(dict(kind="results", results=comma_list(options["--results"], "--results", RESULT)))
+    elif "--no-results" in options:
+        actions.append(dict(kind="results"))
+    if "--join" in options or "--no-joins" in options:
+        joins = []
+        for given in options.get("--join", []):
+            extension, at, point = given.partition("@")
+            if not at:
+                raise Refuse(f"--join {quote(given)} is not <extension>@<point>")
+            joins.append(dict(extension=extension, point=point))
+        actions.append(dict(kind="joins", joins=joins))
     return flow_edit("set", positional, options, actions)
 
 
@@ -1115,7 +1139,7 @@ def flow_loop(args):
 @guarded
 def flow_io(args):
     options, positional = parse_args(args, USAGE["io"], ("--carries", "--results", "--hands-back"), 1, 2,
-                                     repeated=("--from",))
+                                     repeated=("--from", "--input"))
     if not options:
         raise Refuse(USAGE["io"])
     name = positional[0]
@@ -1139,7 +1163,22 @@ def flow_io(args):
             raise Refuse("--hands-back is empty or holds a line break")
         values["output-hands-back"] = text.strip()
     keys = dict(zip(IO_KEYS, ("carries", "from", "results", "handsBack")))
-    return flow_edit("io", positional, options, [{"kind": "io", **{keys[k]: v for k, v in values.items()}}], 1)
+    action = {"kind": "io", **{keys[k]: v for k, v in values.items()}}
+    if "--input" in options:
+        action["inputs"] = named_texts(options["--input"], "--input")
+    return flow_edit("io", positional, options, [action], 1)
+
+
+def named_texts(pairs, option):
+    out = {}
+    for pair in pairs:
+        key, equals, text = pair.partition("=")
+        if not equals or not FIELD_NAME.fullmatch(key):
+            raise Refuse(f"{option} {quote(pair)} is not name=text")
+        if key in out:
+            raise Refuse(f"{option} names {key} twice")
+        out[key] = one_line_text(text, f"{option} text")
+    return out
 
 
 @guarded
@@ -1188,8 +1227,12 @@ def flow_branch(args):
     return flow_edit("branch", positional, options, [dict(kind="branch", to=options["--to"], text=label)])
 
 
+PAGE_TEXT = (("--description", "description"), ("--entity-type", "entityType"), ("--entity-label", "entityLabel"),
+              ("--entity-label-plural", "entityLabelPlural"), ("--trunk", "trunk"), ("--state", "state"))
 EDIT_OPTIONS = {
-    "make": (("--title", "--first-title"), (), ()),
+    "make": (("--title", "--first-title", "--last-stage"), (), ()),
+    "page": ((*(option for option, _ in PAGE_TEXT), "--default-concurrency"), ("--load",),
+             ("--default-worktree", "--no-default-worktree")),
     "title": (("--text",), (), ()),
     "how": (("--text",), (), ()),
     "workflow-title": (("--text",), (), ()),
@@ -1208,14 +1251,35 @@ def new_edit(kind):
     @guarded
     def run(args):
         opts, repeated, flags = EDIT_OPTIONS[kind]
-        count = 1 if kind in ("workflow-title", "purpose", "openers") else 2
+        count = 1 if kind in ("workflow-title", "purpose", "openers", "page") else 2
         options, pos = parse_args(args, USAGE[kind], opts, count, count + 1, repeated=repeated, flags=flags)
         def required(key):
             if key not in options or not options[key].strip():
                 raise Refuse(USAGE[kind])
             return options[key]
         action = {"kind": kind}
-        if kind == "openers":
+        if kind == "page":
+            default = ("--default-worktree" in options, "--no-default-worktree" in options)
+            if not options or all(default):
+                raise Refuse(USAGE[kind])
+            for option, key in PAGE_TEXT:
+                if option in options:
+                    action[key] = one_line_text(options[option], option)
+            if "--load" in options:
+                action["load"] = []
+                for given in options["--load"]:
+                    source, colon, value = given.partition(":")
+                    if not colon or source not in ("file", "skill"):
+                        raise Refuse(f"--load {quote(given)} is not file:<path> or skill:<name>")
+                    action["load"].append({source: one_line_text(value, "--load")})
+            if "--default-concurrency" in options:
+                count_given = options["--default-concurrency"]
+                if not re.fullmatch("[1-9][0-9]{0,8}", count_given):
+                    raise Refuse(f"--default-concurrency {quote(count_given)} is not a whole number of 1 or more")
+                action["concurrency"] = int(count_given)
+            if any(default):
+                action["worktree"] = default[0]
+        elif kind == "openers":
             if ("--none" in options) == ("--from" in options):
                 raise Refuse(USAGE[kind])
             action["from"] = options.get("--from", [])
@@ -1234,6 +1298,9 @@ def new_edit(kind):
         elif kind == "make":
             action.update(title=one_line_text(required("--title"), "--title"),
                           firstTitle=one_line_text(required("--first-title"), "--first-title"))
+            if "--last-stage" in options:
+                check_name(required("--last-stage"), "stage name")
+                action["lastStage"] = options["--last-stage"]
         elif kind == "link":
             if "--wait" in options and "--no-wait" in options:
                 raise Refuse(USAGE[kind])
