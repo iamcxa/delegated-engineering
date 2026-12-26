@@ -2,6 +2,7 @@
 """Mirror this project's Spacedock cards after Bash, without inspecting the command."""
 import fcntl
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -46,12 +47,16 @@ def waiting_on_gate(block, stage):
     return False
 
 
+class NoAnswer(Exception):
+    """The panel command did not run or did not end; asking it again for the next card would wait again."""
+
+
 def progress(cwd, *args):
     try:
         done = subprocess.run(["paseo-progress", *args], cwd=cwd, capture_output=True, text=True, timeout=20)
         return done.returncode, done.stdout
-    except (OSError, subprocess.SubprocessError):
-        return 1, ""
+    except (OSError, subprocess.SubprocessError) as error:
+        raise NoAnswer from error
 
 
 def git(cwd, *args):
@@ -122,14 +127,27 @@ def sync(call):
         return 0
     store = common / "de-progress.json"
     with store.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return mirror(root, enabled, store)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0  # another call is mirroring; the next command picks up what it missed
+        data = read_map(store)
+        before = json.dumps(data)
+        try:
+            return mirror(root, enabled, store, data)
+        except NoAnswer:
+            return 0
+        finally:
+            if json.dumps(data) != before:
+                save(store, data)
 
 
-def mirror(root, enabled, store):
-    data = read_map(store)
+def mirror(root, enabled, store, data):
     entity_dirs, known = data["entity_dirs"], data["cards"]
-    dirty, error = False, 0
+    # Each workspace has its own board, so a ticket one of them lacks may still be on another's.
+    refused = data.setdefault("refused", {}).setdefault(os.environ.get("PASEO_WORKSPACE_ID", ""), {})
+    on_board = None
+    error = 0
     panel_ready = bool(known)
     for folder, head in enabled:
         workflow = str(folder.relative_to(root))
@@ -145,7 +163,6 @@ def mirror(root, enabled, store):
             if not directory.is_dir():
                 continue
             entity_dirs[workflow] = str(directory)
-            dirty = True
         states = re.findall(r"^[ \t]*- name:[ \t]*([^\n]+)", head, re.M)
         terminal = scalar(states[-1]) if states else None
         for slug, card, archived in cards(directory):
@@ -170,7 +187,10 @@ def mirror(root, enabled, store):
             else:
                 status = "working" if scalar(field(body, "worktree")) else "not_started"
             snapshot = dict(ticket=ticket, status=status, stage=stage, owner=owner)
-            if record == snapshot:
+            if snapshot in (record, refused.get(key)):
+                continue
+            if ticket and on_board is not None and ticket not in on_board:
+                refused[key] = snapshot
                 continue
             source = str(card.relative_to(root)) if card.is_relative_to(root) else str(card)
             estimate = scalar(field(body, "estimate"))
@@ -191,14 +211,19 @@ def mirror(root, enabled, store):
                     continue
                 ticket = snapshot["ticket"] = added.group(1)
                 known[key] = {"ticket": ticket}
+                if on_board is not None:
+                    on_board.add(ticket)
                 save(store, data)
             note = ["--note", owner_label] if owner_label else []
-            code, _ = progress(root, "ticket", "update", ticket, "--status", status, "--stage", stage, *detail, *note)
+            code, out = progress(root, "ticket", "update", ticket, "--status", status, "--stage", stage, *detail, *note)
             if not code:
                 known[key] = snapshot
-                panel_ready = dirty = True
-    if dirty:
-        save(store, data)
+                refused.pop(key, None)
+                panel_ready = True
+            elif out.startswith(f"No ticket {ticket} "):
+                refused[key] = snapshot
+                listed = re.search(r"Tickets: (.*)", out)
+                on_board = set(re.findall(r"T\d+", listed[1])) if listed else None
     return error
 
 

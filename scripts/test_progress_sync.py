@@ -1,4 +1,5 @@
 """The progress mirror, run against a stub `paseo-progress` that records its arguments and a real `spacedock`."""
+import fcntl
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "extensions" / "progress" / "sync.py"
@@ -21,7 +23,8 @@ echo "$@" >> "$STUB_LOG"
 case "$1 $2" in
   "show ") echo "Run going";;
   "ticket add") echo "Added T$(grep -c '^ticket add ' "$STUB_LOG")";;
-  "ticket update") [ "${FAIL_UPDATE:-0}" = 0 ] || exit 1;;
+  "ticket update") [ "${FAIL_UPDATE:-0}" = 0 ] || exit 1
+    [ -z "$ON_BOARD" ] || case " $ON_BOARD " in *" $3 "*) ;; *) echo "No ticket $3 in this run. Tickets: $ON_BOARD."; exit 1;; esac;;
 esac
 """
 
@@ -288,6 +291,35 @@ class Sync(unittest.TestCase):
         self.assertEqual(sum(line.startswith("ticket update ") for line in before), 2)
         self.mirror()
         self.assertEqual(self.calls(), before)
+
+    def test_a_ticket_the_board_does_not_have_is_asked_for_once_per_workspace(self):
+        self.layout("$inline", False)
+        for name, ticket in (("t", "T5"), ("u", "T6"), ("v", "T1")):
+            (self.repo / f"docs/dev/{name}.md").write_text(
+                CARD.format(title=name, estimate=5).replace("status:", f"ticket: {ticket}\nstatus:"))
+        with mock.patch.dict(os.environ, {"ON_BOARD": "T1", "PASEO_WORKSPACE_ID": "one"}):
+            self.mirror()
+            asked = [line.split()[2] for line in self.calls()]
+            self.assertEqual(asked, ["T5", "T1"])
+            self.mirror()
+            self.assertEqual(len(self.calls()), 2)
+            card = self.repo / "docs/dev/u.md"
+            card.write_text(card.read_text().replace("status: scope", "status: build"))
+            self.mirror()
+            self.mirror()
+            self.assertEqual([line.split()[2] for line in self.calls()[2:]], ["T6"])
+        with mock.patch.dict(os.environ, {"ON_BOARD": "T5 T6", "PASEO_WORKSPACE_ID": "two"}):
+            self.mirror()
+            self.mirror()
+        self.assertEqual([line.split()[2] for line in self.calls()[3:]], ["T5", "T6"])
+
+    def test_a_call_does_not_wait_for_another_that_is_mirroring(self):
+        self.layout("$inline", False)
+        with (self.repo / ".git/de-progress.lock").open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            done, _, _ = self.mirror()
+            self.assertEqual((done.returncode, self.calls()), (0, []))
+        self.assertIn("Task t:", self.mirror()[1])
 
     def test_linked_code_checkout_uses_the_project_card_and_same_ticket(self):
         self.layout("$inline", False)

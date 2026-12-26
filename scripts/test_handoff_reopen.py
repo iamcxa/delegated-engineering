@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -109,6 +110,19 @@ class Reopening(Fixture):
         self.close()
         self.assertEqual(self.hook(), (0, ""))
         self.assertTrue((self.cards / "_archive/task-a.md").is_file())
+
+    def test_a_call_that_closed_nothing_does_not_reread_the_history(self):
+        self.hook()
+        self.card(CARD + HANDOFF)
+        self.hook()
+        real, shim, log = shutil.which("git"), self.tmp / "bin", self.tmp / "git.log"
+        shim.mkdir()
+        (shim / "git").write_text(f'#!/bin/sh\necho "$@" >> {log}\nexec {real} "$@"\n')
+        (shim / "git").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{shim}:{os.environ['PATH']}"}):
+            self.assertEqual(self.hook(), (0, ""))
+        self.assertIn("rev-parse", log.read_text())
+        self.assertNotIn("rev-list", log.read_text())
 
     def test_a_second_owed_close_with_no_call_between_is_reopened_again(self):
         self.card(CARD + HANDOFF)
