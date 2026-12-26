@@ -1937,6 +1937,28 @@ class FlowRebuild(unittest.TestCase):
                 self.assertEqual(built_states, states)
                 self.assertEqual(built_moves, moves)
 
+    def test_odd_texts_are_read_back_as_given(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+
+        def ok(*args):
+            result = run_bare(root, "flow", *args)
+            self.assertEqual((result.returncode, result.stderr), (0, ""), args)
+            return result.stdout
+
+        ok("make", "odd", "first", "--title", "Odd", "--first-title", "First", "--last-stage", "closed")
+        ok("io", "odd", "--carries", "task")
+        for value in ("true", "2fa", "null", ".github/x.md", ".inf", "a: b", 'say "hi"', "it's", "$HOME",
+                      "# not a comment", "back\\slash", "a\tb"):
+            with self.subTest(value):
+                ok("page", "odd", "--description", value, "--load", f"file:{value}")
+                ok("io", "odd", "--input", f"task={value}")
+                flow = json.loads(ok("show", "--json", "odd"))["workflows"][0]
+                self.assertEqual((flow["description"], flow["load"], flow["inputs"]["task"]["description"]),
+                                 (value, [{"file": value}], value))
+        self.assertEqual([stage["name"] for stage in flow["stages"]], ["first", "closed"])
+
 
 if __name__ == "__main__":
     unittest.main()

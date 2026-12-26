@@ -717,7 +717,7 @@ function commented(rows, first) {
   }
   return false;
 }
-var plain = (word) => /^\.?[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n|\.nan|\.inf)$/i.test(word) ? word : JSON.stringify(word);
+var plain = (word) => /^[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i.test(word) ? word : JSON.stringify(word);
 var timer = (entry) => "outside: " + (entry.name ?? entry.cron);
 var quoted = (items) => "[" + items.map((item) => JSON.stringify(item)).join(", ") + "]";
 var sameItems = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
@@ -967,7 +967,8 @@ var DocumentSet = class {
     for (const [field, key] of Object.entries(pageFields)) {
       if (action[field] === void 0) continue;
       const value = freeText(action[field]);
-      const line = key + ": " + (key === "description" ? JSON.stringify(value) : plain(value));
+      const hidden = /^\.[A-Za-z][A-Za-z0-9_./-]*$/.test(value) && !/^\.(?:nan|inf)$/i.test(value);
+      const line = key + ": " + (key === "description" ? JSON.stringify(value) : hidden ? value : plain(value));
       const at = rowOf(key);
       if (at < 0) {
         add(key, [line]);
@@ -1374,8 +1375,9 @@ var DocumentSet = class {
       const title = oneLine(action.title), first = oneLine(action.firstTitle);
       const last = action.lastStage === void 0 ? "done" : name(action.lastStage);
       requireEdit(stage !== last, "first stage cannot also be the last");
+      requireEdit(!/^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(last), "stage name is not unquoted text", "taken");
       this.field({ kind: "add", workflow });
-      this.patch(workflow, /name: done/, () => "name: " + plain(last));
+      this.patch(workflow, /name: done/, () => "name: " + last);
       this.patch(workflow, /### `done`/, () => "### `" + last + "`");
       this.patch(workflow, /^stages:/m, () => "on: {}\ninputs: {}\noutputs: {}\nstages:");
       this.patch(workflow, /name: start/, () => "name: " + stage + "\n      title: " + JSON.stringify(first));

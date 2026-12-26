@@ -57,7 +57,7 @@ function commented(rows, first) {
 }
 // Quoted where either reader would not take the bare word as text.
 const plain = (word) =>
-  /^\.?[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n|\.nan|\.inf)$/i.test(word)
+  /^[A-Za-z][A-Za-z0-9_./-]*$/.test(word) && !/^(?:true|false|yes|no|on|off|null|nan|inf|y|n)$/i.test(word)
     ? word
     : JSON.stringify(word);
 const timer = (entry) => 'outside: ' + (entry.name ?? entry.cron);
@@ -293,7 +293,9 @@ class DocumentSet {
     for (const [field, key] of Object.entries(pageFields)) {
       if (action[field] === undefined) continue;
       const value = freeText(action[field]);
-      const line = key + ': ' + (key === 'description' ? JSON.stringify(value) : plain(value));
+      // Neither reader parses these other keys, so a folder such as .spacedock-state stays bare.
+      const hidden = /^\.[A-Za-z][A-Za-z0-9_./-]*$/.test(value) && !/^\.(?:nan|inf)$/i.test(value);
+      const line = key + ': ' + (key === 'description' ? JSON.stringify(value) : hidden ? value : plain(value));
       const at = rowOf(key);
       if (at < 0) {
         add(key, [line]);
@@ -707,8 +709,10 @@ class DocumentSet {
         first = oneLine(action.firstTitle);
       const last = action.lastStage === undefined ? 'done' : name(action.lastStage);
       requireEdit(stage !== last, 'first stage cannot also be the last');
+      // As `stage add` refuses them: a later line naming the stage would be written bare.
+      requireEdit(!/^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(last), 'stage name is not unquoted text', 'taken');
       this.field({ kind: 'add', workflow });
-      this.patch(workflow, /name: done/, () => 'name: ' + plain(last));
+      this.patch(workflow, /name: done/, () => 'name: ' + last);
       this.patch(workflow, /### `done`/, () => '### `' + last + '`');
       this.patch(workflow, /^stages:/m, () => 'on: {}\ninputs: {}\noutputs: {}\nstages:');
       this.patch(workflow, /name: start/, () => 'name: ' + stage + '\n      title: ' + JSON.stringify(first));

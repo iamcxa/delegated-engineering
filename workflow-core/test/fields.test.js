@@ -49,7 +49,7 @@ const view = (text) => read({ path, text });
 const build = (text) => view(text).stages[0];
 const front = (text) => text.split('\n---\n')[0].split('\n');
 const topKeys = (text) => front(text).slice(1).filter((row) => /^[a-z]/.test(row)).map((row) => row.split(':')[0]);
-const odd = ['true', '2fa', 'null', 'a: b', 'say "hi"', "it's", '$HOME', '# not a comment', 'back\\slash', 'a\tb'];
+const odd = ['true', '2fa', 'null', '.github/x.md', '.inf', 'a: b', 'say "hi"', "it's", '$HOME', '# not a comment', 'back\\slash', 'a\tb'];
 
 test('page adds each absent field where the shipped pages keep it', () => {
   bothEndings((eol, lf) => {
@@ -94,7 +94,9 @@ test('page quotes what a reader would take for something else', () => {
     const text = apply(older, at('page', { description: value, trunk: value, load: [{ file: value }] }));
     assert.equal(view(text).description, value);
     assert.equal(view(text).load[0].file, value);
-    assert.equal(JSON.parse(front(text).find((row) => row.startsWith('trunk:')).slice(7)), value);
+    // A leading-dot path is text to YAML as it stands; everything else odd is quoted.
+    const trunk = front(text).find((row) => row.startsWith('trunk:')).slice(7);
+    assert.equal(value === '.github/x.md' ? trunk : JSON.parse(trunk), value);
   }
   for (const value of ['.inf', '.nan', '.5'])
     assert.ok(front(apply(older, at('page', { state: value }))).includes('state: "' + value + '"'), value);
@@ -173,13 +175,13 @@ test('make ends at the named stage and starts the blocks that io and openers fil
   assert.deepEqual(view(made).stages.map((s) => s.name), ['build', 'done']);
   for (const key of ['on', 'inputs', 'outputs']) assert.deepEqual({ ...view(made)[key] }, {}, key);
   assert.deepEqual(problems({ [path]: made }, 'sample'), []);
-  for (const last of ['closed', 'true', '2fa']) {
+  for (const last of ['closed', 'sent-2']) {
     const named = batch({ pages: { [path]: null }, actions: [at('make', { stage: 'build', title: 'Demo', firstTitle: 'Build', lastStage: last })] }).pages[path];
     assert.equal(view(named).stages[1].name, last);
     assert.equal(view(named).stages[1].terminal, true);
     assert.ok(named.includes('### `' + last + '`'), last);
   }
-  for (const lastStage of ['build', 'A', ''])
+  for (const lastStage of ['build', 'A', '', 'true', '2fa'])
     assert.throws(() => batch({ pages: { [path]: null }, actions: [at('make', { stage: 'build', title: 'D', firstTitle: 'B', lastStage })] }));
 });
 
