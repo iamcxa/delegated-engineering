@@ -29,4 +29,4 @@ A `de flow` command may patch any field a workflow page needs, in or outside `st
 
 ## Consequences
 
-A field added to the shipped pages needs a command that writes it, or the rebuild test fails. No command sets `generated-from`, `extensions`, `adr-path` or `migrations-path`. `add` and `make` write `commissioned-by: de flow add` and `id-style: slug`, and no command changes either. `make` also gives a page and its first stage a `title`. Not built: removing a page field, renaming a stage of an existing page, and these fields on the editor's screen. A field that only a project's settings should decide would reopen this.
+A field added to the shipped pages needs a command that writes it, or the rebuild test fails. No `de flow` command sets `generated-from`, `extensions`, `adr-path` or `migrations-path`. `add` and `make` write `commissioned-by: de flow add` and `id-style: slug`, and no command changes either. `make` also gives a page and its first stage a `title`. Not built: removing a page field, renaming a stage of an existing page, and these fields on the editor's screen. A field that only a project's settings should decide would reopen this.

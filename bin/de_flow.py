@@ -82,7 +82,7 @@ what the stage does. --skill, once per skill and in order, states the stage's wh
 --gate makes the stage wait for an approval before the card goes on; --no-gate removes that.
 --fresh gives the stage a worker of its own; --worktree a worktree of its own (--no-worktree writes
 worktree: false where the page's default is true). --results, a comma list, states the words the stage
-may report, and the last stage takes none; --no-results removes the list. --join, once per extension, states the stage's whole steps
+may report (none on the last stage: check reports them there); --no-results removes the list. --join, once per extension, states the stage's whole steps
 list, each as uses: <extension>, if: extensions.<extension>, at: <point>; --no-joins removes it.
 --fresh, --worktree, --results and --join, and their --no- forms, refuse to change a line or list with
 a comment inside it or indented under it; --join also refuses steps with further settings or another
