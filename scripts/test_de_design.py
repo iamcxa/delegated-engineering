@@ -270,13 +270,19 @@ class DesignLookTests(Folder):
     def runs(self):
         return sorted(self.log.read_text().splitlines())
 
+    def how_to_look(self):
+        sys.path.insert(0, str(ROOT / 'bin'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
+        import de_design
+        return de_design.LOOK.splitlines()
+
     def test_one_picture_a_step_and_one_phone_picture_all_at_once(self):
         status, output = self.look(peers=4)
         self.assertEqual(status, 0, output)
         self.assertEqual(self.runs(), ['1440,1000 1', '1440,1000 2', '1440,1000 3', '390,844 1'])
         pictures = [str(self.root / 'look' / name)
                     for name in ('step-1.png', 'step-2.png', 'step-3.png', 'phone.png')]
-        self.assertEqual(output[:5], ['ok', *pictures])
+        self.assertEqual(output, ['ok', *pictures, *self.how_to_look()])
         self.assertTrue(all(Path(p).is_file() for p in pictures))
         self.assertEqual(list(self.temporary.iterdir()), [])
 
@@ -396,7 +402,9 @@ class DesignLookTests(Folder):
         status, output = self.in_process('ok', PLACES=())
         self.assertEqual(status, 2)
         self.assertEqual(self.runs(), [])
-        self.assertTrue(output)
+        text = self.how_to_look()
+        self.assertEqual(output[-len(text):], text)
+        self.assertTrue(any(line.strip() for line in output[:-len(text)]))
 
 
 class RealChromeTests(Folder):
