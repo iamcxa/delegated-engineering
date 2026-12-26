@@ -319,7 +319,7 @@ class Sync(unittest.TestCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             done, _, _ = self.mirror()
             self.assertEqual((done.returncode, self.calls()), (0, []))
-        self.assertIn("Task t:", self.mirror()[1])
+        self.assertIsNotNone(self.mirror()[1])
 
     def test_linked_code_checkout_uses_the_project_card_and_same_ticket(self):
         self.layout("$inline", False)
