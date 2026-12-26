@@ -232,7 +232,7 @@ def scan(base, marker, last):
         again = {slug for slug in closes_between(base, [old, first], last)
                  if learn.terminal_at(base, "HEAD", slug, last)}
         pending = sorted({*pending, *again})
-    if first and head:
+    if pending and first and head:
         behind = subprocess.run(["git", "-C", str(base), "merge-base", "--is-ancestor", head, first]).returncode == 0
         fresh = closes_between(base, [first], last)
         pending = [] if behind else [slug for slug in pending if slug in fresh]
