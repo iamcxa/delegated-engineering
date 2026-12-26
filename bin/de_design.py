@@ -213,7 +213,7 @@ def whole(picture):
 
 
 def take(chrome, page, shots, folder):
-    """Runs one Chrome for each (picture, step, width, height) at once; returns their stderr, or None if a picture did not come."""
+    """Runs one Chrome for each (picture, step, width, height) at once; returns their stderr, or why a picture is missing."""
     runs, deadline = [], time.monotonic() + TIMEOUT
     try:
         for number, (picture, step, width, height) in enumerate(shots):
@@ -227,17 +227,16 @@ def take(chrome, page, shots, folder):
             with (own / "errors").open("wb") as errors:
                 runs.append(subprocess.Popen(
                     [chrome, "--headless=new", f"--user-data-dir={own / 'profile'}", "--no-first-run",
-                     "--use-mock-keychain", "--disable-component-update", "--disable-background-networking",
                      "--hide-scrollbars", "--enable-logging=stderr", "--force-device-scale-factor=1",
                      f"--window-size={width},{height}", f"--screenshot={picture}", wrapper.as_uri()],
                     stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True))
         # Chrome can stay open for seconds after it has written its picture, so do not wait for it to exit.
         while not all(run.poll() is not None or whole(picture) for run, (picture, *_) in zip(runs, shots)):
             if time.monotonic() > deadline:
-                return None
+                return f"a picture did not come within {TIMEOUT} seconds"
             time.sleep(0.05)
-    except OSError:
-        return None
+    except OSError as error:
+        return f"cannot run {chrome}: {error}"
     finally:
         for run in runs:
             try:
@@ -246,7 +245,7 @@ def take(chrome, page, shots, folder):
                 pass
             run.wait()
     if not all(picture.is_file() for picture, *_ in shots):
-        return None
+        return f"{chrome} ended without writing a picture"
     return [(folder / str(number) / "errors").read_text(encoding="utf-8", errors="replace")
             for number in range(len(shots))]
 
@@ -288,8 +287,8 @@ def look(plugin_root, args):
         logs = take(chrome, page, shots, folder)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    if logs is None:
-        print(f"de: a picture did not come within {TIMEOUT} seconds", file=sys.stderr)
+    if isinstance(logs, str):
+        print(f"de: {logs}", file=sys.stderr)
         return 2
     broken = list(dict.fromkeys(
         " ".join(text.split()) for log in logs for text in SCRIPT_ERROR.findall(log)))
