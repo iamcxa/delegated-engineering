@@ -59,7 +59,7 @@ Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his commen
 
 ## 5. Read before him
 
-Include the card's `First look:` line and, where `<card>/design/story.md` exists, the lines of that file, verbatim inside `UI proposal:` for pass 1a.
+Include the card's `First look:` line and, where `<card>/design/story.md` exists, the lines of that file, verbatim inside `UI proposal:` for pass 1a. Name the ladder step there: story page or mock-up.
 
 After the story page or a mock-up is drawn, before he sees it, dispatch `delegated-engineering:design-director` for pass 1a with the UI proposal, picture paths and context, and the product ADR folder (default `docs/adr`, or `none`). If dispatch is unavailable, hold. Save its unedited report beside the card as `design/ideation-<N>.yaml`; record `Design review:` and one `Design finding <n>:` disposition per finding on the card: `fixed:`, a criterion, `declined:` (MINOR only), or `Needs decision:`. Fix a MAJOR finding and review the redraw, at most twice. For a limitation, draw the missing state or size or record it in the design and a criterion; name the running screen if only it settles it. A MAJOR still open after the second redraw becomes a criterion on the card, copied into the scope of each task that builds the design, met by build and checked by verify; ask him nothing about it separately and dispatch no third review.
 

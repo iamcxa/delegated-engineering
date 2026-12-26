@@ -269,7 +269,8 @@ def look(plugin_root, args):
     chrome = find_chrome()
     if not chrome:
         print(f"de: no Chrome found. Take the same pictures with the browser tool this host has: "
-              f"`#1` to `#{steps}` at {width} by {HEIGHT}, and `#1` at {PHONE[0]} by {PHONE[1]}.\n")
+              f"`#1` to `#{steps}` at {width} by {HEIGHT}, and `#1` at {PHONE[0]} by {PHONE[1]}. "
+              "These pictures stand in for `ok`, so you may open them.\n")
         print(LOOK, end="")
         return 2
     out = page.parent / "look"

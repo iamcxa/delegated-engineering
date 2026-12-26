@@ -346,6 +346,7 @@ class DesignLookTests(Folder):
         self.assertEqual(status, 2)
         self.assertEqual(self.runs(), [])
         self.assertIn('3', [line.split()[0] for line in output if line.strip()])
+        self.assertIn('`ok`,', output[0].split())
 
 
 class RealChromeTests(Folder):
