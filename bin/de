@@ -27,6 +27,7 @@ from de_setup_blueprint import setup_blueprint
 from de_docs import check_docs
 from de_tests import check_tests
 from de_ia import check_ia
+from de_design import draw, look, story
 from de_pages import pages_write
 from de_behind import check_behind
 from de_design_size import check_design_size
@@ -67,6 +68,9 @@ SUBCOMMANDS = {
     ("check", "behind"): check_behind,
     ("check", "ia"): check_ia,
     ("check", "design-size"): check_design_size,
+    ("design", "story"): story,
+    ("design", "draw"): draw,
+    ("design", "look"): look,
     ("bp",): run_blueprint,
     ("progress",): progress,
     ("fleet",): fleet,

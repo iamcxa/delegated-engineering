@@ -10,7 +10,7 @@ Changed from [Anthropic's product-brainstorming skill](https://github.com/anthro
 
 Invocation: `delegated-engineering:shape`
 
-Ask as many questions about what to build as alignment needs. Show the cheapest thing that can be judged, ask again, and step back when it shows a wrong turn. Keep only what fills the signing package. This skill does not ask a process question. The plan’s one process question is the signing package at `try`. Keep his wireframe and mock-up approvals at `cut`. After two failed `try` rounds, ask him whether to narrow or drop the plan. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
+Ask as many questions about what to build as alignment needs. Show the cheapest thing that can be judged, ask again, and step back when it shows a wrong turn. Keep only what fills the signing package. This skill does not ask a process question. The plan’s one process question is the signing package at `try`. Keep his story page and mock-up approvals at `cut`. After two failed `try` rounds, ask him whether to narrow or drop the plan. Hard stops, narrowing (PROTOCOL 5) and the three cases of PROTOCOL 11 still need his first-hand word.
 
 ## Shape Up pitch
 

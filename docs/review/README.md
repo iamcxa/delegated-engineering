@@ -7,7 +7,7 @@ entity-label-plural: reviews
 trunk: main
 extensions: [progress]
 state: .spacedock-state
-generated-from: delegated-engineering@0.13.0
+generated-from: delegated-engineering@0.14.0
 input-carries: ["title", "pr"]
 input-from: ["dev/review", "person"]
 output-results: ["PASSED", "REJECTED"]
