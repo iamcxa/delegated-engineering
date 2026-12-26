@@ -20,12 +20,13 @@ HELP = """Usage: de flow <command>
   view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
-  set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]  set a stage's description, skills, gate and condition
+  set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [--fresh | --no-fresh] [--worktree | --no-worktree] [--results A,B | --no-results] [--join <extension>@<point>]... [--no-joins] [root]  set what a stage is and does
   loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]  set a stage's loop fields and clauses, or remove them
-  io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]  set a workflow's input and output
+  io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [--input name=text]... [root]  set a workflow's input and output
   call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]  set a stage's hand-off
   branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
-  make <workflow> <first-stage> --title <text> --first-title <text> [root]
+  page <workflow> [--description <text>] [--entity-type <name>] [--entity-label <text>] [--entity-label-plural <text>] [--trunk <branch>] [--state <folder>] [--load file:<path>|skill:<name>]... [--default-concurrency <n>] [--default-worktree | --no-default-worktree] [root]  set the page's own fields
+  make <workflow> <first-stage> --title <text> --first-title <text> [--last-stage <name>] [root]  write a new workflow of two stages
   workflow-title <workflow> --text <title> [root]
   purpose <workflow> --text <text> [root]
   openers <workflow> (--from <who> ... | --none) [root]
@@ -44,6 +45,19 @@ HELP = """Usage: de flow <command>
 page docs/<workflow>/README.md under it.
 
 To open the dev graph in your browser, run de flow view dev. Select a step to inspect its return destination.
+
+A workflow built from nothing, no page edited by hand:
+  de flow make notes draft --title Notes --first-title Draft --last-stage published
+  de flow page notes --description "Write one note." --entity-type note --entity-label note \\
+      --entity-label-plural notes --trunk main --load skill:team:write --default-concurrency 2 --no-default-worktree
+  de flow stage add notes proof
+  de flow set notes draft --description "Write the note." --skill team:write
+  de flow set notes proof --description "Read it against the request." --fresh --results PASSED,REJECTED
+  de flow loop notes proof --back-to draft --rounds 2 --on-limit ask
+  de flow how notes proof --text "Read the note. Report PASSED, or REJECTED with what to change."
+  de flow io notes --carries title --from person --input "title=The note, in one line." \\
+      --results PASSED --hands-back "the published note"
+  de flow check notes
 
 The show command reads docs/*/README.md under root and prints every
 workflow that has a `stages:` block: its name and path, its stages in order with
@@ -66,6 +80,18 @@ The set command sets each field it is given and leaves the others. --description
 what the stage does. --skill, once per skill and in order, states the stage's whole list of skills;
 <name>=<condition> adds the condition under which that skill is used; --no-skills removes the list.
 --gate makes the stage wait for an approval before the card goes on; --no-gate removes that.
+--fresh gives the stage a worker of its own; --worktree a worktree of its own (--no-worktree writes
+worktree: false where the page's default is true). --results, a comma list, states the words the stage
+may report; --no-results removes the list. --join, once per extension, states the stage's whole steps
+list, each as uses: <extension>, if: extensions.<extension>, at: <point>; --no-joins removes it. A
+list with a comment inside it, or steps with further settings or another condition, is refused.
+
+The make command ends the new workflow at --last-stage (default done) and starts it with empty on,
+inputs and outputs blocks, which io and openers fill. The page command writes only the fields it is
+given, adding one the page lacks where the shipped pages have it. --load, once per entry and in order,
+states the whole list of what the first officer reads; a list with a comment or further settings is
+refused, as is changing a line that ends in a comment. --default-concurrency and --default-worktree
+are the stages' defaults. --state names the folder the cards are kept in.
 
 The loop command with --none removes the stage's feedback-to, rounds and on-limit, a tell field the
 stage stores, and their clauses in the stage's section.
@@ -73,11 +99,12 @@ stage stores, and their clauses in the stage's section.
 The io command sets each field it is given and leaves the others. --carries: the card fields a new
 card must have. --from, once per opener: <workflow>/<stage>, person, any, or "outside: <name>".
 --results: the result values a card can end with. --hands-back: what a card leaves when it ends.
---carries and --results take a comma list, "" for none. Where the page also states on, inputs or
+--carries and --results take a comma list, "" for none. --input, once per input, writes the
+description of a card field in the inputs block; the card must carry that field. Where the page also states on, inputs or
 outputs, io and openers write both forms: the line and the block. An opener or input that stays keeps
 its lines; removing an opener that has further settings or a comment inside it, or an input that has
 a comment inside it, is refused. Neither command adds a block the page does not have, or a
-results or description line to its outputs.
+results or description line to an outputs block that states something; an empty one gets both.
 
 The call command states a stage's whole hand-off each time: the stage opens a card in the --to
 workflow. With --wait it holds until that card ends and reads its result; without it, or with
@@ -97,7 +124,9 @@ Use workflow-title to change the heading and any existing title field. purpose r
 text beneath the heading (use --text "" to clear it). openers replaces the opener
 list, in input-from and in the on block where the page has one.
 Use result to add or redirect a label. Use --end for the terminal stage or --none to
-remove a named line. For a waiting call, use the receiver's result names.
+remove a named line. For a waiting call, use the receiver's result names. A stage's first named line
+that skips the next stage keeps the move to the next stage as PASSED; result --label PASSED --none
+removes it.
 Use return-to to change a return destination while keeping its custom instructions.
 
 Delete needs --hand even without a hand-off. Use --hand none to drop it or when
@@ -145,8 +174,9 @@ The page keys description, load, on, inputs and outputs, and a stage's skills, s
 an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
 there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
 a block that does not read is refused like any other. Of these keys, set writes a stage's description
-and skills and call writes a stage's with; link, unlink and delete also update on.workflow_call.from; io and openers update on, inputs,
-outputs.results and outputs.description. No command writes load, steps or a workflow's description.
+skills and steps (--join) and call writes a stage's with; link, unlink and delete also update
+on.workflow_call.from; io and openers update on, inputs, outputs.results and outputs.description;
+page writes description and load.
 
 The commands that edit a page send its original text to the shared writer and prepare every
 changed page before replacing it. Writing needs Node.js 20.19.6 or later. The end field
@@ -154,7 +184,7 @@ can hold text or a map. Link replaces the caller first. Both unlink and delete
 replace the called page first. If the process dies between renames, repeat the command
 to finish the pair. A caller whose target admits any can still pass check between renames. Each field loop sets is
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
-stage's section. set, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
+stage's section. set, page, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
 In a hands-to line, call and link correct the first whole wait sentence and remove repeats.
 unlink and call --none remove those sentences.
 After the opening, a wait sentence that follows a quote, bracket, backtick, `*`, `_`, `~`, `<` or `>` stays as written.

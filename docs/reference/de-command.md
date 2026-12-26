@@ -175,12 +175,13 @@ de flow show [--json] [--keep-going] [workflow | root]
 de flow add <name> [root]
 de flow stage add <workflow> <stage> [--after <stage>] [root]
 de flow view <workflow> [root] [--out <file>] [--no-open]
-de flow set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]
+de flow set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [--fresh | --no-fresh] [--worktree | --no-worktree] [--results A,B | --no-results] [--join <extension>@<point>]... [--no-joins] [root]
 de flow loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]
-de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]
+de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [--input name=text]... [root]
 de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]
 de flow branch <workflow> <stage> --to <stage> --if <text> [root]
-de flow make <workflow> <first-stage> --title <text> --first-title <text> [root]
+de flow page <workflow> [--description <text>] [--entity-type <name>] [--entity-label <text>] [--entity-label-plural <text>] [--trunk <branch>] [--state <folder>] [--load file:<path>|skill:<name>]... [--default-concurrency <n>] [--default-worktree | --no-default-worktree] [root]
+de flow make <workflow> <first-stage> --title <text> --first-title <text> [--last-stage <name>] [root]
 de flow title <workflow> <stage> --text <title> [root]
 de flow how <workflow> <stage> --text <instructions> [root]
 de flow workflow-title <workflow> --text <title> [root]
@@ -198,11 +199,11 @@ de flow route <workflow> <stage> [root]
 
 Writing a workflow page requires Node.js 20.19.6 or later. The writer ships with the plugin and uses only Node's standard library. The `end:` field accepts a map or plain text such as `end: archived`. `show`, `check` and `route` run with Python alone.
 
-`make` names the first stage and gives both the workflow and that stage a title. `title` sets an existing stage's title. `how` replaces its instructions and retains its loop and hand-off clauses. `insert` redirects each named result onto the new stage. For example, `--reach build=READY` selects the transition from build labelled READY.
+`make` names the first stage and gives both the workflow and that stage a title. The last stage is `done` unless `--last-stage` names it, and the new page starts with empty `on`, `inputs` and `outputs` blocks. `title` sets an existing stage's title. `how` replaces its instructions and retains its loop and hand-off clauses. `insert` redirects each named result onto the new stage. For example, `--reach build=READY` selects the transition from build labelled READY.
 
 `workflow-title` updates the heading and an existing title field. `purpose` replaces the text under that heading. Use `--text ""` to clear it. `openers` replaces the opener list, in `input-from` and, as `io` does, in the `on` block where the page has one. Use `--none` to clear the list.
 
-`result` adds or redirects a named line. `--end` selects the terminal stage and `--none` removes the named line. For a waiting call, a declared answer updates `on-result`. When the first named transition would hide an implied pass to the next step, the writer can preserve that destination as an explicit `PASSED` line. `return-to` redirects a return while preserving its custom instructions.
+`result` adds or redirects a named line. `--end` selects the terminal stage and `--none` removes the named line. For a waiting call, a declared answer updates `on-result`. When the first named transition would hide an implied pass to the next step, the writer can preserve that destination as an explicit `PASSED` line; `result --label PASSED --none` removes it. `return-to` redirects a return while preserving its custom instructions.
 
 Use `how` with the whole instruction text for a step, including the `- **Inputs:**`, `- **Outputs:**`, `- **Good:**` and `- **Bad:**` lines. The writer retains working clauses separately.
 
@@ -226,6 +227,10 @@ Exit codes are 0 for success, 1 for problems found by `check`, 2 for refusal or 
 `view` opens a self-contained local HTML page. Select a step to read its return destination. Use `--out` to choose the file and `--no-open` to skip launching the browser.
 
 `route` prints plain text: a heading, then one line per result of the stage with its destination, or one line saying the stage has no result routes. It writes nothing and exits 2 for a workflow or stage that does not exist. The dev and review skills save this text to a file and pass it to `spacedock dispatch build --scope-notes-file`. The fields it reads are under [A stage's results](#a-stages-results).
+
+`page` writes only the fields it is given and adds one the page lacks where the shipped pages have it: `description`, `entity-type`, `entity-label`, `entity-label-plural`, `trunk`, `state`, the whole `load` list (`--load`, once per entry and in order), and the stages' `defaults` for `concurrency` and `worktree`. It refuses to change a line that ends in a comment, and to replace a `load` list that holds a comment or further settings. No command writes `id-style`, which `add` and `make` set to `slug`.
+
+`set` also writes `fresh` and `worktree` (`--no-worktree` writes `worktree: false` where the page's default is `true`, else removes the line), the `results` list, and the stage's whole `steps` list (`--join <extension>@<point>` writes `uses:`, `if: "extensions.<extension>"` and `at:`). It refuses to replace `steps` that hold a comment, further settings or another condition. See [docs/adr/0027](../adr/0027-a-command-may-write-any-field-of-a-workflow-page.md).
 
 `set` writes a stage's `description` (one line), its whole `skills` list in the order given (`<name>=<condition>` writes the skill with its `if`; `--no-skills` removes the list), its gate (`--gate` writes `gate: true`, `--no-gate` removes the line), and its condition (`--if` writes it, `--no-if` removes it). `loop --none` removes a stage's `feedback-to`, `rounds` and `on-limit`, a `tell` field it stores, and their clause bullets in the stage's section. `call --with key=text`, once per key, states the whole `with` map of the stage; `--no-with` removes it; with neither it is left as it is, and `--none` removes it with the hand-off. `branch` writes the `label` of a line the page already holds under `transitions` and refuses a line it does not hold. These edits change nothing when given the same arguments again, and exit 2 with nothing written for a workflow, stage or line that does not exist, an empty text or one with a line break, or two options that contradict each other.
 
@@ -292,15 +297,17 @@ A workflow says what it takes in and what it hands back, and a stage may hand it
 
 ## The page's GitHub Actions-style keys
 
-The reader accepts keys shaped like GitHub Actions on a workflow page. `description`, `load`, `on`, `inputs` and `outputs` sit at the top level; `description`, `skills`, `steps` and `with` on a stage. A `steps:` entry joins an extension to a stage: `uses:` the extension, `if: extensions.<name>` (on or off stays in `.delegated-engineering.yaml`) and `at:` the point. The five shipped workflow pages carry them; the documentation page, which declares no input, carries `load` and descriptions only. `set` writes a stage’s `description` and `skills`, and `call` writes its `with`. `link`, `unlink` and `delete` update the openers under `on`, and `io` and `openers` update `on`, `inputs`, `outputs.results` and `outputs.description`; `load`, `steps` and a workflow's `description` are not written by these. `show` prints them as read.
+The reader accepts keys shaped like GitHub Actions on a workflow page. `description`, `load`, `on`, `inputs` and `outputs` sit at the top level; `description`, `skills`, `steps` and `with` on a stage. A `steps:` entry joins an extension to a stage: `uses:` the extension, `if: extensions.<name>` (on or off stays in `.delegated-engineering.yaml`) and `at:` the point. The five shipped workflow pages carry them; the documentation page, which declares no input, carries `load` and descriptions only. `page` writes `description` and `load`; `set` writes a stage’s `description`, `skills` and `steps`, and `call` writes its `with`. `link`, `unlink` and `delete` update the openers under `on`, and `io` and `openers` update `on`, `inputs` (`io --input name=text` writes an input's description), `outputs.results` and `outputs.description`. `show` prints them as read.
 
 The top-level keys and `with` take a value on the line or an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value is read as elsewhere on the page, or is the empty map `{}`; a text holding a comma, a colon or `$` is quoted. `on`, `inputs`, `outputs` and `with` must be maps. A block that does not read refuses the page, with its line. A stage's `description` is one text and its `skills` a list, in `[ ]` or as a block; an entry used only sometimes is `- skill:` with its `if:`.
 
 The lines `input-carries`, `input-from`, `output-results` and `output-hands-back` stay: the hand-off check and the workflow editor panel read them. `check` reports each of them that disagrees with `inputs`, `on` or `outputs` on the same page. `on` states the openers as `workflow_call.from` (each `flow` and `step`, or `any`) and `schedule` (`outside: <name>`, where an entry with no `name` is named by its `cron`) and `workflow_dispatch` (`person`). Where a calling stage states `with` and the called page states `inputs`, `check` reports each name only one of the two holds. A stage with no `with` is not checked for this.
 
-`io` and `openers` write both forms in one edit, so the field they set agrees afterwards, also where the two disagreed before. They patch lines: an input or opener that stays keeps its description, settings and comments, a new input is written `<name>: {}`, and a removed input loses its own lines. Removing an opener that has further settings (`cron` on a `schedule` entry, any key on `workflow_dispatch`) or a comment inside it, or an input that has a comment inside it, is refused and nothing is written. A comment indented under an entry counts as inside it, also after its last line. A page without a block does not get one, and an `outputs` block is not given a `results` or `description` it does not state.
+`io` and `openers` write both forms in one edit, so the field they set agrees afterwards, also where the two disagreed before. They patch lines: an input or opener that stays keeps its description, settings and comments, a new input is written `<name>: {}`, and a removed input loses its own lines. Removing an opener that has further settings (`cron` on a `schedule` entry, any key on `workflow_dispatch`) or a comment inside it, or an input that has a comment inside it, is refused and nothing is written. A comment indented under an entry counts as inside it, also after its last line. A page without a block does not get one (`make` starts a new page with all three), and an `outputs` block that states something is not given a `results` or `description` it does not state; an empty one gets both.
 
 Holds (`scripts.test_de_flow`, class `FlowPageKeys`): the nested blocks come out of `show --json` as data; a malformed block exits 2; a `with` that misses or adds a name is reported; each of the four disagreements is reported; `stage add`, `loop`, `call` and `io` run on a page with the blocks and keep them; `io` and `openers` on the shipped pages leave `check` clean.
+
+Holds (`scripts.test_de_flow`, class `FlowRebuild`): every workflow page under `docs/`, rebuilt in an empty folder by commands alone, reads with the same front matter fields, `commissioned-by`, `generated-from`, `extensions`, `adr-path` and `migrations-path` aside; `make` also gives the page and its first stage a `title`.
 
 ## A stage's results
 

@@ -946,7 +946,7 @@ var DocumentSet = class {
     });
     this.pages[pathOf(workflow)] = rows.join(newline);
   }
-  // docs/adr/0027: the page's own fields, each written only when named.
+  // see docs/adr/0027-a-command-may-write-any-field-of-a-workflow-page.md
   pageFields(workflow, action) {
     const model = this.model(workflow);
     const page = this.page(workflow);

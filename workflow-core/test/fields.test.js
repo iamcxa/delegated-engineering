@@ -1,4 +1,3 @@
-// docs/adr/0027: every field of a workflow page has an action that writes it.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { batch } from '../writer/actions.mjs';

@@ -1819,7 +1819,7 @@ class FlowViewTests(unittest.TestCase):
 
 
 class FlowRebuild(unittest.TestCase):
-    """docs/adr/0027: `de flow` alone writes every field the shipped pages state."""
+    # see docs/adr/0027-a-command-may-write-any-field-of-a-workflow-page.md
 
     EXCLUDED = {"commissioned-by", "generated-from", "extensions", "adr-path", "migrations-path"}
 
