@@ -222,3 +222,102 @@ test('a page without the empty blocks gains none from io', () => {
   const text = apply(older, at('io', { carries: ['task'], from: ['person'], results: ['DONE'], handsBack: 'Report' }));
   for (const key of ['on', 'inputs', 'outputs']) assert.equal(view(text)[key], undefined, key);
 });
+
+const blankPage = (top) => older.replace('stages:\n', top + 'stages:\n');
+
+test('filling an empty outputs block takes the half not given from the flat line', () => {
+  bothEndings((eol, lf) => {
+    for (const [line, given, expected] of [
+      ['output-hands-back: "a report"\n', { results: ['DONE'] }, [['DONE'], 'a report']],
+      ['output-results: ["DONE"]\n', { handsBack: 'a report' }, [['DONE'], 'a report']],
+    ]) {
+      const text = lf(apply(eol(blankPage(line + 'outputs: {}\n')), at('io', given)));
+      assert.deepEqual([[...view(text).outputs.results], view(text).outputs.description], expected);
+      assert.deepEqual(problems({ [path]: text }, 'sample'), []);
+    }
+  });
+});
+
+test('an added page key never lands inside the block above it', () => {
+  for (const above of [
+    'extensions:\n  - progress\n  # - anchor\n',
+    'notes: |\n  one\n  # two\n',
+    'extensions:\n  - progress\n\n  # - anchor\n',
+  ]) {
+    bothEndings((eol, lf) => {
+      const page = blankPage(above + 'description: "d"\n');
+      for (const action of [at('page', { state: 'x' }), at('page', { trunk: 'x' })])
+        assert.ok(lf(apply(eol(page), action)).includes(above), above);
+      assert.ok(lf(apply(eol(blankPage(above + 'on: {}\n')), at('page', { description: 'hi' }))).includes(above), above);
+    });
+  }
+});
+
+test('a key added in a stage, the defaults or an input follows the comments indented under the entry above', () => {
+  const stage = older.replace('      initial: true\n', '      initial: true\n      skills:\n        - "a:b"\n        # keep\n');
+  const defaults = older.replace('  states:\n', '  defaults:\n    concurrency: 2\n      # keep\n  states:\n');
+  const inputs = blankPage('inputs:\n  task:\n    required: true\n      # keep\n');
+  bothEndings((eol, lf) => {
+    assert.ok(lf(apply(eol(stage), on('fresh', { on: true }))).includes('        - "a:b"\n        # keep\n      fresh: true\n'));
+    assert.ok(lf(apply(eol(defaults), at('page', { worktree: true }))).includes('    concurrency: 2\n      # keep\n    worktree: true\n'));
+    assert.ok(lf(apply(eol(inputs), at('io', { inputs: { task: 'T' } }))).includes('    required: true\n      # keep\n    description: "T"\n'));
+  });
+});
+
+test('page quotes a text the page holds as a number, a boolean or null', () => {
+  bothEndings((eol, lf) => {
+    for (const value of ['5', 'true', 'null', '2026', '1.0'])
+      for (const [field, key] of [['description', 'description'], ['trunk', 'trunk'], ['entityType', 'entity-type'], ['state', 'state']]) {
+        // A bare null description is already a line neither reader accepts.
+        if (value === 'null' && field === 'description') continue;
+        const page = older.replace('entity-type: task\n', '').replace('stages:\n', key + ': ' + value + '\nstages:\n');
+        const text = lf(apply(eol(page), at('page', { [field]: value })));
+        assert.ok(front(text).includes(key + ': "' + value + '"'), key + ' ' + value);
+      }
+    const quoted = blankPage('trunk: "main"\n');
+    const text = lf(apply(eol(quoted), at('page', { trunk: '"main"' })));
+    assert.equal(JSON.parse(front(text).find((row) => row.startsWith('trunk:')).slice(7)), '"main"');
+    for (const [line, value] of [['trunk: "main"', 'main'], ["trunk: 'main'", 'main'], ['trunk: main', 'main'],
+      ['state: .spacedock-state', '.spacedock-state'], ['description: Ship it.', 'Ship it.']]) {
+      const page = blankPage(line + '\n');
+      const field = line.split(':')[0];
+      assert.equal(lf(apply(eol(page), at('page', { [field]: value }))), page, line);
+    }
+  });
+});
+
+test('a comment after a value that holds an apostrophe is refused', () => {
+  bothEndings((eol) => {
+    refuses(eol(blankPage("trunk: kent's # don't rename\n")), at('page', { trunk: 'main' }), 'comment');
+    refuses(eol(blankPage("trunk: 'a' # it's\n")), at('page', { trunk: 'main' }), 'comment');
+  });
+});
+
+test('a list or flag with a comment indented after its last line is not replaced', () => {
+  const steps = '      steps:\n        - uses: roborev\n          if: "extensions.roborev"\n          at: before-report\n';
+  const under = (lines, comment = '          # note\n') => older.replace('      initial: true\n', '      initial: true\n' + lines + comment);
+  bothEndings((eol) => {
+    for (const comment of ['          # note\n', '\n        # note\n'])
+      for (const joins of [[], [{ extension: 'map', point: 'x' }]])
+        refuses(eol(under(steps, comment)), on('joins', { joins }), 'comment');
+    for (const results of [undefined, ['B']])
+      refuses(eol(under('      results: ["A"]\n', '        # note\n')), on('results', { results }), 'comment');
+    refuses(eol(under('      fresh: true\n', '        # note\n')), on('fresh', { on: false }), 'comment');
+    refuses(eol(under('      worktree: true\n', '        # note\n')), on('worktree', { on: false }), 'comment');
+  });
+  // The next stage's own comment is not this stage's.
+  const next = under(steps, '    # the end\n');
+  bothEndings((eol, lf) => assert.ok(lf(apply(eol(next), on('joins', { joins: [] }))).includes('    # the end\n    - name: done\n')));
+});
+
+test('a page key with further lines under it is not replaced', () => {
+  bothEndings((eol) => {
+    for (const [field, key] of [['trunk', 'trunk'], ['state', 'state'], ['entityLabel', 'entity-label']])
+      refuses(eol(blankPage(key + ': >\n  main\n')), at('page', { [field]: 'x' }));
+  });
+});
+
+test('concurrency has one upper limit', () => {
+  assert.equal(view(apply(older, at('page', { concurrency: 999999999 }))).defaults.concurrency, 999999999);
+  refuses(older, at('page', { concurrency: 1000000000 }));
+});

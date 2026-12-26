@@ -82,9 +82,11 @@ what the stage does. --skill, once per skill and in order, states the stage's wh
 --gate makes the stage wait for an approval before the card goes on; --no-gate removes that.
 --fresh gives the stage a worker of its own; --worktree a worktree of its own (--no-worktree writes
 worktree: false where the page's default is true). --results, a comma list, states the words the stage
-may report; --no-results removes the list. --join, once per extension, states the stage's whole steps
-list, each as uses: <extension>, if: extensions.<extension>, at: <point>; --no-joins removes it. A
-list with a comment inside it, or steps with further settings or another condition, is refused.
+may report, and the last stage takes none; --no-results removes the list. --join, once per extension, states the stage's whole steps
+list, each as uses: <extension>, if: extensions.<extension>, at: <point>; --no-joins removes it.
+--fresh, --worktree, --results and --join, and their --no- forms, refuse to change a line or list with
+a comment inside it or indented under it; --join also refuses steps with further settings or another
+condition. --skill replaces the skills list as before, its comments included.
 
 The make command ends the new workflow at --last-stage (default done) and starts it with empty on,
 inputs and outputs blocks, which io and openers fill. The page command writes only the fields it is
@@ -123,10 +125,11 @@ Use --wait with --on for each answer and --with for each input, as for call.
 Use workflow-title to change the heading and any existing title field. purpose replaces the
 text beneath the heading (use --text "" to clear it). openers replaces the opener
 list, in input-from and in the on block where the page has one.
-Use result to add or redirect a label. Use --end for the terminal stage or --none to
-remove a named line. For a waiting call, use the receiver's result names. A stage's first named line
-that skips the next stage keeps the move to the next stage as PASSED; result --label PASSED --none
-removes it.
+Use result to add or redirect a label. --end sends that result to the last stage: <stage> is the
+stage the result comes from, and the last stage takes no results. Use --none to remove a named line.
+For a waiting call, use the receiver's result names. The first named line of a stage that does not
+wait also keeps the move to the next stage as PASSED, where the line goes elsewhere, or where the
+stage lists results or, listing none, has feedback-to; result --label PASSED --none removes it.
 Use return-to to change a return destination while keeping its custom instructions.
 
 Delete needs --hand even without a hand-off. Use --hand none to drop it or when

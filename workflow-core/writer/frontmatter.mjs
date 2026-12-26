@@ -11,7 +11,7 @@ const strings = (value) => Array.isArray(value) && value.every((item) => typeof 
 function requireValue(ok, source) {
   if (!ok) throw Error('invalid workflow field: ' + source);
 }
-function scalar(source, list = true) {
+export function scalar(source, list = true) {
   const text = source.trim();
   if (list && text.startsWith('[') && text.endsWith(']')) {
     const inside = text.slice(1, -1);

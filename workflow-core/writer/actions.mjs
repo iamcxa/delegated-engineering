@@ -1,5 +1,5 @@
-import { read, write, sections, clauses, itemRange, hasSeparator, handOffSentence } from './document.mjs';
-import { frontmatter } from './frontmatter.mjs';
+import { read, write, sections, clauses, itemRange, hasSeparator, handOffSentence, reservedName } from './document.mjs';
+import { frontmatter, scalar } from './frontmatter.mjs';
 import actions from './actions.json' with { type: 'json' };
 
 export { read };
@@ -67,7 +67,26 @@ function freeText(value) {
   requireEdit(!/[\x00-\x08\x0e-\x1f\x7f]/.test(oneLine(value)), 'remove the control character');
   return value.trim();
 }
-const commentAfter = (row) => /(?:^|\s)#/.test(row.replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""'));
+// A quote opens quoted text only where the value starts with it.
+const commentAfter = (row) => /(?:^|\s)#/.test(row.replace(/^([^:]*:\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/, '$1'));
+// The text a written value reads as, or undefined where it is not text.
+function textOf(source) {
+  try {
+    const value = scalar(source, false);
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+// Where a line indented `indent` goes at or after rows[at]: past the comments that belong to the entry above.
+function past(rows, at, indent) {
+  for (let i = at; i < rows.length; i++) {
+    if (!rows[i].trim()) continue;
+    if (!rows[i].trimStart().startsWith('#') || indentOf(rows[i]) <= indent) break;
+    at = i + 1;
+  }
+  return at;
+}
 // The front matter keys in the order the shipped pages have them: where an absent one is added.
 const pageKeys = ['commissioned-by', 'title', 'entity-type', 'id-style', 'entity-label', 'entity-label-plural',
   'trunk', 'adr-path', 'migrations-path', 'extensions', 'state', 'generated-from', 'input-carries', 'input-from',
@@ -244,10 +263,11 @@ class DocumentSet {
       }
     });
     block('outputs', results ?? handsBack, (at) => {
-      // An empty block is a new page's, which states both (docs/adr/0027).
+      // An empty block gets both halves (docs/adr/0027); the one not given is what the page's line says.
       if (!Object.keys(model.outputs).length) {
         const { end, pad } = children(rows, at);
-        rows.splice(end, 0, pad + 'results: ' + quoted(results ?? []), pad + 'description: ' + JSON.stringify(handsBack ?? ''));
+        rows.splice(end, 0, pad + 'results: ' + quoted(model['output-results'] ?? []),
+          pad + 'description: ' + JSON.stringify(model['output-hands-back'] ?? ''));
         return;
       }
       // `check` compares a field only where the block states it, so none is added.
@@ -279,8 +299,10 @@ class DocumentSet {
     const rows = page.split(newline);
     const header = () => rows.findIndex((row, i) => i > 0 && /^---[ \t]*$/.test(row));
     const rowOf = (key) => rows.findIndex((row, i) => i < header() && row.startsWith(key + ':'));
+    // A comment indented deeper than the next key belongs to what is above it.
     const above = (at) => {
-      while (rows[at - 1]?.trimStart().startsWith('#')) at--;
+      const indent = indentOf(rows[at]);
+      while (rows[at - 1]?.trimStart().startsWith('#') && indentOf(rows[at - 1]) <= indent) at--;
       return at;
     };
     const add = (key, lines) => {
@@ -302,7 +324,7 @@ class DocumentSet {
         continue;
       }
       const old = rows[at].slice(key.length + 1).trim();
-      if (old === value || old === JSON.stringify(value) || old === line.slice(key.length + 2)) continue;
+      if (old === line.slice(key.length + 2) || textOf(old) === value) continue;
       requireEdit(!commentAfter(rows[at]), 'move the comment before changing ' + key, 'comment');
       requireEdit(blockEnd(rows, at, 0) === at + 1, key + ' has additional settings');
       rows[at] = line;
@@ -330,8 +352,8 @@ class DocumentSet {
 
     const defaults = ['concurrency', 'worktree'].filter((key) => action[key] !== undefined);
     if (defaults.length) {
-      requireEdit(action.concurrency === undefined || Number.isSafeInteger(action.concurrency) && action.concurrency > 0,
-        'concurrency is a whole number of 1 or more');
+      requireEdit(action.concurrency === undefined || Number.isSafeInteger(action.concurrency) && action.concurrency > 0 && action.concurrency <= 999999999,
+        'concurrency is a whole number from 1 to 999999999');
       requireEdit(action.worktree === undefined || typeof action.worktree === 'boolean', 'expected a boolean worktree');
       const stages = rowOf('stages');
       let at = rows.findIndex((row, i) => i > stages && row.startsWith('  defaults:'));
@@ -344,22 +366,29 @@ class DocumentSet {
         if (model.defaults?.[key] === action[key]) continue;
         const i = keyed(rows, at, key);
         const line = key + ': ' + action[key];
-        if (i === undefined) rows.splice(children(rows, at).end, 0, children(rows, at).pad + line);
-        else rows[i] = ' '.repeat(indentOf(rows[i])) + line;
+        if (i === undefined) {
+          const { end, pad } = children(rows, at);
+          rows.splice(past(rows, end, pad.length), 0, pad + line);
+        } else rows[i] = ' '.repeat(indentOf(rows[i])) + line;
       }
     }
     this.pages[pathOf(workflow)] = rows.join(newline);
   }
-  // Replace one key of a stage entry with `lines`, or remove it.
+  // Replace one key of a stage entry with `lines`, or remove it. The whole page is searched, so that a
+  // comment indented under the stage's last line is seen.
   stageKey(workflow, index, key, lines = []) {
-    this.item(workflow, 'states', index, (rows) => {
-      const at = rows.findIndex((row) => row.slice(6).startsWith(key + ':'));
-      if (at < 0) return [...rows, ...lines];
+    const page = this.page(workflow);
+    const newline = page.includes('\r\n') ? '\r\n' : '\n';
+    const rows = page.split(newline);
+    const [start, end] = itemRange(rows, 'states', index);
+    const at = rows.findIndex((row, i) => i >= start && i < end && row.slice(6).startsWith(key + ':'));
+    if (at < 0) rows.splice(past(rows, end, 6), 0, ...lines);
+    else {
       requireEdit(indentOf(rows[at]) === 6, 'move ' + key + ' below the stage name');
       requireEdit(!commented(rows, at), 'move the comment before changing ' + key, 'comment');
       rows.splice(at, blockEnd(rows, at, 6) - at, ...lines);
-      return rows;
-    });
+    }
+    this.pages[pathOf(workflow)] = rows.join(newline);
   }
   stageField(action, model, state) {
     const { kind, workflow } = action;
@@ -412,8 +441,10 @@ class DocumentSet {
       const at = openKey(rows, top, name);
       const line = 'description: ' + JSON.stringify(text);
       const i = keyed(rows, at, 'description');
-      if (i === undefined) rows.splice(children(rows, at).end, 0, children(rows, at).pad + line);
-      else {
+      if (i === undefined) {
+        const { end, pad } = children(rows, at);
+        rows.splice(past(rows, end, pad.length), 0, pad + line);
+      } else {
         requireEdit(blockEnd(rows, i, indentOf(rows[i])) === i + 1, 'description has additional settings');
         rows[i] = ' '.repeat(indentOf(rows[i])) + line;
       }
@@ -710,7 +741,7 @@ class DocumentSet {
       const last = action.lastStage === undefined ? 'done' : name(action.lastStage);
       requireEdit(stage !== last, 'first stage cannot also be the last');
       // As `stage add` refuses them: a later line naming the stage would be written bare.
-      requireEdit(!/^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(last), 'stage name is not unquoted text', 'taken');
+      requireEdit(!reservedName.test(last), 'stage name is not unquoted text', 'taken');
       this.field({ kind: 'add', workflow });
       this.patch(workflow, /name: done/, () => 'name: ' + last);
       this.patch(workflow, /### `done`/, () => '### `' + last + '`');

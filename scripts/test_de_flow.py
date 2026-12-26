@@ -1885,12 +1885,14 @@ class FlowRebuild(unittest.TestCase):
                 yield call
         for move in moves:
             yield ["result", name, move["from"], "--label", move["label"], "--to", move["to"]]
-        # A stage's first named result that skips the next stage keeps that move as PASSED.
+        # `result` keeps the move to the next stage as PASSED beside some first named lines.
         names = [state["name"] for state in states]
         for source in dict.fromkeys(move["from"] for move in moves):
             named = [move for move in moves if move["from"] == source]
-            if (named[0]["to"] != names[names.index(source) + 1]
-                    and "PASSED" not in [move["label"] for move in named]):
+            state = states[names.index(source)]
+            listed = state.get("results", "feedback-to" in state)
+            if ((named[0]["to"] != names[names.index(source) + 1] or listed)
+                    and not state.get("wait") and "PASSED" not in [move["label"] for move in named]):
                 yield ["result", name, source, "--label", "PASSED", "--none"]
         io = []
         if "input-carries" in fields:

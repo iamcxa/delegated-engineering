@@ -144,6 +144,20 @@ for (const [name, initial, fields, args] of [
   else assert.ok(expected[path].includes('if: "first  pass"'));
 });
 
+// Apart from the page above: `check` asks for the state folder's checkout wherever a page names one.
+test('browser, apply and command agree on --last-stage and --state', t => {
+  const root = project(t), copy = project(t), path = 'docs/sample/README.md';
+  const actions = [
+    { kind: 'make', workflow: 'sample', stage: 'plan', title: 'Draft', firstTitle: 'Plan', lastStage: 'published' },
+    { kind: 'page', workflow: 'sample', state: '.spacedock-state' },
+  ];
+  flow(root, ['make', 'sample', 'plan', '--title', 'Draft', '--first-title', 'Plan', '--last-stage', 'published']);
+  flow(root, ['page', 'sample', '--state', '.spacedock-state']);
+  flow(copy, ['apply'], JSON.stringify({ base: { [path]: null }, actions }));
+  const expected = Buffer.from(batch({ pages: { [path]: null }, actions }).pages[path]);
+  for (const dir of [root, copy]) assert.deepEqual(readFileSync(join(dir, path)), expected);
+});
+
 test('the bundled writer recognises a hand-off id between Chinese characters', () => {
   const path = 'docs/sample/README.md';
   const pages = batch({ pages: { [path]: null, 'docs/ship/README.md': null }, actions: [

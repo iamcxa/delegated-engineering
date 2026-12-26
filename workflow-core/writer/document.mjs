@@ -6,6 +6,8 @@ function no(message, kind = 'other') {
 }
 const io = ['input-carries', 'input-from', 'output-results', 'output-hands-back'];
 const validName = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(s);
+// A stage name a reader would take for something other than text when written bare.
+export const reservedName = /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i;
 export function read({ path, text }) {
   const name = path.split('/')[1],
     page = text.replaceAll('\r\n', '\n');
@@ -228,7 +230,7 @@ function edit(page, a) {
     idx = names.indexOf(stage);
   const range = (i) => itemRange(rows, 'states', i);
   if (kind === 'stage') {
-    if (!validName(stage) || /^(?:true|false|yes|no|on|off|null|nan|inf|[0-9].*)$/i.test(stage))
+    if (!validName(stage) || reservedName.test(stage))
       no('stage name is not unquoted text', 'taken');
     if (idx >= 0) no('stage ' + stage + ' exists in ' + path, 'taken');
     const p = a.after ? names.indexOf(a.after) + 1 : states.findIndex((s) => s.terminal);
