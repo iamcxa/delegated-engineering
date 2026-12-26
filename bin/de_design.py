@@ -302,6 +302,9 @@ def look(plugin_root, args):
             signal.signal(signal.SIGTERM, signal.SIG_DFL if before is None else before)
         if stopped:
             signal.raise_signal(signal.SIGTERM)
+    if stopped:  # the handler from before returned
+        print("de: stopped by SIGTERM", file=sys.stderr)
+        return 2
     if isinstance(logs, str):
         print(f"de: {logs}", file=sys.stderr)
         return 2

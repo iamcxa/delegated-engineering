@@ -360,6 +360,21 @@ class DesignLookTests(Folder):
         self.assertEqual(self.in_process('ok', TIMEOUT=60)[0], 0)
         self.assertIs(signal.getsignal(signal.SIGTERM), mine)
 
+    def test_sigterm_that_the_handler_from_before_survives_does_not_say_ok(self):
+        sys.path.insert(0, str(ROOT / 'bin'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
+        import de_design
+        take, seen = de_design.take, []
+
+        def stopped_after_the_pictures(*args):
+            logs = take(*args)
+            signal.raise_signal(signal.SIGTERM)
+            return logs
+        self.addCleanup(signal.signal, signal.SIGTERM,
+                        signal.signal(signal.SIGTERM, lambda number, frame: seen.append(number)))
+        self.assertEqual(self.in_process('ok', take=stopped_after_the_pictures), (2, []))
+        self.assertEqual(seen, [signal.SIGTERM])
+
     def in_process(self, mode, **patches):
         sys.path.insert(0, str(ROOT / 'bin'))
         self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
