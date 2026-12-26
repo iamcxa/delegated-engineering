@@ -15,10 +15,11 @@ A workflow page could not be built by `de flow` alone: no command wrote a page's
 **Words:** 「Q791 A」 — the Captain, 2026-12-26
 
 **Options considered:**
-- commands write every field a workflow needs, so an agent builds a page from nothing (chosen)
-- the other options are not recorded
+- complete the commands first, and ask again about a skill that guides a person through creating a workflow (chosen)
+- do neither, and keep setting the missing fields by hand
+- complete the commands and build that skill straight after
 
-**Recommended:** not recorded
+**Recommended:** complete the commands first
 
 **Protects:**
 - `workflow-core/writer/actions.mjs` — `pageFields`, which writes the page's own fields
