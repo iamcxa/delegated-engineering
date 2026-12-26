@@ -20,12 +20,13 @@ HELP = """Usage: de flow <command>
   view <workflow> [root] [--out <file>] [--no-open]  write one workflow as a page for a plain browser, and open it
   add <name> [root]  write docs/<name>/README.md with stages start and done
   stage add <workflow> <stage> [--after <stage>] [root]  add a stage and its ### section
-  set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]  set a stage's description, skills, gate and condition
+  set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... [--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [--fresh | --no-fresh] [--worktree | --no-worktree] [--results A,B | --no-results] [--join <extension>@<point>]... [--no-joins] [root]  set what a stage is and does
   loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] [--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]  set a stage's loop fields and clauses, or remove them
-  io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]  set a workflow's input and output
+  io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [--input name=text]... [root]  set a workflow's input and output
   call <workflow> <stage> (--to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]  set a stage's hand-off
   branch <workflow> <stage> --to <stage> --if <text> [root]  set the condition of the line from one stage to another
-  make <workflow> <first-stage> --title <text> --first-title <text> [root]
+  page <workflow> [--description <text>] [--entity-type <name>] [--entity-label <text>] [--entity-label-plural <text>] [--trunk <branch>] [--state <folder>] [--load file:<path>|skill:<name>]... [--default-concurrency <n>] [--default-worktree | --no-default-worktree] [root]  set the page's own fields
+  make <workflow> <first-stage> --title <text> --first-title <text> [--last-stage <name>] [root]  write a new workflow of two stages
   workflow-title <workflow> --text <title> [root]
   purpose <workflow> --text <text> [root]
   openers <workflow> (--from <who> ... | --none) [root]
@@ -44,6 +45,19 @@ HELP = """Usage: de flow <command>
 page docs/<workflow>/README.md under it.
 
 To open the dev graph in your browser, run de flow view dev. Select a step to inspect its return destination.
+
+A workflow built from nothing, no page edited by hand:
+  de flow make notes draft --title Notes --first-title Draft --last-stage published
+  de flow page notes --description "Write one note." --entity-type note --entity-label note \\
+      --entity-label-plural notes --trunk main --load skill:team:write --default-concurrency 2 --no-default-worktree
+  de flow stage add notes proof
+  de flow set notes draft --description "Write the note." --skill team:write
+  de flow set notes proof --description "Read it against the request." --fresh --results PASSED,REJECTED
+  de flow loop notes proof --back-to draft --rounds 2 --on-limit ask
+  de flow how notes proof --text "Read the note. Report PASSED, or REJECTED with what to change."
+  de flow io notes --carries title --from person --input "title=The note, in one line." \\
+      --results PASSED --hands-back "the published note"
+  de flow check notes
 
 The show command reads docs/*/README.md under root and prints every
 workflow that has a `stages:` block: its name and path, its stages in order with
@@ -66,6 +80,20 @@ The set command sets each field it is given and leaves the others. --description
 what the stage does. --skill, once per skill and in order, states the stage's whole list of skills;
 <name>=<condition> adds the condition under which that skill is used; --no-skills removes the list.
 --gate makes the stage wait for an approval before the card goes on; --no-gate removes that.
+--fresh gives the stage a worker of its own; --worktree a worktree of its own (--no-worktree writes
+worktree: false where the page's default is true). --results, a comma list, states the words the stage
+may report (none on the last stage: check reports them there); --no-results removes the list. --join, once per extension, states the stage's whole steps
+list, each as uses: <extension>, if: extensions.<extension>, at: <point>; --no-joins removes it.
+--fresh, --worktree, --results and --join, and their --no- forms, refuse to change a line or list with
+a comment inside it or indented under it; --join also refuses steps with further settings or another
+condition. --skill replaces the skills list as before, its comments included.
+
+The make command ends the new workflow at --last-stage (default done) and starts it with empty on,
+inputs and outputs blocks, which io and openers fill. The page command writes only the fields it is
+given, adding one the page lacks where the shipped pages have it. --load, once per entry and in order,
+states the whole list of what the first officer reads; a list with a comment or further settings is
+refused, as is changing a line that ends in a comment. --default-concurrency and --default-worktree
+are the stages' defaults. --state names the folder the cards are kept in.
 
 The loop command with --none removes the stage's feedback-to, rounds and on-limit, a tell field the
 stage stores, and their clauses in the stage's section.
@@ -73,11 +101,12 @@ stage stores, and their clauses in the stage's section.
 The io command sets each field it is given and leaves the others. --carries: the card fields a new
 card must have. --from, once per opener: <workflow>/<stage>, person, any, or "outside: <name>".
 --results: the result values a card can end with. --hands-back: what a card leaves when it ends.
---carries and --results take a comma list, "" for none. Where the page also states on, inputs or
+--carries and --results take a comma list, "" for none. --input, once per input, writes the
+description of a card field in the inputs block; the card must carry that field. Where the page also states on, inputs or
 outputs, io and openers write both forms: the line and the block. An opener or input that stays keeps
 its lines; removing an opener that has further settings or a comment inside it, or an input that has
 a comment inside it, is refused. Neither command adds a block the page does not have, or a
-results or description line to its outputs.
+results or description line to an outputs block that states something; an empty one gets both.
 
 The call command states a stage's whole hand-off each time: the stage opens a card in the --to
 workflow. With --wait it holds until that card ends and reads its result; without it, or with
@@ -96,8 +125,11 @@ Use --wait with --on for each answer and --with for each input, as for call.
 Use workflow-title to change the heading and any existing title field. purpose replaces the
 text beneath the heading (use --text "" to clear it). openers replaces the opener
 list, in input-from and in the on block where the page has one.
-Use result to add or redirect a label. Use --end for the terminal stage or --none to
-remove a named line. For a waiting call, use the receiver's result names.
+Use result to add or redirect a label. --end sends that result to the last stage: <stage> is the
+stage the result comes from, and the last stage takes no results. Use --none to remove a named line.
+For a waiting call, use the receiver's result names. The first named line of a stage that does not
+wait also keeps the move to the next stage as PASSED, where the line goes elsewhere, or where the
+stage lists results or, listing none, has feedback-to; result --label PASSED --none removes it.
 Use return-to to change a return destination while keeping its custom instructions.
 
 Delete needs --hand even without a hand-off. Use --hand none to drop it or when
@@ -145,8 +177,9 @@ The page keys description, load, on, inputs and outputs, and a stage's skills, s
 an indented block: a map of `key: value` lines, or a list of `- ` values or maps, nested by indentation. A value
 there is read as above, or is the empty map {}. on, inputs, outputs and with must be maps. A line of
 a block that does not read is refused like any other. Of these keys, set writes a stage's description
-and skills and call writes a stage's with; link, unlink and delete also update on.workflow_call.from; io and openers update on, inputs,
-outputs.results and outputs.description. No command writes load, steps or a workflow's description.
+skills and steps (--join) and call writes a stage's with; link, unlink and delete also update
+on.workflow_call.from; io and openers update on, inputs, outputs.results and outputs.description;
+page writes description and load.
 
 The commands that edit a page send its original text to the shared writer and prepare every
 changed page before replacing it. Writing needs Node.js 20.19.6 or later. The end field
@@ -154,7 +187,7 @@ can hold text or a map. Link replaces the caller first. Both unlink and delete
 replace the called page first. If the process dies between renames, repeat the command
 to finish the pair. A caller whose target admits any can still pass check between renames. Each field loop sets is
 written twice: as a field and as a bullet `- **<field>:** <sentence holding the value>` in the
-stage's section. set, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
+stage's section. set, page, io and branch write fields only. call updates a recognised hand-off opening or removes it with --none.
 In a hands-to line, call and link correct the first whole wait sentence and remove repeats.
 unlink and call --none remove those sentences.
 After the opening, a wait sentence that follows a quote, bracket, backtick, `*`, `_`, `~`, `<` or `>` stays as written.
@@ -644,7 +677,11 @@ USAGE = {
     "openers": "usage: de flow openers <workflow> (--from <who> ... | --none) [root]",
     "result": "usage: de flow result <workflow> <stage> --label <result> (--to <stage> | --end | --none) [root]",
     "return-to": "usage: de flow return-to <workflow> <stage> --to <earlier-stage> [root]",
-    "make": "usage: de flow make <workflow> <first-stage> --title <text> --first-title <text> [root]",
+    "make": "usage: de flow make <workflow> <first-stage> --title <text> --first-title <text> [--last-stage <name>] [root]",
+    "page": "usage: de flow page <workflow> [--description <text>] [--entity-type <name>] [--entity-label <text>] "
+            "[--entity-label-plural <text>] [--trunk <branch>] [--state <folder>] "
+            "[--load file:<path>|skill:<name>]... [--default-concurrency <n>] "
+            "[--default-worktree | --no-default-worktree] [root]",
     "title": "usage: de flow title <workflow> <stage> --text <title> [root]",
     "how": "usage: de flow how <workflow> <stage> --text <instructions> [root]",
     "link": "usage: de flow link <workflow> <stage> --to <workflow> [--wait|--no-wait] [--on RESULT=stage|next]... [--with key=text]... [root]",
@@ -654,10 +691,12 @@ USAGE = {
     "add": "usage: de flow add <name> [root]",
     "stage add": "usage: de flow stage add <workflow> <stage> [--after <stage>] [root]",
     "set": "usage: de flow set <workflow> <stage> [--description <text>] [--skill <name>[=<condition>]]... "
-           "[--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [root]",
+           "[--no-skills] [--gate | --no-gate] [--if <text> | --no-if] [--fresh | --no-fresh] "
+           "[--worktree | --no-worktree] [--results A,B | --no-results] [--join <extension>@<point>]... "
+           "[--no-joins] [root]",
     "loop": "usage: de flow loop <workflow> <stage> ([--back-to <stage>] [--rounds <n>] "
             "[--on-limit ask|rethink|close-rejected] [--tell <text>] | --none) [root]",
-    "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [root]",
+    "io": "usage: de flow io <workflow> [--carries a,b] [--from who]... [--results A,B] [--hands-back text] [--input name=text]... [root]",
     "call": "usage: de flow call <workflow> <stage> (--to <workflow> [--wait|--no-wait] "
             "[--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]",
     "branch": "usage: de flow branch <workflow> <stage> --to <stage> --if <text> [root]",
@@ -1057,10 +1096,13 @@ def flow_stage_add(args):
 
 @guarded
 def flow_set(args):
-    options, positional = parse_args(args, USAGE["set"], ("--description", "--if"), 2, 3, repeated=("--skill",),
-                                     flags=("--no-skills", "--gate", "--no-gate", "--no-if"))
-    if (not options or "--skill" in options and "--no-skills" in options or "--gate" in options and "--no-gate" in options
-            or "--if" in options and "--no-if" in options):
+    options, positional = parse_args(args, USAGE["set"], ("--description", "--if", "--results"), 2, 3,
+                                     repeated=("--skill", "--join"),
+                                     flags=("--no-skills", "--gate", "--no-gate", "--no-if", "--fresh", "--no-fresh",
+                                            "--worktree", "--no-worktree", "--no-results", "--no-joins"))
+    pairs = (("--skill", "--no-skills"), ("--gate", "--no-gate"), ("--if", "--no-if"), ("--fresh", "--no-fresh"),
+             ("--worktree", "--no-worktree"), ("--results", "--no-results"), ("--join", "--no-joins"))
+    if not options or any(one in options and other in options for one, other in pairs):
         raise Refuse(USAGE["set"])
     name, stage = positional[:2]
     check_name(name, "workflow name")
@@ -1079,6 +1121,21 @@ def flow_set(args):
         actions.append(dict(kind="gate", on="--gate" in options))
     if "--if" in options or "--no-if" in options:
         actions.append({"kind": "if", **({"text": one_line_text(options["--if"], "--if")} if "--if" in options else {})})
+    for kind in ("fresh", "worktree"):
+        if f"--{kind}" in options or f"--no-{kind}" in options:
+            actions.append(dict(kind=kind, on=f"--{kind}" in options))
+    if "--results" in options:
+        actions.append(dict(kind="results", results=comma_list(options["--results"], "--results", RESULT)))
+    elif "--no-results" in options:
+        actions.append(dict(kind="results"))
+    if "--join" in options or "--no-joins" in options:
+        joins = []
+        for given in options.get("--join", []):
+            extension, at, point = given.partition("@")
+            if not at:
+                raise Refuse(f"--join {quote(given)} is not <extension>@<point>")
+            joins.append(dict(extension=extension, point=point))
+        actions.append(dict(kind="joins", joins=joins))
     return flow_edit("set", positional, options, actions)
 
 
@@ -1115,7 +1172,7 @@ def flow_loop(args):
 @guarded
 def flow_io(args):
     options, positional = parse_args(args, USAGE["io"], ("--carries", "--results", "--hands-back"), 1, 2,
-                                     repeated=("--from",))
+                                     repeated=("--from", "--input"))
     if not options:
         raise Refuse(USAGE["io"])
     name = positional[0]
@@ -1139,7 +1196,22 @@ def flow_io(args):
             raise Refuse("--hands-back is empty or holds a line break")
         values["output-hands-back"] = text.strip()
     keys = dict(zip(IO_KEYS, ("carries", "from", "results", "handsBack")))
-    return flow_edit("io", positional, options, [{"kind": "io", **{keys[k]: v for k, v in values.items()}}], 1)
+    action = {"kind": "io", **{keys[k]: v for k, v in values.items()}}
+    if "--input" in options:
+        action["inputs"] = named_texts(options["--input"], "--input")
+    return flow_edit("io", positional, options, [action], 1)
+
+
+def named_texts(pairs, option):
+    out = {}
+    for pair in pairs:
+        key, equals, text = pair.partition("=")
+        if not equals or not FIELD_NAME.fullmatch(key):
+            raise Refuse(f"{option} {quote(pair)} is not name=text")
+        if key in out:
+            raise Refuse(f"{option} names {key} twice")
+        out[key] = one_line_text(text, f"{option} text")
+    return out
 
 
 @guarded
@@ -1188,8 +1260,12 @@ def flow_branch(args):
     return flow_edit("branch", positional, options, [dict(kind="branch", to=options["--to"], text=label)])
 
 
+PAGE_TEXT = (("--description", "description"), ("--entity-type", "entityType"), ("--entity-label", "entityLabel"),
+              ("--entity-label-plural", "entityLabelPlural"), ("--trunk", "trunk"), ("--state", "state"))
 EDIT_OPTIONS = {
-    "make": (("--title", "--first-title"), (), ()),
+    "make": (("--title", "--first-title", "--last-stage"), (), ()),
+    "page": ((*(option for option, _ in PAGE_TEXT), "--default-concurrency"), ("--load",),
+             ("--default-worktree", "--no-default-worktree")),
     "title": (("--text",), (), ()),
     "how": (("--text",), (), ()),
     "workflow-title": (("--text",), (), ()),
@@ -1208,14 +1284,35 @@ def new_edit(kind):
     @guarded
     def run(args):
         opts, repeated, flags = EDIT_OPTIONS[kind]
-        count = 1 if kind in ("workflow-title", "purpose", "openers") else 2
+        count = 1 if kind in ("workflow-title", "purpose", "openers", "page") else 2
         options, pos = parse_args(args, USAGE[kind], opts, count, count + 1, repeated=repeated, flags=flags)
         def required(key):
             if key not in options or not options[key].strip():
                 raise Refuse(USAGE[kind])
             return options[key]
         action = {"kind": kind}
-        if kind == "openers":
+        if kind == "page":
+            default = ("--default-worktree" in options, "--no-default-worktree" in options)
+            if not options or all(default):
+                raise Refuse(USAGE[kind])
+            for option, key in PAGE_TEXT:
+                if option in options:
+                    action[key] = one_line_text(options[option], option)
+            if "--load" in options:
+                action["load"] = []
+                for given in options["--load"]:
+                    source, colon, value = given.partition(":")
+                    if not colon or source not in ("file", "skill"):
+                        raise Refuse(f"--load {quote(given)} is not file:<path> or skill:<name>")
+                    action["load"].append({source: one_line_text(value, "--load")})
+            if "--default-concurrency" in options:
+                count_given = options["--default-concurrency"]
+                if not re.fullmatch("[1-9][0-9]{0,8}", count_given):
+                    raise Refuse(f"--default-concurrency {quote(count_given)} is not a whole number of 1 or more")
+                action["concurrency"] = int(count_given)
+            if any(default):
+                action["worktree"] = default[0]
+        elif kind == "openers":
             if ("--none" in options) == ("--from" in options):
                 raise Refuse(USAGE[kind])
             action["from"] = options.get("--from", [])
@@ -1234,6 +1331,9 @@ def new_edit(kind):
         elif kind == "make":
             action.update(title=one_line_text(required("--title"), "--title"),
                           firstTitle=one_line_text(required("--first-title"), "--first-title"))
+            if "--last-stage" in options:
+                check_name(required("--last-stage"), "stage name")
+                action["lastStage"] = options["--last-stage"]
         elif kind == "link":
             if "--wait" in options and "--no-wait" in options:
                 raise Refuse(USAGE[kind])
