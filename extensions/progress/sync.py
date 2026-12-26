@@ -48,15 +48,17 @@ def waiting_on_gate(block, stage):
 
 
 class NoAnswer(Exception):
-    """The panel command did not run or did not end; asking it again for the next card would wait again."""
+    """The panel cannot take anything now, whatever the card; asking it for the next card would only wait again."""
 
 
 def progress(cwd, *args):
     try:
         done = subprocess.run(["paseo-progress", *args], cwd=cwd, capture_output=True, text=True, timeout=20)
-        return done.returncode, done.stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise NoAnswer from error
+    if done.returncode and (not done.stdout or re.match(r'The run ".*" is finished', done.stdout)):
+        raise NoAnswer
+    return done.returncode, done.stdout
 
 
 def git(cwd, *args):
@@ -218,7 +220,8 @@ def mirror(root, enabled, store, data):
             code, out = progress(root, "ticket", "update", ticket, "--status", status, "--stage", stage, *detail, *note)
             if not code:
                 known[key] = snapshot
-                refused.pop(key, None)
+                for board in data["refused"].values():
+                    board.pop(key, None)
                 panel_ready = True
             elif out.startswith(f"No ticket {ticket} "):
                 refused[key] = snapshot

@@ -20,6 +20,7 @@ PAGE = ("---\nentity-type: task\nid-style: slug\nextensions: [progress]\nstate: 
 CARD = "---\ntitle: {title}\nestimate: {estimate}\nstatus: scope\n---\n"
 STUB = """#!/bin/sh
 echo "$@" >> "$STUB_LOG"
+[ -z "$FINISHED" ] || { echo "The run \\"Old\\" is finished. Start new work with: paseo-progress start"; exit 1; }
 case "$1 $2" in
   "show ") echo "Run going";;
   "ticket add") echo "Added T$(grep -c '^ticket add ' "$STUB_LOG")";;
@@ -312,6 +313,27 @@ class Sync(unittest.TestCase):
             self.mirror()
             self.mirror()
         self.assertEqual([line.split()[2] for line in self.calls()[3:]], ["T5", "T6"])
+
+    def test_a_finished_run_costs_one_call_and_the_cards_reach_the_next_run(self):
+        self.layout("$inline", False)
+        for name in ("u", "v"):
+            (self.repo / f"docs/dev/{name}.md").write_text(
+                CARD.format(title=name, estimate=5).replace("status:", "ticket: T9\nstatus:"))
+        with mock.patch.dict(os.environ, {"FINISHED": "1"}):
+            self.mirror(seeded={"docs/dev/t": "T1"})
+        self.assertEqual(len(self.calls()), 1)
+        self.mirror()
+        self.assertEqual([line.split()[2] for line in self.calls()[1:]], ["T1", "T9", "T9"])
+
+    def test_a_state_refused_before_is_asked_for_again_after_another_board_took_a_change(self):
+        self.layout("$inline", False)
+        card = self.repo / "docs/dev/t.md"
+        first = CARD.format(title="t", estimate=5).replace("status:", "ticket: T5\nstatus:")
+        for board, text in (("", first), ("T5", first.replace("scope", "build")), ("T5", first)):
+            card.write_text(text)
+            with mock.patch.dict(os.environ, {"ON_BOARD": board or "T1", "PASEO_WORKSPACE_ID": "two" if "build" in text else "one"}):
+                self.mirror()
+        self.assertEqual(len(self.calls()), 3)
 
     def test_a_call_does_not_wait_for_another_that_is_mirroring(self):
         self.layout("$inline", False)
