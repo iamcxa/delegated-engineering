@@ -1,0 +1,380 @@
+import contextlib
+import io
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+FIELDS = ('Who:', 'Goal:', 'Problem:', 'Ends when:', 'Step ', 'Already there:', 'Asked before:')
+COMPLETE = [
+    'Who: Ana, a warehouse clerk',
+    'Goal: move one delivery to another day | so no driver comes on the wrong day | docs/dev/card.md',
+    'Problem: a driver came on the wrong day on 2026-01-05 (log/deliveries)',
+    'Ends when: the delivery shows its new day',
+    'Step 1: the list of deliveries -> press the delivery -> it opens',
+    'Step 2: the open delivery -> press the day -> a calendar shows',
+    'Step 3: the calendar -> press Friday -> the list shows Friday',
+    'Already there: cancel a delivery -> step 2',
+    'Asked before: show the old day too | docs/dev/card.md -> step 3',
+]
+
+
+def changed(number, line):
+    lines = list(COMPLETE)
+    lines[number - 1:number] = [] if line is None else [line]
+    return lines
+
+
+class DesignStoryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def run_de(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / 'bin/de'), 'design', 'story', *args],
+                              capture_output=True, text=True, encoding='utf-8')
+
+    def check(self, lines):
+        story = self.root / 'story.md'
+        story.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        result = self.run_de(str(story))
+        return result.returncode, result.stdout.splitlines()
+
+    def assert_passes(self, lines):
+        self.assertEqual(self.check(lines), (0, ['ok']))
+
+    def assert_one_gap(self, lines, at=None):
+        status, output = self.check(lines)
+        self.assertEqual((status, len(output)), (1, 1), output)
+        if at:
+            self.assertEqual(int(output[0].split()[1].rstrip(':')), at, output)
+
+    def test_a_complete_story_passes(self):
+        self.assert_passes(COMPLETE)
+        self.assert_passes([COMPLETE[0], '', *COMPLETE[1:]])
+
+    def test_new_screen_unknown_problem_and_no_wish_pass(self):
+        lines = changed(9, 'Asked before: none | docs/dev cards and docs/adr')
+        lines[7] = 'Already there: none'
+        lines[2] = 'Problem: unknown; I would ask what happened the last time'
+        self.assert_passes(lines)
+
+    def test_four_and_five_steps_pass(self):
+        more = ['Step 4: a -> b -> c', 'Step 5: d -> e -> f']
+        for count in (1, 2):
+            with self.subTest(steps=3 + count):
+                self.assert_passes(COMPLETE[:7] + more[:count] + COMPLETE[7:])
+
+    def test_a_placeholder_from_a_gap_line_pasted_back_is_one_gap(self):
+        suggested = set()
+        for number, line in (
+            (2, 'Goal: move a delivery'),
+            (5, 'Step 1: a'),
+            (8, 'Already there: cancel a delivery'),
+            (9, 'Asked before: show the old day'),
+            (9, 'Asked before: none'),
+        ):
+            for gap in self.check(changed(number, line))[1]:
+                suggested.update(re.findall(r'<[^<>]*>', gap))
+        self.assertGreater(len(suggested), 5)
+        for placeholder in sorted(suggested):
+            with self.subTest(placeholder=placeholder):
+                self.assert_one_gap(changed(6, f'Step 2: a -> {placeholder} -> c'), at=6)
+
+    def test_a_date_written_against_chinese_text_counts(self):
+        self.assert_passes(changed(3, 'Problem: 司機在2026-01-05來錯天'))
+
+    def test_a_goal_without_its_reason_and_where_it_is_recorded_is_one_gap(self):
+        for line in ('Goal: move a delivery',
+                     'Goal: move a delivery | so no driver waits',
+                     'Goal: move a delivery |  | docs/dev/card.md',
+                     'Goal: move a delivery | so no driver waits |',
+                     'Goal: move a delivery | so no driver waits | docs/dev/card.md |',
+                     'Goal: move a delivery | <his words on why he wants this screen> | <where they are recorded>'):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(2, line), at=2)
+
+    def test_a_reason_never_given_passes_with_what_was_searched(self):
+        self.assert_passes(changed(2, 'Goal: move a delivery | unknown | docs/dev cards and docs/adr'))
+
+    def test_each_missing_line_is_one_gap(self):
+        for number in (1, 2, 3, 4, 8, 9):
+            with self.subTest(missing=COMPLETE[number - 1]):
+                self.assert_one_gap(changed(number, None))
+
+    def test_a_field_written_twice_is_one_gap_on_the_second(self):
+        for number in (1, 2, 3, 4):
+            with self.subTest(twice=COMPLETE[number - 1]):
+                self.assert_one_gap(COMPLETE + [COMPLETE[number - 1]], at=10)
+
+    def test_a_placeholder_or_empty_value_is_one_gap(self):
+        for number, line in (
+            (1, 'Who: <one person and their role>'),
+            (1, 'Who:'),
+            (2, 'Goal: <goal>'),
+            (3, 'Problem: <what really happened, with its date and where it is recorded>'),
+            (4, 'Ends when: <what can be seen on the screen when it is done>'),
+            (5, 'Step 1: <what they see> -> <the one thing they press or type> -> <what changes>'),
+            (8, 'Already there: <one thing the screen does today> -> <step n | the place that opens it>'),
+            (9, 'Asked before: none | <what you searched>'),
+        ):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(number, line), at=number)
+
+    def test_the_guides_own_template_does_not_pass(self):
+        guide = self.run_de()
+        self.assertEqual(guide.returncode, 0)
+        status, output = self.check([x for x in guide.stdout.splitlines() if x.startswith(FIELDS)])
+        self.assertEqual(status, 1, output)
+
+    def test_two_or_six_steps_are_one_gap(self):
+        self.assert_one_gap(changed(7, None))
+        self.assert_one_gap(COMPLETE[:7] + [f'Step {n}: a -> b -> c' for n in (4, 5, 6)] + COMPLETE[7:])
+
+    def test_steps_out_of_order_are_one_gap(self):
+        lines = list(COMPLETE)
+        lines[5], lines[6] = lines[6], lines[5]
+        self.assert_one_gap(lines, at=6)
+
+    def test_a_step_without_its_three_parts_is_one_gap(self):
+        for line in ('Step 2: the open delivery -> press the day', 'Step 2: a ->  -> c', 'Step 2: a -> b -> c -> d'):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(6, line), at=6)
+
+    def test_a_problem_without_a_date_is_one_gap(self):
+        self.assert_one_gap(changed(3, 'Problem: a driver came on the wrong day'), at=3)
+
+    def test_a_wish_without_source_or_place_is_one_gap_each(self):
+        for line in ('Asked before: show the old day too -> step 3',
+                     'Asked before: show the old day too | docs/dev/card.md',
+                     'Asked before: show the old day too | -> step 3',
+                     'Asked before: none'):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(9, line), at=9)
+        status, output = self.check(changed(9, 'Asked before: show the old day too'))
+        self.assertEqual((status, len(output)), (1, 2), output)
+
+    def test_a_thing_already_there_without_a_place_is_one_gap(self):
+        for line in ('Already there: cancel a delivery', 'Already there: cancel a delivery ->'):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(8, line), at=8)
+
+    def test_any_line_that_is_not_a_field_is_a_gap(self):
+        for line in ('# Story', '- note', 'Note: later', '  and more', 'Step two: a -> b -> c'):
+            with self.subTest(line=line):
+                self.assert_one_gap(COMPLETE + [line], at=10)
+
+    def test_no_file_prints_the_guide(self):
+        result = self.run_de()
+        self.assertEqual(result.returncode, 0)
+        self.assertGreater(len(result.stdout.splitlines()), 20)
+
+    def test_a_file_that_cannot_be_read_exits_two_with_the_reason(self):
+        binary = self.root / 'binary.md'
+        binary.write_bytes(b'\xff\xfe\x00')
+        for args in ((str(self.root / 'absent.md'),), (str(self.root),), (str(binary),), ('a.md', 'b.md')):
+            with self.subTest(args=args):
+                result = self.run_de(*args)
+                self.assertEqual((result.returncode, result.stdout), (2, ''))
+                self.assertTrue(result.stderr)
+
+STAND_IN = """
+import os, sys, time, zlib
+from pathlib import Path
+options = dict(a[2:].split('=', 1) for a in sys.argv[1:] if a.startswith('--') and '=' in a)
+wrapper = Path(sys.argv[-1][len('file://'):]).read_text()
+opened = wrapper.split('src="')[1].split('"')[0]
+log = Path(os.environ['STAND_LOG'])
+with open(log, 'a') as out:
+    out.write(options['window-size'] + ' ' + opened.rpartition('#')[2] + chr(10))
+mode = os.environ.get('STAND_MODE', 'ok')
+if mode == 'hang':
+    time.sleep(30)
+for _ in range(200):
+    if len(log.read_text().splitlines()) >= int(os.environ.get('STAND_PEERS', '1')):
+        break
+    time.sleep(0.05)
+else:
+    sys.exit(3)
+if mode == 'error':
+    print('[1:2:INFO:CONSOLE(3)] "Uncaught TypeError: boom", source: file:///x (3)', file=sys.stderr)
+if mode != 'none':
+    Path(options['screenshot']).write_text('same' if mode == 'same' else opened + options['window-size'])
+if mode == 'linger':
+    with open(options['screenshot'], 'ab') as out:
+        out.write(bytes.fromhex('49454e44ae426082'))
+    time.sleep(30)
+"""
+
+
+def steps_story(count):
+    return ''.join(f'Step {n}: a -> b -> c\n' for n in range(1, count + 1))
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.page = self.root / 'index.html'
+        self.page.write_text('<p>page</p>', encoding='utf-8')
+        (self.root / 'story.md').write_text(steps_story(3), encoding='utf-8')
+
+    def design(self, *args, env=None):
+        return subprocess.run([sys.executable, str(ROOT / 'bin/de'), 'design', *args],
+                              capture_output=True, text=True, encoding='utf-8', env=env)
+
+
+class DesignDrawTests(Folder):
+    def test_draw_prints_its_text(self):
+        result = self.design('draw')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertGreater(len(result.stdout.splitlines()), 20)
+        self.assertEqual(result.stdout.split()[0], '2')
+
+    def test_draw_takes_no_argument(self):
+        result = self.design('draw', 'index.html')
+        self.assertEqual((result.returncode, result.stdout), (2, ''))
+
+    def test_the_story_guide_leads_to_draw(self):
+        self.assertIn('draw`.', self.design('story').stdout.split())
+
+
+class DesignLookTests(Folder):
+    def setUp(self):
+        super().setUp()
+        tools = self.root / 'tools'
+        tools.mkdir()
+        chrome = tools / 'google-chrome'
+        chrome.write_text(f'#!{sys.executable}\n{STAND_IN}', encoding='utf-8')
+        chrome.chmod(0o755)
+        self.temporary = self.root / 'temporary'
+        self.temporary.mkdir()
+        self.log = self.root / 'runs.log'
+        self.env = {**os.environ, 'PATH': f'{tools}{os.pathsep}{os.environ["PATH"]}',
+                    'STAND_LOG': str(self.log), 'TMPDIR': str(self.temporary)}
+
+    def look(self, *args, mode='ok', peers=1):
+        self.log.write_text('')
+        env = {**self.env, 'STAND_MODE': mode, 'STAND_PEERS': str(peers)}
+        result = self.design('look', *(args or (str(self.page),)), env=env)
+        return result.returncode, result.stdout.splitlines()
+
+    def runs(self):
+        return sorted(self.log.read_text().splitlines())
+
+    def test_one_picture_a_step_and_one_phone_picture_all_at_once(self):
+        status, output = self.look(peers=4)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.runs(), ['1440,1000 1', '1440,1000 2', '1440,1000 3', '390,844 1'])
+        pictures = [str(self.root / 'look' / name)
+                    for name in ('step-1.png', 'step-2.png', 'step-3.png', 'phone.png')]
+        self.assertEqual(output[:5], ['ok', *pictures])
+        self.assertTrue(all(Path(p).is_file() for p in pictures))
+        self.assertEqual(output[5].split()[0], '3')
+        self.assertEqual(list(self.temporary.iterdir()), [])
+
+    def test_a_chrome_that_stays_open_after_its_picture_is_not_waited_for(self):
+        started = time.monotonic()
+        self.assertEqual(self.look(mode='linger')[0], 0)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_a_width_given_is_the_width_of_the_steps(self):
+        self.assertEqual(self.look(str(self.page), '1280')[0], 0)
+        self.assertEqual(sum(run.startswith('1280,1000') for run in self.runs()), 3)
+
+    def test_a_script_error_is_one_broken_line_with_its_text(self):
+        status, output = self.look(mode='error')
+        self.assertEqual((status, len(output)), (1, 1), output)
+        self.assertTrue(output[0].startswith('broken:'))
+        self.assertIn('boom', output[0])
+
+    def test_identical_step_pictures_are_broken(self):
+        status, output = self.look(mode='same')
+        self.assertEqual((status, len(output)), (1, 2), output)
+        self.assertTrue(all(line.startswith('broken:') for line in output))
+
+    def test_no_story_or_no_steps_is_broken(self):
+        story = self.root / 'story.md'
+        for text in (None, 'Who: Ana\n'):
+            with self.subTest(text=text):
+                story.unlink(missing_ok=True) if text is None else story.write_text(text)
+                status, output = self.look()
+                self.assertEqual((status, len(output)), (1, 1), output)
+                self.assertTrue(output[0].startswith('broken:'))
+                self.assertEqual(self.runs(), [])
+
+    def test_a_page_that_cannot_be_read_or_wrong_arguments_exit_two(self):
+        page = str(self.page)
+        for args in ((str(self.root / 'absent.html'),), (str(self.root),), (page, 'wide'),
+                     (page, '0'), (page, '1440', 'more')):
+            with self.subTest(args=args):
+                self.assertEqual(self.look(*args), (2, []))
+        self.assertEqual(self.design('look').returncode, 2)
+
+    def test_an_old_picture_is_not_taken_for_a_new_one(self):
+        self.assertEqual(self.look()[0], 0)
+        self.assertEqual(self.look(mode='none'), (2, []))
+
+    def in_process(self, mode, **patches):
+        sys.path.insert(0, str(ROOT / 'bin'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
+        import de_design
+        env = {**self.env, 'STAND_MODE': mode}
+        if 'PLACES' in patches:
+            env['PATH'] = str(self.temporary)
+        out = io.StringIO()
+        self.log.write_text('')
+        with mock.patch.dict(os.environ, env), mock.patch.multiple(de_design, **patches), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            status = de_design.look(ROOT, [str(self.page)])
+        return status, out.getvalue().splitlines()
+
+    def test_a_picture_that_does_not_come_in_time_exits_two(self):
+        self.assertEqual(self.in_process('hang', TIMEOUT=1), (2, []))
+
+    def test_no_chrome_exits_two_and_still_says_how_to_look(self):
+        status, output = self.in_process('ok', PLACES=())
+        self.assertEqual(status, 2)
+        self.assertEqual(self.runs(), [])
+        self.assertIn('3', [line.split()[0] for line in output if line.strip()])
+
+
+class RealChromeTests(Folder):
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(ROOT / 'bin'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
+        import de_design
+        if not de_design.find_chrome():
+            self.skipTest('no Chrome or Chromium on this machine')
+
+    def write(self, script):
+        self.page.write_text(f'<!doctype html><meta name="viewport" content="width=device-width">'
+                             f'<body><h1></h1><script>{script}</script>', encoding='utf-8')
+
+    def test_real_chrome_takes_each_step_at_its_size(self):
+        self.write('document.querySelector("h1").textContent = location.hash')
+        result = self.design('look', str(self.page))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, size in (('step-3.png', (1440, 1000)), ('phone.png', (390, 844))):
+            header = (self.root / 'look' / name).read_bytes()[16:24]
+            self.assertEqual(struct.unpack('>II', header), size)
+
+    def test_real_chrome_gives_the_phone_width_and_reports_the_error(self):
+        self.write('if (innerWidth < 500) throw new Error("width" + innerWidth)')
+        result = self.design('look', str(self.page))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('width390', result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()
