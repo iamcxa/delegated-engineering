@@ -212,11 +212,13 @@ def whole(picture):
         return False
 
 
-def take(chrome, page, shots, folder):
+def take(chrome, page, shots, folder, stopped):
     """Runs one Chrome for each (picture, step, width, height) at once; returns their stderr, or why a picture is missing."""
     runs, deadline = [], time.monotonic() + TIMEOUT
     try:
         for number, (picture, step, width, height) in enumerate(shots):
+            if stopped:
+                break
             own = folder / str(number)
             own.mkdir()
             wrapper = own / "wrapper.html"
@@ -231,7 +233,7 @@ def take(chrome, page, shots, folder):
                      f"--window-size={width},{height}", f"--screenshot={picture}", wrapper.as_uri()],
                     stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True))
         # Chrome can stay open for seconds after it has written its picture, so do not wait for it to exit.
-        while not all(run.poll() is not None or whole(picture) for run, (picture, *_) in zip(runs, shots)):
+        while not stopped and not all(run.poll() is not None or whole(picture) for run, (picture, *_) in zip(runs, shots)):
             if time.monotonic() > deadline:
                 return f"a picture did not come within {TIMEOUT} seconds"
             time.sleep(0.05)
@@ -278,16 +280,28 @@ def look(plugin_root, args):
     shots.append((out / "phone.png", 1, *PHONE))
     try:
         out.mkdir(exist_ok=True)
-        for old in (*out.glob("step-*.png"), out / "phone.png"):
-            old.unlink(missing_ok=True)
+        for old in out.glob("*.png"):
+            if re.fullmatch(r"step-[0-9]+\.png|phone\.png", old.name):
+                old.unlink()
     except OSError as error:
         print(f"de: cannot write {out}: {error}", file=sys.stderr)
         return 2
-    folder = Path(tempfile.mkdtemp(prefix="de-look-"))
+    # SIGTERM only sets a flag: an exception could land between starting a Chrome and recording it.
+    stopped = []
+    before = signal.getsignal(signal.SIGTERM)
+    if before != signal.SIG_IGN:
+        signal.signal(signal.SIGTERM, lambda number, frame: stopped.append(number))
     try:
-        logs = take(chrome, page, shots, folder)
+        folder = Path(tempfile.mkdtemp(prefix="de-look-"))
+        try:
+            logs = take(chrome, page, shots, folder, stopped)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if before != signal.SIG_IGN:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if before is None else before)
+        if stopped:
+            signal.raise_signal(signal.SIGTERM)
     if isinstance(logs, str):
         print(f"de: {logs}", file=sys.stderr)
         return 2
