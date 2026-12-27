@@ -11,7 +11,8 @@ import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
-import { textOf } from './waiting.tsx';
+import { asPop, textOf } from './waiting.tsx';
+import type { Turn } from './whose.ts';
 
 // A question he was asked, in one line: what he answered, or how long it waits. `numbered`: by its number too.
 export function AskedRow({ question, among, numbered }: { question: Question; among?: AskedOf; numbered?: boolean }) {
@@ -56,8 +57,9 @@ function OwnWords({ question }: { question: Question }) {
   );
 }
 
-// The rows of the list it was opened from, a few more whenever he comes near their end.
-function useAmong(question: Question, among?: AskedOf) {
+// The rows of the list it was opened from, a few more whenever he comes near their end. One that stopped waiting while he
+// went through those that wait keeps its place among them.
+function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
   const [limit, setLimit] = useKept('limit', 20);
   const asked = useAskedOf({ ...among, limit }, !!among);
   const rows = (among && asked?.rows) || [];
@@ -66,15 +68,18 @@ function useAmong(question: Question, among?: AskedOf) {
   useEffect(() => {
     if (short) setLimit(limit + 50);
   });
+  if (!among) return turn && besideOf(turn.rows, turn.at, asPop);
   return besideOf(rows, at, (row): Pop => ({ kind: 'question', question: row, among }));
 }
 
-// A question as he was asked it, and what he answered.
-export function AskedView({ question, among }: { question: Question; among?: AskedOf }) {
-  const { say } = useScreen();
-  const beside = useAmong(question, among);
+// A question that does not wait for him: as he was asked it, and what he answered, if anything.
+export function AskedView({ question, turn, among }: { question: Question; turn?: Turn; among?: AskedOf }) {
+  const { say, work } = useScreen();
+  const beside = useAmong(question, turn, among);
   const asker = useAsker()(question);
   const { answer, title, id } = question;
+  // The records may hold an answer that this read did not bring.
+  const never = !answer && work.boards.questions.includes(question);
   return (
     <PopView
       title={title ?? question.question ?? id}
@@ -86,6 +91,11 @@ export function AskedView({ question, among }: { question: Question; among?: Ask
       }
     >
       <OwnWords question={question} />
+      {!answer && (
+        <Words testID="work-waits-no-more" as="note" tone="muted" style={{ marginBottom: 8 }}>
+          {say(never ? 'endedUnanswered' : 'waitsNoMore')}
+        </Words>
+      )}
       {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
       <Options question={question} chosen={answer?.choice ?? null} />
       <View style={{ height: 10 }} />

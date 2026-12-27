@@ -57,11 +57,11 @@ export class WorkCommand {
   }
 }
 
-// What the first view needs: every step, and the questions that wait or stand on one.
-export function forScreen(data: Work): Work {
+// What the first view needs: every step, and the questions that wait, stand on one or are open on the screen.
+export function forScreen(data: Work, open: string[] = []): Work {
   const { purposes, tickets } = data.boards;
   const steps = [...purposes.flatMap(entry => entry.steps), ...tickets];
-  const tied = new Set(steps.flatMap(step => step.questions));
+  const tied = new Set([...open, ...steps.flatMap(step => step.questions)]);
   return {
     ...data,
     boards: {

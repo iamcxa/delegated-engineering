@@ -201,9 +201,10 @@ export function WorkPanel({ theme, workspaceId, host }: PluginWorkspacePanelProp
   const read = useRpc(workRead);
   const colors = theme.colors;
   const [width, setWidth] = useState(0);
+  const asked = useRef<string[]>([]);
   const query = useQuery({
     queryKey: ['work', host.id, workspaceId],
-    queryFn: () => read({ workspaceId }),
+    queryFn: () => read({ workspaceId, open: asked.current }),
     retry: false,
     refetchInterval: 20_000,
   });
@@ -211,6 +212,7 @@ export function WorkPanel({ theme, workspaceId, host }: PluginWorkspacePanelProp
   const shown = usePlace(workspaceId, work);
   const { place, count, show } = shown;
   const { stack, open, turnTo, back, keep } = useStack(count);
+  asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
   const status = query.isError || query.data ? (query.data?.why === null ? 'noProject' : 'failed') : 'loading';
   const wide = width > 440;
   const told = { colors, say, chinese, wide, workspaceId, open, show };

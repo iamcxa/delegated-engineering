@@ -99,12 +99,21 @@ export function whoseOf(work: Work, open: string, live?: Maker): Whose {
   return { kind: 'none' };
 }
 
+// A question as the records have it now; `waits` alone says whether there is something for him to answer. One that the
+// read left out no longer waits, unless the read has gaps: then it stays as it was.
+export function asItIs({ boards, failed }: Work, old: Question): Question {
+  const now = boards.questions.find(({ key }) => key === old.key);
+  return now ?? (failed.length ? old : { ...old, waits: false });
+}
+
 // Why nothing presses about a question: its asker is gone or not recorded, or nothing waits for it and nothing about it
 // moved for two days.
 export type Aside = 'gone' | 'idle';
 export type InTurn = { row: Question; aside?: Aside };
 const idleDays = 2;
-export const isGone = (work: Work, question: Question) => !hasReader(work.boards.people, question);
+// A read that could not read the question's board does not know its asker either.
+export const isGone = ({ boards, failed }: Work, question: Question) =>
+  !hasReader(boards.people, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
 
 // The waiting questions as he should meet them: the one that frees most steps first, then the oldest; those nothing presses
 // about come after them, and the ones whose asker is gone last.
@@ -149,3 +158,4 @@ export function turnIn(round: Round, key: string) {
   const rows = round[part];
   return { part, rows, at: rows.findIndex(row => row.key === key) };
 }
+export type Turn = NonNullable<ReturnType<typeof turnIn>>;

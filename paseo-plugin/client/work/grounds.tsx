@@ -57,10 +57,10 @@ export function Grounds({ question }: { question: Question }) {
   const missing = [!background && say('background'), !files.length && say('files')].filter(Boolean);
   return (
     <>
-      {!question.answer && <Told word={say('waitsWhat')} fold={say('whoWaits')} text={heldUp(work, question, say)} />}
+      {question.waits && <Told word={say('waitsWhat')} fold={say('whoWaits')} text={heldUp(work, question, say)} />}
       {background !== '' && <Told word={say('background')} fold={say('seeBackground')} text={background} />}
       {files.length > 0 && (
-        <Folded testID="work-attached" label={say('seeFiles', { count: files.length })} open={!!question.answer}>
+        <Folded testID="work-attached" label={say('seeFiles', { count: files.length })} open={!question.waits}>
           {files.map(({ file, key }) => (
             <FileRow
               key={key}

@@ -38,10 +38,11 @@ export function useAsked() {
   };
 }
 
-// What a waiting question holds up, else how long it waits.
+// What a waiting question holds up, else how long it waits. One without an answer may also have stopped waiting.
 export function useWaitBit() {
   const { say, work } = useScreen();
   return (question: Question): Bit => {
+    if (!question.waits) return say('answeredNever');
     const count = question.holds?.length;
     if (count) return { text: say('stepsWait', { count }), tone: 'warning' };
     return say('waited', { time: ago(question.asked, work.at, say) });

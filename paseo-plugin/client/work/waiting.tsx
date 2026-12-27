@@ -8,7 +8,7 @@ import { Words, useScreen, type Pop } from './parts.tsx';
 import { useAsker, useRound } from './waiting-list.tsx';
 import { isGone, turnIn } from './whose.ts';
 
-const asPop = (question: Question): Pop => ({ kind: 'question', question });
+export const asPop = (question: Question): Pop => ({ kind: 'question', question });
 
 export const textOf = ({ question, title }: Question) => (question && question !== title ? question : '');
 

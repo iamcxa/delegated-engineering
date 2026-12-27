@@ -16,6 +16,7 @@ import {
   whoOf,
 } from '../client/work/model.ts';
 import { forScreen } from '../server/work.ts';
+import { askedRead } from '../shared/asked.ts';
 import { deliverable, workRead, type Outcome, type Piece, type Step } from '../shared/work.ts';
 import { endpoint, fleetTools } from './fleet-harness.ts';
 import { agent, at, damaged, loneOf, projectWithBoard, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -53,6 +54,33 @@ test('the first read brings the questions that wait or stand on a step, and leav
     forScreen(work).boards.questions.map(({ id }) => id),
     ['Q1', 'Q2'],
   );
+});
+
+test('a question he has open comes along when it no longer waits, with its answer if it has one', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Before' },
+    { type: 'question.ask', id: 'Q1', title: 'Which roof?', question: '?' },
+    { type: 'run.finish' },
+    { type: 'run.start', title: 'Paint the shed' },
+    { type: 'question.ask', id: 'Q2', title: 'Which red?', question: '?' },
+    { type: 'question.answer', id: 'Q2', words: 'the dark one' },
+    { type: 'question.ask', id: 'Q3', title: 'Which door?', question: '?' },
+  ]);
+  const read = endpoint([root]);
+  const { rows } = await read(askedRead, { workspaceId: 'ws0', of: null, find: '', limit: 5 });
+  const keys = ['Q1', 'Q2'].map(id => rows[0].key.replace('Q2', id));
+  const seen = async (open?: string[]) =>
+    (await read(workRead, { workspaceId: 'ws0', open })).work?.boards.questions.map(row => [
+      row.id,
+      row.waits,
+      row.answer?.words,
+    ]);
+  assert.deepEqual(await seen(), [['Q3', true, undefined]]);
+  assert.deepEqual(await seen(keys), [
+    ['Q1', false, undefined],
+    ['Q2', false, 'the dark one'],
+    ['Q3', true, undefined],
+  ]);
 });
 
 test('whatever a record or an agent holds in any part, the others reach the screen and the bad ones are named', async t => {

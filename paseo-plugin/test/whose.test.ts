@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf } from '../client/work/open-agent-tab.ts';
-import { inOrder, isGone, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
+import { asItIs, inOrder, isGone, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -123,6 +123,22 @@ test('the waiting questions stand in three parts, and each knows its place in it
     ['gone', 0],
     undefined,
   ]);
+});
+
+test('a question waits only as long as the records say so, and a read with gaps settles nothing', () => {
+  const old = wait('Q1');
+  const answer = { at: at(5), choice: 'A', words: null, by: agent };
+  const waits = (questions: Question[], failed: string[] = []) => {
+    const { waits, answer } = asItIs(workOf({ questions }, { failed }), old);
+    return [waits, answer?.choice];
+  };
+  assert.deepEqual(waits([wait('Q1')]), [true, undefined]);
+  assert.deepEqual(waits([wait('Q1', { waits: false })]), [false, undefined], 'its run ended without an answer');
+  assert.deepEqual(waits([wait('Q1', { waits: false, answer })]), [false, 'A']);
+  assert.deepEqual(waits([wait('Q2')]), [false, undefined], 'the read is whole and does not hold it');
+  assert.deepEqual(waits([wait('Q2')], ['shed']), [true, undefined], 'the read has gaps');
+  const gone = (failed: string[], questions: Question[] = []) => isGone(workOf({ questions }, { failed }), old);
+  assert.deepEqual([gone([]), gone(['shed']), gone(['shed'], [old])], [true, false, true]);
 });
 
 test('an asker that moved to another workspace is not there to read an answer', () => {

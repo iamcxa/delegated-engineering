@@ -49,7 +49,7 @@ function Choice({ option, on, tag }: { option: Option; on?: boolean; tag?: Word 
 
 // The options as he is shown them. Without `chosen` they are only to read, and carry no circle to press.
 export function Options({
-  question: { options, recommend, answer },
+  question: { options, recommend, waits },
   chosen,
 }: {
   question: Question;
@@ -67,7 +67,7 @@ export function Options({
             key={letter ?? label}
             option={option}
             on={on}
-            tag={advised ? (answer ? 'advised' : 'advises') : undefined}
+            tag={advised ? (waits ? 'advises' : 'advised') : undefined}
           />
         );
       })}

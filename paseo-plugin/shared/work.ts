@@ -139,7 +139,8 @@ export type Piece = z.infer<typeof piece>;
 export type Deliverable = z.infer<typeof deliverable>;
 export type Activity = z.infer<typeof activity>;
 
-export const workRequest = z.object({ workspaceId: z.string() });
+// `open`: the questions he has open, wanted also when they no longer wait.
+export const workRequest = z.object({ workspaceId: z.string(), open: z.array(z.string()).optional() });
 export const workRead = defineRpc({
   name: 'work.read',
   input: workRequest,

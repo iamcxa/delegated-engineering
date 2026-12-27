@@ -16,7 +16,7 @@ import { KeptProvider, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
 import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
-import { turnIn } from './whose.ts';
+import { asItIs, turnIn } from './whose.ts';
 import { WorkView } from './work-view.tsx';
 
 // The records as they are now, for what a pop-up names.
@@ -28,8 +28,8 @@ function useFound() {
     outcome: (id: string) => placed(work.outcomes).find(row => row.outcome.id === id),
     step: (board: string, id: string) => stepAt(work, board, id),
     question: (old: Question) => {
-      const row = work.boards.questions.find(({ key }) => key === old.key) ?? old;
-      return { row, turn: turnIn(round, row.key), waits: !row.answer };
+      const row = asItIs(work, old);
+      return { row, turn: turnIn(round, row.key) };
     },
   };
 }
@@ -43,9 +43,9 @@ function useNames() {
   const { own } = useRound();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
-    const { row, turn, waits } = found.question(question);
+    const { row, turn } = found.question(question);
     const name = row.title ?? row.id;
-    if (!waits) return { head: `${say('asked')} · ${row.id}`, name };
+    if (!row.waits) return { head: `${say('asked')} · ${row.id}`, name };
     if (!turn) return { head: say('waiting'), name };
     if (turn.part === 'gone') return { head: `${say('waiting')} · ${say('askedGone')}`, name };
     const word = say(turn.part === 'own' ? 'waiting' : 'elsewhere');
@@ -91,8 +91,8 @@ const plain = {
 } as const;
 
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
-  const { row, waits } = useFound().question(question);
-  return waits ? <WaitingView question={row} /> : <AskedView question={row} among={among} />;
+  const { row, turn } = useFound().question(question);
+  return row.waits ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 
 function View({ pop }: { pop: Pop }) {

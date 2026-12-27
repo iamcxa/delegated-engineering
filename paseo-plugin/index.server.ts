@@ -155,11 +155,11 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     };
   });
   const work = new WorkCommand(() => flow.tool());
-  server.handle(workRead, async ({ workspaceId }, context) => {
+  server.handle(workRead, async ({ workspaceId, open }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     if (!project) return { work: null, why: null };
     const read = await work.read(project.root);
-    return read.ok ? { work: forScreen(read.data), why: null } : { work: null, why: read.why };
+    return read.ok ? { work: forScreen(read.data, open), why: null } : { work: null, why: read.why };
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
