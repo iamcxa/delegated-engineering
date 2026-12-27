@@ -286,6 +286,41 @@ The five sections, and where each is printed:
 
 `--only <section>` reads that section alone and prints every other section as `null`. `--root <path>` prints that one project; a root that `projects.json` does not name is read with every card's `stopped` and `quiet_minutes` null and `stopped_minutes` null. Each project also carries `root`, `workflows`, `stopped_minutes` and `failed`. Each format read is named whole (the keys of `projects.json`, `heartbeat.json`, `gap.json`, a timeline card, a schedule file, the three `pr` forms): anything outside it is a `failed` entry `{where, why}` or, for a schedule file, `incomplete`, and is never skipped. A `projects.json` entry takes `root`, `notify`, `notify_host`, `workflows`, `stopped_minutes`, `unacted_minutes` and `progress_workspace`; another key is reported and the project is still read. A card whose step, `fileUpdated` or `treeUpdated` time is not in the plugin's schema form (seconds, an optional fraction, then `Z` or `±HH:MM` with hours 00–23 and minutes 00–59) is named as one failed entry, its timeline is dropped, and its open row still shows with no title and a null `stage_since`; the other cards are read as before; a `paseo ls` failure is the entry with `where` `paseo ls`, a `gh` failure `gh pr view <n>`. The Fleet panel (`paseo-plugin/`) shows this output and nothing else (`docs/adr/0010-fleet-tabs-show-what-de-fleet-prints.md`); its reader takes exactly these keys and value types, and a read it refuses is shown with the command, its exit code and its first stderr line. A card row (`open`, `closed` or `council`) outside them is not a refused read: that card is one failed entry and the other cards still show. On a host with no watcher state folder the Schedules tab still lists the `schedules` section.
 
+### `de fleet progress [--json] [--only <boards|work>] [--root <path>]`
+
+Reads where the work of one project stands, from its Progress boards, its cards and its Blueprint map. It changes no record. `--root` takes an absolute path; without it the project of the working folder is read. An argument outside this usage ends in exit 2. Exit 0 says that a result was printed, not that every record was read.
+
+The plain print is an overview for a person: without `--only` it names each purpose and each outcome and counts the questions. Answers, activity and outputs are in `--json` alone, which prints one object:
+
+- `root`, and `at`, the time of the read.
+- `boards`, or `null` with `--only work`: `purposes` with their `steps`, `activity` and `outputs`; `tickets` without recorded steps; `questions` with their `options` and `answer`; and, by agent ID, `people` and `agents`.
+- `outcomes` of the map with their `bets` and `pieces`, and `loose`, unfinished cards that name no map card. Both are `null` with `--only boards`, which skips the cards' history.
+- `names`, from the files `bin/de_fleet_says.py` describes.
+- `failed`, lines of text on what could not be read.
+
+The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `working`, `queued` or `todo`. That of an outcome, a bet or a piece is `done`, `untried`, `moving`, `stopped` or `todo`.
+
+A read can be partial, also when `failed` is empty. So an empty list or a `null` is no proof that nothing is there, and a `null` in `quiet_minutes` does not say that the work moves.
+
+How steps are grouped, named, timed and judged is held by `scripts/test_de_fleet_progress.py`.
+
+### `de fleet discussion [--json] [--root <path>]`
+
+Reads what the Captain asked the agents of one project, from the Follow-up plugin's own file. It changes no record. `--root` and the exit codes are those of `de fleet progress`.
+
+The plain print has one line for each entry, the newest first: its time, its state, the agent and the first line of the question. `--json` prints one object:
+
+- `root` and `at`.
+- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. When the record cannot be read, `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
+- `agents`, those of the entries, with their `name` and whether they are `closed`.
+- `unplaced`, how many of the questions that could be read, in any project, went to an agent that could not be looked up.
+- `older_dropped`, `true` when a workspace of these entries holds as many as Follow-up keeps.
+- `failed`, as above.
+
+An empty `entries` says that no entry could be placed in this project, not that nothing was asked. Follow-up drops its older entries, and `older_dropped` does not tell of each case.
+
+What is read, placed and refused is held by `scripts/test_de_fleet_discussion.py`.
+
 Any other `de fleet <verb>` runs `watcher/watcher <verb>` with the same arguments and fixed-folder defaults, and returns its exit code. `skills/main-fo` reads `de fleet status --json` alone.
 
 Holds (`scripts/test_de_watch.py`): the tick and status judge the same cards stopped (`test_the_tick_and_status_judge_the_same_cards_stopped`); status writes nothing and the log lands in `failed` (`test_status_writes_nothing_and_the_watcher_log_lands_in_failed`); the fixed-folder default (`test_the_fixed_folders_are_the_default_when_no_folder_variable_is_set`); the folders equal the installer's (`test_the_fixed_folders_match_the_installer`); a malformed project entry, card or closed row names its place (`test_a_malformed_project_entry_or_closed_card_is_a_failure_with_its_place`, `test_a_non_object_card_row_names_its_workflow`, `test_a_closed_row_with_an_empty_completion_names_workflow_and_slug`); another verb matches the watcher's output and exit code (`test_any_other_fleet_verb_is_the_watcher_command_with_its_exit_code`); `--only` leaves the other sections null and reads no card for a section that needs none (`test_only_reads_one_section_and_leaves_the_others_null`, `test_a_section_that_needs_no_cards_does_not_ask_spacedock_or_the_other_tools`); `--root` and an unwatched root (`test_root_reads_one_project_and_an_unwatched_root_is_not_judged`); exit 2 (`test_an_argument_outside_the_usage_is_refused_with_exit_2`); the open-row fields and the tick's wake targets (`test_an_open_row_carries_what_the_stopped_tab_shows`, `test_the_first_officer_is_the_agent_the_tick_would_wake`, `test_a_tool_that_fails_is_a_failure_under_its_own_name`); health, schedules, council and the timeline key set (`test_health_reads_the_heartbeat_and_the_gap_and_refuses_a_key_outside_them`, `test_schedules_are_read_from_the_paseo_folder_and_a_file_outside_the_format_marks_it_incomplete`, `test_council_cards_come_from_the_timeline_script`, `test_a_timeline_card_outside_the_named_keys_is_refused`, `test_a_commit_ahead_of_the_clock_counts_as_no_quiet_time`, `test_a_step_event_that_is_not_text_refuses_only_that_card`, `test_a_schedule_removed_during_the_scan_leaves_the_others`, `test_a_card_does_not_take_the_worker_of_a_project_nested_inside_its_own`, `test_a_card_time_that_is_not_an_instant_refuses_that_card_only`, `test_a_project_key_outside_the_format_is_reported_and_the_project_is_still_read`).

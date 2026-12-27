@@ -1,0 +1,398 @@
+"""The Progress boards of one project, read only: each purpose's steps, and every question its agents asked.
+
+Progress keeps one `progress.jsonl` for each folder and marks each event with the workspace that wrote it, so one file
+holds one board for each workspace. The format is Progress's own: an event of an unknown type is skipped, and a line that cannot
+be read as this version knows it is left out and named."""
+import copy
+import hashlib
+import json
+import math
+import os
+import re
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+
+STATE = Path(".local/state/paseo-progress")
+QUIET = timedelta(minutes=15)
+FINISHED = ("done", "skipped")
+CARD = re.compile(r"docs/(plan|dev|review)/\.spacedock-state/(?:_archive/)?(.+?)(?:/index)?\.md$")
+EARLIER = re.compile(r"^(?:Before|之前談過)[:：] *(Q[0-9]+)", re.M)
+SHARED_PAGES = ("inbox", "rulings")
+# 2 MiB, less room for the few lines Paseo adds to a page.
+PAGE_LIMIT = 2 * 1024 * 1024 - 8192
+ESCAPED = re.compile(rb"[^A-Za-z0-9\-_.!~*'()]")
+
+
+# A ticket the task workflow opened by itself carries its card's name and owner around its title.
+MADE = re.compile(r"^(?:Task|Plan|Review|Change) [\w.-]+: (.*?)(?: \(Owner: [\w-]+\))?$")
+
+
+def plain(title):
+    return MADE.sub(r"\1", title).strip("\"'")
+
+
+def when(text):
+    return datetime.fromisoformat(text)
+
+
+def board_file(home, folder):
+    real = os.path.realpath(folder)
+    return Path(home) / STATE / ("%s-%s" % (os.path.basename(real), hashlib.sha1(real.encode()).hexdigest()[:8])) / "progress.jsonl"
+
+
+# What is taken of an event, of an agent that `paseo ls` lists, and of their parts, by kind.
+EVENT = {str: ("id", "ws", "by", "ts", "title", "stage", "status", "note", "text", "ticket", "waitsFor", "question", "background", "recommend", "big",
+               "choice", "words", "path", "url", "letter", "label", "consequence", "eta", "detail"), (int, float): ("estimateMin",), dict: ("source",), list: ("options", "files")}
+AGENT = {str: ("id", "name", "cwd", "status", "createdAt", "archivedAt", "workspaceId", "seat", "task", "ticket", "paseo.parent-agent-id"), dict: ("labels",)}
+KINDS = ("run.start", "run.finish", "ticker.set", "ticker.clear", "ticket.add", "ticket.update", "ticket.remove", "stuck.set", "stuck.clear",
+         "activity.add", "activity.update", "activity.remove", "deliverable.add", "deliverable.remove", "question.ask", "question.update",
+         "question.answer", "question.remove")
+
+
+def each(records, make, failed):
+    """What `make` makes of each (name, record). Whatever goes wrong with one names it in `failed`, and the rest goes on.
+    Everything done with a record is done in here, so that one can neither stop the read nor reach the screen half usable."""
+    made = []
+    for name, record in records:
+        try:
+            made.append(make(record))
+        except Exception as error:
+            failed.append("%s: %s: %s" % (name, type(error).__name__, error))
+    return made
+
+
+def left_out(where, what, wrong):
+    """One line for all that is wrong in one place: how many were left out, and why the first."""
+    return ["%s: %d %s left out, %s" % (where, len(wrong), what, wrong[0])] if wrong else []
+
+
+def check(part, takes, *needed):
+    """Raises unless what is taken of a record is of its kind, in its parts too, and what is `needed` is there."""
+    for kind, names in takes.items():
+        for name in names:
+            value = part.get(name)
+            if value is None and name in needed or value is not None and (value is True or value is False or not isinstance(value, kind)):
+                raise ValueError("no usable `%s`" % name)
+            for inner in {dict: [value], list: value}.get(kind, []) if value else []:
+                check(inner, takes)
+    # Python reads numbers without an end, and nobody else reads what it prints then.
+    if not all(math.isfinite(value) for value in part.values() if isinstance(value, (int, float))):
+        raise ValueError("a number without an end")
+
+
+def usable(line):
+    """The event of one line, or None for a kind this reader does not know."""
+    event = json.loads(line.decode())
+    if event.get("v", 1) != 1:
+        raise ValueError("version %s" % event["v"])
+    if event["type"] not in KINDS:
+        return None
+    check(event, EVENT)
+    if not event["type"].startswith(("run.", "ticker.")) and not event.get("id"):
+        raise ValueError("no usable `id`")
+    if when(event["ts"]).tzinfo is None:
+        raise ValueError("a time without a zone")
+    return event
+
+
+def read_agents(w, flags, failed):
+    """Agent ID -> its row of `paseo ls`. A listing that cannot be read raises."""
+    rows, wrong = w.tool_json(["paseo", "ls", "-g", *flags, "--json"]), []
+
+    def take(row):
+        check(row, AGENT, "id")
+        return row["id"], {**row, "cwd": os.path.realpath(os.path.expanduser(row["cwd"])) if row.get("cwd") else None, "labels": row.get("labels") or {}}
+
+    rows = rows["agents"] if isinstance(rows, dict) else rows
+    agents = dict(each((("agent %d" % at, row) for at, row in enumerate(rows, 1)), take, wrong))
+    failed += left_out("paseo ls", "agents", wrong)
+    return agents
+
+
+def read_events(path):
+    """Workspace -> its board so far (`Told`), and what is wrong with the lines that were left out.
+
+    An event with no workspace is the folder's, and every workspace that began later has it. Lines end at LF alone: a
+    text may hold other line separators. A last line without its end is still being written."""
+    boards, folder, wrong = {}, Told(), []
+
+    def take(line):
+        event = usable(line)
+        if event:
+            workspace = event.get("ws")
+            if workspace and workspace not in boards:
+                boards[workspace] = copy.deepcopy(folder)
+            boards.get(workspace, folder).add(event)
+
+    each((("line %d" % at, line) for at, line in enumerate(path.read_bytes().split(b"\n")[:-1], 1) if line.strip()), take, wrong)
+    return boards or ({"": folder} if folder.runs else {}), wrong
+
+
+class Run:
+    def __init__(self, event):
+        self.title, self.started, self.finished = event.get("title"), event["ts"], None
+        self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
+
+    def add_ticket(self, event):
+        status = event.get("status") or "not_started"
+        self.tickets[event["id"]] = {
+            "id": event["id"], "title": plain(event.get("title") or event["id"]), "estimate": event.get("estimateMin"), "status": status,
+            "stage": event.get("stage"), "since": event["ts"], "added": event["ts"], "started": event["ts"] if status == "working" else None,
+            "ended": None, "note": None, "waits_for": event.get("waitsFor"), "source": event.get("source") or None, "by": event.get("by"),
+            "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "stage": event.get("stage") or status, "notes": []}]}
+
+    def update_ticket(self, ticket, event):
+        before, changed = (ticket["status"], ticket["stage"]), {**ticket}
+        for key, name in (("title", "title"), ("estimateMin", "estimate"), ("status", "status"), ("stage", "stage"), ("note", "note"),
+                          ("waitsFor", "waits_for"), ("source", "source"), ("by", "by")):
+            if key in event:
+                changed[name] = plain(event[key] or event["id"]) if key == "title" else event[key] or None
+        check(changed, EVENT, "status")
+        ticket.update(changed)
+        if any(key in event for key in ("progress", "eta", "detail")):
+            ticket["report"] = {**(ticket["report"] or {}), **{key: event[key] for key in ("progress", "eta", "detail") if key in event}}
+        status = ticket["status"]
+        if status == "working" and not ticket["started"]:
+            ticket["started"] = event["ts"]
+        if (status, ticket["stage"]) != before:
+            ticket["since"] = event["ts"]
+            ticket["line"].append({"at": event["ts"], "stage": status if status in FINISHED else ticket["stage"] or status, "notes": []})
+            ticket["ended"] = event["ts"] if status in FINISHED else None
+        if event.get("note"):
+            ticket["line"][-1]["notes"].append({"at": event["ts"], "text": event["note"]})
+        if status in FINISHED:
+            ticket["report"] = None
+        ticket["updated"] = event["ts"]
+
+
+class Told:
+    """What a board's events tell: its runs, oldest first, and all its questions by ID, each with the run it was asked in."""
+
+    def __init__(self):
+        self.runs, self.questions = [], {}
+
+    def add(self, event):
+        kind, questions = event["type"], self.questions
+        if kind == "run.start" or not self.runs:
+            self.runs.append(Run(event if kind == "run.start" else {**event, "title": None}))
+        run = self.runs[-1]
+        run.last = event["ts"]
+        thing, verb = kind.split(".")
+        things = {"ticket": run.tickets, "question": questions, "stuck": run.stuck, "activity": run.activity, "deliverable": run.outputs}.get(thing)
+        if kind == "run.finish":
+            run.finished = event["ts"]
+        elif thing == "ticker":
+            run.now = {"at": event["ts"], "text": event.get("text") or ""} if verb == "set" else None
+        elif verb in ("remove", "clear"):
+            things.pop(event["id"], None)
+        elif kind == "ticket.add":
+            run.add_ticket(event)
+        elif kind in ("stuck.set", "activity.add", "deliverable.add"):
+            things[event["id"]] = event
+        elif kind == "question.ask":
+            questions[event["id"]] = {**event, "run": run, "answer": None}
+        elif things and event["id"] in things:
+            known = things[event["id"]]
+            if kind == "ticket.update":
+                run.update_ticket(known, event)
+            elif kind == "activity.update":
+                things[event["id"]] = {**known, "text": event.get("text")}
+            elif kind == "question.answer":
+                known["answer"] = {"at": event["ts"], **{key: event.get(key) for key in ("choice", "words", "by")}}
+            else:
+                known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
+                known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
+
+
+def card_of(ticket, cards):
+    """The card a ticket names as its source, as (workflow, slug), or None. A page that serves many things ties nothing."""
+    found = CARD.search((ticket["source"] or {}).get("path") or "")
+    if not found or found[2] in SHARED_PAGES:
+        return None
+    key = (found[1], found[2])
+    return key if key in cards else None
+
+
+def source_of(ticket, cards):
+    """What the ticket is written up in: its card, else the file itself."""
+    card = card_of(ticket, cards)
+    path = (ticket["source"] or {}).get("path")
+    if card or not path or any(path.endswith("/%s.md" % page) for page in SHARED_PAGES):
+        return card
+    return path
+
+
+def state_of(ticket, card, run, asked):
+    """done, skipped, waiting (for his answer), stuck, working, queued (behind another ticket) or todo. A closed card
+    ends its ticket, also when nobody closed the ticket. Work that takes longer than its estimate is not stuck."""
+    if ticket["status"] in FINISHED:
+        return ticket["status"]
+    if card and (card["archived"] or card["head"].get("completed")):
+        return "done"
+    if any(question["answer"] is None for question in asked) and not run.finished:
+        return "waiting"
+    ahead = run.tickets.get(ticket["waits_for"] or "")
+    queued = bool(ahead) and ahead["status"] not in FINISHED
+    if any(item.get("ticket") == ticket["id"] for item in run.stuck.values()) or ticket["status"] == "blocked" and not queued:
+        return "stuck"
+    if ticket["status"] == "working":
+        return "working"
+    return "queued" if queued else "todo"
+
+
+class Board:
+    """The latest run of one workspace, with the questions of all its runs."""
+
+    def __init__(self, folder, workspace, told, cards):
+        self.folder, self.workspace, self.cards = folder, workspace, cards
+        self.run, self.questions = told.runs[-1], told.questions
+        self.key = "%s:%s" % (os.path.basename(folder), workspace)
+        # Two projects can have folders of one name, and what he writes is kept by the question's key.
+        self.asks = "%s:%s" % (board_file("", folder).parent.name, workspace)
+        tickets = [t for t in self.run.tickets.values()]
+        self.shared = len({source_of(t, cards) for t in tickets if t["by"]} - {None}) > 1
+        self.outputs, self.steps = [], {}
+        # On a shared board the watcher's alarms stand between the work; no agent signs them.
+        self.tickets = [t for t in tickets if t["by"]] if self.shared else tickets
+
+    def asked(self, ticket):
+        return [q for q in self.questions.values() if q["run"] is self.run and q.get("ticket") == ticket["id"]]
+
+    def step(self, ticket):
+        asked = self.asked(ticket)
+        card = card_of(ticket, self.cards)
+        ahead = self.run.tickets.get(ticket["waits_for"] or "")
+        report = ticket["report"] or {}
+        return {
+            **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line", "updated")},
+            "state": state_of(ticket, self.cards.get(card), self.run, asked), "by": ticket["by"],
+            "waits_for": ahead["title"] if ahead and ahead["status"] not in FINISHED else None,
+            "percent": report.get("progress") if type(report.get("progress")) in (int, float) else None,
+            "eta": report.get("eta") or None, "detail": report.get("detail") or None,
+            "card": "/".join(card) if card else None, "stage_of_card": self.cards[card]["head"].get("status") if card else None,
+            "questions": ["%s#%s" % (self.asks, q["id"]) for q in asked],
+            "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text")} for a in self.run.activity.values() if a.get("ticket") == ticket["id"]],
+            "outputs": [d for d in self.outputs if d["ticket"] == ticket["id"]]}
+
+    def purpose(self, key, title, tickets, root, now, whole):
+        """`whole`: the board is this purpose's own, so its ticker, activity and outputs are too."""
+        steps = [self.steps[t["id"]] for t in tickets]
+        moving = [s for s in steps if s["state"] == "working"]
+        last = self.run.last if whole else max((t["updated"] for t in tickets), key=when)
+        quiet = now - when(last)
+        writers = Counter(t["by"] for t in tickets if t["by"]).most_common(1)
+        named = {source_of(t, self.cards) for t in tickets} if whole else {root}
+        return {
+            "id": key, "title": title or steps[0]["title"], "own_board": whole, "board": self.key, "folder": self.folder, "workspace": self.workspace,
+            "started": self.run.started if whole else min((t["added"] for t in tickets), key=when), "finished": self.run.finished,
+            "card": "/".join(root) if isinstance(root, tuple) else None, "source": None if isinstance(root, tuple) else root,
+            # The pieces of work these steps belong to as a whole. A plan has several pieces, and each of its steps names its own.
+            "pieces": ["/".join(card) for card in named if isinstance(card, tuple) and card[0] != "plan"],
+            "by": writers[0][0] if writers else None, "last": last, "now": self.run.now if whole else None,
+            "quiet_minutes": int(quiet.total_seconds() // 60) if moving and quiet > QUIET and not self.run.finished else None, "steps": steps,
+            "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text"), "ticket": a.get("ticket")} for a in self.run.activity.values()] if whole
+            else [{**a, "ticket": s["id"]} for s in steps for a in s["activity"]],
+            "outputs": self.outputs if whole else [d for s in steps for d in s["outputs"]]}
+
+
+def too_big(path):
+    """Whether Paseo's preview of a web page stays blank. It hands the browser the whole page as one address, with every
+    byte outside the plain ones written as three characters, and Chrome refuses an address over 2 MiB."""
+    if not path.lower().endswith((".html", ".htm")):
+        return False
+    size = os.path.getsize(path)
+    if size * 3 <= PAGE_LIMIT or size > PAGE_LIMIT:
+        return size > PAGE_LIMIT
+    with open(path, "rb") as page:
+        return size + 2 * len(ESCAPED.findall(page.read())) > PAGE_LIMIT
+
+
+def attached(item, folder):
+    """Where a recorded file is: `open` is its full path while it is a file, `gone` says nothing is at the path."""
+    path, url = item.get("path"), item.get("url")
+    full = os.path.join(folder, path) if path else None
+    there = full if full and os.path.isfile(full) else None
+    return {"path": path, "url": url, "open": there, "gone": bool(full) and not os.path.exists(full), "too_big": bool(there) and too_big(there)}
+
+
+def output(event, board):
+    ticket = event.get("ticket")
+    return {"id": event["id"], "at": event["ts"], "title": event.get("title"), "ticket": ticket if ticket in board.run.tickets else None,
+            **attached(event, board.folder)}
+
+
+def question_row(board, question, root_of):
+    ticket = question["run"].tickets.get(question.get("ticket") or "")
+    options = [{"letter": o.get("letter"), "label": o.get("label"), "consequence": o.get("consequence")} for o in question.get("options") or []]
+    held = [t for t in question["run"].tickets.values() if ticket and t["waits_for"] == ticket["id"] and t["status"] not in FINISHED]
+    earlier = EARLIER.search(question.get("background") or "")
+    earlier = earlier and earlier[1] in board.questions and earlier[1] != question["id"] and earlier[1]
+    row = {"key": "%s#%s" % (board.asks, question["id"]), "board": board.key, "id": question["id"], "folder": board.folder,
+           "workspace": board.workspace, "asked": question["ts"], "by": question.get("by"), "title": question.get("title"),
+           "question": question.get("question"), "options": options, "recommend": question.get("recommend"),
+           "big": question.get("big") or None, "background": question.get("background"),
+           "files": [{"label": f.get("label"), **attached(f, board.folder)} for f in question.get("files") or []],
+           "ticket": ticket["id"] if ticket and question["run"] is board.run else None, "ticket_title": ticket["title"] if ticket else None,
+           # The steps that wait for the question's own step; None when the question names no step.
+           "holds": [{"id": t["id"], "title": t["title"]} for t in held] if ticket else None,
+           "earlier": "%s#%s" % (board.asks, earlier) if earlier else None, "answer": question["answer"],
+           # A new run leaves the open questions of the one before it behind; Progress takes no answer to those.
+           "waits": question["answer"] is None and question["run"] is board.run and not board.run.finished, "root": None}
+    if ticket:
+        root = root_of(ticket)
+        row["root"] = "/".join(root) if isinstance(root, tuple) else root
+    return row
+
+
+def read_boards(home, folders, cards, top_of, now):
+    """`cards`: (workflow, slug) -> card with `head`; `top_of`: a card's key -> the card of its purpose.
+
+    A board whose tickets name at most one card or file is one purpose's own, and its tickets are that purpose's steps.
+    On a shared board the tickets that lead to the same card or file are the steps of one purpose; a ticket that is
+    alone there is a purpose whose steps nobody recorded."""
+    purposes, tickets, questions, failed = [], [], [], []
+
+    def take(folder):
+        path = board_file(home, folder)
+        boards, wrong = read_events(path) if path.is_file() else ({}, [])
+        failed.extend(left_out(path, "lines", wrong))
+        each((("%s, %s" % (path, workspace), (folder, workspace, told)) for workspace, told in boards.items()), tell, failed)
+
+    def tell(found):
+        board = Board(*found, cards)
+
+        def root_of(ticket):
+            source = source_of(ticket, cards)
+            return top_of(source) if isinstance(source, tuple) else source
+
+        def rows(records, make):
+            return each((("%s, %s" % (board.key, key), record) for key, record in records.items()), make, failed)
+
+        board.outputs = rows(board.run.outputs, lambda event: output(event, board))
+        board.steps = dict(rows({t["id"]: t for t in board.tickets}, lambda ticket: (ticket["id"], board.step(ticket))))
+        board.tickets = [t for t in board.tickets if t["id"] in board.steps]
+        questions.extend(rows(board.questions, lambda question: question_row(board, question, root_of)))
+        if not board.shared:
+            if board.tickets:
+                root = next((root_of(t) for t in board.tickets if source_of(t, cards)), None)
+                purposes.append(board.purpose(board.key, board.run.title, board.tickets, root, now, True))
+            return
+        groups = {}
+        for ticket in board.tickets:
+            groups.setdefault(root_of(ticket) or ticket["id"], []).append(ticket)
+
+        def group(members):
+            root = root_of(members[0]) or members[0]["id"]
+            tied = root != members[0]["id"]
+            if tied and len(members) > 1:
+                label = "/".join(root) if isinstance(root, tuple) else root
+                title = cards[root].get("title") or cards[root]["head"].get("title", "").strip("\"'") if isinstance(root, tuple) else members[0]["title"]
+                purposes.append(board.purpose("%s/%s" % (board.key, label), title, members, root, now, False))
+            else:
+                tickets.append({**board.steps[members[0]["id"]], "board": board.key, "root": ("/".join(root) if isinstance(root, tuple) else root) if tied else None})
+
+        rows(groups, group)
+
+    each(((board_file(home, folder), folder) for folder in folders), take, failed)
+    return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed}

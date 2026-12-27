@@ -1,0 +1,123 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DE = ROOT / "bin" / "de"
+PAINTER, CLOSED, OTHER = "painter", "closed one", "elsewhere"
+
+
+def entry(name, minute, agent=PAINTER, **more):
+    at = "2026-01-02T03:%02d:00.000Z" % minute
+    return {"id": name, "workspaceId": "w", "agentId": agent, "cardKey": None, "card": "", "target": "agent", "ask": "words of " + name, "askedOf": agent,
+            "state": "answered", "answer": "answer to " + name, "error": None, "askedAt": at, "settledAt": at, "deliveredAt": at, "by": "developer", "via": "chat",
+            "parentId": None, "readAt": None, "done": None, "task": None, "origin": None, **more}
+
+
+class FleetDiscussion(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.home = Path(os.path.realpath(scratch.name))
+        self.root, self.file = self.home / "project", self.home / "paseo/plugin-data/follow-up/context.json"
+        for folder in (self.root, self.home / "bin", self.file.parent):
+            folder.mkdir(parents=True)
+        subprocess.run(["git", "-C", self.root, "init", "-q"], check=True)
+        self.env = {**os.environ, "HOME": str(self.home), "PASEO_HOME": str(self.home / "paseo"), "PATH": "%s:%s" % (self.home / "bin", os.environ["PATH"])}
+        self.agents({"id": PAINTER, "name": "The painter", "cwd": str(self.root), "archivedAt": None},
+                    {"id": CLOSED, "name": "The roofer", "cwd": str(self.root / "roof"), "archivedAt": "2026-01-02T04:00:00Z"},
+                    {"id": OTHER, "name": "The baker", "cwd": str(self.home / "bakery")})
+
+    def agents(self, *rows):
+        tool = self.home / "bin/paseo"
+        tool.write_text("#!/bin/sh\necho '%s'\n" % json.dumps(rows))
+        tool.chmod(0o755)
+
+    def keep(self, *rows, **more):
+        self.file.write_text(json.dumps({"version": 2, "requests": rows, "notes": [], **more}))
+
+    def read(self):
+        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--json", "--root", self.root], capture_output=True, text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def refused(self):
+        read = self.read()
+        self.assertIsNone(read["entries"])
+        self.assertTrue(read["why"])
+
+    def test_the_entries_of_this_project_newest_first_a_closed_agent_too(self):
+        self.keep(entry("one", 1), entry("two", 2, CLOSED, parentId="one"), entry("three", 3, OTHER), entry("four", 4, by="agent:x"), entry("five", 5, "unknown"))
+        read = self.read()
+        self.assertEqual([(row["id"], row["before"]) for row in read["entries"]], [("two", "one"), ("one", None)])
+        self.assertEqual((read["entries"][1]["said"], read["entries"][1]["answer"]), ("words of one", "answer to one"))
+        self.assertEqual(read["agents"], {PAINTER: {"name": "The painter", "closed": False}, CLOSED: {"name": "The roofer", "closed": True}})
+        self.assertEqual((read["why"], read["unplaced"], read["older_dropped"]), (None, 1, False))
+
+    def test_a_record_with_nothing_in_it_is_an_empty_list(self):
+        self.keep()
+        self.assertEqual((self.read()["entries"], self.read()["why"]), ([], None))
+
+    def test_a_missing_file_is_refused(self):
+        self.refused()
+
+    def test_a_newer_file_is_refused(self):
+        self.keep(entry("one", 1), version=3)
+        self.refused()
+
+    def test_a_file_of_another_shape_is_refused_and_one_bad_entry_is_left_out(self):
+        for text in ("not json", "[]", json.dumps({"version": 2, "entries": []})):
+            self.file.write_text(text)
+            self.refused()
+        broken = [{"ask": None}, {"state": "parked"}, {"askedAt": "yesterday"}, {"settledAt": "2026-01-02T03:00:00"}]
+        for more in broken:
+            self.keep(entry("one", 1), entry("two", 2, **more))
+            read = self.read()
+            self.assertEqual(([row["id"] for row in read["entries"]], len(read["failed"])), (["one"], 1), more)
+            self.keep(entry("two", 2, **more))
+            self.refused()
+        renamed = entry("one", 1)
+        renamed["answers"] = [renamed.pop("answer")]
+        self.keep(renamed)
+        self.refused()
+
+    def test_without_the_agents_no_entry_is_placed_and_the_read_says_so(self):
+        self.keep(entry("one", 1))
+        for rows in ((), ({"name": "no ID", "cwd": str(self.root)},), ({"id": PAINTER, "cwd": 12},)):
+            self.agents(*rows)
+            self.refused()
+        (self.home / "bin/paseo").write_text("#!/bin/sh\nexit 1\n")
+        self.refused()
+
+    def test_an_agent_that_cannot_be_used_is_named_and_hides_only_its_own_entries(self):
+        self.keep(entry("one", 1), entry("two", 2, CLOSED))
+        self.agents({"id": PAINTER, "name": "The painter", "cwd": str(self.root)}, {"id": CLOSED, "cwd": 12})
+        read = self.read()
+        self.assertEqual(([row["id"] for row in read["entries"]], read["unplaced"], len(read["failed"])), (["one"], 1, 1))
+
+    def test_a_full_workspace_says_that_older_entries_are_dropped(self):
+        self.keep(*[entry(str(at), at % 60) for at in range(200)])
+        self.assertTrue(self.read()["older_dropped"])
+
+    def test_an_empty_question_is_printed_without_the_json_flag_too(self):
+        self.keep(entry("one", 1, ask=""))
+        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--root", self.root], capture_output=True, text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_agent_without_a_name_is_printed_by_its_id(self):
+        self.agents({"id": PAINTER, "name": None, "cwd": str(self.root)})
+        self.keep(entry("one", 1))
+        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--root", self.root], capture_output=True, text=True, env=self.env)
+        self.assertIn("%s: words of one\n" % PAINTER, done.stdout)
+
+    def test_an_argument_outside_the_usage_is_refused_with_exit_2(self):
+        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--write"], capture_output=True, text=True, env=self.env)
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
