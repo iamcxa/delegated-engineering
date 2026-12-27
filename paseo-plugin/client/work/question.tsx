@@ -1,0 +1,96 @@
+import { useEffect } from 'react';
+import { View } from 'react-native';
+import type { Question } from '../../shared/work.ts';
+import { useAskedOf } from './asked.tsx';
+import { Close, FootBar, PopView, besideOf } from './frame.tsx';
+import { useFiles } from './files.tsx';
+import { Grounds, StepFact } from './grounds.tsx';
+import { answerText, clock } from './model.ts';
+import { Options } from './options.tsx';
+import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { Row } from './rows.tsx';
+import { useKept } from './stack.tsx';
+import { useAsker, useWaitBit } from './waiting-list.tsx';
+import { textOf } from './waiting.tsx';
+
+// A question he was asked, in one line: what he answered, or how long it waits. `numbered`: by its number too.
+export function AskedRow({ question, among, numbered }: { question: Question; among?: AskedOf; numbered?: boolean }) {
+  const { say } = useScreen();
+  const waits = useWaitBit()(question);
+  const file = useFiles().openOf(question.key);
+  const answer = answerText(question);
+  const said = answer && (answer.picked || answer.words || '');
+  return (
+    <Row
+      testID={`work-question-${question.id}`}
+      title={question.title ?? question.question ?? question.id}
+      bits={[
+        numbered && question.id,
+        file && { text: say('attachedOpen'), tone: 'success' },
+        said === undefined ? waits : say('youSaid', { answer: said.split('\n')[0] }),
+      ]}
+      pop={{ kind: 'question', question, among }}
+    />
+  );
+}
+
+// His own words with an answer, as the agent noted them.
+function OwnWords({ question }: { question: Question }) {
+  const { colors, say } = useScreen();
+  const { answer, options } = question;
+  const picked = options.some(({ letter }) => letter !== null && letter === answer?.choice);
+  const noted = [picked ? undefined : answer?.choice, answerText(question)?.words];
+  const texts = [...new Set(noted.flatMap(text => text ?? []))];
+  if (!texts.length) return null;
+  return (
+    <View
+      style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 12 }}
+    >
+      <Words as="small" tone="muted">
+        {say('youWroteNoted')}
+      </Words>
+      {texts.map(text => (
+        <Words key={text}>{text}</Words>
+      ))}
+    </View>
+  );
+}
+
+// The rows of the list it was opened from, a few more whenever he comes near their end.
+function useAmong(question: Question, among?: AskedOf) {
+  const [limit, setLimit] = useKept('limit', 20);
+  const asked = useAskedOf({ ...among, limit }, !!among);
+  const rows = (among && asked?.rows) || [];
+  const at = rows.findIndex(row => row.key === question.key);
+  const short = !!asked && rows.length < asked.found && at >= rows.length - 2;
+  useEffect(() => {
+    if (short) setLimit(limit + 50);
+  });
+  return besideOf(rows, at, (row): Pop => ({ kind: 'question', question: row, among }));
+}
+
+// A question as he was asked it, and what he answered.
+export function AskedView({ question, among }: { question: Question; among?: AskedOf }) {
+  const { say } = useScreen();
+  const beside = useAmong(question, among);
+  const asker = useAsker()(question);
+  const { answer, title, id } = question;
+  return (
+    <PopView
+      title={title ?? question.question ?? id}
+      bits={[id, asker ?? say('askedByNobody'), answer && say('youAnsweredAt', { time: clock(answer.at) })]}
+      foot={
+        <FootBar unit="unitQuestion" beside={beside}>
+          <Close />
+        </FootBar>
+      }
+    >
+      <OwnWords question={question} />
+      {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
+      <Options question={question} chosen={answer?.choice ?? null} />
+      <View style={{ height: 10 }} />
+      <Grounds question={question} />
+      <StepFact question={question} />
+    </PopView>
+  );
+}

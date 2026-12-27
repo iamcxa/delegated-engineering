@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  answerText,
+  backgroundOf,
+  byState,
+  cardsOff,
+  counted,
+  openUnits,
+  ring,
+  stepAt,
+  stepsOf,
+  underWay,
+  unitWord,
+  unitsOff,
+  whoOf,
+} from '../client/work/model.ts';
+import { forScreen } from '../server/work.ts';
+import { deliverable, workRead, type Outcome, type Piece, type Step } from '../shared/work.ts';
+import { endpoint, fleetTools } from './fleet-harness.ts';
+import { agent, at, damaged, loneOf, projectWithBoard, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+
+const stopped: Piece = {
+  ...{ key: 'dev/a', title: 'a', state: 'stopped', stage: null, stages: [], moved: null },
+  ...{ owner: null, pr: null, name: null, why: null },
+};
+
+test('the screen gets every step and the waiting question', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint the shed' },
+    { type: 'ticket.add', id: 'T01', title: 'Mix', estimateMin: 5, status: 'done' },
+    { type: 'ticket.add', id: 'T02', title: 'Paint', estimateMin: 5, status: 'working' },
+    { type: 'question.ask', id: 'Q1', title: 'Which red?', question: 'Which?', ticket: 'T02' },
+  ]);
+  const { work, why } = await endpoint([root])(workRead);
+  assert.equal(why, null);
+  const [shed] = work?.boards.purposes ?? [];
+  assert.deepEqual([shed.title, shed.steps.map(row => row.state)], ['Paint the shed', ['done', 'waiting']]);
+  assert.deepEqual(
+    work?.boards.questions.map(row => [row.id, row.waits]),
+    [['Q1', true]],
+  );
+});
+
+test('the first read brings the questions that wait or stand on a step, and leaves the other answered ones to the list', () => {
+  const answer = { at: at(5), choice: 'A', words: null, by: agent };
+  const row = (id: string, waits: boolean) => question({ id, key: id, waits, answer: waits ? null : answer });
+  const work = workOf({
+    purposes: [purposeOf('shed', [stepOf('done', { questions: ['Q2'] })])],
+    questions: [row('Q1', true), row('Q2', false), row('Q3', false)],
+  });
+  assert.deepEqual(
+    forScreen(work).boards.questions.map(({ id }) => id),
+    ['Q1', 'Q2'],
+  );
+});
+
+test('whatever a record or an agent holds in any part, the others reach the screen and the bad ones are named', async t => {
+  const id = { ts: at(0), ws: 'ws0', by: agent, v: 1 };
+  const step = { ...id, title: 'Mix', stage: 'a', status: 'working', note: 'n', estimateMin: 5, waitsFor: 'T0' };
+  const said = { ...step, source: { path: 'a.md' }, progress: 3, eta: 'soon', detail: 'd' };
+  const file = { label: 'a', path: 'a.md', url: 'https://example.invalid' };
+  const option = { letter: 'A', label: 'Dark', consequence: 'c' };
+  const asked = {
+    ...id,
+    title: 'Which?',
+    question: 'Which red?',
+    background: 'b',
+    recommend: 'A',
+    big: 'b',
+    ticket: 'T1',
+  };
+  const parts = (kind: string, more: object) => damaged({ type: kind, ...more });
+  const { root } = await projectWithBoard(t, [
+    ...parts('run.start', { ...id, title: 'Before' }),
+    { type: 'run.start', ws: 'ws0', title: 'Paint the shed' },
+    ...['T0', 'T1'].map(name => ({ type: 'ticket.add', id: name, ...said })),
+    ...['Q0', 'Q1'].map(name => ({ type: 'question.ask', id: name, ...asked })),
+    ...['ticket.add', 'ticket.update'].flatMap(kind => parts(kind, { id: 'T1', ...said })),
+    ...damaged({ path: 'a' }).map(source => ({ type: 'ticket.update', id: 'T1', ...id, source })),
+    ...['question.ask', 'question.update'].flatMap(kind => parts(kind, { id: 'Q1', ...asked, options: [], files: [] })),
+    ...damaged(option).map(row => ({ type: 'question.ask', id: 'Q1', ...asked, options: [row] })),
+    ...damaged(file).map(row => ({ type: 'question.update', id: 'Q1', ...id, files: [row] })),
+    ...parts('question.answer', { ...id, id: 'Q1', choice: 'A', words: 'w' }),
+    ...['activity.add', 'activity.update', 'stuck.set', 'ticker.set'].flatMap(kind =>
+      parts(kind, { ...id, id: 'a1', text: 'w', ticket: 'T1' }),
+    ),
+    ...parts('deliverable.add', { ...id, id: 'd1', title: 't', ticket: 'T1', ...file }),
+  ]);
+  const label = { seat: 's', task: 't', ticket: 'T1', 'paseo.parent-agent-id': 'made' };
+  const row = { name: 'n', cwd: root, status: 'running', createdAt: at(0), archivedAt: null, workspaceId: 'ws0' };
+  await fleetTools(t, [
+    ...damaged({ id: 'x', ...row, labels: label }),
+    ...damaged(label).map((labels, index) => ({ id: `y${index}`, ...row, labels })),
+    ...['row', null, 7, [], { id: agent, ...row, name: 'The painter', labels: label }],
+  ]);
+  const { work, why } = await endpoint([root])(workRead);
+  assert.equal(why, null);
+  const steps = work?.boards.purposes.flatMap(entry => entry.steps) ?? [];
+  assert.ok(steps.some(entry => entry.id === 'T0' && entry.title === 'Mix'));
+  assert.ok(work?.boards.questions.some(entry => entry.id === 'Q0' && entry.waits));
+  assert.equal(work?.boards.people[agent]?.name, 'The painter');
+  assert.match(work?.failed.join('\n') ?? '', /lines left out.*agents left out/s);
+});
+
+test('an update that would leave a step without a state changes nothing of it', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'ticket.add', id: 'T01', title: 'Mix', status: 'working' },
+    { type: 'ticket.update', id: 'T01', title: 'Lost', status: null },
+  ]);
+  const { work } = await endpoint([root])(workRead);
+  const [step] = work?.boards.purposes[0].steps ?? [];
+  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'working', 1, 1]);
+});
+
+test('a question brings what he was shown, an output its step and a note its own time', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint the shed' },
+    { type: 'ticket.add', id: 'T01', title: 'Paint', estimateMin: 5, status: 'working' },
+    { type: 'ticket.update', id: 'T01', note: 'first coat' },
+    { type: 'deliverable.add', id: 'D1', title: 'Photo', path: 'photo.png', ticket: 'T01' },
+    {
+      ...{ type: 'question.ask', id: 'Q1', title: 'Which red?', question: 'Which?', ticket: 'T01' },
+      ...{ recommend: 'A', background: 'Two are left.', files: [{ label: 'The reds', path: '.git' }] },
+    },
+  ]);
+  const { work } = await endpoint([root])(workRead);
+  const [shed] = work?.boards.purposes ?? [];
+  assert.deepEqual(shed.steps[0].line[0].notes, [{ at: at(2), text: 'first coat' }]);
+  assert.deepEqual([shed.outputs[0].ticket, shed.outputs[0].open, shed.outputs[0].gone], ['T01', null, true]);
+  const [asked] = work?.boards.questions ?? [];
+  assert.deepEqual([asked.recommend, asked.background], ['A', 'Two are left.']);
+  assert.deepEqual(asked.files, [
+    { label: 'The reds', path: '.git', url: null, open: null, gone: false, too_big: false },
+  ]);
+});
+
+test('a project whose records cannot be read says why', async t => {
+  const { home } = await projectWithBoard(t, []);
+  const { work, why } = await endpoint([`${home}/absent`])(workRead);
+  assert.deepEqual([work, !!why], [null, true]);
+});
+
+test('skipped steps do not count, and the step that waits for him stands first', () => {
+  const steps = ['done', 'skipped', 'working', 'stuck', 'waiting', 'todo'].map(state => stepOf(state as Step['state']));
+  const { all, done } = counted(steps);
+  assert.deepEqual([all, done], [5, 1]);
+  assert.deepEqual(
+    underWay(steps).map(row => row.state),
+    ['waiting', 'stuck', 'working'],
+  );
+});
+
+test('a purpose is listed once: its own board wins over the shared one, and a finished one is not listed', () => {
+  const work = workOf({
+    purposes: [
+      purposeOf('own', [stepOf('working')], { outcome: 'o' }),
+      purposeOf('copy', [stepOf('working')], { same_as: 'own' }),
+      purposeOf('over', [stepOf('done')]),
+    ],
+    tickets: [
+      loneOf('T1', 'working', { outcome: 'o' }),
+      loneOf('T2', 'working', { same_as: 'own' }),
+      loneOf('T3', 'todo'),
+    ],
+  });
+  assert.deepEqual(
+    openUnits(work).map(unit => unit.id),
+    ['own', 'shared#T3'],
+  );
+});
+
+test('work under no outcome splits into under way, behind other work, and untouched for three days', () => {
+  const old = new Date(Date.parse(at(60)) - 4 * 86_400_000).toISOString();
+  const work = workOf({
+    tickets: [loneOf('T1', 'working'), loneOf('T2', 'queued'), loneOf('T3', 'stuck', { updated: old })],
+  });
+  const { active, queued, left } = unitsOff(work);
+  assert.deepEqual(
+    [active, queued, left].map(rows => rows.map(unit => unit.row.id)),
+    [['T1'], ['T2'], ['T3']],
+  );
+});
+
+test('a purpose with finished steps and none under way reads stopped, not "not started"', () => {
+  const [half, fresh] = openUnits(
+    workOf({ purposes: [purposeOf('half', [stepOf('done'), stepOf('todo')]), purposeOf('fresh', [stepOf('todo')])] }),
+  );
+  assert.deepEqual([unitWord(half), unitWord(fresh)], ['stopped', 'todo']);
+});
+
+test('outcomes are numbered by state and then by their newest move', () => {
+  const pieces: Piece[] = [];
+  const outcome = (id: string, state: Piece['state'], minute = 0): Outcome => ({
+    ...{ id, title: id, state, moved: at(minute), pieces, name: null, why: null, bets: [] },
+  });
+  const work = workOf(
+    { purposes: [purposeOf('p', [stepOf('working')], { outcome: 'a', now: { at: at(1), text: 'mixing paint' } })] },
+    { outcomes: [outcome('a', 'moving'), outcome('b', 'todo'), outcome('c', 'done', 1), outcome('d', 'done', 2)] },
+  );
+  assert.deepEqual(
+    byState(work.outcomes).map(({ state, rows }) => [state, ...rows.map(row => `${row.number} ${row.outcome.id}`)]),
+    [['done', '1 d', '2 c'], ['untried'], ['moving', '3 a'], ['stopped'], ['todo', '4 b']],
+  );
+});
+
+test('the ring draws only the parts there are, and one step under way of many can still be seen', () => {
+  const colors = { full: 'green', edge: 'light', dark: 'dark', on: 'ground' };
+  const parts = (done: number, now: number, rest: number) =>
+    [...ring({ done, now, rest }, colors).matchAll(/stroke="(\w+)"[^>]*dasharray="([\d.]+)/g)].map(
+      ([, color, size]) => ({
+        color,
+        size: Number(size),
+      }),
+    );
+  const drawn = (...counts: [number, number, number]) => parts(...counts).map(({ color }) => color);
+  assert.deepEqual(drawn(22, 1, 0), ['green', 'light', 'ground']);
+  assert.deepEqual(drawn(0, 0, 3), ['dark']);
+  assert.deepEqual(drawn(3, 0, 0), ['green']);
+  const [, light] = parts(59, 1, 0);
+  assert.ok(light.size > 6, String(light.size));
+});
+
+test('an answer shows the option it picked, and his words only when they say more', () => {
+  const answered = (words: string | null, choice = 'A') =>
+    answerText(question({ waits: false, answer: { at: at(5), choice, words, by: agent } }));
+  assert.deepEqual(answered('Q1 A'), { picked: 'Dark red', words: undefined });
+  assert.deepEqual(answered('Dark red'), { picked: 'Dark red', words: undefined });
+  assert.deepEqual(answered('A, but thinner'), { picked: 'Dark red', words: 'A, but thinner' });
+  assert.deepEqual(answered(null, 'neither (yet'), { picked: 'neither (yet', words: undefined });
+});
+
+test('only a web address of an output becomes a link', () => {
+  const row = { id: 'D1', at: at(0), title: 'x', ticket: null, path: null, open: null, gone: false };
+  const url = (value: string) => deliverable.parse({ ...row, url: value }).url;
+  assert.deepEqual(
+    [url('https://example.invalid/a'), url('javascript:alert(1)'), url('file:///etc')],
+    ['https://example.invalid/a', null, null],
+  );
+});
+
+test('who holds a step is the seat in his words, then the seat, then the name of the agent', () => {
+  const people = { [agent]: { name: 'painter agent', seat: 'paint-fo' }, other: { name: 'helper', seat: null } };
+  const work = workOf({ people }, { names: { 'paint-fo': 'The painter' } });
+  assert.deepEqual(
+    [whoOf(work, agent), whoOf(work, 'other'), whoOf(work, 'gone'), whoOf(work, null, 'roof-fo')],
+    ['The painter', 'helper', undefined, 'roof-fo'],
+  );
+});
+
+test('a piece leads to all steps recorded for it, to its one step under a plan, or nowhere', () => {
+  const work = workOf({
+    purposes: [
+      purposeOf('copy', [stepOf('done', { card: 'dev/roof' })], { same_as: 'plan' }),
+      purposeOf('plan', [stepOf('done', { card: 'dev/roof' }), stepOf('todo', { card: 'dev/door' })]),
+      purposeOf('fence', [stepOf('done'), stepOf('skipped'), stepOf('todo')], { pieces: ['dev/fence'] }),
+    ],
+  });
+  const way = (piece: string) => {
+    const found = stepsOf(work, piece);
+    return found && [found.purpose.id, found.count, found.step];
+  };
+  assert.deepEqual(way('dev/fence'), ['fence', 2, undefined]);
+  assert.deepEqual(way('dev/roof'), ['plan', undefined, 'done']);
+  assert.equal(way('dev/shed'), undefined);
+});
+
+test('a step is found by its board and number, also a finished ticket that stands alone', () => {
+  const work = workOf({ purposes: [purposeOf('own', [stepOf('done')])], tickets: [loneOf('T9', 'done')] });
+  const where = (board: string, id: string | null) => {
+    const found = stepAt(work, board, id);
+    return found && [found.at.id, found.at.whole];
+  };
+  assert.deepEqual(where('own', 'done'), ['own', true]);
+  assert.deepEqual(where('shared', 'T9'), ['shared#T9', false]);
+  assert.deepEqual([where('shared', 'done'), where('own', null)], [undefined, undefined]);
+  assert.deepEqual(openUnits(work), []);
+});
+
+test('a card under no outcome is told by its board row only while that row is open', () => {
+  const loose = ['dev/a', 'dev/b'].map(key => ({ ...stopped, key, title: key }));
+  const tickets = [loneOf('T1', 'done', { root: 'dev/a' }), loneOf('T2', 'todo', { root: 'dev/b' })];
+  assert.deepEqual(
+    cardsOff(workOf({ tickets }, { loose })).map(card => card.key),
+    ['dev/a'],
+  );
+});
+
+test('the background leaves out the lines the agent keeps for itself', () => {
+  const background = 'Two reds are left.\nHis: the dark one\nBefore: Q3\nBoth dry in a day.';
+  assert.equal(backgroundOf(question({ background })), 'Two reds are left.\nBoth dry in a day.');
+});

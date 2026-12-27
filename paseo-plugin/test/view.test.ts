@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  belongsTo,
+  countedBy,
+  homeOf,
+  inTurn,
+  madeIn,
+  movesOf,
+  namedOf,
+  piecesOf,
+  placeOf,
+  underWayOf,
+} from '../client/work/view.ts';
+import { lately, whoOf } from '../client/work/model.ts';
+import { inOrder, whoseOf } from '../client/work/whose.ts';
+import type { Maker, Question, Step, Work } from '../shared/work.ts';
+import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+
+const [worker, stranger] = ['2', '3'].map(digit => agent.replaceAll('1', digit));
+const maker = (more: Partial<Maker> = {}): Maker => ({
+  ...{ name: 'painter', created: at(30), parent: null, task: null, ticket: null },
+  ...more,
+});
+const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `shed#${id}`, board: 'shed', ...more });
+const signed = (state: Step['state'], id: string, more = {}) => stepOf(state, { id, by: agent, ...more });
+const shed = purposeOf('shed', [signed('done', 'T01'), signed('working', 'T02')]);
+const roof = purposeOf('roof', [signed('waiting', 'T01', { questions: ['shed#Q1'] })]);
+const seen = (work: Work, off: boolean, who = agent, opened?: string) => placeOf(work, whoseOf(work, who), off, opened);
+
+test('a filter he took off stays off for the next conversation, and no record is not the same as off', () => {
+  const work = workOf({ purposes: [shed] });
+  const off = seen(work, true);
+  assert.ok(off.kind === 'all');
+  assert.deepEqual([off.missing, off.back?.id], [false, agent]);
+  const none = seen(work, false, stranger);
+  assert.ok(none.kind === 'all');
+  assert.deepEqual([none.missing, none.back], [true, undefined]);
+  assert.equal(seen(work, false).kind, 'mine');
+  assert.equal(seen(work, false, stranger, 'shed').kind, 'work');
+  assert.equal(seen(work, false, agent, 'gone').kind, 'mine', 'work that left the records is closed');
+});
+
+test('the filter names the agent, or the work when only a label or finished work leads there', () => {
+  const door = (state: Step['state']) => loneOf('T07', state, { by: agent, card: 'dev/door', name: 'the door' });
+  const named = (work: Work, who: string) => {
+    const whose = whoseOf(work, who);
+    assert.ok(whose.kind !== 'none');
+    return namedOf(work, whose);
+  };
+  const boards = {
+    purposes: [shed],
+    agents: { [worker]: maker({ task: 'door' }), [stranger]: maker({ parent: agent }) },
+  };
+  const people = { [agent]: { name: 'first officer', seat: null } };
+  assert.deepEqual(named(workOf({ ...boards, tickets: [door('working')] }), worker), {
+    name: 'the door',
+    note: 'filterLabel',
+  });
+  assert.deepEqual(named(workOf({ ...boards, tickets: [door('done')] }), worker), {
+    name: 'the door',
+    note: 'filterOver',
+  });
+  assert.deepEqual(named(workOf({ ...boards, people }), agent), { name: 'first officer' });
+  assert.equal(named(workOf({ ...boards, people }), stranger).note, 'filterAbove');
+});
+
+test('every waiting question is shown or counted with the others, also one another agent hung on this work', () => {
+  const people = { [agent]: { name: null, seat: null }, [stranger]: { name: null, seat: null } };
+  const questions = [
+    wait('Q1', { by: stranger }),
+    wait('Q2'),
+    wait('Q3', { by: worker }),
+    wait('Q4', { by: stranger }),
+    wait('Q5', { by: null }),
+  ];
+  const work = workOf({ purposes: [shed, roof], questions, people });
+  const place = seen(work, false);
+  const mine = questions.filter(belongsTo(place));
+  const others = questions.filter(row => !belongsTo(place)(row));
+  assert.deepEqual(
+    [inOrder(work, mine).map(({ row }) => row.id), others.map(row => row.id)],
+    [
+      ['Q1', 'Q2'],
+      ['Q3', 'Q4', 'Q5'],
+    ],
+  );
+  const asks = new Set(mine.map(row => row.key));
+  assert.deepEqual(
+    piecesOf(work, place, asks).map(({ unit, state }) => [unit.id, state]),
+    [
+      ['shed', 'moving'],
+      ['roof', 'his'],
+    ],
+  );
+  const opened = questions.filter(belongsTo(seen(work, false, agent, 'roof')));
+  assert.deepEqual(
+    opened.map(row => row.id),
+    ['Q1'],
+    'opened work has its own questions alone',
+  );
+});
+
+test('work is told by what it does now: moving, stuck, not begun, left alone, or over', () => {
+  const day = 24 * 60;
+  const last = { last: at(day * 3) };
+  const states = (work: Work) =>
+    Object.fromEntries(piecesOf(work, { kind: 'all', missing: false }, new Set()).map(row => [row.unit.id, row.state]));
+  const purposes = [
+    purposeOf('moves', [signed('working', 'T01'), signed('stuck', 'T02')], last),
+    purposeOf('stuck', [signed('stuck', 'T01'), signed('todo', 'T02')], { last: at(0) }),
+    purposeOf('next', [signed('queued', 'T01')], last),
+    purposeOf('left', [signed('working', 'T01')], { last: at(0) }),
+    purposeOf('over', [signed('done', 'T01')], last),
+    purposeOf('closed', [signed('todo', 'T01')], { ...last, finished: at(1) }),
+    purposeOf('empty', [], last),
+  ];
+  assert.deepEqual(states(workOf({ purposes, tickets: [loneOf('T9', 'skipped')] }, { at: at(day * 3 + 60) })), {
+    ...{ moves: 'moving', stuck: 'stuck', next: 'next', left: 'old', over: 'done', closed: 'done' },
+    'shared#T9': 'done',
+  });
+});
+
+test('stuck work stands first, then what may have stopped, then the rest, and what does not show is counted', () => {
+  const people = { [agent]: { name: 'first officer', seat: null }, [worker]: { name: 'painter', seat: null } };
+  const day = 24 * 60;
+  const last = (minute: number) => ({ last: at(day * 4 + minute) });
+  const purposes = [
+    purposeOf('new', [signed('working', 'T01')], { by: agent, ...last(4) }),
+    purposeOf('silent', [signed('working', 'T01')], { by: worker, quiet_minutes: 21, ...last(3) }),
+    purposeOf('stuck', [signed('stuck', 'T01')], { by: worker, ...last(1) }),
+    purposeOf('asks', [signed('waiting', 'T01', { questions: ['shed#Q1'] })], { by: agent, ...last(2) }),
+    purposeOf('left', [signed('working', 'T01')], { by: agent, last: at(0), quiet_minutes: 5000 }),
+  ];
+  const work = workOf({ purposes, people }, { at: at(day * 4 + 5) });
+  const pieces = piecesOf(work, { kind: 'all', missing: false }, new Set(['shed#Q1']));
+  const ids = (rows: typeof pieces) => rows.map(({ unit }) => unit.id);
+  assert.deepEqual(ids(underWayOf(pieces)), ['stuck', 'silent', 'new', 'asks']);
+  assert.deepEqual(countedBy(pieces.filter(({ unit }) => unit.id !== 'stuck')), [
+    { state: 'quiet', count: 1 },
+    { state: 'moving', count: 1 },
+    { state: 'his', count: 1 },
+    { state: 'old', count: 1 },
+  ]);
+  assert.deepEqual(ids(pieces.filter(({ state }) => state === 'moving')), ['new']);
+});
+
+test('work that waits for an agent that is gone alone is not his to move, and with another question it is', () => {
+  const asks = (...ids: string[]) => purposeOf('roof', [signed('waiting', 'T01', { questions: ids })]);
+  const state = (row: ReturnType<typeof asks>) =>
+    piecesOf(workOf({ purposes: [row] }), { kind: 'all', missing: false }, new Set(['q1', 'q2']), new Set(['q1']))[0]
+      .state;
+  assert.deepEqual([state(asks('q1')), state(asks('q1', 'q2')), state(asks('q2'))], ['lost', 'his', 'his']);
+});
+
+test('the steps of a piece of work begin with what is stuck and end with what was done first', () => {
+  const steps = [
+    signed('done', 'T01', { ended: at(1) }),
+    signed('todo', 'T02'),
+    signed('done', 'T03', { ended: at(2) }),
+    signed('working', 'T04'),
+    signed('waiting', 'T05'),
+    signed('stuck', 'T06'),
+  ];
+  assert.deepEqual(
+    inTurn(steps).map(({ id }) => id),
+    ['T06', 'T05', 'T04', 'T02', 'T03', 'T01'],
+  );
+});
+
+test('what work that may have stopped was doing is told as past', () => {
+  const said = (quiet_minutes: number | null, what?: string) =>
+    lately(purposeOf('p', [stepOf('working')], { quiet_minutes }), what, (word, args) => `${word} ${args?.what}`);
+  assert.deepEqual([said(null, '正在畫圖'), said(21, '正在畫圖')], ['正在畫圖', 'lastDoing 畫圖']);
+  assert.deepEqual([said(21, '畫圖'), said(21)], ['lastDoing 畫圖', undefined]);
+});
+
+test('a name written for one agent stands before its seat and its own title', () => {
+  const people = { [agent]: { name: 'Painter FO: paints', seat: 'paint-fo' } };
+  const named = (names: Work['names']) => whoOf(workOf({ people }, { names }), agent);
+  assert.equal(named({}), 'paint-fo');
+  assert.equal(named({ 'paint-fo': 'painter' }), 'painter');
+  assert.equal(named({ 'paint-fo': 'painter', [agent]: 'first painter' }), 'first painter');
+});
+
+test('work with several steps under way says what is stuck, what waits for him, the newest move and how many more', () => {
+  const steps = [
+    signed('working', 'T01', { updated: at(1) }),
+    signed('working', 'T02', { updated: at(9) }),
+    signed('waiting', 'T03', { questions: ['shed#Q1', 'shed#Q2'] }),
+    signed('stuck', 'T04'),
+    signed('done', 'T05', { questions: ['shed#Q3'] }),
+  ];
+  const { stuck, asked, newest, others } = movesOf(steps, new Set(['shed#Q1', 'shed#Q3']));
+  assert.deepEqual([stuck?.id, asked, newest?.id, others], ['T04', ['shed#Q1'], 'T02', 1]);
+});
+
+test('one open piece of work with steps of its own fills the panel', () => {
+  const work = workOf({ purposes: [shed], tickets: [loneOf('T7', 'working', { by: stranger })] });
+  assert.equal(homeOf(seen(work, false))?.id, 'shed');
+  assert.equal(homeOf(seen(work, false, stranger)), undefined, 'a lone ticket has no steps');
+  assert.equal(homeOf(seen(work, true)), undefined);
+});
+
+test('the lists of an agent hold what its own steps did and made, and those of everybody hold all, once', () => {
+  const made = (id: string) => ({ activity: [{ id, at: at(1), text: 'Painted' }] });
+  const steps = [signed('done', 'T01', made('a1')), stepOf('working', { id: 'T02', by: worker, ...made('a2') })];
+  const board = purposeOf('barn', steps, { activity: [...made('a1').activity, ...made('a2').activity] });
+  const again = purposeOf('copy', steps, { same_as: 'barn', activity: made('a1').activity });
+  const door = purposeOf('door', [signed('working', 'T09')]);
+  const work = workOf({ purposes: [board, again, door] });
+  const ids = (off: boolean) => madeIn(work, seen(work, off)).activity.map(({ row }) => row.id);
+  assert.deepEqual([ids(false), ids(true)], [['a1'], ['a1', 'a2']]);
+  const alone = workOf({ purposes: [board] });
+  assert.equal(madeIn(alone, seen(alone, false)).activity.length, 2, 'its one piece of work is shown whole');
+});

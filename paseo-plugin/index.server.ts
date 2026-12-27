@@ -12,6 +12,10 @@ import { bridgeCards, type BridgeCard } from './shared/bridge.ts';
 import { readEditor, applyEditor, readSkills } from './shared/editor.ts';
 import { editorSnapshot, applyPages } from './server/editor.ts';
 import { FlowTool } from './server/flow.ts';
+import { WorkCommand, forScreen } from './server/work.ts';
+import { workRead } from './shared/work.ts';
+import { askedOf } from './server/asked.ts';
+import { askedRead } from './shared/asked.ts';
 import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
 
 type Project = { root: string; key: string };
@@ -149,6 +153,18 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
       noSeat: found.reduce((total, { project }) => total + (project.no_seat ?? []).length, 0),
       failed: [...failed].sort(),
     };
+  });
+  const work = new WorkCommand(() => flow.tool());
+  server.handle(workRead, async ({ workspaceId }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    if (!project) return { work: null, why: null };
+    const read = await work.read(project.root);
+    return read.ok ? { work: forScreen(read.data), why: null } : { work: null, why: read.why };
+  });
+  server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const read = project && (await work.boards(project.root));
+    return read?.ok ? askedOf(read.data, of, find, limit, by) : { all: 0, found: 0, rows: [] };
   });
   server.handle(councilCards, async ({ workspaceId, all }, context) => {
     const projects = await rootsOf(context, workspaceId, all);

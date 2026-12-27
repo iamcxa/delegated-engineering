@@ -77,7 +77,8 @@
             }
           },
           "correctness": {
-            "noNodejsModules": "error"
+            "noNodejsModules": "error",
+            "noReactNativeRawText": { "level": "error", "options": { "skip": ["Words"] } }
           }
         }
       }

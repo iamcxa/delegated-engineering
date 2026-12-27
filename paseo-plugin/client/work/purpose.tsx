@@ -1,0 +1,180 @@
+import { View } from 'react-native';
+import type { Purpose, Step } from '../../shared/work.ts';
+import { Card, Head } from './card.tsx';
+import { Close, FootBar, PopView } from './frame.tsx';
+import { clock, counted, day, isActive, lasted, lately, long, nameOf, quietFor, stageName } from './model.ts';
+import { Press, Words, faded, useScreen, Arrow, type Pop, type Tone } from './parts.tsx';
+import { useEdge, useIds, useMover } from './progress.tsx';
+import { AllLine, Row, rowStyle, type Bit } from './rows.tsx';
+import { askedBy, inTurn, type State } from './view.ts';
+import { useAsked } from './waiting-list.tsx';
+import type { Say } from './words.ts';
+
+export function Why({ why }: { why: Purpose['why'] }) {
+  const { say } = useScreen();
+  if (!why) return say('whyMissing');
+  return (
+    <Words as="note">
+      {why.why}
+      <Words as="note" tone="muted">
+        {`　${why.said ? say('said', { date: day(why.said) }) : say('saidUndated')}`}
+      </Words>
+    </Words>
+  );
+}
+
+const states: Partial<Record<Step['state'], State>> = { stuck: 'stuck', waiting: 'his' };
+// One part for each step: filled for done, hollow for under way, dark for not begun.
+export function Bar({ steps, quiet, below = 0 }: { steps: Step[]; quiet: boolean; below?: number }) {
+  const { colors, say } = useScreen();
+  const edgeOf = useEdge();
+  const { all, done, kept } = counted(steps);
+  const order = ['done', 'stuck', 'waiting', 'working', 'queued', 'todo'];
+  const look = ({ state }: Step) => {
+    if (state === 'done') return { backgroundColor: colors.statusSuccess };
+    if (!isActive({ state })) return { backgroundColor: faded(colors.foregroundMuted, '40') };
+    return { borderWidth: 1.5, borderColor: edgeOf(states[state] ?? (quiet ? 'quiet' : 'moving')) };
+  };
+  return (
+    <View
+      testID="work-bar"
+      accessibilityRole="image"
+      accessibilityLabel={say('steps', { all, done })}
+      style={{ flexDirection: 'row', gap: 3, height: 10, marginTop: 4, marginBottom: below }}
+    >
+      {[...kept]
+        .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))
+        .map(step => (
+          <View key={step.id} style={{ flex: 1, height: 10, borderRadius: 3, ...look(step) }} />
+        ))}
+    </View>
+  );
+}
+
+// The small line of a step: its state, and what goes with that.
+export function useStepBits() {
+  const { chinese, say } = useScreen();
+  const { asks } = useAsked();
+  const [idsOf, mover] = [useIds(), useMover()];
+  const waits = (step: Step): Bit => {
+    const asked = askedBy([step], asks);
+    return { text: asked.length ? say('waitsForAnswer', { id: idsOf(asked) }) : say('waiting'), tone: 'warning' };
+  };
+  const doing = ({ stage, note }: Step, of: Purpose): Bit[] => {
+    const what = stage ? stageName(stage, chinese) : (note ?? undefined);
+    const quiet = quietFor(of) !== null;
+    return [quiet ? { text: say('quiet'), tone: 'warning' } : say('working'), lately(of, what, say)];
+  };
+  const over = ({ started, ended, outputs }: Step): Bit[] => [
+    say('done'),
+    started && ended && lasted(started, ended, say),
+    outputs.length > 0 && say('outputCount', { count: outputs.length }),
+  ];
+  const ahead = ({ waits_for }: Step) => (waits_for ? say('notYetBehind', { name: waits_for }) : say('todo'));
+  return (step: Step, of: Purpose): Bit[] =>
+    ({
+      waiting: () => [waits(step)],
+      stuck: (): Bit[] => [{ text: say('stuck'), tone: 'danger' }, mover(step)],
+      working: () => doing(step, of),
+      done: () => over(step),
+      skipped: () => [say('skipped')],
+      queued: () => [ahead(step)],
+      todo: () => [ahead(step)],
+    })[step.state]();
+}
+
+export const stepAsPop = (board: string, { id }: Step): Pop => ({ kind: 'step', board, id });
+// `told`: what holds it stands above the row already.
+export function StepRow({ purpose, step, told }: { purpose: Purpose; step: Step; told?: boolean }) {
+  const all = useStepBits()(step, purpose);
+  const bits = told ? all.slice(0, 1) : all;
+  return <Row testID={`work-step-${step.id}`} title={nameOf(step)} bits={bits} pop={stepAsPop(purpose.board, step)} />;
+}
+
+export function StepsView({ purpose }: { purpose: Purpose }) {
+  const { say } = useScreen();
+  const { all, done } = counted(purpose.steps);
+  return (
+    <PopView
+      title={nameOf(purpose)}
+      bits={[say('stepsOfDone', { all, done })]}
+      foot={
+        <FootBar>
+          <Close />
+        </FootBar>
+      }
+    >
+      {inTurn(purpose.steps).map(step => (
+        <StepRow key={step.id} purpose={purpose} step={step} />
+      ))}
+    </PopView>
+  );
+}
+
+// What he has to know of it at once, in one line, and in which tone.
+function standing(purpose: Purpose, mine: Step[], ids: string, say: Say): { text: string; tone: Tone; state: State } {
+  const stuck = mine.filter(step => step.state === 'stuck');
+  const count = mine.length - stuck.length;
+  const quiet = quietFor(purpose);
+  if (stuck.length) return { text: say('stuckAt', { name: nameOf(stuck[0]) }), tone: 'danger', state: 'stuck' };
+  if (count && quiet !== null) {
+    return { text: say('quietForMay', { time: long(quiet, say) }), tone: 'warning', state: 'quiet' };
+  }
+  if (count) return { text: say('stepsMoving', { count }), tone: 'soft', state: 'moving' };
+  if (ids) return { text: say('waitsForAnswer', { id: ids }), tone: 'warning', state: 'his' };
+  const [last] = purpose.steps.flatMap(step => step.ended ?? []).sort((a, b) => Date.parse(b) - Date.parse(a));
+  return { text: last ? say('idle', { time: clock(last) }) : say('idleNever'), tone: 'muted', state: 'next' };
+}
+
+const few = 3;
+// How far the one piece of work is that the page shows.
+export function PurposeCard({ purpose }: { purpose: Purpose }) {
+  const { colors, open, say } = useScreen();
+  const { asks } = useAsked();
+  const idsOf = useIds();
+  const edgeOf = useEdge();
+  const { all, done } = counted(purpose.steps);
+  const mine = purpose.steps.filter(step => isActive(step) && !step.questions.some(key => asks.has(key)));
+  const { text, tone, state } = standing(purpose, mine, idsOf(askedBy(purpose.steps, asks)), say);
+  const why = purpose.why?.why;
+  const steps = inTurn(purpose.steps);
+  return (
+    <Card testID="work-progress">
+      <Head name={say('progress')} numbers={[[`${done}/${all}`, say('stepsDone')]]} />
+      <Words testID="work-title" as="title" bold style={{ lineHeight: 22 }}>
+        {nameOf(purpose)}
+      </Words>
+      <Bar steps={purpose.steps} quiet={state === 'quiet'} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 }}>
+        <View
+          aria-hidden
+          style={{ width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: edgeOf(state) }}
+        />
+        <Words testID="work-standing" as="note" tone={tone} style={{ flex: 1 }}>
+          {text}
+        </Words>
+      </View>
+      <Press
+        testID="work-why"
+        onPress={() => open({ kind: 'work', id: purpose.id })}
+        hover={colors.surface2}
+        style={{ ...rowStyle, alignItems: 'center', paddingVertical: 3, marginBottom: 6 }}
+      >
+        <Words as="small" tone="muted" lines={1} style={{ flex: 1 }}>
+          {why ? say('serves', { name: why }) : say('whyNone')}
+        </Words>
+        <Arrow to="right" style={{ height: 18 }} />
+      </Press>
+      {steps.slice(0, few).map(step => (
+        <StepRow key={step.id} purpose={purpose} step={step} />
+      ))}
+      {steps.length > few && (
+        <AllLine
+          testID="work-steps-all"
+          text={say('stepsAll', { count: steps.length })}
+          pop={{ kind: 'steps', id: purpose.id }}
+        />
+      )}
+    </Card>
+  );
+}

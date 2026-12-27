@@ -3,6 +3,8 @@ import type { PluginText } from '@getpaseo/plugin/client';
 import { messages } from './client/messages';
 import { WatcherPanel } from './client/panel';
 import { FlowPanel } from './client/flow.tsx';
+import { WorkPanel } from './client/work/panel.tsx';
+import { sayIn, words } from './client/work/words.ts';
 
 export default function contribute(client: PluginClientContext) {
   const panelId = 'activity';
@@ -13,6 +15,14 @@ export default function contribute(client: PluginClientContext) {
     context: 'workspace',
     locations: ['explorer'],
     Component: WatcherPanel,
+  });
+  const removeWork = client.addWorkspacePanel({
+    id: 'work',
+    title: 'DE',
+    icon: 'CircleAlert',
+    context: 'workspace',
+    locations: ['explorer'],
+    Component: WorkPanel,
   });
   const flowPanelId = 'flow';
   const zh = /^zh/i.test(navigator.language);
@@ -30,8 +40,22 @@ export default function contribute(client: PluginClientContext) {
     keywords: ['workflow', 'flow', '流程'],
     onSelect: ({ openPanel }) => openPanel(flowPanelId),
   });
-  const buttons = new Map<string, PluginButtonRegistration<PluginText>>();
+  const buttons = new Map<string, PluginButtonRegistration<PluginText>[]>();
   let generation = 0;
+
+  const headerButton = (workspaceId: string, id: string, title: PluginText, icon: string, panel: string) =>
+    client.addHeaderButton({
+      id,
+      workspaceId,
+      button: {
+        title,
+        icon,
+        behavior: {
+          kind: 'action',
+          onPress: () => client.openPanel(panel, { workspaceId, location: 'explorer' }),
+        },
+      },
+    });
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: older than this limit
   async function refreshButtons() {
@@ -47,26 +71,21 @@ export default function contribute(client: PluginClientContext) {
 
     for (const [id, button] of buttons) {
       if (active.has(id)) continue;
-      button.remove();
+      for (const each of button) each.remove();
       buttons.delete(id);
     }
     for (const workspaceId of active) {
       if (buttons.has(workspaceId)) continue;
-      buttons.set(
-        workspaceId,
-        client.addHeaderButton({
-          id: 'watcher',
+      buttons.set(workspaceId, [
+        headerButton(workspaceId, 'watcher', messages.message('open'), 'Activity', panelId),
+        headerButton(
           workspaceId,
-          button: {
-            title: messages.message('open'),
-            icon: 'Activity',
-            behavior: {
-              kind: 'action',
-              onPress: () => client.openPanel(panelId, { workspaceId, location: 'explorer' }),
-            },
-          },
-        }),
-      );
+          'work',
+          zh ? sayIn(true)('openWork') : words.message('openWork'),
+          'CircleAlert',
+          'work',
+        ),
+      ]);
     }
   }
 
@@ -77,8 +96,9 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     generation++;
     unsubscribe();
-    for (const button of buttons.values()) button.remove();
+    for (const button of [...buttons.values()].flat()) button.remove();
     removePanel();
+    removeWork();
     removeFlowCommand();
     removeFlow();
   };

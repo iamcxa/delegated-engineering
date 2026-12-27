@@ -1,0 +1,153 @@
+import { defineRpc } from '@getpaseo/plugin';
+import { z } from 'zod';
+
+const text = z.string().nullable();
+const time = z.string();
+const why = z.object({ why: z.string(), said: text, where: text }).nullable().default(null);
+const name = text.default(null);
+
+export const activity = z.object({ id: z.string(), at: time, text, ticket: text.optional() });
+// The address comes from an agent's record, so only a web address may become a link.
+const webAddress = text.transform(value => (value && /^https?:\/\//i.test(value) ? value : null));
+// `open` is the full path while the file is there; `gone` says nothing is at the recorded path any more; `too_big`
+// says Paseo's preview of the page would stay blank.
+const attached = { path: text, url: webAddress, open: text, gone: z.boolean(), too_big: z.boolean().default(false) };
+export const deliverable = z.object({ id: z.string(), at: time, title: text, ticket: text, ...attached });
+export const step = z.object({
+  id: z.string(),
+  title: z.string(),
+  state: z.enum(['done', 'skipped', 'waiting', 'stuck', 'working', 'queued', 'todo']),
+  stage: text,
+  since: time,
+  started: text,
+  ended: text,
+  note: text,
+  estimate: z.number().nullable(),
+  line: z.array(z.object({ at: time, stage: z.string(), notes: z.array(z.object({ at: time, text: z.string() })) })),
+  updated: time,
+  by: text,
+  waits_for: text,
+  percent: z.number().nullable(),
+  eta: text,
+  detail: text,
+  card: text,
+  stage_of_card: text,
+  questions: z.array(z.string()),
+  activity: z.array(activity),
+  outputs: z.array(deliverable),
+  name,
+});
+const served = { outcome: text, bet: text, name, why, same_as: text.default(null) };
+export const purpose = z.object({
+  id: z.string(),
+  title: z.string(),
+  own_board: z.boolean(),
+  board: z.string(),
+  workspace: z.string(),
+  // The pieces of work its steps belong to as a whole; under a plan each step names its own card instead.
+  pieces: z.array(z.string()).default([]),
+  started: time,
+  finished: text,
+  by: text,
+  last: time,
+  now: z.object({ at: time, text: z.string() }).nullable(),
+  quiet_minutes: z.number().nullable(),
+  steps: z.array(step),
+  activity: z.array(activity),
+  outputs: z.array(deliverable),
+  ...served,
+});
+export const lone = step.extend({ board: z.string(), root: text, ...served });
+export const question = z.object({
+  key: z.string(),
+  board: z.string(),
+  id: z.string(),
+  folder: z.string(),
+  workspace: z.string(),
+  asked: time,
+  by: text,
+  title: text,
+  question: text,
+  options: z.array(z.object({ letter: text, label: text, consequence: text })),
+  recommend: text,
+  big: text,
+  background: text,
+  files: z.array(z.object({ label: text, ...attached })),
+  ticket: text,
+  ticket_title: text,
+  // The steps that wait for the question's own step; null when the question names no step.
+  holds: z
+    .array(z.object({ id: z.string(), title: z.string() }))
+    .nullable()
+    .default(null),
+  earlier: text,
+  answer: z.object({ at: time, choice: text, words: text, by: text }).nullable(),
+  waits: z.boolean(),
+  root: text,
+  outcome: text,
+  bet: text,
+});
+export const piece = z.object({
+  key: z.string(),
+  title: z.string(),
+  state: z.enum(['done', 'untried', 'moving', 'stopped', 'todo']),
+  stage: text,
+  stages: z.array(z.string()).default([]),
+  moved: text,
+  owner: text,
+  pr: text,
+  name,
+  why,
+});
+const node = z.object({
+  id: z.string(),
+  title: z.string(),
+  state: piece.shape.state,
+  moved: text,
+  pieces: z.array(piece),
+  name,
+  why,
+});
+export const outcome = node.extend({ bets: z.array(node) });
+const people = z.record(z.string(), z.object({ name: text, seat: text, workspaceId: text.optional() }));
+// What each live agent's own labels name, and the agent that made it.
+export const maker = z.object({ name: text, created: text, parent: text, task: text, ticket: text });
+
+export const work = z.object({
+  at: time,
+  outcomes: z.array(outcome),
+  loose: z.array(piece),
+  boards: z.object({
+    purposes: z.array(purpose),
+    tickets: z.array(lone),
+    questions: z.array(question),
+    people,
+    agents: z.record(z.string(), maker).default({}),
+    seats: z.record(z.string(), z.string()).default({}),
+  }),
+  names: z.record(z.string(), z.string()).default({}),
+  failed: z.array(z.string()),
+});
+export type Work = z.infer<typeof work>;
+export type Purpose = z.infer<typeof purpose>;
+export type Step = z.infer<typeof step>;
+export type Lone = z.infer<typeof lone>;
+export type Maker = z.infer<typeof maker>;
+export type Question = z.infer<typeof question>;
+export type Outcome = z.infer<typeof outcome>;
+export type Piece = z.infer<typeof piece>;
+export type Deliverable = z.infer<typeof deliverable>;
+export type Activity = z.infer<typeof activity>;
+
+export const workRequest = z.object({ workspaceId: z.string() });
+export const workRead = defineRpc({
+  name: 'work.read',
+  input: workRequest,
+  output: z.object({ work: work.nullable(), why: z.string().nullable() }),
+});
+
+// Whether the agent that asked is there to read an answer: open, and not known to be in another workspace.
+export const hasReader = (people: Work['boards']['people'], { by, workspace }: Question) => {
+  const asker = people[by ?? ''];
+  return !!asker && (!asker.workspaceId || asker.workspaceId === workspace);
+};

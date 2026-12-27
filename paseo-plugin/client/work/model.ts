@@ -1,0 +1,213 @@
+import type { Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
+import type { Say, Word } from './words.ts';
+
+type Named = { name: string | null; title: string };
+export const nameOf = (row: Named) => row.name ?? row.title;
+
+export const counted = (steps: Step[]) => {
+  const kept = steps.filter(step => step.state !== 'skipped');
+  return { all: kept.length, done: kept.filter(step => step.state === 'done').length, kept };
+};
+
+const urgency = ['waiting', 'stuck', 'working'];
+export const isActive = (step: { state: Step['state'] }) => urgency.includes(step.state);
+// The step that holds the purpose stands first: one that waits for him, then a stuck one, then the one under way.
+export const underWay = (steps: Step[]) =>
+  steps.filter(isActive).sort((a, b) => urgency.indexOf(a.state) - urgency.indexOf(b.state));
+export const ahead = (steps: Step[]) => steps.filter(step => step.state === 'queued' || step.state === 'todo');
+export const isOpen = (purpose: Purpose) => {
+  const { all, done } = counted(purpose.steps);
+  return !purpose.finished && done < all;
+};
+
+const two = (value: number) => String(value).padStart(2, '0');
+export function clock(value: string) {
+  const time = new Date(value);
+  return `${time.getMonth() + 1}/${time.getDate()} ${two(time.getHours())}:${two(time.getMinutes())}`;
+}
+export const timeOf = (value: string) => clock(value).split(' ')[1];
+export const sameDay = (a: string, b: string) => clock(a).split(' ')[0] === clock(b).split(' ')[0];
+export const day = (value: string) => value.slice(5).split('-').map(Number).join('/');
+const minutesBetween = (from: string, to: string) =>
+  Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
+export const daysBetween = (from: string, to: string) => Math.floor(minutesBetween(from, to) / 1440);
+export function long(minutes: number, say: Say) {
+  if (minutes < 1) return say('now');
+  if (minutes < 60) return say('minutes', { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? say('hoursMinutes', { hours, minutes: minutes % 60 }) : say('hours', { count: hours });
+}
+// How long ago, in the largest unit alone.
+export function ago(from: string, to: string, say: Say) {
+  const minutes = minutesBetween(from, to);
+  if (minutes < 60) return long(minutes, say);
+  return minutes < 1440
+    ? say('hours', { count: Math.floor(minutes / 60) })
+    : say('days', { count: daysBetween(from, to) });
+}
+export const lasted = (from: string, to: string, say: Say) => long(minutesBetween(from, to), say);
+
+const stages: Record<string, [string, string]> = {
+  scope: ['定範圍', 'scope'],
+  build: ['開發', 'build'],
+  verify: ['驗證', 'verify'],
+  review: ['審查', 'review'],
+  learn: ['收尾', 'learn'],
+  intent: ['定目標', 'intent'],
+  cut: ['拆任務', 'cut'],
+  try: ['試做', 'try'],
+  intake: ['收件', 'intake'],
+  repair: ['修正', 'repair'],
+  backlog: ['待排', 'backlog'],
+  done: ['做完', 'done'],
+};
+export const stageName = (stage: string, chinese: boolean) => stages[stage]?.[chinese ? 0 : 1] ?? stage;
+
+// The stages of the workflow a step's card goes through, when the cards say them.
+export const stagesOf = (work: Work, card: string | null) =>
+  [...work.outcomes.flatMap(row => row.pieces), ...work.loose].find(row => row.key === card)?.stages ?? [];
+
+export function whoOf(work: Work, by: string | null, owner?: string | null) {
+  const agent = by ? work.boards.people[by] : undefined;
+  const seat = agent?.seat ?? owner ?? undefined;
+  return (by && work.names[by]) || (seat && (work.names[seat] ?? seat)) || agent?.name || undefined;
+}
+
+export type Unit =
+  | { kind: 'purpose'; id: string; row: Purpose; state: Step['state'] }
+  | { kind: 'lone'; id: string; row: Lone; state: Step['state'] };
+export const isOver = (state: Step['state']) => state === 'done' || state === 'skipped';
+export function everyUnit(work: Work): Unit[] {
+  const state = (row: Purpose) =>
+    isOpen(row) ? (underWay(row.steps)[0]?.state ?? ahead(row.steps)[0]?.state ?? 'todo') : 'done';
+  return [
+    ...work.boards.purposes.map((row): Unit => ({ kind: 'purpose', id: row.id, row, state: state(row) })),
+    ...work.boards.tickets.map((row): Unit => ({ kind: 'lone', id: `${row.board}#${row.id}`, row, state: row.state })),
+  ];
+}
+// Every purpose once: one with a board of its own is not told again from the shared board.
+export function toldOnce(work: Work): Unit[] {
+  const own = new Set(work.boards.purposes.filter(row => row.own_board && row.outcome).map(row => row.outcome));
+  return everyUnit(work).filter(
+    ({ kind, row }) => !row.same_as && !(kind === 'lone' && row.outcome && own.has(row.outcome)),
+  );
+}
+export const openUnits = (work: Work) => toldOnce(work).filter(unit => !isOver(unit.state));
+const rank = ['waiting', 'stuck', 'working', 'todo', 'queued'];
+const byUrgency = (a: Unit, b: Unit) => rank.indexOf(a.state) - rank.indexOf(b.state);
+// Something of it is under way, and nobody has written a word about it for a while: it may have stopped.
+export const quietFor = (row: Purpose | Lone) => ('quiet_minutes' in row ? row.quiet_minutes : null);
+// What is being done on it. Of work that may have stopped it is the last thing known, so it is told as past.
+export const lately = (row: Purpose | Lone, what: string | undefined, say: Say) =>
+  what && quietFor(row) !== null ? say('lastDoing', { what: what.replace(/^(?:現在)?正在\s*/, '') }) : what;
+export const lastOf = (unit: Unit) => (unit.kind === 'purpose' ? unit.row.last : unit.row.updated);
+export const recent = (work: Work, unit: Unit) => daysBetween(lastOf(unit), work.at) < 3;
+// Work under no outcome: under way, behind other work, and what nobody touched for three days.
+export function unitsOff(work: Work) {
+  const off = openUnits(work)
+    .filter(unit => !unit.row.outcome)
+    .sort(byUrgency);
+  const fresh = off.filter(unit => recent(work, unit));
+  return {
+    active: fresh.filter(isActive),
+    queued: fresh.filter(unit => !isActive(unit)),
+    left: off.filter(unit => !recent(work, unit)),
+  };
+}
+// A purpose with finished steps and none under way has stopped; it is not "not started".
+export const unitWord = (unit: Unit): Word =>
+  unit.kind === 'purpose' && unit.state === 'todo' && counted(unit.row.steps).done ? 'stopped' : unit.state;
+// The cards under no outcome that no board row already tells.
+export function cardsOff(work: Work) {
+  const told = new Set([
+    ...work.boards.tickets.filter(row => row.state !== 'done' && row.state !== 'skipped').map(row => row.root),
+    ...work.boards.purposes.filter(isOpen).flatMap(row => [...row.pieces, row.id.split(`${row.board}/`)[1] ?? '']),
+  ]);
+  return work.loose.filter(row => !told.has(row.key));
+}
+
+const order = ['done', 'untried', 'moving', 'stopped', 'todo'] as const;
+export const finished = (state: Piece['state']) => state === 'done' || state === 'untried';
+// Every outcome with its number: by state, then the newest move first. The number is a place in this list and no name.
+export const placed = (outcomes: Outcome[]) =>
+  [...outcomes]
+    .sort(
+      (a, b) =>
+        order.indexOf(a.state) - order.indexOf(b.state) || Date.parse(b.moved ?? '') - Date.parse(a.moved ?? '') || 0,
+    )
+    .map((outcome, index) => ({ outcome, number: index + 1 }));
+export const byState = (outcomes: Outcome[]) => {
+  const rows = placed(outcomes);
+  return order.map(state => ({ state, rows: rows.filter(row => row.outcome.state === state) }));
+};
+
+// A circle for how much of it is done: filled for done, hollow for under way, dark for not begun. `edge` is the colour
+// of what is under way; `on` what the circle stands on.
+export function ring(
+  { done, now, rest }: { done: number; now: number; rest: number },
+  { full, edge, dark, on }: { full: string; edge: string; dark: string; on: string },
+) {
+  const round = 2 * Math.PI * 7;
+  const all = done + now + rest;
+  const least = now ? Math.max((round * now) / all, 8) : 0;
+  const share = (round - least) / Math.max(1, done + rest);
+  const gap = [done, now, rest].filter(Boolean).length > 1 ? 1.2 : 0;
+  const arc = (from: number, size: number, color: string, width: number) =>
+    `<circle cx="10" cy="10" r="7" fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${size.toFixed(2)} ${round.toFixed(2)}" transform="rotate(${((from / round) * 360 - 90).toFixed(1)} 10 10)"/>`;
+  const begun = done * share;
+  const arcs = [
+    done && arc(0, begun - gap, full, 4),
+    now && arc(begun, least - gap, edge, 5) + arc(begun + 1.1, least - gap - 2.2, on, 2.6),
+    rest && arc(begun + least, rest * share - gap, dark, 4),
+  ];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">${arcs.filter(Boolean).join('')}</svg>`;
+}
+
+// The way from a piece of work to its steps, as recorded: all steps of one purpose, or one step among those of a plan.
+export function stepsOf(work: Work, piece: string) {
+  const rows = [...work.boards.purposes].sort((a, b) => Number(!!a.same_as) - Number(!!b.same_as));
+  const whole = rows.find(row => row.pieces.includes(piece));
+  if (whole) return { purpose: whole, count: counted(whole.steps).all };
+  for (const purpose of rows) {
+    const step = purpose.steps.find(row => row.card === piece);
+    if (step) return { purpose, step: step.id };
+  }
+  return undefined;
+}
+
+export type Found = { step: Step; at: { id: string; row: Purpose | Lone; whole: boolean } };
+// A step by its board and number. A ticket whose own steps nobody recorded is found too.
+export function stepAt(work: Work, board: string, id: string | null | undefined): Found | undefined {
+  const row = work.boards.purposes.find(entry => entry.board === board && entry.steps.some(step => step.id === id));
+  const step = row?.steps.find(entry => entry.id === id);
+  if (row && step) return { step, at: { id: row.id, row, whole: true } };
+  const lone = work.boards.tickets.find(entry => entry.board === board && entry.id === id);
+  return lone && { step: lone, at: { id: `${board}#${lone.id}`, row: lone, whole: false } };
+}
+
+// The background as the agent wrote it, without the lines it keeps for itself: his words and the earlier question.
+export const backgroundOf = (question: Question) =>
+  (question.background ?? '')
+    .split('\n')
+    .filter(line => !/^\s*(?:His|Before|之前談過)\s*[:：]/.test(line))
+    .join('\n')
+    .trim();
+
+export function answerText(question: Question) {
+  const { answer, options } = question;
+  if (!answer) return undefined;
+  const picked = options.find(option => option.letter && option.letter === answer.choice)?.label;
+  // An agent often records the bare code he typed, such as "Q7 A"; that says no more than the option does.
+  const bare = (text: string) => text.toLowerCase().replace(/[\s:：]/g, '');
+  const code = [bare(`${question.id}${answer.choice ?? ''}`), bare(answer.choice ?? ''), bare(picked ?? '')];
+  const words = answer.words && !code.includes(bare(answer.words)) ? answer.words : undefined;
+  return { picked: picked ?? answer.choice ?? '', words };
+}
+// The word for a mark: on a square, on its row and in the pop-up.
+export const markWord: Record<Piece['state'], Word> = {
+  done: 'workDone',
+  untried: 'untried',
+  moving: 'moving',
+  stopped: 'stopped',
+  todo: 'todo',
+};
