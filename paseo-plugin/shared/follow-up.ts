@@ -37,7 +37,18 @@ const inWorkspace = z.object({ workspaceId: z.string() });
 export const followRead = defineRpc({ name: 'work.follow.read', input: inWorkspace, output: threads });
 export const followAsk = defineRpc({
   name: 'work.follow.ask',
-  input: inWorkspace.extend({ kind: followed.shape.kind, key: z.string(), said: z.string().regex(/\S/) }),
+  input: inWorkspace.extend({
+    kind: followed.shape.kind,
+    key: z.string(),
+    said: z.string().regex(/\S/),
+    press: z.string(),
+  }),
+  output: threads.extend({ refused: z.boolean() }),
+});
+// As `lookForAnswer`.
+export const followLook = defineRpc({
+  name: 'work.follow.look',
+  input: inWorkspace.extend({ press: z.string() }),
   output: threads.extend({ refused: z.boolean() }),
 });
 export const followBack = defineRpc({

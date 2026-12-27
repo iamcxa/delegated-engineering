@@ -10,9 +10,10 @@ function holds({ answer, by }: Question, { choice, said, words, to, due, unsure 
 }
 
 // How far an answer got: Progress alone can say that the agent has it, by holding a record of it.
-// `taking`: he pressed, and the host has not said yet that it holds the answer. `otherwise`: it went out, and the board
+// `taking`: he pressed, and the host has not said yet that it holds the answer. `unheard`: its reply got lost. `otherwise`: it went out, and the board
 // holds another one.
-export type Reach = 'open' | 'taking' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed';
+export type Reach =
+  'open' | 'taking' | 'unheard' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed';
 // `there`: whether the one it is for can still be reached.
 export function reachOf(question: Question, given: Given | undefined, there: boolean): Reach {
   if (!given) return 'open';

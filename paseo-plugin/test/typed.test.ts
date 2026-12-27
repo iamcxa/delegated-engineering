@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { compileFunction } from 'node:vm';
 import * as jsx from 'react/jsx-runtime';
-import ts from 'typescript';
 import type { Box } from '../client/work/answering.tsx';
 import * as model from '../client/work/model.ts';
 import * as reaches from '../client/work/reach.ts';
@@ -13,20 +9,10 @@ import * as whose from '../client/work/whose.ts';
 import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
+import { compiled } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
 
 const { reachIn } = reaches;
-
-async function compiled(file: string, modules: Record<string, unknown>) {
-  const filename = fileURLToPath(new URL(`../client/work/${file}`, import.meta.url));
-  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
-    fileName: filename,
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-  });
-  const exports = {};
-  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => modules[name] ?? {});
-  return exports;
-}
 
 type Save = (key: string, text: string) => Promise<unknown>;
 type Typed = {

@@ -1,16 +1,17 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
   followAsk,
   followBack,
   followDraft,
+  followLook,
   followRead,
   type Followed,
   type FollowUp,
   type Threads,
 } from '../../shared/follow-up.ts';
-import { useTyped, type Box } from './answering.tsx';
+import { usePresses, useTyped, type Box, type Pressed } from './answering.tsx';
 import { useAway } from './parts.tsx';
 
 export type On = Pick<Followed, 'kind' | 'key' | 'agent'>;
@@ -18,8 +19,8 @@ type Asking = { said: string; at: string };
 type Following = {
   of: (key: string) => FollowUp[];
   draftOf: (key: string) => string;
-  // What he just sent, until the host has it.
-  askingOf: (key: string) => Asking | undefined;
+  // What he just sent, until it is known whether the host has it.
+  askingOf: (key: string) => (Asking & Pressed) | undefined;
   // His words never reached the host; they are in the box again.
   lostOf: (key: string) => boolean;
   unsavedOf: (key: string) => boolean;
@@ -51,10 +52,9 @@ export function FollowingProvider({
   const queryKey = ['work-follow-ups', hostId, workspaceId];
   const read = useRpc(followRead);
   const askCall = useRpc(followAsk);
+  const lookCall = useRpc(followLook);
   const backCall = useRpc(followBack);
   const draftCall = useRpc(followDraft);
-  const [lost, setLost] = useState<string[]>([]);
-  const [asking, setAsking] = useState<Record<string, Asking>>({});
   const query = useQuery({
     queryKey,
     queryFn: () => read({ workspaceId }),
@@ -74,28 +74,26 @@ export function FollowingProvider({
     client.setQueryData(queryKey, data);
     void client.invalidateQueries({ queryKey: ['work-talks', workspaceId] });
   };
+  const standing = ({ rows }: Threads, key: string) => rows.filter(row => row.key === key).at(-1)?.id;
+  const { goingOf, lostOf, press } = usePresses<Asking, Threads>(query.data, standing);
   const following: Following = {
     of: key => query.data?.rows.filter(row => row.key === key) ?? [],
     draftOf: of,
-    askingOf: key => asking[key],
-    lostOf: key => lost.includes(key),
+    askingOf: goingOf,
+    lostOf,
     unsavedOf: key => !!typed[key]?.failed,
     ask: ({ kind, key }, said) => {
       forget(key);
-      setLost(before => before.filter(entry => entry !== key));
-      setAsking(before => ({ ...before, [key]: { said, at: new Date().toISOString() } }));
-      const back = (put: typeof show) => {
-        put(key, said);
-        setLost(before => [...before, key]);
-      };
-      const call = askCall({ workspaceId, kind, key, said }).then(
-        ({ refused, ...data }) => {
-          take(data);
-          if (refused) back(show);
+      press(
+        key,
+        { said, at: new Date().toISOString() },
+        {
+          send: id => askCall({ workspaceId, kind, key, said, press: id }),
+          look: id => lookCall({ workspaceId, press: id }),
+          take,
+          back: saved => (saved ? show : type)(key, said),
         },
-        () => back(type),
       );
-      void call.then(() => setAsking(({ [key]: _, ...rest }) => rest));
     },
     takeBack: key => {
       flush();

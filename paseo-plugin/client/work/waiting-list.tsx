@@ -46,7 +46,9 @@ export function useAsked() {
   };
 }
 
-const pressing: Partial<Record<Reach, Word>> = { taking: 'taking', held: 'canTakeBack', nobody: 'nobodyGot' };
+const pressing: Partial<Record<Reach, Word>> = {
+  ...{ taking: 'taking', unheard: 'unheard', held: 'canTakeBack', nobody: 'nobodyGot' },
+};
 // How far his answer to a question is, else what it holds up or how long it waits, if it still does.
 export function useWaitBit() {
   const { say, work } = useScreen();

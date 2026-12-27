@@ -18,6 +18,8 @@ export const given = z.object({
   // The host stopped or lost the line while it went out: nobody knows whether it arrived, so nothing on record is taken
   // for its receipt.
   unsure: z.literal(true).optional(),
+  // Which press of his it came from.
+  press: z.string().optional(),
 });
 export type Given = z.infer<typeof given>;
 // Whether two texts hold the same words: only spaces and line ends may differ.
@@ -55,8 +57,15 @@ export const giveAnswer = defineRpc({
     asked: z.string(),
     answer,
     to: z.string().nullable(),
+    press: z.string(),
   }),
   // `refused`: another answer to it is on its way, and this one is his draft.
+  output: kept.extend({ refused: z.boolean() }),
+});
+// Asked when a press got no reply. `refused`: the host does not have it, and will not take it any more.
+export const lookForAnswer = defineRpc({
+  name: 'work.answer.look',
+  input: z.object({ press: z.string() }),
   output: kept.extend({ refused: z.boolean() }),
 });
 export const takeAnswerBack = defineRpc({

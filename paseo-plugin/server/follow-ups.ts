@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { boxOf, given, sameWords } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
@@ -58,6 +59,8 @@ export function repliesOf(rows: Row[], entries: Talk[]): Map<Row, Counted> {
   return new Map(alone.map(({ of, fit }) => [of, fit[0]]));
 }
 
+// The answer is there, and stays whatever becomes of its entry. Until then an agent may note other words in the same one.
+const isFinal = ({ reply }: Row) => !!reply?.answer && reply.state !== 'asking';
 const undelivered = (of: Row) => of.state === 'failed' || of.state === 'gone';
 
 export class FollowUps extends Kept<Followed, Row> {
@@ -82,23 +85,33 @@ export class FollowUps extends Kept<Followed, Row> {
     return this.file.given.some(of => of.state === 'sent' && of.reply?.state !== 'answered');
   }
 
-  // `waiting`: the agent is still at work on the last one, so another has to wait.
-  ask(target: Followed, said: string, waiting = false) {
-    return this.give(target, { said }, () => !waiting);
+  // `waits`: whether the agent is still at work on the last one, so that another has to wait. Looking takes a while, and
+  // counts only for what still stands after it.
+  async ask(
+    target: Followed,
+    said: string,
+    waits: (last: Row) => Promise<boolean> = async () => false,
+    press?: string,
+  ) {
+    const still = this.asItStood(target);
+    const last = this.last(target);
+    const waiting = !!last && (await waits(last));
+    return this.give(target, { said }, () => !waiting, { press, still });
   }
 
-  // Looks for the replies that have come since in the record of one project, and keeps them.
+  // Looks afresh in the record of one project for every reply that is not final, and keeps what it finds.
   async match(entries: Talk[], project?: string) {
     const rows = this.file.given.filter(of => project === undefined || of.target.project === project);
-    const taken = new Set(rows.flatMap(of => of.reply?.id ?? []));
+    const taken = new Set(rows.filter(isFinal).map(of => of.reply?.id));
+    const open = rows.filter(of => of.state === 'sent' && !isFinal(of));
     const found = repliesOf(
-      rows.filter(of => of.state === 'sent' && !of.reply),
+      open,
       entries.filter(entry => !taken.has(entry.id)),
     );
-    const news = rows.flatMap(of => {
-      const entry = found.get(of) ?? entries.filter(isCounted).find(({ id }) => id === of.reply?.id);
-      if (!entry || (of.reply?.state === entry.state && of.reply.answer === entry.answer)) return [];
-      return [{ of, reply: { id: entry.id, state: entry.state, answer: entry.answer } }];
+    const news = open.flatMap(of => {
+      const entry = found.get(of);
+      const reply = entry && { id: entry.id, state: entry.state, answer: entry.answer };
+      return isDeepStrictEqual(reply, of.reply) ? [] : [{ of, reply }];
     });
     if (!news.length) return;
     this.step(() => {
@@ -150,22 +163,29 @@ export function fromHere(target: Followed | undefined, rows: Row[]): Followed {
   return before?.reply?.answer ? { ...first, last: { said: before.said, answer: before.reply.answer } } : first;
 }
 
+// Whether an agent is at work now, asked once for each.
+function busyIn(paseo: Paseo) {
+  const asked = new Map<string, Promise<boolean>>();
+  const look = async (id: string) => {
+    const agent = paseo.agents.ref(id);
+    return !!(await agent.refresh()) && !agent.archivedAt && ['initializing', 'running'].includes(agent.status ?? '');
+  };
+  return (id: string) => {
+    const known = asked.get(id) ?? look(id).catch(() => false);
+    asked.set(id, known);
+    return known;
+  };
+}
+export const waitsIn = (paseo: Paseo) => async (of: Row) =>
+  (await standOf(of, busyIn(paseo), Date.now())) === 'waiting';
+
 export async function threadsOf(
   kept: FollowUps,
   project: string | undefined,
   paseo: Paseo,
   now = Date.now(),
 ): Promise<Threads> {
-  const asked = new Map<string, Promise<boolean>>();
-  const look = async (id: string) => {
-    const agent = paseo.agents.ref(id);
-    return !!(await agent.refresh()) && !agent.archivedAt && ['initializing', 'running'].includes(agent.status ?? '');
-  };
-  const busy = (id: string) => {
-    const known = asked.get(id) ?? look(id).catch(() => false);
-    asked.set(id, known);
-    return known;
-  };
+  const busy = busyIn(paseo);
   const rows = await Promise.all(
     (await kept.rows(project)).map(async of => ({
       ...{ id: `${of.key} ${of.at}`, key: of.key, said: of.said, sent: new Date(of.due).toISOString() },

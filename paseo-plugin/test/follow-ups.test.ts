@@ -211,12 +211,35 @@ test('a failed entry and the record of another project are no reply and hide non
   assert.deepEqual(await told(), [['red', 'answered', 'answer to r1']]);
 });
 
+test('a reply is his only while its entry fits, until the answer is there; that one stays', async t => {
+  const { kept, ask, sendOut, told } = await panelAt(t);
+  await ask(red, 'And how many coats?');
+  await sendOut();
+  const noted = (said: string, more: Partial<Talk> = {}) =>
+    entry('r1', said, { state: 'asking', answer: null, ...more });
+  const seen = async (...entries: Talk[]) => {
+    await kept.match(entries);
+    return [(await told('running'))[0].slice(1), hungOn(await kept.rows(project), recorded(entries)).taken.has('r1')];
+  };
+  const coats = noted('And how many coats?');
+  assert.deepEqual(await seen(coats), [['waiting', null], true]);
+  assert.deepEqual(await seen(noted('Who paints the gate?', { state: 'answered', answer: 'Nobody' })), [
+    ['waiting', null],
+    false,
+  ]);
+  assert.deepEqual(await seen(coats, entry('r2', 'And how many coats?')), [['waiting', null], false]);
+  assert.deepEqual(await seen({ ...coats, state: 'answered', answer: 'Two' }), [['answered', 'Two'], true]);
+  for (const later of [[noted('Who paints the gate?')], [entry('r1', 'Who paints the gate?')], []]) {
+    assert.deepEqual(await seen(...later), [['answered', 'Two'], true]);
+  }
+});
+
 test('while the agent is at work on the last one, another is refused and stays his draft', async t => {
   const { kept, ask, sendOut } = await panelAt(t);
   await ask(red, 'And how many coats?');
   await sendOut();
   const target = fromHere(talkedAs('red', project, [red], []), []);
-  assert.equal((await kept.ask(target, 'And when?', true)).refused, true);
+  assert.equal((await kept.ask(target, 'And when?', async () => true)).refused, true);
   assert.deepEqual((await kept.read()).drafts, { red: 'And when?' });
   assert.equal((await kept.ask(target, 'And when?')).refused, false);
 });

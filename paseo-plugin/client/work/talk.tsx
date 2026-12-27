@@ -261,7 +261,7 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       ))}
       {asking && (
         <Round number={rows.length + 2} at={asking.at} said={asking.said}>
-          <Told text={say('taking')} />
+          <Told text={say(asking.unheard ? 'unheard' : 'taking')} loud={asking.unheard} />
         </Round>
       )}
     </PopView>

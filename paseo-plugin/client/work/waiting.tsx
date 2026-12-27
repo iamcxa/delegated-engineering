@@ -162,6 +162,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
           ),
       )}
       {reach === 'taking' && <Status text={say('taking')} />}
+      {reach === 'unheard' && <Status text={say('unheard')} loud />}
       {reach === 'held' && <Held given={given} />}
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
       {given.unsure && <Unsure given={given} />}
