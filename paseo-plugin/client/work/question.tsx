@@ -10,10 +10,11 @@ import { Grounds, StepFact } from './grounds.tsx';
 import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { isUnknown } from './reach.ts';
 import { Row } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
-import { Unsent, Unsure, asPop, textOf } from './waiting.tsx';
+import { NotKnown, Unsent, Unsure, asPop, textOf } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import { Button } from './writing.tsx';
 
@@ -40,12 +41,12 @@ export function AskedRow({ question, among, numbered }: { question: Question; am
 }
 
 // His own words with an answer: exactly, when the panel itself has them; else as the agent noted them, under what he sent
-// from here when that is something else.
+// from here when that is something else, or not known yet to have gone out.
 function OwnWords({ question }: { question: Question }) {
   const { colors, say } = useScreen();
   const own = useOwnWords()(question);
   const { given, reach } = useReach()(question);
-  const sent = reach === 'otherwise' ? [given?.said, given?.words].flatMap(text => text ?? []) : [];
+  const sent = reach === 'otherwise' || isUnknown(reach) ? [given?.said, given?.words].flatMap(text => text ?? []) : [];
   const { answer, options } = question;
   const picked = options.some(({ letter }) => letter !== null && letter === answer?.choice);
   const noted = [picked ? undefined : answer?.choice, answerText(question)?.words];
@@ -67,6 +68,7 @@ function OwnWords({ question }: { question: Question }) {
       style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 12 }}
     >
       {said('youSent', sent)}
+      <NotKnown reach={reach} />
       {given?.unsure && <Unsure given={given} />}
       {said(own ? 'youWrote' : 'youWroteNoted', texts)}
     </View>

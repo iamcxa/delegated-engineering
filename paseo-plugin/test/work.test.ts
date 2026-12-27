@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   answerText,
@@ -6,6 +8,7 @@ import {
   byState,
   cardsOff,
   counted,
+  everyUnit,
   openUnits,
   ring,
   stepAt,
@@ -15,11 +18,23 @@ import {
   unitsOff,
   whoOf,
 } from '../client/work/model.ts';
+import { madeIn } from '../client/work/view.ts';
 import { forScreen } from '../server/work.ts';
 import { askedRead } from '../shared/asked.ts';
 import { deliverable, workRead, type Outcome, type Piece, type Step } from '../shared/work.ts';
 import { endpoint, fleetTools } from './fleet-harness.ts';
-import { agent, at, damaged, loneOf, projectWithBoard, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+import {
+  agent,
+  at,
+  damaged,
+  loneOf,
+  projectWithBoard,
+  purposeOf,
+  question,
+  stepOf,
+  workOf,
+  writeBoard,
+} from './work-harness.ts';
 
 const stopped: Piece = {
   ...{ key: 'dev/a', title: 'a', state: 'stopped', stage: null, stages: [], moved: null },
@@ -41,6 +56,40 @@ test('the screen gets every step and the waiting question', async t => {
     work?.boards.questions.map(row => [row.id, row.waits]),
     [['Q1', true]],
   );
+});
+
+test('of two folders with one name, each step, question and note opens in its own', async t => {
+  const { home, root } = await projectWithBoard(t, []);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', ...args]);
+  git('-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'Records');
+  const trees = ['left', 'right'].map(side => join(home, side, 'shed'));
+  for (const [index, tree] of trees.entries()) {
+    git('worktree', 'add', '-q', '--detach', tree);
+    await writeBoard(home, tree, [
+      { type: 'run.start', title: tree },
+      { type: 'ticket.add', id: 'T01', title: tree, status: index ? 'blocked' : 'done' },
+      { type: 'question.ask', id: 'Q1', title: tree, question: '?' },
+      { type: 'question.answer', id: 'Q1', words: tree },
+      { type: 'activity.add', id: 'A1', text: tree },
+    ]);
+  }
+  const read = endpoint([root]);
+  const { work } = await read(workRead);
+  assert.ok(work);
+  const units = everyUnit(work);
+  assert.deepEqual([units.length, new Set(units.map(({ id }) => id)).size], [2, 2]);
+  for (const { id, row } of units) {
+    assert.ok('steps' in row);
+    assert.equal(stepAt(work, row.board, 'T01')?.step.title, row.title);
+    const { rows } = await read(askedRead, { workspaceId: 'ws0', of: id, find: '', limit: 5 });
+    assert.deepEqual(
+      rows.map(({ title }) => title),
+      [row.title],
+    );
+  }
+  const notes = madeIn(work, { kind: 'all', missing: false }).activity;
+  assert.equal(new Set(notes.map(({ board, row }) => `${board}#${row.id}`)).size, 2);
 });
 
 test('the first read brings the questions that wait or stand on a step, and leaves the other answered ones to the list', () => {
@@ -86,7 +135,7 @@ test('a question he has open comes along when it no longer waits, with its answe
 test('whatever a record or an agent holds in any part, the others reach the screen and the bad ones are named', async t => {
   const id = { ts: at(0), ws: 'ws0', by: agent, v: 1 };
   const step = { ...id, title: 'Mix', stage: 'a', status: 'working', note: 'n', estimateMin: 5, waitsFor: 'T0' };
-  const said = { ...step, source: { path: 'a.md' }, progress: 3, eta: 'soon', detail: 'd' };
+  const said = { ...step, source: { path: 'a.md' }, progress: 3, eta: at(90), detail: 'd' };
   const file = { label: 'a', path: 'a.md', url: 'https://example.invalid' };
   const option = { letter: 'A', label: 'Dark', consequence: 'c' };
   const asked = {
@@ -128,7 +177,7 @@ test('whatever a record or an agent holds in any part, the others reach the scre
   assert.ok(steps.some(entry => entry.id === 'T0' && entry.title === 'Mix'));
   assert.ok(work?.boards.questions.some(entry => entry.id === 'Q0' && entry.waits));
   assert.equal(work?.boards.people[agent]?.name, 'The painter');
-  assert.match(work?.failed.join('\n') ?? '', /lines left out.*agents left out/s);
+  assert.match(work?.failed.join('\n') ?? '', /agents left out.*lines left out/s);
 });
 
 test('an update that would leave a step without a state changes nothing of it', async t => {
@@ -138,7 +187,7 @@ test('an update that would leave a step without a state changes nothing of it', 
   ]);
   const { work } = await endpoint([root])(workRead);
   const [step] = work?.boards.purposes[0].steps ?? [];
-  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'working', 1, 1]);
+  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'stuck', 1, 1]);
 });
 
 test('a question brings what he was shown, an output its step and a note its own time', async t => {
@@ -201,12 +250,18 @@ test('a purpose is listed once: its own board wins over the shared one, and a fi
 test('work under no outcome splits into under way, behind other work, and untouched for three days', () => {
   const old = new Date(Date.parse(at(60)) - 4 * 86_400_000).toISOString();
   const work = workOf({
-    tickets: [loneOf('T1', 'working'), loneOf('T2', 'queued'), loneOf('T3', 'stuck', { updated: old })],
+    tickets: [
+      loneOf('T1', 'stuck'),
+      loneOf('T2', 'queued'),
+      loneOf('T3', 'todo', { updated: old }),
+      loneOf('T4', 'stuck', { updated: old }),
+      loneOf('T5', 'working', { updated: old }),
+    ],
   });
   const { active, queued, left } = unitsOff(work);
   assert.deepEqual(
     [active, queued, left].map(rows => rows.map(unit => unit.row.id)),
-    [['T1'], ['T2'], ['T3']],
+    [['T1', 'T5'], ['T2'], ['T4', 'T3']],
   );
 });
 

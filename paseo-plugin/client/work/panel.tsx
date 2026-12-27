@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
@@ -10,7 +10,7 @@ import { MapLine } from './everyone.tsx';
 import { FilesProvider } from './files.tsx';
 import { FollowingProvider } from './following.tsx';
 import { WorkLists } from './lists.tsx';
-import { clock, nameOf, openUnits } from './model.ts';
+import { clock, nameOf, openUnits, sameDay, timeOf } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { Press, ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
 import { PopUp } from './popups.tsx';
@@ -187,7 +187,7 @@ function Page() {
 // How far the work is, and what he talked over with the agents, under one filter. The tab he is on stays when he opens
 // another conversation, and the page behind it stays as he left it.
 function Pages({ visit, setOff, close }: { visit: string; setOff: SetOff; close: () => void }) {
-  const { line, off, say, wide } = useScreen();
+  const { line, off, old, say, wide } = useScreen();
   const [tab, setTab] = useState<'work' | 'talks'>('work');
   const talks = useTalks(20, tab === 'talks');
   const side = wide ? 28 : 20;
@@ -198,6 +198,11 @@ function Pages({ visit, setOff, close }: { visit: string; setOff: SetOff; close:
   return (
     <>
       <View style={{ paddingTop: 14, paddingHorizontal: side }}>
+        {old && (
+          <Words testID="work-old" as="note" tone="warning" style={{ marginBottom: 8 }}>
+            {say('oldSince', { time: (sameDay(old, new Date().toISOString()) ? timeOf : clock)(old) })}
+          </Words>
+        )}
         {tab === 'work' ? (
           <WorkFilter setOff={setOff} close={close} />
         ) : (
@@ -246,6 +251,17 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   };
 }
 
+const fresh = 120_000;
+// Since when what stands here could not be read again; its own clock, because nothing comes in to say so.
+function useOld(work: Work | undefined, readAt: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 20_000);
+    return () => clearInterval(timer);
+  }, []);
+  return work && now - readAt > fresh ? work.at : undefined;
+}
+
 export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
   const { locale } = useTranslation(words);
   const chinese = isChinese(locale);
@@ -256,18 +272,24 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
   const asked = useRef<string[]>([]);
   const query = useQuery({
     queryKey: ['work', host.id, workspaceId],
-    queryFn: () => read({ workspaceId, open: asked.current }),
+    queryFn: async () => {
+      const found = await read({ workspaceId, open: asked.current });
+      // A failure and no answer: so the last good one stays.
+      if (found.why !== null) throw new Error(found.why);
+      return found;
+    },
     retry: false,
     refetchInterval: 20_000,
   });
   const work = query.data?.work ?? undefined;
+  const old = useOld(work, query.dataUpdatedAt);
   const shown = usePlace(workspaceId, work);
   const { place, off, line, count, show } = shown;
   const { stack, open, turnTo, back, keep } = useStack(count);
   asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
-  const status = query.isError || query.data ? (query.data?.why === null ? 'noProject' : 'failed') : 'loading';
+  const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
-  const told = { colors, say, chinese, wide, workspaceId, line, off, open, show };
+  const told = { old, colors, say, chinese, wide, workspaceId, line, off, open, show };
   const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
   return (
     <View
@@ -296,9 +318,9 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
         <ScreenProvider value={{ ...told, work: nothing, place: { kind: 'all', missing: false } }}>
           <View style={{ padding: 24 }}>
             <Words tone="muted">{say(status)}</Words>
-            {query.data?.why && (
+            {query.isError && (
               <Words as="small" tone="muted" style={{ marginTop: 6 }}>
-                {query.data.why}
+                {query.error.message}
               </Words>
             )}
           </View>

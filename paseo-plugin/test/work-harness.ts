@@ -20,6 +20,10 @@ export async function projectWithBoard(t: TestContext, events: object[]) {
   execFileSync('git', ['-C', root, 'init', '-q', '-b', 'main']);
   await fleetTools(t, []);
   setEnv(t, { HOME: home });
+  await writeBoard(home, root, events);
+  return { home, root };
+}
+export async function writeBoard(home: string, root: string, events: object[]) {
   const hash = createHash('sha1').update(root).digest('hex').slice(0, 8);
   const folder = join(home, '.local/state/paseo-progress', `${basename(root)}-${hash}`);
   await mkdir(folder, { recursive: true });
@@ -27,7 +31,6 @@ export async function projectWithBoard(t: TestContext, events: object[]) {
     JSON.stringify({ v: 1, ts: at(index), ws: workspace, by: agent, ...event }),
   );
   await writeFile(join(folder, 'progress.jsonl'), withOddNumbers(`${lines.join('\n')}\n`));
-  return { home, root };
 }
 
 // `good` with each of its parts replaced by each thing a damaged record may hold there.
@@ -83,8 +86,29 @@ export const workOf = (boards: Partial<Work['boards']> = {}, more: Partial<Work>
 
 export const stepOf = (state: Step['state'], more: Partial<Step> = {}): Step =>
   step.parse({
-    ...{ id: state, title: `step ${state}`, state, stage: null, since: at(0), started: null, ended: null, note: null },
-    ...{ estimate: 30, line: [], updated: at(50), by: agent, waits_for: null, percent: null, eta: null, detail: null },
+    ...{
+      id: state,
+      title: `step ${state}`,
+      state,
+      state_since: null,
+      stage: null,
+      since: at(0),
+      started: null,
+      ended: null,
+      note: null,
+    },
+    ...{
+      estimate: 30,
+      line: [],
+      updated: at(50),
+      by: agent,
+      waits_for: null,
+      waits_for_id: null,
+      waits_for_stuck: false,
+      percent: null,
+      eta: null,
+      detail: null,
+    },
     ...{ card: null, stage_of_card: null, questions: [], activity: [], outputs: [], ...more },
   });
 export const purposeOf = (id: string, steps: Step[], more: object = {}) =>
@@ -93,7 +117,6 @@ export const purposeOf = (id: string, steps: Step[], more: object = {}) =>
     ...{
       last: at(50),
       now: null,
-      quiet_minutes: null,
       steps,
       activity: [],
       outputs: [],

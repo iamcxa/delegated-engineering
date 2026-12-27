@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DE = ROOT / "bin" / "de"
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 WS, OTHER = "wks_" + "a" * 16, "wks_" + "b" * 16
-AGENT, WORKER = ("-".join((c * 8, c * 4, "4" + c * 3, "8" + c * 3, c * 12)) for c in "12")
+AGENT, WORKER, HELPER = ("-".join((c * 8, c * 4, "4" + c * 3, "8" + c * 3, c * 12)) for c in "123")
 PAGE = """---
 entity-type: task
 id-style: slug
@@ -41,8 +41,16 @@ def ticket(name, minutes=1, source=None, by=AGENT, ws=WS, **more):
                  **({"source": {"path": source}} if source else {}), **more)
 
 
+def name_of(folder, ws=WS):
+    real = os.path.realpath(folder)
+    return "%s-%s:%s" % (os.path.basename(real), hashlib.sha1(real.encode()).hexdigest()[:8], ws)
+
+
 class FleetProgress(unittest.TestCase):
     def setUp(self):
+        # A run of many tests takes minutes, and the limits of the reader are measured from its own clock.
+        global NOW
+        NOW = datetime.now(timezone.utc).replace(microsecond=0)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.home = Path(os.path.realpath(scratch.name)) / "home"
@@ -96,7 +104,7 @@ class FleetProgress(unittest.TestCase):
     def test_a_board_of_one_purpose_gives_its_steps_and_their_states(self):
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80, status="working"), event("ticket.update", 60, id="T01", status="done"),
                    ticket("T02", 80, status="working"), event("question.ask", 5, id="Q1", title="Which red?", question="Which?", ticket="T02"),
-                   ticket("T03", 5, status="working"), ticket("T04", 70, status="working"), ticket("T05", 9, waitsFor="T03"), ticket("T06", 9),
+                   ticket("T03", 5, status="working"), ticket("T04", 50, status="working"), ticket("T05", 9, waitsFor="T03"), ticket("T06", 9),
                    ticket("T07", 9, status="skipped"), ticket("T08", 9, status="blocked"), event("ticker.set", 2, text="mixing paint"))
         purpose, = self.boards()["purposes"]
         self.assertEqual(self.states(purpose), {"T01": "done", "T02": "waiting", "T03": "working", "T04": "working", "T05": "queued", "T06": "todo",
@@ -211,21 +219,160 @@ class FleetProgress(unittest.TestCase):
         self.board(event("run.start", 9, title="paint"), ticket("T01"), ticket("T02"), ticket("T03", by=WORKER))
         self.assertEqual(self.boards()["people"], {AGENT: {"name": "one", "seat": None, "workspaceId": None}, WORKER: {"name": "two", "seat": "helper", "workspaceId": WS}})
 
-    def test_a_long_silence_is_not_told_while_an_agent_of_the_purpose_runs(self):
-        self.board(event("run.start", 90, title="quiet"), ticket("T01", 25, status="working"))
-        quiet = lambda: self.boards()["purposes"][0]["quiet_minutes"]
-        self.agents({"id": AGENT, "status": "idle"}, {"id": WORKER, "status": "running", "labels": {}})
-        self.assertGreaterEqual(quiet(), 24)
-        self.agents({"id": AGENT, "status": "running"})
-        self.assertIsNone(quiet())
-        self.agents({"id": AGENT, "status": "idle"}, {"id": WORKER, "status": "running", "labels": {"paseo.parent-agent-id": AGENT}})
-        self.assertIsNone(quiet())
+    def since(self):
+        rows = self.boards()
+        return {s["id"]: (s["state"], s["state_since"]) for s in rows["tickets"] + [s for p in rows["purposes"] for s in p["steps"]]}
 
-    def test_a_long_silence_is_told_only_while_a_step_is_under_way(self):
-        self.board(event("run.start", 90, title="quiet"), ticket("T01", 25, status="working"))
-        self.assertGreaterEqual(self.boards()["purposes"][0]["quiet_minutes"], 24)
-        self.board(event("run.start", 90, title="quiet"), ticket("T01", 25, status="done"))
-        self.assertIsNone(self.boards()["purposes"][0]["quiet_minutes"])
+    def test_a_step_under_way_is_stuck_after_an_hour_without_a_word_of_its_own(self):
+        self.agents({"id": AGENT, "status": "idle"})
+        self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), ticket("T02", 800, status="working"),
+                   ticket("T03", 800, status="working"), ticket("T04", 800, status="working"), ticket("T05", 800),
+                   event("ticket.update", 61, id="T01", stage="second coat"), event("activity.add", 59, id="A1", text="sanded", ticket="T02"),
+                   event("question.ask", 700, id="Q1", question="Which red?", ticket="T03"), event("question.answer", 20, id="Q1", words="dark"),
+                   event("activity.add", 5, by=None, id="A2", text="alarm", ticket="T04"))
+        self.assertEqual(self.since(), {"T01": ("stuck", ago(61)), "T02": ("working", ago(800)), "T03": ("working", ago(800)),
+                                        "T04": ("stuck", ago(800)), "T05": ("todo", None)})
+
+    def test_only_an_agent_that_has_the_step_keeps_it_running(self):
+        steps = [ticket(name, 300, status="working", source="docs/notes/%s.md" % name) for name in ("T01", "T02")]
+        label = {"paseo.parent-agent-id": AGENT, "ticket": "T01"}
+        made = lambda minutes, labels: {"id": WORKER, "status": "running", "createdAt": ago(minutes), "labels": labels}
+        for rows, running in (
+            # The one that writes both steps runs, and may be busy with either or with something else.
+            (({"id": AGENT, "status": "running"},), []),
+            (({"id": AGENT, "status": "idle"}, made(200, label)), ["T01"]),
+            (({"id": AGENT, "status": "idle"}, {**made(200, label), "status": "idle"}), []),
+            # The number is of an earlier run, or of another board.
+            ((made(400, label),), []),
+            ((made(200, {**label, "paseo.parent-agent-id": WORKER}),), []),
+        ):
+            self.agents(*rows)
+            self.board(event("run.start", 400, title="paint"), *steps)
+            self.assertEqual([name for name, (state, _) in self.since().items() if state == "working"], running, rows)
+        # The worker of one step ran a command that wrote the stage of the other.
+        self.agents({"id": AGENT, "status": "idle"}, made(200, label))
+        self.board(event("run.start", 400, title="paint"), *steps, event("ticket.update", 90, by=WORKER, id="T02", stage="second coat"))
+        self.assertEqual({name: state for name, (state, _) in self.since().items()}, {"T01": "working", "T02": "stuck"})
+
+    def test_an_agent_has_the_step_its_label_names_or_else_the_only_one_under_way_it_said_the_last_word_of(self):
+        label = {"id": WORKER, "createdAt": ago(200), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T01"}}
+        first, last_word = ticket("T01", 300, status="working"), event("activity.add", 83, by=WORKER, id="A1", text="sanded", ticket="T01")
+        elsewhere = [first, event("run.start", 400, ws=OTHER, title="fence"), ticket("T02", 120, ws=OTHER, by=WORKER, status="working")]
+        for name, records, runs, working in (
+            ("signed it, another spoke last", [first, last_word], {"id": AGENT}, []),
+            ("spoke last", [first, last_word], {"id": WORKER}, ["T01"]),
+            ("the label is of the first board", elsewhere, label, ["T01"]),
+            ("another signs the labelled step later", [first, event("ticket.update", 83, by=HELPER, id="T01", stage="second coat")], label, ["T01"]),
+            ("no label", elsewhere, {"id": WORKER}, ["T02"]),
+            ("a second under way", [first, ticket("T02", 300, status="working")], {"id": AGENT}, []),
+            ("a second not begun", [first, ticket("T02", 300)], {"id": AGENT}, ["T01"]),
+            ("a second finished", [first, ticket("T02", 300, status="done")], {"id": AGENT}, ["T01"]),
+            ("a second paused behind it", [first, ticket("T02", 300, status="working", waitsFor="T01")], {"id": AGENT}, ["T01"]),
+            ("a second in a run that ended", [*elsewhere, event("run.finish", 90, ws=OTHER), last_word], {"id": WORKER}, ["T01"]),
+        ):
+            with self.subTest(name):
+                self.agents({**runs, "status": "running"}, {"id": WORKER if runs["id"] == AGENT else AGENT, "status": "idle"})
+                self.board(event("run.start", 400, title="paint"), *records)
+                self.assertEqual([step for step, (state, _) in self.since().items() if state == "working"], working)
+
+    def test_an_agent_whose_creation_time_cannot_be_read_has_no_step_and_all_else_stands(self):
+        self.board(event("run.start", 400, title="paint"), ticket("T01", 300, status="working"), ticket("T02", 5, status="working"))
+        for made, who, labels in ((made, *of) for made in ("broken", "2020-01-01T00:00:00") for of in (
+                (WORKER, {"paseo.parent-agent-id": AGENT, "ticket": "T01"}), (AGENT, {}), (AGENT, {"paseo.parent-agent-id": WORKER, "ticket": "T09"}))):
+            self.agents({"id": who, "name": "painter", "status": "running", "createdAt": made, "labels": labels})
+            read = self.read("--only", "boards")
+            self.assertEqual((self.states(read["boards"]["purposes"][0]), list(read["boards"]["agents"])), ({"T01": "stuck", "T02": "working"}, [who]))
+            self.assertEqual([who in line for line in read["failed"]], [True])
+
+    def test_a_label_names_the_step_of_one_folder_and_not_of_another_with_the_same_name(self):
+        trees = [self.home / side / "shed" for side in ("left", "right")]
+        for tree, by in zip(trees, (AGENT, HELPER)):
+            self.git("worktree", "add", "-q", "-b", tree.parent.name, str(tree))
+            self.board(event("run.start", 400, title=tree.parent.name), ticket("T01", 300, by=by, status="working"), folder=tree)
+        self.agents({"id": WORKER, "status": "running", "createdAt": ago(200), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T01"}})
+        self.assertEqual({p["folder"]: self.states(p) for p in self.boards()["purposes"]},
+                         {str(trees[0]): {"T01": "working"}, str(trees[1]): {"T01": "stuck"}})
+
+    def test_a_board_has_one_name_by_its_whole_folder_and_a_person_reads_the_folder(self):
+        trees = [self.home / side / "shed" for side in ("left", "right")]
+        for tree in trees:
+            self.git("worktree", "add", "-q", "-b", tree.parent.name, str(tree))
+            self.board(event("run.start", 90, title="own"), ticket("T01", 80), event("question.ask", 70, id="Q1", question="Which red?", ticket="T01"),
+                       event("run.start", 90, ws=OTHER, title="shared"), *(ticket(name, 80, "notes/%s.md" % page, ws=OTHER) for name, page in
+                                                                          (("T01", "a"), ("T02", "a"), ("T03", "b"))), folder=tree, tail="{broken\n")
+        read = self.read("--only", "boards")
+        boards = read["boards"]
+        own, shared = ({name_of(tree, ws) for tree in trees} for ws in (WS, OTHER))
+        self.assertEqual({p["id"] for p in boards["purposes"]}, own | {name + "/notes/a.md" for name in shared})
+        self.assertEqual({p["board"] for p in boards["purposes"]}, own | shared)
+        self.assertEqual({t["board"] for t in boards["tickets"]}, shared)
+        self.assertEqual({(q["board"], q["key"]) for q in boards["questions"]}, {(name, name + "#Q1") for name in own})
+        printed = subprocess.run([sys.executable, DE, "fleet", "progress", "--only", "boards", "--root", self.root], capture_output=True, text=True, env=self.env).stdout
+        for tree in trees:
+            self.assertEqual([str(tree) in line for line in read["failed"]].count(True), 1)
+            self.assertIn(str(tree), printed)
+            self.assertNotIn(name_of(tree).split(":")[0], printed + "".join(read["failed"]))
+
+    def test_an_agent_counts_as_the_maker_on_a_board_where_it_signed_any_event_of_the_run(self):
+        self.agents({"id": WORKER, "status": "running", "createdAt": ago(200), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T01"}})
+        start = lambda by: event("run.start", 400, by=by, title="paint")
+        step = ticket("T01", 300, by=HELPER, status="working")
+        for name, records, state in (
+            ("the start", [start(AGENT), step], "working"),
+            ("the ticker", [start(HELPER), step, event("ticker.set", 290, text="mixing paint")], "working"),
+            ("a question for the whole board", [start(HELPER), step, event("question.ask", 290, id="Q1", question="Which red?")], "working"),
+            ("an activity tied to nothing", [start(HELPER), step, event("activity.add", 290, id="A1", text="opened the shed")], "working"),
+            ("an earlier run alone", [event("run.start", 500, title="roof"), start(HELPER), step], "stuck"),
+            ("nothing", [start(HELPER), step], "stuck"),
+        ):
+            with self.subTest(name):
+                self.board(*records)
+                self.assertEqual(self.since()["T01"], (state, ago(300)))
+
+    def test_what_a_run_left_when_it_ended_neither_runs_nor_is_stuck(self):
+        self.agents({"id": AGENT, "status": "running"})
+        self.board(event("run.start", 90, title="paint"), ticket("T01", 80, status="done"), ticket("T02", 5, status="working"), ticket("T03", 80, status="blocked"),
+                   ticket("T04", 80, status="working", waitsFor="T03"), ticket("T05", 80), event("question.ask", 70, id="Q1", question="Which red?", ticket="T05"),
+                   event("run.finish", 2))
+        self.assertEqual(self.since(), {"T01": ("done", None), **{name: ("unfinished", ago(2)) for name in ("T02", "T03", "T04", "T05")}})
+
+    def test_what_is_reported_blocked_is_stuck_at_once_and_the_step_behind_it_says_so(self):
+        self.board(event("run.start", 90, title="paint"), ticket("T01", 80, status="working"), event("ticket.update", 9, id="T01", status="blocked"),
+                   event("ticket.update", 3, id="T01", stage="no paint"), ticket("T02", 80, waitsFor="T01"), ticket("T03", 80, waitsFor="T02"),
+                   ticket("T04", 5, status="working"), event("stuck.set", 2, id="S1", ticket="T04", text="no brush"))
+        self.assertEqual(self.since(), {"T01": ("stuck", ago(9)), "T02": ("queued", None), "T03": ("queued", None), "T04": ("stuck", ago(2))})
+        self.assertEqual([s["waits_for_stuck"] for s in self.boards()["purposes"][0]["steps"]], [False, True, False, False])
+
+    def test_a_step_that_began_and_waits_for_another_is_paused_whoever_runs(self):
+        steps = [ticket("T01", 80, status="working"), ticket("T02", 80, status="working", waitsFor="T01"), ticket("T03", 5, status="working", waitsFor="T02")]
+        self.agents({"id": AGENT, "status": "idle"}, {"id": WORKER, "status": "running", "createdAt": ago(4), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T02"}})
+        self.board(event("run.start", 90, title="paint"), *steps)
+        self.assertEqual(self.since(), {"T01": ("stuck", ago(80)), "T02": ("paused", ago(80)), "T03": ("paused", ago(5))})
+        self.assertEqual([(s["waits_for_id"], s["waits_for_stuck"]) for s in self.boards()["purposes"][0]["steps"]], [(None, False), ("T01", True), ("T02", False)])
+        for clears in (event("ticket.update", 1, id="T01", status="done"), event("ticket.update", 1, id="T02", waitsFor=None)):
+            self.board(event("run.start", 90, title="paint"), *steps, clears)
+            self.assertEqual(self.since()["T02"], ("working", ago(80)))
+
+    def test_nothing_waits_for_a_step_whose_card_is_closed(self):
+        self.card("dev", "roof", archived=True)
+        self.commit()
+        self.agents({"id": AGENT, "status": "idle"})
+        self.board(event("run.start", 90, title="roof"), ticket("T01", 80, "docs/dev/.spacedock-state/roof.md", status="working"),
+                   ticket("T02", 80, status="working", waitsFor="T01"))
+        self.assertEqual(self.since(), {"T01": ("done", None), "T02": ("stuck", ago(80))})
+
+    def test_a_silent_step_with_an_announced_time_ahead_is_neither_running_nor_stuck(self):
+        for minutes, state in ((-30, "announced"), (30, "stuck")):
+            self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), event("ticket.update", 300, id="T01", eta=ago(minutes)))
+            self.assertEqual(self.since(), {"T01": (state, ago(300))})
+
+    def test_an_announced_time_that_cannot_be_read_is_named_and_harms_no_other_step(self):
+        self.agents({"id": AGENT, "status": "idle"})
+        for eta in ("this evening", "2030-01-01T00:00:00"):
+            self.board(event("run.start", 900, title="paint"), ticket("T01", 300, status="working"), event("ticket.update", 200, id="T01", eta=eta),
+                       ticket("T02", 5, waitsFor="T01"))
+            self.assertEqual(self.since(), {"T01": ("stuck", ago(300)), "T02": ("queued", None)})
+            self.assertEqual(len(self.read("--only", "boards")["failed"]), 1)
 
     def test_merged_work_a_person_can_meet_is_untried_until_he_tried_it(self):
         walk = "## Scope\n\nWalk: user | he opens the door\n"
@@ -251,7 +398,7 @@ class FleetProgress(unittest.TestCase):
         self.card("plan", "shed")
         self.card("dev", "roof", plan="shed")
         (folder / "shed.md").write_text("---\nname: The shed\nwhy: \"it leaks\"\nsaid: 2026-01-02\nwhere: Q1\nserves: plan/shed\n---\n\n## Names\n\ndev/roof: The roof\nmain-fo: Main\n")
-        (folder / "paint.md").write_text("---\nname: Paint\nserves: plan/shed, dev/roof\nboard: project:%s\n---\n" % OTHER)
+        (folder / "paint.md").write_text("---\nname: Paint\nserves: plan/shed, dev/roof\nboard: %s\n---\n" % name_of(self.root, OTHER))
         (folder / "gate.md").write_text("---\nwhy: \"it squeaks\"\nserves: step T04\n---\n")
         at = "docs/dev/.spacedock-state/roof.md"
         self.board(event("run.start", 9, title="all"), ticket("T01", source=at), ticket("T02", source=at), ticket("T03", source="notes.md"), ticket("T04"),
@@ -259,7 +406,7 @@ class FleetProgress(unittest.TestCase):
         read = self.read("--only", "boards")
         said = {p["title"]: (p["name"], p["why"] and p["why"]["why"]) for p in read["boards"]["purposes"]}
         self.assertEqual(said, {"shed": ("The shed", '"it leaks"'), "paint": ("Paint", None), "unnamed": (None, None)})
-        self.assertEqual({p["title"]: p["same_as"] for p in read["boards"]["purposes"]}, {"shed": "project:" + OTHER, "paint": None, "unnamed": None})
+        self.assertEqual({p["title"]: p["same_as"] for p in read["boards"]["purposes"]}, {"shed": name_of(self.root, OTHER), "paint": None, "unnamed": None})
         self.assertEqual({p["title"]: p["pieces"] for p in read["boards"]["purposes"]}, {"shed": [], "paint": ["dev/roof"], "unnamed": []})
         self.assertEqual({t["id"]: t["why"] and t["why"]["why"] for t in read["boards"]["tickets"]}, {"T03": None, "T04": '"it squeaks"'})
         self.assertEqual((read["names"]["dev/roof"], read["names"]["main-fo"]), ("The roof", "Main"))
@@ -269,7 +416,7 @@ class FleetProgress(unittest.TestCase):
         folder.mkdir()
         self.board(event("run.start", 9, title="paint"), ticket("T01"))
         for more, printed in (("", '"it leaks"'), ("said: 2026-01-02\n", '"it leaks" (2026-01-02)'), ("said: 2026-01-02\nwhere: Q1\n", '"it leaks" (2026-01-02, Q1)')):
-            (folder / "shed.md").write_text("---\nwhy: \"it leaks\"\n%sserves: paint\nboard: project:%s\n---\n" % (more, WS))
+            (folder / "shed.md").write_text("---\nwhy: \"it leaks\"\n%sserves: paint\nboard: %s\n---\n" % (more, name_of(self.root)))
             done = subprocess.run([sys.executable, DE, "fleet", "progress", "--only", "boards", "--root", self.root], capture_output=True, text=True, env=self.env)
             self.assertIn("    why: %s\n" % printed, done.stdout)
 
@@ -286,6 +433,12 @@ class FleetProgress(unittest.TestCase):
             self.assertEqual((list(self.states(purpose)), [q["id"] for q in read["boards"]["questions"]]), (["T01"], ["Q1"]), line)
         self.board(*good, tail='{"v": 1, "type": "ticket.a')
         self.assertEqual(self.read("--only", "boards")["failed"], [], "still being written")
+
+    def test_a_refused_line_is_no_word_about_its_step(self):
+        self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), event("ticket.update", 5, id="T01", status=None))
+        read = self.read("--only", "boards")
+        purpose, = read["boards"]["purposes"]
+        self.assertEqual((len(read["failed"]), purpose["last"], self.since()), (1, ago(800), {"T01": ("stuck", ago(800))}))
 
     def test_no_record_that_is_not_utf_8_is_shown_with_other_letters(self):
         self.board(event("run.start", 90), ticket("T01"), ticket("T02"))
@@ -309,7 +462,7 @@ class FleetProgress(unittest.TestCase):
     def test_an_event_of_an_unknown_type_moves_nothing(self):
         self.board(event("run.start", 90), ticket("T01", 80, status="working"), event("cat.fed", 1))
         purpose, = self.boards()["purposes"]
-        self.assertEqual((purpose["last"], purpose["quiet_minutes"] is None), (ago(80), False))
+        self.assertEqual((purpose["last"], purpose["steps"][0]["state"]), (ago(80), "stuck"))
 
     def test_a_damaged_map_is_named_and_the_questions_are_still_read(self):
         page = self.root / "docs/plan/.spacedock-state/blueprint/map.json"

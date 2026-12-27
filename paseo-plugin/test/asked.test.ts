@@ -25,7 +25,7 @@ const purposeOf = (id: string, board: string, own_board: boolean) =>
       last: at(1),
       now: null,
     },
-    ...{ quiet_minutes: null, steps: [], activity: [], outputs: [], outcome: null, bet: null },
+    ...{ steps: [], activity: [], outputs: [], outcome: null, bet: null },
   });
 const ids = (rows: { id: string }[]) => rows.map(row => row.id);
 
@@ -41,9 +41,27 @@ test('a purpose gets the questions of its own board, or those its card leads to 
     purposes: [purposeOf('own', 'own', true), purposeOf('shared/plan/shed', 'shared', false)],
     tickets: [
       lone.parse({
-        ...{ id: 'T1', title: 'fence', state: 'working', stage: null, since: at(0), started: null, ended: null },
+        ...{
+          id: 'T1',
+          title: 'fence',
+          state: 'working',
+          state_since: null,
+          waits_for_stuck: false,
+          stage: null,
+          since: at(0),
+          started: null,
+          ended: null,
+        },
         ...{ note: null, estimate: 30, line: [], updated: at(0), by: agent, waits_for: null, percent: null, eta: null },
-        ...{ detail: null, card: null, stage_of_card: null, questions: ['shared#Q5'], activity: [], outputs: [] },
+        ...{
+          waits_for_id: null,
+          detail: null,
+          card: null,
+          stage_of_card: null,
+          questions: ['shared#Q5'],
+          activity: [],
+          outputs: [],
+        },
         ...{ board: 'shared', root: null, outcome: null, bet: null },
       }),
     ],

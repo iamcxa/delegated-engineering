@@ -1,5 +1,5 @@
 import type { Activity, Deliverable, Purpose, Question, Step, Work } from '../../shared/work.ts';
-import { everyUnit, isOver, lastOf, nameOf, quietFor, recent, toldOnce, whoOf, type Unit } from './model.ts';
+import { everyUnit, isOver, lastOf, leftAlone, nameOf, recent, stepsIn, toldOnce, whoOf, type Unit } from './model.ts';
 import type { Whose } from './whose.ts';
 import type { Word } from './words.ts';
 
@@ -16,8 +16,6 @@ export function placeOf(work: Work, whose: Whose | undefined, off: boolean, open
   if (mine && !off) return { kind: 'mine', whose: mine };
   return { kind: 'all', missing: whose?.kind === 'none' && !off, back: mine };
 }
-
-const stepsIn = (unit: Unit): Step[] => (unit.kind === 'purpose' ? unit.row.steps : [unit.row]);
 
 // Whether a question belongs to what the panel shows.
 export function belongsTo(place: Place): (question: Question) => boolean {
@@ -55,22 +53,35 @@ export function namedOf(work: Work, whose: Mine): Told {
 }
 
 // `lost`: it waits for his answer to an agent that is gone.
-export type State = 'moving' | 'quiet' | 'stuck' | 'his' | 'lost' | 'next' | 'old' | 'done';
+// `announced`: silent, with an announced time still ahead. `paused`: it began, and waits for another step.
+export type State = 'moving' | 'announced' | 'paused' | 'stuck' | 'his' | 'lost' | 'next' | 'old' | 'done';
 export type Piece = { unit: Unit; state: State; steps: Step[] };
+// Steps that began nothing or paused, behind one that waits for his answer: his answer moves them too.
+function behindHim(open: Step[], asks: Set<string>) {
+  const asked = open.filter(step => step.questions.some(key => asks.has(key)));
+  const leads = (step: Step, seen: Step[]): boolean => {
+    const first = open.find(({ id }) => id === step.waits_for_id);
+    return !!first && !seen.includes(first) && (asked.includes(first) || leads(first, [...seen, first]));
+  };
+  return (step: Step) =>
+    asked.includes(step) || (['queued', 'todo', 'paused'].includes(step.state) && leads(step, [step]));
+}
 function stateOf(work: Work, unit: Unit, asks: Set<string>, gone: Set<string>): State {
   if (isOver(unit.state)) return 'done';
   const open = stepsIn(unit).filter(step => !isOver(step.state));
-  const rest = open.filter(step => !step.questions.some(key => asks.has(key)));
+  const his = behindHim(open, asks);
+  const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
-  const fresh = recent(work, unit);
-  if (has('working') && fresh) return quietFor(unit.row) === null ? 'moving' : 'quiet';
-  if (has('stuck')) return 'stuck';
-  if (rest.length) return fresh ? 'next' : 'old';
+  if (has('working')) return 'moving';
+  if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
+  if (has('announced')) return 'announced';
+  if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
+  if (rest.length) return recent(work, unit) ? 'next' : 'old';
   return askedBy(open, asks).every(key => gone.has(key)) ? 'lost' : 'his';
 }
 
 // Every piece of work the panel shows, by what it does now, the newest move first. A step whose question stands in the
-// list above is his to move, so it neither moves nor is stuck. Work nobody touched for three days is not under way.
+// list above is his to move, so it neither moves nor is stuck. The state of each step is the record's; nothing here judges it again.
 export function piecesOf(work: Work, place: Place, asks: Set<string>, gone = new Set<string>()): Piece[] {
   const ids = place.kind === 'mine' ? [...place.whose.units.map(unit => unit.id), ...place.whose.over] : [];
   const units =
@@ -84,27 +95,41 @@ export function piecesOf(work: Work, place: Place, asks: Set<string>, gone = new
     .sort((a, b) => Date.parse(lastOf(b.unit)) - Date.parse(lastOf(a.unit)));
 }
 
-// What a piece of work under way says of its steps: the one that is stuck, the questions it asked him, the step that moved last, and how many
+// What a piece of work under way says of its steps: the one that is stuck longest and how many are, the questions it asked him, the step that moved last, and how many
 // others move. `asks`: the questions that stand in the list above.
 export function movesOf(steps: Step[], asks: Set<string>) {
   const open = steps.filter(step => !isOver(step.state));
-  const stuck = open.find(step => step.state === 'stuck');
+  const held = open
+    .filter(step => step.state === 'stuck')
+    .sort((a, b) => Date.parse(a.state_since ?? a.updated) - Date.parse(b.state_since ?? b.updated));
   const [newest, ...others] = open
     .filter(step => step.state === 'working' && !step.questions.some(key => asks.has(key)))
     .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-  return { stuck, asked: askedBy(open, asks), newest: newest as Step | undefined, others: others.length };
+  return {
+    stuck: held[0] as Step | undefined,
+    held: held.length,
+    asked: askedBy(open, asks),
+    newest: newest as Step | undefined,
+    others: others.length,
+  };
 }
 // The questions in the list above that these steps wait for.
 export const askedBy = (steps: Step[], asks: Set<string>) => [
   ...new Set(steps.flatMap(step => step.questions).filter(key => asks.has(key))),
 ];
 
-export const pressing: State[] = ['stuck', 'quiet', 'moving', 'his'];
-// The work under way as he reads it: what is stuck first, then what may have stopped, then what moves and what waits
-// for him.
-export const underWayOf = (pieces: Piece[]) => pressing.flatMap(state => pieces.filter(piece => piece.state === state));
+const pressing: State[] = ['stuck', 'moving', 'announced', 'paused', 'his'];
+const holdsStuck = ({ steps }: Piece) => steps.some(step => step.state === 'stuck');
+// The work under way as he reads it: what is stuck first, then what moves with a stuck step in it, then the rest that
+// moves and what waits for him.
+export const underWayOf = (pieces: Piece[]) =>
+  pressing.flatMap(state =>
+    pieces
+      .filter(piece => piece.state === state)
+      .sort((a, b) => (state === 'moving' ? Number(holdsStuck(b)) - Number(holdsStuck(a)) : 0)),
+  );
 
-const others: State[] = ['stuck', 'quiet', 'moving', 'his', 'lost', 'next', 'old', 'done'];
+const others: State[] = ['stuck', 'moving', 'announced', 'paused', 'his', 'lost', 'next', 'old', 'done'];
 // How many of these are in which state, for the line that says what does not stand above it.
 export const countedBy = (pieces: Piece[]) =>
   others.flatMap(state => {
@@ -112,13 +137,20 @@ export const countedBy = (pieces: Piece[]) =>
     return count ? [{ state, count }] : [];
   });
 
+// The first rows of a list, in its order. When anything runs, one of them does: what runs is seen without a press.
+export function firstOf<Kept>(rows: Kept[], count: number, runs: (row: Kept) => boolean): Kept[] {
+  const first = rows.slice(0, count);
+  const running = first.some(runs) ? undefined : rows.find(runs);
+  return running ? [...first.slice(0, -1), running] : first;
+}
+
 // The steps of a piece of work as he reads them: what is stuck, what asks him, what moves, what has not begun, and what
 // is done, the newest first.
 export function inTurn(steps: Step[]) {
   const over = steps.filter(step => isOver(step.state));
   const ended = ({ ended, updated }: Step) => Date.parse(ended ?? updated);
   return [
-    ...(['stuck', 'waiting', 'working', 'queued', 'todo'] as const).flatMap(state =>
+    ...(['stuck', 'waiting', 'working', 'announced', 'paused', 'queued', 'todo'] as const).flatMap(state =>
       steps.filter(step => step.state === state),
     ),
     ...over.sort((a, b) => ended(b) - ended(a)),

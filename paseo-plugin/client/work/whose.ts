@@ -42,7 +42,7 @@ export type Own = {
   hung: Set<string>;
 };
 
-const rank = ['waiting', 'stuck', 'working', 'todo', 'queued'];
+const rank = ['waiting', 'stuck', 'working', 'announced', 'paused', 'todo', 'queued'];
 export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
   const steps = placedSteps(work);
   const signed = steps.filter(({ step }) => step.by === id);

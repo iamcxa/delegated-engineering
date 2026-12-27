@@ -1,7 +1,7 @@
 import type { Step } from '../../shared/work.ts';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { servedBy } from './served.ts';
-import { clock, counted, isOver, lastOf, long, nameOf, quietFor, stepAt, unitWord, type Unit } from './model.ts';
+import { ago, clock, counted, isOver, lastOf, nameOf, overWord, stepAt, unitWord, whenOf, type Unit } from './model.ts';
 import { useScreen } from './parts.tsx';
 import { pieceAsPop, useDoing, useMover, usePieces } from './progress.tsx';
 import { Bar, StepRow, Why } from './purpose.tsx';
@@ -12,7 +12,7 @@ import { WaitingRow, useAsked } from './waiting-list.tsx';
 import type { Word } from './words.ts';
 import { Button } from './writing.tsx';
 
-const words: Record<Exclude<State, 'quiet' | 'done'>, Word> = {
+const words: Record<Exclude<State, 'announced' | 'paused' | 'done'>, Word> = {
   moving: 'working',
   stuck: 'stuck',
   his: 'waiting',
@@ -20,11 +20,19 @@ const words: Record<Exclude<State, 'quiet' | 'done'>, Word> = {
   next: 'todo',
   old: 'untouched',
 };
-function useStateBit({ unit, state }: Piece): Bit {
-  const { say } = useScreen();
-  const quiet = quietFor(unit.row);
-  if (state === 'quiet') return { text: say('quietForMay', { time: long(quiet ?? 0, say) }), tone: 'warning' };
-  if (state === 'done') return say(unit.state === 'skipped' ? 'notDoing' : 'done');
+function useStateBit({ unit, state, steps }: Piece): Bit {
+  const { say, work } = useScreen();
+  const { stuck } = movesOf(steps, new Set());
+  if (state === 'stuck' && stuck) {
+    const time = ago(stuck.state_since ?? stuck.updated, work.at, say);
+    return { text: say('stuckFor', { time }), tone: 'danger' };
+  }
+  if (state === 'announced') {
+    const eta = steps.find(step => step.state === 'announced')?.eta;
+    return say('announced', { time: clock(eta ?? lastOf(unit)) });
+  }
+  if (state === 'paused') return say('paused', { name: steps.find(step => step.state === 'paused')?.waits_for ?? '' });
+  if (state === 'done') return say(overWord(unit));
   if (state === 'next') return say(unitWord(unit));
   const tone = { stuck: 'danger', his: 'warning', lost: 'warning' } as const;
   return { text: say(words[state]), tone: tone[state as 'stuck'] ?? 'muted' };
@@ -89,7 +97,7 @@ export function WorkView({ whole }: { whole: Unit }) {
       bits={[
         state,
         unit.kind === 'purpose' && say('stepsOfDone', { all, done }),
-        say('lastMove', { time: clock(lastOf(unit)) }),
+        say('lastMove', { time: whenOf(lastOf(unit), work.at, say) }),
       ]}
       foot={
         <FootBar
@@ -104,7 +112,7 @@ export function WorkView({ whole }: { whole: Unit }) {
         </FootBar>
       }
     >
-      {unit.kind === 'purpose' && all > 1 && <Bar steps={steps} quiet={piece.state === 'quiet'} below={10} />}
+      {unit.kind === 'purpose' && all > 1 && <Bar steps={steps} below={10} />}
       {unit.kind === 'purpose' && stuck && <Fact label={say('stuck')}>{[nameOf(stuck), mover(stuck)].join('　')}</Fact>}
       {unit.kind === 'purpose' && !isOver(unit.state) && <Fact label={say('nowDoing')}>{what ?? say('noDoing')}</Fact>}
       <Fact label={say('whyTitle')}>

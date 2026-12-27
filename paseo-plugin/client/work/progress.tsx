@@ -5,19 +5,32 @@ import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { Close, FootBar, PopView } from './frame.tsx';
-import { clock, counted, isActive, isOver, lately, lastOf, nameOf, ring, stageName } from './model.ts';
+import {
+  clock,
+  counted,
+  isActive,
+  isOver,
+  lastDoing,
+  lastOf,
+  nameOf,
+  ago,
+  overWord,
+  ring,
+  stageName,
+  whoOf,
+} from './model.ts';
 import { Words, faded, his, useScreen, type Pop, type Tone } from './parts.tsx';
+import { Pulse } from './pulse.tsx';
 import { AllLine, Empty, Group, Row, type Bit } from './rows.tsx';
-import { askedBy, countedBy, movesOf, piecesOf, pressing, underWayOf, type Piece, type State } from './view.ts';
+import { askedBy, countedBy, firstOf, movesOf, piecesOf, underWayOf, type Piece, type State } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import type { Word } from './words.ts';
 
-// The one colour of what is under way: light, unless it is stuck, may have stopped, or waits for him.
+// The one colour of what is under way: light, unless it is stuck or waits for him.
 export function useEdge() {
   const { colors } = useScreen();
   return (state: State) =>
-    ({ stuck: colors.statusDanger, quiet: colors.statusWarning, his: his.fill, lost: his.fill })[state as 'stuck'] ??
-    faded(colors.foreground, 'd0');
+    ({ stuck: colors.statusDanger, his: his.fill, lost: his.fill })[state as 'stuck'] ?? faded(colors.foreground, 'd0');
 }
 
 // How far it is, as a circle and in numbers.
@@ -45,28 +58,32 @@ export function useIds() {
   const { work } = useScreen();
   return (keys: string[]) => keys.map(key => work.boards.questions.find(row => row.key === key)?.id ?? '').join('、');
 }
-// Who or what moves a stuck step: the step it waits for, else the words of its stage, as written.
+// Who or what moves a stuck step: the step it waits for, else the one who wrote it last; with the words of its stage.
 export function useMover() {
-  const { say } = useScreen();
-  return ({ waits_for, stage }: Step) => {
-    if (waits_for) return say('behind', { name: waits_for });
-    return stage ? say('stageSaid', { stage }) : say('noMover');
+  const { chinese, say, work } = useScreen();
+  return ({ by, waits_for, stage }: Step) => {
+    const name = whoOf(work, by);
+    const who = name ? say('moverIs', { name }) : say(by ? 'moverGone' : 'noMover');
+    const said = stage && say('stageSaid', { stage: stageName(stage, chinese) });
+    return [waits_for ? say('behind', { name: waits_for }) : who, said].filter(Boolean).join(' · ');
   };
 }
 // What is done on it now, in the words of the one who does it.
 export function useDoing() {
   const { chinese, say } = useScreen();
   return ({ unit, steps }: Piece, asks: Set<string>) => {
-    const { newest } = movesOf(steps, asks);
-    const stage = newest?.stage ? stageName(newest.stage, chinese) : undefined;
+    const { newest, stuck } = movesOf(steps, asks);
+    const at = newest ?? stuck;
+    const stage = at?.stage ? stageName(at.stage, chinese) : undefined;
     const now = unit.kind === 'purpose' ? unit.row.now?.text : undefined;
-    return lately(unit.row, stage ?? now ?? (newest && nameOf(newest)), say);
+    const what = stage ?? now ?? (at && nameOf(at));
+    return newest ? what : lastDoing(what, say);
   };
 }
 
 // The small line of a piece of work: its state, and what goes with that.
 export function usePieceBits() {
-  const { chinese, say } = useScreen();
+  const { chinese, say, work } = useScreen();
   const { asks } = useAsked();
   const [idsOf, mover, doing, next] = [useIds(), useMover(), useDoing(), useNext()];
   const loud = (word: Word, tone: Tone, args?: Record<string, string>): Bit => ({ text: say(word, args), tone });
@@ -75,20 +92,33 @@ export function usePieceBits() {
     const asked = askedBy(steps, asks);
     const waits = asked.length > 0 && loud('waitsForAnswer', 'warning', { id: idsOf(asked) });
     const [taken] = steps.flatMap(step => next(step) ?? []);
-    const { stuck } = movesOf(steps, asks);
+    const { stuck, held } = movesOf(steps, asks);
+    const time = stuck && ago(stuck.state_since ?? stuck.updated, work.at, say);
+    const paused = steps.find(step => step.state === 'paused');
+    const announced = steps.find(step => step.state === 'announced');
     const [first] = steps.filter(step => !isOver(step.state));
     const ahead = first?.waits_for
       ? say('nextAfter', { name: first.waits_for })
       : first?.stage && stageName(first.stage, chinese);
     return {
-      stuck: () => [loud('stuck', 'danger'), stuck && mover(stuck), waits],
-      quiet: () => [loud('quiet', 'warning'), waits, doing(piece, asks)],
-      moving: () => [say('working'), waits, doing(piece, asks) ?? say('noStage')],
+      stuck: () => [time && loud('stuckFor', 'danger', { time }), stuck && mover(stuck), waits],
+      moving: () => [
+        say('working'),
+        time && loud('stuckIn', 'danger', { count: String(held), time }),
+        waits,
+        doing(piece, asks) ?? say('noStage'),
+      ],
+      announced: () => [say('announced', { time: clock(announced?.eta ?? lastOf(unit)) }), waits],
+      paused: () => [
+        say('paused', { name: paused?.waits_for ?? '' }),
+        paused?.waits_for_stuck && loud('thatIsStuck', 'danger'),
+        waits,
+      ],
       his: () => (taken ? [say('youAnswered'), say('nextIs', { name: taken })] : [waits]),
       lost: () => [waits, say('askedGone')],
       next: () => [say('todo'), ahead],
       old: () => [say('untouched'), say('lastMove', { time: clock(lastOf(unit)) })],
-      done: () => [say(unit.state === 'skipped' ? 'notDoing' : 'done'), clock(lastOf(unit))],
+      done: () => [say(overWord(unit)), clock(lastOf(unit))],
     }[state]();
   };
 }
@@ -102,6 +132,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
       testID={`work-unit-${unit.id}`}
       title={nameOf(unit.row)}
       bits={bits}
+      mark={state === 'moving' ? <Pulse state="working" /> : state === 'stuck' && <Pulse state="stuck" />}
       trail={unit.kind === 'purpose' && steps.length > 1 && <Ring steps={steps} state={state} />}
       pop={pieceAsPop(piece)}
     />
@@ -118,7 +149,8 @@ export function usePieces() {
 
 const counts: Record<State, Word> = {
   moving: 'countMoving',
-  quiet: 'countQuiet',
+  announced: 'countAnnounced',
+  paused: 'countPaused',
   stuck: 'countStuck',
   his: 'countHis',
   lost: 'countLost',
@@ -132,10 +164,9 @@ export function WorksView() {
   const { say } = useScreen();
   const { pieces, now } = usePieces();
   const of = (state: State) => pieces.filter(piece => piece.state === state);
-  const quiet = of('quiet').length;
   return (
     <PopView
-      title={say(quiet ? 'worksNowQuiet' : 'worksNow', { count: now.length })}
+      title={say('worksNow', { count: now.length })}
       bits={(['next', 'old', 'done'] as const).map(state => {
         const count = of(state).length;
         return count > 0 && say(counts[state], { count });
@@ -167,10 +198,12 @@ export function ProgressCard() {
   const { say, wide } = useScreen();
   const { pieces, now } = usePieces();
   const of = (state: State) => pieces.filter(piece => piece.state === state).length;
-  const [quiet, over] = [of('quiet'), of('done')];
+  const over = of('done');
   const allDone = pieces.length > 0 && over === pieces.length;
-  const shown = allDone ? pieces.slice(0, 1) : now.slice(0, wide ? 5 : 3);
-  const rest = now.length > shown.length ? now.slice(shown.length) : pieces.filter(piece => !shown.includes(piece));
+  const shown = allDone ? pieces.slice(0, 1) : firstOf(now, wide ? 5 : 3, piece => piece.state === 'moving');
+  const rest = pieces.filter(
+    piece => !shown.includes(piece) && (now.length === shown.length || now.includes(piece) || piece.state === 'old'),
+  );
   const count = now.length > shown.length ? now.length : pieces.length;
   const numbers: [number, string][] = allDone
     ? [[over, say('doneWorks')]]
@@ -180,16 +213,11 @@ export function ProgressCard() {
           of(state) ? [[of(state), say(state === 'stuck' ? 'stuckWorks' : 'hisWorks')]] : [],
         ),
       ];
-  const unsaid = countedBy(rest).filter(({ state }) => !pressing.includes(state));
+  const unsaid = countedBy(rest).filter(({ state }) => !['stuck', 'moving', 'his'].includes(state));
   const said = unsaid.map(part => say(counts[part.state], { count: part.count }));
   return (
     <Card testID="work-progress">
       <Head name={say('progress')} numbers={numbers} none={pieces.length ? undefined : say('noWork')} />
-      {quiet > 0 && (
-        <Words testID="work-quiet" as="note" tone="warning" style={{ lineHeight: 18, paddingBottom: 3 }}>
-          {say('quietWorks', { count: quiet })}
-        </Words>
-      )}
       {rowsOf(shown)}
       {pieces.length > 0 && !shown.length && <Empty text={say('calm')} />}
       {rest.length > 0 && (

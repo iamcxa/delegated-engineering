@@ -203,18 +203,20 @@ def place(of, cells, parent):
     return {"outcome": None, "bet": None}
 
 
-def read_people(w, ids, failed):
-    """(agent ID -> its name, seat and workspace, every agent's labels that name work and the agent that made it, the IDs
-    that are at work: running, or with a running worker of their own), from one `paseo ls`; all empty when Paseo does not say."""
+def open_agents(w, failed):
+    """Every open agent by its ID; none when Paseo does not say."""
     try:
-        agents = {key: a for key, a in read_agents(w, ["--background"], failed).items() if not a.get("archivedAt")}
+        return {key: a for key, a in read_agents(w, ["--background"], failed).items() if not a.get("archivedAt")}
     except Exception:
-        agents = {}
+        return {}
+
+
+def people_of(agents, ids):
+    """(agent ID -> its name, seat and workspace; every agent's labels that name work and the agent that made it)."""
     people = {key: {"name": a.get("name"), "seat": a["labels"].get("seat"), "workspaceId": a.get("workspaceId")} for key, a in agents.items() if key in ids}
     made = {key: {"name": a.get("name"), "created": a.get("createdAt"), "parent": a["labels"].get("paseo.parent-agent-id"),
                   "task": a["labels"].get("task"), "ticket": a["labels"].get("ticket")} for key, a in agents.items()}
-    running = {key for key, a in agents.items() if a.get("status") == "running"}
-    return people, made, running | {made[key]["parent"] for key in running}
+    return people, made
 
 
 def collect(w, root, plugin_root, only, now):
@@ -232,17 +234,15 @@ def collect(w, root, plugin_root, only, now):
         return place(card["cells"] if card else [thing], cells, parent)
 
     if only != "work":
-        boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now)
+        agents = open_agents(w, failed)
+        boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents)
         failed += boards.pop("failed")
         for row in boards["purposes"] + boards["tickets"] + boards["questions"]:
             named = row.get("card") or row.get("root") or ""
             row.update(place_of(named))
         steps = [step for row in boards["purposes"] for step in row["steps"]]
         ids = {row["by"] for row in boards["purposes"] + steps + boards["tickets"] + boards["questions"] if row["by"]}
-        boards["people"], boards["agents"], at_work = read_people(w, ids, failed)
-        for row in boards["purposes"]:
-            if at_work & {row["by"], *(step["by"] for step in row["steps"])} - {None}:
-                row["quiet_minutes"] = None
+        boards["people"], boards["agents"] = people_of(agents, ids)
     if only != "boards":
         history, stages = read_history(root, plugin_root)
         rows = dict(each(((key, key) for key in cards), lambda key: (key, piece(key, cards[key], history.get(key, []), stages.get(key[0], []), now)), failed))
@@ -263,7 +263,8 @@ def render(data):
     lines = ["%s at %s" % (Path(data["root"]).name, data["at"])]
     if data["boards"]:
         for p in data["boards"]["purposes"]:
-            lines.append("%s steps  %s  (%s)" % (count(p["steps"]), p["name"] or p["title"], p["id"]))
+            of = [p["folder"], p["workspace"], None if p["own_board"] else p["card"] or p["source"]]
+            lines.append("%s steps  %s  (%s)" % (count(p["steps"]), p["name"] or p["title"], ", ".join(part for part in of if part)))
             why, *told = [p["why"][part] for part in ("why", "said", "where") if p["why"][part]] if p["why"] else ["not recorded"]
             lines.append("    why: " + why + (" (%s)" % ", ".join(told) if told else ""))
             lines += ["    %-8s %s %s%s" % (s["state"], s["id"], s["title"], "  [%s]" % s["stage"] if s["stage"] else "")

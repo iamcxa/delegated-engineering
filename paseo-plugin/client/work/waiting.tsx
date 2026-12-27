@@ -10,7 +10,7 @@ import { Grounds, StepFact } from './grounds.tsx';
 import { ago, answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
-import { isAnswered, type Reach } from './reach.ts';
+import { isAnswered, isUnknown, type Reach } from './reach.ts';
 import { Folded, Small } from './rows.tsx';
 import { Undo } from './undo.tsx';
 import { useAsker, useRound } from './waiting-list.tsx';
@@ -54,11 +54,13 @@ function Copy({ text }: { text: string }) {
 
 const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\n');
 
-// What he wrote for a question that stopped waiting before he sent it, or before it went out (`held`).
+// What he wrote for a question that stopped waiting before he sent it, or before it went out (`held`). The host keeps
+// the draft of a press until it has the answer, so while that is not known the draft tells nothing.
 export function Unsent({ question, held }: { question: Question; held?: Given }) {
   const { say } = useScreen();
+  const { reach } = useReach()(question);
   const text = [held && textIn(held), useAnswering().draftOf(question)].filter(Boolean).join('\n');
-  if (!text.trim()) return null;
+  if (!text.trim() || isUnknown(reach)) return null;
   return (
     <View testID="work-unsent" style={{ marginBottom: 12 }}>
       <Status text={say('unsent')} loud>
@@ -142,6 +144,12 @@ export function Unsure({ given }: { given: Given }) {
   );
 }
 
+// He pressed, and the host has not said yet whether it holds the answer.
+export function NotKnown({ reach }: { reach: Reach }) {
+  const { say } = useScreen();
+  return isUnknown(reach) && <Status text={say(reach)} loud={reach === 'unheard'} />;
+}
+
 function After({ question, given, reach }: { question: Question; given: Given; reach: Reach }) {
   const { say, work, colors } = useScreen();
   const name = whoOf(work, given.to ?? question.by) ?? say('anAgent');
@@ -161,8 +169,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
             </Words>
           ),
       )}
-      {reach === 'taking' && <Status text={say('taking')} />}
-      {reach === 'unheard' && <Status text={say('unheard')} loud />}
+      <NotKnown reach={reach} />
       {reach === 'held' && <Held given={given} />}
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
       {given.unsure && <Unsure given={given} />}

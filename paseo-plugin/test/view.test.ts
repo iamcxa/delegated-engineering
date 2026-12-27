@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   belongsTo,
   countedBy,
+  firstOf,
   homeOf,
   inTurn,
   madeIn,
@@ -12,7 +13,7 @@ import {
   placeOf,
   underWayOf,
 } from '../client/work/view.ts';
-import { lately, whoOf } from '../client/work/model.ts';
+import { clock, everyUnit, lastDoing, overWord, whenOf, whoOf } from '../client/work/model.ts';
 import { inOrder, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question, Step, Work } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -108,41 +109,73 @@ test('work is told by what it does now: moving, stuck, not begun, left alone, or
     Object.fromEntries(piecesOf(work, { kind: 'all', missing: false }, new Set()).map(row => [row.unit.id, row.state]));
   const purposes = [
     purposeOf('moves', [signed('working', 'T01'), signed('stuck', 'T02')], last),
-    purposeOf('stuck', [signed('stuck', 'T01'), signed('todo', 'T02')], { last: at(0) }),
+    purposeOf('stuck', [signed('stuck', 'T01', { state_since: at(61) }), signed('todo', 'T02')], { last: at(61) }),
+    purposeOf('long', [signed('stuck', 'T01'), signed('todo', 'T02')], { last: at(0) }),
+    purposeOf('word', [signed('stuck', 'T01', { state_since: at(day) }), signed('todo', 'T02')], { last: at(0) }),
     purposeOf('next', [signed('queued', 'T01')], last),
-    purposeOf('left', [signed('working', 'T01')], { last: at(0) }),
+    purposeOf('left', [signed('todo', 'T01')], { last: at(0) }),
     purposeOf('over', [signed('done', 'T01')], last),
-    purposeOf('closed', [signed('todo', 'T01')], { ...last, finished: at(1) }),
+    purposeOf('closed', [signed('unfinished', 'T01')], { ...last, finished: at(1) }),
     purposeOf('empty', [], last),
   ];
-  assert.deepEqual(states(workOf({ purposes, tickets: [loneOf('T9', 'skipped')] }, { at: at(day * 3 + 60) })), {
-    ...{ moves: 'moving', stuck: 'stuck', next: 'next', left: 'old', over: 'done', closed: 'done' },
+  const work = workOf({ purposes, tickets: [loneOf('T9', 'skipped')] }, { at: at(day * 3 + 60) });
+  assert.deepEqual(everyUnit(work).slice(-4).map(overWord), ['done', 'unfinished', 'done', 'notDoing']);
+  assert.deepEqual(states(work), {
+    ...{ moves: 'moving', stuck: 'stuck', long: 'old', word: 'stuck', next: 'next', left: 'old' },
+    ...{ over: 'done', closed: 'done' },
     'shared#T9': 'done',
   });
 });
 
-test('stuck work stands first, then what may have stopped, then the rest, and what does not show is counted', () => {
+test('stuck work stands first, then what moves with a stuck step in it, then the rest, and what does not show is counted', () => {
   const people = { [agent]: { name: 'first officer', seat: null }, [worker]: { name: 'painter', seat: null } };
   const day = 24 * 60;
   const last = (minute: number) => ({ last: at(day * 4 + minute) });
   const purposes = [
     purposeOf('new', [signed('working', 'T01')], { by: agent, ...last(4) }),
-    purposeOf('silent', [signed('working', 'T01')], { by: worker, quiet_minutes: 21, ...last(3) }),
+    purposeOf('partly', [signed('working', 'T01'), signed('stuck', 'T02')], { by: worker, ...last(3) }),
+    purposeOf('promised', [signed('announced', 'T01')], { by: worker, last: at(0) }),
     purposeOf('stuck', [signed('stuck', 'T01')], { by: worker, ...last(1) }),
     purposeOf('asks', [signed('waiting', 'T01', { questions: ['shed#Q1'] })], { by: agent, ...last(2) }),
-    purposeOf('left', [signed('working', 'T01')], { by: agent, last: at(0), quiet_minutes: 5000 }),
+    purposeOf('paused', [signed('paused', 'T01')], { by: agent, ...last(0) }),
+    purposeOf('left', [signed('todo', 'T01')], { by: agent, last: at(0) }),
   ];
   const work = workOf({ purposes, people }, { at: at(day * 4 + 5) });
   const pieces = piecesOf(work, { kind: 'all', missing: false }, new Set(['shed#Q1']));
   const ids = (rows: typeof pieces) => rows.map(({ unit }) => unit.id);
-  assert.deepEqual(ids(underWayOf(pieces)), ['stuck', 'silent', 'new', 'asks']);
+  assert.deepEqual(ids(underWayOf(pieces)), ['stuck', 'partly', 'new', 'promised', 'paused', 'asks']);
   assert.deepEqual(countedBy(pieces.filter(({ unit }) => unit.id !== 'stuck')), [
-    { state: 'quiet', count: 1 },
-    { state: 'moving', count: 1 },
+    { state: 'moving', count: 2 },
+    { state: 'announced', count: 1 },
+    { state: 'paused', count: 1 },
     { state: 'his', count: 1 },
     { state: 'old', count: 1 },
   ]);
-  assert.deepEqual(ids(pieces.filter(({ state }) => state === 'moving')), ['new']);
+});
+
+test('work left with nothing but his answer and what stands behind it is his to move', () => {
+  const asks = signed('waiting', 'T01', { title: 'pick a red', questions: ['shed#Q1'] });
+  const behind = signed('queued', 'T02', { title: 'paint', waits_for_id: 'T01' });
+  const last = signed('paused', 'T03', { title: 'dry', waits_for_id: 'T02' });
+  const state = (...steps: Step[]) =>
+    piecesOf(workOf({ purposes: [purposeOf('shed', steps)] }), { kind: 'all', missing: false }, new Set(['shed#Q1']))[0]
+      .state;
+  assert.equal(state(asks, behind, last), 'his');
+  assert.equal(state(asks, behind, signed('todo', 'T04')), 'next');
+  assert.equal(state(asks, signed('stuck', 'T02', { waits_for_id: 'T01' })), 'stuck');
+  const namesake = signed('todo', 'T04', { title: 'pick a red' });
+  assert.equal(state(asks, namesake, signed('paused', 'T05', { waits_for_id: 'T04' })), 'paused');
+  const ring = [signed('queued', 'T06', { waits_for_id: 'T07' }), signed('queued', 'T07', { waits_for_id: 'T06' })];
+  assert.equal(state(asks, ...ring), 'next');
+});
+
+test('of the first rows one runs when anything does, and the order stays', () => {
+  const runs = (row: string) => row.startsWith('run');
+  const first = (...rows: string[]) => firstOf(rows, 3, runs);
+  assert.deepEqual(first('stuck1', 'stuck2', 'stuck3', 'run1', 'run2'), ['stuck1', 'stuck2', 'run1']);
+  assert.deepEqual(first('stuck1', 'run1', 'run2', 'run3'), ['stuck1', 'run1', 'run2']);
+  assert.deepEqual(first('stuck1', 'stuck2', 'stuck3', 'asks'), ['stuck1', 'stuck2', 'stuck3']);
+  assert.deepEqual(first('run1'), ['run1']);
 });
 
 test('work that waits for an agent that is gone alone is not his to move, and with another question it is', () => {
@@ -168,11 +201,17 @@ test('the steps of a piece of work begin with what is stuck and end with what wa
   );
 });
 
-test('what work that may have stopped was doing is told as past', () => {
-  const said = (quiet_minutes: number | null, what?: string) =>
-    lately(purposeOf('p', [stepOf('working')], { quiet_minutes }), what, (word, args) => `${word} ${args?.what}`);
-  assert.deepEqual([said(null, '正在畫圖'), said(21, '正在畫圖')], ['正在畫圖', 'lastDoing 畫圖']);
-  assert.deepEqual([said(21, '畫圖'), said(21)], ['lastDoing 畫圖', undefined]);
+test('what nobody is at any more is told as past', () => {
+  const said = (what?: string) => lastDoing(what, (word, args) => `${word} ${args?.what}`);
+  assert.deepEqual([said('正在畫圖'), said('畫圖'), said()], ['lastDoing 畫圖', 'lastDoing 畫圖', undefined]);
+});
+
+test('a time is told as how long ago until it is seven days old', () => {
+  const day = 24 * 60;
+  const told = (minutes: number) =>
+    whenOf(at(0), at(minutes), (word, args) => [word, args?.count ?? args?.time].join(' '));
+  assert.deepEqual([told(0), told(12), told(200)], ['justNow ', 'ago minutes 12', 'ago hours 3']);
+  assert.deepEqual([told(7 * day - 1), told(7 * day)], ['ago days 6', clock(at(0))]);
 });
 
 test('a name written for one agent stands before its seat and its own title', () => {
@@ -188,11 +227,12 @@ test('work with several steps under way says what is stuck, what waits for him, 
     signed('working', 'T01', { updated: at(1) }),
     signed('working', 'T02', { updated: at(9) }),
     signed('waiting', 'T03', { questions: ['shed#Q1', 'shed#Q2'] }),
-    signed('stuck', 'T04'),
+    signed('stuck', 'T04', { state_since: at(8) }),
+    signed('stuck', 'T06', { state_since: at(3) }),
     signed('done', 'T05', { questions: ['shed#Q3'] }),
   ];
-  const { stuck, asked, newest, others } = movesOf(steps, new Set(['shed#Q1', 'shed#Q3']));
-  assert.deepEqual([stuck?.id, asked, newest?.id, others], ['T04', ['shed#Q1'], 'T02', 1]);
+  const { stuck, held, asked, newest, others } = movesOf(steps, new Set(['shed#Q1', 'shed#Q3']));
+  assert.deepEqual([stuck?.id, held, asked, newest?.id, others], ['T06', 2, ['shed#Q1'], 'T02', 1]);
 });
 
 test('one open piece of work with steps of its own fills the panel', () => {
