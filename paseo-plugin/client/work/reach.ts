@@ -29,6 +29,7 @@ export function reachOf(question: Question, given: Given | undefined, there: boo
 export const reachIn = ({ boards }: Work, question: Question, given?: Given) =>
   reachOf(question, given, hasReader(boards.people, question, given?.to));
 
+export const isUnknown = (reach: Reach) => reach === 'taking' || reach === 'unheard';
 export const isAnswered = (reach: Reach) => reach !== 'open' && reach !== 'failed';
 // Whether a question's pop-up is about his answer: he can give one, or one from here is on its way. `going`: it stands
 // among those he goes through now, so how far his answer got comes before the record of it.

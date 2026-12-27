@@ -158,6 +158,7 @@ test('an answered question shows what he sent beside what the agent noted, when 
     });
     const { AskedView } = (await compiled('question.tsx', {
       ...{ react: { useEffect: () => {} }, 'react/jsx-runtime': jsx, './parts.tsx': parts, './model.ts': model },
+      './reach.ts': reaches,
       './answering.tsx': {
         useReach: () => reachOf,
         useOwnWords: () => () => (reachOf().reach === 'received' ? said : undefined),
@@ -179,9 +180,15 @@ function partsOf(node: unknown): string[] {
   return [props?.testID ?? [], props?.children ?? [], props?.foot ?? []].flat().flatMap(partsOf);
 }
 // What stands in a question's pop-up, with the names of the parts he can press or write in.
-async function popUpOf(view: 'AskedView' | 'WaitingView', row: Question, given?: Given, draft = '') {
+async function popUpOf(
+  view: 'AskedView' | 'WaitingView',
+  row: Question,
+  given?: Given,
+  draft = '',
+  pressed?: reaches.Reach,
+) {
   const work = workOf({ questions: [row], people: { [agent]: { name: null, seat: null } } });
-  const reach = reachIn(work, row, given);
+  const reach = pressed ?? reachIn(work, row, given);
   const nothing = () => null;
   const shared = {
     react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
@@ -257,6 +264,22 @@ test('it still says so, with the way to copy them, beside an answer that came on
     const sure = await popUpOf(view, row, sentHere('sent'));
     for (const part of ['unsure', 'work-copy']) assert.ok(!sure.includes(part), part);
   }
+});
+
+test('a press nobody knows about yet shows with its words, wherever the question is opened, beside another answer', async () => {
+  const row = question({ waits: false, options: [], answer: { choice: null, words: 'Light', by: agent, at: at(5) } });
+  const press = sentHere('held', { said: 'Dark', choice: 'A', words: 'but matt' });
+  for (const reach of ['taking', 'unheard'] as const) {
+    for (const view of ['AskedView', 'WaitingView'] as const) {
+      const shown = await popUpOf(view, row, press, 'but matt', reach);
+      assert.ok(!shown.includes('unsent'), `${view} says that it did not go out`);
+      for (const part of ['youSent', 'Dark', 'but matt', reach]) assert.ok(shown.includes(part), `${view} ${part}`);
+    }
+    assert.ok((await popUpOf('AskedView', row, press, '', reach)).includes('Light'));
+  }
+  const known = await popUpOf('AskedView', row, press, 'but matt');
+  assert.ok(known.includes('unsent'));
+  for (const part of ['youSent', 'Dark', 'taking', 'unheard']) assert.ok(!known.includes(part), part);
 });
 
 type Line = { type: (props: object) => unknown; props: { given: object; question: Question; more: number } };
