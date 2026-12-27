@@ -264,7 +264,8 @@ def render(data):
     if data["boards"]:
         for p in data["boards"]["purposes"]:
             lines.append("%s steps  %s  (%s)" % (count(p["steps"]), p["name"] or p["title"], p["id"]))
-            lines.append("    why: " + ("%(why)s (%(said)s, %(where)s)" % p["why"] if p["why"] else "not recorded"))
+            why, *told = [p["why"][part] for part in ("why", "said", "where") if p["why"][part]] if p["why"] else ["not recorded"]
+            lines.append("    why: " + why + (" (%s)" % ", ".join(told) if told else ""))
             lines += ["    %-8s %s %s%s" % (s["state"], s["id"], s["title"], "  [%s]" % s["stage"] if s["stage"] else "")
                       for s in p["steps"] if s["state"] not in ("done", "skipped")]
         lines += ["steps not recorded  %-8s %s %s%s" % (t["state"], t["id"], t["title"], "  [%s]" % t["stage"] if t["stage"] else "")

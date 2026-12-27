@@ -264,6 +264,15 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual({t["id"]: t["why"] and t["why"]["why"] for t in read["boards"]["tickets"]}, {"T03": None, "T04": '"it squeaks"'})
         self.assertEqual((read["names"]["dev/roof"], read["names"]["main-fo"]), ("The roof", "Main"))
 
+    def test_a_why_without_date_or_place_is_printed_alone(self):
+        folder = self.root / "docs/plan/.spacedock-state/purposes"
+        folder.mkdir()
+        self.board(event("run.start", 9, title="paint"), ticket("T01"))
+        for more, printed in (("", '"it leaks"'), ("said: 2026-01-02\n", '"it leaks" (2026-01-02)'), ("said: 2026-01-02\nwhere: Q1\n", '"it leaks" (2026-01-02, Q1)')):
+            (folder / "shed.md").write_text("---\nwhy: \"it leaks\"\n%sserves: paint\nboard: project:%s\n---\n" % (more, WS))
+            done = subprocess.run([sys.executable, DE, "fleet", "progress", "--only", "boards", "--root", self.root], capture_output=True, text=True, env=self.env)
+            self.assertIn("    why: %s\n" % printed, done.stdout)
+
     def test_a_line_it_cannot_use_is_named_and_the_rest_is_read(self):
         good = [event("run.start", 90, title="Paint the shed"), ticket("T01", 80, status="working")]
         bad = ["{truncated", json.dumps([]), json.dumps(event("ticket.add")), json.dumps(event("ticket.add", id="T09", source="a page")),

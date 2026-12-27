@@ -108,6 +108,12 @@ class FleetDiscussion(unittest.TestCase):
         done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--root", self.root], capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_an_agent_without_a_name_is_printed_by_its_id(self):
+        self.agents({"id": PAINTER, "name": None, "cwd": str(self.root)})
+        self.keep(entry("one", 1))
+        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--root", self.root], capture_output=True, text=True, env=self.env)
+        self.assertIn("%s: words of one\n" % PAINTER, done.stdout)
+
     def test_an_argument_outside_the_usage_is_refused_with_exit_2(self):
         done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--write"], capture_output=True, text=True, env=self.env)
         self.assertEqual((done.returncode, done.stdout), (2, ""))

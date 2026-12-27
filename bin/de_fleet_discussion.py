@@ -74,7 +74,7 @@ def render(data):
     if data["entries"] is None:
         return "Follow-up's record cannot be read: " + data["why"]
     lines = ["%s at %s: %d asked" % (Path(data["root"]).name, data["at"], len(data["entries"]))]
-    lines += ["%s  %-9s %s: %s" % (row["asked"][:16], row["state"], data["agents"][row["agent"]]["name"], (row["said"].splitlines() or [""])[0]) for row in data["entries"]]
+    lines += ["%s  %-9s %s: %s" % (row["asked"][:16], row["state"], data["agents"][row["agent"]]["name"] or row["agent"], (row["said"].splitlines() or [""])[0]) for row in data["entries"]]
     if data["unplaced"]:
         lines.append("asked of an agent Paseo no longer knows: %d" % data["unplaced"])
     return "\n".join(lines + ["FAILED " + why for why in data.get("failed", ())])
