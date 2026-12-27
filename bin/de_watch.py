@@ -11,6 +11,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from de_fleet_discussion import discussion
+from de_fleet_progress import progress
+
 FIXED_CONFIG = ".config/delegated-engineering/watcher"
 FIXED_STATE = ".local/state/delegated-engineering/watcher"
 CLOSED_FIELDS = "slug,title,owner,completed,pr,verdict"
@@ -668,8 +671,15 @@ def status(plugin_root, args):
 
 
 def command(plugin_root, args):
-    """`de fleet status` reads the fleet; any other `de fleet ...` runs the watcher with the same arguments."""
+    """`de fleet status` reads the fleet, `de fleet progress` one project's work and `de fleet discussion` what he asked
+    its agents; any other `de fleet ...` runs the watcher with the same arguments."""
     if args[:1] == ["status"]:
         return status(plugin_root, args[1:])
+    if args[:1] == ["progress"]:
+        os.environ.update(fixed_env(os.environ))
+        return progress(load_watcher(plugin_root), plugin_root, args[1:])
+    if args[:1] == ["discussion"]:
+        os.environ.update(fixed_env(os.environ))
+        return discussion(load_watcher(plugin_root), args[1:])
     program = Path(plugin_root) / "watcher" / "watcher"
     return subprocess.run([sys.executable, "-B", str(program), *args], env=fixed_env(os.environ)).returncode
