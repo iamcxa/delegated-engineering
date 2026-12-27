@@ -108,21 +108,32 @@ test('the waiting question that holds most steps up stands first, then the oldes
   );
 });
 
-test('the waiting questions stand in three parts, and each knows its place in its own', () => {
-  const rows = ['a', 'b', 'c', 'd'].map(id => wait(id, { asked: at(0), by: id === 'd' ? null : agent }));
+test('going through the questions meets each once, passes those he answered, and ends in none', () => {
+  const rows = ['a', 'b', 'c', 'd', 'e'].map(id => wait(id, { asked: at(0), by: id === 'e' ? null : agent }));
   const work = workOf({ people: { [agent]: { name: null, seat: null } }, questions: rows });
-  const round = roundOf(work, rows, row => row.id !== 'c');
-  assert.deepEqual([ids(round.own), ids(round.others), ids(round.gone)], [['a', 'b'], ['c'], ['d']]);
-  const place = (id: string) => {
-    const turn = turnIn(round, `shed#${id}`);
-    return turn && [turn.part, turn.at];
-  };
-  assert.deepEqual(['b', 'c', 'd', 'answered elsewhere'].map(place), [
-    ['own', 1],
+  const keyOf = (id: string) => rows.find(row => row.id === id)?.key ?? '';
+  const round = roundOf(work, rows, new Set([keyOf('d')]), row => row.id !== 'c');
+  const ids = (part: Question[]) => part.map(row => row.id);
+  assert.deepEqual(
+    [ids(round.own), ids(round.others), ids(round.gone), ids(round.sent)],
+    [['a', 'b'], ['c'], ['e'], ['d']],
+  );
+  const answered = new Set<string>();
+  const next = (id: string) => turnIn(round, keyOf(id), row => answered.has(row.id))?.next?.id;
+  assert.equal(next('b'), 'a', 'around to the one he passed');
+  answered.add('a');
+  assert.equal(next('a'), 'b');
+  assert.equal(next('e'), 'b', 'from one nobody reads to those of the panel');
+  answered.add('b');
+  assert.deepEqual([next('a'), next('b'), next('c')], [undefined, undefined, undefined]);
+  assert.deepEqual(
+    [turnIn(round, keyOf('c'), () => false)?.part, turnIn(round, keyOf('c'), () => false)?.at],
     ['others', 0],
-    ['gone', 0],
+  );
+  assert.equal(
+    turnIn(round, 'answered elsewhere', () => false),
     undefined,
-  ]);
+  );
 });
 
 test('a question waits only as long as the records say so, and a read with gaps settles nothing', () => {

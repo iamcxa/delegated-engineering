@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
+import { useNext } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { Close, FootBar, PopView } from './frame.tsx';
 import { clock, counted, isActive, isOver, lately, lastOf, nameOf, ring, stageName } from './model.ts';
@@ -67,12 +68,13 @@ export function useDoing() {
 export function usePieceBits() {
   const { chinese, say } = useScreen();
   const { asks } = useAsked();
-  const [idsOf, mover, doing] = [useIds(), useMover(), useDoing()];
+  const [idsOf, mover, doing, next] = [useIds(), useMover(), useDoing(), useNext()];
   const loud = (word: Word, tone: Tone, args?: Record<string, string>): Bit => ({ text: say(word, args), tone });
   return (piece: Piece): Bit[] => {
     const { unit, state, steps } = piece;
     const asked = askedBy(steps, asks);
     const waits = asked.length > 0 && loud('waitsForAnswer', 'warning', { id: idsOf(asked) });
+    const [taken] = steps.flatMap(step => next(step) ?? []);
     const { stuck } = movesOf(steps, asks);
     const [first] = steps.filter(step => !isOver(step.state));
     const ahead = first?.waits_for
@@ -82,7 +84,7 @@ export function usePieceBits() {
       stuck: () => [loud('stuck', 'danger'), stuck && mover(stuck), waits],
       quiet: () => [loud('quiet', 'warning'), waits, doing(piece, asks)],
       moving: () => [say('working'), waits, doing(piece, asks) ?? say('noStage')],
-      his: () => [waits],
+      his: () => (taken ? [say('youAnswered'), say('nextIs', { name: taken })] : [waits]),
       lost: () => [waits, say('askedGone')],
       next: () => [say('todo'), ahead],
       old: () => [say('untouched'), say('lastMove', { time: clock(lastOf(unit)) })],

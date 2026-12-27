@@ -138,24 +138,31 @@ export function inOrder(work: Work, rows: Question[]): InTurn[] {
 }
 
 // What waits for him, as he goes through it: what the panel shows, what waits elsewhere, and what no agent is there to
-// read an answer to. That last part is in no number.
-export type Round = Record<'own' | 'others' | 'gone', Question[]>;
-export function roundOf(work: Work, rows: Question[], shown: (row: Question) => boolean): Round {
-  const open = inOrder(work, rows);
+// read an answer to. That last part is in no number. `sent`: he answered it here, and no record of that has come yet.
+export type Round = Record<'own' | 'others' | 'gone' | 'sent', Question[]>;
+export function roundOf(work: Work, rows: Question[], sent: Set<string>, shown: (row: Question) => boolean): Round {
+  const open = inOrder(
+    work,
+    rows.filter(({ key }) => !sent.has(key)),
+  );
   const fresh = open.flatMap(({ row, aside }) => (aside === 'gone' ? [] : [row]));
   return {
     own: fresh.filter(shown),
     others: fresh.filter(row => !shown(row)),
     gone: open.flatMap(({ row, aside }) => (aside === 'gone' ? [row] : [])),
+    sent: rows.filter(({ key }) => sent.has(key)),
   };
 }
 
-// The part of the round a question stands in, and its place there.
-export function turnIn(round: Round, key: string) {
+// The part of the round a question stands in, and the one he goes on with after it: the next without an answer, around
+// to those he passed, and from one that nobody would read to those of the panel.
+export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {
   const parts = ['own', 'others', 'gone'] as const;
   const part = parts.find(name => round[name].some(row => row.key === key));
   if (!part) return undefined;
   const rows = round[part];
-  return { part, rows, at: rows.findIndex(row => row.key === key) };
+  const at = rows.findIndex(row => row.key === key);
+  const way = [...rows.slice(at + 1), ...rows.slice(0, at), ...(part === 'gone' ? round.own : [])];
+  return { part, rows, at, next: way.find(row => !answered(row)) };
 }
 export type Turn = NonNullable<ReturnType<typeof turnIn>>;

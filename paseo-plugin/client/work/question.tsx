@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { View } from 'react-native';
 import type { Question } from '../../shared/work.ts';
 import { useAskedOf } from './asked.tsx';
+import { useOwnWords, useReach } from './answering.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
 import { Grounds, StepFact } from './grounds.tsx';
@@ -11,16 +12,17 @@ import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
-import { asPop, textOf } from './waiting.tsx';
+import { Unsent, asPop, textOf } from './waiting.tsx';
 import type { Turn } from './whose.ts';
 
-// A question he was asked, in one line: what he answered, or how long it waits. `numbered`: by its number too.
+// A question he was asked, in one line: what he answered, or how far his answer is. `numbered`: by its number too.
 export function AskedRow({ question, among, numbered }: { question: Question; among?: AskedOf; numbered?: boolean }) {
   const { say } = useScreen();
+  const own = useOwnWords()(question);
   const waits = useWaitBit()(question);
   const file = useFiles().openOf(question.key);
   const answer = answerText(question);
-  const said = answer && (answer.picked || answer.words || '');
+  const said = answer && (answer.picked || own || answer.words || '');
   return (
     <Row
       testID={`work-question-${question.id}`}
@@ -35,24 +37,35 @@ export function AskedRow({ question, among, numbered }: { question: Question; am
   );
 }
 
-// His own words with an answer, as the agent noted them.
+// His own words with an answer: exactly, when the panel itself has them; else as the agent noted them, under what he sent
+// from here when that is something else.
 function OwnWords({ question }: { question: Question }) {
   const { colors, say } = useScreen();
+  const own = useOwnWords()(question);
+  const { given, reach } = useReach()(question);
+  const sent = reach === 'otherwise' ? [given?.said, given?.words].flatMap(text => text ?? []) : [];
   const { answer, options } = question;
   const picked = options.some(({ letter }) => letter !== null && letter === answer?.choice);
   const noted = [picked ? undefined : answer?.choice, answerText(question)?.words];
-  const texts = [...new Set(noted.flatMap(text => text ?? []))];
-  if (!texts.length) return null;
+  const texts = own ? [own] : [...new Set(noted.flatMap(text => text ?? []))];
+  if (!texts.length && !sent.length) return null;
+  const said = (title: 'youSent' | 'youWrote' | 'youWroteNoted', lines: string[]) =>
+    lines.length > 0 && (
+      <>
+        <Words as="small" tone="muted">
+          {say(title)}
+        </Words>
+        {lines.map(text => (
+          <Words key={text}>{text}</Words>
+        ))}
+      </>
+    );
   return (
     <View
       style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 12 }}
     >
-      <Words as="small" tone="muted">
-        {say('youWroteNoted')}
-      </Words>
-      {texts.map(text => (
-        <Words key={text}>{text}</Words>
-      ))}
+      {said('youSent', sent)}
+      {said(own ? 'youWrote' : 'youWroteNoted', texts)}
     </View>
   );
 }
@@ -96,6 +109,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
           {say(never ? 'endedUnanswered' : 'waitsNoMore')}
         </Words>
       )}
+      {(turn || !answer) && <Unsent question={question} />}
       {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
       <Options question={question} chosen={answer?.choice ?? null} />
       <View style={{ height: 10 }} />

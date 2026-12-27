@@ -1,0 +1,236 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRpc } from '@getpaseo/plugin/client';
+import {
+  draftAnswer,
+  giveAnswer,
+  optionOf,
+  readAnswers,
+  takeAnswerBack,
+  type Given,
+  type Kept,
+} from '../../shared/answer.ts';
+import type { Question, Step } from '../../shared/work.ts';
+import { whoOf } from './model.ts';
+import { reachIn, takenUp } from './reach.ts';
+import { useAway, useScreen } from './parts.tsx';
+
+// An option, his own words, or both.
+type Own = { choice: string | null; words: string };
+type Answering = {
+  of: (question: Question) => Given | undefined;
+  // What he wrote and the option he chose, not sent yet.
+  draftOf: (key: string) => string;
+  pickOf: (key: string) => string;
+  // Those he can still take back.
+  held: Given[];
+  // What he just sent, until the host has it.
+  pressedOf: (key: string) => Given | undefined;
+  // His answer never reached the host; it stands again as he left it.
+  lostOf: (key: string) => boolean;
+  // What he wrote or chose is not with the host yet, and is tried again.
+  unsavedOf: (key: string) => boolean;
+  give: (question: Question, answer: Own, to?: string) => void;
+  takeBack: (key: string) => void;
+  // The box he writes in.
+  boxOf: (key: string) => Box;
+  pick: (key: string, choice: string) => void;
+  openAgent?: (agentId: string) => void;
+};
+const AnsweringContext = createContext<Answering | null>(null);
+export const AnsweringCarrier = AnsweringContext.Provider;
+export function useAnswering() {
+  const answering = useContext(AnsweringContext);
+  if (!answering) throw new Error('This part stands outside the work panel');
+  return answering;
+}
+
+type Moment = 'onOpen' | 'onSave' | 'onLeave';
+export type Box = { value: string; onChange?: (text: string) => void } & Partial<Record<Moment, () => void>>;
+type Edit = { text: string; timer?: ReturnType<typeof setTimeout> };
+// What he is writing, by what it is for: on the screen at once, with the host a moment later or as soon as he leaves the
+// box. An open box keeps what stood in it when it opened, also nothing while the host has not answered yet; what comes
+// from the host (`hosted`) stands in the next one that opens.
+export function useTyped(save: (key: string, text: string) => Promise<unknown>, hosted?: Record<string, string>) {
+  const [typed, setTyped] = useState<Record<string, { text: string; failed?: boolean }>>({});
+  const host = useRef({ save, flush: () => {}, edits: new Map<string, Edit>(), open: new Set<string>() }).current;
+  const { edits, open } = host;
+  host.save = save;
+  const show = (key: string, text: string, failed?: boolean) =>
+    setTyped(before => ({ ...before, [key]: { text, failed: failed ?? before[key]?.failed } }));
+  const drop = (key: string) => setTyped(({ [key]: _, ...rest }) => rest);
+  const send = (key: string, edit: Edit) => {
+    clearTimeout(edit.timer);
+    edit.timer = undefined;
+    const settled = (failed: boolean) => {
+      if (edits.get(key) !== edit) return;
+      if (failed) edit.timer = setTimeout(() => send(key, edit), 5000);
+      else edits.delete(key);
+      if (failed || open.has(key)) show(key, edit.text, failed);
+      else drop(key);
+    };
+    host.save(key, edit.text).then(
+      () => settled(false),
+      () => settled(true),
+    );
+  };
+  const flush = () => {
+    for (const [key, edit] of edits) if (edit.timer) send(key, edit);
+  };
+  const type = (key: string, text: string) => {
+    const edit: Edit = { text };
+    clearTimeout(edits.get(key)?.timer);
+    edit.timer = setTimeout(() => send(key, edit), 400);
+    edits.set(key, edit);
+    show(key, text);
+  };
+  const of = (key: string) => typed[key]?.text ?? hosted?.[key] ?? '';
+  host.flush = flush;
+  useEffect(() => () => host.flush(), [host]);
+  return {
+    typed,
+    of,
+    flush,
+    show,
+    type,
+    // `beside`: what else he leaves as it is while he is at this box.
+    boxOf: (key: string, ...beside: string[]) => ({
+      value: of(key),
+      onChange: (text: string) => type(key, text),
+      onOpen: () => {
+        for (const name of [key, ...beside]) {
+          open.add(name);
+          setTyped(before => ({ [name]: { text: hosted?.[name] ?? '' }, ...before }));
+        }
+      },
+      onSave: flush,
+      onLeave: () => {
+        flush();
+        for (const name of [key, ...beside]) {
+          open.delete(name);
+          if (!edits.has(name)) drop(name);
+        }
+      },
+    }),
+    // He sends them: the host has them as his draft first, and the answer goes on with them.
+    forget: (...keys: string[]) => {
+      flush();
+      for (const key of keys) {
+        clearTimeout(edits.get(key)?.timer);
+        edits.delete(key);
+        drop(key);
+      }
+    },
+  };
+}
+
+export function AnsweringProvider({
+  hostId,
+  workspaceId,
+  openAgent,
+  children,
+}: {
+  hostId: string;
+  workspaceId: string;
+  openAgent?: Answering['openAgent'];
+  children: ReactNode;
+}) {
+  const client = useQueryClient();
+  const queryKey = ['work-answers', hostId];
+  const read = useRpc(readAnswers);
+  const giveCall = useRpc(giveAnswer);
+  const backCall = useRpc(takeAnswerBack);
+  const draftCall = useRpc(draftAnswer);
+  const [lost, setLost] = useState<string[]>([]);
+  const [pressed, setPressed] = useState<Record<string, Given>>({});
+  const take = (data: Kept) => client.setQueryData(queryKey, data);
+  const query = useQuery({
+    queryKey,
+    queryFn: () => read({}),
+    // While an answer is on its way its state changes by itself.
+    refetchInterval: state =>
+      state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
+  });
+  const kept = query.data;
+  const { typed, of, type, show, boxOf, forget, flush } = useTyped(
+    (key, text) => draftCall({ key, text }).then(take),
+    kept?.drafts,
+  );
+  useAway(flush);
+  const answering: Answering = {
+    of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
+    draftOf: of,
+    pickOf: key => of(optionOf(key)),
+    held: kept?.given.filter(row => row.state === 'held') ?? [],
+    give: (question, { choice, words }, to) => {
+      const { key, asked } = question;
+      const own = words.trim() ? words : undefined;
+      forget(key, optionOf(key));
+      setLost(before => before.filter(entry => entry !== key));
+      const said = choice === null ? words : (question.options.find(row => row.letter === choice)?.label ?? choice);
+      const row = { key, asked, choice, said, words: choice === null ? null : (own ?? null), to: to ?? null };
+      const at = new Date().toISOString();
+      setPressed(before => ({ ...before, [key]: { ...row, at, due: 0, state: 'held' } }));
+      const answer = choice === null ? { words } : { choice, words: own };
+      const back = (put: typeof type) => {
+        put(key, words);
+        put(optionOf(key), choice ?? '');
+        setLost(before => [...before, key]);
+      };
+      const call = giveCall({ workspaceId, key, asked, answer, to: to ?? null }).then(
+        ({ refused, ...data }) => {
+          take(data);
+          if (refused) back(show);
+        },
+        () => back(type),
+      );
+      void call.then(() => setPressed(({ [key]: _, ...rest }) => rest));
+    },
+    pressedOf: key => pressed[key],
+    lostOf: key => lost.includes(key),
+    unsavedOf: key => !!(typed[key]?.failed || typed[optionOf(key)]?.failed),
+    takeBack: key => {
+      flush();
+      void backCall({ key }).then(take, () => query.refetch());
+    },
+    boxOf: key => boxOf(key, optionOf(key)),
+    pick: (key, choice) => type(optionOf(key), choice),
+    openAgent,
+  };
+  return <AnsweringContext.Provider value={answering}>{children}</AnsweringContext.Provider>;
+}
+
+export function useReach() {
+  const { work } = useScreen();
+  const { of, pressedOf } = useAnswering();
+  return (question: Question) => {
+    const pressed = pressedOf(question.key);
+    if (pressed) return { given: pressed, reach: 'taking' as const };
+    const given = of(question);
+    return { given, reach: reachIn(work, question, given) };
+  };
+}
+
+// What he wrote here is kept word for word; for other answers there is only what the agent noted.
+export function useOwnWords() {
+  const reachOf = useReach();
+  return (question: Question) => {
+    const { given, reach } = reachOf(question);
+    if (reach !== 'received') return undefined;
+    return given?.choice === null ? given.said : (given?.words ?? undefined);
+  };
+}
+
+// The agent that has to act next, once he has answered everything a step waited for.
+export function useNext() {
+  const { work, say } = useScreen();
+  const reach = useReach();
+  return (step: Pick<Step, 'state' | 'questions'>) => {
+    const asked = work.boards.questions.filter(row => row.waits && step.questions.includes(row.key));
+    const taken = takenUp(
+      step.state,
+      asked.map(row => ({ by: row.by, ...reach(row) })),
+    );
+    return taken && (whoOf(work, taken.given?.to ?? taken.by) ?? say('anAgent'));
+  };
+}

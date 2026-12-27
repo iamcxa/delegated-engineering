@@ -1,5 +1,6 @@
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
+import { useNext } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { Close, FootBar, PopView } from './frame.tsx';
 import { clock, counted, day, isActive, lasted, lately, long, nameOf, quietFor, stageName } from './model.ts';
@@ -55,7 +56,7 @@ export function Bar({ steps, quiet, below = 0 }: { steps: Step[]; quiet: boolean
 export function useStepBits() {
   const { chinese, say } = useScreen();
   const { asks } = useAsked();
-  const [idsOf, mover] = [useIds(), useMover()];
+  const [idsOf, mover, next] = [useIds(), useMover(), useNext()];
   const waits = (step: Step): Bit => {
     const asked = askedBy([step], asks);
     return { text: asked.length ? say('waitsForAnswer', { id: idsOf(asked) }) : say('waiting'), tone: 'warning' };
@@ -71,8 +72,10 @@ export function useStepBits() {
     outputs.length > 0 && say('outputCount', { count: outputs.length }),
   ];
   const ahead = ({ waits_for }: Step) => (waits_for ? say('notYetBehind', { name: waits_for }) : say('todo'));
-  return (step: Step, of: Purpose): Bit[] =>
-    ({
+  return (step: Step, of: Purpose): Bit[] => {
+    const taken = next(step);
+    if (taken) return [say('youAnswered'), say('nextIs', { name: taken })];
+    return {
       waiting: () => [waits(step)],
       stuck: (): Bit[] => [{ text: say('stuck'), tone: 'danger' }, mover(step)],
       working: () => doing(step, of),
@@ -80,7 +83,8 @@ export function useStepBits() {
       skipped: () => [say('skipped')],
       queued: () => [ahead(step)],
       todo: () => [ahead(step)],
-    })[step.state]();
+    }[step.state]();
+  };
 }
 
 export const stepAsPop = (board: string, { id }: Step): Pop => ({ kind: 'step', board, id });

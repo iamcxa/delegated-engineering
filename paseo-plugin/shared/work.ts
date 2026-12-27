@@ -147,8 +147,11 @@ export const workRead = defineRpc({
   output: z.object({ work: work.nullable(), why: z.string().nullable() }),
 });
 
-// Whether the agent that asked is there to read an answer: open, and not known to be in another workspace.
-export const hasReader = (people: Work['boards']['people'], { by, workspace }: Question) => {
-  const asker = people[by ?? ''];
-  return !!asker && (!asker.workspaceId || asker.workspaceId === workspace);
-};
+type There = { workspaceId?: string | null; archivedAt?: string | null };
+// Whether an agent is there to read an answer: open, and where a workspace is asked for, not known to be in another.
+export const isThere = (agent: There | undefined, workspace?: string) =>
+  !!agent && !agent.archivedAt && (!workspace || !agent.workspaceId || agent.workspaceId === workspace);
+// Whether the one an answer is for is there: the agent he named, else the asker, who works on the board only from its
+// own workspace.
+export const hasReader = (people: Record<string, There>, { by, workspace }: Question, to?: string | null) =>
+  isThere(people[to ?? by ?? ''], to ? undefined : workspace);

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { workRead, type Work } from '../../shared/work.ts';
+import { AnsweringProvider } from './answering.tsx';
 import { MapLine } from './everyone.tsx';
 import { FilesProvider } from './files.tsx';
 import { WorkLists } from './lists.tsx';
@@ -194,7 +195,7 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   };
 }
 
-export function WorkPanel({ theme, workspaceId, host }: PluginWorkspacePanelProps) {
+export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
   const { locale } = useTranslation(words);
   const chinese = isChinese(locale);
   const say = sayIn(chinese);
@@ -225,12 +226,18 @@ export function WorkPanel({ theme, workspaceId, host }: PluginWorkspacePanelProp
     >
       {screen ? (
         <ScreenProvider value={screen}>
-          <RoundProvider still={stack.length > 0}>
-            <FilesProvider>
-              <Filtered visit={shown.visit} setOff={shown.filter} close={shown.close} />
-              <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
-            </FilesProvider>
-          </RoundProvider>
+          <AnsweringProvider
+            hostId={host.id}
+            workspaceId={workspaceId}
+            openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))}
+          >
+            <RoundProvider still={stack.length > 0}>
+              <FilesProvider>
+                <Filtered visit={shown.visit} setOff={shown.filter} close={shown.close} />
+                <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
+              </FilesProvider>
+            </RoundProvider>
+          </AnsweringProvider>
         </ScreenProvider>
       ) : (
         <ScreenProvider value={{ ...told, work: nothing, place: { kind: 'all', missing: false } }}>

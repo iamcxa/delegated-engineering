@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { Modal } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
+import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { AskedListView } from './asked.tsx';
 import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
@@ -10,12 +11,13 @@ import { everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
+import { isOpen } from './reach.ts';
 import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
 import { KeptProvider, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
 import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
-import { WaitingView } from './waiting.tsx';
+import { AnsweredView, WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import { WorkView } from './work-view.tsx';
 
@@ -23,13 +25,16 @@ import { WorkView } from './work-view.tsx';
 function useFound() {
   const { work } = useScreen();
   const round = useRound();
+  const reachOf = useReach();
   return {
     unit: (id: string) => everyUnit(work).find(unit => unit.id === id),
     outcome: (id: string) => placed(work.outcomes).find(row => row.outcome.id === id),
     step: (board: string, id: string) => stepAt(work, board, id),
+    // An answer he gives while this stands open shows how far it got, not the record of it.
     question: (old: Question) => {
       const row = asItIs(work, old);
-      return { row, turn: turnIn(round, row.key) };
+      const turn = turnIn(round, row.key, () => false);
+      return { row, turn, open: isOpen(row, reachOf(row).reach, !!turn) };
     },
   };
 }
@@ -43,9 +48,9 @@ function useNames() {
   const { own } = useRound();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
-    const { row, turn } = found.question(question);
+    const { row, turn, open } = found.question(question);
     const name = row.title ?? row.id;
-    if (!row.waits) return { head: `${say('asked')} · ${row.id}`, name };
+    if (!open) return { head: `${say('asked')} · ${row.id}`, name };
     if (!turn) return { head: say('waiting'), name };
     if (turn.part === 'gone') return { head: `${say('waiting')} · ${say('askedGone')}`, name };
     const word = say(turn.part === 'own' ? 'waiting' : 'elsewhere');
@@ -83,6 +88,7 @@ function useNames() {
 const plain = {
   activity: 'activity',
   activities: 'activity',
+  answered: 'waiting',
   asked: 'asked',
   map: 'map',
   off: 'off',
@@ -91,8 +97,8 @@ const plain = {
 } as const;
 
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
-  const { row, turn } = useFound().question(question);
-  return row.waits ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
+  const { row, turn, open } = useFound().question(question);
+  return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 
 function View({ pop }: { pop: Pop }) {
@@ -126,6 +132,7 @@ function View({ pop }: { pop: Pop }) {
 }
 const lists = {
   activities: ActivitiesView,
+  answered: AnsweredView,
   asked: AskedListView,
   asks: AsksView,
   map: MapView,
@@ -139,12 +146,15 @@ const lists = {
 function useCarried() {
   const screen = useScreen();
   const files = useFiles();
+  const answering = useAnswering();
   const round = useRound();
   return (inner: ReactNode) => (
     <ScreenProvider value={{ ...screen, wide: true }}>
-      <RoundCarrier value={round}>
-        <FilesCarrier value={files}>{inner}</FilesCarrier>
-      </RoundCarrier>
+      <AnsweringCarrier value={answering}>
+        <RoundCarrier value={round}>
+          <FilesCarrier value={files}>{inner}</FilesCarrier>
+        </RoundCarrier>
+      </AnsweringCarrier>
     </ScreenProvider>
   );
 }
