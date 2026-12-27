@@ -1,5 +1,5 @@
-import { createContext, useContext, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { createContext, useContext, useRef, type ReactNode } from 'react';
+import { View, type ScrollView as Scroll } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
 import { Press, Words, useScreen, type Pop } from './parts.tsx';
 import { Small, type Bit } from './rows.tsx';
@@ -39,19 +39,22 @@ function Back() {
 }
 
 // Every pop-up in one order: its title and a small line, what it holds, which alone moves, and at the foot what he can
-// do.
+// do. `end`: it opens on its newest part, at the end.
 export function PopView({
   title,
   bits,
   foot,
+  end,
   children,
 }: {
   title: string;
   bits: Bit[];
   foot: ReactNode;
+  end?: boolean;
   children?: ReactNode;
 }) {
   const { colors } = useScreen();
+  const scroll = useRef<Scroll>(null);
   return (
     <>
       <View style={{ flexShrink: 0, paddingHorizontal: 24, paddingTop: 14, paddingBottom: 10 }}>
@@ -62,7 +65,9 @@ export function PopView({
         <Small bits={bits} />
       </View>
       <ScrollView
+        ref={scroll}
         testID="work-pop"
+        onContentSizeChange={() => end && scroll.current?.scrollToEnd({ animated: false })}
         keyboardShouldPersistTaps="handled"
         style={{ flexGrow: 1, flexShrink: 1 }}
         contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 2, paddingBottom: 14 }}

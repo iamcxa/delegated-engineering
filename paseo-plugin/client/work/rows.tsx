@@ -17,15 +17,13 @@ export const rowHeight = 51;
 
 // A part of a small line; what is not there leaves no gap.
 export type Bit = string | false | null | undefined | { text: string; tone: Tone };
-export function Small({ bits, lines }: { bits: Bit[]; lines?: number }) {
-  const said = bits.flatMap(bit =>
-    bit ? [typeof bit === 'string' ? { text: bit, tone: 'muted' as const } : bit] : [],
-  );
+export function Small({ bits, lines, tone: plain = 'muted' }: { bits: Bit[]; lines?: number; tone?: Tone }) {
+  const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
   if (!said.length) return null;
   return (
-    <Words as="small" tone="muted" lines={lines}>
+    <Words as="small" tone={plain} lines={lines}>
       {said.map(({ text, tone }, index) => (
-        <Words key={text} as="small" tone="muted">
+        <Words key={text} as="small" tone={plain}>
           {index > 0 && ' · '}
           <Words as="small" tone={tone}>
             {text}
@@ -92,13 +90,22 @@ export function Row({
 }
 
 // The one line of a block to all of what it counts; `note` says what of it does not stand above.
-export function AllLine({ text, note, pop, testID }: { text: string; note?: string; pop: Pop; testID: string }) {
+export function AllLine({
+  text,
+  note,
+  pop,
+  onPress,
+  testID,
+}: { text: string; note?: string; testID: string } & (
+  | { pop: Pop; onPress?: undefined }
+  | { pop?: undefined; onPress: () => void }
+)) {
   const { colors, open, wide } = useScreen();
   return (
     <View style={{ borderTopWidth: 1, borderColor: colors.border, marginTop: 4 }}>
       <Press
         testID={testID}
-        onPress={() => open(pop)}
+        onPress={onPress ?? (() => open(pop))}
         hover={colors.surface2}
         style={{ ...rowStyle, paddingVertical: 8, ...(!wide && { flexDirection: 'column', gap: 0 }) }}
       >

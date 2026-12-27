@@ -13,7 +13,7 @@ import {
 } from '../shared/answer.ts';
 
 export const holdFor = 10_000;
-// What an entry is for.
+// What an entry is for. An answer names its question; a follow-up names what he goes on from.
 type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;

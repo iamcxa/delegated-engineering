@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { AppState, Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import type { PluginTheme } from '@getpaseo/plugin';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import type { Talk } from '../../shared/discussion.ts';
 import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
 import type { Place } from './view.ts';
 import type { Say } from './words.ts';
@@ -13,15 +14,30 @@ export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
   | { kind: 'step'; board: string; id: string }
   | { kind: 'work' | 'steps' | 'outcome' | 'activity'; id: string }
+  // `write`: he came to go on with it.
+  | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: string; place: FilePlace }
-  | { kind: 'asks' | 'answered' | 'works' | 'asked' | 'activities' | 'outputs' | 'map' | 'off' };
+  | { kind: 'asks' | 'answered' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
 export function keyOf(pop: Pop): string {
   if (pop.kind === 'question') return `question ${pop.question.key}`;
+  if (pop.kind === 'talk') return `talk ${pop.talk.key}`;
   if (pop.kind === 'step') return `step ${pop.board}#${pop.id}`;
   return 'id' in pop ? `${pop.kind} ${pop.id}` : pop.kind;
 }
+// Something said that he can go on from: his own question to an agent, or one an agent asked him.
+export type Said = {
+  kind: 'talk' | 'question';
+  key: string;
+  agent: string;
+  name: string;
+  closed: boolean;
+  said: string;
+  answer: string | null;
+  at: string;
+  state?: Talk['state'];
+};
 export type Screen = {
   colors: PluginTheme['colors'];
   say: Say;
@@ -30,6 +46,9 @@ export type Screen = {
   work: Work;
   workspaceId: string;
   place: Place;
+  // The open agent and those above it, the nearest first; `off`: he took the filter off.
+  line: string[];
+  off: boolean;
   // A pop-up opened from a pop-up takes its place and keeps the way back.
   open: (pop: Pop | null) => void;
   // The page shows this one piece of work alone.

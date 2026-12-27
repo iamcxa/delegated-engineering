@@ -76,7 +76,7 @@ export type Whose =
   ({ kind: 'own' | 'above'; id: string; name: string | null; others: Question[] } & Own) | { kind: 'none' };
 
 // The open agent and those above it, the nearest first.
-function lineOf(work: Work, open: string, live?: Maker) {
+export function lineOf(work: Work, open: string, live?: Maker) {
   const unknown: Maker = { name: null, created: null, parent: null, task: null, ticket: null };
   const line = new Map<string, Maker>();
   for (let id: string | null = open; id && !line.has(id); id = line.get(id)?.parent ?? null)
