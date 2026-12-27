@@ -74,10 +74,10 @@ LOOK = """3 of 3, the look. Open all pictures in one go, as the person in the st
 knows nothing. Do I see at once why I am here, and what to press? Do two
 numbers or times disagree?
 Then two readers in clean sessions (new processes, not subagents) get only the
-`plain` pictures and the `Must know` questions, never the answers. A miss by
-both changes the design.
-Advice: let new people of different backgrounds do tasks on the `?plain` page,
-right results written before; twelve first, four for a last check.
+`plain` pictures and the `Must know` questions, never the answers. A question
+that neither answers right changes the design.
+Optional: start new sessions, each playing another kind of person doing real
+tasks on the `?plain` page; write the right results first.
 Then repair all in one edit, run this again, open only what changed, put right
 only what that edit broke, and stop.
 End with: what to look at first.
@@ -105,7 +105,8 @@ PLACEHOLDERS = tuple(re.findall(r"<[^<>]*>", GUIDE))
 
 
 def unanswered(value):
-    return not value or bool(re.fullmatch(r"<[^<>]*>", value)) or any(x in value for x in PLACEHOLDERS)
+    parts = re.split(r"\||->", value)
+    return not value or any(re.fullmatch(r"\s*<[^<>]*>\s*", part) for part in parts) or any(x in value for x in PLACEHOLDERS)
 
 
 def value_gaps(key, value):
@@ -201,7 +202,8 @@ def draw(plugin_root, args):
 def headless_shell():
     """The newest headless shell Playwright has installed, or None."""
     own = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
-    folders = [Path(own)] if own else [Path.home() / "Library/Caches/ms-playwright", Path.home() / ".cache/ms-playwright"]
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    folders = [Path(own)] if own else [Path.home() / "Library/Caches/ms-playwright", cache / "ms-playwright"]
     found = [(int(shell.parts[-3].rpartition("-")[2]), str(shell))
              for folder in folders for shell in folder.glob("chromium_headless_shell-[0-9]*/*/*headless?shell")
              if shell.is_file() and os.access(shell, os.X_OK)]

@@ -134,6 +134,21 @@ class DesignStoryTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assert_one_gap(changed(number, line), at=number)
 
+    def test_a_slot_left_in_one_part_of_a_line_is_one_gap(self):
+        for number, line in (
+            (2, 'Goal: move a delivery | so no driver waits | <file>'),
+            (5, 'Step 1: the list -> <press> -> it opens'),
+            (8, 'Already there: cancel a delivery -> <place>'),
+            (9, 'Asked before: show the old day too | <file> -> step 3'),
+            (9, 'Asked before: none | <searched>'),
+            (10, 'Must know: Ana | step 3: which day does the delivery come? | <answer>'),
+        ):
+            with self.subTest(line=line):
+                self.assert_one_gap(changed(number, line), at=number)
+
+    def test_angle_brackets_within_an_answer_are_not_a_slot(self):
+        self.assert_passes(changed(5, 'Step 1: the list -> press <Enter> on the delivery -> it opens'))
+
     def test_the_guides_own_template_does_not_pass(self):
         guide = self.run_de()
         self.assertEqual(guide.returncode, 0)
@@ -481,8 +496,8 @@ class FindChromeTests(unittest.TestCase):
     def find(self, **env):
         with mock.patch.dict(os.environ, {'PATH': str(self.root / 'path'), 'HOME': str(self.root / 'home'), **env}), \
                 mock.patch.object(self.de_design, 'PLACES', (str(self.root / 'app/Google Chrome'),)):
-            if 'PLAYWRIGHT_BROWSERS_PATH' not in env:
-                os.environ.pop('PLAYWRIGHT_BROWSERS_PATH', None)
+            for name in {'PLAYWRIGHT_BROWSERS_PATH', 'XDG_CACHE_HOME'} - env.keys():
+                os.environ.pop(name, None)
             return self.de_design.find_chrome()
 
     def test_a_chrome_on_path_then_the_headless_shell_then_an_installed_one(self):
@@ -494,8 +509,9 @@ class FindChromeTests(unittest.TestCase):
         on_path = self.program('path/chromium')
         self.assertEqual(self.find(), on_path)
 
-    def test_the_newest_headless_shell_that_can_run_in_each_place_playwright_uses(self):
+    def test_which_folder_and_version_of_playwrights_headless_shell_is_chosen(self):
         for folder, env in (('home/Library/Caches/ms-playwright', {}), ('home/.cache/ms-playwright', {}),
+                            ('xdg/ms-playwright', {'XDG_CACHE_HOME': str(self.root / 'xdg')}),
                             ('own', {'PLAYWRIGHT_BROWSERS_PATH': str(self.root / 'own')})):
             with self.subTest(folder=folder):
                 self.program(f'{folder}/chromium_headless_shell-999/chrome-headless-shell-linux64/chrome-headless-shell')
