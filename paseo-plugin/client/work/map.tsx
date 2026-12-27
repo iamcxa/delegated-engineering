@@ -1,0 +1,31 @@
+import { useState } from 'react';
+import { useWorkspaceLayout } from '@getpaseo/plugin/client';
+import { Words, useScreen } from './parts.tsx';
+import { Button } from './writing.tsx';
+
+// The map is another plugin's own tab, shown for an agent; Paseo opens it by name and throws when it is not there.
+export function SeeMap() {
+  const { open, say, workspaceId } = useScreen();
+  const layout = useWorkspaceLayout(workspaceId);
+  const [trouble, setTrouble] = useState<'noMap' | 'noAgentForMap'>();
+  const go = () => {
+    const { focusedTabId, tabs } = layout.get();
+    const agents = tabs.filter(tab => tab.panelId === 'paseo/agent');
+    const agentId = (agents.find(tab => tab.id === focusedTabId) ?? agents[0])?.params.agentId;
+    if (agentId === undefined) return setTrouble('noAgentForMap');
+    try {
+      layout.open({ panelId: 'blueprint/blueprint', params: { agentId } });
+      open(null);
+    } catch {
+      setTrouble('noMap');
+    }
+  };
+  if (trouble) {
+    return (
+      <Words as="note" tone="muted" style={{ flexShrink: 1 }}>
+        {say(trouble)}
+      </Words>
+    );
+  }
+  return <Button testID="work-map" label={say('seeMap')} onPress={go} />;
+}

@@ -1,0 +1,192 @@
+import { useEffect, type ReactNode } from 'react';
+import { Modal } from '@getpaseo/plugin/client/ui';
+import type { Question } from '../../shared/work.ts';
+import { AskedListView } from './asked.tsx';
+import { MapView, OffView } from './everyone.tsx';
+import { FilesCarrier, FileView, useFiles } from './files.tsx';
+import { FrameProvider } from './frame.tsx';
+import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
+import { everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
+import { OutcomeView } from './outcome.tsx';
+import { ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { WorksView } from './progress.tsx';
+import { StepsView } from './purpose.tsx';
+import { AskedView } from './question.tsx';
+import { KeptProvider, type Entry } from './stack.tsx';
+import { StepView } from './step.tsx';
+import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
+import { WaitingView } from './waiting.tsx';
+import { asItIs, turnIn } from './whose.ts';
+import { WorkView } from './work-view.tsx';
+
+// The records as they are now, for what a pop-up names.
+function useFound() {
+  const { work } = useScreen();
+  const round = useRound();
+  return {
+    unit: (id: string) => everyUnit(work).find(unit => unit.id === id),
+    outcome: (id: string) => placed(work.outcomes).find(row => row.outcome.id === id),
+    step: (board: string, id: string) => stepAt(work, board, id),
+    question: (old: Question) => {
+      const row = asItIs(work, old);
+      return { row, turn: turnIn(round, row.key) };
+    },
+  };
+}
+
+type Names = { head: string; name: string };
+// What a pop-up says it is, in the line over it; and its name, for the way back to it. Nothing when the records no
+// longer hold it.
+function useNames() {
+  const { say, work } = useScreen();
+  const found = useFound();
+  const { own } = useRound();
+  const alone = (head: string): Names => ({ head, name: head });
+  const waiting = (question: Question): Names => {
+    const { row, turn } = found.question(question);
+    const name = row.title ?? row.id;
+    if (!row.waits) return { head: `${say('asked')} · ${row.id}`, name };
+    if (!turn) return { head: say('waiting'), name };
+    if (turn.part === 'gone') return { head: `${say('waiting')} · ${say('askedGone')}`, name };
+    const word = say(turn.part === 'own' ? 'waiting' : 'elsewhere');
+    return { head: `${word} · ${say('turnOf', { number: turn.at + 1, all: turn.rows.length })}`, name };
+  };
+  return (pop: Pop): Names | undefined => {
+    switch (pop.kind) {
+      case 'question':
+        return waiting(pop.question);
+      case 'step': {
+        const step = found.step(pop.board, pop.id);
+        return step && { head: `${say('step')} · ${nameOf(step.at.row)}`, name: nameOf(step.step) };
+      }
+      case 'work': {
+        const unit = found.unit(pop.id);
+        const holder = unit && (whoOf(work, unit.row.by) ?? say('holderNone'));
+        return unit && { head: `${say('piece')} · ${holder}`, name: nameOf(unit.row) };
+      }
+      case 'steps':
+        return found.unit(pop.id) && alone(say('stepsEvery'));
+      case 'outcome': {
+        const entry = found.outcome(pop.id);
+        const args = entry && { number: entry.number, all: work.outcomes.length };
+        return entry && { head: say('outcomeOf', args), name: nameOf(entry.outcome) };
+      }
+      case 'file':
+        return { head: say('file'), name: pop.name };
+      case 'asks':
+        return { head: `${say('waiting')} · ${say('questionCount', { count: own.length })}`, name: say('asksTitle') };
+      default:
+        return alone(say(plain[pop.kind]));
+    }
+  };
+}
+const plain = {
+  activity: 'activity',
+  activities: 'activity',
+  asked: 'asked',
+  map: 'map',
+  off: 'off',
+  outputs: 'outputs',
+  works: 'progress',
+} as const;
+
+function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
+  const { row, turn } = useFound().question(question);
+  return row.waits ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
+}
+
+function View({ pop }: { pop: Pop }) {
+  const found = useFound();
+  switch (pop.kind) {
+    case 'question':
+      return <QuestionView question={pop.question} among={pop.among} />;
+    case 'step': {
+      const step = found.step(pop.board, pop.id);
+      return step && <StepView found={step} />;
+    }
+    case 'work':
+    case 'steps': {
+      const unit = found.unit(pop.id);
+      if (pop.kind === 'steps') return unit?.kind === 'purpose' && <StepsView purpose={unit.row} />;
+      return unit && <WorkView whole={unit} />;
+    }
+    case 'outcome': {
+      const entry = found.outcome(pop.id);
+      return entry && <OutcomeView outcome={entry.outcome} />;
+    }
+    case 'activity':
+      return <ActivityView id={pop.id} />;
+    case 'file':
+      return <FileView {...pop} />;
+    default: {
+      const Listed = lists[pop.kind];
+      return <Listed />;
+    }
+  }
+}
+const lists = {
+  activities: ActivitiesView,
+  asked: AskedListView,
+  asks: AsksView,
+  map: MapView,
+  off: OffView,
+  outputs: OutputsView,
+  works: WorksView,
+};
+
+// On a phone Paseo draws a pop-up as a sheet of its own, outside the panel, so what the panel holds is handed over. A
+// pop-up has its own width, whatever that of the panel is.
+function useCarried() {
+  const screen = useScreen();
+  const files = useFiles();
+  const round = useRound();
+  return (inner: ReactNode) => (
+    <ScreenProvider value={{ ...screen, wide: true }}>
+      <RoundCarrier value={round}>
+        <FilesCarrier value={files}>{inner}</FilesCarrier>
+      </RoundCarrier>
+    </ScreenProvider>
+  );
+}
+
+const flush = { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, gap: 0, flexShrink: 1, minHeight: 0 } as const;
+// One pop-up over the whole window. A new one takes the place of the one before it, with the way back as its first line.
+export function PopUp({
+  stack,
+  turnTo,
+  back,
+  keep,
+}: {
+  stack: Entry[];
+  turnTo: (pop: Pop) => void;
+  back: () => void;
+  keep: (name: string, value: unknown) => void;
+}) {
+  const { open } = useScreen();
+  const carried = useCarried();
+  const namesOf = useNames();
+  const entry = stack.at(-1);
+  const before = stack.at(-2);
+  const names = entry && namesOf(entry.pop);
+  // What he opened is no longer in the records: close it, or a pop-up would come up by itself when it returns.
+  const lost = !!entry && !names;
+  useEffect(() => {
+    if (lost) open(null);
+  }, [lost, open]);
+  if (!entry || !names) return null;
+  const { pop } = entry;
+  const way = before && { name: namesOf(before.pop)?.name ?? '', go: back };
+  return (
+    <Modal title={names.head} open onOpenChange={next => next || open(null)}>
+      <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
+        {carried(
+          <KeptProvider value={{ kept: entry.kept, keep }}>
+            <FrameProvider value={{ back: way, turnTo }}>
+              <View key={keyOf(pop)} pop={pop} />
+            </FrameProvider>
+          </KeptProvider>,
+        )}
+      </Modal.Content>
+    </Modal>
+  );
+}

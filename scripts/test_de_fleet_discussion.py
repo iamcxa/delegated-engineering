@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,8 +41,8 @@ class FleetDiscussion(unittest.TestCase):
     def keep(self, *rows, **more):
         self.file.write_text(json.dumps({"version": 2, "requests": rows, "notes": [], **more}))
 
-    def read(self):
-        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--json", "--root", self.root], capture_output=True, text=True, env=self.env)
+    def read(self, root=None):
+        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--json", "--root", root or self.root], capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
@@ -57,6 +58,23 @@ class FleetDiscussion(unittest.TestCase):
         self.assertEqual((read["entries"][1]["said"], read["entries"][1]["answer"]), ("words of one", "answer to one"))
         self.assertEqual(read["agents"], {PAINTER: {"name": "The painter", "closed": False}, CLOSED: {"name": "The roofer", "closed": True}})
         self.assertEqual((read["why"], read["unplaced"], read["older_dropped"]), (None, 1, False))
+
+    def test_an_entry_belongs_to_the_innermost_git_project_around_its_agent(self):
+        def git(folder, *args):
+            subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+        shop, away, gone = self.root / "shop", self.root / "shop/away", self.home / "gone"
+        shop.mkdir()
+        git(shop, "init", "-q")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "start")
+        for tree in (away, gone):
+            git(self.root, "worktree", "add", "-q", "--detach", tree)
+        shutil.rmtree(gone)
+        places = {"at home": self.root, "shop": shop / "till", "away": away, "gone": gone / "roof", "no folder": None}
+        self.agents(*[{"id": name, "name": name, "cwd": str(place) if place else None} for name, place in places.items()])
+        self.keep(*[entry(name, 1, name) for name in places])
+        self.assertEqual({row["id"] for row in self.read()["entries"]}, {"at home", "away", "gone"})
+        self.assertEqual([row["id"] for row in self.read(shop)["entries"]], ["shop"])
 
     def test_a_record_with_nothing_in_it_is_an_empty_list(self):
         self.keep()
@@ -115,8 +133,9 @@ class FleetDiscussion(unittest.TestCase):
         self.assertIn("%s: words of one\n" % PAINTER, done.stdout)
 
     def test_an_argument_outside_the_usage_is_refused_with_exit_2(self):
-        done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--write"], capture_output=True, text=True, env=self.env)
-        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        for wrong in (["--write"], ["--root", self.root, "--root", self.home]):
+            done = subprocess.run([sys.executable, DE, "fleet", "discussion", *wrong], capture_output=True, text=True, env=self.env)
+            self.assertEqual((done.returncode, done.stdout), (2, ""))
 
 
 if __name__ == "__main__":

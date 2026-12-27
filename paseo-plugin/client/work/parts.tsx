@@ -1,0 +1,254 @@
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
+import { Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import type { PluginTheme } from '@getpaseo/plugin';
+import { Icon } from '@getpaseo/plugin/client/ui';
+import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
+import type { Place } from './view.ts';
+import type { Say } from './words.ts';
+
+// Whose answered questions a list holds, and what he searched for in it.
+export type AskedOf = { of?: string; by?: string; find?: string };
+// What stands in the one pop-up. `id` of a piece of work is its unit; of activity, its board and number.
+export type Pop =
+  | { kind: 'question'; question: Question; among?: AskedOf }
+  | { kind: 'step'; board: string; id: string }
+  | { kind: 'work' | 'steps' | 'outcome' | 'activity'; id: string }
+  // A file that cannot be opened, and why.
+  | { kind: 'file'; id: string; name: string; about: string; place: FilePlace }
+  | { kind: 'asks' | 'works' | 'asked' | 'activities' | 'outputs' | 'map' | 'off' };
+export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
+export function keyOf(pop: Pop): string {
+  if (pop.kind === 'question') return `question ${pop.question.key}`;
+  if (pop.kind === 'step') return `step ${pop.board}#${pop.id}`;
+  return 'id' in pop ? `${pop.kind} ${pop.id}` : pop.kind;
+}
+export type Screen = {
+  colors: PluginTheme['colors'];
+  say: Say;
+  chinese: boolean;
+  wide: boolean;
+  work: Work;
+  workspaceId: string;
+  place: Place;
+  // A pop-up opened from a pop-up takes its place and keeps the way back.
+  open: (pop: Pop | null) => void;
+  // The page shows this one piece of work alone.
+  show: (work: string) => void;
+};
+const ScreenContext = createContext<Screen | null>(null);
+export const ScreenProvider = ScreenContext.Provider;
+export function useScreen() {
+  const screen = useContext(ScreenContext);
+  if (!screen) throw new Error('This part stands outside the work panel');
+  return screen;
+}
+
+// What waits for him has this one colour. The theme has none for it, and its accent is the user's own choice.
+export const his = { fill: '#bc815f' };
+// A line that stands out more than the theme's faint border does.
+export const faded = (color: string, share: string) => (/^#[0-9a-f]{6}$/i.test(color) ? color + share : color);
+
+export const type = {
+  title: { fontFamily: 'system-ui', fontSize: 15, lineHeight: 23, fontWeight: '500' },
+  body: { fontFamily: 'system-ui', fontSize: 14, lineHeight: 21 },
+  note: { fontFamily: 'system-ui', fontSize: 13, lineHeight: 20 },
+  small: { fontFamily: 'system-ui', fontSize: 12, lineHeight: 18 },
+} as const satisfies Record<string, TextStyle>;
+
+export type Tone = 'plain' | 'soft' | 'muted' | 'warning' | 'danger' | 'success';
+export function Words({
+  as = 'body',
+  tone = 'plain',
+  bold,
+  lines,
+  style,
+  children,
+  testID,
+}: {
+  as?: keyof typeof type;
+  tone?: Tone;
+  bold?: boolean;
+  lines?: number;
+  style?: StyleProp<TextStyle>;
+  children: ReactNode;
+  testID?: string;
+}) {
+  const { colors } = useScreen();
+  const color = {
+    plain: colors.foreground,
+    soft: colors.foreground,
+    muted: colors.foregroundMuted,
+    warning: colors.statusWarning,
+    danger: colors.statusDanger,
+    success: colors.statusSuccess,
+  }[tone];
+  return (
+    <Text
+      testID={testID}
+      numberOfLines={lines}
+      style={[type[as], { color }, tone === 'soft' && { opacity: 0.82 }, bold && { fontWeight: '600' }, style]}
+    >
+      {children}
+    </Text>
+  );
+}
+
+// Anything pressable: it lights up under the pointer and says to a screen reader whether it is open.
+export function Press({
+  onPress,
+  open,
+  label,
+  style,
+  hover,
+  children,
+  testID,
+  disabled,
+  selected,
+}: {
+  onPress: () => void;
+  open?: boolean;
+  label?: string;
+  style?: StyleProp<ViewStyle>;
+  hover?: string;
+  children: ReactNode;
+  testID?: string;
+  disabled?: boolean;
+  selected?: boolean;
+}) {
+  const { colors } = useScreen();
+  const [over, setOver] = useState(false);
+  const role = selected !== undefined ? 'tab' : 'button';
+  return (
+    <Pressable
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      aria-expanded={open}
+      aria-selected={selected}
+      disabled={disabled}
+      testID={testID}
+      onPress={onPress}
+      onHoverIn={() => setOver(true)}
+      onHoverOut={() => setOver(false)}
+      style={[style, over && !disabled && { backgroundColor: hover ?? colors.surface1 }]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+// `away`: a press opens it outside the panel and its pop-up.
+export function Arrow({ to, style }: { to: 'right' | 'down' | 'up' | 'away'; style?: StyleProp<ViewStyle> }) {
+  const { colors } = useScreen();
+  const name = { right: 'ChevronRight', down: 'ChevronDown', up: 'ChevronUp', away: 'ExternalLink' }[to];
+  return (
+    <View aria-hidden style={[{ height: 21, justifyContent: 'center' }, style]}>
+      <Icon name={name} size={to === 'away' ? 14 : 16} color={colors.foregroundMuted} />
+    </View>
+  );
+}
+
+// Brings a row into sight once, in a browser window; other platforms leave the list where it is.
+export function useSight(wanted: boolean) {
+  const seen = useRef(false);
+  if (!wanted) seen.current = false;
+  return (node: View | null) => {
+    if (!node || !wanted || seen.current) return;
+    seen.current = true;
+    const place = node as unknown as { scrollIntoView?: (options: object) => void };
+    setTimeout(() => place.scrollIntoView?.({ block: 'center' }), 50);
+  };
+}
+
+// The row of what stands open beside the panel.
+export function useLit() {
+  const { colors } = useScreen();
+  const color = colors.statusSuccess;
+  return { backgroundColor: faded(color, '1f'), boxShadow: `inset 3px 0 0 ${color}` } as const;
+}
+
+// One look for one state: on the square and on its row.
+function useLooks() {
+  const { colors } = useScreen();
+  // Green is for what is done and nothing else.
+  const [done, now, rest] = [colors.statusSuccess, faded(colors.foreground, 'd0'), colors.foregroundMuted];
+  return {
+    done: { box: { backgroundColor: done, borderColor: done }, text: colors.surface0 },
+    untried: { box: { borderColor: done }, text: done },
+    moving: { box: { borderColor: now }, text: colors.foreground },
+    stopped: { box: { backgroundColor: faded(rest, '80'), borderColor: 'transparent' }, text: colors.foreground },
+    todo: { box: { borderColor: rest, borderStyle: 'dashed' }, text: rest },
+  } as const satisfies Record<Piece['state'], { box: ViewStyle; text: string }>;
+}
+
+export function Mark({ state, number, style }: { state: Piece['state']; number?: number; style?: ViewStyle }) {
+  const { box, text } = useLooks()[state];
+  const size = number ? { width: 26, height: 20, borderRadius: 4 } : { width: 12, height: 12, borderRadius: 3 };
+  return (
+    <View
+      aria-hidden
+      style={[{ ...size, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 }, box, style]}
+    >
+      {number && (
+        <Text style={{ ...type.small, lineHeight: 16, fontWeight: '600', fontVariant: ['tabular-nums'], color: text }}>
+          {number}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export function Tabs<Key extends string>({
+  tabs,
+  chosen,
+  choose,
+  edge,
+}: {
+  tabs: { key: Key; label: string; count?: number }[];
+  chosen: Key;
+  choose: (key: Key) => void;
+  // How far the line under them goes beyond them, to the edge of what they stand in.
+  edge: number;
+}) {
+  const { colors } = useScreen();
+  return (
+    <View
+      accessibilityRole="tablist"
+      style={{
+        flexDirection: 'row',
+        gap: 20,
+        borderBottomWidth: 1,
+        borderColor: colors.border,
+        paddingHorizontal: edge,
+        marginHorizontal: -edge,
+      }}
+    >
+      {tabs.map(tab => (
+        <Press
+          key={tab.key}
+          testID={`work-tab-${tab.key}`}
+          selected={tab.key === chosen}
+          onPress={() => choose(tab.key)}
+          hover="transparent"
+          style={{
+            height: 40,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 4,
+            marginBottom: -1,
+            borderBottomWidth: 2,
+            borderColor: tab.key === chosen ? colors.foreground : 'transparent',
+          }}
+        >
+          <Words tone={tab.key === chosen ? 'plain' : 'muted'} bold={tab.key === chosen}>
+            {tab.label}
+          </Words>
+          {tab.count !== undefined && (
+            <Words as="small" tone="muted" style={{ lineHeight: 21, paddingTop: 1 }}>
+              {tab.count}
+            </Words>
+          )}
+        </Press>
+      ))}
+    </View>
+  );
+}

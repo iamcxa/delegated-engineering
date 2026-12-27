@@ -280,18 +280,18 @@ def render(data):
 
 
 def progress(w, plugin_root, args):
-    as_json, only, root, rest = False, None, Path.cwd(), list(args)
+    as_json, only, root, rest = False, None, None, list(args)
     while rest:
         flag = rest.pop(0)
         if flag == "--json" and not as_json:
             as_json = True
         elif flag == "--only" and only is None and rest and rest[0] in ("boards", "work"):
             only = rest.pop(0)
-        elif flag == "--root" and rest and os.path.isabs(rest[0]) and os.path.isdir(rest[0]):
+        elif flag == "--root" and root is None and rest and os.path.isabs(rest[0]) and os.path.isdir(rest[0]):
             root = Path(rest.pop(0))
         else:
             print(USAGE, file=sys.stderr)
             return 2
-    data = collect(w, root, Path(plugin_root), only, datetime.now(timezone.utc).astimezone())
+    data = collect(w, root or Path.cwd(), Path(plugin_root), only, datetime.now(timezone.utc).astimezone())
     print(json.dumps(data) if as_json else render(data).encode(errors="replace").decode())
     return 0
