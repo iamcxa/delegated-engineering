@@ -49,6 +49,16 @@ def read_entries(path, failed):
     return entries
 
 
+def holds(w, folders, place):
+    """Whether the innermost git project around `place` is the one whose checkouts are `folders`. A checkout may be gone by now."""
+    while place and place not in folders:
+        checkouts = os.path.exists(os.path.join(place, ".git")) and w.registered_worktrees(place)
+        if checkouts:
+            return checkouts[0] == folders[0]
+        place = os.path.dirname(place) if place != os.path.dirname(place) else None
+    return bool(place)
+
+
 def collect(w, root, now):
     folders = w.registered_worktrees(str(root)) or [os.path.realpath(root)]
     failed = []
@@ -62,7 +72,7 @@ def collect(w, root, now):
     except Exception as error:  # whatever is wrong with the record, it was not read
         return {**data, "why": str(error)}
     his = [row for row in kept if row["by"] == "developer"]
-    mine = [row for row in his if row["agent"] in agents and w.in_project(agents[row["agent"]], folders[0], [])]
+    mine = [row for row in his if row["agent"] in agents and holds(w, folders, agents[row["agent"]]["cwd"])]
     spaces = [row["workspace"] for row in kept]
     full = {space for space in spaces if space and spaces.count(space) >= KEPT}
     return {**data, "entries": sorted(mine, key=lambda row: when(row["asked"]), reverse=True), "unplaced": sum(row["agent"] not in agents for row in his),
@@ -81,16 +91,16 @@ def render(data):
 
 
 def discussion(w, args):
-    as_json, root, rest = False, Path.cwd(), list(args)
+    as_json, root, rest = False, None, list(args)
     while rest:
         flag = rest.pop(0)
         if flag == "--json" and not as_json:
             as_json = True
-        elif flag == "--root" and rest and os.path.isabs(rest[0]) and os.path.isdir(rest[0]):
+        elif flag == "--root" and root is None and rest and os.path.isabs(rest[0]) and os.path.isdir(rest[0]):
             root = Path(rest.pop(0))
         else:
             print(USAGE, file=sys.stderr)
             return 2
-    data = collect(w, root, datetime.now(timezone.utc).astimezone())
+    data = collect(w, root or Path.cwd(), datetime.now(timezone.utc).astimezone())
     print(json.dumps(data) if as_json else render(data).encode(errors="replace").decode())
     return 0

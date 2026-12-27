@@ -351,8 +351,9 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual([step["name"] for step in self.boards()["purposes"][0]["steps"]], ["The door"])
 
     def test_an_unknown_argument_is_refused(self):
-        done = subprocess.run([sys.executable, DE, "fleet", "progress", "--write"], capture_output=True, text=True, env=self.env)
-        self.assertEqual((done.returncode, done.stderr.startswith("usage: de fleet progress")), (2, True))
+        for wrong in (["--write"], ["--root", self.root, "--root", self.home]):
+            done = subprocess.run([sys.executable, DE, "fleet", "progress", *wrong], capture_output=True, text=True, env=self.env)
+            self.assertEqual((done.returncode, done.stdout, done.stderr.startswith("usage: de fleet progress")), (2, "", True))
 
 
 if __name__ == "__main__":
