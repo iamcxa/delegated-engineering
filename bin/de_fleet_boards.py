@@ -143,7 +143,7 @@ class Run:
         self.title, self.started, self.finished = event.get("title"), event["ts"], None
         self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
         self.words = {}  # ticket ID -> the last thing an agent said of it: when, and who
-        self.signers = set()  # every agent that said something of a step
+        self.signers = {}  # every agent that signed an event -> whether one of them was about a step
 
     def add_ticket(self, event):
         status = event.get("status") or "not_started"
@@ -221,7 +221,8 @@ class Told:
         run.last = event["ts"]
         if about and event.get("by"):  # what nobody signs is an alarm, not a word about the work
             run.words[about] = event["ts"], event["by"]
-            run.signers.add(event["by"])
+        if event.get("by"):
+            run.signers[event["by"]] = run.signers.get(event["by"]) or bool(about)
 
 
 def card_of(ticket, cards):
@@ -243,29 +244,31 @@ def source_of(ticket, cards):
 
 
 def carried_by(boards, agents, failed):
-    """(board, by its `asks`, and ticket ID) of every step that an agent has who runs now. An agent whose `ticket` label names one step
+    """(board, by its `key`, and ticket ID) of every step that an agent has who runs now. An agent whose `ticket` label names one step
     has that one and no other. Any other agent has the step it said the last word of, when it has no other under way.
 
     A ticket number begins again on each board and in each run, so a label counts only on a board where the agent's maker
-    said something of a step, and only for a ticket that was there first."""
+    signed any event of the run, and only for a ticket that was there first. A board where the maker said something of a
+    step comes before one where it did not."""
     signed, written, carried = {}, {}, set()
 
     def look(board):
-        for signer in board.run.signers:
-            signed.setdefault(signer, {})[board.asks] = board.run.tickets
+        for signer, of_step in board.run.signers.items():
+            signed.setdefault(signer, []).append((board, of_step))
         for ticket in board.tickets:
             if board.state(ticket)[0] in UNDER_WAY:
-                written.setdefault(board.word(ticket)[1], []).append((board.asks, ticket["id"]))
+                written.setdefault(board.word(ticket)[1], []).append((board.key, ticket["id"]))
 
     def take(agent):
         name, maker, made = agent["labels"].get("ticket"), agent["labels"].get("paseo.parent-agent-id"), agent.get("createdAt")
         made = made and zoned(made)
-        named = [(key, name) for key, tickets in signed.get(maker, {}).items() if name in tickets and made and when(tickets[name]["added"]) <= made]
+        there = [(board.key, of_step) for board, of_step in signed.get(maker, []) if name in board.run.tickets and made and when(board.run.tickets[name]["added"]) <= made]
+        named = [(key, name) for key, of_step in there if of_step or not any(close for _, close in there)]
         mine = named if len(named) == 1 else written.get(agent["id"], [])
         if len(mine) == 1:
             carried.update(mine)
 
-    each(((board.key, board) for board in boards), look, failed)
+    each(((board.where, board) for board in boards), look, failed)
     each((("paseo ls, agent %s" % key, agent) for key, agent in agents.items() if agent.get("status") == "running"), take, failed)
     return carried
 
@@ -276,9 +279,9 @@ class Board:
     def __init__(self, folder, workspace, told, cards, now):
         self.folder, self.workspace, self.cards, self.now = folder, workspace, cards, now
         self.run, self.questions = told.runs[-1], told.questions
-        self.key = "%s:%s" % (os.path.basename(folder), workspace)
-        # Two projects can have folders of one name, so what he writes and who has a step are kept by the whole folder.
-        self.asks = "%s:%s" % (board_file("", folder).parent.name, workspace)
+        # The one name of a board, in every ID built on it. Two projects can have folders of one name, so it is by the whole folder.
+        self.key = "%s:%s" % (board_file("", folder).parent.name, workspace)
+        self.where = "%s, %s" % (folder, workspace)  # for a person to read
         tickets = [t for t in self.run.tickets.values()]
         self.shared = len({source_of(t, cards) for t in tickets if t["by"]} - {None}) > 1
         self.outputs, self.steps, self.carried = [], {}, set()
@@ -323,7 +326,7 @@ class Board:
         word, eta = self.word(ticket)[0], (ticket["report"] or {}).get("eta")
         if self.ahead(ticket):
             return "paused", word
-        if (self.asks, ticket["id"]) in self.carried or self.now - when(word) <= SILENT:
+        if (self.key, ticket["id"]) in self.carried or self.now - when(word) <= SILENT:
             return "working", ticket["started"]
         return "announced" if eta and when(eta) > self.now else "stuck", word
 
@@ -341,7 +344,7 @@ class Board:
             "percent": report.get("progress") if type(report.get("progress")) in (int, float) else None,
             "eta": report.get("eta") or None, "detail": report.get("detail") or None,
             "card": "/".join(card) if card else None, "stage_of_card": self.cards[card]["head"].get("status") if card else None,
-            "questions": ["%s#%s" % (self.asks, q["id"]) for q in asked],
+            "questions": ["%s#%s" % (self.key, q["id"]) for q in asked],
             "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text")} for a in self.run.activity.values() if a.get("ticket") == ticket["id"]],
             "outputs": [d for d in self.outputs if d["ticket"] == ticket["id"]]}
 
@@ -396,7 +399,7 @@ def question_row(board, question, root_of):
     held = [t for t in question["run"].tickets.values() if ticket and t["waits_for"] == ticket["id"] and t["status"] not in FINISHED]
     earlier = EARLIER.search(question.get("background") or "")
     earlier = earlier and earlier[1] in board.questions and earlier[1] != question["id"] and earlier[1]
-    row = {"key": "%s#%s" % (board.asks, question["id"]), "board": board.key, "id": question["id"], "folder": board.folder,
+    row = {"key": "%s#%s" % (board.key, question["id"]), "board": board.key, "id": question["id"], "folder": board.folder,
            "workspace": board.workspace, "asked": question["ts"], "by": question.get("by"), "title": question.get("title"),
            "question": question.get("question"), "options": options, "recommend": question.get("recommend"),
            "big": question.get("big") or None, "background": question.get("background"),
@@ -404,7 +407,7 @@ def question_row(board, question, root_of):
            "ticket": ticket["id"] if ticket and question["run"] is board.run else None, "ticket_title": ticket["title"] if ticket else None,
            # The steps that wait for the question's own step; None when the question names no step.
            "holds": [{"id": t["id"], "title": t["title"]} for t in held] if ticket else None,
-           "earlier": "%s#%s" % (board.asks, earlier) if earlier else None, "answer": question["answer"],
+           "earlier": "%s#%s" % (board.key, earlier) if earlier else None, "answer": question["answer"],
            # A new run leaves the open questions of the one before it behind; Progress takes no answer to those.
            "waits": question["answer"] is None and question["run"] is board.run and not board.run.finished, "root": None}
     if ticket:
@@ -425,8 +428,8 @@ def read_boards(home, folders, cards, top_of, now, agents):
     def take(folder):
         path = board_file(home, folder)
         boards, wrong = read_events(path) if path.is_file() else ({}, [])
-        failed.extend(left_out(path, "lines", wrong))
-        each((("%s, %s" % (path, workspace), (folder, workspace, told)) for workspace, told in boards.items()), lambda row: found.append(Board(*row, cards, now)), failed)
+        failed.extend(left_out("Progress, %s" % folder, "lines", wrong))
+        each((("%s, %s" % (folder, workspace), (folder, workspace, told)) for workspace, told in boards.items()), lambda row: found.append(Board(*row, cards, now)), failed)
 
     def tell(board):
         board.carried = carried
@@ -436,7 +439,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
             return top_of(source) if isinstance(source, tuple) else source
 
         def rows(records, make):
-            return each((("%s, %s" % (board.key, key), record) for key, record in records.items()), make, failed)
+            return each((("%s, %s" % (board.where, key), record) for key, record in records.items()), make, failed)
 
         board.outputs = rows(board.run.outputs, lambda event: output(event, board))
         board.steps = dict(rows({t["id"]: t for t in board.tickets}, lambda ticket: (ticket["id"], board.step(ticket))))
@@ -463,7 +466,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
 
         rows(groups, group)
 
-    each(((board_file(home, folder), folder) for folder in folders), take, failed)
+    each((("Progress, %s" % folder, folder) for folder in folders), take, failed)
     carried = carried_by(found, agents, failed)
-    each(((board.key, board) for board in found), tell, failed)
+    each(((board.where, board) for board in found), tell, failed)
     return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed}

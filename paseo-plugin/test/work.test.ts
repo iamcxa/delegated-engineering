@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   answerText,
@@ -6,6 +8,7 @@ import {
   byState,
   cardsOff,
   counted,
+  everyUnit,
   openUnits,
   ring,
   stepAt,
@@ -15,11 +18,23 @@ import {
   unitsOff,
   whoOf,
 } from '../client/work/model.ts';
+import { madeIn } from '../client/work/view.ts';
 import { forScreen } from '../server/work.ts';
 import { askedRead } from '../shared/asked.ts';
 import { deliverable, workRead, type Outcome, type Piece, type Step } from '../shared/work.ts';
 import { endpoint, fleetTools } from './fleet-harness.ts';
-import { agent, at, damaged, loneOf, projectWithBoard, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+import {
+  agent,
+  at,
+  damaged,
+  loneOf,
+  projectWithBoard,
+  purposeOf,
+  question,
+  stepOf,
+  workOf,
+  writeBoard,
+} from './work-harness.ts';
 
 const stopped: Piece = {
   ...{ key: 'dev/a', title: 'a', state: 'stopped', stage: null, stages: [], moved: null },
@@ -41,6 +56,40 @@ test('the screen gets every step and the waiting question', async t => {
     work?.boards.questions.map(row => [row.id, row.waits]),
     [['Q1', true]],
   );
+});
+
+test('of two folders with one name, each step, question and note opens in its own', async t => {
+  const { home, root } = await projectWithBoard(t, []);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.test', ...args]);
+  git('-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'Records');
+  const trees = ['left', 'right'].map(side => join(home, side, 'shed'));
+  for (const [index, tree] of trees.entries()) {
+    git('worktree', 'add', '-q', '--detach', tree);
+    await writeBoard(home, tree, [
+      { type: 'run.start', title: tree },
+      { type: 'ticket.add', id: 'T01', title: tree, status: index ? 'blocked' : 'done' },
+      { type: 'question.ask', id: 'Q1', title: tree, question: '?' },
+      { type: 'question.answer', id: 'Q1', words: tree },
+      { type: 'activity.add', id: 'A1', text: tree },
+    ]);
+  }
+  const read = endpoint([root]);
+  const { work } = await read(workRead);
+  assert.ok(work);
+  const units = everyUnit(work);
+  assert.deepEqual([units.length, new Set(units.map(({ id }) => id)).size], [2, 2]);
+  for (const { id, row } of units) {
+    assert.ok('steps' in row);
+    assert.equal(stepAt(work, row.board, 'T01')?.step.title, row.title);
+    const { rows } = await read(askedRead, { workspaceId: 'ws0', of: id, find: '', limit: 5 });
+    assert.deepEqual(
+      rows.map(({ title }) => title),
+      [row.title],
+    );
+  }
+  const notes = madeIn(work, { kind: 'all', missing: false }).activity;
+  assert.equal(new Set(notes.map(({ board, row }) => `${board}#${row.id}`)).size, 2);
 });
 
 test('the first read brings the questions that wait or stand on a step, and leaves the other answered ones to the list', () => {

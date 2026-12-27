@@ -41,6 +41,11 @@ def ticket(name, minutes=1, source=None, by=AGENT, ws=WS, **more):
                  **({"source": {"path": source}} if source else {}), **more)
 
 
+def name_of(folder, ws=WS):
+    real = os.path.realpath(folder)
+    return "%s-%s:%s" % (os.path.basename(real), hashlib.sha1(real.encode()).hexdigest()[:8], ws)
+
+
 class FleetProgress(unittest.TestCase):
     def setUp(self):
         # A run of many tests takes minutes, and the limits of the reader are measured from its own clock.
@@ -288,6 +293,42 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual({p["folder"]: self.states(p) for p in self.boards()["purposes"]},
                          {str(trees[0]): {"T01": "working"}, str(trees[1]): {"T01": "stuck"}})
 
+    def test_a_board_has_one_name_by_its_whole_folder_and_a_person_reads_the_folder(self):
+        trees = [self.home / side / "shed" for side in ("left", "right")]
+        for tree in trees:
+            self.git("worktree", "add", "-q", "-b", tree.parent.name, str(tree))
+            self.board(event("run.start", 90, title="own"), ticket("T01", 80), event("question.ask", 70, id="Q1", question="Which red?", ticket="T01"),
+                       event("run.start", 90, ws=OTHER, title="shared"), *(ticket(name, 80, "notes/%s.md" % page, ws=OTHER) for name, page in
+                                                                          (("T01", "a"), ("T02", "a"), ("T03", "b"))), folder=tree, tail="{broken\n")
+        read = self.read("--only", "boards")
+        boards = read["boards"]
+        own, shared = ({name_of(tree, ws) for tree in trees} for ws in (WS, OTHER))
+        self.assertEqual({p["id"] for p in boards["purposes"]}, own | {name + "/notes/a.md" for name in shared})
+        self.assertEqual({p["board"] for p in boards["purposes"]}, own | shared)
+        self.assertEqual({t["board"] for t in boards["tickets"]}, shared)
+        self.assertEqual({(q["board"], q["key"]) for q in boards["questions"]}, {(name, name + "#Q1") for name in own})
+        printed = subprocess.run([sys.executable, DE, "fleet", "progress", "--only", "boards", "--root", self.root], capture_output=True, text=True, env=self.env).stdout
+        for tree in trees:
+            self.assertEqual([str(tree) in line for line in read["failed"]].count(True), 1)
+            self.assertIn(str(tree), printed)
+            self.assertNotIn(name_of(tree).split(":")[0], printed + "".join(read["failed"]))
+
+    def test_an_agent_counts_as_the_maker_on_a_board_where_it_signed_any_event_of_the_run(self):
+        self.agents({"id": WORKER, "status": "running", "createdAt": ago(200), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T01"}})
+        start = lambda by: event("run.start", 400, by=by, title="paint")
+        step = ticket("T01", 300, by=HELPER, status="working")
+        for name, records, state in (
+            ("the start", [start(AGENT), step], "working"),
+            ("the ticker", [start(HELPER), step, event("ticker.set", 290, text="mixing paint")], "working"),
+            ("a question for the whole board", [start(HELPER), step, event("question.ask", 290, id="Q1", question="Which red?")], "working"),
+            ("an activity tied to nothing", [start(HELPER), step, event("activity.add", 290, id="A1", text="opened the shed")], "working"),
+            ("an earlier run alone", [event("run.start", 500, title="roof"), start(HELPER), step], "stuck"),
+            ("nothing", [start(HELPER), step], "stuck"),
+        ):
+            with self.subTest(name):
+                self.board(*records)
+                self.assertEqual(self.since()["T01"], (state, ago(300)))
+
     def test_what_a_run_left_when_it_ended_neither_runs_nor_is_stuck(self):
         self.agents({"id": AGENT, "status": "running"})
         self.board(event("run.start", 90, title="paint"), ticket("T01", 80, status="done"), ticket("T02", 5, status="working"), ticket("T03", 80, status="blocked"),
@@ -357,7 +398,7 @@ class FleetProgress(unittest.TestCase):
         self.card("plan", "shed")
         self.card("dev", "roof", plan="shed")
         (folder / "shed.md").write_text("---\nname: The shed\nwhy: \"it leaks\"\nsaid: 2026-01-02\nwhere: Q1\nserves: plan/shed\n---\n\n## Names\n\ndev/roof: The roof\nmain-fo: Main\n")
-        (folder / "paint.md").write_text("---\nname: Paint\nserves: plan/shed, dev/roof\nboard: project:%s\n---\n" % OTHER)
+        (folder / "paint.md").write_text("---\nname: Paint\nserves: plan/shed, dev/roof\nboard: %s\n---\n" % name_of(self.root, OTHER))
         (folder / "gate.md").write_text("---\nwhy: \"it squeaks\"\nserves: step T04\n---\n")
         at = "docs/dev/.spacedock-state/roof.md"
         self.board(event("run.start", 9, title="all"), ticket("T01", source=at), ticket("T02", source=at), ticket("T03", source="notes.md"), ticket("T04"),
@@ -365,7 +406,7 @@ class FleetProgress(unittest.TestCase):
         read = self.read("--only", "boards")
         said = {p["title"]: (p["name"], p["why"] and p["why"]["why"]) for p in read["boards"]["purposes"]}
         self.assertEqual(said, {"shed": ("The shed", '"it leaks"'), "paint": ("Paint", None), "unnamed": (None, None)})
-        self.assertEqual({p["title"]: p["same_as"] for p in read["boards"]["purposes"]}, {"shed": "project:" + OTHER, "paint": None, "unnamed": None})
+        self.assertEqual({p["title"]: p["same_as"] for p in read["boards"]["purposes"]}, {"shed": name_of(self.root, OTHER), "paint": None, "unnamed": None})
         self.assertEqual({p["title"]: p["pieces"] for p in read["boards"]["purposes"]}, {"shed": [], "paint": ["dev/roof"], "unnamed": []})
         self.assertEqual({t["id"]: t["why"] and t["why"]["why"] for t in read["boards"]["tickets"]}, {"T03": None, "T04": '"it squeaks"'})
         self.assertEqual((read["names"]["dev/roof"], read["names"]["main-fo"]), ("The roof", "Main"))
@@ -375,7 +416,7 @@ class FleetProgress(unittest.TestCase):
         folder.mkdir()
         self.board(event("run.start", 9, title="paint"), ticket("T01"))
         for more, printed in (("", '"it leaks"'), ("said: 2026-01-02\n", '"it leaks" (2026-01-02)'), ("said: 2026-01-02\nwhere: Q1\n", '"it leaks" (2026-01-02, Q1)')):
-            (folder / "shed.md").write_text("---\nwhy: \"it leaks\"\n%sserves: paint\nboard: project:%s\n---\n" % (more, WS))
+            (folder / "shed.md").write_text("---\nwhy: \"it leaks\"\n%sserves: paint\nboard: %s\n---\n" % (more, name_of(self.root)))
             done = subprocess.run([sys.executable, DE, "fleet", "progress", "--only", "boards", "--root", self.root], capture_output=True, text=True, env=self.env)
             self.assertIn("    why: %s\n" % printed, done.stdout)
 

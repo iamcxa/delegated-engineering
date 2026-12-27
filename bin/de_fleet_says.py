@@ -3,7 +3,7 @@
 One small file for each purpose, `docs/plan/.spacedock-state/purposes/<slug>.md`. Its header takes `name`, `why`, `said`
 (the date), `where`, `serves` (map cards, `<workflow>/<slug>`, files its tickets name, or the whole title of a ticket
 that names nothing, with commas between) and `board`
-(`<folder>:<workspace>`, for a purpose with a Progress board of its own). Lines under `## Names` give a name to anything
+(as `de fleet progress --json` prints it, for a purpose with a Progress board of its own). Lines under `## Names` give a name to anything
 else: `<map card, workflow/slug or seat>: <name>`."""
 import re
 from collections import Counter

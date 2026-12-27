@@ -263,7 +263,8 @@ def render(data):
     lines = ["%s at %s" % (Path(data["root"]).name, data["at"])]
     if data["boards"]:
         for p in data["boards"]["purposes"]:
-            lines.append("%s steps  %s  (%s)" % (count(p["steps"]), p["name"] or p["title"], p["id"]))
+            of = [p["folder"], p["workspace"], None if p["own_board"] else p["card"] or p["source"]]
+            lines.append("%s steps  %s  (%s)" % (count(p["steps"]), p["name"] or p["title"], ", ".join(part for part in of if part)))
             why, *told = [p["why"][part] for part in ("why", "said", "where") if p["why"][part]] if p["why"] else ["not recorded"]
             lines.append("    why: " + why + (" (%s)" % ", ".join(told) if told else ""))
             lines += ["    %-8s %s %s%s" % (s["state"], s["id"], s["title"], "  [%s]" % s["stage"] if s["stage"] else "")
