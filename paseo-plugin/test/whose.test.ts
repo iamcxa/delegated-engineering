@@ -139,8 +139,8 @@ test('going through the questions meets each once, passes those he answered, and
 test('a question waits only as long as the records say so, and a read with gaps settles nothing', () => {
   const old = wait('Q1');
   const answer = { at: at(5), choice: 'A', words: null, by: agent };
-  const waits = (questions: Question[], failed: string[] = []) => {
-    const { waits, answer } = asItIs(workOf({ questions }, { failed }), old);
+  const waits = (questions: Question[], failed: string[] = [], opened = { ...old }) => {
+    const { waits, answer } = asItIs(workOf({ questions }, { failed }), opened);
     return [waits, answer?.choice];
   };
   assert.deepEqual(waits([wait('Q1')]), [true, undefined]);
@@ -148,6 +148,13 @@ test('a question waits only as long as the records say so, and a read with gaps 
   assert.deepEqual(waits([wait('Q1', { waits: false, answer })]), [false, 'A']);
   assert.deepEqual(waits([wait('Q2')]), [false, undefined], 'the read is whole and does not hold it');
   assert.deepEqual(waits([wait('Q2')], ['shed']), [true, undefined], 'the read has gaps');
+  const open = { ...old };
+  assert.deepEqual(waits([], [], open), [false, undefined]);
+  assert.deepEqual(waits([], ['shed'], open), [false, undefined], 'what no longer waited does not wait again');
+  assert.deepEqual(waits([wait('Q1', { waits: false, answer })], [], open), [false, 'A']);
+  assert.deepEqual(waits([], ['shed'], open), [false, 'A'], 'the answer it showed stays');
+  assert.deepEqual(waits([], [], open), [false, 'A']);
+  assert.deepEqual(waits([wait('Q1')], [], open), [true, undefined], 'a read that holds it decides');
   const gone = (failed: string[], questions: Question[] = []) => isGone(workOf({ questions }, { failed }), old);
   assert.deepEqual([gone([]), gone(['shed']), gone(['shed'], [old])], [true, false, true]);
 });
