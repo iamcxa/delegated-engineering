@@ -3,11 +3,12 @@ import type { Purpose, Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { Close, FootBar, PopView } from './frame.tsx';
-import { clock, counted, day, isActive, lasted, lately, long, nameOf, quietFor, stageName } from './model.ts';
+import { ago, clock, counted, day, isActive, lasted, nameOf, stageName } from './model.ts';
 import { Press, Words, faded, useScreen, Arrow, type Pop, type Tone } from './parts.tsx';
 import { useEdge, useIds, useMover } from './progress.tsx';
+import { Pulse } from './pulse.tsx';
 import { AllLine, Row, rowStyle, type Bit } from './rows.tsx';
-import { askedBy, inTurn, type State } from './view.ts';
+import { askedBy, firstOf, inTurn, movesOf, type State } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import type { Say } from './words.ts';
 
@@ -24,17 +25,22 @@ export function Why({ why }: { why: Purpose['why'] }) {
   );
 }
 
-const states: Partial<Record<Step['state'], State>> = { stuck: 'stuck', waiting: 'his' };
+const states: Partial<Record<Step['state'], State>> = {
+  stuck: 'stuck',
+  waiting: 'his',
+  announced: 'announced',
+  paused: 'paused',
+};
 // One part for each step: filled for done, hollow for under way, dark for not begun.
-export function Bar({ steps, quiet, below = 0 }: { steps: Step[]; quiet: boolean; below?: number }) {
+export function Bar({ steps, below = 0 }: { steps: Step[]; below?: number }) {
   const { colors, say } = useScreen();
   const edgeOf = useEdge();
   const { all, done, kept } = counted(steps);
-  const order = ['done', 'stuck', 'waiting', 'working', 'queued', 'todo'];
+  const order = ['done', 'stuck', 'waiting', 'working', 'announced', 'paused', 'queued', 'todo'];
   const look = ({ state }: Step) => {
     if (state === 'done') return { backgroundColor: colors.statusSuccess };
     if (!isActive({ state })) return { backgroundColor: faded(colors.foregroundMuted, '40') };
-    return { borderWidth: 1.5, borderColor: edgeOf(states[state] ?? (quiet ? 'quiet' : 'moving')) };
+    return { borderWidth: 1.5, borderColor: edgeOf(states[state] ?? 'moving') };
   };
   return (
     <View
@@ -54,35 +60,40 @@ export function Bar({ steps, quiet, below = 0 }: { steps: Step[]; quiet: boolean
 
 // The small line of a step: its state, and what goes with that.
 export function useStepBits() {
-  const { chinese, say } = useScreen();
+  const { chinese, say, work } = useScreen();
   const { asks } = useAsked();
   const [idsOf, mover, next] = [useIds(), useMover(), useNext()];
-  const waits = (step: Step): Bit => {
+  const long = ({ state_since }: Step) => state_since && ago(state_since, work.at, say);
+  const waits = (step: Step): Bit[] => {
     const asked = askedBy([step], asks);
-    return { text: asked.length ? say('waitsForAnswer', { id: idsOf(asked) }) : say('waiting'), tone: 'warning' };
+    const time = long(step);
+    const text = asked.length ? say('waitsForAnswer', { id: idsOf(asked) }) : say('waiting');
+    return [{ text, tone: 'warning' }, time && say('waited', { time })];
   };
-  const doing = ({ stage, note }: Step, of: Purpose): Bit[] => {
-    const what = stage ? stageName(stage, chinese) : (note ?? undefined);
-    const quiet = quietFor(of) !== null;
-    return [quiet ? { text: say('quiet'), tone: 'warning' } : say('working'), lately(of, what, say)];
-  };
+  const doing = ({ stage, note }: Step) => (stage ? stageName(stage, chinese) : (note ?? undefined));
   const over = ({ started, ended, outputs }: Step): Bit[] => [
     say('done'),
     started && ended && lasted(started, ended, say),
     outputs.length > 0 && say('outputCount', { count: outputs.length }),
   ];
-  const ahead = ({ waits_for }: Step) => (waits_for ? say('notYetBehind', { name: waits_for }) : say('todo'));
-  return (step: Step, of: Purpose): Bit[] => {
+  const ahead = ({ state, waits_for, waits_for_stuck }: Step): Bit[] => [
+    waits_for ? say(state === 'paused' ? 'paused' : 'notYetBehind', { name: waits_for }) : say('todo'),
+    waits_for_stuck && { text: say('thatIsStuck'), tone: 'danger' },
+  ];
+  return (step: Step): Bit[] => {
     const taken = next(step);
     if (taken) return [say('youAnswered'), say('nextIs', { name: taken })];
     return {
-      waiting: () => [waits(step)],
-      stuck: (): Bit[] => [{ text: say('stuck'), tone: 'danger' }, mover(step)],
-      working: () => doing(step, of),
+      waiting: () => waits(step),
+      stuck: (): Bit[] => [{ text: say('stuckFor', { time: long(step) ?? '' }), tone: 'danger' }, mover(step)],
+      working: () => [say('working'), doing(step)],
+      announced: () => [say('announced', { time: clock(step.eta ?? step.updated) }), doing(step)],
       done: () => over(step),
       skipped: () => [say('skipped')],
-      queued: () => [ahead(step)],
-      todo: () => [ahead(step)],
+      unfinished: () => [say('unfinished')],
+      paused: () => ahead(step),
+      queued: () => ahead(step),
+      todo: () => ahead(step),
     }[step.state]();
   };
 }
@@ -90,9 +101,17 @@ export function useStepBits() {
 export const stepAsPop = (board: string, { id }: Step): Pop => ({ kind: 'step', board, id });
 // `told`: what holds it stands above the row already.
 export function StepRow({ purpose, step, told }: { purpose: Purpose; step: Step; told?: boolean }) {
-  const all = useStepBits()(step, purpose);
-  const bits = told ? all.slice(0, 1) : all;
-  return <Row testID={`work-step-${step.id}`} title={nameOf(step)} bits={bits} pop={stepAsPop(purpose.board, step)} />;
+  const all = useStepBits()(step);
+  const { state } = step;
+  return (
+    <Row
+      testID={`work-step-${step.id}`}
+      title={nameOf(step)}
+      bits={told ? all.slice(0, 1) : all}
+      mark={(state === 'stuck' || state === 'working') && <Pulse state={state} />}
+      pop={stepAsPop(purpose.board, step)}
+    />
+  );
 }
 
 export function StepsView({ purpose }: { purpose: Purpose }) {
@@ -117,13 +136,9 @@ export function StepsView({ purpose }: { purpose: Purpose }) {
 
 // What he has to know of it at once, in one line, and in which tone.
 function standing(purpose: Purpose, mine: Step[], ids: string, say: Say): { text: string; tone: Tone; state: State } {
-  const stuck = mine.filter(step => step.state === 'stuck');
-  const count = mine.length - stuck.length;
-  const quiet = quietFor(purpose);
-  if (stuck.length) return { text: say('stuckAt', { name: nameOf(stuck[0]) }), tone: 'danger', state: 'stuck' };
-  if (count && quiet !== null) {
-    return { text: say('quietForMay', { time: long(quiet, say) }), tone: 'warning', state: 'quiet' };
-  }
+  const { stuck } = movesOf(mine, new Set());
+  const count = mine.filter(step => step.state === 'working').length;
+  if (stuck) return { text: say('stuckAt', { name: nameOf(stuck) }), tone: 'danger', state: 'stuck' };
   if (count) return { text: say('stepsMoving', { count }), tone: 'soft', state: 'moving' };
   if (ids) return { text: say('waitsForAnswer', { id: ids }), tone: 'warning', state: 'his' };
   const [last] = purpose.steps.flatMap(step => step.ended ?? []).sort((a, b) => Date.parse(b) - Date.parse(a));
@@ -148,7 +163,7 @@ export function PurposeCard({ purpose }: { purpose: Purpose }) {
       <Words testID="work-title" as="title" bold style={{ lineHeight: 22 }}>
         {nameOf(purpose)}
       </Words>
-      <Bar steps={purpose.steps} quiet={state === 'quiet'} />
+      <Bar steps={purpose.steps} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 }}>
         <View
           aria-hidden
@@ -169,7 +184,7 @@ export function PurposeCard({ purpose }: { purpose: Purpose }) {
         </Words>
         <Arrow to="right" style={{ height: 18 }} />
       </Press>
-      {steps.slice(0, few).map(step => (
+      {firstOf(steps, few, step => step.state === 'working').map(step => (
         <StepRow key={step.id} purpose={purpose} step={step} />
       ))}
       {steps.length > few && (

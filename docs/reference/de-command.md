@@ -298,9 +298,11 @@ The plain print is an overview for a person: without `--only` it names each purp
 - `names`, from the files `bin/de_fleet_says.py` describes.
 - `failed`, lines of text on what could not be read.
 
-The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `working`, `queued` or `todo`. That of an outcome, a bet or a piece is `done`, `untried`, `moving`, `stopped` or `todo`.
+The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `working`, `paused`, `announced`, `queued`, `todo` or `unfinished`. That of an outcome, a bet or a piece is `done`, `untried`, `moving`, `stopped` or `todo`.
 
-A read can be partial, also when `failed` is empty. So an empty list or a `null` is no proof that nothing is there, and a `null` in `quiet_minutes` does not say that the work moves.
+`working` is a step that began and gives a sign of life. `stuck` is one that somebody has to move: it was reported so, or it went silent. `paused` is one that began and waits for another; `announced` is one that is silent and gave a time that is still ahead. `unfinished` is one that its run left when it ended. For a step that went silent, `state_since` is the time of the last word about it.
+
+A read can be partial, also when `failed` is empty. So an empty list or a `null` is no proof that nothing is there, and a `working` step is no proof that it gets on.
 
 How steps are grouped, named, timed and judged is held by `scripts/test_de_fleet_progress.py`.
 

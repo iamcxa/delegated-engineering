@@ -39,6 +39,8 @@ export type Said = {
   state?: Talk['state'];
 };
 export type Screen = {
+  // Since when what stands here could not be read again.
+  old?: string;
   colors: PluginTheme['colors'];
   say: Say;
   chinese: boolean;

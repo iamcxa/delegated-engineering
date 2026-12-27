@@ -9,7 +9,7 @@ export const counted = (steps: Step[]) => {
   return { all: kept.length, done: kept.filter(step => step.state === 'done').length, kept };
 };
 
-const urgency = ['waiting', 'stuck', 'working'];
+const urgency = ['waiting', 'stuck', 'working', 'announced', 'paused'];
 export const isActive = (step: { state: Step['state'] }) => urgency.includes(step.state);
 // The step that holds the purpose stands first: one that waits for him, then a stuck one, then the one under way.
 export const underWay = (steps: Step[]) =>
@@ -45,6 +45,11 @@ export function ago(from: string, to: string, say: Say) {
     ? say('hours', { count: Math.floor(minutes / 60) })
     : say('days', { count: daysBetween(from, to) });
 }
+// When something was, as he takes it in at once: how long ago, and the date from seven days on.
+export function whenOf(at: string, now: string, say: Say) {
+  if (daysBetween(at, now) >= 7) return clock(at);
+  return minutesBetween(at, now) < 1 ? say('justNow') : say('ago', { time: ago(at, now, say) });
+}
 export const lasted = (from: string, to: string, say: Say) => long(minutesBetween(from, to), say);
 
 const stages: Record<string, [string, string]> = {
@@ -76,10 +81,15 @@ export function whoOf(work: Work, by: string | null, owner?: string | null) {
 export type Unit =
   | { kind: 'purpose'; id: string; row: Purpose; state: Step['state'] }
   | { kind: 'lone'; id: string; row: Lone; state: Step['state'] };
-export const isOver = (state: Step['state']) => state === 'done' || state === 'skipped';
+export const isOver = (state: Step['state']) => ['done', 'skipped', 'unfinished'].includes(state);
+const left = ({ state }: Step) => state === 'unfinished';
 export function everyUnit(work: Work): Unit[] {
   const state = (row: Purpose) =>
-    isOpen(row) ? (underWay(row.steps)[0]?.state ?? ahead(row.steps)[0]?.state ?? 'todo') : 'done';
+    isOpen(row)
+      ? (underWay(row.steps)[0]?.state ?? ahead(row.steps)[0]?.state ?? 'todo')
+      : row.steps.some(left)
+        ? 'unfinished'
+        : 'done';
   return [
     ...work.boards.purposes.map((row): Unit => ({ kind: 'purpose', id: row.id, row, state: state(row) })),
     ...work.boards.tickets.map((row): Unit => ({ kind: 'lone', id: `${row.board}#${row.id}`, row, state: row.state })),
@@ -93,34 +103,48 @@ export function toldOnce(work: Work): Unit[] {
   );
 }
 export const openUnits = (work: Work) => toldOnce(work).filter(unit => !isOver(unit.state));
-const rank = ['waiting', 'stuck', 'working', 'todo', 'queued'];
+const rank = ['waiting', 'stuck', 'working', 'announced', 'paused', 'todo', 'queued'];
 const byUrgency = (a: Unit, b: Unit) => rank.indexOf(a.state) - rank.indexOf(b.state);
-// Something of it is under way, and nobody has written a word about it for a while: it may have stopped.
-export const quietFor = (row: Purpose | Lone) => ('quiet_minutes' in row ? row.quiet_minutes : null);
-// What is being done on it. Of work that may have stopped it is the last thing known, so it is told as past.
-export const lately = (row: Purpose | Lone, what: string | undefined, say: Say) =>
-  what && quietFor(row) !== null ? say('lastDoing', { what: what.replace(/^(?:現在)?正在\s*/, '') }) : what;
+// The last thing known of a step that nobody is at, told as past.
+export const lastDoing = (what: string | undefined, say: Say) =>
+  what && say('lastDoing', { what: what.replace(/^(?:現在)?正在\s*/, '') });
 export const lastOf = (unit: Unit) => (unit.kind === 'purpose' ? unit.row.last : unit.row.updated);
 export const recent = (work: Work, unit: Unit) => daysBetween(lastOf(unit), work.at) < 3;
+export const stepsIn = (unit: Unit): Step[] => (unit.kind === 'purpose' ? unit.row.steps : [unit.row]);
+const silent = (work: Work) => (step: Step) =>
+  !['working', 'announced', 'waiting'].includes(step.state) &&
+  [step.updated, step.state_since ?? step.updated].every(at => daysBetween(at, work.at) >= 3);
+// Stuck work that nobody touched for three days is told with the rest that was left, not as what is stuck now.
+export const leftAlone = (work: Work, unit: Unit, open: Step[]) => !recent(work, unit) && open.every(silent(work));
 // Work under no outcome: under way, behind other work, and what nobody touched for three days.
 export function unitsOff(work: Work) {
   const off = openUnits(work)
     .filter(unit => !unit.row.outcome)
     .sort(byUrgency);
-  const fresh = off.filter(unit => recent(work, unit));
+  const isLeft = (unit: Unit) =>
+    leftAlone(
+      work,
+      unit,
+      stepsIn(unit).filter(step => !isOver(step.state)),
+    );
+  const active = off.filter(unit => isActive(unit) && !isLeft(unit));
+  const behind = off.filter(unit => !active.includes(unit));
   return {
-    active: fresh.filter(isActive),
-    queued: fresh.filter(unit => !isActive(unit)),
-    left: off.filter(unit => !recent(work, unit)),
+    active,
+    queued: behind.filter(unit => recent(work, unit)),
+    left: behind.filter(unit => !recent(work, unit)),
   };
 }
 // A purpose with finished steps and none under way has stopped; it is not "not started".
 export const unitWord = (unit: Unit): Word =>
   unit.kind === 'purpose' && unit.state === 'todo' && counted(unit.row.steps).done ? 'stopped' : unit.state;
+// How a piece of work that is over ended.
+export const overWord = ({ state }: Unit): Word =>
+  state === 'skipped' ? 'notDoing' : state === 'unfinished' ? 'unfinished' : 'done';
 // The cards under no outcome that no board row already tells.
 export function cardsOff(work: Work) {
   const told = new Set([
-    ...work.boards.tickets.filter(row => row.state !== 'done' && row.state !== 'skipped').map(row => row.root),
+    ...work.boards.tickets.filter(row => !isOver(row.state)).map(row => row.root),
     ...work.boards.purposes.filter(isOpen).flatMap(row => [...row.pieces, row.id.split(`${row.board}/`)[1] ?? '']),
   ]);
   return work.loose.filter(row => !told.has(row.key));

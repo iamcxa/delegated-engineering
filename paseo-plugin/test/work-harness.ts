@@ -83,8 +83,29 @@ export const workOf = (boards: Partial<Work['boards']> = {}, more: Partial<Work>
 
 export const stepOf = (state: Step['state'], more: Partial<Step> = {}): Step =>
   step.parse({
-    ...{ id: state, title: `step ${state}`, state, stage: null, since: at(0), started: null, ended: null, note: null },
-    ...{ estimate: 30, line: [], updated: at(50), by: agent, waits_for: null, percent: null, eta: null, detail: null },
+    ...{
+      id: state,
+      title: `step ${state}`,
+      state,
+      state_since: null,
+      stage: null,
+      since: at(0),
+      started: null,
+      ended: null,
+      note: null,
+    },
+    ...{
+      estimate: 30,
+      line: [],
+      updated: at(50),
+      by: agent,
+      waits_for: null,
+      waits_for_id: null,
+      waits_for_stuck: false,
+      percent: null,
+      eta: null,
+      detail: null,
+    },
     ...{ card: null, stage_of_card: null, questions: [], activity: [], outputs: [], ...more },
   });
 export const purposeOf = (id: string, steps: Step[], more: object = {}) =>
@@ -93,7 +114,6 @@ export const purposeOf = (id: string, steps: Step[], more: object = {}) =>
     ...{
       last: at(50),
       now: null,
-      quiet_minutes: null,
       steps,
       activity: [],
       outputs: [],

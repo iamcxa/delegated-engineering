@@ -39,6 +39,7 @@ export function Row({
   title,
   bits = [],
   lead,
+  mark,
   trail,
   pop,
   onPress,
@@ -49,6 +50,8 @@ export function Row({
   title: string;
   bits?: Bit[];
   lead?: ReactNode;
+  // Stands before the small line.
+  mark?: ReactNode;
   trail?: ReactNode;
   pop?: Pop;
   onPress?: () => void;
@@ -68,7 +71,12 @@ export function Row({
         <Words bold lines={wide ? 1 : 2}>
           {title}
         </Words>
-        <Small bits={bits} lines={1} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {mark}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Small bits={bits} lines={1} />
+          </View>
+        </View>
       </View>
       {trail}
       {press && <Arrow to={away ? 'away' : 'right'} />}

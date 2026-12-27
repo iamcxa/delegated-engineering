@@ -86,7 +86,7 @@ test('a question he has open comes along when it no longer waits, with its answe
 test('whatever a record or an agent holds in any part, the others reach the screen and the bad ones are named', async t => {
   const id = { ts: at(0), ws: 'ws0', by: agent, v: 1 };
   const step = { ...id, title: 'Mix', stage: 'a', status: 'working', note: 'n', estimateMin: 5, waitsFor: 'T0' };
-  const said = { ...step, source: { path: 'a.md' }, progress: 3, eta: 'soon', detail: 'd' };
+  const said = { ...step, source: { path: 'a.md' }, progress: 3, eta: at(90), detail: 'd' };
   const file = { label: 'a', path: 'a.md', url: 'https://example.invalid' };
   const option = { letter: 'A', label: 'Dark', consequence: 'c' };
   const asked = {
@@ -128,7 +128,7 @@ test('whatever a record or an agent holds in any part, the others reach the scre
   assert.ok(steps.some(entry => entry.id === 'T0' && entry.title === 'Mix'));
   assert.ok(work?.boards.questions.some(entry => entry.id === 'Q0' && entry.waits));
   assert.equal(work?.boards.people[agent]?.name, 'The painter');
-  assert.match(work?.failed.join('\n') ?? '', /lines left out.*agents left out/s);
+  assert.match(work?.failed.join('\n') ?? '', /agents left out.*lines left out/s);
 });
 
 test('an update that would leave a step without a state changes nothing of it', async t => {
@@ -138,7 +138,7 @@ test('an update that would leave a step without a state changes nothing of it', 
   ]);
   const { work } = await endpoint([root])(workRead);
   const [step] = work?.boards.purposes[0].steps ?? [];
-  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'working', 1, 1]);
+  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'stuck', 1, 1]);
 });
 
 test('a question brings what he was shown, an output its step and a note its own time', async t => {
@@ -201,12 +201,18 @@ test('a purpose is listed once: its own board wins over the shared one, and a fi
 test('work under no outcome splits into under way, behind other work, and untouched for three days', () => {
   const old = new Date(Date.parse(at(60)) - 4 * 86_400_000).toISOString();
   const work = workOf({
-    tickets: [loneOf('T1', 'working'), loneOf('T2', 'queued'), loneOf('T3', 'stuck', { updated: old })],
+    tickets: [
+      loneOf('T1', 'stuck'),
+      loneOf('T2', 'queued'),
+      loneOf('T3', 'todo', { updated: old }),
+      loneOf('T4', 'stuck', { updated: old }),
+      loneOf('T5', 'working', { updated: old }),
+    ],
   });
   const { active, queued, left } = unitsOff(work);
   assert.deepEqual(
     [active, queued, left].map(rows => rows.map(unit => unit.row.id)),
-    [['T1'], ['T2'], ['T3']],
+    [['T1', 'T5'], ['T2'], ['T4', 'T3']],
   );
 });
 
