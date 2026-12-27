@@ -15,8 +15,21 @@ import { FlowTool } from './server/flow.ts';
 import { homedir } from 'node:os';
 import { Answers } from './server/answers.ts';
 import { mayFollow, sendAnswer } from './server/send-answer.ts';
-import { draftAnswer, giveAnswer, readAnswers, takeAnswerBack } from './shared/answer.ts';
+import { boxOf, draftAnswer, giveAnswer, lookForAnswer, readAnswers, takeAnswerBack } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
+import { DiscussionCommand, talksOf } from './server/discussion.ts';
+import {
+  FollowUps,
+  askedAs,
+  fromHere,
+  hungOn,
+  sendFollowUp,
+  talkedAs,
+  threadsOf,
+  waitsIn,
+} from './server/follow-ups.ts';
+import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
+import { discussionRead } from './shared/discussion.ts';
 import { workRead } from './shared/work.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
@@ -177,13 +190,18 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   server.handle(readAnswers, (_, context) => answers(context).read());
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
   server.handle(takeAnswerBack, ({ box }, context) => answers(context).takeBack(box));
-  server.handle(giveAnswer, async ({ workspaceId, key, asked, answer, to }, context) => {
+  server.handle(giveAnswer, async ({ workspaceId, key, asked, answer, to, press }, context) => {
+    const still = answers(context).asItStood({ key, asked });
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
     if (!read?.ok) throw new Error('The boards cannot be read');
     const { question, target, answer: his } = answerTo(read.data, key, asked, answer, to);
-    return answers(context).give(target, his, last => mayFollow(read.data.boards.people, question, last));
+    return answers(context).give(target, his, last => mayFollow(read.data.boards.people, question, last), {
+      press,
+      still,
+    });
   });
+  server.handle(lookForAnswer, ({ press }, context) => answers(context).look(press));
   server.handle(workRead, async ({ workspaceId, open = [] }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     if (!project) return { work: null, why: null };
@@ -202,6 +220,62 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
     return read?.ok ? askedOf(read.data, of, find, limit, by) : { all: 0, found: 0, rows: [] };
+  });
+  const talks = new DiscussionCommand(() => flow.tool());
+  let keptFollowUps: FollowUps | undefined;
+  const followUps = ({ paseo }: PluginHandlerContext) => {
+    mustRun();
+    const path = join(homedir(), FIXED_STATE, '..', 'pane', 'follow-ups.json');
+    keptFollowUps ??= new FollowUps(path, sendFollowUp(paseo));
+    return keptFollowUps;
+  };
+  // The record, with every reply that has come since put to what he sent.
+  const talked = async (context: PluginHandlerContext, workspaceId: string) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const read = project
+      ? await talks.read(project.root)
+      : ({ ok: false, why: 'the workspace has no project' } as const);
+    const data = read.ok
+      ? read.data
+      : { entries: null, agents: {}, unplaced: 0, older_dropped: false, why: read.why, failed: [] };
+    if (project && data.entries) await followUps(context).match(data.entries, project.root);
+    return { data, project };
+  };
+  const threads = async (context: PluginHandlerContext, workspaceId: string) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    return threadsOf(followUps(context), project?.root, context.paseo);
+  };
+  server.handle(discussionRead, async ({ workspaceId, ...asked }, context) => {
+    const { data, project } = await talked(context, workspaceId);
+    return talksOf(data, asked, hungOn(await followUps(context).rows(project?.root), data));
+  });
+  server.handle(followRead, async ({ workspaceId }, context) => {
+    if (await followUps(context).awaited()) await talked(context, workspaceId);
+    return threads(context, workspaceId);
+  });
+  server.handle(followAsk, async ({ workspaceId, kind, key, said, press }, context) => {
+    const { data, project } = await talked(context, workspaceId);
+    if (!project) throw new Error('No project for this workspace');
+    const { root } = project;
+    const boards = kind === 'question' ? await work.boards(root) : undefined;
+    const question = boards?.ok ? boards.data.boards.questions.find(entry => boxOf(entry) === key) : undefined;
+    const rows = await followUps(context).rows(root);
+    const talk = kind === 'talk' ? talkedAs(key, root, data.entries ?? [], rows) : undefined;
+    const target = fromHere(question ? askedAs(question, root) : talk, rows);
+    const { refused } = await followUps(context).ask(target, said, waitsIn(context.paseo), press);
+    return { ...(await threads(context, workspaceId)), refused };
+  });
+  server.handle(followLook, async ({ workspaceId, press }, context) => {
+    const { refused } = await followUps(context).look(press);
+    return { ...(await threads(context, workspaceId)), refused };
+  });
+  server.handle(followBack, async ({ workspaceId, key }, context) => {
+    await followUps(context).takeBack(key);
+    return threads(context, workspaceId);
+  });
+  server.handle(followDraft, async ({ workspaceId, key, text }, context) => {
+    await followUps(context).draft(key, text);
+    return threads(context, workspaceId);
   });
   server.handle(councilCards, async ({ workspaceId, all }, context) => {
     const projects = await rootsOf(context, workspaceId, all);
@@ -301,6 +375,10 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   });
   return () => {
     stopped = true;
-    keptAnswers?.stop();
+    try {
+      keptAnswers?.stop();
+    } finally {
+      keptFollowUps?.stop();
+    }
   };
 }

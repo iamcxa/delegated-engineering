@@ -1,31 +1,18 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { compileFunction } from 'node:vm';
 import * as jsx from 'react/jsx-runtime';
-import ts from 'typescript';
 import type { Box } from '../client/work/answering.tsx';
 import * as model from '../client/work/model.ts';
 import * as reaches from '../client/work/reach.ts';
+import * as talking from '../client/work/talking.ts';
 import * as whose from '../client/work/whose.ts';
 import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
+import { compiled } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
 
 const { reachIn } = reaches;
-
-async function compiled(file: string, modules: Record<string, unknown>) {
-  const filename = fileURLToPath(new URL(`../client/work/${file}`, import.meta.url));
-  const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
-    fileName: filename,
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-  });
-  const exports = {};
-  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => modules[name] ?? {});
-  return exports;
-}
 
 type Save = (key: string, text: string) => Promise<unknown>;
 type Typed = {
@@ -183,18 +170,18 @@ test('an answered question shows what he sent beside what the agent noted, when 
   }
 });
 
+type Props = { testID?: string; children?: unknown; foot?: unknown };
+function partsOf(node: unknown): string[] {
+  if (typeof node === 'string') return [node];
+  if (Array.isArray(node)) return node.flatMap(partsOf);
+  const { type, props } = (node || {}) as { type: unknown; props?: Props };
+  if (typeof type === 'function') return partsOf(type(props));
+  return [props?.testID ?? [], props?.children ?? [], props?.foot ?? []].flat().flatMap(partsOf);
+}
 // What stands in a question's pop-up, with the names of the parts he can press or write in.
 async function popUpOf(view: 'AskedView' | 'WaitingView', row: Question, given?: Given, draft = '') {
   const work = workOf({ questions: [row], people: { [agent]: { name: null, seat: null } } });
   const reach = reachIn(work, row, given);
-  type Props = { testID?: string; children?: unknown; foot?: unknown };
-  const read = (node: unknown): string[] => {
-    if (typeof node === 'string') return [node];
-    if (Array.isArray(node)) return node.flatMap(read);
-    const { type, props } = (node || {}) as { type: unknown; props?: Props };
-    if (typeof type === 'function') return read(type(props));
-    return [props?.testID ?? [], props?.children ?? [], props?.foot ?? []].flat().flatMap(read);
-  };
   const nothing = () => null;
   const shared = {
     react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
@@ -225,7 +212,7 @@ async function popUpOf(view: 'AskedView' | 'WaitingView', row: Question, given?:
   };
   const waiting = await compiled('waiting.tsx', shared);
   const views = { ...waiting, ...(await compiled('question.tsx', { ...shared, './waiting.tsx': waiting })) };
-  return read((views as Record<string, (props: object) => unknown>)[view]({ question: row }));
+  return partsOf((views as Record<string, (props: object) => unknown>)[view]({ question: row }));
 }
 const sentHere = (state: Given['state'], more: Partial<Given> = {}): Given => ({
   ...{ key: question().key, asked: question().asked, said: 'As dark as you can', choice: null, words: null, to: null },
@@ -335,4 +322,28 @@ test('the undo line is about an answer of this project, also when a newer one of
   const { Undo } = await undoOf(held, [here]);
   assert.deepEqual(Undo({})?.props, { given: held[0], question: here, more: 0 });
   assert.equal(Undo({ but: here }), undefined);
+});
+
+test('a follow-up that broke off on its way says so, with the way to copy it, and is not offered again', async () => {
+  const row = { id: 'one', key: 'k', said: 'And how many coats?', sent: at(1), state: 'unsure', answer: null } as const;
+  const talk = { kind: 'talk', key: 'k', agent, name: 'agent', said: 'Which red?', answer: 'Dark', at: at(0) };
+  const nothing = () => undefined;
+  const { TalkView } = (await compiled('talk.tsx', {
+    react: { useState: (value: unknown) => [value, nothing] },
+    ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': talking },
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: (key: string) => key }) },
+    './answering.tsx': { useAnswering: () => ({}) },
+    './following.tsx': {
+      useFollowing: () => ({
+        ...{ of: () => [row], draftOf: () => '', askingOf: nothing, lostOf: nothing },
+        ...{ unsavedOf: nothing, boxOf: nothing },
+      }),
+    },
+    './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', besideOf: nothing },
+    './talks.tsx': { useTalksBeside: () => [] },
+    './writing.tsx': { Button: 'Button', OwnBox: 'OwnBox', NotSaved: nothing },
+  })) as { TalkView: (props: object) => unknown };
+  const shown = partsOf(TalkView({ talk }));
+  for (const part of ['unsure', row.said, 'work-follow-copy']) assert.ok(shown.includes(part), part);
+  for (const part of ['talkUnseen', 'work-follow-again']) assert.ok(!shown.includes(part), part);
 });

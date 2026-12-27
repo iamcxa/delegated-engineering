@@ -5,6 +5,7 @@ import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { AskedListView } from './asked.tsx';
 import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
+import { FollowingCarrier, useFollowing } from './following.tsx';
 import { FrameProvider } from './frame.tsx';
 import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
 import { everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
@@ -16,6 +17,8 @@ import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
 import { KeptProvider, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
+import { TalkView } from './talk.tsx';
+import { TalksView } from './talks.tsx';
 import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
 import { AnsweredView, WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
@@ -46,6 +49,7 @@ function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
   const { own } = useRound();
+  const { of } = useFollowing();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
     const { row, turn, open } = found.question(question);
@@ -76,6 +80,8 @@ function useNames() {
         const args = entry && { number: entry.number, all: work.outcomes.length };
         return entry && { head: say('outcomeOf', args), name: nameOf(entry.outcome) };
       }
+      case 'talk':
+        return { head: say('talkRounds', { count: of(pop.talk.key).length + 1 }), name: pop.talk.said };
       case 'file':
         return { head: say('file'), name: pop.name };
       case 'asks':
@@ -93,6 +99,7 @@ const plain = {
   map: 'map',
   off: 'off',
   outputs: 'outputs',
+  talks: 'tabTalks',
   works: 'progress',
 } as const;
 
@@ -120,6 +127,8 @@ function View({ pop }: { pop: Pop }) {
       const entry = found.outcome(pop.id);
       return entry && <OutcomeView outcome={entry.outcome} />;
     }
+    case 'talk':
+      return <TalkView talk={pop.talk} write={pop.write} />;
     case 'activity':
       return <ActivityView id={pop.id} />;
     case 'file':
@@ -138,6 +147,7 @@ const lists = {
   map: MapView,
   off: OffView,
   outputs: OutputsView,
+  talks: TalksView,
   works: WorksView,
 };
 
@@ -147,13 +157,16 @@ function useCarried() {
   const screen = useScreen();
   const files = useFiles();
   const answering = useAnswering();
+  const following = useFollowing();
   const round = useRound();
   return (inner: ReactNode) => (
     <ScreenProvider value={{ ...screen, wide: true }}>
       <AnsweringCarrier value={answering}>
-        <RoundCarrier value={round}>
-          <FilesCarrier value={files}>{inner}</FilesCarrier>
-        </RoundCarrier>
+        <FollowingCarrier value={following}>
+          <RoundCarrier value={round}>
+            <FilesCarrier value={files}>{inner}</FilesCarrier>
+          </RoundCarrier>
+        </FollowingCarrier>
       </AnsweringCarrier>
     </ScreenProvider>
   );

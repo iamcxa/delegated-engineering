@@ -13,7 +13,7 @@ import {
 } from '../shared/answer.ts';
 
 export const holdFor = 10_000;
-// What an entry is for.
+// What an entry is for. An answer names its question; a follow-up names what he goes on from.
 type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
@@ -58,6 +58,8 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   private unsaved = false;
   private stopped = false;
   private timers = new Set<NodeJS.Timeout>();
+  // Presses he was told did not arrive.
+  private shut = new Set<string>();
 
   constructor(path: string, row: z.ZodType<Row>, deliver: Deliver<Target>, now: () => number = Date.now) {
     this.path = path;
@@ -80,20 +82,33 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     return { given: [...last.values()].map(row => given.parse(row)), drafts: written };
   }
 
+  protected last({ key, asked }: Aim) {
+    return this.file.given.filter(row => row.key === key && row.asked === asked).at(-1);
+  }
+
+  // Whether what stood for this thing when it was called stands there still, as far on its way as it was.
+  asItStood(aim: Aim) {
+    const last = this.last(aim);
+    const state = last?.state;
+    return () => this.last(aim) === last && last?.state === state;
+  }
+
   // Refused while another entry for the same question may arrive; the words are then kept with his drafts.
-  // `again`: whether a new one may follow one that went out.
+  // `again`: whether a new one may follow one that went out. `still`: whether what that was judged by still stands.
   async give(
     target: Target,
     { said, choice = null, words = null, to = null }: Partial<Answer> & Pick<Answer, 'said'>,
     again: (last: Row) => boolean = () => false,
+    { press, still = () => true }: { press?: string; still?: () => boolean } = {},
   ) {
+    if (press && this.shut.has(press)) return { ...(await this.read()), refused: true };
     const { key, asked } = target;
     const now = this.now();
     const at = new Date(now).toISOString();
-    const row = { key, asked, said, choice, words, to, at, due: now + holdFor, state: 'held', target } as Row;
-    const last = this.file.given.filter(other => other.key === key && other.asked === asked).at(-1);
-    const refused =
-      !!last && (last.state === 'held' || last.state === 'sending' || (last.state === 'sent' && !again(last)));
+    const row = { key, asked, said, choice, words, to, at, due: now + holdFor, state: 'held', press, target } as Row;
+    const last = this.last(target);
+    const going = last?.state === 'held' || last?.state === 'sending';
+    const refused = going || !still() || (last?.state === 'sent' && !again(last));
     const { file } = this;
     const before = { ...file, given: [...file.given], drafts: { ...file.drafts } };
     try {
@@ -112,6 +127,13 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       row.due = this.now() + holdFor;
       this.wait(row);
     }
+    return { ...(await this.read()), refused };
+  }
+
+  // Whether a press is here. One that is not is shut out, so what he is told stays true when it comes in late.
+  async look(press: string) {
+    const refused = !this.file.given.some(row => row.press === press);
+    if (refused) this.shut.add(press);
     return { ...(await this.read()), refused };
   }
 

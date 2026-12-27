@@ -3,22 +3,26 @@ import { ScrollView, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import type { Talks } from '../../shared/discussion.ts';
 import { workRead, type Work } from '../../shared/work.ts';
 import { AnsweringProvider } from './answering.tsx';
 import { MapLine } from './everyone.tsx';
 import { FilesProvider } from './files.tsx';
+import { FollowingProvider } from './following.tsx';
 import { WorkLists } from './lists.tsx';
-import { clock, openUnits } from './model.ts';
+import { clock, nameOf, openUnits } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
-import { Press, ScreenProvider, Words, useScreen, type Screen } from './parts.tsx';
+import { Press, ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
 import { PopUp } from './popups.tsx';
 import { ProgressCard } from './progress.tsx';
 import { PurposeCard } from './purpose.tsx';
 import { useStack } from './stack.tsx';
+import { overAll } from './talking.ts';
+import { TalksPage, useTalker, useTalks } from './talks.tsx';
 import { homeOf, namedOf, placeOf } from './view.ts';
 import { RoundProvider, WaitingCard } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
-import { whoseOf } from './whose.ts';
+import { lineOf, whoseOf } from './whose.ts';
 
 // What he opened in this turn: `undefined` nothing yet, `null` he went back. `visit` counts each way in, so that a
 // page begins at its top.
@@ -120,6 +124,33 @@ function WorkFilter({ setOff, close }: { setOff: SetOff; close: () => void }) {
     </>
   );
 }
+// The same filter over what he asked: the open agent's own talks, else those of the nearest agent above it.
+function TalksFilter({ talks, setOff, close }: { talks?: Talks; setOff: SetOff; close: () => void }) {
+  const { line, off, place, say } = useScreen();
+  const talker = useTalker(talks?.agents);
+  const of = talks?.why === null ? talks.of : undefined;
+  if (of === undefined) return <View style={{ height: 32 }} />;
+  if (off || !of) {
+    const put = of ? say(of === line[0] ? 'onlyPut' : 'onlyPutAbove', { name: talker(of) }) : undefined;
+    return <All word={overAll(off, line, talks?.why === null ? talks.all : 0)} put={put} onPut={() => setOff(false)} />;
+  }
+  if (place.kind === 'work' && of === place.unit.row.by) {
+    const [name, work] = [talker(of), nameOf(place.unit.row)];
+    return (
+      <>
+        <Only label={say('onlyName', { name })} clear={say('onlyBack')} onClear={close} />
+        <Note>{say('talksOfWork', { name, work })}</Note>
+      </>
+    );
+  }
+  return (
+    <>
+      <Only label={say('onlyName', { name: talker(of) })} clear={say('onlyClear')} onClear={() => setOff(true)} />
+      {of !== line[0] && <Note>{say('talksAbove', { name: talker(of) })}</Note>}
+    </>
+  );
+}
+
 // What waits for him and how far it is, equal and first; then the lists; the map only when nothing is filtered.
 function Page() {
   const { place, say, wide, work } = useScreen();
@@ -153,17 +184,32 @@ function Page() {
   );
 }
 
-// The page under its filter. A new conversation and other work begin at its top.
-function Filtered({ visit, setOff, close }: { visit: string; setOff: SetOff; close: () => void }) {
-  const { wide } = useScreen();
+// How far the work is, and what he talked over with the agents, under one filter. The tab he is on stays when he opens
+// another conversation, and the page behind it stays as he left it.
+function Pages({ visit, setOff, close }: { visit: string; setOff: SetOff; close: () => void }) {
+  const { line, off, say, wide } = useScreen();
+  const [tab, setTab] = useState<'work' | 'talks'>('work');
+  const talks = useTalks(20, tab === 'talks');
+  const side = wide ? 28 : 20;
+  const tabs = [
+    { key: 'work', label: say('tabWork') },
+    { key: 'talks', label: say('tabTalks') },
+  ] as const;
   return (
     <>
-      <View style={{ paddingTop: 14, paddingHorizontal: wide ? 28 : 20 }}>
-        <WorkFilter setOff={setOff} close={close} />
+      <View style={{ paddingTop: 14, paddingHorizontal: side }}>
+        {tab === 'work' ? (
+          <WorkFilter setOff={setOff} close={close} />
+        ) : (
+          <TalksFilter talks={talks} setOff={setOff} close={close} />
+        )}
+        <View style={{ height: 4 }} />
+        <Tabs tabs={[...tabs]} chosen={tab} choose={setTab} edge={side} />
       </View>
-      <View key={visit} style={{ flex: 1 }}>
+      <View key={visit} style={{ flex: 1, display: tab === 'work' ? 'flex' : 'none' }}>
         <Page />
       </View>
+      {tab === 'talks' && <TalksPage key={`${line[0]} ${off}`} talks={talks} />}
     </>
   );
 }
@@ -182,8 +228,13 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   const whose = work && agent.id ? whoseOf(work, agent.id, agent.live) : undefined;
   const place = work && placeOf(work, whose, off, opened === undefined ? turn.current.first : opened);
   const goTo = (next: string | null) => setLook({ turn: count, visit: visit + 1, opened: next });
+  // The open agent and those above it, the nearest first; with one piece of work alone, the agent that holds it.
+  const holder = place?.kind === 'work' ? place.unit.row.by : undefined;
+  const above = work && agent.id ? lineOf(work, agent.id, agent.live).map(({ id }) => id) : [];
   return {
     place,
+    off: holder ? false : off,
+    line: holder ? [holder] : above,
     count,
     visit: `${count}:${visit}`,
     show: (next: string) => goTo(next),
@@ -211,12 +262,12 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
   });
   const work = query.data?.work ?? undefined;
   const shown = usePlace(workspaceId, work);
-  const { place, count, show } = shown;
+  const { place, off, line, count, show } = shown;
   const { stack, open, turnTo, back, keep } = useStack(count);
   asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
   const status = query.isError || query.data ? (query.data?.why === null ? 'noProject' : 'failed') : 'loading';
   const wide = width > 440;
-  const told = { colors, say, chinese, wide, workspaceId, open, show };
+  const told = { colors, say, chinese, wide, workspaceId, line, off, open, show };
   const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
   return (
     <View
@@ -231,12 +282,14 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
             workspaceId={workspaceId}
             openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))}
           >
-            <RoundProvider still={stack.length > 0}>
-              <FilesProvider>
-                <Filtered visit={shown.visit} setOff={shown.filter} close={shown.close} />
-                <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
-              </FilesProvider>
-            </RoundProvider>
+            <FollowingProvider hostId={host.id} workspaceId={workspaceId}>
+              <RoundProvider still={stack.length > 0}>
+                <FilesProvider>
+                  <Pages visit={shown.visit} setOff={shown.filter} close={shown.close} />
+                  <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
+                </FilesProvider>
+              </RoundProvider>
+            </FollowingProvider>
           </AnsweringProvider>
         </ScreenProvider>
       ) : (

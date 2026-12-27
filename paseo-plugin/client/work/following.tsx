@@ -1,0 +1,105 @@
+import { createContext, useContext, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRpc } from '@getpaseo/plugin/client';
+import {
+  followAsk,
+  followBack,
+  followDraft,
+  followLook,
+  followRead,
+  type Followed,
+  type FollowUp,
+  type Threads,
+} from '../../shared/follow-up.ts';
+import { usePresses, useTyped, type Box, type Pressed } from './answering.tsx';
+import { useAway } from './parts.tsx';
+
+export type On = Pick<Followed, 'kind' | 'key' | 'agent'>;
+type Asking = { said: string; at: string };
+type Following = {
+  of: (key: string) => FollowUp[];
+  draftOf: (key: string) => string;
+  // What he just sent, until it is known whether the host has it.
+  askingOf: (key: string) => (Asking & Pressed) | undefined;
+  // His words never reached the host; they are in the box again.
+  lostOf: (key: string) => boolean;
+  unsavedOf: (key: string) => boolean;
+  ask: (on: On, said: string) => void;
+  takeBack: (key: string) => void;
+  boxOf: (key: string) => Box;
+};
+const FollowingContext = createContext<Following | null>(null);
+export const FollowingCarrier = FollowingContext.Provider;
+export function useFollowing() {
+  const following = useContext(FollowingContext);
+  if (!following) throw new Error('This part stands outside the work panel');
+  return following;
+}
+
+const moving: FollowUp['state'][] = ['held', 'waiting'];
+const isMoving = (row?: FollowUp) => !!row && moving.includes(row.state);
+
+export function FollowingProvider({
+  hostId,
+  workspaceId,
+  children,
+}: {
+  hostId: string;
+  workspaceId: string;
+  children: ReactNode;
+}) {
+  const client = useQueryClient();
+  const queryKey = ['work-follow-ups', hostId, workspaceId];
+  const read = useRpc(followRead);
+  const askCall = useRpc(followAsk);
+  const lookCall = useRpc(followLook);
+  const backCall = useRpc(followBack);
+  const draftCall = useRpc(followDraft);
+  const query = useQuery({
+    queryKey,
+    queryFn: () => read({ workspaceId }),
+    // One on its way changes by itself.
+    refetchInterval: ({ state }) => {
+      if (state.data?.rows.some(row => row.state === 'held')) return 1000;
+      return state.data?.rows.some(isMoving) ? 4000 : 20_000;
+    },
+  });
+  const { typed, of, type, show, boxOf, forget, flush } = useTyped(
+    (key, text) => draftCall({ workspaceId, key, text }).then(data => client.setQueryData(queryKey, data)),
+    query.data?.drafts,
+  );
+  useAway(flush);
+  // The list of talks leaves out what stands in a thread, so it is read again with the threads.
+  const take = (data: Threads) => {
+    client.setQueryData(queryKey, data);
+    void client.invalidateQueries({ queryKey: ['work-talks', workspaceId] });
+  };
+  const standing = ({ rows }: Threads, key: string) => rows.filter(row => row.key === key).at(-1)?.id;
+  const { goingOf, lostOf, press } = usePresses<Asking, Threads>(query.data, standing);
+  const following: Following = {
+    of: key => query.data?.rows.filter(row => row.key === key) ?? [],
+    draftOf: of,
+    askingOf: goingOf,
+    lostOf,
+    unsavedOf: key => !!typed[key]?.failed,
+    ask: ({ kind, key }, said) => {
+      forget(key);
+      press(
+        key,
+        { said, at: new Date().toISOString() },
+        {
+          send: id => askCall({ workspaceId, kind, key, said, press: id }),
+          look: id => lookCall({ workspaceId, press: id }),
+          take,
+          back: saved => (saved ? show : type)(key, said),
+        },
+      );
+    },
+    takeBack: key => {
+      flush();
+      void backCall({ workspaceId, key }).then(take, () => query.refetch());
+    },
+    boxOf,
+  };
+  return <FollowingContext.Provider value={following}>{children}</FollowingContext.Provider>;
+}

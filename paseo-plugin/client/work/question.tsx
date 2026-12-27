@@ -1,20 +1,21 @@
 import { useEffect } from 'react';
 import { View } from 'react-native';
-import type { Given } from '../../shared/answer.ts';
+import { boxOf, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
 import { Grounds, StepFact } from './grounds.tsx';
-import { answerText, clock } from './model.ts';
+import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
 import { Unsent, Unsure, asPop, textOf } from './waiting.tsx';
-import type { Turn } from './whose.ts';
+import { isGone, type Turn } from './whose.ts';
+import { Button } from './writing.tsx';
 
 // A question he was asked, in one line: what he answered, or how far his answer is. `numbered`: by its number too.
 export function AskedRow({ question, among, numbered }: { question: Question; among?: AskedOf; numbered?: boolean }) {
@@ -90,20 +91,34 @@ function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
 const neverOut: Given['state'][] = ['closed', 'gone'];
 // A question that does not wait for him: as he was asked it, and what he answered, if anything.
 export function AskedView({ question, turn, among }: { question: Question; turn?: Turn; among?: AskedOf }) {
-  const { say, work } = useScreen();
+  const { open, say, work } = useScreen();
+  const own = useOwnWords()(question);
   const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
   const asker = useAsker()(question);
-  const { answer, title, id } = question;
+  const { answer, by, asked: at, title, id } = question;
+  const said = answerText(question);
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);
+  const goOn = () =>
+    by &&
+    open({
+      kind: 'talk',
+      write: true,
+      talk: {
+        ...({ kind: 'question', key: boxOf(question), agent: by, at, closed: isGone(work, question) } as const),
+        name: whoOf(work, by) ?? say('anAgent'),
+        said: question.question ?? title ?? id,
+        answer: own ?? ([said?.picked, said?.words].filter(Boolean).join('。') || null),
+      },
+    });
   return (
     <PopView
       title={title ?? question.question ?? id}
       bits={[id, asker ?? say('askedByNobody'), answer && say('youAnsweredAt', { time: clock(answer.at) })]}
       foot={
         <FootBar unit="unitQuestion" beside={beside}>
-          <Close />
+          {by ? <Button testID="work-go-on" label={say('goOn')} onPress={goOn} /> : <Close />}
         </FootBar>
       }
     >

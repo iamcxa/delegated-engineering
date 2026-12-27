@@ -5,6 +5,7 @@ import {
   boxOf as nameOf,
   draftAnswer,
   giveAnswer,
+  lookForAnswer,
   optionOf,
   readAnswers,
   takeAnswerBack,
@@ -28,8 +29,8 @@ type Answering = {
   held: Given[];
   // A question he answered from this panel, as it was then.
   answeredOf: (question: Asked) => Question | undefined;
-  // What he just sent, until the host has it.
-  pressedOf: (question: Asked) => Given | undefined;
+  // What he just sent, until it is known whether the host has it.
+  pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
   lostOf: (question: Asked) => boolean;
   // What he wrote or chose is not with the host yet, and is tried again.
@@ -128,6 +129,53 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
   };
 }
 
+// `unheard`: the press got no reply, so nobody knows yet whether the host has it.
+export type Pressed = { unheard?: true };
+type Outcome<Data> = Data & { refused: boolean };
+type Press<Data> = {
+  // Both name the press. `look` asks what became of it, and one that is not there then never comes in.
+  send: (press: string) => Promise<Outcome<Data>>;
+  look: (press: string) => Promise<Outcome<Data>>;
+  take: (data: Data) => void;
+  // It is not on its way: his words go back into the box. `saved`: the host has them there already.
+  back: (saved: boolean) => void;
+};
+// What he pressed, by its box, until it is known what became of it; and what is known not to have gone out, until
+// another one stands there. `standing`: the last one that stands there.
+export function usePresses<Shown, Data>(
+  hosted: Data | undefined,
+  standing: (data: Data, key: string) => string | undefined,
+) {
+  const [going, setGoing] = useState<Record<string, Shown & Pressed>>({});
+  const [lost, setLost] = useState<Record<string, string | undefined>>({});
+  const follow = async (key: string, { send, look, take, back }: Press<Data>) => {
+    const press = `${Date.now()} ${Math.random()}`;
+    const answered = await send(press).catch(() => undefined);
+    let known = answered;
+    if (!known) setGoing(before => ({ ...before, [key]: { ...before[key], unheard: true } }));
+    while (!known) {
+      known = await look(press).catch(() => undefined);
+      if (!known) await new Promise(resolve => setTimeout(resolve, 3000));
+    }
+    const data = known;
+    take(data);
+    if (data.refused) {
+      back(!!answered);
+      setLost(before => ({ ...before, [key]: standing(data, key) }));
+    }
+    setGoing(({ [key]: _, ...rest }) => rest);
+  };
+  return {
+    goingOf: (key: string) => going[key] as (Shown & Pressed) | undefined,
+    lostOf: (key: string) => key in lost && (!hosted || standing(hosted, key) === lost[key]),
+    press: (key: string, shown: Shown & Pressed, call: Press<Data>) => {
+      setLost(({ [key]: _, ...rest }) => rest);
+      setGoing(before => ({ ...before, [key]: shown }));
+      void follow(key, call);
+    },
+  };
+}
+
 export function AnsweringProvider({
   hostId,
   workspaceId,
@@ -143,11 +191,10 @@ export function AnsweringProvider({
   const queryKey = ['work-answers', hostId];
   const read = useRpc(readAnswers);
   const giveCall = useRpc(giveAnswer);
+  const lookCall = useRpc(lookForAnswer);
   const backCall = useRpc(takeAnswerBack);
   const draftCall = useRpc(draftAnswer);
-  const [lost, setLost] = useState<string[]>([]);
   const answered = useRef(new Map<string, Question>()).current;
-  const [pressed, setPressed] = useState<Record<string, Given>>({});
   const take = (data: Kept) => client.setQueryData(queryKey, data);
   const query = useQuery({
     queryKey,
@@ -162,6 +209,10 @@ export function AnsweringProvider({
     kept?.drafts,
   );
   useAway(flush);
+  const { goingOf, lostOf, press } = usePresses<Given, Kept>(
+    kept,
+    ({ given }, box) => given.find(row => nameOf(row) === box)?.at,
+  );
   const answering: Answering = {
     of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
     draftOf: question => of(nameOf(question)),
@@ -174,28 +225,27 @@ export function AnsweringProvider({
       answered.set(box, question);
       const own = words.trim() ? words : undefined;
       forget(box, optionOf(box));
-      setLost(before => before.filter(entry => entry !== box));
       const said = choice === null ? words : (question.options.find(row => row.letter === choice)?.label ?? choice);
       const row = { key, asked, choice, said, words: choice === null ? null : (own ?? null), to: to ?? null };
       const at = new Date().toISOString();
-      setPressed(before => ({ ...before, [box]: { ...row, at, due: 0, state: 'held' } }));
       const answer = choice === null ? { words } : { choice, words: own };
-      const back = (put: typeof type) => {
-        put(box, words);
-        put(optionOf(box), choice ?? '');
-        setLost(before => [...before, box]);
-      };
-      const call = giveCall({ workspaceId, key, asked, answer, to: to ?? null }).then(
-        ({ refused, ...data }) => {
-          take(data);
-          if (refused) back(show);
+      press(
+        box,
+        { ...row, at, due: 0, state: 'held' },
+        {
+          send: id => giveCall({ workspaceId, key, asked, answer, to: to ?? null, press: id }),
+          look: id => lookCall({ press: id }),
+          take,
+          back: saved => {
+            const put = saved ? show : type;
+            put(box, words);
+            put(optionOf(box), choice ?? '');
+          },
         },
-        () => back(type),
       );
-      void call.then(() => setPressed(({ [box]: _, ...rest }) => rest));
     },
-    pressedOf: question => pressed[nameOf(question)],
-    lostOf: question => lost.includes(nameOf(question)),
+    pressedOf: question => goingOf(nameOf(question)),
+    lostOf: question => lostOf(nameOf(question)),
     unsavedOf: question => [nameOf(question), optionOf(nameOf(question))].some(box => typed[box]?.failed),
     takeBack: given => {
       flush();
@@ -213,7 +263,7 @@ export function useReach() {
   const { of, pressedOf } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
-    if (pressed) return { given: pressed, reach: 'taking' as const };
+    if (pressed) return { given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
     const given = of(question);
     return { given, reach: reachIn(work, question, given) };
   };
