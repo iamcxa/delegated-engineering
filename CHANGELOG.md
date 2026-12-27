@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/iamcxa/delegated-engineering/compare/v0.15.0...v0.16.0) (2026-12-27)
+
+
+### Features
+
+* **design:** two clean readers check the first picture, and look finds Playwright's browser ([#402](https://github.com/iamcxa/delegated-engineering/issues/402)) ([08b89e7](https://github.com/iamcxa/delegated-engineering/commit/08b89e77458f8cebeb471fe997a53330492f6849))
+* **fleet:** print where the work stands and what was asked ([#404](https://github.com/iamcxa/delegated-engineering/issues/404)) ([3232393](https://github.com/iamcxa/delegated-engineering/commit/32323937a21c8b8c71d98e80874916ce2a27a79d))
+* **paseo-plugin:** a DE panel shows how far the work of a project is ([#405](https://github.com/iamcxa/delegated-engineering/issues/405)) ([da9b0a9](https://github.com/iamcxa/delegated-engineering/commit/da9b0a996625218c9f5f323ce9daaf4ab5a64c16))
+* **paseo-plugin:** answer a waiting question in the DE panel ([#406](https://github.com/iamcxa/delegated-engineering/issues/406)) ([e52551e](https://github.com/iamcxa/delegated-engineering/commit/e52551ebb839600a6dfc684af00072f02968c777))
+* **paseo-plugin:** show what runs and what is stuck in the DE panel ([#408](https://github.com/iamcxa/delegated-engineering/issues/408)) ([d978107](https://github.com/iamcxa/delegated-engineering/commit/d978107f2113fc937644fe9848311086b83ca908))
+* **paseo-plugin:** show what was asked in the DE panel, and ask further ([#407](https://github.com/iamcxa/delegated-engineering/issues/407)) ([e679e7b](https://github.com/iamcxa/delegated-engineering/commit/e679e7ba873e9e42d63b39f8488fb5b95b37b9bf))
+
 ## [0.15.0](https://github.com/iamcxa/delegated-engineering/compare/v0.14.0...v0.15.0) (2026-12-26)
 
 
