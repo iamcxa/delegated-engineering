@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/iamcxa/delegated-engineering/compare/v0.14.0...v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **design:** draw one person finishing one task first, in three commands ([#401](https://github.com/iamcxa/delegated-engineering/issues/401)) ([0829c37](https://github.com/iamcxa/delegated-engineering/commit/0829c379cb7bcfab0762b9809eae7e78487ecaa9))
+* **flow:** commands write every field of a workflow page ([#398](https://github.com/iamcxa/delegated-engineering/issues/398)) ([904a1cf](https://github.com/iamcxa/delegated-engineering/commit/904a1cf65c94895052a6dcda0203170d38b2869c))
+
+
+### Bug Fixes
+
+* **hooks:** a command that changed no card no longer waits ([#399](https://github.com/iamcxa/delegated-engineering/issues/399)) ([0dae788](https://github.com/iamcxa/delegated-engineering/commit/0dae788d4d8a560e099600cf7edfd0e769a37bb6))
+
 ## [0.14.0](https://github.com/iamcxa/delegated-engineering/compare/v0.13.0...v0.14.0) (2026-12-25)
 
 

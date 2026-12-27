@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/iamcxa/delegated-engineering/compare/workflow-editor-v0.3.0...workflow-editor-v0.4.0) (2026-12-26)
+
+
+### Features
+
+* **flow:** commands write every field of a workflow page ([#398](https://github.com/iamcxa/delegated-engineering/issues/398)) ([904a1cf](https://github.com/iamcxa/delegated-engineering/commit/904a1cf65c94895052a6dcda0203170d38b2869c))
+
 ## [0.3.0](https://github.com/iamcxa/delegated-engineering/compare/workflow-editor-v0.2.0...workflow-editor-v0.3.0) (2026-12-25)
 
 
