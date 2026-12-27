@@ -11,15 +11,15 @@ from pathlib import Path
 
 GUIDE = """Before you draw a screen, write story.md. The first thing you show is one person
 finishing one real task, in three to five steps the reader can click through.
-Never the whole screen with everything on it.
+Never the whole screen at once.
 
-Write these lines, and nothing else. Answer each from what you were given or
+Write these lines, nothing else. Answer each from what you were given or
 read; write `unknown` and what you would ask, never an invention.
 
 Settle the Goal first: find where he said why and copy his words. The story shows
 that being met: it is the largest thing in step 1, and the last step leaves the
-person with it. What is easy to act out, like answering a question or pressing a
-button, is a step on the way unless he said it is why.
+person with it. What is easy to act out, like pressing a button, is a step on
+the way unless he said it is why.
 
 Who: <one person and their role>
 Goal: <what they want done> | <his words on why he wants this screen> | <where they are recorded>
@@ -45,17 +45,17 @@ Then run `de design story story.md` until it says `ok`, then `de design draw`.
 
 DRAW = """2 of 3, the drawing. Draw story.md as index.html beside it, in one go: one
 self-contained file (no network), real size, clickable. When the screen exists,
-begin from a saved copy of it. `index.html#2` opens step 2, and so on;
+begin from a saved copy. `index.html#2` opens step 2, and so on;
 `index.html?plain#2` shows only the screen, no outline.
 
 - First a short card (who, goal, problem, ends when, the steps), then one screen
-  for each step, with Back and Next, and one line above it: what happens and
-  why. The next thing to press has an outline in a colour the design does not
+  for each step, with Back and Next, and one line above: what happens and why.
+  The next thing to press has an outline in a colour the design does not
   use; pressing it goes on.
 - The largest thing in step 1 is the reason in Goal. One group leads, one comes
   second, everything else is quiet.
 - What a step changed shows in the next; the last shows where to find it again.
-- The same thing (a row, a status, a button) looks the same wherever it appears.
+- The same thing (a row, a status) looks the same everywhere.
 - A button says what it does, not the name of a thing.
 - What opens or can be changed can be closed, cancelled and refreshed, and
   leaves the person where they were.
@@ -66,17 +66,20 @@ begin from a saved copy of it. `index.html#2` opens step 2, and so on;
 - Leave out what no step needs, or fold it. Never fold the next thing a person
   comes to do.
 
-Then run `de design look index.html`. Open no picture before it says ok.
+Then run `de design look index.html [<their window width>]`. Open no picture
+before it says ok.
 """
 
-LOOK = """3 of 3, the look. Open the pictures all in one go, as the person in the story
-who knows nothing. Do I see at once why I am here, and what to press? Do two
+LOOK = """3 of 3, the look. Open all pictures in one go, as the person in the story who
+knows nothing. Do I see at once why I am here, and what to press? Do two
 numbers or times disagree?
-Then two readers in clean sessions get only the `plain` pictures and the `Must
-know` questions, never the answers. A miss by both changes the design.
+Then two readers in clean sessions (new processes, not subagents) get only the
+`plain` pictures and the `Must know` questions, never the answers. A miss by
+both changes the design.
 Advice: let new people of different backgrounds do tasks on the `?plain` page,
 right results written before; twelve first, four for a last check.
-Then repair all in one edit, run this again, open only what changed, and stop.
+Then repair all in one edit, run this again, open only what changed, put right
+only what that edit broke, and stop.
 End with: what to look at first.
 """
 
@@ -261,17 +264,16 @@ def take(chrome, page, shots, folder, stopped):
             except OSError:
                 pass
             run.wait()
-    if late:
-        for picture, *_ in shots:
-            if not whole(picture):
-                picture.unlink(missing_ok=True)
-    if missing(shots):
-        return f"a picture did not come within {TIMEOUT} seconds" if late else f"{chrome} ended without writing a picture"
+    lost = missing(shots)
+    for picture, *_ in lost:
+        picture.unlink(missing_ok=True)
+    if lost:
+        return f"a picture did not come within {TIMEOUT} seconds" if late else f"{chrome} ended without writing a whole picture"
     return None
 
 
 def missing(shots):
-    return [shot for shot in shots if not shot[0].is_file()]
+    return [shot for shot in shots if not whole(shot[0])]
 
 
 def take_all(chrome, page, shots, folder, stopped):
@@ -358,6 +360,8 @@ def look(plugin_root, args):
     same = [address for (step, *_), (plain, address, *_) in zip(shots, shots[steps:-1]) if step.read_bytes() == plain.read_bytes()]
     if same:
         broken.append(f"broken: {', '.join(same)}: the same picture as without `?plain`, which shows only the screen")
+    elif len({picture.read_bytes() for picture, *_ in shots[steps:-1]}) < 2 <= steps:
+        broken.append(f"broken: `?plain#1` to `?plain#{steps}` give one and the same picture; the page opens no other step under `?plain`")
     if broken:
         print("\n".join(broken))
         return 1

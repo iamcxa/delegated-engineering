@@ -232,10 +232,12 @@ if mode == 'error':
     print('[1:2:INFO:CONSOLE(3)] "Uncaught TypeError: boom", source: file:///x (3)', file=sys.stderr)
 if mode != 'none':
     seen = opened.replace('?plain', '') if mode == 'no-plain' else opened
-    Path(options['screenshot']).write_text('same' if mode == 'same' else seen + options['window-size'])
-if mode == 'linger':
-    with open(options['screenshot'], 'ab') as out:
-        out.write(bytes.fromhex('49454e44ae426082'))
+    if mode == 'one-plain' and '?plain' in opened:
+        seen = 'plain'
+    drawn = 'same' if mode == 'same' else seen + options['window-size']
+    end = '' if mode in ('half', 'half-slow') else '49454e44ae426082'
+    Path(options['screenshot']).write_bytes(drawn.encode() + bytes.fromhex(end))
+if mode == 'linger' or mode == 'half-slow' and len(log.read_text().splitlines()) <= 7:
     time.sleep(30)
 """
 
@@ -346,6 +348,18 @@ class DesignLookTests(Folder):
         self.assertEqual(self.look(mode='none'), (2, []))
         self.assertEqual(len(self.runs()), 8)
 
+    def test_a_half_written_picture_is_a_missing_one_in_both_ways(self):
+        for mode in ('half', 'half-slow'):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.in_process(mode, TIMEOUT=3), (2, []))
+                self.assertEqual(len(self.runs()), 8)
+                self.assertEqual(list((self.root / 'look').glob('*.png')), [])
+
+    def test_a_page_that_opens_one_step_only_under_plain_is_one_broken_line(self):
+        status, output = self.look(mode='one-plain')
+        self.assertEqual((status, len(output)), (1, 1), output)
+        self.assertIn('?plain#3', output[0])
+
     def test_no_story_or_no_steps_is_broken(self):
         story = self.root / 'story.md'
         for text in (None, 'Who: Ana\n'):
@@ -378,7 +392,7 @@ class DesignLookTests(Folder):
         left = {path.name for path in look.iterdir()}
         self.assertEqual(sorted(set(kept) - left), [], 'removed')
         self.assertEqual({'step-4.png', 'plain-4.png'} & left, set())
-        self.assertNotEqual((look / 'step-1.png').read_text(), 'mine')
+        self.assertNotEqual((look / 'step-1.png').read_bytes(), b'mine')
 
     def test_sigterm_stops_every_chrome_and_removes_the_temporary_folder(self):
         self.log.write_text('')
