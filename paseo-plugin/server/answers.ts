@@ -1,0 +1,258 @@
+// see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { z } from 'zod';
+import {
+  answerTarget,
+  boxOf,
+  given,
+  optionOf,
+  type AnswerTarget,
+  type Given,
+  type Kept as Shown,
+} from '../shared/answer.ts';
+
+export const holdFor = 10_000;
+// What an entry is for.
+type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
+type Entry<Target> = Given & { target: Target };
+type Sent = Exclude<Given['state'], 'held' | 'sending'>;
+export type Answer = Pick<Given, 'said' | 'choice' | 'words' | 'to'>;
+// `had`: the asker was sent this same answer before, option and words alike. `asker`: it went to the asker, whoever he named.
+export type Deliver<Target = AnswerTarget> = (target: Target, answer: Answer, had: boolean) => Promise<Sent | 'asker'>;
+
+// The message was on its way when the line broke, so it may have arrived.
+export class Unsure extends Error {
+  asker: boolean;
+  constructor(asker: boolean, cause: unknown) {
+    super('Nobody knows whether it arrived', { cause });
+    this.asker = asker;
+  }
+}
+
+const fileOf = <Row>(row: z.ZodType<Row>) =>
+  z.object({
+    version: z.literal(1).default(1),
+    given: z.array(row),
+    // Every text of a box, and every option chosen beside it, in the order they came. The last one stands there, an empty
+    // one says it was cleared, and none is ever removed: which of two panes wrote later cannot be known.
+    drafts: z.record(z.string(), z.array(z.string())),
+  });
+type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Row[] };
+
+// Keeps his words exactly, holds each entry for ten seconds so that he can take it back, then sends it once.
+// A step is on disk before it counts, and one is over before the next begins:
+//   (new) -> held       he pressed send, and no other entry for the same question is on its way
+//   held -> (gone)      he took it back, and his words stand in the box again
+//   held -> sending     the ten seconds are over
+//   held -> failed      it could not be saved, or the host stopped: nothing goes out late
+//   sending -> sent, gone, closed or failed, as the delivery says
+//   sending -> sent     the line broke or the host stopped meanwhile (`unsure`): it may have arrived, so it never goes
+//                       out again
+export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>> {
+  private path: string;
+  private deliver: Deliver<Target>;
+  private row: z.ZodType<Row>;
+  private now: () => number;
+  private kept?: File<Row>;
+  private unsaved = false;
+  private stopped = false;
+  private timers = new Set<NodeJS.Timeout>();
+
+  constructor(path: string, row: z.ZodType<Row>, deliver: Deliver<Target>, now: () => number = Date.now) {
+    this.path = path;
+    this.deliver = deliver;
+    this.row = row;
+    this.now = now;
+  }
+
+  // The box he writes in for this.
+  protected boxOf({ key }: Aim) {
+    return key;
+  }
+
+  // The last one for each box, as the screen may see it.
+  async read(): Promise<Shown> {
+    const { given: rows, drafts } = this.file;
+    const last = new Map(rows.map(row => [this.boxOf(row), row]));
+    const standing = Object.entries(drafts).map(([key, lines]) => [key, lines.at(-1) ?? '']);
+    const written = Object.fromEntries(standing.filter(([, text]) => text));
+    return { given: [...last.values()].map(row => given.parse(row)), drafts: written };
+  }
+
+  // Refused while another entry for the same question may arrive; the words are then kept with his drafts.
+  // `again`: whether a new one may follow one that went out.
+  async give(
+    target: Target,
+    { said, choice = null, words = null, to = null }: Partial<Answer> & Pick<Answer, 'said'>,
+    again: (last: Row) => boolean = () => false,
+  ) {
+    const { key, asked } = target;
+    const now = this.now();
+    const at = new Date(now).toISOString();
+    const row = { key, asked, said, choice, words, to, at, due: now + holdFor, state: 'held', target } as Row;
+    const last = this.file.given.filter(other => other.key === key && other.asked === asked).at(-1);
+    const refused =
+      !!last && (last.state === 'held' || last.state === 'sending' || (last.state === 'sent' && !again(last)));
+    const { file } = this;
+    const before = { ...file, given: [...file.given], drafts: { ...file.drafts } };
+    try {
+      this.step(() => {
+        if (refused) return this.restore(file, row);
+        const box = this.boxOf(row);
+        for (const name of [box, optionOf(box)]) this.put(file, name, '');
+        file.given.push(row);
+      });
+    } catch (error) {
+      this.kept = before;
+      throw error;
+    }
+    if (!refused) {
+      // The write may have taken a while, and the ten seconds are his.
+      row.due = this.now() + holdFor;
+      this.wait(row);
+    }
+    return { ...(await this.read()), refused };
+  }
+
+  async takeBack(box: string) {
+    this.step(file => {
+      const row = file.given.find(held => this.boxOf(held) === box && held.state === 'held');
+      if (!row) return;
+      file.given = file.given.filter(other => other !== row);
+      this.restore(file, row);
+    });
+    return this.read();
+  }
+
+  async draft(box: string, text: string) {
+    this.step(file => this.put(file, box, text));
+    return this.read();
+  }
+
+  stop() {
+    this.stopped = true;
+    for (const timer of this.timers) clearTimeout(timer);
+    if (this.unsaved) this.write();
+  }
+
+  // A file that cannot be read now is left alone, and every step fails until it can.
+  protected get file(): File<Row> {
+    this.kept ??= this.load();
+    return this.kept;
+  }
+
+  // It counts even when the disk refuses it, and the next step or the end writes it.
+  protected step(change: (file: File<Row>) => void) {
+    if (this.stopped) throw new Error('The panel has stopped');
+    change(this.file);
+    this.unsaved = true;
+    this.write();
+  }
+
+  private put(file: File<Row>, box: string, text: string) {
+    const lines = file.drafts[box] ?? [];
+    if (text !== (lines.at(-1) ?? '')) file.drafts[box] = [...lines, text];
+  }
+
+  // Puts his words back into the box, and the option he chose; where other words stand by now, his are kept under them.
+  // An option's text is the agent's, so it never comes back as words of his own.
+  protected restore(file: File<Row>, row: Row) {
+    const box = this.boxOf(row);
+    for (const [name, own] of [
+      [box, (row.choice === null ? row.said : row.words) ?? ''],
+      [optionOf(box), row.choice ?? ''],
+    ]) {
+      const lines = file.drafts[name] ?? [];
+      if (!lines.at(-1)) this.put(file, name, own);
+      else if (own && !lines.includes(own)) file.drafts[name] = [...lines.slice(0, -1), own, ...lines.slice(-1)];
+    }
+  }
+
+  // What went nowhere stands again as he left it.
+  protected lost(file: File<Row>, row: Row) {
+    this.restore(file, row);
+  }
+
+  private wait(row: Row) {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      void this.send(row).catch(error => console.error('An answer could not be saved', error));
+    }, holdFor);
+    timer.unref();
+    this.timers.add(timer);
+  }
+
+  private async send(row: Row) {
+    const { given } = this.file;
+    if (!given.includes(row)) return;
+    const parts = ['key', 'asked', 'said', 'choice', 'words'] as const;
+    const had = given.find(
+      other => other.state === 'sent' && !other.to && parts.every(part => other[part] === row[part]),
+    );
+    let end: Sent | 'asker' = 'failed';
+    let unsure: true | undefined;
+    try {
+      this.step(() => {
+        row.state = 'sending';
+      });
+      end = await this.deliver(row.target, row, !!had);
+    } catch (error) {
+      console.error('An answer was not sent', error);
+      if (error instanceof Unsure) {
+        end = error.asker ? 'asker' : 'sent';
+        unsure = true;
+      }
+    }
+    this.step(file => {
+      row.state = end === 'asker' ? 'sent' : end;
+      row.due = this.now();
+      if (end === 'asker') Object.assign(row, { to: null, unsure: unsure ?? had?.unsure });
+      else if (unsure) row.unsure = unsure;
+      if (end === 'failed') this.lost(file, row);
+    });
+  }
+
+  private load(): File<Row> {
+    let bytes: Uint8Array = Buffer.from('{"given":[],"drafts":{}}');
+    try {
+      bytes = readFileSync(this.path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    let file: File<Row>;
+    try {
+      file = fileOf(this.row).parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+    } catch {
+      // It holds his words, also when this version cannot read them.
+      renameSync(this.path, `${this.path}.unreadable-${this.now()}`);
+      return this.load();
+    }
+    for (const row of file.given) {
+      if (row.state === 'sending') Object.assign(row, { state: 'sent', unsure: true });
+      if (row.state !== 'held') continue;
+      row.state = 'failed';
+      this.lost(file, row);
+      this.unsaved = true;
+    }
+    return file;
+  }
+
+  private write() {
+    mkdirSync(dirname(this.path), { recursive: true });
+    writeFileSync(`${this.path}.new`, JSON.stringify(this.file), { mode: 0o600, flush: true });
+    renameSync(`${this.path}.new`, this.path);
+    this.unsaved = false;
+  }
+}
+
+const answer = given.extend({ target: answerTarget });
+export class Answers extends Kept<AnswerTarget> {
+  constructor(path: string, deliver: Deliver, now?: () => number) {
+    super(path, answer, deliver, now);
+  }
+
+  protected boxOf(aim: Aim) {
+    return boxOf(aim);
+  }
+}

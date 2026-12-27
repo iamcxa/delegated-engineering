@@ -1,4 +1,6 @@
-import { work, type Work } from '../shared/work.ts';
+import type { AnswerTarget, Said } from '../shared/answer.ts';
+import { hasReader, work, type Question, type Work } from '../shared/work.ts';
+import type { Answer } from './answers.ts';
 import { run } from './flow.ts';
 
 type Tool = () => Promise<{ de: string } | { why: string }>;
@@ -29,6 +31,18 @@ export class WorkCommand {
     return this.part(root, 'boards');
   }
 
+  forget(root: string) {
+    this.kept.delete(`${root}\nboards`);
+  }
+
+  // The question as the board has it now, while it still waits for an answer.
+  async openQuestion({ folder, key, asked }: AnswerTarget) {
+    this.forget(folder);
+    const read = await this.boards(folder);
+    if (!read.ok) throw new Error(read.why);
+    return read.data.boards.questions.find(row => row.key === key && row.asked === asked && row.waits);
+  }
+
   private part(root: string, part: Part) {
     const key = `${root}\n${part}`;
     const found = this.kept.get(key);
@@ -57,11 +71,12 @@ export class WorkCommand {
   }
 }
 
-// What the first view needs: every step, and the questions that wait, stand on one or are open on the screen.
-export function forScreen(data: Work, open: string[] = []): Work {
+// What the first view needs: every step, and the questions that wait, stand on one, are open on the screen or were
+// answered from here (`also`).
+export function forScreen(data: Work, also: string[] = []): Work {
   const { purposes, tickets } = data.boards;
   const steps = [...purposes.flatMap(entry => entry.steps), ...tickets];
-  const tied = new Set([...open, ...steps.flatMap(step => step.questions)]);
+  const tied = new Set([...also, ...steps.flatMap(step => step.questions)]);
   return {
     ...data,
     boards: {
@@ -69,4 +84,25 @@ export function forScreen(data: Work, open: string[] = []): Work {
       questions: data.boards.questions.filter(entry => entry.waits || tied.has(entry.key)),
     },
   };
+}
+
+// What goes out for a question, taken from the board itself: the screen only names the question and his answer.
+export function answerTo(
+  data: Work,
+  key: string,
+  asked: string,
+  answer: Said,
+  to: string | null,
+): { question: Question; target: AnswerTarget; answer: Answer } {
+  const question = data.boards.questions.find(row => row.key === key && row.asked === asked);
+  // The ID and the letter reach another agent as plain text, so they have to be what Progress makes them.
+  if (!question || !/^Q\d+$/.test(question.id)) throw new Error('No such question on the boards');
+  if (to !== null && !hasReader(data.boards.people, question, to)) throw new Error('No such agent');
+  const { id, title, folder, workspace } = question;
+  const target = { key, id, title: title ?? question.question ?? id, folder, workspace, asked };
+  if (!('choice' in answer)) return { question, target, answer: { said: answer.words, choice: null, words: null, to } };
+  const { choice, words = null } = answer;
+  const option = question.options.find(row => row.letter === choice);
+  if (!option || !/^[A-Z]$/.test(choice)) throw new Error('No such option on this question');
+  return { question, target, answer: { said: option.label ?? choice, choice, words, to } };
 }

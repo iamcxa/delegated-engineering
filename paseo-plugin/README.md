@@ -8,7 +8,9 @@ The **排程 (Schedules)** tab shows the `schedules` section and the health mark
 
 The **DE** panel stands beside the Fleet panel; the button with the exclamation mark in a circle opens it. It shows how far the work of a project is, from what `de fleet progress --json` prints: the questions that wait for the Captain, the work, what was asked, the activity, the outputs and the outcomes of the map. With an agent's conversation open it can show that agent's work alone.
 
-The DE panel only shows: it sends nothing and keeps no file. A waiting question can be read there and is answered in the Progress panel. An answered one shows what the agent noted, which may be worded differently from what the Captain wrote. The plugin needs Paseo 0.19.1 or newer.
+A waiting question is answered in its pop-up, with an option, in the Captain's own words, or both. The answer is held for ten seconds, in which it can be taken back. It goes only to the agent that asked or, when that one is gone, to another that the Captain chose. The panel calls an answer received only when the agent it went to has noted it. Apart from this the DE panel only shows.
+
+What the Captain answers here, and what was written in a box and not sent, is kept word for word in `~/.local/state/delegated-engineering/pane/answers.json` on the host. Whoever can open the panel can answer as the Captain (`docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md`). The plugin needs Paseo 0.19.1 or newer.
 
 Open the **流程編輯器 (workflow editor)** workspace panel from the Command Center or as a new tab. Select a workflow under `docs/`, then a step to edit its instructions, skills, gate, results, return limit or hand-off. The editor shows invalid return limits as written, with a problem to correct. Add a step between steps, delete one and redirect its incoming results, or connect workflows. Changes stay in a draft until you save.
 

@@ -1,5 +1,5 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
-import { Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState, Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import type { PluginTheme } from '@getpaseo/plugin';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
@@ -15,7 +15,7 @@ export type Pop =
   | { kind: 'work' | 'steps' | 'outcome' | 'activity'; id: string }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: string; place: FilePlace }
-  | { kind: 'asks' | 'works' | 'asked' | 'activities' | 'outputs' | 'map' | 'off' };
+  | { kind: 'asks' | 'answered' | 'works' | 'asked' | 'activities' | 'outputs' | 'map' | 'off' };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
 export function keyOf(pop: Pop): string {
   if (pop.kind === 'question') return `question ${pop.question.key}`;
@@ -43,8 +43,20 @@ export function useScreen() {
   return screen;
 }
 
+// When he leaves the app or its window; the pane itself may never hear that it closes.
+export function useAway(then: () => void) {
+  const last = useRef(then);
+  last.current = then;
+  useEffect(() => {
+    const listening = AppState.addEventListener('change', state => {
+      if (state !== 'active') last.current();
+    });
+    return () => listening.remove();
+  }, []);
+}
+
 // What waits for him has this one colour. The theme has none for it, and its accent is the user's own choice.
-export const his = { fill: '#bc815f' };
+export const his = { fill: '#bc815f', on: '#1b1410' };
 // A line that stands out more than the theme's faint border does.
 export const faded = (color: string, share: string) => (/^#[0-9a-f]{6}$/i.test(color) ? color + share : color);
 
@@ -55,7 +67,8 @@ export const type = {
   small: { fontFamily: 'system-ui', fontSize: 12, lineHeight: 18 },
 } as const satisfies Record<string, TextStyle>;
 
-export type Tone = 'plain' | 'soft' | 'muted' | 'warning' | 'danger' | 'success';
+export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'warning' | 'danger' | 'success';
+const isDark = (color: string) => /^#[0-7]/.test(color);
 export function Words({
   as = 'body',
   tone = 'plain',
@@ -78,6 +91,8 @@ export function Words({
     plain: colors.foreground,
     soft: colors.foreground,
     muted: colors.foregroundMuted,
+    // Quieter than the theme's own muted text, where its dark ground leaves enough contrast for that.
+    faint: isDark(colors.surface0) ? faded(colors.foregroundMuted, 'c8') : colors.foregroundMuted,
     warning: colors.statusWarning,
     danger: colors.statusDanger,
     success: colors.statusSuccess,
@@ -104,6 +119,7 @@ export function Press({
   testID,
   disabled,
   selected,
+  checked,
 }: {
   onPress: () => void;
   open?: boolean;
@@ -114,13 +130,16 @@ export function Press({
   testID?: string;
   disabled?: boolean;
   selected?: boolean;
+  // One of several of which he chooses one.
+  checked?: boolean;
 }) {
   const { colors } = useScreen();
   const [over, setOver] = useState(false);
-  const role = selected !== undefined ? 'tab' : 'button';
+  const role = checked !== undefined ? 'radio' : selected !== undefined ? 'tab' : 'button';
   return (
     <Pressable
       accessibilityRole={role}
+      aria-checked={checked}
       accessibilityLabel={label}
       aria-expanded={open}
       aria-selected={selected}

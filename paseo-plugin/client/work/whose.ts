@@ -99,11 +99,18 @@ export function whoseOf(work: Work, open: string, live?: Maker): Whose {
   return { kind: 'none' };
 }
 
+// What the last read that could tell said of a question he opened.
+const lastSeen = new WeakMap<Question, Question>();
 // A question as the records have it now; `waits` alone says whether there is something for him to answer. One that the
-// read left out no longer waits, unless the read has gaps: then it stays as it was.
-export function asItIs({ boards, failed }: Work, old: Question): Question {
-  const now = boards.questions.find(({ key }) => key === old.key);
-  return now ?? (failed.length ? old : { ...old, waits: false });
+// read left out no longer waits, unless the read has gaps: then it stays as it was last seen. Nor does one whose key
+// another question has now.
+export function asItIs({ boards, failed }: Work, opened: Question): Question {
+  const last = lastSeen.get(opened) ?? opened;
+  const found = boards.questions.find(({ key }) => key === opened.key);
+  const same = found?.asked === opened.asked;
+  const now = same && found ? found : !found && failed.length ? last : { ...last, waits: false };
+  lastSeen.set(opened, now);
+  return now;
 }
 
 // Why nothing presses about a question: its asker is gone or not recorded, or nothing waits for it and nothing about it
@@ -138,24 +145,31 @@ export function inOrder(work: Work, rows: Question[]): InTurn[] {
 }
 
 // What waits for him, as he goes through it: what the panel shows, what waits elsewhere, and what no agent is there to
-// read an answer to. That last part is in no number.
-export type Round = Record<'own' | 'others' | 'gone', Question[]>;
-export function roundOf(work: Work, rows: Question[], shown: (row: Question) => boolean): Round {
-  const open = inOrder(work, rows);
+// read an answer to. That last part is in no number. `sent`: he answered it here, and no record of that has come yet.
+export type Round = Record<'own' | 'others' | 'gone' | 'sent', Question[]>;
+export function roundOf(work: Work, rows: Question[], sent: Set<string>, shown: (row: Question) => boolean): Round {
+  const open = inOrder(
+    work,
+    rows.filter(({ key }) => !sent.has(key)),
+  );
   const fresh = open.flatMap(({ row, aside }) => (aside === 'gone' ? [] : [row]));
   return {
     own: fresh.filter(shown),
     others: fresh.filter(row => !shown(row)),
     gone: open.flatMap(({ row, aside }) => (aside === 'gone' ? [row] : [])),
+    sent: rows.filter(({ key }) => sent.has(key)),
   };
 }
 
-// The part of the round a question stands in, and its place there.
-export function turnIn(round: Round, key: string) {
+// The part of the round a question stands in, and the one he goes on with after it: the next without an answer, around
+// to those he passed, and from one that nobody would read to those of the panel.
+export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {
   const parts = ['own', 'others', 'gone'] as const;
   const part = parts.find(name => round[name].some(row => row.key === key));
   if (!part) return undefined;
   const rows = round[part];
-  return { part, rows, at: rows.findIndex(row => row.key === key) };
+  const at = rows.findIndex(row => row.key === key);
+  const way = [...rows.slice(at + 1), ...rows.slice(0, at), ...(part === 'gone' ? round.own : [])];
+  return { part, rows, at, next: way.find(row => !answered(row)) };
 }
 export type Turn = NonNullable<ReturnType<typeof turnIn>>;

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { catalog, recent } from './shared/recent.ts';
 import { Membership } from './server/membership.ts';
-import { resolveSource } from './server/state-root.ts';
+import { FIXED_STATE, resolveSource } from './server/state-root.ts';
 import { FleetCommand, failureText, said, type Fleet, type FleetProject, type FleetRead } from './server/fleet.ts';
 import { fleetLedger, type Ledger } from './shared/ledger.ts';
 import { councilCard, councilCards } from './shared/council.ts';
@@ -12,7 +12,11 @@ import { bridgeCards, type BridgeCard } from './shared/bridge.ts';
 import { readEditor, applyEditor, readSkills } from './shared/editor.ts';
 import { editorSnapshot, applyPages } from './server/editor.ts';
 import { FlowTool } from './server/flow.ts';
-import { WorkCommand, forScreen } from './server/work.ts';
+import { homedir } from 'node:os';
+import { Answers } from './server/answers.ts';
+import { mayFollow, sendAnswer } from './server/send-answer.ts';
+import { draftAnswer, giveAnswer, readAnswers, takeAnswerBack } from './shared/answer.ts';
+import { WorkCommand, answerTo, forScreen } from './server/work.ts';
 import { workRead } from './shared/work.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
@@ -155,11 +159,44 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     };
   });
   const work = new WorkCommand(() => flow.tool());
-  server.handle(workRead, async ({ workspaceId, open }, context) => {
+  // A call may still be going on when the plugin is cleaned up; it opens no file any more.
+  let stopped = false;
+  const mustRun = () => {
+    if (stopped) throw new Error('The panel has stopped');
+  };
+  let keptAnswers: Answers | undefined;
+  const answers = ({ paseo }: PluginHandlerContext) => {
+    mustRun();
+    const path = join(homedir(), FIXED_STATE, '..', 'pane', 'answers.json');
+    keptAnswers ??= new Answers(
+      path,
+      sendAnswer(paseo, target => work.openQuestion(target)),
+    );
+    return keptAnswers;
+  };
+  server.handle(readAnswers, (_, context) => answers(context).read());
+  server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
+  server.handle(takeAnswerBack, ({ box }, context) => answers(context).takeBack(box));
+  server.handle(giveAnswer, async ({ workspaceId, key, asked, answer, to }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const read = project && (await work.boards(project.root));
+    if (!read?.ok) throw new Error('The boards cannot be read');
+    const { question, target, answer: his } = answerTo(read.data, key, asked, answer, to);
+    return answers(context).give(target, his, last => mayFollow(read.data.boards.people, question, last));
+  });
+  server.handle(workRead, async ({ workspaceId, open = [] }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     if (!project) return { work: null, why: null };
+    // Without his answers the work itself can still be shown.
+    const { given } = await answers(context)
+      .read()
+      .catch(() => ({ given: [] }));
+    // The receipt of one that went out lately is worth looking for.
+    if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.forget(project.root);
     const read = await work.read(project.root);
-    return read.ok ? { work: forScreen(read.data, open), why: null } : { work: null, why: read.why };
+    return read.ok
+      ? { work: forScreen(read.data, [...open, ...given.map(row => row.key)]), why: null }
+      : { work: null, why: read.why };
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
@@ -262,5 +299,8 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     if (!root) throw new Error('No project for this workspace');
     return flow.save(root, changes, digests);
   });
-  return () => {};
+  return () => {
+    stopped = true;
+    keptAnswers?.stop();
+  };
 }

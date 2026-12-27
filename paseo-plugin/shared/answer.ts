@@ -1,0 +1,72 @@
+import { defineRpc } from '@getpaseo/plugin';
+import { z } from 'zod';
+
+export const answerStates = ['held', 'sending', 'sent', 'gone', 'closed', 'failed'] as const;
+// What he pressed or wrote, exactly. Progress holds what the asking agent noted, and agents reword it.
+export const given = z.object({
+  key: z.string(),
+  asked: z.string(),
+  said: z.string(),
+  choice: z.string().nullable(),
+  // What he wrote beside an option; without one his words are what he said.
+  words: z.string().nullable().default(null),
+  to: z.string().nullable(),
+  at: z.string(),
+  // When it goes out; after that, when it went out.
+  due: z.number(),
+  state: z.enum(answerStates),
+  // The host stopped or lost the line while it went out: nobody knows whether it arrived, so nothing on record is taken
+  // for its receipt.
+  unsure: z.literal(true).optional(),
+});
+export type Given = z.infer<typeof given>;
+// Whether two texts hold the same words: only spaces and line ends may differ.
+const even = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
+export const sameWords = (one: string | null, other: string | null) => even(one) === even(other);
+
+export const answerTarget = z.object({
+  key: z.string(),
+  id: z.string(),
+  title: z.string(),
+  folder: z.string(),
+  workspace: z.string(),
+  asked: z.string(),
+});
+export type AnswerTarget = z.infer<typeof answerTarget>;
+
+// `drafts`: what he wrote, by the `boxOf` a question, and the letter of the option he chose, by `optionOf` that box;
+// neither is sent yet.
+const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()) });
+// A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
+export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
+export const optionOf = (box: string) => `${box} option`;
+export type Kept = z.infer<typeof kept>;
+
+// The screen names the question and what he pressed or wrote; the server reads the rest from the board itself.
+// `to` hands the words to another agent, when the one that asked is gone.
+const written = z.string().regex(/\S/);
+const answer = z.union([z.object({ choice: z.string(), words: written.optional() }), z.object({ words: written })]);
+export type Said = z.infer<typeof answer>;
+export const giveAnswer = defineRpc({
+  name: 'work.answer.give',
+  input: z.object({
+    workspaceId: z.string(),
+    key: z.string(),
+    asked: z.string(),
+    answer,
+    to: z.string().nullable(),
+  }),
+  // `refused`: another answer to it is on its way, and this one is his draft.
+  output: kept.extend({ refused: z.boolean() }),
+});
+export const takeAnswerBack = defineRpc({
+  name: 'work.answer.take-back',
+  input: z.object({ box: z.string() }),
+  output: kept,
+});
+export const draftAnswer = defineRpc({
+  name: 'work.answer.draft',
+  input: z.object({ box: z.string(), text: z.string() }),
+  output: kept,
+});
+export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });

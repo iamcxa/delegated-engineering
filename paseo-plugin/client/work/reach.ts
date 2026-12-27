@@ -1,0 +1,40 @@
+import { sameWords, type Given } from '../../shared/answer.ts';
+import { hasReader, type Question, type Step, type Work } from '../../shared/work.ts';
+
+// Whether the record on the board is this answer: noted by the agent it was sent to, after it went out, with the option
+// he chose and the same words. A record that says it in other words is no receipt.
+function holds({ answer, by }: Question, { choice, said, words, to, due, unsure }: Given) {
+  if (!answer || unsure || answer.by !== (to ?? by) || !(Date.parse(answer.at) >= due)) return false;
+  if (choice === null) return sameWords(answer.words, said);
+  return answer.choice === choice && (!words || sameWords(answer.words, words));
+}
+
+// How far an answer got: Progress alone can say that the agent has it, by holding a record of it.
+// `taking`: he pressed, and the host has not said yet that it holds the answer. `otherwise`: it went out, and the board
+// holds another one.
+export type Reach = 'open' | 'taking' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed';
+// `there`: whether the one it is for can still be reached.
+export function reachOf(question: Question, given: Given | undefined, there: boolean): Reach {
+  if (!given) return 'open';
+  const { state } = given;
+  if (state === 'held') return 'held';
+  if (state === 'sending') return 'sent';
+  if (state === 'sent' && question.answer) return holds(question, given) ? 'received' : 'otherwise';
+  if (state === 'closed' || question.answer) return 'before';
+  if (state === 'failed') return 'failed';
+  return state === 'sent' && (there || given.unsure) ? 'sent' : 'nobody';
+}
+
+export const reachIn = ({ boards }: Work, question: Question, given?: Given) =>
+  reachOf(question, given, hasReader(boards.people, question, given?.to));
+
+export const isAnswered = (reach: Reach) => reach !== 'open' && reach !== 'failed';
+// Whether a question's pop-up is about his answer: he can give one, or one from here is on its way. `going`: it stands
+// among those he goes through now, so how far his answer got comes before the record of it.
+export const isOpen = ({ waits, answer }: Question, reach: Reach, going: boolean) =>
+  waits || (isAnswered(reach) && (going || !answer));
+
+const onItsWay: Reach[] = ['taking', 'held', 'sent'];
+// What a waiting step's agent has to go on with: the first of its questions, once he has answered every one of them.
+export const takenUp = <Row extends { reach: Reach }>(state: Step['state'], asked: Row[]): Row | undefined =>
+  state === 'waiting' && asked.every(({ reach }) => onItsWay.includes(reach)) ? asked[0] : undefined;
