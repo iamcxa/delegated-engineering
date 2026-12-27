@@ -13,7 +13,7 @@ import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
-import { Unsent, asPop, textOf } from './waiting.tsx';
+import { Unsent, Unsure, asPop, textOf } from './waiting.tsx';
 import type { Turn } from './whose.ts';
 
 // A question he was asked, in one line: what he answered, or how far his answer is. `numbered`: by its number too.
@@ -66,6 +66,7 @@ function OwnWords({ question }: { question: Question }) {
       style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 12 }}
     >
       {said('youSent', sent)}
+      {given?.unsure && <Unsure given={given} />}
       {said(own ? 'youWrote' : 'youWroteNoted', texts)}
     </View>
   );

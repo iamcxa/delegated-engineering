@@ -159,8 +159,14 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     };
   });
   const work = new WorkCommand(() => flow.tool());
+  // A call may still be going on when the plugin is cleaned up; it opens no file any more.
+  let stopped = false;
+  const mustRun = () => {
+    if (stopped) throw new Error('The panel has stopped');
+  };
   let keptAnswers: Answers | undefined;
   const answers = ({ paseo }: PluginHandlerContext) => {
+    mustRun();
     const path = join(homedir(), FIXED_STATE, '..', 'pane', 'answers.json');
     keptAnswers ??= new Answers(
       path,
@@ -294,6 +300,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     return flow.save(root, changes, digests);
   });
   return () => {
+    stopped = true;
     keptAnswers?.stop();
   };
 }

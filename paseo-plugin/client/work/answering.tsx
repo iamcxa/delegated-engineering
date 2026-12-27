@@ -26,6 +26,8 @@ type Answering = {
   pickOf: (question: Asked) => string;
   // Those he can still take back.
   held: Given[];
+  // A question he answered from this panel, as it was then.
+  answeredOf: (question: Asked) => Question | undefined;
   // What he just sent, until the host has it.
   pressedOf: (question: Asked) => Given | undefined;
   // His answer never reached the host; it stands again as he left it.
@@ -144,6 +146,7 @@ export function AnsweringProvider({
   const backCall = useRpc(takeAnswerBack);
   const draftCall = useRpc(draftAnswer);
   const [lost, setLost] = useState<string[]>([]);
+  const answered = useRef(new Map<string, Question>()).current;
   const [pressed, setPressed] = useState<Record<string, Given>>({});
   const take = (data: Kept) => client.setQueryData(queryKey, data);
   const query = useQuery({
@@ -164,9 +167,11 @@ export function AnsweringProvider({
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
+    answeredOf: question => answered.get(nameOf(question)),
     give: (question, { choice, words }, to) => {
       const { key, asked } = question;
       const box = nameOf(question);
+      answered.set(box, question);
       const own = words.trim() ? words : undefined;
       forget(box, optionOf(box));
       setLost(before => before.filter(entry => entry !== box));

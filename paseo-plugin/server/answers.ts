@@ -131,9 +131,9 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   }
 
   stop() {
+    this.stopped = true;
     for (const timer of this.timers) clearTimeout(timer);
     if (this.unsaved) this.write();
-    this.stopped = true;
   }
 
   // A file that cannot be read now is left alone, and every step fails until it can.

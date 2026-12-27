@@ -132,6 +132,16 @@ function Before({ question, given }: { question: Question; given: Given }) {
   );
 }
 
+// Nobody knows whether it arrived, whatever the board says by now.
+export function Unsure({ given }: { given: Given }) {
+  const { say } = useScreen();
+  return (
+    <Status text={say('unsure')} loud>
+      <Copy text={textIn(given)} />
+    </Status>
+  );
+}
+
 function After({ question, given, reach }: { question: Question; given: Given; reach: Reach }) {
   const { say, work, colors } = useScreen();
   const name = whoOf(work, given.to ?? question.by) ?? say('anAgent');
@@ -154,11 +164,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       {reach === 'taking' && <Status text={say('taking')} />}
       {reach === 'held' && <Held given={given} />}
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
-      {reach === 'sent' && given.unsure && (
-        <Status text={say('unsure')} loud>
-          <Copy text={textIn(given)} />
-        </Status>
-      )}
+      {given.unsure && <Unsure given={given} />}
       {reach === 'received' && <Status text={say('received', { name })} />}
       {reach === 'nobody' && <Nobody question={question} given={given} />}
       {reach === 'before' && <Before question={question} given={given} />}
@@ -244,7 +250,7 @@ export function WaitingView({ question }: { question: Question }) {
       ]}
       foot={
         <>
-          <Undo but={question.key} />
+          <Undo but={question} />
           <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>
             <Main question={question} next={turn?.next} sent={sent} shut={away} />
           </FootBar>

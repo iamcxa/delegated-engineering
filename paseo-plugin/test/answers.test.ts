@@ -194,6 +194,22 @@ test('a panel that has stopped takes no answer and no draft, and nothing goes ou
   assert.deepEqual([(await answers.read()).given, sent], [[], 0]);
 });
 
+test('it has stopped also when its last write fails: what comes later is refused and nothing goes out', async t => {
+  let sent = 0;
+  const { answers, path } = await answersAt(t, async () => {
+    sent++;
+    return 'sent';
+  });
+  await answers.give(target, { said: words });
+  await mkdir(`${path}.new`);
+  await assert.rejects(answers.draft('other', 'half'));
+  assert.throws(() => answers.stop());
+  await rmdir(`${path}.new`);
+  await assert.rejects(answers.give({ ...target, key: 'other' }, { said: words }));
+  t.mock.timers.tick(holdFor);
+  assert.equal(sent, 0);
+});
+
 test('a question that has the key of a removed one has a box, a draft and an answer of its own', async t => {
   const { answers } = await answersAt(t, async () => 'sent');
   const later = { ...target, asked: at(9) };

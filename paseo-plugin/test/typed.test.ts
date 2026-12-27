@@ -184,7 +184,7 @@ test('an answered question shows what he sent beside what the agent noted, when 
 });
 
 // What stands in a question's pop-up, with the names of the parts he can press or write in.
-async function popUpOf(view: 'AskedView' | 'WaitingView', row: Question, given: Given, draft = '') {
+async function popUpOf(view: 'AskedView' | 'WaitingView', row: Question, given?: Given, draft = '') {
   const work = workOf({ questions: [row], people: { [agent]: { name: null, seat: null } } });
   const reach = reachIn(work, row, given);
   type Props = { testID?: string; children?: unknown; foot?: unknown };
@@ -261,17 +261,78 @@ test('where nobody knows whether his words arrived, the pop-up says so and lets 
   assert.ok((await popUpOf('WaitingView', question(), sentHere('sent'))).includes('sent'));
 });
 
+test('it still says so, with the way to copy them, beside an answer that came on record since', async () => {
+  const noted = { choice: null, words: 'Light', by: agent, at: at(5) };
+  const row = question({ waits: false, options: [], answer: noted });
+  for (const view of ['AskedView', 'WaitingView'] as const) {
+    const shown = await popUpOf(view, row, sentHere('sent', { unsure: true }));
+    for (const part of ['unsure', 'As dark as you can', 'work-copy', 'Light']) assert.ok(shown.includes(part), part);
+    const sure = await popUpOf(view, row, sentHere('sent'));
+    for (const part of ['unsure', 'work-copy']) assert.ok(!sure.includes(part), part);
+  }
+});
+
+type Line = { type: (props: object) => unknown; props: { given: object; question: Question; more: number } };
+// The line about what he sent a moment ago, with these answers held; `answer`: he answers one here; `press`: takes back.
+async function undoOf(held: Given[], records: Question[]) {
+  let turned: Question | undefined;
+  const back: unknown[] = [];
+  const nothing = () => {};
+  const none = { given: [], drafts: {} };
+  const react = {
+    ...{ createContext: () => ({}), useEffect: nothing },
+    ...{ useRef: (current: unknown) => ({ current }), useState: (value: unknown) => [value, nothing] },
+  };
+  const { AnsweringProvider } = (await compiled('answering.tsx', {
+    ...{ react, 'react/jsx-runtime': jsx, './parts.tsx': { useAway: nothing } },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ setQueryData: nothing }),
+      useQuery: () => ({ data: { given: held, drafts: {} } }),
+    },
+    '@getpaseo/plugin/client': {
+      useRpc: (rpc: unknown) => async (input: object) => {
+        if (rpc === shapes.takeAnswerBack) back.push(input);
+        return none;
+      },
+    },
+    '../../shared/answer.ts': shapes,
+  })) as { AnsweringProvider: (props: object) => { props: { value: { give: (...given: unknown[]) => void } } } };
+  const answering = AnsweringProvider({}).props.value;
+  const { Undo } = (await compiled('undo.tsx', {
+    ...{ 'react/jsx-runtime': jsx, '../../shared/answer.ts': shapes },
+    './answering.tsx': { useAnswering: () => answering },
+    './frame.tsx': { useTurnTo: () => (pop: { question: Question }) => (turned = pop.question) },
+    './parts.tsx': { useScreen: () => ({ say: (key: string) => key, work: workOf({ questions: records }) }) },
+    './writing.tsx': { Button: 'Button', useSeconds: () => 8 },
+  })) as { Undo: (props: { but?: Question }) => Line | undefined };
+  const press = () => {
+    const line = Undo({});
+    assert.ok(line);
+    const { props } = line.type(line.props) as { props: { children: { props: { onPress?: () => void } }[] } };
+    props.children[1].props.onPress?.();
+    return { turned, back };
+  };
+  return { Undo, press, answer: (row: Question) => answering.give(row, { choice: null, words: 'As dark as you can' }) };
+}
+
+test('taking back opens the question he answered, never a later one with its key, and his words stand there to copy', async () => {
+  const first = question();
+  const later = question({ asked: at(9), title: 'Which blue?' });
+  const { Undo, press, answer } = await undoOf([sentHere('held')], [later]);
+  assert.equal(Undo({}), undefined);
+  answer(first);
+  assert.equal(Undo({ but: later })?.props.question, first);
+  assert.deepEqual(press(), { turned: first, back: [{ box: shapes.boxOf(first) }] });
+  const now = whose.asItIs(workOf({ questions: [later] }), first);
+  const shown = await popUpOf('AskedView', now, undefined, 'As dark as you can');
+  for (const part of ['As dark as you can', 'work-copy']) assert.ok(shown.includes(part), part);
+  assert.ok(!shown.includes('work-own-words'));
+});
+
 test('the undo line is about an answer of this project, also when a newer one of another is held', async () => {
   const here = question();
-  const held = [
-    { key: here.key, due: 1 },
-    { key: 'elsewhere#Q1', due: 2 },
-  ];
-  const { Undo } = (await compiled('undo.tsx', {
-    'react/jsx-runtime': jsx,
-    './answering.tsx': { useAnswering: () => ({ held }) },
-    './parts.tsx': { useScreen: () => ({ work: workOf({ questions: [here] }) }) },
-  })) as { Undo: (props: object) => { props: { given: object; more: number } } | undefined };
-  assert.deepEqual(Undo({})?.props, { given: held[0], more: 0 });
-  assert.equal(Undo({ but: here.key }), undefined);
+  const held = [sentHere('held'), { ...sentHere('held', { due: Date.parse(at(2)) }), key: 'elsewhere#Q1' }];
+  const { Undo } = await undoOf(held, [here]);
+  assert.deepEqual(Undo({})?.props, { given: held[0], question: here, more: 0 });
+  assert.equal(Undo({ but: here }), undefined);
 });
