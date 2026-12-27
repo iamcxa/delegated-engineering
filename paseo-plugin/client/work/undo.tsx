@@ -23,7 +23,7 @@ function Line({ given, more }: { given: Given; more: number }) {
         testID="work-undo-back"
         label={say('takeBack')}
         onPress={() => {
-          takeBack(given.key);
+          takeBack(given);
           turnTo({ kind: 'question', question });
         }}
       />

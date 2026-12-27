@@ -7,8 +7,14 @@ import * as jsx from 'react/jsx-runtime';
 import ts from 'typescript';
 import type { Box } from '../client/work/answering.tsx';
 import * as model from '../client/work/model.ts';
-import { reachIn } from '../client/work/reach.ts';
+import * as reaches from '../client/work/reach.ts';
+import * as whose from '../client/work/whose.ts';
+import * as shapes from '../shared/answer.ts';
+import type { Given } from '../shared/answer.ts';
+import type { Question } from '../shared/work.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
+
+const { reachIn } = reaches;
 
 async function compiled(file: string, modules: Record<string, unknown>) {
   const filename = fileURLToPath(new URL(`../client/work/${file}`, import.meta.url));
@@ -175,6 +181,84 @@ test('an answered question shows what he sent beside what the agent noted, when 
     })) as { AskedView: (props: { question: typeof row }) => unknown };
     assert.deepEqual(read(AskedView({ question: row })), shown);
   }
+});
+
+// What stands in a question's pop-up, with the names of the parts he can press or write in.
+async function popUpOf(view: 'AskedView' | 'WaitingView', row: Question, given: Given, draft = '') {
+  const work = workOf({ questions: [row], people: { [agent]: { name: null, seat: null } } });
+  const reach = reachIn(work, row, given);
+  type Props = { testID?: string; children?: unknown; foot?: unknown };
+  const read = (node: unknown): string[] => {
+    if (typeof node === 'string') return [node];
+    if (Array.isArray(node)) return node.flatMap(read);
+    const { type, props } = (node || {}) as { type: unknown; props?: Props };
+    if (typeof type === 'function') return read(type(props));
+    return [props?.testID ?? [], props?.children ?? [], props?.foot ?? []].flat().flatMap(read);
+  };
+  const nothing = () => null;
+  const shared = {
+    react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
+    'react/jsx-runtime': jsx,
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: (key: string) => key, work, place: {} }) },
+    ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose, '../../shared/answer.ts': shapes },
+    './answering.tsx': {
+      useReach: () => () => ({ given, reach }),
+      useOwnWords: () => nothing,
+      useAnswering: () => ({
+        draftOf: () => draft,
+        pickOf: () => '',
+        boxOf: nothing,
+        lostOf: nothing,
+        unsavedOf: nothing,
+      }),
+    },
+    './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, besideOf: nothing, useTurnTo: nothing },
+    './rows.tsx': { Small: 'Small', Folded: nothing },
+    './writing.tsx': { Button: 'Button', OwnBox: 'OwnBox', NotSaved: nothing },
+    ...{ './options.tsx': { Options: nothing }, './grounds.tsx': { Grounds: nothing, StepFact: nothing } },
+    ...{ './earlier.tsx': { Earlier: nothing }, './undo.tsx': { Undo: nothing } },
+    './waiting-list.tsx': {
+      useAsker: () => () => 'agent',
+      useRound: () => ({ own: [], others: [], gone: [], sent: [] }),
+    },
+    ...{ './asked.tsx': { useAskedOf: nothing }, './stack.tsx': { useKept: () => [20, nothing] } },
+  };
+  const waiting = await compiled('waiting.tsx', shared);
+  const views = { ...waiting, ...(await compiled('question.tsx', { ...shared, './waiting.tsx': waiting })) };
+  return read((views as Record<string, (props: object) => unknown>)[view]({ question: row }));
+}
+const sentHere = (state: Given['state'], more: Partial<Given> = {}): Given => ({
+  ...{ key: question().key, asked: question().asked, said: 'As dark as you can', choice: null, words: null, to: null },
+  ...{ at: at(1), due: Date.parse(at(1)), state, ...more },
+});
+
+test('words that never went out stand as unsent, to copy, beside the answer on record, and nothing can be sent', async () => {
+  const noted = { choice: null, words: 'Light', by: agent, at: at(5) };
+  const row = question({ waits: false, options: [], answer: noted });
+  for (const view of ['AskedView', 'WaitingView'] as const) {
+    for (const state of ['closed', 'gone'] as const) {
+      const shown = await popUpOf(view, row, sentHere(state));
+      for (const part of ['unsent', 'As dark as you can', 'work-copy', 'Light']) assert.ok(shown.includes(part), part);
+      for (const part of ['youSent', 'work-send', 'work-own-words']) assert.ok(!shown.includes(part), part);
+    }
+  }
+  const both = await popUpOf(
+    'AskedView',
+    row,
+    sentHere('closed', { said: 'Dark', choice: 'A', words: 'matt' }),
+    'later',
+  );
+  assert.ok(both.includes('Dark\nmatt\nlater'));
+  assert.ok(!(await popUpOf('AskedView', row, sentHere('sent'))).includes('unsent'));
+});
+
+test('where nobody knows whether his words arrived, the pop-up says so and lets him copy them, and nothing more', async () => {
+  for (const waits of [true, false]) {
+    const shown = await popUpOf('WaitingView', question({ waits }), sentHere('sent', { unsure: true }));
+    for (const part of ['unsure', 'As dark as you can', 'work-copy']) assert.ok(shown.includes(part), part);
+    for (const part of ['sent', 'work-send', 'work-own-words', 'work-hand']) assert.ok(!shown.includes(part), part);
+  }
+  assert.ok((await popUpOf('WaitingView', question(), sentHere('sent'))).includes('sent'));
 });
 
 test('the undo line is about an answer of this project, also when a newer one of another is held', async () => {

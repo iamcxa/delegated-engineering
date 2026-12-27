@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
+  boxOf as nameOf,
   draftAnswer,
   giveAnswer,
   optionOf,
@@ -17,24 +18,25 @@ import { useAway, useScreen } from './parts.tsx';
 
 // An option, his own words, or both.
 type Own = { choice: string | null; words: string };
+type Asked = Pick<Question, 'key' | 'asked'>;
 type Answering = {
   of: (question: Question) => Given | undefined;
   // What he wrote and the option he chose, not sent yet.
-  draftOf: (key: string) => string;
-  pickOf: (key: string) => string;
+  draftOf: (question: Asked) => string;
+  pickOf: (question: Asked) => string;
   // Those he can still take back.
   held: Given[];
   // What he just sent, until the host has it.
-  pressedOf: (key: string) => Given | undefined;
+  pressedOf: (question: Asked) => Given | undefined;
   // His answer never reached the host; it stands again as he left it.
-  lostOf: (key: string) => boolean;
+  lostOf: (question: Asked) => boolean;
   // What he wrote or chose is not with the host yet, and is tried again.
-  unsavedOf: (key: string) => boolean;
+  unsavedOf: (question: Asked) => boolean;
   give: (question: Question, answer: Own, to?: string) => void;
-  takeBack: (key: string) => void;
+  takeBack: (given: Asked) => void;
   // The box he writes in.
-  boxOf: (key: string) => Box;
-  pick: (key: string, choice: string) => void;
+  boxOf: (question: Asked) => Box;
+  pick: (question: Asked, choice: string) => void;
   openAgent?: (agentId: string) => void;
 };
 const AnsweringContext = createContext<Answering | null>(null);
@@ -153,29 +155,30 @@ export function AnsweringProvider({
   });
   const kept = query.data;
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
-    (key, text) => draftCall({ key, text }).then(take),
+    (box, text) => draftCall({ box, text }).then(take),
     kept?.drafts,
   );
   useAway(flush);
   const answering: Answering = {
     of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
-    draftOf: of,
-    pickOf: key => of(optionOf(key)),
+    draftOf: question => of(nameOf(question)),
+    pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
     give: (question, { choice, words }, to) => {
       const { key, asked } = question;
+      const box = nameOf(question);
       const own = words.trim() ? words : undefined;
-      forget(key, optionOf(key));
-      setLost(before => before.filter(entry => entry !== key));
+      forget(box, optionOf(box));
+      setLost(before => before.filter(entry => entry !== box));
       const said = choice === null ? words : (question.options.find(row => row.letter === choice)?.label ?? choice);
       const row = { key, asked, choice, said, words: choice === null ? null : (own ?? null), to: to ?? null };
       const at = new Date().toISOString();
-      setPressed(before => ({ ...before, [key]: { ...row, at, due: 0, state: 'held' } }));
+      setPressed(before => ({ ...before, [box]: { ...row, at, due: 0, state: 'held' } }));
       const answer = choice === null ? { words } : { choice, words: own };
       const back = (put: typeof type) => {
-        put(key, words);
-        put(optionOf(key), choice ?? '');
-        setLost(before => [...before, key]);
+        put(box, words);
+        put(optionOf(box), choice ?? '');
+        setLost(before => [...before, box]);
       };
       const call = giveCall({ workspaceId, key, asked, answer, to: to ?? null }).then(
         ({ refused, ...data }) => {
@@ -184,17 +187,17 @@ export function AnsweringProvider({
         },
         () => back(type),
       );
-      void call.then(() => setPressed(({ [key]: _, ...rest }) => rest));
+      void call.then(() => setPressed(({ [box]: _, ...rest }) => rest));
     },
-    pressedOf: key => pressed[key],
-    lostOf: key => lost.includes(key),
-    unsavedOf: key => !!(typed[key]?.failed || typed[optionOf(key)]?.failed),
-    takeBack: key => {
+    pressedOf: question => pressed[nameOf(question)],
+    lostOf: question => lost.includes(nameOf(question)),
+    unsavedOf: question => [nameOf(question), optionOf(nameOf(question))].some(box => typed[box]?.failed),
+    takeBack: given => {
       flush();
-      void backCall({ key }).then(take, () => query.refetch());
+      void backCall({ box: nameOf(given) }).then(take, () => query.refetch());
     },
-    boxOf: key => boxOf(key, optionOf(key)),
-    pick: (key, choice) => type(optionOf(key), choice),
+    boxOf: question => boxOf(nameOf(question), optionOf(nameOf(question))),
+    pick: (question, choice) => type(optionOf(nameOf(question)), choice),
     openAgent,
   };
   return <AnsweringContext.Provider value={answering}>{children}</AnsweringContext.Provider>;
@@ -204,7 +207,7 @@ export function useReach() {
   const { work } = useScreen();
   const { of, pressedOf } = useAnswering();
   return (question: Question) => {
-    const pressed = pressedOf(question.key);
+    const pressed = pressedOf(question);
     if (pressed) return { given: pressed, reach: 'taking' as const };
     const given = of(question);
     return { given, reach: reachIn(work, question, given) };

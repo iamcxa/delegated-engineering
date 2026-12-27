@@ -58,7 +58,7 @@ export function useWaitBit() {
     const press = pressing[reach];
     if (press) return { text: say(press), tone: 'warning' };
     if (isAnswered(reach)) return say('youAnswered');
-    if (pickOf(question.key) || draftOf(question.key).trim()) return { text: say('halfWritten'), tone: 'warning' };
+    if (pickOf(question) || draftOf(question).trim()) return { text: say('halfWritten'), tone: 'warning' };
     const count = question.holds?.length;
     if (count) return { text: say('stepsWait', { count }), tone: 'warning' };
     return say('waited', { time: ago(question.asked, work.at, say) });

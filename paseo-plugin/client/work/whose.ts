@@ -102,11 +102,13 @@ export function whoseOf(work: Work, open: string, live?: Maker): Whose {
 // What the last read that could tell said of a question he opened.
 const lastSeen = new WeakMap<Question, Question>();
 // A question as the records have it now; `waits` alone says whether there is something for him to answer. One that the
-// read left out no longer waits, unless the read has gaps: then it stays as it was last seen.
+// read left out no longer waits, unless the read has gaps: then it stays as it was last seen. Nor does one whose key
+// another question has now.
 export function asItIs({ boards, failed }: Work, opened: Question): Question {
   const last = lastSeen.get(opened) ?? opened;
   const found = boards.questions.find(({ key }) => key === opened.key);
-  const now = found ?? (failed.length ? last : { ...last, waits: false });
+  const same = found?.asked === opened.asked;
+  const now = same && found ? found : !found && failed.length ? last : { ...last, waits: false };
   lastSeen.set(opened, now);
   return now;
 }

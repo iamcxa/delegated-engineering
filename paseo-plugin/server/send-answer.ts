@@ -1,7 +1,8 @@
+// see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
-import type { AnswerTarget } from '../shared/answer.ts';
-import { isThere, type Question } from '../shared/work.ts';
-import type { Answer, Deliver } from './answers.ts';
+import type { AnswerTarget, Given } from '../shared/answer.ts';
+import { hasReader, isThere, type Question, type Work } from '../shared/work.ts';
+import { Unsure, type Answer, type Deliver } from './answers.ts';
 
 export type Paseo = PluginHandlerContext['paseo'];
 
@@ -29,8 +30,18 @@ export const handOverText = ({ id, title, folder, workspace }: AnswerTarget, { s
 
 type Agent = ReturnType<Paseo['agents']['ref']>;
 // Without a word on it Paseo interrupts a running turn. A steer joins it, but would drop a permission it waits for.
-export const tell = (agent: Agent, text: string) =>
-  agent.send(text, { activeTurnBehavior: agent.pendingPermissions?.length ? 'queue' : 'steer' });
+// `asker`: it is the one that asked, whoever he named.
+export async function tell(agent: Agent, text: string, asker = false) {
+  try {
+    await agent.send(text, { activeTurnBehavior: agent.pendingPermissions?.length ? 'queue' : 'steer' });
+  } catch (cause) {
+    throw new Unsure(asker, cause);
+  }
+}
+
+// Whether another answer may follow one that went out: only when nobody is there to have got that one, as the screen says.
+export const mayFollow = (people: Work['boards']['people'], question: Question, { to, unsure }: Given) =>
+  !unsure && !hasReader(people, question, to);
 
 // Sends an answer to the agent that asked, through the plugin's own Paseo session. The one he chose instead (`to`) gets
 // it only while the asker cannot be reached. `openQuestion` reads the board again, because the question may have been
@@ -47,7 +58,7 @@ export const sendAnswer =
     };
     const asker = await reached(question.by, target.workspace);
     if (asker) {
-      if (!had) await tell(asker, answerText(target.id, answer));
+      if (!had) await tell(asker, answerText(target.id, answer), true);
       return 'asker';
     }
     const other = await reached(answer.to);

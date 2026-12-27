@@ -4,7 +4,7 @@ import { hasReader, type Question, type Step, type Work } from '../../shared/wor
 // Whether the record on the board is this answer: noted by the agent it was sent to, after it went out, with the option
 // he chose and the same words. A record that says it in other words is no receipt.
 function holds({ answer, by }: Question, { choice, said, words, to, due, unsure }: Given) {
-  if (!answer || unsure || answer.by !== (to ?? by) || Date.parse(answer.at) < due) return false;
+  if (!answer || unsure || answer.by !== (to ?? by) || !(Date.parse(answer.at) >= due)) return false;
   if (choice === null) return sameWords(answer.words, said);
   return answer.choice === choice && (!words || sameWords(answer.words, words));
 }
@@ -22,7 +22,7 @@ export function reachOf(question: Question, given: Given | undefined, there: boo
   if (state === 'sent' && question.answer) return holds(question, given) ? 'received' : 'otherwise';
   if (state === 'closed' || question.answer) return 'before';
   if (state === 'failed') return 'failed';
-  return state === 'sent' && there ? 'sent' : 'nobody';
+  return state === 'sent' && (there || given.unsure) ? 'sent' : 'nobody';
 }
 
 export const reachIn = ({ boards }: Work, question: Question, given?: Given) =>

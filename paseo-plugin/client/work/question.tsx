@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { View } from 'react-native';
+import type { Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
@@ -85,9 +86,11 @@ function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
   return besideOf(rows, at, (row): Pop => ({ kind: 'question', question: row, among }));
 }
 
+const neverOut: Given['state'][] = ['closed', 'gone'];
 // A question that does not wait for him: as he was asked it, and what he answered, if anything.
 export function AskedView({ question, turn, among }: { question: Question; turn?: Turn; among?: AskedOf }) {
   const { say, work } = useScreen();
+  const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
   const asker = useAsker()(question);
   const { answer, title, id } = question;
@@ -109,7 +112,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
           {say(never ? 'endedUnanswered' : 'waitsNoMore')}
         </Words>
       )}
-      {(turn || !answer) && <Unsent question={question} />}
+      <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
       {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
       <Options question={question} chosen={answer?.choice ?? null} />
       <View style={{ height: 10 }} />

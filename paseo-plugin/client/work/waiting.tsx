@@ -36,7 +36,7 @@ function Held({ given }: { given: Given }) {
   const { takeBack } = useAnswering();
   return (
     <Status text={say('backWithin', { count: useSeconds(given.due) })}>
-      <Button testID="work-take-back" label={say('takeBack')} onPress={() => takeBack(given.key)} />
+      <Button testID="work-take-back" label={say('takeBack')} onPress={() => takeBack(given)} />
     </Status>
   );
 }
@@ -52,10 +52,12 @@ function Copy({ text }: { text: string }) {
   return <Button testID="work-copy" label={say(copied ?? 'copy')} onPress={copy} />;
 }
 
-// What he wrote for a question that stopped waiting before he sent it.
-export function Unsent({ question }: { question: Question }) {
+const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\n');
+
+// What he wrote for a question that stopped waiting before he sent it, or before it went out (`held`).
+export function Unsent({ question, held }: { question: Question; held?: Given }) {
   const { say } = useScreen();
-  const text = useAnswering().draftOf(question.key);
+  const text = [held && textIn(held), useAnswering().draftOf(question)].filter(Boolean).join('\n');
   if (!text.trim()) return null;
   return (
     <View testID="work-unsent" style={{ marginBottom: 12 }}>
@@ -78,7 +80,7 @@ function Nobody({ question, given }: { question: Question; given: Given }) {
   if (!handing || !others.length) {
     return (
       <Status text={say('nobody')} loud>
-        <Copy text={[given.said, given.words].filter(Boolean).join('\n')} />
+        <Copy text={textIn(given)} />
         {others.length > 0 && <Button testID="work-hand" label={say('handOver')} onPress={() => setHanding(true)} />}
       </Status>
     );
@@ -115,13 +117,14 @@ function Recorded({ question }: { question: Question }) {
   );
 }
 
-function Before({ question }: { question: Question }) {
+function Before({ question, given }: { question: Question; given: Given }) {
   const { say } = useScreen();
   const { openAgent } = useAnswering();
   const { by } = question;
   return (
     <>
       <Status text={say(question.answer ? 'before' : 'beforeEnded')} loud>
+        <Copy text={textIn(given)} />
         {by && openAgent && <Button label={say('goThere')} onPress={() => openAgent(by)} />}
       </Status>
       <Recorded question={question} />
@@ -138,7 +141,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 14 }}
     >
       <Words as="small" tone="muted">
-        {say('youSent')}
+        {say(reach === 'before' ? 'unsent' : 'youSent')}
       </Words>
       {[given.said, given.words].map(
         text =>
@@ -150,10 +153,15 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       )}
       {reach === 'taking' && <Status text={say('taking')} />}
       {reach === 'held' && <Held given={given} />}
-      {reach === 'sent' && <Status text={say('sent')} />}
+      {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
+      {reach === 'sent' && given.unsure && (
+        <Status text={say('unsure')} loud>
+          <Copy text={textIn(given)} />
+        </Status>
+      )}
       {reach === 'received' && <Status text={say('received', { name })} />}
       {reach === 'nobody' && <Nobody question={question} given={given} />}
-      {reach === 'before' && <Before question={question} />}
+      {reach === 'before' && <Before question={question} given={given} />}
       {reach === 'otherwise' && <Recorded question={question} />}
     </View>
   );
@@ -164,7 +172,6 @@ export const textOf = ({ question, title }: Question) => (question && question !
 function Ask({ question, failed }: { question: Question; failed: boolean }) {
   const { say } = useScreen();
   const { boxOf, pickOf, pick, unsavedOf } = useAnswering();
-  const { key } = question;
   return (
     <>
       {failed && (
@@ -173,15 +180,15 @@ function Ask({ question, failed }: { question: Question; failed: boolean }) {
         </Words>
       )}
       {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
-      <Options question={question} chosen={pickOf(key) || null} choose={letter => pick(key, letter)} />
+      <Options question={question} chosen={pickOf(question) || null} choose={letter => pick(question, letter)} />
       <OwnBox
-        box={boxOf(key)}
+        box={boxOf(question)}
         testID="work-own-words"
         label={say('own')}
         hint={say(question.options.length ? 'own' : 'ownOnly')}
         height={46}
       />
-      {unsavedOf(key) && <NotSaved />}
+      {unsavedOf(question) && <NotSaved />}
       <View style={{ height: 10 }} />
     </>
   );
@@ -193,8 +200,7 @@ function Main({ question, next, sent, shut }: { question: Question; next?: Quest
   const { say } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const turnTo = useTurnTo();
-  const { key } = question;
-  const [choice, words] = [pickOf(key) || null, draftOf(key)];
+  const [choice, words] = [pickOf(question) || null, draftOf(question)];
   if (!sent) {
     return (
       <Button
@@ -220,7 +226,7 @@ function Main({ question, next, sent, shut }: { question: Question; next?: Quest
 export function WaitingView({ question }: { question: Question }) {
   const { say, work } = useScreen();
   const reachOf = useReach();
-  const lost = useAnswering().lostOf(question.key);
+  const lost = useAnswering().lostOf(question);
   const { given, reach } = reachOf(question);
   const answered = (row: Question) => isAnswered(reachOf(row).reach);
   const turn = turnIn(useRound(), question.key, answered);

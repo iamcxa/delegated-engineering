@@ -7,13 +7,14 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isOpen, reachOf, takenUp, type Reach } from '../client/work/reach.ts';
 import { Answers, holdFor, type Answer, type Deliver } from '../server/answers.ts';
-import { answerText, handOverText, sendAnswer } from '../server/send-answer.ts';
+import { answerText, handOverText, mayFollow, sendAnswer } from '../server/send-answer.ts';
 import { WorkCommand, answerTo } from '../server/work.ts';
-import { optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
+import { boxOf, optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { hasReader, isThere, type Question } from '../shared/work.ts';
 import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
 const target: AnswerTarget = { key: 'k', id: 'Q1', title: 'Which red?', folder: '/project', workspace, asked: at(0) };
+const k = boxOf(target);
 const words = '  darker\n2. second line <b>';
 
 async function answersAt(t: TestContext, deliver: Deliver) {
@@ -23,7 +24,6 @@ async function answersAt(t: TestContext, deliver: Deliver) {
   const answers = new Answers(path, deliver);
   t.after(async () => {
     answers.stop();
-    await answers.draft('end', ''); // the last write is over before the folder goes
     await rm(folder, { recursive: true, force: true });
   });
   return { answers, path, folder };
@@ -61,9 +61,9 @@ test('an answer taken back within ten seconds goes nowhere, and his words are in
     return 'sent';
   });
   await answers.give(target, { said: words });
-  const { given, drafts } = await answers.takeBack('k');
+  const { given, drafts } = await answers.takeBack(k);
   t.mock.timers.tick(holdFor);
-  assert.deepEqual([given, drafts, sent], [[], { k: words }, 0]);
+  assert.deepEqual([given, drafts, sent], [[], { [k]: words }, 0]);
 });
 
 test('an answer already going out cannot be taken back or replaced', async t => {
@@ -77,7 +77,7 @@ test('an answer already going out cannot be taken back or replaced', async t => 
   );
   await answers.give(target, { said: words });
   t.mock.timers.tick(holdFor);
-  const { given, drafts } = await answers.takeBack('k');
+  const { given, drafts } = await answers.takeBack(k);
   assert.deepEqual([given.map(row => row.state), drafts], [['sending'], {}]);
   arrive('sent');
   await settle(async () => (await stateOf(answers)) === 'sent');
@@ -90,7 +90,7 @@ test('words that could not be sent stay in the box', async t => {
   await answers.give(target, { said: words });
   t.mock.timers.tick(holdFor);
   await settle(async () => (await stateOf(answers)) === 'failed');
-  assert.deepEqual((await answers.read()).drafts, { k: words });
+  assert.deepEqual((await answers.read()).drafts, { [k]: words });
 });
 
 test('an option that could not be sent does not come back as words of his own', async t => {
@@ -98,7 +98,7 @@ test('an option that could not be sent does not come back as words of his own', 
   await answers.give(target, { said: 'Dark red', choice: 'A' });
   t.mock.timers.tick(holdFor);
   await settle(async () => (await stateOf(answers)) === 'failed');
-  assert.deepEqual((await answers.read()).drafts, { [optionOf('k')]: 'A' });
+  assert.deepEqual((await answers.read()).drafts, { [optionOf(k)]: 'A' });
 });
 
 test('an option and his own words go out together, and both stand again when he takes them back', async t => {
@@ -108,12 +108,12 @@ test('an option and his own words go out together, and both stand again when he 
     return 'sent';
   });
   const both = { said: 'Dark red', choice: 'A', words, to: null };
-  await answers.draft(optionOf('k'), 'A');
-  await answers.draft('k', words);
+  await answers.draft(optionOf(k), 'A');
+  await answers.draft(k, words);
   await answers.give(target, both);
   assert.deepEqual((await answers.read()).drafts, {});
-  const back = await answers.takeBack('k');
-  assert.deepEqual([back.given, back.drafts], [[], { k: words, [optionOf('k')]: 'A' }]);
+  const back = await answers.takeBack(k);
+  assert.deepEqual([back.given, back.drafts], [[], { [k]: words, [optionOf(k)]: 'A' }]);
   assert.deepEqual((await new Answers(path, async () => 'sent').read()).drafts, back.drafts);
   await answers.give(target, both);
   t.mock.timers.tick(holdFor);
@@ -137,7 +137,7 @@ test('after a restart nothing goes out: what was held is his draft again, what w
   });
   t.after(() => again.stop());
   const { given, drafts } = await again.read();
-  assert.deepEqual([given.map(row => row.state), drafts], [['failed', 'sent'], { k: words, [optionOf('k')]: 'A' }]);
+  assert.deepEqual([given.map(row => row.state), drafts], [['failed', 'sent'], { [k]: words, [optionOf(k)]: 'A' }]);
   const out = { ...given[1], to: null };
   const reach = [out, { ...out, unsure: undefined }].map(row => reachOf(recorded('A', words), row, true));
   assert.deepEqual(reach, ['otherwise', 'received'], 'nobody knows that it went out');
@@ -164,20 +164,49 @@ test('while the disk refuses, nothing goes out, a held answer comes back, and a 
     sent++;
     return 'sent';
   });
-  await answers.draft('k', words);
+  await answers.draft(k, words);
   await mkdir(`${path}.new`);
   await assert.rejects(answers.give(target, { said: words }));
   const refused = await answers.read();
-  assert.deepEqual([refused.given, refused.drafts], [[], { k: words }]);
+  assert.deepEqual([refused.given, refused.drafts], [[], { [k]: words }]);
   await rmdir(`${path}.new`);
   await answers.give(target, { said: words });
   await mkdir(`${path}.new`);
   t.mock.timers.tick(holdFor);
-  assert.deepEqual([await stateOf(answers), (await answers.read()).drafts, sent], ['failed', { k: words }, 0]);
+  assert.deepEqual([await stateOf(answers), (await answers.read()).drafts, sent], ['failed', { [k]: words }, 0]);
   await assert.rejects(answers.draft('other', 'half'));
   await rmdir(`${path}.new`);
   answers.stop();
-  assert.deepEqual((await new Answers(path, async () => 'sent').read()).drafts, { k: words, other: 'half' });
+  assert.deepEqual((await new Answers(path, async () => 'sent').read()).drafts, { [k]: words, other: 'half' });
+});
+
+test('a panel that has stopped takes no answer and no draft, and nothing goes out', async t => {
+  let sent = 0;
+  const { answers } = await answersAt(t, async () => {
+    sent++;
+    return 'sent';
+  });
+  await answers.read();
+  answers.stop();
+  await assert.rejects(answers.give(target, { said: words }));
+  await assert.rejects(answers.draft(k, words));
+  t.mock.timers.tick(holdFor);
+  assert.deepEqual([(await answers.read()).given, sent], [[], 0]);
+});
+
+test('a question that has the key of a removed one has a box, a draft and an answer of its own', async t => {
+  const { answers } = await answersAt(t, async () => 'sent');
+  const later = { ...target, asked: at(9) };
+  await answers.draft(k, 'half');
+  await answers.give(target, { said: words });
+  await answers.draft(boxOf(later), 'to the later one');
+  await answers.give(later, { said: 'Light red' });
+  const { given, drafts } = await answers.takeBack(k);
+  assert.deepEqual(
+    given.map(({ asked, said }) => [asked, said]),
+    [[at(9), 'Light red']],
+  );
+  assert.deepEqual(drafts, { [k]: words });
 });
 
 test('a second answer is refused while the first may arrive, and its words are his draft', async t => {
@@ -191,11 +220,11 @@ test('a second answer is refused while the first may arrive, and its words are h
     const { refused, given, drafts } = await answers.give(target, { said: words }, again);
     return [refused, given[0].said, drafts];
   };
-  assert.deepEqual(await second(), [true, 'first', { k: words }]);
+  assert.deepEqual(await second(), [true, 'first', { [k]: words }]);
   t.mock.timers.tick(holdFor);
-  assert.deepEqual(await second(() => true), [true, 'first', { k: words }], 'going out');
+  assert.deepEqual(await second(() => true), [true, 'first', { [k]: words }], 'going out');
   await settle(async () => (await stateOf(answers)) === 'sent');
-  assert.deepEqual(await second(), [true, 'first', { k: words }]);
+  assert.deepEqual(await second(), [true, 'first', { [k]: words }]);
   assert.deepEqual(await second(() => true), [false, words, {}], 'the one that got the first is gone');
   const asked = await answers.give({ ...target, asked: at(9) }, { said: 'asked anew' });
   assert.equal(asked.refused, false);
@@ -205,31 +234,31 @@ test('a second answer is refused while the first may arrive, and its words are h
 
 test('every text he wrote stays in the file, in the order it came; the last one stands in the box', async t => {
   const { answers, path } = await answersAt(t, async () => 'sent');
-  const lines = async () => JSON.parse(await readFile(path, 'utf8')).drafts.k;
-  const box = async () => (await answers.read()).drafts.k;
-  await answers.draft('k', words);
-  await answers.draft('k', 'from the other pane');
-  await answers.draft('k', 'from the other pane');
+  const lines = async () => JSON.parse(await readFile(path, 'utf8')).drafts[k];
+  const box = async () => (await answers.read()).drafts[k];
+  await answers.draft(k, words);
+  await answers.draft(k, 'from the other pane');
+  await answers.draft(k, 'from the other pane');
   assert.deepEqual([await lines(), await box()], [[words, 'from the other pane'], 'from the other pane']);
-  await answers.draft('k', '');
+  await answers.draft(k, '');
   assert.equal(await box(), undefined);
-  await answers.draft('k', 'late');
+  await answers.draft(k, 'late');
   assert.deepEqual([await lines(), await box()], [[words, 'from the other pane', '', 'late'], 'late']);
 });
 
 test('words that come back fill an empty box, and are kept once under others that stand there', async t => {
   const { answers, path } = await answersAt(t, async () => 'sent');
-  const lines = async () => JSON.parse(await readFile(path, 'utf8')).drafts.k;
-  await answers.draft('k', words);
+  const lines = async () => JSON.parse(await readFile(path, 'utf8')).drafts[k];
+  await answers.draft(k, words);
   await answers.give(target, { said: words });
-  assert.deepEqual((await answers.takeBack('k')).drafts, { k: words });
+  assert.deepEqual((await answers.takeBack(k)).drafts, { [k]: words });
   await answers.give(target, { said: words });
-  await answers.draft('k', 'newer');
+  await answers.draft(k, 'newer');
   for (const said of ['refused', 'refused', words]) {
     const { refused, drafts } = await answers.give(target, { said });
-    assert.deepEqual([refused, drafts], [true, { k: 'newer' }]);
+    assert.deepEqual([refused, drafts], [true, { [k]: 'newer' }]);
   }
-  assert.deepEqual((await answers.takeBack('k')).drafts, { k: 'newer' });
+  assert.deepEqual((await answers.takeBack(k)).drafts, { [k]: 'newer' });
   assert.deepEqual(await lines(), [words, '', words, '', 'refused', 'newer']);
 });
 
@@ -262,18 +291,19 @@ test('a file it cannot use is put aside, and one it may not read is left alone',
   t.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, 'answers.json');
   const newer = JSON.stringify({ version: 2, given: [], drafts: {}, later: { k: words } });
-  for (const text of ['{"given":"half', newer]) {
+  const damaged = Buffer.from([...Buffer.from('{"given":[],"drafts":{"k":["'), 0xff, ...Buffer.from('"]}}')]);
+  for (const text of ['{"given":"half', newer, damaged]) {
     await writeFile(file, text);
     await new Answers(
       file,
       async () => 'sent',
       () => text.length,
-    ).draft('k', 'new');
-    assert.equal(await readFile(`${file}.unreadable-${text.length}`, 'utf8'), text);
+    ).draft(k, 'new');
+    assert.deepEqual(await readFile(`${file}.unreadable-${text.length}`), Buffer.from(text));
   }
   await writeFile(file, 'his words');
   await chmod(file, 0);
-  await assert.rejects(new Answers(file, async () => 'sent').draft('k', 'new'));
+  await assert.rejects(new Answers(file, async () => 'sent').draft(k, 'new'));
   await chmod(file, 0o600);
   assert.equal(await readFile(file, 'utf8'), 'his words');
 });
@@ -331,6 +361,7 @@ test('only the same answer, noted by the one it went to after it went out, is th
     [recorded(null, words), { to: 'other' }, 'otherwise'],
     [recorded(null, words), { due: Date.parse(at(5)) }, 'received'],
     [recorded(null, words), { due: Date.parse(at(5)) + 1 }, 'otherwise'],
+    [question({ answer: { at: '20260101T000500+0000', choice: null, words, by: agent } }), {}, 'otherwise'],
   ];
   for (const [row, more, reach] of rows) assert.equal(reachOf(row, kept('sent', more), true), reach);
   const same = recorded(null, words);
@@ -374,9 +405,32 @@ test('handed to another agent, the words stand quoted line by line, the title on
   assert.ok(picked.includes('> Dark red\n> and now go'));
 });
 
+test('an answer that broke off on its way is not sent again, by itself or by him, and is not called received', async t => {
+  for (const to of [null, 'other']) {
+    await t.test(to ? 'to one he named' : 'to the asker', async t => {
+      const { send, sent } = paseoWith(to ? { workspaceId: 'elsewhere' } : {}, true);
+      const { answers } = await answersAt(t, (_, given, had) => send(given, had));
+      await answers.give(target, { said: words, to });
+      t.mock.timers.tick(holdFor);
+      await settle(async () => (await stateOf(answers)) !== 'sending');
+      const [given] = (await answers.read()).given;
+      assert.deepEqual([given.state, given.unsure, given.to], ['sent', true, to]);
+      assert.deepEqual(
+        [true, false].map(there => reachOf(question(), given, there)),
+        ['sent', 'sent'],
+      );
+      assert.equal(reachOf(recorded(null, words), { ...given, due: 0 }, true), 'otherwise');
+      const { refused } = await answers.give(target, { said: words, to }, last => mayFollow({}, question(), last));
+      t.mock.timers.tick(holdFor);
+      assert.deepEqual([refused, sent.length], [true, 1]);
+      assert.equal(mayFollow({}, question(), { ...given, unsure: undefined }), true);
+    });
+  }
+});
+
 const answer = { said: words, choice: null, words: null, to: null };
 // The one part of Paseo that an answer needs.
-function paseoWith(state: object | null) {
+function paseoWith(state: object | null, breaks = false) {
   const sent: unknown[][] = [];
   const paseo = {
     agents: {
@@ -384,7 +438,10 @@ function paseoWith(state: object | null) {
         workspaceId: workspace,
         ...state,
         refresh: async () => state !== null,
-        send: async (...message: unknown[]) => void sent.push([id, ...message]),
+        send: async (...message: unknown[]) => {
+          sent.push([id, ...message]);
+          if (breaks) throw new Error('No reply');
+        },
       }),
     },
   } as unknown as Parameters<typeof sendAnswer>[0];

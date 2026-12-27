@@ -15,7 +15,8 @@ export const given = z.object({
   // When it goes out; after that, when it went out.
   due: z.number(),
   state: z.enum(answerStates),
-  // The host stopped while it went out: nobody knows whether it did, so nothing on record is taken for its receipt.
+  // The host stopped or lost the line while it went out: nobody knows whether it arrived, so nothing on record is taken
+  // for its receipt.
   unsure: z.literal(true).optional(),
 });
 export type Given = z.infer<typeof given>;
@@ -33,9 +34,12 @@ export const answerTarget = z.object({
 });
 export type AnswerTarget = z.infer<typeof answerTarget>;
 
-// `drafts`: what he wrote, by question, and the letter of the option he chose, by `optionOf` it; neither is sent yet.
+// `drafts`: what he wrote, by the `boxOf` a question, and the letter of the option he chose, by `optionOf` that box;
+// neither is sent yet.
 const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()) });
-export const optionOf = (key: string) => `${key} option`;
+// A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
+export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
+export const optionOf = (box: string) => `${box} option`;
 export type Kept = z.infer<typeof kept>;
 
 // The screen names the question and what he pressed or wrote; the server reads the rest from the board itself.
@@ -57,12 +61,12 @@ export const giveAnswer = defineRpc({
 });
 export const takeAnswerBack = defineRpc({
   name: 'work.answer.take-back',
-  input: z.object({ key: z.string() }),
+  input: z.object({ box: z.string() }),
   output: kept,
 });
 export const draftAnswer = defineRpc({
   name: 'work.answer.draft',
-  input: z.object({ key: z.string(), text: z.string() }),
+  input: z.object({ box: z.string(), text: z.string() }),
   output: kept,
 });
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });

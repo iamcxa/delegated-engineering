@@ -14,10 +14,10 @@ import { editorSnapshot, applyPages } from './server/editor.ts';
 import { FlowTool } from './server/flow.ts';
 import { homedir } from 'node:os';
 import { Answers } from './server/answers.ts';
-import { sendAnswer } from './server/send-answer.ts';
+import { mayFollow, sendAnswer } from './server/send-answer.ts';
 import { draftAnswer, giveAnswer, readAnswers, takeAnswerBack } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
-import { hasReader, workRead } from './shared/work.ts';
+import { workRead } from './shared/work.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
 import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
@@ -169,15 +169,14 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     return keptAnswers;
   };
   server.handle(readAnswers, (_, context) => answers(context).read());
-  server.handle(draftAnswer, ({ key, text }, context) => answers(context).draft(key, text));
-  server.handle(takeAnswerBack, ({ key }, context) => answers(context).takeBack(key));
+  server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
+  server.handle(takeAnswerBack, ({ box }, context) => answers(context).takeBack(box));
   server.handle(giveAnswer, async ({ workspaceId, key, asked, answer, to }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
     if (!read?.ok) throw new Error('The boards cannot be read');
     const { question, target, answer: his } = answerTo(read.data, key, asked, answer, to);
-    // Another may follow only when nobody is there to have got the last one, as the screen says.
-    return answers(context).give(target, his, last => !hasReader(read.data.boards.people, question, last.to));
+    return answers(context).give(target, his, last => mayFollow(read.data.boards.people, question, last));
   });
   server.handle(workRead, async ({ workspaceId, open = [] }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);

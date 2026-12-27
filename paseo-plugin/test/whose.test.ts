@@ -148,6 +148,9 @@ test('a question waits only as long as the records say so, and a read with gaps 
   assert.deepEqual(waits([wait('Q1', { waits: false, answer })]), [false, 'A']);
   assert.deepEqual(waits([wait('Q2')]), [false, undefined], 'the read is whole and does not hold it');
   assert.deepEqual(waits([wait('Q2')], ['shed']), [true, undefined], 'the read has gaps');
+  const later = wait('Q1', { asked: at(9) });
+  for (const failed of [[], ['shed']])
+    assert.deepEqual(waits([later], failed), [false, undefined], 'its key has a new one');
   const open = { ...old };
   assert.deepEqual(waits([], [], open), [false, undefined]);
   assert.deepEqual(waits([], ['shed'], open), [false, undefined], 'what no longer waited does not wait again');
