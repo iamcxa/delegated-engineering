@@ -104,9 +104,12 @@ LINE = re.compile(r"(Who|Goal|Problem|Ends when|Must know|Already there|Asked be
 PLACEHOLDERS = tuple(re.findall(r"<[^<>]*>", GUIDE))
 
 
+def filled(part):
+    return not re.fullmatch(r"\s*(<[^<>]*>)?\s*", part)
+
+
 def unanswered(value):
-    parts = re.split(r"\||->", value)
-    return not value or any(re.fullmatch(r"\s*<[^<>]*>\s*", part) for part in parts) or any(x in value for x in PLACEHOLDERS)
+    return not filled(value) or any(x in value for x in PLACEHOLDERS)
 
 
 def value_gaps(key, value):
@@ -114,33 +117,33 @@ def value_gaps(key, value):
         return [f"{key}: write an answer"]
     if key == "Goal":
         parts = [part.strip() for part in value.split("|")]
-        if len(parts) != 3 or not all(parts):
+        if len(parts) != 3 or not all(map(filled, parts)):
             return [f"{key}: write <what they want done> | <his words on why he wants this screen> | <where they are recorded>; `unknown | <what you searched>` as the last two when he never said"]
     if key == "Problem" and not value.startswith("unknown") and not re.search(r"(?<!\d)\d{4}-\d\d-\d\d(?!\d)", value):
         return [f"{key}: give the date it happened (yyyy-mm-dd), or `unknown`"]
     if key == "Must know":
         parts = [part.strip() for part in value.split("|")]
-        if len(parts) != 3 or not all(parts):
+        if len(parts) != 3 or not all(map(filled, parts)):
             return [f"{key}: write <person> | <step n: question it answers unpressed> | <the right answer>"]
     if key.startswith("Step "):
         parts = [part.strip() for part in value.split("->")]
-        if len(parts) != 3 or not all(parts):
+        if len(parts) != 3 or not all(map(filled, parts)):
             return [f"{key}: write <what they see> -> <the one thing they press or type> -> <what changes>"]
     if key == "Already there" and value != "none":
         thing, _, place = value.rpartition("->")
-        if not thing.strip() or not place.strip():
+        if not filled(thing) or not filled(place):
             return [f"{key}: write <one thing the screen does today> -> <step n | the place that opens it>, or `none`"]
     if key == "Asked before":
         if value == "none" or re.match(r"none\s*\|", value):
-            return [] if value.partition("|")[2].strip() else [f"{key}: write none | <what you searched>"]
+            return [] if filled(value.partition("|")[2]) else [f"{key}: write none | <what you searched>"]
         said, arrow, place = value.rpartition("->")
         if not arrow:
             said, place = value, ""
         out = []
         wish, _, source = said.partition("|")
-        if not wish.strip() or not source.strip():
+        if not filled(wish) or not filled(source):
             out.append(f"{key}: no source; write <what he already said about screens like this> | <where it is recorded>")
-        if not place.strip():
+        if not filled(place):
             out.append(f"{key}: no place; end with -> <step n | the place that shows it | does not apply: why>")
         return out
     return []

@@ -136,9 +136,11 @@ class DesignStoryTests(unittest.TestCase):
 
     def test_a_slot_left_in_one_part_of_a_line_is_one_gap(self):
         for number, line in (
+            (1, 'Who: <person | role>'),
             (2, 'Goal: move a delivery | so no driver waits | <file>'),
             (5, 'Step 1: the list -> <press> -> it opens'),
             (8, 'Already there: cancel a delivery -> <place>'),
+            (8, 'Already there: cancel a delivery -> <screen | place>'),
             (9, 'Asked before: show the old day too | <file> -> step 3'),
             (9, 'Asked before: none | <searched>'),
             (10, 'Must know: Ana | step 3: which day does the delivery come? | <answer>'),
@@ -147,7 +149,13 @@ class DesignStoryTests(unittest.TestCase):
                 self.assert_one_gap(changed(number, line), at=number)
 
     def test_angle_brackets_within_an_answer_are_not_a_slot(self):
-        self.assert_passes(changed(5, 'Step 1: the list -> press <Enter> on the delivery -> it opens'))
+        for number, line in (
+            (5, 'Step 1: the list -> press <Enter> on the delivery -> it opens'),
+            (5, 'Step 1: the list -> select A | <b> | C -> it opens'),
+            (10, 'Must know: Ana | which route? | A -> <Depot>'),
+        ):
+            with self.subTest(line=line):
+                self.assert_passes(changed(number, line))
 
     def test_the_guides_own_template_does_not_pass(self):
         guide = self.run_de()
@@ -486,6 +494,7 @@ class FindChromeTests(unittest.TestCase):
         import de_design
         self.de_design = de_design
 
+    # An empty file: these tests show which path is chosen and never start a browser.
     def program(self, place, mode=0o755):
         path = self.root / place
         path.parent.mkdir(parents=True, exist_ok=True)
