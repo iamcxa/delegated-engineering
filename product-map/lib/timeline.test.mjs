@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
 import { validateProductMap } from './product-map.mjs'
-import { readRecord, timeline } from './timeline.mjs'
+import { faces, lacks, readRecord, standing, timeline } from './timeline.mjs'
 
 const made = (bets, extra = {}) => ({
   title: 'Lending library',
@@ -61,6 +61,11 @@ test('a piece that waits is named with its bet, however deep it lies, until it i
     placements: [['shelf', 'slice'], ['slice', 'deep'], ['shelf', 'done']],
   })
   assert.deepEqual(readRecord(model).bets[0].waiting.map(({ id, for: who }) => [id, who]), [['deep', 'the shop']])
+  const missing = () => lacks(readRecord(model).bets[0]).map(({ id, for: who }) => [id, who])
+  model.cards[1].waits = { for: 'owner', since: '2030-02-27' }
+  assert.deepEqual(missing(), [['shelf', 'owner'], ['deep', 'the shop']])
+  Object.assign(model.cards[1], taken('2030-02-26', '2030-03-04'))
+  assert.deepEqual(missing(), [])
 })
 
 test('what the page read is what a yes sends back', () => {
@@ -87,6 +92,10 @@ test('what waits for him is a trade nobody answered, a bet past its end and a wa
   const model = made({ late, asked: { bet: open('2030-02-27') }, mine: { waits: { for: 'owner', since: '2030-02-26' } }, shop: { waits: { for: 'the shop', since: '2030-02-26' } }, fine: taken('2030-02-26', '2030-03-04') })
   const yours = () => at(model, '2030-03-01').yours.map(({ kind, bet }) => [kind, bet.id])
   assert.deepEqual(yours(), [['over', 'late'], ['wait', 'mine'], ['trade', 'asked']])
+  model.cards[0].goal = { reached: 'Ten loans' }
+  assert.deepEqual(at(model, '2030-03-01').yours.at(-1).goal.id, 'goal')
+  model.cards[0].goal.agreed = { day: '2030-02-20', by: 'terminal' }
+  assert.equal(yours().length, 3)
   model.cards[0].goal = { run: 'aside' }
   assert.deepEqual(yours(), [])
 })
@@ -123,4 +132,68 @@ test('a goal says its day, and a card waits for his word only when an agent repo
   assert.deepEqual([readRecord(model).toConfirm, readRecord(model).goals[0].day], [1, null])
   model.cards[0].plan = { target_day: '2036-03-14' }
   assert.equal(readRecord(model).goals[0].day, '2036-03-14')
+})
+
+test('a card says red only when something that should move cannot: a bet that waits its turn says it quietly', () => {
+  const model = made({
+    runs: taken('2030-02-26', '2030-03-02'), later: { bet: { days: 3 } }, old: {},
+  }, {
+    cards: [{ id: 'piece', text: 'Print the labels', state: 'not-started', waits: { for: 'the printer', since: '2030-02-27' } }, { id: 'half', text: 'Half', state: 'done' }, { id: 'rest', text: 'Rest', state: 'not-started' }],
+    placements: [['runs', 'piece'], ['old', 'half'], ['old', 'rest']],
+    dependencies: [{ blocker: 'old', blocked: 'runs' }, { blocker: 'runs', blocked: 'later' }],
+  })
+  const seen = faces(readRecord(model), '2030-03-01')
+  assert.deepEqual([seen.runs.look, seen.later.look, seen.old.look], ['taken', 'open', 'older'])
+  const tone = (card, key) => [...seen[card].lines, ...seen[card].more ?? []].find(([name]) => name === key)?.[2]
+  assert.equal(tone('runs', 'time.after'), 'stuck')
+  assert.equal(tone('piece', 'time.waits'), 'stuck')
+  assert.equal(tone('later', 'time.after'), undefined)
+  assert.ok(seen.later.more.some(([key]) => key === 'time.after'))
+  assert.deepEqual(seen.old.more.at(-1), ['card.parts', { n: 2, done: 1 }])
+  model.cards[0].goal = { run: 'aside' }
+  const aside = faces(readRecord(model), '2030-03-01')
+  assert.deepEqual([...aside.runs.lines, ...aside.runs.more, ...aside.piece.lines].filter(([, , tone]) => tone === 'stuck'), [])
+})
+
+test('a bet past its last day says so in the colour of what waits for him, and red stays for what holds it up', () => {
+  const model = made({ late: taken('2030-02-20', '2030-02-25') })
+  const said = () => { const { lines, more } = faces(readRecord(model), '2030-03-01').late; return [...lines, ...more].filter(([, , tone]) => tone).map(([key, , tone]) => [key, tone]) }
+  assert.deepEqual(said(), [['time.over', 'owner']])
+  assert.equal(at(model, '2030-03-01').running[0].bars[0].stuck, false)
+  model.cards[1].waits = { for: 'the shop', since: '2030-02-27' }
+  assert.deepEqual(said(), [['time.over', 'owner'], ['time.waits', 'stuck']])
+})
+
+test('a bet that was worked on without ever being taken is never said to be one nobody has placed yet', () => {
+  const pieces = (id, states) => ({ cards: states.map((state, n) => ({ id: `${id}-${n}`, text: `${id}-${n}`, state })), placements: states.map((_, n) => [id, `${id}-${n}`]) })
+  const [done, begun, fresh] = [pieces('done', ['done', 'done']), pieces('begun', ['done', 'not-started']), pieces('fresh', ['not-started'])]
+  const model = made({ done: {}, begun: { bet: { days: 3 } }, fresh: {}, running: taken('2030-02-26', '2030-03-04') }, { cards: [done, begun, fresh].flatMap(({ cards }) => cards), placements: [done, begun, fresh].flatMap(({ placements }) => placements) })
+  const { bets } = readRecord(model)
+  assert.deepEqual(bets.map((bet) => [bet.id, standing(bet)]), [['done', 'done'], ['begun', 'older'], ['fresh', 'open'], ['running', 'taken']])
+  const seen = faces(readRecord(model), '2030-03-01')
+  assert.deepEqual(['done', 'begun', 'fresh'].map((id) => seen[id].look), ['older', 'older', 'open'])
+})
+
+test('a finished bet, taken or not, is done in its row, on its card and on its opened page, which does not say that it stops and asks', async () => {
+  const { register } = await import('tsx/esm/api')
+  register()
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { GoalsBet } = await import('../server/client/GoalsBet.tsx')
+  const { PlainBet } = await import('../server/client/GoalsTimeline.tsx')
+  const model = made({ was: { ...taken('2030-02-20', '2030-02-25'), state: 'done' }, never: { state: 'done' }, agreed: { state: 'done', bet: { time_up: 'keep-half' } }, runs: taken('2030-02-26', '2030-03-04') })
+  const record = readRecord(model), seen = faces(record, '2030-03-01'), rows = at(model, '2030-03-01')
+  const keys = (key) => key
+  const page = (id) => renderToStaticMarkup(createElement(GoalsBet, { bet: record.bets.find((bet) => bet.id === id), goals: [], mt: keys, main: {}, opener: {}, onClose() {} }))
+  const state = (html) => /<b>(.*?)<\/b>/.exec(html)[1]
+  const row = (id) => { const { bet, state } = [...rows.running, ...rows.other].flatMap(({ others }) => others).find((item) => item.bet.id === id); return renderToStaticMarkup(createElement(PlainBet, { bet, state, words: { mt: keys } })) }
+  for (const id of ['was', 'never']) {
+    assert.deepEqual([state(page(id)), seen[id].look, seen[id].more], ['status.done', 'older', [['status.done', {}]]])
+    assert.ok(row(id).includes('<span>status.done</span>'))
+    assert.ok(!page(id).includes('bet.time_up'))
+  }
+  assert.ok(page('was').includes('time.takenOn'))
+  assert.ok(page('agreed').includes('keep-half'))
+  assert.equal(state(page('runs')), 'time.takenOn')
+  assert.ok(page('runs').includes('bet.time_upBlank'))
 })

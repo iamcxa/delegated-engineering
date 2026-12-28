@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
-import type { RecordBet, RecordGoal, Trade } from '../../lib/timeline.mjs'
+import { lacks, standing, type RecordBet, type RecordGoal, type Trade } from '../../lib/timeline.mjs'
 import { MapButton } from './ProductMapUI'
 
 export type Words = (key: string, values?: Record<string, string | number>) => string
@@ -13,6 +13,7 @@ export function tradeLines(trade: Trade, mt: Words) {
 }
 
 const GAP = 6
+const STANDS = { done: 'status.done', older: 'column.older', open: 'time.notTaken' }
 
 type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<HTMLElement | null>; opener: HTMLElement; under?: string; onClose: () => void; children: ReactNode }
 
@@ -20,12 +21,12 @@ type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<H
 export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, children }: Props) {
  const box = useRef<HTMLDivElement>(null)
  // A bar that grows or shrinks takes its name in or puts it out, so the thing pressed may be gone.
- const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`${under ? `[data-goal="${CSS.escape(under)}"]` : '.gt-row'} [data-open-bet="${CSS.escape(bet.id)}"]`)
+ const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`${under ? `[data-goal="${CSS.escape(under)}"]` : '.gt-row'} [data-open-bet="${CSS.escape(bet.id)}"]`) ?? document.querySelector<HTMLElement>(`.tl-canvas [data-open-bet="${CSS.escape(bet.id)}"]`)
  const place = () => {
   const from = anchor()
   if (!box.current || !main.current || !from) return
   const frame = main.current.getBoundingClientRect()
-  const row = (from.closest('.gt-yours') ?? from.closest('[data-bet], li') ?? from).getBoundingClientRect()
+  const row = (from.closest('.gt-yours') ?? from.closest('[data-bet], [data-map-card], li') ?? from).getBoundingClientRect()
   const head = main.current.querySelector('.gt-head')?.getBoundingClientRect().bottom ?? frame.top
   const [above, below] = [row.top - head - GAP * 2, frame.bottom - row.bottom - GAP * 2]
   const read = box.current.scrollTop
@@ -60,6 +61,7 @@ export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, childre
   return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', press, true) }
  }, [opener])
 
+ const stands = standing(bet), takenOn = bet.taken && mt('time.takenOn', { day: monthDay(bet.taken.day) })
  const days = bet.taken && bet.start && bet.end ? mt('bet.range', { n: (Date.parse(bet.end) - Date.parse(bet.start)) / 864e5 + 1, start: monthDay(bet.start), end: monthDay(bet.end) })
   : bet.days ? mt('bet.nDays', { n: bet.days }) : null
  const line = (name: string, value: string | null | undefined, blank = mt('bet.blank')) => <div>
@@ -71,13 +73,14 @@ export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, childre
    <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('time.close')} onClick={close} />
    <p>{goals.map(goal => goal.text).join('、')}</p>
   </header>
-  <p className="gt-sheet-state"><b>{bet.taken ? mt('time.takenOn', { day: monthDay(bet.taken.day) }) : mt('time.notTaken')}</b> {children}</p>
+  <p className="gt-sheet-state"><b>{stands === 'taken' ? takenOn : mt(STANDS[stands])}</b>{stands === 'done' && takenOn && ` · ${takenOn}`} {children}</p>
+  {lacks(bet).map(({ id, for: who, line: [key, values] }) => <p key={id} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-testid="goals-timeline.lacks">{mt(key, values)}</p>)}
   <dl>
    {line('approach', bet.approach)}
    {line('reached', bet.reached)}
    {line('days', days)}
    {line('not_now', bet.not_now)}
-   {line('time_up', bet.time_up, mt('bet.time_upBlank'))}
+   {(bet.time_up || stands !== 'done') && line('time_up', bet.time_up, mt('bet.time_upBlank'))}
    {line('why', bet.why)}
    {line('traps', bet.traps)}
    {bet.since_taken && <div data-part="since"><dt>{mt('bet.since')}</dt><dd><ul>

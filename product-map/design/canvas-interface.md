@@ -22,7 +22,7 @@
 | `RoomPageMenu` 的房間選擇、搜尋、重新整理、連線回報 | **替換** · 畫布選項內的 `MapSelect` 和狀態 | 保留房間權限、切換及凍結；與產品卡片白板導覽分開 |
 | `RoomPageMenu → DefaultPageMenu → PageItemSubmenu`，頁清單、拖曳／上移下移、改名、另建、刪除、複製 | **隱藏** · 藍圖模式只從導覽、清單與「開啟白板」切換 | 投影頁由卡片和既有模型管理，原複製已由 CSS 隱藏。通用頁管理留在其他房間，避免給產品投影第二個入口 |
 | `SharePanel → SaveButton`：匯出房間、下載房間、輸入檔名、覆寫／取消、結果 | **替換** · 畫布選項、`MapInput`、`MapPopover` | 沿用匯出 API、凍結及唯讀檢查；顯出是房間檔 |
-| `ProductMapNavigationPanel / ProductMapZoomMenu`：返回、清單、未歸屬、查看全圖、卡片視圖、縮放百分比及動作 | **替換** · 單一頂欄，未歸屬放選項，縮放放共用選單 | 保留返回路徑與既有清單同步，百分比不重複，適應 390 寬 |
+| `ProductMapNavigationPanel / ProductMapZoomMenu`：返回、清單、未歸屬、查看全圖、卡片視圖、縮放百分比及動作 | **替換** · 單一頂欄，未歸屬放選項，縮放放共用選單 | 保留返回路徑與既有清單同步，百分比不重複，適應 390 寬。路徑名稱只在開了第四欄或窄螢幕時出現，其餘由選中的卡片說 |
 | `DefaultNavigationPanel` 的 minimap、展開／收合、小地圖放大縮小 | **隱藏** · 縮放和清單定位保留 | 空間留給卡片，保有同樣定位出口 |
 | `ProductMapStylePanel → DefaultStylePanel`、`MobileStylePanel` | **替換** · 註記樣式 `MapPopover`，只對選取的非卡片註記顯示 | 桌面常駐外觀現被 CSS 隱藏，手機可在合適狀態見到。現有顏色、不透明度、填色、線型、大小、字型、文字／標籤對齊、圖形、箭頭類別／端點／線條保留其條件，以同一組按鈕及 select 呈現 |
 | `ProductMapQuickActions → DefaultQuickActions`：復原、重做、刪除、複製 | **替換** · 復原／重做在註記，刪除／複製進非卡片情境選單 | 既有歷史與選取條件，降低手機工具擁擠 |

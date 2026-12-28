@@ -61,4 +61,4 @@
 次要選單與工具項目（`detail`、`zoom`、`style`、`unlinked`、`room`、`export`、`download`、`account`、`edit-notes`、`prefs`、`shortcuts`、`undo`、`redo`、`lock`、`cut`、`copy`、`paste`、`duplicate`、`delete`、`arrange`、`layers`、`move-page`、`select-all`、`shapes`、`media`、`filter`、`sort`、`check`、`close`）亦由 `product-map-labels.mjs` 提供中英文雙語標籤並由同一份 `MAP_ICONS` 對應表提供圖示。
 
 ### Status ring
-A 2 px outer ring uses rank-ordered child segments with 3 px gaps; a childless card has one full ring. Not started, in progress and done are greys of different lightness (`--ia-st-*`); waiting is amber (`--ia-amber`). Selection uses a shadow.
+In the detail panel, a 2 px ring uses rank-ordered child segments with 3 px gaps; a childless card has one full ring. Not started, in progress and done are greys of different lightness (`--ia-st-*`); waiting is amber (`--ia-amber`). Selection uses a shadow.
