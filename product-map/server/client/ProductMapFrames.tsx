@@ -8,6 +8,7 @@ import {
 } from '../../lib/product-map.mjs'
 import { cardTypeLabel } from '../../lib/product-map-labels.mjs'
 import { CARD_HEIGHT, CARD_WIDTH, readProjectedStoreGraph, statusForId, StatusBar } from './product-map-note-tools'
+import { levelShift, levelsOf } from './levels'
 import { MapButton, MapCount, MapIcon, MapPopover, MapTag, MapTypeIcon, useMapLocale, useMapT } from './ProductMapUI'
 
 export { PROJECT_FRAME_WIDTH }
@@ -107,6 +108,20 @@ function reorderInAll(allOrdered: string[], groupIds: string[], reorderedGroup: 
 function liveDragKey(drag: LiveCanvasDrag | null): string {
  if (!drag) return ''
  return `${drag.board}|${drag.card}|${drag.milestoneId ?? ''}|${drag.currentIndex}|${drag.targetIndex}|${drag.inSlotColumn}|${drag.sticky}|${drag.outOfBounds}`
+}
+
+function branch(from: { x: number; y: number }, to: { x: number; y: number }) {
+ const midX = (from.x + to.x) / 2
+ return `M ${from.x} ${from.y} C ${midX} ${from.y}, ${midX} ${to.y}, ${to.x} ${to.y}`
+}
+
+// Where the lines to a level begin: at the card it belongs to, one column further left, in the points of the level's own page.
+function parentAnchor(editor: Editor, board: string) {
+ const page = pageId(board) as TLPageId
+ const levels = levelsOf(editor).levels()
+ const before = levels[levels.findIndex(level => level.page === page) - 1]
+ const card = before && editor.getSortedChildIdsForParent(before.page).map(id => editor.getShape(id)!).find(shape => projectedNoteMeta(shape)?.card === board)
+ return card && { x: card.x + CARD_WIDTH + levelShift(editor, before.page) - levelShift(editor, page), y: card.y + CARD_HEIGHT / 2 }
 }
 
 function useTlCanvasElement(editor: Editor): HTMLElement | null {
@@ -308,7 +323,7 @@ export function ProductMapMilestoneFrames({
 
   const allChildren: { card: string; rank: number }[] = []
   const issues: FrameIssue[] = []
-  for (const id of editor.getCurrentPageShapeIds()) {
+  for (const id of editor.getSortedChildIdsForParent(pageId(board) as TLPageId)) {
    const shape = editor.getShape(id)
    if (!shape || shape.type !== 'note') continue
    const meta = projectedNoteMeta(shape)
@@ -328,7 +343,7 @@ export function ProductMapMilestoneFrames({
   }
   const allOrdered = allChildren.sort((a, b) => a.rank - b.rank).map(item => item.card)
   const frames = computeFrameGroups(projectMilestones, issues, unassignedLabel)
-  const { x, y } = editor.pageToViewport({ x: 0, y: 0 })
+  const { x, y } = editor.pageToViewport({ x: levelShift(editor, pageId(board) as TLPageId), y: 0 })
 
   let nativeDrag: {
    card: string
@@ -428,6 +443,7 @@ export function ProductMapMilestoneFrames({
    allOrdered,
    frames,
    issues,
+   parent: parentAnchor(editor, board),
    left: x,
    top: y,
    zoom: editor.getZoomLevel(),
@@ -548,7 +564,7 @@ export function ProductMapMilestoneFrames({
  ])
 
  if (!projection || !board) return null
- const { frames, issues, left, top, zoom, nativeDrag } = projection
+ const { frames, issues, parent, left, top, zoom, nativeDrag } = projection
 
  const activeHoverFrameId = gripDrag ? gripDropTarget : nativeDrag?.hoveredFrameId ?? null
  const activeDragSource = gripDrag ?? nativeDrag
@@ -579,8 +595,11 @@ export function ProductMapMilestoneFrames({
  ) : null
 
  return <>
-  {tlCanvasEl && ghostSlotEl && createPortal(
+  {tlCanvasEl && (ghostSlotEl || parent) && createPortal(
    <div className="ia-canvas-scene ia-canvas-underlay" style={{ left, top, transform: `scale(${zoom})` }}>
+    {parent && <svg className="ia-mindmap-branches" width="1" height="1" aria-hidden="true">
+     {frames.map(frame => <path key={frame.id} className="ia-mindmap-branch" d={branch(parent, { x: frame.x, y: frame.y + FRAME_PAD_TOP / 2 })} />)}
+    </svg>}
     {ghostSlotEl}
    </div>,
    tlCanvasEl,
@@ -698,7 +717,7 @@ export function ProductMapMindMap({
   if (hasMilestones) return null
 
   const items: { id: TLShapeId; card: string; rank: number; x: number; y: number }[] = []
-  for (const id of editor.getCurrentPageShapeIds()) {
+  for (const id of editor.getSortedChildIdsForParent(pageId(board) as TLPageId)) {
    const shape = editor.getShape(id)
    if (!shape || shape.type !== 'note') continue
    const meta = projectedNoteMeta(shape)
@@ -757,7 +776,7 @@ export function ProductMapMindMap({
    }
   }
 
-  const { x, y } = editor.pageToViewport({ x: 0, y: 0 })
+  const { x, y } = editor.pageToViewport({ x: levelShift(editor, pageId(board) as TLPageId), y: 0 })
   return {
    boardTitle,
    boardCardType,
@@ -767,6 +786,8 @@ export function ProductMapMindMap({
    top: y,
    zoom: editor.getZoomLevel(),
    nativeDrag,
+   together: levelsOf(editor).levels().length > 0,
+   parent: parentAnchor(editor, board),
   }
  }, [editor, board, readonly])
 
@@ -866,10 +887,10 @@ export function ProductMapMindMap({
  ])
 
  if (!projection || !board) return null
- const { boardTitle, boardCardType, items, left, top, zoom, nativeDrag } = projection
+ const { boardTitle, boardCardType, items, left, top, zoom, nativeDrag, together, parent } = projection
  const rootY = 16
- const rootAnchorX = MINDMAP_ROOT_WIDTH
- const rootAnchorY = rootY + 34
+ const rootAnchorX = parent?.x ?? MINDMAP_ROOT_WIDTH
+ const rootAnchorY = parent?.y ?? rootY + 34
  const svgWidth = Math.max(MINDMAP_CARD_X, ...items.map(it => it.x + CARD_WIDTH + 20))
  const maxBranchY = Math.max(rootAnchorY + 40, items.length * MINDMAP_STRIDE_Y, ...items.map(it => it.y + CARD_HEIGHT + 40))
  const dragDot = (() => {
@@ -888,14 +909,13 @@ export function ProductMapMindMap({
      : null)
   : null
 
- const branchesEl = items.length > 0 ? (
+ const branchesEl = items.length > 0 && (parent || !together) ? (
   <svg className="ia-mindmap-branches" width={svgWidth} height={maxBranchY} aria-hidden="true">
    {items.map((item) => {
     const isDragged = nativeDrag?.card === item.card
     const endX = item.x + CARD_WIDTH < rootAnchorX ? item.x + CARD_WIDTH : item.x
     const endY = item.y + CARD_HEIGHT / 2
-    const midX = rootAnchorX + (endX - rootAnchorX) * 0.5
-    const d = `M ${rootAnchorX} ${rootAnchorY} C ${midX} ${rootAnchorY}, ${midX} ${endY}, ${endX} ${endY}`
+    const d = branch({ x: rootAnchorX, y: rootAnchorY }, { x: endX, y: endY })
     return (
      <path
       key={item.id}
@@ -939,13 +959,13 @@ export function ProductMapMindMap({
    tlCanvasEl,
   )}
   <div className="ia-canvas-scene ia-mindmap-scene" style={{ left, top, transform: `scale(${zoom})` }}>
-   <div className="ia-mindmap-root" style={{ left: 0, top: rootY, width: MINDMAP_ROOT_WIDTH }}>
+   {!together && <div className="ia-mindmap-root" style={{ left: 0, top: rootY, width: MINDMAP_ROOT_WIDTH }}>
     <div className="ia-mindmap-root-head">
      {board === star ? <MapIcon name="home" label={mt('type.star')} /> : <MapTypeIcon type={boardCardType} />}
      <span>{board === star ? mt('type.star') : (boardCardType ? cardTypeLabel(boardCardType, locale) : mt('type.boardFallback'))}</span>
     </div>
     <strong className="ia-mindmap-root-title" title={boardTitle}>{boardTitle}</strong>
-   </div>
+   </div>}
    {!tlCanvasEl && branchesEl}
    {!tlCanvasEl && ghostSlotEl}
   </div>

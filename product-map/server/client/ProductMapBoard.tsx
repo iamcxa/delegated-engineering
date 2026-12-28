@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
  renderPlaintextFromRichText, useValue,
  type Editor, type TLPageId, type TLShape, type TLShapeId, type TLStore,
@@ -32,6 +32,7 @@ import {
 } from './ProductMapDetail'
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
+import { joinLevels, levelsOf, showColumn, takeWay } from './levels'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
 import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
 import './product-map.css'
@@ -40,6 +41,7 @@ import './blueprint-list.css'
 import './goals-timeline.css'
 
 const root = 'page:page' as TLPageId
+const cardOfPage = (id: TLPageId) => id === root ? star : id.replace(/^page:product-/, '')
 const orphanHeading = 'shape:product-unreachable' as TLShapeId
 type SavePayload = {
  state?: string
@@ -60,8 +62,11 @@ type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; p
 type View = 'board' | 'tree' | 'list' | 'time'
 type AgentView = { view: 'tree' | 'list' | 'canvas'; focus: string | null; targets: string[]; at: string }
 type BoardPath = TLPageId[]
+// Below this width one level has the whole screen, as a page of its own.
+const NARROW = '(max-width: 700px)'
 type Feedback = { kind: 'saving' | 'error' | 'pending' | 'saved'; text: string; code?: string }
-type Intent = { path: BoardPath; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
+// `path` leads to the level to work on; `way` goes on from there, when a card further down is what he asked for.
+type Intent = { path: BoardPath; way?: BoardPath; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
 type DetailTarget = { id: TLShapeId; card: string; board: string; field?: string; nonce: number }
 type MenuTarget = { id: TLShapeId; x: number; y: number; boards: BoardPath; chain?: string[]; trigger?: HTMLElement | null }
 
@@ -89,8 +94,10 @@ function readHistory() {
  return Array.isArray(path) && path.length > 0 ? path as BoardPath : [root]
 }
 
-function writeHistory(path: BoardPath, mode: 'push' | 'replace') {
- window.history[mode === 'push' ? 'pushState' : 'replaceState']({ ...window.history.state, productMapTrail: path }, '')
+const readWay = () => Array.isArray(window.history.state?.productMapWay) ? window.history.state.productMapWay as BoardPath : undefined
+
+function writeHistory(path: BoardPath, mode: 'push' | 'replace', way?: BoardPath) {
+ window.history[mode === 'push' ? 'pushState' : 'replaceState']({ ...window.history.state, productMapTrail: path, productMapWay: way }, '')
 }
 
 function hasRevision(editor: Editor, id: TLShapeId, saved: SavedRevision) {
@@ -191,6 +198,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }
 
  const keepRootInView = useCallback(() => {
+  if (levelsOf(editor).levels().length) return
   requestAnimationFrame(() => {
    const roomEl = editor.getContainer().closest('.product-map-room')
    const canvasEl = editor.getContainer().closest('.product-map-canvas')
@@ -257,6 +265,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const atCapacity = useValue('whiteboard capacity', () => editor.getPages().length >= pageLimit, [editor])
  const [path, setPath] = useState<BoardPath>(readHistory)
  const pathRef = useRef(path)
+ const levels = useValue('levels shown', () => levelsOf(editor).levels().map(level => level.page), [editor])
  const committedMapRef = useRef(new Map<string, { saved: SavedRevision; id: TLShapeId; board: string }>())
  const [intent, setIntentValue] = useState<Intent | null>(null)
  const intentRef = useRef<Intent | null>(null)
@@ -323,6 +332,23 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   restoreDetailFocus()
  }, [setDetail])
 
+ useLayoutEffect(() => joinLevels(editor), [editor])
+ // From the goal or bet he chose the way goes on to the card he last chose below it, or to the first, down to the pieces.
+ const lastBelow = useRef(new Map<TLPageId, string>())
+ const wayFrom = useCallback((path: BoardPath): BoardPath => {
+  const way = path.filter(id => editor.getPage(id))
+  while (way.length < 3) {
+   const page = way.at(-1) ?? root
+   const cards = editor.getSortedChildIdsForParent(page).map(id => projectedNoteMeta(editor.getShape(id))).filter(info => info?.placement)
+   const last = lastBelow.current.get(page)
+   const next = cards.find(info => info!.card === last) ?? cards.sort((a, b) => (a!.rank ?? Infinity) - (b!.rank ?? Infinity))[0]
+   if (!next || !editor.getPage(pageId(next.card) as TLPageId)) break
+   way.push(pageId(next.card) as TLPageId)
+  }
+  way.slice(1).forEach((page, at) => lastBelow.current.set(way[at], cardOfPage(page)))
+  return way
+ }, [editor])
+
  const perform = useCallback((next: Intent) => {
   if ('confirm' in next) {
    setCreateForm(null)
@@ -341,10 +367,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const boardId = id === root ? star : id.startsWith('page:product-') ? id.slice('page:product-'.length) : null
   const currentDetail = detailRef.current
   if (currentDetail) {
-   const stillOnBoard = editor.getSortedChildIdsForParent(id).some(childId => {
+   const shown = matchMedia(NARROW).matches ? [id] : [...next.path, ...next.way ?? []]
+   const stillOnBoard = shown.some(page => editor.getSortedChildIdsForParent(page).some(childId => {
     const info = projectedNoteMeta(editor.getShape(childId))
     return info?.placement && info.card === currentDetail.card
-   })
+   }))
    if (!stillOnBoard) {
     setDetail(null)
     setPendingSwitch(null)
@@ -359,15 +386,40 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   setListCreate(null)
   moving.current = true
   editor.selectNone()
-  editor.setCurrentPage(id)
+  const stood = levelsOf(editor).levels().length > 0
+  const way = matchMedia(NARROW).matches ? undefined : wayFrom(next.way ?? next.path)
+  takeWay(editor, way ?? [], id)
   moving.current = false
   pathRef.current = next.path
   setPath(next.path)
-  if (next.history !== 'none') writeHistory(next.path, next.history ?? 'push')
+  if (next.history !== 'none') writeHistory(next.path, next.history ?? 'push', way)
   if (boardId) syncProjectFrames(editor, boardId)
-  normalView(editor)
- }, [editor, setDetail])
+  if (!way || !stood) normalView(editor)
+  else showColumn(editor, way[Math.min(next.path.length, way.length - 1)])
+ }, [editor, setDetail, wayFrom])
 
+ // One press on a goal or a bet chooses it: the columns after it change, and nothing else moves. To drag it is not to choose it.
+ const choose = useCallback(() => {
+  const info = projectedNoteMeta(editor.getOnlySelectedShape())
+  if (!info?.placement || !['outcome', 'bet'].includes(normalizeCardType(info.cardType) ?? '')) return
+  const { way } = levelsOf(editor)
+  const at = way.get().indexOf(pageId(info.board) as TLPageId), own = pageId(info.card) as TLPageId
+  if (at < 0 || way.get()[at + 1] === own || !editor.getPage(own)) return
+  const next = wayFrom([...way.get().slice(0, at + 1), own])
+  way.set(next)
+  writeHistory(pathRef.current, 'push', next)
+ }, [editor, wayFrom])
+ useEffect(() => {
+  if (!editor.inputs.getIsPointing()) choose()
+ }, [choose, selection?.id])
+ useEffect(() => {
+  const release = (event: PointerEvent) => { if ((event.target as Element).closest?.('.tl-canvas') && !editor.inputs.getIsDragging()) window.setTimeout(choose) }
+  window.addEventListener('pointerup', release, true)
+  return () => window.removeEventListener('pointerup', release, true)
+ }, [editor, choose])
+ useEffect(() => {
+  if (levels.length && !editor.isIn('select.translating')) showColumn(editor, levels[Math.min(path.length, levels.length - 1)])
+ }, [editor, levels.join()])
  const request = useCallback((next: Intent) => {
   if (creating.current) {
    if ('confirm' in next) next.confirm(false)
@@ -386,9 +438,17 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  useLayoutEffect(() => {
   const currentPath = readHistory().filter(id => editor.getPage(id))
-  perform({ path: currentPath.length ? currentPath : [root], history: 'replace' })
+  perform({ path: currentPath.length ? currentPath : [root], way: readWay(), history: 'replace' })
   const stopPage = editor.sideEffects.registerBeforeChangeHandler('instance', (prev, next) => {
    if (moving.current || prev.currentPageId === next.currentPageId) return next
+   const { way } = levelsOf(editor)
+   const level = way.get().indexOf(next.currentPageId)
+   if (level >= 0) {
+    // Another column of the board he sees, not another board.
+    pathRef.current = way.get().slice(0, level + 1)
+    queueMicrotask(() => setPath(pathRef.current))
+    return next
+   }
    queueMicrotask(() => request({ path: [...pathRef.current, next.currentPageId] }))
    return { ...next, currentPageId: prev.currentPageId }
   })
@@ -407,10 +467,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     restoreDetailFocus()
     return
    }
-   const next = readHistory()
-   if (next.at(-1) === pathRef.current.at(-1)) return
+   const next = readHistory(), way = readWay()
+   if (next.at(-1) === pathRef.current.at(-1) && (way ?? []).join() === levelsOf(editor).way.get().join()) return
    if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) writeHistory(pathRef.current, 'push')
-   request({ path: next, history: busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current ? 'replace' : 'none' })
+   request({ path: next, way, history: busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current ? 'replace' : 'none' })
   }
   function beforeUnload(event: BeforeUnloadEvent) {
    if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) event.preventDefault()
@@ -1108,7 +1168,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  // 清單 and 時間軸 cover the whiteboard: nothing on it stays open or selected behind them.
  const enterCover = (next: 'list' | 'time', start?: ListView) => {
   const { current } = viewRef
-  setTimelineFrom([detailRef.current?.card, meta?.card, ...(current === 'board' ? [...path].reverse().map(id => id.replace(/^page:product-/, '')) : [])].filter(card => card !== undefined))
+  setTimelineFrom([detailRef.current?.card, meta?.card, ...(current === 'board' ? [...levelsOf(editor).way.get().length ? levelsOf(editor).way.get() : path].reverse().map(id => id.replace(/^page:product-/, '')) : [])].filter(card => card !== undefined))
   setListStart(start)
   closeDetail()
   setTargets([])
@@ -1393,6 +1453,20 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   },
  ]
 
+ const goToCard = (pages: BoardPath, id: TLShapeId) => {
+  const path = pages.length ? pages : [root]
+  const info = projectedNoteMeta(editor.getShape(id))
+  const zoom = Math.min(editor.getZoomLevel(), 0.85)
+  request({ path, way: info && normalizeCardType(info.cardType) !== 'slice' ? [...path, pageId(info.card) as TLPageId] : path })
+  setTimeout(() => {
+   const bounds = editor.getShapePageBounds(id)
+   if (!bounds || editor.getShape(id)?.parentId !== editor.getCurrentPageId()) return
+   editor.select(id)
+   if (!levelsOf(editor).levels().length) editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
+   else if (!editor.getViewportPageBounds().contains(bounds)) editor.centerOnPoint(bounds.center)
+  }, 150)
+ }
+
  const selectCardFromPalette = (targetCard: CommandPaletteCardItem) => {
   if (detailRef.current && detailRef.current.card !== targetCard.id) {
    setDetail(null)
@@ -1403,14 +1477,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    selectTreeCard(targetCard.id)
    return
   }
-  const zoom = Math.min(editor.getZoomLevel(), 0.85)
-  request({ path: targetCard.pages.length ? targetCard.pages : [root] })
-  setTimeout(() => {
-   const bounds = editor.getShapePageBounds(targetCard.shapeId)
-   if (!bounds || editor.getShape(targetCard.shapeId)?.parentId !== editor.getCurrentPageId()) return
-   editor.select(targetCard.shapeId)
-   editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
-  }, 150)
+  goToCard(targetCard.pages, targetCard.shapeId)
  }
 
  // The server patches the room document on success, which redraws both views; '' means the map changed.
@@ -1470,11 +1537,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
      setMenu({ id: selection.id, x, y, boards: path, trigger })
     } : undefined,
    } : undefined,
-   back: page.id !== root ? {
+   back: page.id !== root && (!levels.length || levels.length > 3) ? {
     name: editor.getPage(previous)?.name ?? mt('board.previousBoardFallback'),
     run: () => request({ path: path.length > 1 ? path.slice(0, -1) : [root] }),
    } : undefined,
-   breadcrumbs,
+   breadcrumbs: levels.length && levels.length <= 3 ? undefined : breadcrumbs,
    search: {
     query: searchQuery,
     setQuery: setSearchQuery,
@@ -1524,15 +1591,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    if (card) { selectTreeCard(card); return }
    leaveTree()
   }
-  const zoom = Math.min(editor.getZoomLevel(), 0.85)
   if (!keepOutline && matchMedia('(max-width: 700px)').matches) setOutlineOpen(false)
-  request({ path: next.length ? next : [root] })
-  if (select) setTimeout(() => {
-   const bounds = editor.getShapePageBounds(select)
-   if (!bounds || editor.getShape(select)?.parentId !== editor.getCurrentPageId()) return
-   editor.select(select)
-   editor.zoomToBounds(bounds, { targetZoom: zoom, animation: { duration: 200 } })
-  }, 150)
+  if (select) goToCard(next, select)
+  else request({ path: next.length ? next : [root] })
  }
 
  const rowShape = (chain: string[]) => shapeId(placementId(chain.at(-2)!, chain.at(-1)!)) as TLShapeId
@@ -1622,29 +1683,31 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  return <MapLocaleProvider locale={userLocale}>
   {canvasRoot && createPortal(<MapLocaleProvider locale={userLocale}>
-   <ProductMapMindMap
-    editor={editor}
-    board={board}
-    readonly={locked}
-    busy={isBusy}
-    onReorder={handleBoardReorder}
-    onClearFeedback={clearFeedbackCallback}
-    onDragPreview={updateLiveCanvasDrag}
-   />
-   <ProductMapMilestoneFrames
-    editor={editor}
-    board={board}
-    readonly={locked}
-    busy={isBusy}
-    pendingAssignCard={pendingAssignCard}
-    onAssign={handleAssign}
-    onReorder={handleBoardReorder}
-    onClearFeedback={clearFeedbackCallback}
-    onDragPreview={updateLiveCanvasDrag}
-    onOpenMilestones={(projectBoardId, trigger) => {
-     const placement = projected.find(info => info.card === projectBoardId && info.placement)
-     if (placement?.placement) openDetail(shapeId(placement.placement) as TLShapeId, 'milestones', trigger)
-    }} />
+   {(levels.length ? levels.map(cardOfPage) : [board]).map(level => <Fragment key={level}>
+    <ProductMapMindMap
+     editor={editor}
+     board={level}
+     readonly={locked}
+     busy={isBusy}
+     onReorder={handleBoardReorder}
+     onClearFeedback={clearFeedbackCallback}
+     onDragPreview={updateLiveCanvasDrag}
+    />
+    <ProductMapMilestoneFrames
+     editor={editor}
+     board={level}
+     readonly={locked}
+     busy={isBusy}
+     pendingAssignCard={pendingAssignCard}
+     onAssign={handleAssign}
+     onReorder={handleBoardReorder}
+     onClearFeedback={clearFeedbackCallback}
+     onDragPreview={updateLiveCanvasDrag}
+     onOpenMilestones={(projectBoardId, trigger) => {
+      const placement = projected.find(info => info.card === projectBoardId && info.placement)
+      if (placement?.placement) openDetail(shapeId(placement.placement) as TLShapeId, 'milestones', trigger)
+     }} />
+   </Fragment>)}
   </MapLocaleProvider>, canvasRoot)}
 
   {roomRoot && createPortal(<MapLocaleProvider locale={userLocale}>

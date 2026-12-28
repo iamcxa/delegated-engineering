@@ -4,6 +4,7 @@ import {
  normalizeCardType, pageId, projectedNoteMeta, star, type BatchSettings, type CardPlan, type WorkloadInfo,
 } from '../../lib/product-map.mjs'
 import { cardTypeLabel, normalizeLocale, t, type LabelKey } from '../../lib/product-map-labels.mjs'
+import { levelsOf } from './levels'
 import { MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
 import { CardChips } from './TechTreeChips'
@@ -278,7 +279,8 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const typeKey = cardType ?? 'unplaced'
   const query = productMapSearchQuery(this.editor).get()
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
-  return <div className="ia-canvas-card" data-type={typeKey} data-selected={selected ? 'true' : undefined}
+  const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
+  return <div className="ia-canvas-card" data-type={typeKey} data-selected={selected ? 'true' : undefined} data-chosen={chosen ? 'true' : undefined}
    data-search-match={searchMatch ? undefined : 'false'}
    data-map-card={card.card} style={scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: 'top left' } : undefined}>
    <StatusRing segments={statusSegments(storeGraph, card.card, locale)} />

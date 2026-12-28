@@ -61,6 +61,7 @@ import {
  useMapLocale,
  useMapT,
 } from './ProductMapUI'
+import { levelsBounds, levelsOf } from './levels'
 import { ProductMapRoomMenu, useRoomInventory } from './RoomSelector'
 import { SaveButton } from './SaveButton'
 import { StickyBackbone } from './StickyBackbone'
@@ -159,9 +160,9 @@ export function useSelectionContainsNote() {
 }
 
 export function normalView(editor: Editor) {
- const rawBounds = editor.getCurrentPageBounds()
+ const rawBounds = levelsBounds(editor) ?? editor.getCurrentPageBounds()
  if (!rawBounds) return
- const hasFrames = Boolean(editor.getContainer().closest('.product-map-canvas')?.querySelector('.ia-frame'))
+ const hasFrames = levelsOf(editor).levels().length > 0 || Boolean(editor.getContainer().closest('.product-map-canvas')?.querySelector('.ia-frame'))
  const minX = hasFrames ? rawBounds.x : Math.min(rawBounds.x, 0)
  const bounds = new Box(minX, rawBounds.y, rawBounds.maxX - minX, rawBounds.h)
  const { width, height } = editor.getViewportScreenBounds()
@@ -1042,7 +1043,7 @@ function ZoomMenuItems({
     icon="zoom"
     disabled={!hasShapes}
     onClick={() => {
-     const bounds = editor.getCurrentPageBounds()
+     const bounds = levelsBounds(editor) ?? editor.getCurrentPageBounds()
      if (bounds && portal) {
       const overlays = Array.from(portal.querySelectorAll('.ia-frame, .ia-mindmap-root'), element => {
        const rect = element.getBoundingClientRect()
@@ -2396,6 +2397,8 @@ function ProductMapContextMenuContent({ children }: { children?: ReactNode }) {
 
 export function ProductMapContextMenu({ children }: { children?: ReactNode }) {
  const editor = useEditor()
+ // The canvas stands inside this menu, so its levels are ready before it draws.
+ levelsOf(editor)
  const locale = useValue('product map context locale', () => editor.user.getUserPreferences().locale, [editor])
  return <MapLocaleProvider locale={locale}><ProductMapContextMenuContent>{children}</ProductMapContextMenuContent></MapLocaleProvider>
 }

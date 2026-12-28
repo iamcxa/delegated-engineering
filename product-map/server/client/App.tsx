@@ -12,6 +12,7 @@ import { storyBorder } from '../../lib/records.mjs'
 import { DocPopup, type DocTarget } from './DocPopup'
 import './doc-popup.css'
 import { SaveButton } from './SaveButton'
+import { LevelShape } from './LevelShape'
 import { StickyBackbone } from './StickyBackbone'
 import { addSequencePage } from './sequence'
 import { journeyApi, journeyFetch, type HumanContext } from './api'
@@ -358,6 +359,7 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
    HelpMenu: null, ZoomMenu: null, NavigationPanel: null,
    InFrontOfTheCanvas: () => <ProductMapCanvasFront roomId={roomId} frozen={frozen} />,
    ContextMenu: ProductMapContextMenu,
+   ShapeWrapper: LevelShape,
   }) }),
   [roomId, frozen, isProductMap],
  )

@@ -351,6 +351,9 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .ia-canvas-card[data-selected="true"] {
  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ia-accent) 35%, transparent), var(--ia-shadow);
 }
+.ia-canvas-card[data-chosen="true"] {
+ outline: 2px solid var(--ia-ink); outline-offset: 4px;
+}
 .ia-canvas-card[data-search-match="false"] {
  opacity: .24;
  filter: grayscale(.35);
