@@ -1,5 +1,3 @@
-import { MINDMAP_CARD_HEIGHT, MINDMAP_CARD_WIDTH } from './product-map.mjs'
-
 // A real tldraw editor in Node, on a page that is only as real as its constructor asks for.
 export async function testEditor(options = {}) {
   class Element {
@@ -29,9 +27,10 @@ export async function testEditor(options = {}) {
   page.body = page.documentElement = new Element()
   Object.assign(globalThis, { window: view, document: page, requestAnimationFrame: view.requestAnimationFrame, cancelAnimationFrame: view.cancelAnimationFrame })
   const { createTLStore, defaultBindingUtils, defaultShapeUtils, defaultTools, Editor, FrameShapeUtil, NoteShapeUtil, Rectangle2d } = await import('tldraw')
+  const { spaceOf } = await import('../server/client/cards.ts')
   // A card has a fixed size, as on the board: nothing here can measure text.
   class CardShapeUtil extends NoteShapeUtil {
-    getGeometry() { return new Rectangle2d({ width: MINDMAP_CARD_WIDTH, height: MINDMAP_CARD_HEIGHT, isFilled: true }) }
+    getGeometry({ parentId }) { const { width, height } = spaceOf(this.editor, parentId); return new Rectangle2d({ width, height, isFilled: true }) }
     getFontFaces() { return [] }
     component() { return null }
   }

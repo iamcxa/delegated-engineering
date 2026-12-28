@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { Editor } from 'tldraw'
 import { t } from '../../lib/product-map-labels.mjs'
 import { LIST_VIEWS, type ListView } from '../../lib/blueprint-list.mjs'
-import { timeline, today, type Bar, type GoalsRecord, type RecordBet, type Row } from '../../lib/timeline.mjs'
+import { timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
 import { GoalsBet, monthDay, type Words } from './GoalsBet'
 import { GoalsIdeas, GoalsYours } from './GoalsFolder'
-import { mapRequest, ProductMapRequestError } from './product-map-api'
+import type { Read } from './goals-record'
+import { ProductMapRequestError } from './product-map-api'
 
 // What the page keeps while he is on the whiteboard, so that coming back shows the same place.
 // `pressed` is the bet he left by and the goal it stood under: one bet can stand under two.
@@ -14,7 +14,7 @@ export type TimelinePlace = { scroll: number; fold?: boolean; pressed?: { bet: s
 
 type Props = {
  target: Element
- editor: Editor
+ read: Read
  locale: string
  counts: Record<ListView, number>
  place: TimelinePlace
@@ -25,7 +25,6 @@ type Props = {
  onList: (view: ListView) => void
 }
 
-const REFRESH_MS = 5000
 const LABEL_WIDTH = 34
 
 let ruler: CanvasRenderingContext2D | null | undefined
@@ -38,49 +37,8 @@ const widthOf = (text: string) => {
  return ruler.measureText(text).width
 }
 
-function useRecord(editor: Editor) {
- const [record, setRecord] = useState<GoalsRecord & { map: string } | null>(null)
- const [error, setError] = useState<unknown>(null)
- const [day, setDay] = useState(today)
- const readAt = useRef<Date>(undefined)
- useEffect(() => {
-  let gone = false
-  let asking = false
-  let again = false
-  let held = ''
-  let soon = 0
-  const ask = async () => {
-   if (asking) { again = true; return }
-   asking = true
-   try {
-    const next = await mapRequest('goals')
-    if (gone) return
-    const text = JSON.stringify(next)
-    if (text !== held) { held = text; setRecord(next) }
-    readAt.current = new Date()
-    setError(null)
-   } catch (failure) {
-    if (!gone) setError(failure)
-   } finally {
-    asking = false
-    if (again && !gone) { again = false; void ask() }
-   }
-  }
-  const askSoon = () => { window.clearTimeout(soon); soon = window.setTimeout(() => { void ask() }, 200) }
-  void ask()
-  // An idea and a line of the product change nothing on the whiteboard, so the store alone cannot say that the record changed.
-  // The day follows the clock, whether or not the record can be read.
-  const timer = window.setInterval(() => { setDay(today()); if (document.visibilityState === 'visible') void ask() }, REFRESH_MS)
-  const stop = editor.store.listen(askSoon, { scope: 'document' })
-  window.addEventListener('focus', askSoon)
-  return () => { gone = true; window.clearInterval(timer); window.clearTimeout(soon); stop(); window.removeEventListener('focus', askSoon) }
- }, [editor])
- return { record, error, day, readAt: readAt.current }
-}
-
-export function GoalsTimeline({ target, editor, locale, counts, place, from, onOpenBet, onShowOnBoard, onList }: Props) {
+export function GoalsTimeline({ target, read: { record, error, day, readAt }, locale, counts, place, from, onOpenBet, onShowOnBoard, onList }: Props) {
  const mt: Words = (key, values) => t(key, values, locale)
- const { record, error, day, readAt } = useRecord(editor)
  const rows = useMemo(() => record && timeline(record, day), [record, day])
  const scroller = useRef<HTMLElement>(null)
  const track = useRef<HTMLDivElement>(null)

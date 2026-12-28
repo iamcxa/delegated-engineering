@@ -21,3 +21,8 @@ export const NEW_GOAL: 'new-goal'
 export function today(): string
 export function readRecord(model: any): GoalsRecord
 export function timeline(record: GoalsRecord, today: string): { days: string[]; today: number; running: Row[]; other: Row[]; yours: Yours[]; ideas: { place: 'into' | 'bet' | 'goal' | 'unsaid'; ideas: Idea[] }[]; gone: Idea[] }
+export type FaceLine = [key: string, values?: Record<string, string | number>, tone?: 'blank' | 'owner' | 'stuck']
+// `moves`: work on the bet should go on now, so that whatever holds it up is said in red.
+export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
+export function partsWords(statuses: string[]): FaceLine
+export function faces(record: GoalsRecord, today: string): Record<string, Face>

@@ -45,6 +45,31 @@ test('an undo of a move asks for the old place and shows nothing the map does no
   assert.equal(rank('goal-a'), 1)
 })
 
+test('an undo and a redo pressed while a move is still saving wait for it, and the map ends where they lead', async () => {
+  const { editor, asked, served, drag, rank } = await board()
+  const { waitWithReplays } = await import('../server/client/cards.ts')
+  let saving = false
+  const replays = waitWithReplays(editor, () => saving)
+  // The service answers the last question; the canvas is told that it is saved.
+  const saved = async () => {
+    const { rank } = asked.at(-1)
+    served(rank === 1 ? ['goal-a', 'goal-b', 'goal-c'] : ['goal-b', 'goal-a', 'goal-c'])
+    saving = false
+    await replays.saved()
+  }
+  drag('goal-a', 110, ['goal-b', 'goal-a', 'goal-c'])
+  editor.undo()
+  await wait(1)
+  saving = true
+  editor.redo()
+  await wait(1)
+  assert.deepEqual(asked.map(({ rank }) => rank), [1])
+  await saved()
+  assert.deepEqual(asked.map(({ rank }) => rank), [1, 2])
+  await saved()
+  assert.equal(rank('goal-a'), 2)
+})
+
 test('an arrow key leaves a card in its place and moves a drawing', async () => {
   const { editor } = await board()
   editor.createShape({ id: 'shape:note', type: 'geo', x: 600, y: 0, props: { w: 50, h: 50 } })
@@ -84,4 +109,17 @@ test('a card that stands off its place is shown in it without a word to the othe
   layCards(editor, [{ id: id('goal-c'), type: 'note', x: 220, y: 320 }])
   await wait(20)
   assert.deepEqual(sent, [id('goal-c')])
+})
+
+test('on every board the cards of the service stand clear of each other at the size the screen gives them, unplaced ones too', async () => {
+  const { editor } = await testEditor()
+  const placed = [[star, 'goal-a'], [star, 'goal-b'], ['goal-a', 'bet-a'], ['goal-a', 'bet-b'], ['bet-a', 'piece-a'], ['bet-a', 'piece-b'], ['bet-b', 'piece-c'], ['bet-b', 'piece-d'], ['piece-a', 'part-a'], ['piece-a', 'part-b']]
+  const cards = [...placed.map(([, card]) => card), 'loose-a', 'loose-b'].map((card) => ({ id: card, text: card, state: null }))
+  cards.find((card) => card.id === 'bet-b').milestones = [{ id: 'first', name: 'First' }]
+  const records = project({ title: 'Sample', schema_version: 2, cards, placements: placed.map(([board, card]) => ({ board, card })) }, new Map())
+  editor.store.mergeRemoteChanges(() => editor.store.put(records))
+  for (const { id: page } of editor.getPages()) {
+    const boxes = editor.getSortedChildIdsForParent(page).map((shape) => editor.getShapePageBounds(shape)).sort((a, b) => a.y - b.y)
+    for (const [at, box] of boxes.entries()) if (at) assert.ok(box.y >= boxes[at - 1].maxY + 6, page)
+  }
 })

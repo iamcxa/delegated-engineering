@@ -1,15 +1,19 @@
 import { atom, computed, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
 import {
- cardStatus, cardWorkloadInfo, hierarchy, MINDMAP_CARD_HEIGHT, MINDMAP_CARD_WIDTH,
+ cardStatus, cardWorkloadInfo, hierarchy,
  normalizeCardType, pageId, projectedNoteMeta, star, type BatchSettings, type CardPlan, type WorkloadInfo,
 } from '../../lib/product-map.mjs'
 import { cardTypeLabel, normalizeLocale, t, type LabelKey } from '../../lib/product-map-labels.mjs'
+import { CardBox, CardFace } from './CardFace'
+import { spaceOf } from './cards'
+import { facesOf } from './goals-record'
 import { levelsOf } from './levels'
 import { MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
-import { CardChips } from './TechTreeChips'
 import type { TreeModel } from './TechTreeView'
 import { cardChips, type Chips } from '../../lib/tech-tree.mjs'
+import { openBlockers } from '../../lib/blueprint-list.mjs'
+import { partsWords } from '../../lib/timeline.mjs'
 
 const searchQueryByEditor = new WeakMap<Editor, ReturnType<typeof atom<string>>>()
 
@@ -68,7 +72,7 @@ function readDependencies(editor: Editor): { blocker: string; blocked: string }[
  return meta?.productMap?.dependencies ?? []
 }
 
-export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips> }
+export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips>; blockers: Record<string, string[]> }
 
 // One reactive read of the projected store for the 全圖 view and the card chips; it recomputes only when a record changes.
 export function readTreeData(editor: Editor): TreeData {
@@ -95,7 +99,11 @@ export function readTreeData(editor: Editor): TreeData {
   placements,
   dependencies: readDependencies(editor),
  }
- return { model, types, ranks, chips: cardChips(model) as Record<string, Chips> }
+ const chips = cardChips(model) as Record<string, Chips>
+ // Only what is recorded on the card itself, as the timeline says it.
+ const nameOf = (id: string) => graph.cards.get(id)?.text ?? id
+ const blockers = Object.fromEntries(model.cards.filter(({ id }) => chips[id]?.blocked).map(({ id }) => [id, openBlockers(model, chips, id).direct.map(nameOf)]))
+ return { model, types, ranks, chips, blockers }
 }
 
 const treeDataByEditor = new WeakMap<Editor, { get: () => TreeData }>()
@@ -173,9 +181,6 @@ export function cardMatchesSearchQuery(editor: Editor, cardId: string, rawQuery:
  return visit(cardId, new Set())
 }
 
-export const CARD_WIDTH = MINDMAP_CARD_WIDTH
-export const CARD_HEIGHT = MINDMAP_CARD_HEIGHT
-
 export function containsNotes(editor: Editor, ids: readonly TLShapeId[]) {
  for (const id of editor.getShapeAndDescendantIds([...ids])) {
   if (editor.getShape(id)?.type === 'note') return true
@@ -246,17 +251,19 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
 
  override getGeometry(shape: TLNoteShape) {
   if (!projectedNoteMeta(shape)) return super.getGeometry(shape)
-  const scale = shape.props.scale
+  const scale = shape.props.scale, { width, height } = spaceOf(this.editor, shape.parentId)
   return new Group2d({
-   children: [new Rectangle2d({ width: CARD_WIDTH * scale, height: CARD_HEIGHT * scale, isFilled: true })],
+   children: [new Rectangle2d({ width: width * scale, height: height * scale, isFilled: true })],
   })
  }
 
  override getIndicatorPath(shape: TLNoteShape): Path2D {
   if (!projectedNoteMeta(shape)) return super.getIndicatorPath(shape)
-  const scale = shape.props.scale
+  // Alone, a card shows by itself that the pointer is on it or that it is selected; a line of a fixed size would cross the words of an open one.
+  if (this.editor.getSelectedShapeIds().length < 2) return new Path2D()
+  const scale = shape.props.scale, { width, height } = spaceOf(this.editor, shape.parentId)
   const path = new Path2D()
-  path.rect(0, 0, CARD_WIDTH * scale, CARD_HEIGHT * scale)
+  path.rect(0, 0, width * scale, height * scale)
   return path
  }
 
@@ -276,30 +283,21 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const parents = parentNamesForCard(this.editor, card.card)
   const selected = this.editor.getOnlySelectedShape()?.id === shape.id
   const scale = shape.props.scale
-  const typeKey = cardType ?? 'unplaced'
+  const { name: space, width, height } = spaceOf(this.editor, shape.parentId)
   const query = productMapSearchQuery(this.editor).get()
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
   const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
-  return <div className="ia-canvas-card" data-type={typeKey} data-selected={selected ? 'true' : undefined} data-chosen={chosen ? 'true' : undefined}
-   data-search-match={searchMatch ? undefined : 'false'}
-   data-map-card={card.card} style={scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: 'top left' } : undefined}>
-   <StatusRing segments={statusSegments(storeGraph, card.card, locale)} />
-   <div className="ia-canvas-card-head">
-    <MapTypeIcon type={cardType} label={cardTypeLabel(cardType, locale)} showLabel className="ia-canvas-type" />
-    <div className="ia-canvas-card-head-meta">
-     {card.rank !== undefined && <span className="ia-canvas-rank" aria-label={t('card.rankAria', { rank: card.rank }, locale)}>#{card.rank}</span>}
-     <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
-    </div>
-   </div>
-   <strong className="ia-canvas-title" title={card.renderedText}>{card.renderedText}</strong>
-   <AppetiteBar info={workloadInfo} />
-   <span className="product-map-card-plan"
-    data-focused={selected && workload.hasValue && Boolean(card.placement)}
-    data-over-appetite={workload.over ? 'true' : undefined}
-    role={workload.over ? 'status' : undefined}
-    title={workload.full} aria-label={workload.full}>{workload.text}</span>
-   <div className="ia-canvas-card-foot"><CardChips chips={treeDataSignal(this.editor).get().chips[card.card]} locale={locale} /></div>
-  </div>
+  const { chips, blockers } = treeDataSignal(this.editor).get()
+  const known = facesOf(this.editor).get()
+  const face = known[card.card]
+  const parts = [...storeGraph.children.get(card.card) ?? []].map(id => chips[id]?.status ?? 'not-started')
+  return <CardBox width={width} height={height} scale={scale} data-type={cardType ?? 'unplaced'} data-selected={selected ? 'true' : undefined} data-chosen={chosen ? 'true' : undefined}
+   data-look={face?.look} data-search-match={searchMatch ? undefined : 'false'} data-space={space}
+   data-map-card={card.card}>
+   <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
+   <CardFace title={card.renderedText} face={face} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
+    chips={chips[card.card]} workload={workload} locale={locale} />
+  </CardBox>
  }
 }
 

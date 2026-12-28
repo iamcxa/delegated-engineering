@@ -113,3 +113,44 @@ export function timeline(record, today) {
     other: record.goals.filter((goal) => !runs(goal)).map(row),
   }
 }
+
+const monthDay = (day) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`
+export const partsWords = (statuses) => {
+  const done = statuses.filter((status) => status === 'done').length
+  return done === statuses.length ? ['card.allDone', { n: done }] : ['card.parts', { n: statuses.length, done }]
+}
+
+// What a goal, a bet and a waiting piece say on their card, as the timeline reads the record: [words, values, tone].
+// A bet somebody took is filled, one that nobody took is an outline, and one that was never taken but worked on is older and quiet.
+export function faces(record, today) {
+  const { running, other } = timeline(record, today)
+  const out = {}
+  const waits = (who, since, moves) => who === 'owner' ? ['time.waitsYou', { day: monthDay(since) }, 'owner'] : ['time.waits', { who, day: monthDay(since) }, moves ? 'stuck' : undefined]
+  const after = (blockers, moves) => blockers.map(({ text }) => ['time.after', { name: text }, moves ? 'stuck' : undefined])
+  for (const row of [...other, ...running]) {
+    const { goal } = row
+    out[goal.id] = { look: 'goal', lines: [goal.reached ? ['time.reached', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
+    const aside = goal.run === 'aside'
+    for (const { bet, state, left = null, start } of [...row.bars, ...row.others]) {
+      const parts = bet.pieces.map(({ status }) => status)
+      const taken = Boolean(bet.taken) && state !== 'done'
+      const moves = !aside && (state === 'running' || state === 'over')
+      const older = state === 'done' || (state === 'open' && bet.status !== 'not-started')
+      // The card has one line for it; the first of them, and how many more there are.
+      const holds = state === 'done' ? [] : [...(bet.waits ? [waits(bet.waits.for, bet.waits.since, moves)] : []), ...after(bet.blockers, moves)]
+      const rest = aside || state === 'taken' ? [] : state === 'over' ? [['time.over', { n: -left }, 'stuck']] : state === 'next' ? [['time.starts', { day: monthDay(start) }]]
+        : left === null ? [] : left === 0 ? [['time.lastDay', {}]] : [['time.left', { n: left }]]
+      out[bet.id] = {
+        look: taken ? 'taken' : older ? 'older' : 'open',
+        lines: [
+          ...(taken ? [bet.end ? ['card.until', { day: monthDay(bet.end) }] : ['time.noEnd', {}], ...rest] : older ? [] : [bet.days ? ['time.days', { n: bet.days }] : ['time.noDays', {}]]),
+        ],
+        more: holds.length ? [holds[0], ...(holds.length > 1 ? [['card.more', { n: holds.length - 1 }, holds[0][2]]] : [])]
+          : parts.length ? [partsWords(parts)] : state === 'done' ? [['status.done', {}]] : [],
+        moves,
+      }
+      for (const piece of bet.waiting) out[piece.id] = { look: 'piece', lines: [waits(piece.for, piece.since, moves)] }
+    }
+  }
+  return out
+}

@@ -1,8 +1,22 @@
-import { getIndexBelow, type Editor, type TLShapeId } from 'tldraw'
-import { projectedNoteMeta } from '../../lib/product-map.mjs'
+import { computed, getIndexBelow, type Editor, type TLPageId, type TLParentId, type TLShapeId } from 'tldraw'
+import { cardSpace, pageId, projectedNoteMeta, star } from '../../lib/product-map.mjs'
 
 // Where a card stands comes from the map: its order among its siblings, and the stage it is in.
 export type CardPlace = { board: string; card: string; rank?: number; milestone: string | null }
+
+type Kinds = ReadonlyMap<TLPageId, string | undefined>
+const kindsByEditor = new WeakMap<Editor, { get: () => Kinds }>()
+// What the card of each board is; it says how much room the cards on that board take.
+function kindsOf(editor: Editor) {
+ let kinds = kindsByEditor.get(editor)
+ if (!kinds) kindsByEditor.set(editor, kinds = computed<Kinds>('kinds of the boards', () => new Map(editor.store.allRecords().flatMap(record => {
+  const meta = record.typeName === 'shape' ? projectedNoteMeta(record) : undefined
+  return meta ? [[pageId(meta.card) as TLPageId, meta.cardType]] : []
+ })), { isEqual: (a, b) => a instanceof Map && a.size === b.size && [...a].every(([page, kind]) => b.get(page) === kind) }))
+ return kinds
+}
+export const spaceOf = (editor: Editor, page: TLParentId) => page === pageId(star) ? cardSpace(star) : cardSpace(page, kindsOf(editor).get().get(page as TLPageId))
+
 const laying = new WeakSet<Editor>()
 const dragged = new WeakMap<Editor, Set<TLShapeId>>()
 
@@ -16,6 +30,25 @@ export function layCards(editor: Editor, updates: { id: TLShapeId; type: 'note';
  laying.add(editor)
  try { editor.run(() => editor.updateShapes(back), { history: 'ignore' }) } finally { laying.delete(editor) }
  if (!editor.isIn('select.translating')) for (const { id } of back) his!.delete(id)
+}
+
+// While a change of a card is on its way to the map, an undo or a redo waits for it: the card still says the old place, so either would ask for the wrong one.
+export function waitWithReplays(editor: Editor, saving: () => boolean) {
+ const { undo, redo } = editor
+ const waiting: (() => unknown)[] = []
+ const step = (run: () => unknown) => () => { if (saving()) waiting.push(run); else run.call(editor); return editor }
+ editor.undo = step(undo)
+ editor.redo = step(redo)
+ return {
+  saved: async () => {
+   while (waiting.length && !saving()) {
+    waiting.shift()!.call(editor)
+    // What the step asks of the map is asked in the same turn, after it.
+    await Promise.resolve()
+   }
+  },
+  stop: () => { editor.undo = undo; editor.redo = redo },
+ }
 }
 
 // Only a drag moves a card, and no drawing takes one in. What the history would put back is an old copy of the card, so it is not put back:

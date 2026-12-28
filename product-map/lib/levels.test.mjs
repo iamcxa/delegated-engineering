@@ -33,15 +33,13 @@ async function board() {
   // Where a point of a page stands on the screen now.
   const seen = (page, point) => { const at = editor.pageToScreen({ x: point.x + levels.levelShift(editor, page), y: point.y }); return [Math.round(at.x), Math.round(at.y)] }
   // One stroke of the hand: it starts where the point of the page stands on the screen.
-  const stroke = async (page, from, to, id, during = () => {}, type = 'geo') => {
+  const stroke = async (page, from, to, id, type = 'geo') => {
     const [clientX, clientY] = seen(page, from)
     container.listeners.get('pointerdown')({ target: container, button: 0, clientX, clientY })
     editor.markHistoryStoppingPoint()
     const start = editor.screenToPage({ x: clientX, y: clientY })
     editor.createShape({ id, type, x: start.x, y: start.y, props: { w: to.x - from.x, h: to.y - from.y } })
     editor.select(id)
-    await during()
-    window.dispatchEvent(new Event('pointerup'))
     await wait(5)
   }
   const drawn = () => editor.getRenderingShapes().map(({ id }) => id)
@@ -121,80 +119,34 @@ test('a press works on the column under it, and undo goes back through the colum
   assert.deepEqual(places(), still)
 })
 
-test('a drawing belongs to the last column it touches: it goes with those cards and comes back to the same place', async () => {
+test('a drawing stays in the column it was started in and in his sight; past its room it is counted once he chooses another goal', async () => {
   const { editor, levels, stroke, seen, drawn } = await board()
-  const from = { x: 400, y: 30 }
-  const at = seen(GOALS, from)
-  await stroke(GOALS, from, { x: 600, y: 60 }, 'shape:across')
-  const { parentId, x, y } = editor.getShape('shape:across')
-  assert.deepEqual(editor.getSelectedShapeIds(), ['shape:across'])
-  assert.equal(parentId, BETS)
-  assert.deepEqual(seen(BETS, { x, y }), at)
-  levels.takeWay(editor, [GOALS, OTHER_BETS], GOALS)
-  assert.ok(!drawn().includes('shape:across'))
-  levels.takeWay(editor, [GOALS, BETS, PIECES], GOALS)
-  assert.ok(drawn().includes('shape:across'))
-  assert.deepEqual(seen(BETS, { x, y }), at)
-  editor.undo()
-  assert.equal(editor.getShape('shape:across'), undefined)
-})
-
-const tie = (editor, arrow, terminal, toId) => editor.createBinding({ type: 'arrow', fromId: arrow, toId, props: { terminal, normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: true, isPrecise: true } })
-const ties = (editor, arrow) => editor.getBindingsFromShape(arrow, 'arrow').map(({ toId }) => toId).sort()
-
-test('an arrow tied to a goal stays with the goal however far it reaches, and stays in sight', async () => {
-  const { editor, drawn } = await board()
-  editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 420, y: 60 }, end: { x: 640, y: 60 } } })
-  tie(editor, 'shape:arrow', 'start', card(star, 'goal-a'))
-  await wait(5)
-  assert.equal(editor.getShape('shape:arrow').parentId, GOALS)
-  assert.deepEqual(ties(editor, 'shape:arrow'), [card(star, 'goal-a')])
-  assert.ok(drawn().includes('shape:arrow'))
-})
-
-test('an arrow keeps its tie to a drawing that moves with it, and one step of the undo brings both back', async () => {
-  const { editor, seen } = await board()
-  editor.createShape({ id: 'shape:box', type: 'geo', x: 430, y: 20, props: { w: 40, h: 40 } })
-  editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 430, y: 150 }, end: { x: 450, y: 60 } } })
-  tie(editor, 'shape:arrow', 'end', 'shape:box')
-  await wait(5)
-  assert.equal(editor.getShape('shape:arrow').parentId, GOALS)
+  await stroke(GOALS, { x: 400, y: 30 }, { x: 600, y: 60 }, 'shape:across')
+  await stroke(GOALS, { x: 430, y: 200 }, { x: 440, y: 230 }, 'shape:dragged')
   editor.markHistoryStoppingPoint()
-  editor.updateShape({ id: 'shape:box', type: 'geo', x: 600 })
-  const at = seen(GOALS, { x: 600, y: 20 })
+  editor.updateShape({ id: 'shape:dragged', type: 'geo', x: 700 })
+  const at = seen(GOALS, { x: 700, y: 200 })
   await wait(5)
-  assert.deepEqual([editor.getShape('shape:box').parentId, editor.getShape('shape:arrow').parentId], [BETS, BETS])
-  assert.deepEqual(ties(editor, 'shape:arrow'), ['shape:box'])
-  assert.deepEqual(seen(BETS, editor.getShape('shape:box')), at)
+  assert.deepEqual(['shape:across', 'shape:dragged'].map((id) => [editor.getShape(id).parentId, drawn().includes(id)]), [[GOALS, true], [GOALS, true]])
+  assert.deepEqual(seen(GOALS, editor.getShape('shape:dragged')), at)
+  levels.takeWay(editor, [GOALS, OTHER_BETS], OTHER_BETS)
+  assert.deepEqual(['shape:across', 'shape:dragged'].map((id) => drawn().includes(id)), [true, false])
+  assert.deepEqual(levels.besideColumns(editor, GOALS), ['shape:dragged'])
   editor.undo()
-  assert.deepEqual([editor.getShape('shape:box').parentId, editor.getShape('shape:arrow').parentId], [GOALS, GOALS])
-  assert.deepEqual(ties(editor, 'shape:arrow'), ['shape:box'])
-  editor.redo()
-  assert.deepEqual([editor.getShape('shape:box').parentId, ...ties(editor, 'shape:arrow')], [BETS, 'shape:box'])
+  assert.ok(drawn().includes('shape:dragged'))
+  assert.equal(editor.getShape('shape:dragged').x, 430)
 })
 
-test('a column that is taken away while he draws gets nothing, and one taken away just after gives it back', async () => {
-  const { editor, levels, stroke, drawn } = await board()
-  const gone = () => editor.store.mergeRemoteChanges(() => editor.store.remove([card('bet-a', 'piece-a'), PIECES]))
-  await stroke(BETS, { x: 430, y: 200 }, { x: 640, y: 230 }, 'shape:during', gone)
-  assert.equal(editor.getShape('shape:during').parentId, BETS)
-  assert.ok(drawn().includes('shape:during'))
-  levels.takeWay(editor, [GOALS, BETS], GOALS)
-  const from = { x: 400, y: 30 }
-  await stroke(GOALS, from, { x: 600, y: 60 }, 'shape:after')
-  assert.equal(editor.getShape('shape:after').parentId, BETS)
-  const free = editor.getSortedChildIdsForParent(BETS).filter((id) => id.startsWith('shape:product-'))
-  editor.store.mergeRemoteChanges(() => editor.store.remove([...free, BETS]))
-  await wait(5)
-  assert.deepEqual([editor.getShape('shape:after').parentId, editor.getShape('shape:after').x], [GOALS, from.x])
-  assert.deepEqual(editor.store.allRecords().filter((record) => record.typeName === 'shape' && !editor.getAncestorPageId(record)), [])
+test('a drawing left of the bets, where the goals stand, is counted over the bets', async () => {
+  const { editor, levels, drawn } = await board()
+  editor.store.mergeRemoteChanges(() => editor.createShape({ id: 'shape:left', type: 'geo', parentId: BETS, x: 0, y: 40, props: { w: 100, h: 50 } }))
+  assert.deepEqual([drawn().includes('shape:left'), levels.besideColumns(editor, BETS)], [false, ['shape:left']])
 })
 
-test('a frame round a goal that reaches into the bets goes with the bets, without the goal and not over it', async () => {
+test('a frame round a goal that reaches into the bets lies under the cards of both', async () => {
   const { editor, stroke } = await board()
-  await stroke(GOALS, { x: 210, y: -10 }, { x: 640, y: 150 }, 'shape:frame', undefined, 'frame')
-  assert.equal(editor.getShape('shape:frame').parentId, BETS)
-  assert.equal(editor.getShape(card(star, 'goal-a')).parentId, GOALS)
+  await stroke(GOALS, { x: 210, y: -10 }, { x: 640, y: 150 }, 'shape:frame', 'frame')
+  assert.deepEqual([editor.getShape('shape:frame').parentId, editor.getShape(card(star, 'goal-a')).parentId], [GOALS, GOALS])
   const place = (id) => editor.getRenderingShapes().find((entry) => entry.id === id).index
   for (const id of [card(star, 'goal-a'), card('goal-a', 'bet-a')]) assert.ok(place('shape:frame') < place(id))
 })

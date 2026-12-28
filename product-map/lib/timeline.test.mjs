@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
 import { validateProductMap } from './product-map.mjs'
-import { readRecord, timeline } from './timeline.mjs'
+import { faces, readRecord, timeline } from './timeline.mjs'
 
 const made = (bets, extra = {}) => ({
   title: 'Lending library',
@@ -123,4 +123,25 @@ test('a goal says its day, and a card waits for his word only when an agent repo
   assert.deepEqual([readRecord(model).toConfirm, readRecord(model).goals[0].day], [1, null])
   model.cards[0].plan = { target_day: '2036-03-14' }
   assert.equal(readRecord(model).goals[0].day, '2036-03-14')
+})
+
+test('a card says red only when something that should move cannot: a bet that waits its turn says it quietly', () => {
+  const model = made({
+    runs: taken('2030-02-26', '2030-03-02'), later: { bet: { days: 3 } }, old: {},
+  }, {
+    cards: [{ id: 'piece', text: 'Print the labels', state: 'not-started', waits: { for: 'the printer', since: '2030-02-27' } }, { id: 'half', text: 'Half', state: 'done' }, { id: 'rest', text: 'Rest', state: 'not-started' }],
+    placements: [['runs', 'piece'], ['old', 'half'], ['old', 'rest']],
+    dependencies: [{ blocker: 'old', blocked: 'runs' }, { blocker: 'runs', blocked: 'later' }],
+  })
+  const seen = faces(readRecord(model), '2030-03-01')
+  assert.deepEqual([seen.runs.look, seen.later.look, seen.old.look], ['taken', 'open', 'older'])
+  const tone = (card, key) => [...seen[card].lines, ...seen[card].more ?? []].find(([name]) => name === key)?.[2]
+  assert.equal(tone('runs', 'time.after'), 'stuck')
+  assert.equal(tone('piece', 'time.waits'), 'stuck')
+  assert.equal(tone('later', 'time.after'), undefined)
+  assert.ok(seen.later.more.some(([key]) => key === 'time.after'))
+  assert.deepEqual(seen.old.more.at(-1), ['card.parts', { n: 2, done: 1 }])
+  model.cards[0].goal = { run: 'aside' }
+  const aside = faces(readRecord(model), '2030-03-01')
+  assert.deepEqual([...aside.runs.lines, ...aside.runs.more, ...aside.piece.lines].filter(([, , tone]) => tone === 'stuck'), [])
 })

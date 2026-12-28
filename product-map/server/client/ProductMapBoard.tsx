@@ -5,7 +5,7 @@ import {
  type Editor, type TLPageId, type TLShape, type TLShapeId, type TLStore,
 } from 'tldraw'
 import {
- cardWorkloadInfo, normalizeCardType, pageId, pageLimit, placementId, projectedNoteMeta, room, shapeId, star,
+ cardStatus, cardWorkloadInfo, normalizeCardType, pageId, pageLimit, placementId, projectedNoteMeta, room, shapeId, star,
  type BatchSettings, type Milestone,
 } from '../../lib/product-map.mjs'
 import {
@@ -33,9 +33,11 @@ import {
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
 import { BesideColumns } from './BesideColumns'
-import { guardCards } from './cards'
-import { joinLevels, levelsOf, onReplayBeside, showColumn, takeWay } from './levels'
+import { guardCards, waitWithReplays } from './cards'
+import { choosePages, joinLevels, levelsOf, onReplayBeside, showColumn, takeWay } from './levels'
+import { LevelHeading } from './LevelHeading'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
+import { useGoalsRecord } from './goals-record'
 import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
 import './product-map.css'
 import './tech-tree.css'
@@ -182,6 +184,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [treeZoom, setTreeZoom] = useState(1)
  const treeRef = useRef<TreeViewHandle>(null)
  const returnSelRef = useRef<string | null>(null)
+ const goalsRead = useGoalsRecord(editor)
  const treeData = useValue('product map tree data', () => treeDataSignal(editor).get(), [editor])
  // A target removed from the map by someone else drops out of the mode.
  const targets = pickedTargets.filter(id => treeData.model.cards.some(card => card.id === id))
@@ -292,7 +295,12 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const creating = useRef(false)
  const busy = useRef(false)
  const [isBusy, setIsBusy] = useState(false)
- const setBusy = (value: boolean) => { busy.current = value; setIsBusy(value) }
+ const replays = useRef<ReturnType<typeof waitWithReplays> | null>(null)
+ const setBusy = (value: boolean) => { busy.current = value; setIsBusy(value); if (!value) void replays.current?.saved() }
+ useEffect(() => {
+  replays.current = waitWithReplays(editor, () => busy.current)
+  return () => replays.current?.stop()
+ }, [editor])
  const moving = useRef(false)
  const meta = projectedNoteMeta(selection)
  useEffect(() => {
@@ -417,7 +425,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const at = way.get().indexOf(pageId(info.board) as TLPageId), own = pageId(info.card) as TLPageId
   if (at < 0 || way.get()[at + 1] === own || !editor.getPage(own)) return
   const next = wayFrom([...way.get().slice(0, at + 1), own])
-  way.set(next)
+  choosePages(editor, next)
   writeHistory(pathRef.current, 'push', next)
  }, [editor, wayFrom])
  useEffect(() => {
@@ -1667,7 +1675,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  // An undo or a redo of a move is a move like any other: it goes to the map, and the board shows what the map says.
  const replayMove = useRef((_place: Parameters<Parameters<typeof guardCards>[1]>[0]) => {})
  replayMove.current = ({ board, card, rank, milestone }) => {
-  const siblings = projected.filter(info => info.board === board && info.placement).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
+  const siblings = editor.getSortedChildIdsForParent(pageId(board) as TLPageId).map(id => projectedNoteMeta(editor.getShape(id))).filter(info => info !== undefined).filter(info => info.placement).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
   const now = siblings.find(info => info.card === card)
   if (!now) return
   if ((now.milestone ?? null) !== milestone) { void assignMilestone(board, card, milestone); return }
@@ -1707,7 +1715,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  return <MapLocaleProvider locale={userLocale}>
   {canvasRoot && createPortal(<MapLocaleProvider locale={userLocale}>
    {(levels.length ? levels.map(cardOfPage) : [board]).map(level => <Fragment key={level}>
-    {level && <BesideColumns editor={editor} board={level} open={alone => request({ path: levels.length ? levels.slice(0, levels.findIndex(id => cardOfPage(id) === level) + 1) : path, alone })} />}
+    {level && <LevelHeading editor={editor} board={level}>
+     <BesideColumns editor={editor} board={level} open={alone => request({ path: levels.length ? levels.slice(0, levels.findIndex(id => cardOfPage(id) === level) + 1) : path, alone })} />
+    </LevelHeading>}
     <ProductMapMindMap
      editor={editor}
      board={level}
@@ -1768,6 +1778,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
      board: detailMeta.board,
      text: detailMeta.renderedText,
      state: detailMeta.state,
+     rank: detailMeta.rank,
+     parts: [...storeGraph.children.get(detailMeta.card) ?? []].map(id => cardStatus(storeGraph.cards, storeGraph.children, id)),
      hasChildren: (storeGraph.children.get(detailMeta.card)?.size ?? 0) > 0,
      cardType: detailMeta.cardType,
      plan: detailMeta.plan,
@@ -1846,7 +1858,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} onTimeline={() => switchView('time')}
    write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
-  {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} editor={editor} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
+  {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} read={goalsRead} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
    place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} />}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}

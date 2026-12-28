@@ -7,6 +7,7 @@ import {
 import {
  cardTypeLabel, formatWarningInfo, type ProjectedWarning,
 } from '../../lib/product-map-labels.mjs'
+import { partsWords } from '../../lib/timeline.mjs'
 import { formatWorkloadDisplay, StatusBar, StatusRing, AppetiteBar } from './product-map-note-tools'
 import {
  MapButton, MapCount, MapDatePicker, MapDateRangePicker, MapEmpty, MapInput, MapMenu, MapMenuItem, MapPanel,
@@ -21,6 +22,8 @@ export type DetailItem = {
  board: string
  text: string
  state?: string | null
+ rank?: number
+ parts?: string[]
  hasChildren?: boolean
  cardType?: string
  plan?: CardPlan
@@ -436,6 +439,7 @@ export function ProductMapDetail({
  const alertText = localError || saveState.error
  const warningText = formatWarningInfo(item.warning, locale)
  const assignmentChoices = [...ownerMilestones, { id: '', name: mt('detail.unassignedShort') }]
+ const partsLine = item.parts?.length ? partsWords(item.parts) : undefined
  const workloadSummary = formatWorkloadDisplay(workloadInfo, cardType, locale)
  const existingBatches = [...new Set([...knownBatches, ...(currentBatch ? [currentBatch] : [])])]
 
@@ -556,6 +560,7 @@ export function ProductMapDetail({
   <section aria-label={mt('detail.properties')}>
    <h3>{mt('detail.properties')}</h3>
    <span className="map-status-summary"><StatusRing segments={statusSummary} /></span>
+   {item.rank !== undefined && <span className="ia-field-hint">{mt('card.order', { rank: item.rank })}{partsLine && ` · ${mt(partsLine[0], partsLine[1])}`}</span>}
    <AppetiteBar info={workloadInfo} large />
    {!item.hasChildren && <label>{mt('status.label')} <select value={item.state === 'in-progress' ? 'in-progress' : item.state === 'agent-observed' || item.state === 'waiting' ? 'waiting' : item.state === 'person-observed' || item.state === 'evidence-observed' || item.state === 'done' ? 'done' : 'not-started'} disabled={locked || saveState.busy} onChange={event => { void commitChange('status', { state: event.currentTarget.value }) }}>
     <option value="not-started">{mt('status.notStarted')}</option><option value="in-progress">{mt('status.inProgress')}</option><option value="waiting">{mt('status.waiting')}</option><option value="done">{mt('status.done')}</option>
