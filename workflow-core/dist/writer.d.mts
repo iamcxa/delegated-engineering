@@ -6,7 +6,7 @@ export { batch, changedPages, type FlowAction, type Pages } from './types/writer
 
 export type BatchRefusal = Error & {
   index: number;
-  kind: 'line-break' | 'no-line' | 'forward' | 'taken' | 'gone' | 'clauses' | 'other';
+  kind: 'line-break' | 'comment' | 'no-line' | 'forward' | 'taken' | 'gone' | 'clauses' | 'other';
 };
 
 export type WorkflowProblem =

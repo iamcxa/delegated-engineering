@@ -29,6 +29,8 @@ export function keyOf(pop: Pop): string {
 // Something said that he can go on from: his own question to an agent, or one an agent asked him.
 export type Said = {
   kind: 'talk' | 'question';
+  // The number of the question.
+  id?: string;
   key: string;
   agent: string;
   name: string;

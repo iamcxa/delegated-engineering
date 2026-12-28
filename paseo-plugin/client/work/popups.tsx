@@ -8,7 +8,7 @@ import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
 import { FrameProvider } from './frame.tsx';
 import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
-import { everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
+import { askedName, everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
@@ -53,12 +53,12 @@ function useNames() {
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
     const { row, turn, open } = found.question(question);
-    const name = row.title ?? row.id;
+    const name = askedName(row);
     if (!open) return { head: `${say('asked')} · ${row.id}`, name };
     if (!turn) return { head: say('waiting'), name };
     if (turn.part === 'gone') return { head: `${say('waiting')} · ${say('askedGone')}`, name };
     const word = say(turn.part === 'own' ? 'waiting' : 'elsewhere');
-    return { head: `${word} · ${say('turnOf', { number: turn.at + 1, all: turn.rows.length })}`, name };
+    return { head: `${word} · ${say('turnOf', { id: row.id, all: turn.rows.length })}`, name };
   };
   return (pop: Pop): Names | undefined => {
     switch (pop.kind) {

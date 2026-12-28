@@ -209,6 +209,9 @@ export function stepAt(work: Work, board: string, id: string | null | undefined)
   return lone && { step: lone, at: { id: `${board}#${lone.id}`, row: lone, whole: false } };
 }
 
+// A question where something else names it: its number first, for a line that is cut keeps its start.
+export const askedName = ({ id, title }: Question) => [id, title].filter(Boolean).join(' ');
+
 // The background as the agent wrote it, without the lines it keeps for itself: his words and the earlier question.
 export const backgroundOf = (question: Question) =>
   (question.background ?? '')

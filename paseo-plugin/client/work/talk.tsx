@@ -207,7 +207,7 @@ function Send({ talk }: { talk: Said }) {
 export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
   const { say } = useScreen();
   const { ask, of, askingOf } = useFollowing();
-  const { kind, key, name, said, answer, at, state, closed } = talk;
+  const { kind, id, key, name, said, answer, at, state, closed } = talk;
   const rows = of(key);
   const asking = askingOf(key);
   const beside = useTalksBeside();
@@ -223,6 +223,7 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       title={said}
       end={several}
       bits={[
+        id,
         closed ? say('agentClosed') : say(kind === 'talk' ? 'talkTo' : 'askedByName', { name }),
         say('begunAt', { time: clock(at) }),
       ]}
