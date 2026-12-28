@@ -4,6 +4,8 @@ import type { Editor } from 'tldraw'
 import { t } from '../../lib/product-map-labels.mjs'
 import { LIST_VIEWS, type ListView } from '../../lib/blueprint-list.mjs'
 import { timeline, today, type Bar, type GoalsRecord, type RecordBet, type Row } from '../../lib/timeline.mjs'
+import { GoalsBet, monthDay, type Words } from './GoalsBet'
+import { GoalsIdeas, GoalsYours } from './GoalsFolder'
 import { mapRequest, ProductMapRequestError } from './product-map-api'
 
 // What the page keeps while he is on the whiteboard, so that coming back shows the same place.
@@ -21,11 +23,9 @@ type Props = {
  onShowOnBoard: (card: string) => void
  onList: (view: ListView) => void
 }
-type Words = (key: string, values?: Record<string, string | number>) => string
 
 const REFRESH_MS = 5000
 const LABEL_WIDTH = 34
-const monthDay = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`
 
 let ruler: CanvasRenderingContext2D | null | undefined
 const widthOf = (text: string) => {
@@ -81,6 +81,7 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
  const track = useRef<HTMLDivElement>(null)
  const [width, setWidth] = useState(0)
  const [fold, setFold] = useState(place.fold)
+ const [opened, setOpened] = useState<{ bet: string; by: HTMLElement } | null>(null)
  const ringed = useMemo(() => from.find(card => record?.bets.some(bet => bet.id === card)), [record, from.join('\n')])
  const loaded = Boolean(rows)
  // The rows have their final height only once the bars know their width; the place is restored after that.
@@ -99,7 +100,9 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
   if (ringed) scroller.current.querySelector(`[data-bet="${CSS.escape(ringed)}"]`)?.scrollIntoView({ block: 'nearest' })
  }, [settled])
 
- const words = { mt, locale, openBet: onOpenBet, showOnBoard: onShowOnBoard, ringed }
+ const openSheet = (bet: string, by: HTMLElement) => setOpened(now => now?.by === by ? null : { bet, by })
+ const words = { mt, locale, openBet: onOpenBet, showOnBoard: onShowOnBoard, ringed, openSheet, opened: opened?.bet }
+ const sheet = opened && record?.bets.find(bet => bet.id === opened.bet)
  const open = fold ?? rows?.running.length === 0
  const step = rows && width ? width / rows.days.length : 0
  const every = step ? Math.max(1, Math.ceil(LABEL_WIDTH / step)) : 1
@@ -114,11 +117,14 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
  return createPortal(<div className="gt" data-testid="goals-timeline" role="region" aria-label={mt('view.time')}>
   <nav className="bp-views" aria-label={mt('time.nav')}>
    <button type="button" className="bp-view" aria-pressed="true"><b>{mt('time.goalsAndBets')}</b></button>
+   {rows && rows.ideas.length > 0 && <button type="button" className="bp-view" data-testid="goals-timeline.to-ideas" onClick={() => scroller.current?.querySelector('.gt-ideas')?.scrollIntoView({ block: 'start' })}>
+    <b>{mt('idea.title')}</b><i>{rows.ideas.reduce((sum, { ideas }) => sum + ideas.length, 0)}</i></button>}
    {LIST_VIEWS.map(key => <button key={key} type="button" className="bp-view" aria-pressed="false" data-testid={`goals-timeline.list-${key}`} onClick={() => onList(key)}>
     <b>{mt(`list.${key}`)}</b><i>{counts[key]}</i></button>)}
   </nav>
   <main className="gt-main" ref={scroller} onScroll={event => { place.scroll = event.currentTarget.scrollTop }}>
    {error !== null && <p className="gt-error" role="alert">{error instanceof ProductMapRequestError ? error.localizedMessage(locale) : mt('error.unavailable')}</p>}
+   {rows && <GoalsYours yours={rows.yours} cards={counts.waiting} mt={mt} onOpen={openSheet} onCards={() => onList('waiting')} />}
    {rows && !rows.running.length && !rows.other.length && <p className="gt-empty" data-testid="goals-timeline.empty">{mt('time.empty')}</p>}
    {rows && rows.running.length > 0 && <section className="gt-running" aria-label={mt('time.running')} style={{ '--days': rows.days.length } as React.CSSProperties}>
     <div className="gt-head">
@@ -143,11 +149,16 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
      {rows.other.some(({ goal }) => goal.run === 'aside') && <span>{mt('time.aside', { n: rows.other.filter(({ goal }) => goal.run === 'aside').length })}</span>}</summary>
     {rows.other.map(row => <GoalRow key={row.goal.id} row={row} words={words}><OtherBets row={row} words={words} /></GoalRow>)}
    </details>}
+   {rows && record && <GoalsIdeas groups={rows.ideas} gone={rows.gone} record={record} mt={mt} onOpen={openSheet} />}
+   {sheet && <GoalsBet key={sheet.id} bet={sheet} goals={record!.goals.filter(goal => goal.bets.includes(sheet.id))} mt={mt} main={scroller} opener={opened!.by} onClose={() => setOpened(null)}><Inside bet={sheet} words={words} /></GoalsBet>}
   </main>
  </div>, target)
 }
 
-type RowWords = { mt: Words; locale: string; openBet: (bet: string) => void; showOnBoard: (card: string) => void; ringed?: string }
+type RowWords = {
+ mt: Words; locale: string; openBet: (bet: string) => void; showOnBoard: (card: string) => void; ringed?: string
+ openSheet: (bet: string, by: HTMLElement) => void; opened?: string
+}
 
 function GoalRow({ row: { goal }, words: { mt }, children }: { row: Row; words: RowWords; children: ReactNode }) {
  return <div className="gt-row" data-goal={goal.id} data-run={goal.run ?? undefined}>
@@ -177,6 +188,12 @@ function Inside({ bet, words: { mt, openBet, showOnBoard } }: { bet: RecordBet; 
   {bet.pieces.length ? mt('time.pieces', { n: bet.pieces.length, done: bet.pieces.filter(piece => piece.status === 'done').length }) : mt('list.onBoard')}</button>
 }
 
+// The name of a bet, or its bar: a press opens what the bet says.
+function Opens({ bet, className, style, words: { mt, openSheet, opened }, children, ...data }: { bet: RecordBet; className: string; style?: React.CSSProperties; words: RowWords; children: ReactNode; [data: `data-${string}`]: unknown }) {
+ return <button type="button" className={className} style={style} title={bet.text} aria-label={mt('time.open', { name: bet.text })} aria-haspopup="dialog" aria-expanded={opened === bet.id} data-open-bet={bet.id} {...data}
+  onClick={event => openSheet(bet.id, event.currentTarget)}>{children}</button>
+}
+
 function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: string[]; today: number; width: number; words: RowWords }) {
  const { mt } = words
  const { bet, state, from, to, left } = bar
@@ -191,14 +208,14 @@ function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: strin
  const at = (day: number) => `${day / days.length * 100}%`
  return <div className="gt-bet" data-bet={bet.id} data-state={state} data-stuck={bar.stuck || undefined} data-ringed={words.ringed === bet.id || undefined}>
   <div className="gt-line">
-   {from !== undefined && <div className="gt-bar" title={bet.text} data-before={bar.before || undefined} data-after={bar.after || undefined} style={{ left: at(from), width: at(to! - from + 1) }}>
+   {from !== undefined && <Opens bet={bet} words={words} className="gt-bar" data-before={bar.before || undefined} data-after={bar.after || undefined} style={{ left: at(from), width: at(to! - from + 1) }}>
     {nameIn && <b>{name}</b>}{untilIn && <span>{until}</span>}
-   </div>}
+   </Opens>}
    {state === 'over' && now > (to ?? -1) + 1 && <i className="gt-late" style={{ left: at((to ?? -1) + 1), width: at(now - (to ?? -1) - .5) }} />}
    {restBeside && <span className="gt-rest" style={{ left: at(to! + 1) }}>{rest}</span>}
   </div>
   <div className="gt-under" style={{ marginLeft: `min(${at(from ?? 0)}, 100% - 300px)` }}>
-   {!nameIn && <b className="gt-name">{name}</b>}
+   {!nameIn && <Opens bet={bet} words={words} className="gt-name">{name}</Opens>}
    {!untilIn && <span>{until}</span>}
    {!restBeside && rest && <span className="gt-rest">{rest}</span>}
    <Waiting bet={bet} stuck={state !== 'next'} words={words} />
@@ -211,7 +228,7 @@ function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: strin
 function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' | 'done' | 'taken'; words: RowWords }) {
  const { mt } = words
  return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
-  <b title={bet.text}>{bet.text}</b>
+  <Opens bet={bet} words={words} className="gt-name">{bet.text}</Opens>
   <span>{state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
   {state !== 'done' && <Waiting bet={bet} words={words} />}
   <Inside bet={bet} words={words} />

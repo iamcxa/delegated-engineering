@@ -1,9 +1,9 @@
-import { piecesOf, readGoals, readIdea, seenBy } from './goals.mjs'
+import { NEW_GOAL, piecesOf, readGoals, readIdea, seenBy } from './goals.mjs'
 import { hierarchy, revisionOf, star } from './product-map.mjs'
 import { openBlockers } from './blueprint-list.mjs'
 import { cardChips, effectiveBlockers } from './tech-tree.mjs'
 
-export { today } from './goals.mjs'
+export { NEW_GOAL, today } from './goals.mjs'
 
 // The record as the page shows it. `seen` is what a yes sends back with it: the pieces for taking a bet, the terms for a trade.
 export function readRecord(model) {
@@ -82,7 +82,25 @@ export function timeline(record, today) {
       others: mine.filter((item) => !live(item)),
     }
   }
+  // The oldest first; a goal set aside asks nothing.
+  const asks = record.goals.filter((goal) => goal.run !== 'aside').flatMap((goal) => goal.bets)
+  const yours = [...new Set(asks)].map((id) => bets.get(id)).flatMap(({ bet, state }) => [
+    ...(state === 'over' ? [{ kind: 'over', bet, day: bet.end }] : []),
+    ...bet.trades.filter((trade) => !trade.agreed).map((trade) => ({ kind: 'trade', bet, trade, day: trade.proposed })),
+    ...[...(bet.waits && state !== 'done' ? [{ ...bet.waits, text: bet.text }] : []), ...bet.waiting].filter((wait) => wait.for === 'owner').map(({ text, since }) => ({ kind: 'wait', bet, name: text, day: since })),
+  ]).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0)
+  const goals = new Map(record.goals.map((goal) => [goal.id, goal]))
+  const placeOf = ({ about }) => {
+    if (about === NEW_GOAL) return 'goal'
+    if (goals.has(about)) return running.includes(goals.get(about)) ? 'bet' : 'goal'
+    if (!bets.has(about)) return 'unsaid'
+    return !running.some((goal) => goal.bets.includes(about)) ? 'goal' : live(bets.get(about)) ? 'into' : 'bet'
+  }
+  const kept = record.ideas.filter((idea) => idea.became.state === 'kept')
   return {
+    yours,
+    ideas: ['into', 'bet', 'goal', 'unsaid'].map((place) => ({ place, ideas: kept.filter((idea) => placeOf(idea) === place) })).filter(({ ideas }) => ideas.length),
+    gone: record.ideas.filter((idea) => idea.became.state !== 'kept'),
     days: Array.from({ length: last - first + 1 }, (_, index) => dayText(first + index)),
     today: now - first,
     running: running.map(row),

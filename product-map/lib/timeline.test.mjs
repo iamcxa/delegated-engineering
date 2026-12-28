@@ -79,3 +79,24 @@ test('what the page read is what a yes sends back', () => {
   assert.deepEqual(bet().pieces.map(({ id }) => id), ['scan'])
   assert.equal(bet().trades[0].seen, undefined)
 })
+
+test('what waits for him is a trade nobody answered, a bet past its end and a wait for the owner, not what is under a goal set aside', () => {
+  const open = (day) => ({ trades: [{ id: 'trade-1', out: 'scan', proposed: day }] })
+  const late = taken('2030-02-20', '2030-02-25')
+  const model = made({ late, asked: { bet: open('2030-02-27') }, mine: { waits: { for: 'owner', since: '2030-02-26' } }, shop: { waits: { for: 'the shop', since: '2030-02-26' } }, fine: taken('2030-02-26', '2030-03-04') })
+  const yours = () => at(model, '2030-03-01').yours.map(({ kind, bet }) => [kind, bet.id])
+  assert.deepEqual(yours(), [['over', 'late'], ['wait', 'mine'], ['trade', 'asked']])
+  model.cards[0].goal = { run: 'aside' }
+  assert.deepEqual(yours(), [])
+})
+
+test('an idea is placed by what it is for and by what runs, and never guessed', () => {
+  const ideas = { a: 'live', b: 'open', c: 'goal', d: 'quiet', e: 'far', f: 'new-goal', g: undefined, h: 'gone' }
+  const model = made({ live: taken('2030-02-26', '2030-03-04'), open: {} }, {
+    cards: ['quiet', 'far'].map((id) => ({ id, text: id, state: null })), placements: [['star', 'quiet'], ['quiet', 'far']],
+    ideas: [...Object.entries(ideas).map(([id, about]) => ({ id, revision: 0, words: id, day: '2030-02-01', place: 'chat', about })), { id: 'x', revision: 0, words: 'x', day: '2030-02-01', place: 'chat', about: 'live', became: { state: 'dropped', day: '2030-02-02' } }],
+  })
+  const { ideas: groups, gone } = at(model, '2030-03-01')
+  assert.deepEqual(groups.map(({ place, ideas: held }) => [place, held.map(({ id }) => id).join('')]), [['into', 'a'], ['bet', 'bc'], ['goal', 'def'], ['unsaid', 'gh']])
+  assert.deepEqual(gone.map(({ id }) => id), ['x'])
+})

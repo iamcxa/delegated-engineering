@@ -37,17 +37,17 @@
 | --- | --- | --- | --- | --- |
 | 星／首頁 | `home` | 屋形線條圖示 | 星 | Star |
 | 白板 | `board` | 白板外開線條圖示 | 開啟白板 | Open board |
-| Outcome | `outcome` | `◎` | 成果 | Outcome |
-| Bet | `bet` | `▣` | 下注 | Bet |
+| Outcome | `outcome` | `◎` | 目標 | Outcome |
+| Bet | `bet` | `▣` | 賭注 | Bet |
 | Slice | `slice` | `○` | 切片 | Slice |
 | Sub-slice | `sub-slice` | `↳` | 子切片 | Sub-slice |
 | 里程碑 | `milestone` | `◇` | 里程碑 | Milestone |
 | 文字／編輯文字 | `text` | 鉛筆線條圖示 | 編輯文字 | Edit text |
 | 排程 | `schedule` | 日曆線條圖示 | 編輯排程 | Edit schedule |
 | 工作量（切片） | `workload` | 時鐘線條圖示 | 工作量 | Workload |
-| 胃口（成果、下注） | `workload` | 時鐘線條圖示 | 胃口 | Appetite |
+| 胃口（目標、賭注） | `workload` | 時鐘線條圖示 | 胃口 | Appetite |
 | 批次 | `batch` | 雙向循環線條圖示 | 批次 | Batch |
-| 所屬／屬於 | `parents` | 連結線條圖示 | 所屬成果 | Parent outcomes |
+| 所屬／屬於 | `parents` | 連結線條圖示 | 所屬目標 | Parent outcomes |
 | 清單 | `list` | 條列線條圖示 | 清單 | List |
 | 搜尋 | `search` | 放大鏡線條圖示 | 搜尋卡片 | Search cards |
 | 圖例 | `legend` | 圖例圖卡線條圖示 | 圖例 | Legend |

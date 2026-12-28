@@ -6,11 +6,18 @@ export type RecordGoal = Named & { revision: number; status: Status; reached: st
 export type RecordBet = Named & {
   revision: number; status: Status; days: number | null; start: string | null; end: string | null; taken: Yes | null
   waits: Waits | null; waiting: (Named & Waits)[]; blockers: Named[]; pieces: (Named & { status: Status })[]
-  trades: Record<string, unknown>[]; seen?: Named[]
+  trades: Trade[]; seen?: Named[]
+  why?: string | null; reached?: string | null; approach?: string | null; not_now?: string | null; time_up?: string | null; traps?: string | null
+  since_taken?: { came?: Named[]; went?: Named[]; renamed?: (Named & { was: string })[] }
 }
-export type GoalsRecord = { rules: string[]; goals: RecordGoal[]; bets: RecordBet[]; ideas: Record<string, unknown>[] }
+export type Cost = 'not counted' | { hours?: number; pushes_out?: string; fits?: boolean }
+export type Trade = { id: string; in: (Named & { as?: string | null }) | null; out: Named | null; cost?: Cost; proposed: string; agreed: Yes | null; back: Yes | null; seen?: unknown }
+export type Idea = { id: string; revision: number; words: string; day: string; place: string; cost: Cost; about: string | null; became: { state: 'kept' } | { state: 'dropped'; day: string } | { state: 'bet'; bet: string; day: string } }
+export type Yours = { bet: RecordBet; day: string } & ({ kind: 'over' } | { kind: 'trade'; trade: Trade } | { kind: 'wait'; name: string })
+export type GoalsRecord = { rules: string[]; goals: RecordGoal[]; bets: RecordBet[]; ideas: Idea[] }
 export type Bar = { bet: RecordBet; state: 'running' | 'next' | 'over'; from?: number; to?: number; before: boolean; after: boolean; left: number | null; stuck: boolean }
 export type Row = { goal: RecordGoal; bars: Bar[]; others: { bet: RecordBet; state: 'open' | 'done' }[] }
+export const NEW_GOAL: 'new-goal'
 export function today(): string
 export function readRecord(model: any): GoalsRecord
-export function timeline(record: GoalsRecord, today: string): { days: string[]; today: number; running: Row[]; other: Row[] }
+export function timeline(record: GoalsRecord, today: string): { days: string[]; today: number; running: Row[]; other: Row[]; yours: Yours[]; ideas: { place: 'into' | 'bet' | 'goal' | 'unsaid'; ideas: Idea[] }[]; gone: Idea[] }
