@@ -4,7 +4,7 @@ import { askedRead } from '../../shared/asked.ts';
 import type { Question } from '../../shared/work.ts';
 import { answerText } from './model.ts';
 import { useScreen } from './parts.tsx';
-import { Row } from './rows.tsx';
+import { QuestionRow } from './rows.tsx';
 
 // The place where a question was talked about before, when the agent that asks named one.
 export function Earlier({ question }: { question: Question }) {
@@ -19,11 +19,10 @@ export function Earlier({ question }: { question: Question }) {
   const answer = found && answerText(found);
   if (!question.earlier || !found || !answer) return null;
   return (
-    <Row
-      testID="work-earlier"
+    <QuestionRow
+      question={found}
       title={say('earlier', { title: found.title ?? found.id })}
-      bits={[found.id, say('youSaid', { answer: answer.picked || answer.words || '' })]}
-      pop={{ kind: 'question', question: found }}
+      bits={[say('youSaid', { answer: answer.picked || answer.words || '' })]}
     />
   );
 }

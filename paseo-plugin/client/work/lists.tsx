@@ -145,7 +145,9 @@ export function WorkLists() {
     <Card testID="work-lists" lined>
       <Tabs tabs={[...tabs]} chosen={chosen} choose={setKey} edge={wide ? 16 : 12} />
       {chosen === 'questions' &&
-        asked?.rows.slice(0, few).map(row => <AskedRow key={row.key} question={row} among={among} />)}
+        asked?.rows
+          .slice(0, few)
+          .map((row, _, rows) => <AskedRow key={row.key} question={row} among={among} rows={rows} />)}
       {chosen === 'activity' &&
         activity.slice(0, few).map(made => <ActivityRow key={`${made.board}#${made.row.id}`} {...made} />)}
       {chosen === 'outputs' &&

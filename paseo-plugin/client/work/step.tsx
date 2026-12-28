@@ -159,7 +159,7 @@ export function StepBody({ found }: { found: Found }) {
       {questions.length > 0 && (
         <Group text={say('askedCount', { count: questions.length })}>
           {questions.map(row => (
-            <AskedRow key={row.key} question={row} numbered />
+            <AskedRow key={row.key} question={row} />
           ))}
         </Group>
       )}

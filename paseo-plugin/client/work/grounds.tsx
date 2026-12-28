@@ -1,6 +1,6 @@
 import type { Question, Work } from '../../shared/work.ts';
 import { FileRow, attachedFiles } from './files.tsx';
-import { backgroundOf, nameOf, stepAt } from './model.ts';
+import { askedName, backgroundOf, nameOf, stepAt } from './model.ts';
 import { Press, Words, useScreen } from './parts.tsx';
 import { Fact, Folded } from './rows.tsx';
 import type { Say } from './words.ts';
@@ -67,7 +67,7 @@ export function Grounds({ question }: { question: Question }) {
               testID={`work-file-${key}`}
               place={file}
               name={file.label ?? file.path ?? file.url ?? ''}
-              about={question.title ?? question.id}
+              about={askedName(question)}
               from={question.key}
             />
           ))}

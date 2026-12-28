@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { View, type ViewStyle } from 'react-native';
+import type { Question } from '../../shared/work.ts';
 import { Arrow, Press, Words, keyOf, useScreen, useSight, type Pop, type Tone } from './parts.tsx';
 import { useLeft } from './stack.tsx';
 
@@ -94,6 +95,28 @@ export function Row({
         </View>
       )}
     </View>
+  );
+}
+
+// The row of a question: its own number before its title, in one column wherever questions stand.
+export function QuestionRow({
+  question,
+  ...row
+}: { question: Question } & Partial<Omit<Parameters<typeof Row>[0], 'lead' | 'testID'>>) {
+  const { id, title, question: text } = question;
+  const column = { minWidth: 36, flexShrink: 0, alignSelf: 'flex-start', lineHeight: 21 } as const;
+  return (
+    <Row
+      testID={`work-question-${id}`}
+      title={title ?? text ?? id}
+      lead={
+        <Words as="note" bold tone="muted" style={{ ...column, fontVariant: ['tabular-nums'] }}>
+          {id}
+        </Words>
+      }
+      pop={{ kind: 'question', question }}
+      {...row}
+    />
   );
 }
 

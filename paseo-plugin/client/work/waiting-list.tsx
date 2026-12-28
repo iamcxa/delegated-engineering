@@ -4,9 +4,9 @@ import { useAnswering, useReach } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { FootBar, Close, PopView, useTurnTo } from './frame.tsx';
 import { ago, whoOf } from './model.ts';
-import { Words, useScreen } from './parts.tsx';
+import { useScreen } from './parts.tsx';
 import { isAnswered, type Reach } from './reach.ts';
-import { AllLine, Group, Row, type Bit } from './rows.tsx';
+import { AllLine, Group, QuestionRow, type Bit } from './rows.tsx';
 import { belongsTo } from './view.ts';
 import type { Word } from './words.ts';
 import { Button } from './writing.tsx';
@@ -21,8 +21,8 @@ export function useRound() {
   return round;
 }
 const away: Reach[] = ['sent', 'received', 'before'];
-// What waits for him now. While a pop-up is open it stays as it was when that opened, so that the number and the order
-// do not change under his hands.
+// What waits for him now. While a pop-up is open it stays as it was when that opened, so that the order
+// does not change under his hands.
 export function RoundProvider({ still, children }: { still: boolean; children: ReactNode }) {
   const { place, work } = useScreen();
   const reach = useReach();
@@ -75,36 +75,13 @@ export function useAsker() {
   };
 }
 
-// `number`: its place in the list, which also names it and who asked.
-export function WaitingRow({
-  question,
-  number,
-  onPress,
-}: {
-  question: Question;
-  number?: number;
-  onPress?: () => void;
-}) {
+export function WaitingRow({ question, onPress }: { question: Question; onPress?: () => void }) {
   const { place } = useScreen();
   const asker = useAsker()(question);
-  const own = place.kind === 'mine' && question.by === place.whose.id;
-  const listed = !!onPress;
-  return (
-    <Row
-      testID={`work-question-${question.id}`}
-      title={question.title ?? question.question ?? question.id}
-      bits={[listed && question.id, useWaitBit()(question), (listed || !own) && place.kind !== 'work' && asker]}
-      lead={
-        number && (
-          <Words bold tone="muted" style={{ width: 18, alignSelf: 'flex-start', fontVariant: ['tabular-nums'] }}>
-            {number}
-          </Words>
-        )
-      }
-      pop={{ kind: 'question', question }}
-      onPress={onPress}
-    />
-  );
+  const own = place.kind === 'work' || (place.kind === 'mine' && question.by === place.whose.id);
+  // The list of all that wait holds those of other work too.
+  const bits = [useWaitBit()(question), (onPress || !own) && asker];
+  return <QuestionRow question={question} bits={bits} onPress={onPress} />;
 }
 
 const few = 3;
@@ -139,11 +116,9 @@ export function AsksView() {
   const turnTo = useTurnTo();
   const { own, others, gone, sent } = useRound();
   const go = (question: Question) => turnTo({ kind: 'question', question });
-  const first = own.findIndex(row => !isAnswered(reachOf(row).reach));
-  const rows = (questions: Question[], numbered = true) =>
-    questions.map((row, index) => (
-      <WaitingRow key={row.key} question={row} number={numbered ? index + 1 : undefined} onPress={() => go(row)} />
-    ));
+  const first = own.find(row => !isAnswered(reachOf(row).reach));
+  const rows = (questions: Question[]) =>
+    questions.map(row => <WaitingRow key={row.key} question={row} onPress={() => go(row)} />);
   return (
     <PopView
       title={say('asksTitle')}
@@ -152,15 +127,10 @@ export function AsksView() {
         <>
           <Undo />
           <FootBar>
-            {first < 0 ? (
-              <Close />
+            {first ? (
+              <Button main testID="work-start" label={say('startAt', { id: first.id })} onPress={() => go(first)} />
             ) : (
-              <Button
-                main
-                testID="work-start"
-                label={say('startAt', { number: first + 1 })}
-                onPress={() => go(own[first])}
-              />
+              <Close />
             )}
           </FootBar>
         </>
@@ -172,8 +142,8 @@ export function AsksView() {
           {rows(others)}
         </Group>
       )}
-      {gone.length > 0 && <Group text={say('asksGone', { count: gone.length })}>{rows(gone, false)}</Group>}
-      {sent.length > 0 && <Group text={say('asksSent', { count: sent.length })}>{rows(sent, false)}</Group>}
+      {gone.length > 0 && <Group text={say('asksGone', { count: gone.length })}>{rows(gone)}</Group>}
+      {sent.length > 0 && <Group text={say('asksSent', { count: sent.length })}>{rows(sent)}</Group>}
     </PopView>
   );
 }
