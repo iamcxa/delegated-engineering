@@ -230,10 +230,13 @@ const sentHere = (state: Given['state'], more: Partial<Given> = {}): Given => ({
 test('words that never went out stand as unsent, to copy, beside the answer on record, and nothing can be sent', async () => {
   const noted = { choice: null, words: 'Light', by: agent, at: at(5) };
   const row = question({ waits: false, options: [], answer: noted });
-  for (const view of ['AskedView', 'WaitingView'] as const) {
+  for (const [view, told] of [
+    ['AskedView', 'otherNotSent'],
+    ['WaitingView', 'unsent'],
+  ] as const) {
     for (const state of ['closed', 'gone'] as const) {
       const shown = await popUpOf(view, row, sentHere(state));
-      for (const part of ['unsent', 'As dark as you can', 'work-copy', 'Light']) assert.ok(shown.includes(part), part);
+      for (const part of [told, 'As dark as you can', 'work-copy', 'Light']) assert.ok(shown.includes(part), part);
       for (const part of ['youSent', 'work-send', 'work-own-words']) assert.ok(!shown.includes(part), part);
     }
   }
@@ -243,7 +246,7 @@ test('words that never went out stand as unsent, to copy, beside the answer on r
     sentHere('closed', { said: 'Dark', choice: 'A', words: 'matt' }),
     'later',
   );
-  assert.ok(both.includes('Dark\nmatt\nlater'));
+  for (const part of ['Dark\nmatt\nlater', 'unsent']) assert.ok(both.includes(part), part);
   assert.ok(!(await popUpOf('AskedView', row, sentHere('sent'))).includes('unsent'));
 });
 
@@ -270,6 +273,23 @@ test('what did not arrive is called another answer where one that did, or may be
       [line],
       given?.state,
     );
+  }
+});
+
+test('the page of an answered question tells a lost answer from what he only began to write', async () => {
+  const answered = question({
+    waits: false,
+    options: [],
+    answer: { choice: null, words: 'Light', by: agent, at: at(5) },
+  });
+  const ended = question({ waits: false, options: [] });
+  for (const [row, lost, told] of [
+    [answered, true, 'otherNotSent'],
+    [answered, false, 'unsent'],
+    [ended, true, 'unsent'],
+  ] as const) {
+    const shown = await popUpOf('AskedView', row, undefined, 'Dark', undefined, lost);
+    assert.deepEqual([shown.includes(told), shown.includes('Dark')], [true, true]);
   }
 });
 

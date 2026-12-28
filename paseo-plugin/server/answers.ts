@@ -103,7 +103,9 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     again: (last: Row) => boolean = () => false,
     { press, still = () => true }: { press?: string; still?: () => boolean } = {},
   ) {
-    if (press && this.shut.has(press)) return { ...(await this.read()), refused: true };
+    // A press counts once: one that has its row already, also a failed one, comes in too late.
+    const late = this.shut.has(press ?? '') || this.file.given.some(row => press && row.press === press);
+    if (late) return { ...(await this.read()), refused: true };
     const row = this.rowOf(target, { said, choice, words, to }, 'held', press);
     const last = this.last(target);
     const going = last?.state === 'held' || last?.state === 'sending';

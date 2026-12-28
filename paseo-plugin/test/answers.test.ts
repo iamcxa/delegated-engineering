@@ -182,6 +182,25 @@ test('while the disk refuses, nothing goes out, a held answer comes back, and a 
   assert.deepEqual((await new Answers(path, async () => 'sent').read()).drafts, { [k]: words, other: 'half' });
 });
 
+test('a press he was told did not arrive goes nowhere when it comes in after a restart', async t => {
+  let sent = 0;
+  const deliver: Deliver = async () => {
+    sent++;
+    return 'sent';
+  };
+  const { answers, path } = await answersAt(t, deliver);
+  const lost: Answer = { said: words, choice: null, words: null, to: null };
+  await answers.look('one', { ...lost, key: target.key, asked: target.asked });
+  await answers.lose('one', target, lost);
+  answers.stop();
+  const later = new Answers(path, deliver);
+  t.after(() => later.stop());
+  const { refused, given } = await later.give(target, lost, undefined, { press: 'one' });
+  t.mock.timers.tick(holdFor);
+  assert.deepEqual([refused, given.map(({ state }) => state), sent], [true, ['failed'], 0]);
+  assert.equal((await later.give(target, lost, undefined, { press: 'two' })).refused, false);
+});
+
 test('a panel that has stopped takes no answer and no draft, and nothing goes out', async t => {
   let sent = 0;
   const { answers } = await answersAt(t, async () => {

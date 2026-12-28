@@ -65,15 +65,17 @@ const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\
 export function Unsent({ question, held }: { question: Question; held?: Given }) {
   const { say } = useScreen();
   const { reach } = useReach()(question);
+  const { draftOf, lostOf } = useAnswering();
   // What failed stands in his draft again.
-  const draft = useAnswering().draftOf(question);
-  const text = [held && textIn(held), draft !== held?.said && draft !== held?.words && draft]
-    .filter(Boolean)
-    .join('\n');
+  const draft = draftOf(question);
+  const begun = draft !== held?.said && draft !== held?.words && draft;
+  const text = [held && textIn(held), begun].filter(Boolean).join('\n');
   if (!text.trim() || isUnknown(reach)) return null;
+  // Whether it is all of an answer that did not arrive, beside another one.
+  const other = (held ? !begun : lostOf(question)) && (question.answer || (!held && isAnswered(reach)));
   return (
     <View testID="work-unsent">
-      <Status text={say('unsent')} loud>
+      <Status text={say(other ? 'otherNotSent' : 'unsent')} loud>
         <Copy text={text} />
       </Status>
       <Words>{text}</Words>

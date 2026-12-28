@@ -117,7 +117,7 @@ test('a question whose answer did not arrive says so in its row, also beside an 
   const answer = { choice: null, words: 'Dark', by: agent, at: at(5) };
   for (const [reach, question, missed] of [
     ['failed', row, 'missedRow'],
-    ['before', { ...row, waits: false, answer }, 'otherMissedRow'],
+    ['before', { ...row, waits: false, answer }, 'otherNotSent'],
   ] as const) {
     const shown = await rowsOf([question], everywhere, { reach });
     assert.ok(shown('AskedRow', { question }).includes(missed), reach);

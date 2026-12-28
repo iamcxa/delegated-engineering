@@ -37,7 +37,7 @@ export function AskedRow({ question, among, rows = [] }: { question: Question; a
       bits={[
         twice && asker,
         file && { text: say('attachedOpen'), tone: 'success' },
-        said !== undefined && missed && { text: say('otherMissedRow'), tone: 'danger' },
+        said !== undefined && missed && { text: say('otherNotSent'), tone: 'danger' },
         said === undefined ? waits : say('youSaid', { answer: said.split('\n')[0] }),
       ]}
       pop={{ kind: 'question', question, among }}
