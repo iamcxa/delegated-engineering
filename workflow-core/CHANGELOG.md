@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/iamcxa/delegated-engineering/compare/workflow-editor-v0.4.0...workflow-editor-v0.4.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **flow:** the editor package's types list the comment refusal ([#410](https://github.com/iamcxa/delegated-engineering/issues/410)) ([17316c3](https://github.com/iamcxa/delegated-engineering/commit/17316c331a9698bc013749e5a8ca06a4210b331e))
+
 ## [0.4.0](https://github.com/iamcxa/delegated-engineering/compare/workflow-editor-v0.3.0...workflow-editor-v0.4.0) (2026-12-26)
 
 

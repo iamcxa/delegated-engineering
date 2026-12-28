@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.0](https://github.com/iamcxa/delegated-engineering/compare/v0.16.0...v0.17.0) (2026-12-28)
+
+
+### Features
+
+* **paseo-plugin:** the DE panel starts with what waits for the Captain and goes on by itself ([#416](https://github.com/iamcxa/delegated-engineering/issues/416)) ([4b09284](https://github.com/iamcxa/delegated-engineering/commit/4b092845a14b5a86be0c87bef11d0fa4729b9788))
+* **product-map:** a timeline that shows the goals, bets and ideas of the map ([#414](https://github.com/iamcxa/delegated-engineering/issues/414)) ([6c53eab](https://github.com/iamcxa/delegated-engineering/commit/6c53eab9a5afbb62067f1abe48d0744fb002591c))
+* **product-map:** record goals, bets, ideas and trades in the map file ([#413](https://github.com/iamcxa/delegated-engineering/issues/413)) ([773608d](https://github.com/iamcxa/delegated-engineering/commit/773608dd1cd56b56737eb24c65ec3787c1c3a8bd))
+* **product-map:** the whiteboard shows a goal, its bets and one bet's pieces together ([#415](https://github.com/iamcxa/delegated-engineering/issues/415)) ([8d41d13](https://github.com/iamcxa/delegated-engineering/commit/8d41d137726df4a2e11175a5b98fd32a16a827fb))
+* remove four automatic checks ([#411](https://github.com/iamcxa/delegated-engineering/issues/411)) ([0ccdad0](https://github.com/iamcxa/delegated-engineering/commit/0ccdad01565e6a5cffe05e7e28a049d1f800ff03))
+
+
+### Bug Fixes
+
+* **flow:** the editor package's types list the comment refusal ([#410](https://github.com/iamcxa/delegated-engineering/issues/410)) ([17316c3](https://github.com/iamcxa/delegated-engineering/commit/17316c331a9698bc013749e5a8ca06a4210b331e))
+* **paseo-plugin:** show a question's own number wherever the DE panel shows it ([#409](https://github.com/iamcxa/delegated-engineering/issues/409)) ([9f8f3e3](https://github.com/iamcxa/delegated-engineering/commit/9f8f3e3bcd2fb1f2b2af55345330ebf5b5996623))
+
 ## [0.16.0](https://github.com/iamcxa/delegated-engineering/compare/v0.15.0...v0.16.0) (2026-12-27)
 
 
