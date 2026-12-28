@@ -21,7 +21,7 @@ export function LevelHeading({ editor, board, children }: { editor: Editor; boar
  if (!view) return children
  return <div className="ia-canvas-scene" style={{ left: view.at.x, top: view.at.y, transform: `scale(${view.zoom})` }}>
   <div className="level-heading-row" style={{ width: view.width }}><span className="level-heading" data-worked={view.worked || undefined} data-testid={`product-map.level-${view.kind}`}>
-   {view.kind === 'star' ? mt('level.goals') : view.kind === 'outcome' ? mt('level.bets') : mt('level.inside', { name: view.name, n: view.n })}
-  </span>{children}</div>
+   {view.kind === 'star' ? mt('level.goals') : view.kind === 'outcome' ? mt('level.bets') : view.name}
+  </span>{view.kind !== 'star' && view.kind !== 'outcome' && <span className="level-count">{mt('level.inside', { n: view.n })}</span>}{children}</div>
  </div>
 }

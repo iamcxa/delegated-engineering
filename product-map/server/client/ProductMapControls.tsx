@@ -37,7 +37,7 @@ import {
  type TLShape,
  type TLShapeId,
 } from 'tldraw'
-import { normalizeCardType, type BatchSettings } from '../../lib/product-map.mjs'
+import { MINDMAP_CARD_X, normalizeCardType, type BatchSettings } from '../../lib/product-map.mjs'
 import { cardTypeLabel, LANGUAGE_OPTIONS, normalizeLocale, type LabelKey } from '../../lib/product-map-labels.mjs'
 import { AccountDialog, useNativeAccountSession } from './NativeAccount'
 import type { MenuAction } from './ProductMapDetail'
@@ -160,7 +160,8 @@ export function useSelectionContainsNote() {
 }
 
 export function normalView(editor: Editor) {
- const rawBounds = levelsBounds(editor) ?? editor.getCurrentPageBounds()
+ // The first column of an empty map stands where its first card will.
+ const rawBounds = levelsBounds(editor) ?? editor.getCurrentPageBounds() ?? (levelsOf(editor).levels().length ? new Box(MINDMAP_CARD_X, 0, 1, 1) : undefined)
  if (!rawBounds) return
  const hasFrames = levelsOf(editor).levels().length > 0 || Boolean(editor.getContainer().closest('.product-map-canvas')?.querySelector('.ia-frame'))
  const minX = hasFrames ? rawBounds.x : Math.min(rawBounds.x, 0)

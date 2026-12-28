@@ -375,7 +375,8 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .column-line { position: absolute; display: flex; align-items: center; height: 22px; font: 400 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); white-space: nowrap; }
 .column-line button { padding: 0; border: 0; background: none; color: var(--ia-accent); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
 .product-map-canvas[data-opening] :is(.tl-shapes, .ia-canvas-scene) { visibility: hidden; }
-.level-heading-row { position: absolute; left: 0; bottom: 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.level-heading-row { position: absolute; left: 0; bottom: 8px; display: flex; align-items: flex-end; gap: 8px; }
+.level-count { flex: none; font: 400 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); border-bottom: 2px solid transparent; white-space: nowrap; }
 .level-heading {
  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
  font: 600 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); border-bottom: 2px solid transparent;
@@ -395,6 +396,7 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  font: 600 11px/15px system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--ia-muted);
 }
 .ia-canvas-title {
+ flex: none;
  font: 600 14px/20px system-ui, -apple-system, sans-serif;
  color: var(--ia-ink);
  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
@@ -935,4 +937,4 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .map-status-summary .map-status-ring { inset: 0; width: 40px; height: 28px; }
 .map-legend-status { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 
-.beside-columns { flex: none; width: max-content; min-height: 0; padding: 0; font: 400 12px/18px system-ui, -apple-system, sans-serif; pointer-events: auto; color: var(--ia-accent); text-decoration: underline; text-underline-offset: 3px; }
+.beside-columns { flex: none; margin-left: auto; width: max-content; min-height: 0; padding: 0; font: 400 12px/18px system-ui, -apple-system, sans-serif; pointer-events: auto; color: var(--ia-accent); text-decoration: underline; text-underline-offset: 3px; }
