@@ -46,7 +46,9 @@ export function PopView({
   const { stood } = useContext(FrameContext);
   // What he pressed went with the pop-up before this one, so the keyboard goes on from the title.
   useEffect(() => {
-    if (stood?.current) top.current?.focus();
+    // Without a scroll: a phone's sheet is still on its way up, and would be pushed too high.
+    const title = top.current as { focus: (how: { preventScroll: boolean }) => void } | null;
+    if (stood?.current) title?.focus({ preventScroll: true });
   }, [stood]);
   return (
     <>
