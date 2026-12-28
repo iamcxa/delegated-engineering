@@ -1,5 +1,5 @@
 import { atom, Box, computed, react, unsafe__withoutCapture, type Editor, type TLPageId, type TLShapeId, type VecLike } from 'tldraw'
-import { MINDMAP_CARD_WIDTH, MINDMAP_CARD_X, pageId, PROJECT_FRAME_WIDTH, projectedNoteMeta } from '../../lib/product-map.mjs'
+import { MINDMAP_CARD_WIDTH, MINDMAP_CARD_X, pageId, PROJECT_FRAME_WIDTH, projectedNoteMeta, star } from '../../lib/product-map.mjs'
 
 // Goals, bets and pieces stand on one board, yet each level keeps a page of its own with the drawings made on it.
 // The canvas works on one page at a time; the other levels of the way are drawn beside it, and a press moves the work to the level pressed.
@@ -7,7 +7,6 @@ import { MINDMAP_CARD_WIDTH, MINDMAP_CARD_X, pageId, PROJECT_FRAME_WIDTH, projec
 export type Level = { page: TLPageId; x: number; start: number }
 
 const GAP = 110
-const NEAR = 20
 
 function make(editor: Editor) {
  const way = atom<TLPageId[]>('levels of the way', [])
@@ -18,18 +17,16 @@ function make(editor: Editor) {
  })
  const width = (page: TLPageId) => {
   const [left, right] = staged(page) ? [0, PROJECT_FRAME_WIDTH] : [MINDMAP_CARD_X, MINDMAP_CARD_X + MINDMAP_CARD_WIDTH]
-  const drawings = editor.getSortedChildIdsForParent(page).filter(id => isDrawing(editor, id)).map(id => editor.getShapePageBounds(id)?.maxX ?? 0)
-  return { page, left, right, drawn: Math.max(0, ...drawings) }
+  return { page, left, right }
  }
  const widths = computed('level widths', () => way.get().filter(page => editor.getPage(page)).map(width), {
   isEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
  })
  const laid = computed<Level[]>('levels laid', () => {
   let start = 0
-  return widths.get().map(({ page, left, right, drawn }) => {
+  return widths.get().map(({ page, left, right }) => {
    const level = { page, x: start - left, start }
-   // Only a drawing from the time when each level had the board to itself reaches this far; the next column makes room for it.
-   start += (drawn < right + GAP ? right + GAP : drawn + NEAR) - left
+   start += right + GAP - left
    return level
   })
  })
@@ -41,8 +38,12 @@ function make(editor: Editor) {
   const pages = new Set(levels().map(level => level.page))
   if (!pages.delete(editor.getCurrentPageId())) return own
   const everywhere: typeof own = (editor as any).getUnorderedRenderingShapes(false)
+  // A frame is a sheet: that of one column goes under the cards of all of them.
+  const sheet = editor.options.maxShapesPerPage
+  const under = ({ shape }: (typeof own)[number]) => [shape, ...editor.getShapeAncestors(shape)].some(({ type }) => type === 'frame')
   // Sorted by id as tldraw does it: a shape whose element moves in the document loads again.
-  return [...own, ...everywhere.filter(({ shape }) => pages.has(editor.getAncestorPageId(shape)!))].sort((a, b) => a.id > b.id ? 1 : -1)
+  return [...own, ...everywhere.filter(({ shape }) => pages.has(editor.getAncestorPageId(shape)!))]
+   .map(entry => under(entry) ? { ...entry, index: entry.index - sheet } : entry).sort((a, b) => a.id > b.id ? 1 : -1)
  })
  editor.getRenderingShapes = () => drawn.get()
  // The first column is where the board begins: when a column widens, the board stands still and the page worked on moves.
@@ -52,7 +53,7 @@ function make(editor: Editor) {
   shown.set(next)
   if (from && to) carryCamera(editor, from, to)
  }
- return { way, laid, shown, levels, lay }
+ return { way, laid, shown, levels, lay, touched: atom<ReadonlySet<TLShapeId>>('drawings in his hand', new Set()) }
 }
 
 // Never a step of the history: an undo would bring back where the board stood, too.
@@ -79,7 +80,7 @@ export function levelShift(editor: Editor, page: TLPageId) {
 
 export function levelsBounds(editor: Editor) {
  const boxes = levelsOf(editor).levels().flatMap(({ page }) => editor.getSortedChildIdsForParent(page).flatMap(id => {
-  const bounds = editor.getShapePageBounds(id)
+  const bounds = editor.isShapeHidden(id) ? undefined : editor.getShapePageBounds(id)
   return bounds ? [bounds.clone().translate({ x: levelShift(editor, page), y: 0 })] : []
  }))
  return boxes.length ? Box.Common(boxes) : undefined
@@ -92,9 +93,9 @@ export function levelAt(editor: Editor, point: VecLike): TLPageId | undefined {
  if (!worked) return
  const hit = [worked, ...levels.filter(level => level !== worked)].find(({ page }) => {
   const here = { x: point.x - levelShift(editor, page), y: point.y }
-  return editor.getSortedChildIdsForParent(page).some(id => editor.isPointInShape(id, here, { hitInside: !isDrawing(editor, id), margin: 4 }))
+  return editor.getSortedChildIdsForParent(page).some(id => !editor.isShapeHidden(id) && editor.isPointInShape(id, here, { hitInside: !isDrawing(editor, id), margin: 4 }))
  })
- return (hit ?? levels.filter(({ start }) => point.x + worked.x >= start - NEAR).at(-1) ?? levels[0]).page
+ return (hit ?? levels.filter(({ start }) => point.x + worked.x >= start).at(-1) ?? levels[0]).page
 }
 
 // Another way through the levels, and the level to work on; the board does not move.
@@ -132,31 +133,91 @@ export function workOn(editor: Editor, page: TLPageId) {
  editor.setCurrentPage(page)
 }
 
+// What the arrows of a drawing hold on to outside of it: a card, or another drawing of the same page.
+function heldBy(editor: Editor, id: TLShapeId) {
+ const inside = editor.getShapeAndDescendantIds([id])
+ return [...inside].flatMap(part => editor.getBindingsFromShape(part, 'arrow')).filter(({ toId }) => !inside.has(toId))
+  .map(({ toId }) => [toId, ...editor.getShapeAncestors(toId).map(shape => shape.id).reverse()].at(-1)!)
+}
+
+// Before the levels stood together, a drawing could lie anywhere beside the cards of its board. One that reaches into the next column
+// is not drawn between the columns, where it would lie over other cards; the column says that it is there, and shows it on its own board.
+export function isBesideColumns(editor: Editor, id: TLShapeId, seen = new Set<TLShapeId>()): boolean {
+ const { levels, touched } = levelsOf(editor)
+ const at = levels().findIndex(level => level.page === editor.getShape(id)?.parentId)
+ if (at < 0 || at === levels().length - 1 || !isDrawing(editor, id) || touched.get().has(id) || seen.has(id)) return false
+ seen.add(id)
+ const held = heldBy(editor, id)
+ if (held.length) return held.some(other => isBesideColumns(editor, other, seen))
+ return (editor.getShapePageBounds(id)?.maxX ?? 0) + levels()[at].x >= levels()[at + 1].start
+}
+export const besideColumns = (editor: Editor, page: TLPageId) => editor.getSortedChildIdsForParent(page).filter(id => isBesideColumns(editor, id))
+
 // A drawing belongs to the last column it touches, so it leaves the board, and returns, together with the cards it stands beside.
-export function settleDrawings(editor: Editor, ids: TLShapeId[]) {
- const levels = levelsOf(editor).levels()
- const worked = levels.find(level => level.page === editor.getCurrentPageId())
- if (!worked) return
- const selected = editor.getSelectedShapeIds(), moved = new Map<TLShapeId, TLPageId>()
- for (const id of ids) {
-  const shape = editor.getShape(id)
-  if (!shape || shape.parentId !== worked.page || !isDrawing(editor, id)) continue
-  const right: number = editor.getShapePageBounds(id)!.maxX + worked.x
-  const owner: Level = levels.filter(({ start }) => right >= start).at(-1) ?? worked
-  if (owner === worked) continue
-  editor.run(() => {
-   editor.deleteBindings(editor.getBindingsInvolvingShape(id))
-   editor.store.update(id, record => ({ ...record, parentId: owner.page, x: record.x + worked.x - owner.x, index: editor.getHighestIndexForParent(owner.page) }))
-  })
-  moved.set(id, owner.page)
+// An arrow belongs to what it holds on to: to the card, however far it reaches, or to the last of its drawings.
+// Returns where each drawing came from, for the case that its new page is taken away.
+export function settleDrawings(editor: Editor, ids: Iterable<TLShapeId>) {
+ const { levels, laid } = levelsOf(editor)
+ const worked = levels().find(level => level.page === editor.getCurrentPageId())
+ const from = new Map<TLShapeId, { page: TLPageId; x: number }>()
+ if (!worked) return from
+ // The columns he saw, as far as they still exist: somebody may have taken one away while he drew.
+ const now = laid.get().map(level => level.page)
+ const there = levels().filter(({ page }) => now.includes(page) && editor.getPage(page))
+ const movable = (id: TLShapeId) => editor.getShape(id)?.parentId === worked.page && [...editor.getShapeAndDescendantIds([id])].every(part => isDrawing(editor, part))
+ const owner = (id: TLShapeId, seen = new Set<TLShapeId>()): Level => {
+  if (seen.has(id) || !movable(id)) return worked
+  seen.add(id)
+  const held = heldBy(editor, id)
+  if (held.some(other => !isDrawing(editor, other))) return worked
+  if (held.length && editor.getShape(id)!.type === 'arrow') return held.map(other => owner(other, seen)).sort((a, b) => a.start - b.start).at(-1)!
+  const right = editor.getShapePageBounds(id)!.maxX + worked.x
+  return there.filter(({ start }) => right >= start).at(-1) ?? worked
  }
- // What he has just drawn or moved stays selected, and the work goes with it.
- const follow = moved.get(selected[0])
- if (follow && selected.every(id => moved.get(id) === follow)) editor.setCurrentPage(follow).setSelectedShapes(selected)
+ const drawings = new Set([...ids].flatMap(id => [id, ...editor.getBindingsToShape(id, 'arrow').map(({ fromId }) => fromId)]).filter(movable))
+ const going = new Map<Level, TLShapeId[]>()
+ for (const id of drawings) {
+  const to = owner(id)
+  if (to !== worked) going.set(to, [...going.get(to) ?? [], id])
+ }
+ if (!going.size) return from
+ const selected = editor.getSelectedShapeIds()
+ // All of it is one step of the history: tldraw moves whole drawings and keeps every tie between those that go together.
+ editor.run(() => {
+  for (const [to, moved] of going) {
+   for (const id of moved) from.set(id, { page: worked.page, x: to.x - worked.x })
+   editor.setCurrentPage(worked.page)
+   editor.moveShapesToPage(moved, to.page)
+   editor.updateShapes(moved.map(id => ({ id, type: editor.getShape(id)!.type, x: editor.getShape(id)!.x + worked.x - to.x })))
+  }
+  // What he has just drawn or moved stays selected, and the work goes with it.
+  const [first] = [...going].filter(([, moved]) => selected.length > 0 && selected.every(id => moved.includes(id)))
+  editor.setCurrentPage(first ? first[0].page : worked.page)
+  editor.setSelectedShapes(first ? selected : selected.filter(id => !from.has(id)))
+ }, { ignoreShapeLock: true })
+ return from
+}
+
+// Tells of an undo or a redo that did something to a drawing which is not drawn between the columns.
+export function onReplayBeside(editor: Editor, show: (page: TLPageId) => void) {
+ let page: TLPageId | undefined
+ const look = (id: TLShapeId) => {
+  if (page || !(editor as any).isReplayingHistory() || !isBesideColumns(editor, id)) return
+  page = editor.getShape(id)!.parentId as TLPageId
+  queueMicrotask(() => { show(page!); page = undefined })
+ }
+ const { sideEffects } = editor
+ const stops = [
+  sideEffects.registerAfterCreateHandler('shape', ({ id }) => look(id)),
+  sideEffects.registerBeforeChangeHandler('shape', (prev, next) => { look(prev.id); return next }),
+  sideEffects.registerAfterChangeHandler('shape', (_prev, { id }) => look(id)),
+  sideEffects.registerBeforeDeleteHandler('shape', ({ id }) => look(id)),
+ ]
+ return () => stops.forEach(stop => stop())
 }
 
 export function joinLevels(editor: Editor) {
- const { laid, shown, levels, lay } = levelsOf(editor)
+ const { laid, shown, levels, lay, touched } = levelsOf(editor)
  const container = editor.getContainer()
  // Each page has a camera of its own: whatever changes the page, a press or an undo, the board stays where it is on the screen.
  const stopPage = editor.sideEffects.registerAfterChangeHandler('instance', (prev, next) => {
@@ -165,11 +226,11 @@ export function joinLevels(editor: Editor) {
   if (from && to) carryCamera(editor, from, to)
  })
  let pressed = false
- const touched = new Set<TLShapeId>()
+ const cameFrom = new Map<TLShapeId, { page: TLPageId; x: number }>()
  // The columns stand still under his hand, and a drawing finds its owner by the columns he saw while he made it.
  const stopLayout = react('lay the levels', () => {
   const next = laid.get()
-  if (!pressed && !touched.size) unsafe__withoutCapture(() => lay(next))
+  if (!pressed && !unsafe__withoutCapture(() => touched.get().size)) unsafe__withoutCapture(() => lay(next))
  })
  let waiting = 0
  const settle = () => {
@@ -177,18 +238,31 @@ export function joinLevels(editor: Editor) {
   // After the canvas is through with the event: a stroke ends, and its history closes, in the same turn.
   waiting = window.setTimeout(() => {
    const editing = editor.getEditingShapeId()
-   settleDrawings(editor, [...touched].filter(id => id !== editing))
-   touched.clear()
-   if (editing) touched.add(editing)
+   const camera = editor.getCamera(), before = levelOf(editor, editor.getCurrentPageId())
+   const moved = settleDrawings(editor, [...touched.get()].filter(id => id !== editing))
+   for (const [id, place] of moved) cameFrom.set(id, place)
+   const after = levelOf(editor, editor.getCurrentPageId())
+   // tldraw brings what it moved into the middle of the screen; here it has not moved for his eyes.
+   if (moved.size && before && after) for (const { page, x } of levels()) if (editor.getPage(page)) editor.run(() => editor.store.put([{ ...camera, id: `camera:${page}`, x: camera.x + x - before.x } as never]), { history: 'ignore' })
+   touched.set(new Set(editing ? [editing] : []))
    if (!pressed) lay()
   })
  }
  const touch = (id: TLShapeId) => {
   // An undo puts a drawing back where it was, and with whom.
   if (!levels().length || !isDrawing(editor, id) || (editor as any).isReplayingHistory()) return
-  touched.add(id)
+  touched.set(new Set([...touched.get(), id]))
   if (!pressed) settle()
  }
+ // The page a drawing has just gone to can be taken away by somebody who did not see it there: it goes back to where it was.
+ const stopDelete = editor.sideEffects.registerAfterDeleteHandler('page', ({ id: page }) => queueMicrotask(() => {
+  for (const shape of editor.store.allRecords()) {
+   if (shape.typeName !== 'shape' || shape.parentId !== page || !isDrawing(editor, shape.id)) continue
+   const back = cameFrom.get(shape.id)
+   const home = back && editor.getPage(back.page) ? back : { page: pageId(star) as TLPageId, x: 0 }
+   editor.run(() => editor.store.update(shape.id, record => ({ ...record, parentId: home.page, x: (record as typeof shape).x + home.x })), { history: 'ignore' })
+  }
+ }))
  const stopCreate = editor.sideEffects.registerAfterCreateHandler('shape', (shape, source) => { if (source === 'user') touch(shape.id) })
  const stopChange = editor.sideEffects.registerAfterChangeHandler('shape', (_prev, next, source) => { if (source === 'user') touch(next.id) })
  const stopEditing = editor.sideEffects.registerAfterChangeHandler('instance_page_state', (prev, next) => { if (prev.editingShapeId && !next.editingShapeId) touch(prev.editingShapeId) })
@@ -211,6 +285,7 @@ export function joinLevels(editor: Editor) {
   stopPage()
   stopLayout()
   shown.set([])
+  stopDelete()
   stopCreate()
   stopChange()
   stopEditing()

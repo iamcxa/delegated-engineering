@@ -53,3 +53,35 @@ test('an arrow key leaves a card in its place and moves a drawing', async () => 
   assert.equal(editor.getShape(id('goal-a')).x, x)
   assert.equal(editor.getShape('shape:note').x, 610)
 })
+
+test('a frame drawn round a card, and a group with one, leave the card on its board; the frame lies under it', async () => {
+  const { editor } = await board()
+  const { parentId } = editor.getShape(id('goal-a'))
+  editor.createShape({ id: 'shape:frame', type: 'frame', x: 200, y: -20, props: { w: 400, h: 200 } })
+  editor.reparentShapes([id('goal-a')], 'shape:frame')
+  assert.equal(editor.getShape(id('goal-a')).parentId, parentId)
+  assert.ok(editor.getShape('shape:frame').index < editor.getShape(id('goal-a')).index)
+  editor.createShape({ id: 'shape:note', type: 'geo', x: 600, y: 0, props: { w: 50, h: 50 } })
+  editor.groupShapes([id('goal-a'), 'shape:note'])
+  assert.equal(editor.getShape(id('goal-a')).parentId, parentId)
+})
+
+test('a card that stands off its place is shown in it without a word to the others; one he dragged goes back for everybody', async () => {
+  const { editor, drag } = await board()
+  const { layCards } = await import('../server/client/cards.ts')
+  editor.store.mergeRemoteChanges(() => editor.store.put([{ ...editor.getShape(id('goal-b')), y: 777 }]))
+  const sent = []
+  editor.store.listen(({ changes }) => sent.push(...Object.keys(changes.updated)), { source: 'user', scope: 'document' })
+  layCards(editor, [{ id: id('goal-b'), type: 'note', x: 220, y: 160 }])
+  await wait(20)
+  assert.equal(editor.getShape(id('goal-b')).y, 160)
+  assert.deepEqual(sent, [])
+  editor.setCurrentTool('hand')
+  editor.updateShape({ id: id('goal-c'), type: 'note', y: 500 })
+  editor.setCurrentTool('select')
+  await wait(20)
+  sent.length = 0
+  layCards(editor, [{ id: id('goal-c'), type: 'note', x: 220, y: 320 }])
+  await wait(20)
+  assert.deepEqual(sent, [id('goal-c')])
+})

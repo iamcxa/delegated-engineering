@@ -168,7 +168,8 @@ export function normalView(editor: Editor) {
  const { width, height } = editor.getViewportScreenBounds()
  const compact = width < 640
  const left = compact ? 12 : 24
- const top = compact ? 64 : 72
+ // The way to the drawings beside a column stands above its cards.
+ const top = compact ? 64 : levelsOf(editor).levels().length ? 104 : 72
  const bottomReserve = compact ? 144 : 84
  const zoom = compact
   ? Math.min(0.75, Math.max(0.65, (height - top - bottomReserve) / bounds.h))

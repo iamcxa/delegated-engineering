@@ -14,9 +14,16 @@ const model = {
 const GOALS = pageId(star), BETS = pageId('goal-a'), OTHER_BETS = pageId('goal-b'), PIECES = pageId('bet-a')
 const card = (board, id) => shapeId(placementId(board, id))
 
+// What this screen sends to the others and to the saved room.
+function writes(editor) {
+  const seen = []
+  editor.store.listen(({ changes }) => seen.push(...[changes.added, changes.updated, changes.removed].flatMap(Object.keys)), { source: 'user', scope: 'document' })
+  return seen
+}
+
 async function board() {
-  const { editor, container } = await testEditor()
   const levels = await import('../server/client/levels.ts')
+  const { editor, container } = await testEditor({ getShapeVisibility: (shape, canvas) => levels.isBesideColumns(canvas, shape.id) ? 'hidden' : 'inherit' })
   const { way } = levels.levelsOf(editor)
   editor.store.mergeRemoteChanges(() => editor.store.put(project(model, new Map())))
   const stop = levels.joinLevels(editor)
@@ -26,13 +33,14 @@ async function board() {
   // Where a point of a page stands on the screen now.
   const seen = (page, point) => { const at = editor.pageToScreen({ x: point.x + levels.levelShift(editor, page), y: point.y }); return [Math.round(at.x), Math.round(at.y)] }
   // One stroke of the hand: it starts where the point of the page stands on the screen.
-  const stroke = async (page, from, to, id) => {
+  const stroke = async (page, from, to, id, during = () => {}, type = 'geo') => {
     const [clientX, clientY] = seen(page, from)
     container.listeners.get('pointerdown')({ target: container, button: 0, clientX, clientY })
     editor.markHistoryStoppingPoint()
     const start = editor.screenToPage({ x: clientX, y: clientY })
-    editor.createShape({ id, type: 'geo', x: start.x, y: start.y, props: { w: to.x - from.x, h: to.y - from.y } })
+    editor.createShape({ id, type, x: start.x, y: start.y, props: { w: to.x - from.x, h: to.y - from.y } })
     editor.select(id)
+    await during()
     window.dispatchEvent(new Event('pointerup'))
     await wait(5)
   }
@@ -57,25 +65,41 @@ test('the goals, the bets of the goal and the pieces of the bet are drawn togeth
   assert.deepEqual(drawn().filter((id) => !page.includes(`data-shape-id="${id}"`)), [])
 })
 
-test('drawings from before stay where they were saved, and the next column makes room for a wide one', async () => {
-  const { editor, levels, x } = await board()
+test('a drawing from before that lies beside the columns is counted, not laid over them, and nothing is written', async () => {
+  const { editor, levels, x, drawn } = await board()
   const usual = x(BETS)
-  editor.store.mergeRemoteChanges(() => editor.createShape({ id: 'shape:old', type: 'geo', parentId: GOALS, x: 1200, y: 40, props: { w: 100, h: 50 } }))
-  const saved = JSON.stringify(editor.getShape('shape:old'))
-  assert.ok(x(GOALS) + 1300 < x(BETS) + 220, 'the bets stand under the old drawing')
-  levels.takeWay(editor, [GOALS, OTHER_BETS], OTHER_BETS)
-  levels.takeWay(editor, [GOALS, BETS, PIECES], GOALS)
-  await wait(5)
-  assert.equal(JSON.stringify(editor.getShape('shape:old')), saved)
-  editor.markHistoryStoppingPoint()
-  editor.updateShape({ id: 'shape:old', type: 'geo', x: 500 })
-  await wait(5)
-  editor.undo()
-  await wait(5)
-  assert.equal(JSON.stringify(editor.getShape('shape:old')), saved, 'the undo gave the drawing to another column')
-  editor.deleteShapes(['shape:old'])
-  await wait(5)
+  editor.store.mergeRemoteChanges(() => editor.createShapes([
+    { id: 'shape:wide', type: 'geo', parentId: GOALS, x: 1200, y: 40, props: { w: 100, h: 50 } },
+    { id: 'shape:near', type: 'geo', parentId: GOALS, x: 440, y: 40, props: { w: 20, h: 20 } },
+  ]))
+  const saved = JSON.stringify([editor.getShape('shape:wide'), editor.getShape('shape:near')])
+  const written = writes(editor)
   assert.equal(x(BETS), usual)
+  assert.deepEqual([drawn().includes('shape:wide'), drawn().includes('shape:near')], [false, true])
+  assert.deepEqual(levels.besideColumns(editor, GOALS), ['shape:wide'])
+  levels.takeWay(editor, [GOALS, OTHER_BETS], OTHER_BETS)
+  // The board of the goals alone shows all of it.
+  levels.takeWay(editor, [], GOALS)
+  assert.ok(drawn().includes('shape:wide'))
+  await wait(30)
+  assert.equal(JSON.stringify([editor.getShape('shape:wide'), editor.getShape('shape:near')]), saved)
+  assert.deepEqual(written, [])
+  editor.updateShape({ id: 'shape:near', type: 'geo', y: 50 })
+  await wait(30)
+  assert.deepEqual(written, ['shape:near'])
+})
+
+test('an undo of what he did to a drawing beside the columns asks for the board where it can be seen', async () => {
+  const { editor, levels } = await board()
+  const asked = []
+  levels.onReplayBeside(editor, (page) => asked.push(page))
+  levels.takeWay(editor, [], GOALS)
+  editor.markHistoryStoppingPoint()
+  editor.createShape({ id: 'shape:wide', type: 'geo', x: 1200, y: 40, props: { w: 100, h: 50 } })
+  levels.takeWay(editor, [GOALS, BETS, PIECES], GOALS)
+  editor.undo()
+  await wait(1)
+  assert.deepEqual(asked, [GOALS])
 })
 
 test('a press works on the column under it, and undo goes back through the columns, while the board stands still', async () => {
@@ -115,19 +139,62 @@ test('a drawing belongs to the last column it touches: it goes with those cards 
   assert.equal(editor.getShape('shape:across'), undefined)
 })
 
-test('an arrow tied to a goal lets go of it when it reaches into the bets, and stays where it was drawn', async () => {
-  const { editor, stroke, seen } = await board()
-  await stroke(GOALS, { x: 430, y: 20 }, { x: 440, y: 30 }, 'shape:near')
-  editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 420, y: 60 }, end: { x: 470, y: 60 } } })
-  editor.createBinding({ type: 'arrow', fromId: 'shape:arrow', toId: card(star, 'goal-a'), props: { terminal: 'start', normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: true, isPrecise: true } })
+const tie = (editor, arrow, terminal, toId) => editor.createBinding({ type: 'arrow', fromId: arrow, toId, props: { terminal, normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: true, isPrecise: true } })
+const ties = (editor, arrow) => editor.getBindingsFromShape(arrow, 'arrow').map(({ toId }) => toId).sort()
+
+test('an arrow tied to a goal stays with the goal however far it reaches, and stays in sight', async () => {
+  const { editor, drawn } = await board()
+  editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 420, y: 60 }, end: { x: 640, y: 60 } } })
+  tie(editor, 'shape:arrow', 'start', card(star, 'goal-a'))
   await wait(5)
-  assert.equal(editor.getBindingsFromShape('shape:arrow', 'arrow').length, 1)
-  const end = editor.getShapePageBounds('shape:arrow').maxX
-  editor.updateShape({ id: 'shape:arrow', type: 'arrow', props: { end: { x: 640, y: 60 } } })
-  const at = seen(GOALS, { x: editor.getShapePageBounds('shape:arrow').maxX, y: 0 })
-  assert.ok(end < 500)
+  assert.equal(editor.getShape('shape:arrow').parentId, GOALS)
+  assert.deepEqual(ties(editor, 'shape:arrow'), [card(star, 'goal-a')])
+  assert.ok(drawn().includes('shape:arrow'))
+})
+
+test('an arrow keeps its tie to a drawing that moves with it, and one step of the undo brings both back', async () => {
+  const { editor, seen } = await board()
+  editor.createShape({ id: 'shape:box', type: 'geo', x: 430, y: 20, props: { w: 40, h: 40 } })
+  editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 430, y: 150 }, end: { x: 450, y: 60 } } })
+  tie(editor, 'shape:arrow', 'end', 'shape:box')
   await wait(5)
-  assert.equal(editor.getShape('shape:arrow').parentId, BETS)
-  assert.equal(editor.getBindingsFromShape('shape:arrow', 'arrow').length, 0)
-  assert.deepEqual(seen(BETS, { x: editor.getShapePageBounds('shape:arrow').maxX, y: 0 }), at)
+  assert.equal(editor.getShape('shape:arrow').parentId, GOALS)
+  editor.markHistoryStoppingPoint()
+  editor.updateShape({ id: 'shape:box', type: 'geo', x: 600 })
+  const at = seen(GOALS, { x: 600, y: 20 })
+  await wait(5)
+  assert.deepEqual([editor.getShape('shape:box').parentId, editor.getShape('shape:arrow').parentId], [BETS, BETS])
+  assert.deepEqual(ties(editor, 'shape:arrow'), ['shape:box'])
+  assert.deepEqual(seen(BETS, editor.getShape('shape:box')), at)
+  editor.undo()
+  assert.deepEqual([editor.getShape('shape:box').parentId, editor.getShape('shape:arrow').parentId], [GOALS, GOALS])
+  assert.deepEqual(ties(editor, 'shape:arrow'), ['shape:box'])
+  editor.redo()
+  assert.deepEqual([editor.getShape('shape:box').parentId, ...ties(editor, 'shape:arrow')], [BETS, 'shape:box'])
+})
+
+test('a column that is taken away while he draws gets nothing, and one taken away just after gives it back', async () => {
+  const { editor, levels, stroke, drawn } = await board()
+  const gone = () => editor.store.mergeRemoteChanges(() => editor.store.remove([card('bet-a', 'piece-a'), PIECES]))
+  await stroke(BETS, { x: 430, y: 200 }, { x: 640, y: 230 }, 'shape:during', gone)
+  assert.equal(editor.getShape('shape:during').parentId, BETS)
+  assert.ok(drawn().includes('shape:during'))
+  levels.takeWay(editor, [GOALS, BETS], GOALS)
+  const from = { x: 400, y: 30 }
+  await stroke(GOALS, from, { x: 600, y: 60 }, 'shape:after')
+  assert.equal(editor.getShape('shape:after').parentId, BETS)
+  const free = editor.getSortedChildIdsForParent(BETS).filter((id) => id.startsWith('shape:product-'))
+  editor.store.mergeRemoteChanges(() => editor.store.remove([...free, BETS]))
+  await wait(5)
+  assert.deepEqual([editor.getShape('shape:after').parentId, editor.getShape('shape:after').x], [GOALS, from.x])
+  assert.deepEqual(editor.store.allRecords().filter((record) => record.typeName === 'shape' && !editor.getAncestorPageId(record)), [])
+})
+
+test('a frame round a goal that reaches into the bets goes with the bets, without the goal and not over it', async () => {
+  const { editor, stroke } = await board()
+  await stroke(GOALS, { x: 210, y: -10 }, { x: 640, y: 150 }, 'shape:frame', undefined, 'frame')
+  assert.equal(editor.getShape('shape:frame').parentId, BETS)
+  assert.equal(editor.getShape(card(star, 'goal-a')).parentId, GOALS)
+  const place = (id) => editor.getRenderingShapes().find((entry) => entry.id === id).index
+  for (const id of [card(star, 'goal-a'), card('goal-a', 'bet-a')]) assert.ok(place('shape:frame') < place(id))
 })

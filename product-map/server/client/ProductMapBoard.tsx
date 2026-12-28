@@ -32,8 +32,9 @@ import {
 } from './ProductMapDetail'
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
+import { BesideColumns } from './BesideColumns'
 import { guardCards } from './cards'
-import { joinLevels, levelsOf, showColumn, takeWay } from './levels'
+import { joinLevels, levelsOf, onReplayBeside, showColumn, takeWay } from './levels'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
 import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
 import './product-map.css'
@@ -67,7 +68,8 @@ type BoardPath = TLPageId[]
 const NARROW = '(max-width: 700px)'
 type Feedback = { kind: 'saving' | 'error' | 'pending' | 'saved'; text: string; code?: string }
 // `path` leads to the level to work on; `way` goes on from there, when a card further down is what he asked for.
-type Intent = { path: BoardPath; way?: BoardPath; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
+// `alone` shows the board of one level with everything on it.
+type Intent = { path: BoardPath; way?: BoardPath; alone?: boolean; history?: 'push' | 'replace' | 'none' } | { confirm: (allowed: boolean) => void }
 type DetailTarget = { id: TLShapeId; card: string; board: string; field?: string; nonce: number }
 type MenuTarget = { id: TLShapeId; x: number; y: number; boards: BoardPath; chain?: string[]; trigger?: HTMLElement | null }
 
@@ -95,10 +97,11 @@ function readHistory() {
  return Array.isArray(path) && path.length > 0 ? path as BoardPath : [root]
 }
 
+const readAlone = () => window.history.state?.productMapAlone === true
 const readWay = () => Array.isArray(window.history.state?.productMapWay) ? window.history.state.productMapWay as BoardPath : undefined
 
-function writeHistory(path: BoardPath, mode: 'push' | 'replace', way?: BoardPath) {
- window.history[mode === 'push' ? 'pushState' : 'replaceState']({ ...window.history.state, productMapTrail: path, productMapWay: way }, '')
+function writeHistory(path: BoardPath, mode: 'push' | 'replace', way?: BoardPath, alone = false) {
+ window.history[mode === 'push' ? 'pushState' : 'replaceState']({ ...window.history.state, productMapTrail: path, productMapWay: way, productMapAlone: alone }, '')
 }
 
 function hasRevision(editor: Editor, id: TLShapeId, saved: SavedRevision) {
@@ -297,6 +300,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   if (detailDirtyRef.current || isBusy || editor.isIn('select.translating')) return
   setDetail({ id: selection.id, card: meta.card, board: meta.board, nonce: ++detailNonce.current })
  }, [view, detail?.card, selection?.id, meta?.card, meta?.placement, meta?.board, isBusy, editor, setDetail])
+ // An undo reaches the drawings beside the columns as well: he sees what it did.
+ const openAlone = useRef((_page: TLPageId) => {})
+ openAlone.current = page => { const { way } = levelsOf(editor); request({ path: way.get().slice(0, way.get().indexOf(page) + 1), alone: true }) }
+ useEffect(() => onReplayBeside(editor, page => openAlone.current(page)), [editor])
  const target = useValue('selected card board', () => {
   const id = meta && pageId(meta.card) as TLPageId
   return id && editor.getPage(id) ? id : undefined
@@ -368,7 +375,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const boardId = id === root ? star : id.startsWith('page:product-') ? id.slice('page:product-'.length) : null
   const currentDetail = detailRef.current
   if (currentDetail) {
-   const shown = matchMedia(NARROW).matches ? [id] : [...next.path, ...next.way ?? []]
+   const shown = next.alone || matchMedia(NARROW).matches ? [id] : [...next.path, ...next.way ?? []]
    const stillOnBoard = shown.some(page => editor.getSortedChildIdsForParent(page).some(childId => {
     const info = projectedNoteMeta(editor.getShape(childId))
     return info?.placement && info.card === currentDetail.card
@@ -388,14 +395,17 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   moving.current = true
   editor.selectNone()
   const stood = levelsOf(editor).levels().length > 0
-  const way = matchMedia(NARROW).matches ? undefined : wayFrom(next.way ?? next.path)
+  const way = next.alone || matchMedia(NARROW).matches ? undefined : wayFrom(next.way ?? next.path)
   takeWay(editor, way ?? [], id)
   moving.current = false
   pathRef.current = next.path
   setPath(next.path)
-  if (next.history !== 'none') writeHistory(next.path, next.history ?? 'push', way)
+  if (next.history !== 'none') writeHistory(next.path, next.history ?? 'push', way, next.alone)
   if (boardId) syncProjectFrames(editor, boardId)
-  if (!way || !stood) normalView(editor)
+  const all = next.alone ? editor.getCurrentPageBounds() : undefined
+  // He asked for the drawings on this board: all of it is in view.
+  if (all) editor.zoomToBounds(all, { targetZoom: Math.min(1, ...[[editor.getViewportScreenBounds().w, all.w], [editor.getViewportScreenBounds().h, all.h]].map(([room, size]) => (room - 200) / size)) })
+  else if (!way || !stood) normalView(editor)
   else showColumn(editor, way[Math.min(next.path.length, way.length - 1)])
  }, [editor, setDetail, wayFrom])
 
@@ -439,7 +449,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  useLayoutEffect(() => {
   const currentPath = readHistory().filter(id => editor.getPage(id))
-  perform({ path: currentPath.length ? currentPath : [root], way: readWay(), history: 'replace' })
+  perform({ path: currentPath.length ? currentPath : [root], way: readWay(), alone: readAlone(), history: 'replace' })
   const stopPage = editor.sideEffects.registerBeforeChangeHandler('instance', (prev, next) => {
    if (moving.current || prev.currentPageId === next.currentPageId) return next
    const { way } = levelsOf(editor)
@@ -469,9 +479,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     return
    }
    const next = readHistory(), way = readWay()
-   if (next.at(-1) === pathRef.current.at(-1) && (way ?? []).join() === levelsOf(editor).way.get().join()) return
+   if (next.at(-1) === pathRef.current.at(-1) && readAlone() === (!levelsOf(editor).levels().length && !matchMedia(NARROW).matches) && (way ?? []).join() === levelsOf(editor).way.get().join()) return
    if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) writeHistory(pathRef.current, 'push')
-   request({ path: next, way, history: busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current ? 'replace' : 'none' })
+   request({ path: next, way, alone: readAlone(), history: busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current ? 'replace' : 'none' })
   }
   function beforeUnload(event: BeforeUnloadEvent) {
    if (busy.current || committedMapRef.current.size > 0 || detailDirtyRef.current) event.preventDefault()
@@ -1697,6 +1707,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  return <MapLocaleProvider locale={userLocale}>
   {canvasRoot && createPortal(<MapLocaleProvider locale={userLocale}>
    {(levels.length ? levels.map(cardOfPage) : [board]).map(level => <Fragment key={level}>
+    {level && <BesideColumns editor={editor} board={level} open={alone => request({ path: levels.length ? levels.slice(0, levels.findIndex(id => cardOfPage(id) === level) + 1) : path, alone })} />}
     <ProductMapMindMap
      editor={editor}
      board={level}

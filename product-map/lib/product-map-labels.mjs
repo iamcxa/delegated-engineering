@@ -428,6 +428,8 @@ export const LABELS = {
   'time.noBets': { 'zh-TW': '還沒有賭注', en: 'No bet yet' },
   'time.bet': { 'zh-TW': '賭注：{name}', en: 'Bet: {name}' },
   'time.until': { 'zh-TW': '到 {day}，沒做完也停', en: 'Until {day}, then it stops' },
+  'level.beside': { 'zh-TW': '旁邊還畫了 {n} 個東西', en: 'Drawings beside it: {n}' },
+  'level.back': { 'zh-TW': '回到目標、賭注和項目', en: 'Back to outcomes, bets and pieces' },
   'time.noEnd': { 'zh-TW': '沒說到哪天', en: 'No end day' },
   'time.left': { 'zh-TW': '還剩 {n} 天', en: 'Days left: {n}' },
   'time.lastDay': { 'zh-TW': '今天最後一天', en: 'Last day' },

@@ -907,3 +907,5 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .map-status-summary { display: inline-block; position: relative; width: 40px; height: 28px; }
 .map-status-summary .map-status-ring { inset: 0; width: 40px; height: 28px; }
 .map-legend-status { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+
+.beside-columns { position: absolute; left: 0; bottom: 6px; width: max-content; pointer-events: auto; color: var(--ia-accent); text-decoration: underline; text-underline-offset: 3px; }
