@@ -160,7 +160,7 @@ function took({ started, ended, estimate, state }: Step, work: Work, say: Say) {
     state !== 'unfinished' &&
     say(isOver(state) ? 'tookAll' : 'tookSoFar', { used: lasted(started, ended ?? work.at, say) });
   const none = ['queued', 'todo', 'unfinished'].includes(state) ? undefined : say('noTime');
-  return [used ?? none, guess].filter(Boolean).join('，');
+  return [used ?? none, guess].filter(Boolean).join(say('comma'));
 }
 
 // Where the step's card is among the stages of its workflow: those behind it, where it is, and what comes.

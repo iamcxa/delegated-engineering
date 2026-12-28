@@ -104,6 +104,8 @@ function Turn({ word, args, to, testID }: { word: Word; args?: Record<string, st
   );
 }
 
+// Longer words, or a narrow phone, take a second line.
+const line = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
 export type Beside = { before?: Pop; after?: Pop };
 // The way to the one before and after it, and at the right the one thing to do here. `list`: the way to all of them.
 export function FootBar({
@@ -120,16 +122,17 @@ export function FootBar({
   const { say } = useScreen();
   const args = unit && { unit: say(unit) };
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: -10 }}>
-      {args && beside && (
-        <>
-          <Turn testID="work-turn-before" word="turnBefore" args={args} to={beside.before} />
-          <Turn testID="work-turn-after" word="turnAfter" args={args} to={beside.after} />
-        </>
-      )}
-      {list && <Turn testID="work-turn-list" word="turnList" to={list} />}
-      <View style={{ flex: 1 }} />
-      {children}
+    <View style={{ ...line, justifyContent: 'space-between', gap: 6 }}>
+      <View style={{ ...line, flexGrow: 1, gap: 6, marginLeft: -10 }}>
+        {args && beside && (
+          <>
+            <Turn testID="work-turn-before" word="turnBefore" args={args} to={beside.before} />
+            <Turn testID="work-turn-after" word="turnAfter" args={args} to={beside.after} />
+          </>
+        )}
+        {list && <Turn testID="work-turn-list" word="turnList" to={list} />}
+      </View>
+      <View style={{ marginLeft: 'auto' }}>{children}</View>
     </View>
   );
 }
