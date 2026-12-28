@@ -398,8 +398,9 @@ test('a taken bet says which pieces came, went or were renamed since that day wi
   assert.equal(since(), undefined)
 })
 
-const run = (file, service, ...args) => new Promise((done) => {
-  const child = spawn(process.execPath, [join(root, 'cli/blueprint.mjs'), '--map', file, '--service', service, ...args], { env: { ...process.env, HOME: join(dir, 'home') } })
+const run = (file, service, ...args) => runWith({}, file, service, ...args)
+const runWith = (env, file, service, ...args) => new Promise((done) => {
+  const child = spawn(process.execPath, [join(root, 'cli/blueprint.mjs'), '--map', file, '--service', service, ...args], { env: { ...process.env, HOME: join(dir, 'home'), ...env } })
   let text = ''
   child.stdout.on('data', (chunk) => { text += chunk })
   child.on('close', (code) => done({ code, out: JSON.parse(text) }))
@@ -511,25 +512,88 @@ test('the page cannot leave a taken bet without its days, and the service links 
   assert.deepEqual(card(live.file, 'bet').bet.changes.at(-1).from, ['goal'])
 })
 
+// Stands between the command and the running test service: `identity` answers for it, `older` hides what a service of an earlier version does not know, and `meanwhile` runs after the write and before its answer.
+async function between({ identity = live.file, older = false, meanwhile = async () => {} } = {}) {
+  const relay = createServer((request, response) => {
+    let text = ''
+    request.on('data', (chunk) => { text += chunk }).on('end', async () => {
+      if (request.url.endsWith('/identity')) return response.end(JSON.stringify({ file: identity }))
+      const { host, connection, ...headers } = request.headers
+      if (older) delete headers['x-blueprint-map']
+      const answer = await fetch(`${live.service}${request.url}`, { method: request.method, headers, ...(text ? { body: text } : {}) })
+      const body = await answer.json()
+      if (older) delete body.kept
+      if (request.url.endsWith('/record')) await meanwhile()
+      response.writeHead(answer.status).end(JSON.stringify(body))
+    })
+  })
+  await new Promise((done) => relay.listen(0, '127.0.0.1', done))
+  after(() => relay.close())
+  return `http://127.0.0.1:${relay.address().port}`
+}
+const revisionOn = (id) => String(card(live.file, id).revision ?? 0)
+const stands = (text, ...more) => ['edit', '--card', 'goal', '--stands', text, '--source', 'chat 5', ...more, '--revision', revisionOn('goal'), '--apply']
+
+test('no write reaches the map of a canvas that took the address after the command asked whose it is', async () => {
+  const file = join(dir, 'named.json')
+  writeFileSync(file, readFileSync(live.file))
+  const service = await between({ identity: file })
+  const [stood, drawn] = [readFileSync(file, 'utf8'), JSON.stringify(await records())]
+  for (const args of [
+    stands('Six loans'),
+    ['edit', '--card', 'star', '--add-rule', 'No cards', '--revision', String(read(file).product?.revision ?? 0), '--apply'],
+    ['idea', '--words', 'Lend maps', '--place', 'chat 5', '--key', 'maps', '--apply'],
+    ['trade', '--bet', 'later', '--out', 'move', '--revision', revisionOn('later'), '--apply'],
+    ['edit', '--card', 'scan', '--text', 'Scan a card', '--revision', revisionOn('scan'), '--apply'],
+    ['add', '--parent', 'bet', '--text', 'Print a card', '--key', 'print', '--apply'],
+    ['depend', 'scan', 'move'],
+    ['view', 'tree'],
+  ]) {
+    const { code, out } = await run(file, service, ...args)
+    assert.equal(code, 1, JSON.stringify([args, out]))
+    assert.deepEqual([readFileSync(file, 'utf8') === stood, readFileSync(live.file, 'utf8') === stood], [true, true], args.join(' '))
+  }
+  assert.equal(JSON.stringify(await records()), drawn)
+})
+
+test('a write that was kept is believed though the field changed again before the answer, or the day did', async () => {
+  const day = join(dir, 'tomorrow')
+  const clock = `import { existsSync } from 'node:fs'; const Real = Date; globalThis.Date = class extends Real { constructor(...given) { given.length ? super(...given) : super(Real.now() + (existsSync(${JSON.stringify(day)}) ? 864e5 : 0)) } }`
+  const later = async () => { assert.equal((await post('record', { change: { kind: 'card', card: 'goal', revision: Number(revisionOn('goal')), set: { stands: 'Later', source: 'chat 6' } } })).status, 200) }
+  for (const older of [false, true]) {
+    const again = await run(live.file, await between({ older, meanwhile: later }), ...stands('Six loans'))
+    assert.equal(again.code, 0, JSON.stringify([older, again.out]))
+    const midnight = await runWith({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(clock)}` }, live.file, await between({ older, meanwhile: async () => writeFileSync(day, '') }), ...stands('Seven loans'))
+    rmSync(day)
+    assert.equal(midnight.code, 0, JSON.stringify([older, midnight.out]))
+  }
+})
+
 test('a canvas of an older version that leaves a field out is not believed', async () => {
   const file = newMap('older-canvas')
   change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
   let leavesOut = true
+  let meanwhile = () => {}
   const canvas = createServer((request, response) => {
     let text = ''
     request.on('data', (chunk) => { text += chunk }).on('end', () => {
       if (request.url.endsWith('/identity')) return response.end(JSON.stringify({ file }))
       const { change: asked } = JSON.parse(text)
       if (leavesOut) delete asked.set.about
-      response.end(JSON.stringify(change(file, asked)))
+      const answer = change(file, asked)
+      meanwhile()
+      response.end(JSON.stringify(answer))
     })
   })
   await new Promise((done) => canvas.listen(0, '127.0.0.1', done))
   after(() => canvas.close())
   const say = (revision, ...more) => run(file, `http://127.0.0.1:${canvas.address().port}`, 'idea', '--idea', 'idea-a', '--about', 'bet', ...more, '--revision', String(revision), '--apply')
   assert.equal((await say(0, '--hours', '3')).code, 1)
+  meanwhile = () => change(file, { kind: 'idea', idea: 'idea-a', set: { hours: 5 } })
+  assert.equal((await say(1, '--hours', '4')).code, 1)
+  meanwhile = () => {}
   leavesOut = false
-  assert.equal((await say(1)).code, 0)
+  assert.equal((await say(3)).code, 0)
 })
 
 test('a flag the record does not know is refused, not left out', () => {

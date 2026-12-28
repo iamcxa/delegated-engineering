@@ -7,7 +7,7 @@ type Open = (bet: string, opener: HTMLElement) => void
 // Everything that waits for him, before the rest of the page.
 export function GoalsYours({ yours, cards, mt, onOpen, onCards }: { yours: Yours[]; cards: number; mt: Words; onOpen: Open; onCards: () => void }) {
  if (!yours.length && !cards) return null
- const text = (item: Yours) => item.kind === 'over' ? mt('time.yourOver', { name: item.bet.text, day: monthDay(item.day) })
+ const text = (item: Yours) => item.kind === 'over' ? item.bet.time_up ? mt('time.yourOverSaid', { name: item.bet.text, day: monthDay(item.day), text: item.bet.time_up }) : mt('time.yourOver', { name: item.bet.text, day: monthDay(item.day) })
   : item.kind === 'trade' ? mt('time.yourTrade', { name: item.bet.text, trade: tradeLines(item.trade, mt).join(' ') })
    : mt('time.yourWait', { name: item.name, day: monthDay(item.day) })
  return <section className="gt-yours" aria-label={mt('time.yours')} data-testid="goals-timeline.yours">
@@ -29,9 +29,10 @@ function IdeaLine({ idea, record, mt, onOpen }: { idea: Idea; record: GoalsRecor
  return <li className="gt-idea" data-idea={idea.id}>
   {idea.words.length > LONG ? <details><summary>{idea.words}</summary></details> : <p>{idea.words}</p>}
   <small>
+   <span data-cost={idea.cost !== 'not counted' || undefined}><CostOf cost={idea.cost} mt={mt} /></span>
    {became.state === 'bet' ? <button type="button" className="gt-link" data-open-bet={became.bet} onClick={event => onOpen(became.bet, event.currentTarget)}>{mt('idea.wentBet', { day: monthDay(became.day), name: bet(became.bet) })}</button>
     : became.state === 'dropped' ? <span>{mt('idea.dropped', { day: monthDay(became.day) })}</span>
-     : <><span data-cost={idea.cost !== 'not counted' || undefined}><CostOf cost={idea.cost} mt={mt} /></span>{about && <span className="gt-about" title={about}>{about}</span>}</>}
+     : about && <span className="gt-about" title={about}>{about}</span>}
    {asked.map(item => <button key={item.id} type="button" className="gt-link" data-open-bet={item.id} onClick={event => onOpen(item.id, event.currentTarget)}>{mt('idea.asked', { name: item.text })}</button>)}
    {/^https?:\/\//.test(idea.place) ? <a href={idea.place} target="_blank" rel="noreferrer">{monthDay(idea.day)}</a> : <span>{mt('time.stands', { day: monthDay(idea.day), source: idea.place })}</span>}
   </small>

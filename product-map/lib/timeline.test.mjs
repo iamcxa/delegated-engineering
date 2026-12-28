@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
+import { validateProductMap } from './product-map.mjs'
 import { readRecord, timeline } from './timeline.mjs'
 
 const made = (bets, extra = {}) => ({
@@ -99,4 +100,27 @@ test('an idea is placed by what it is for and by what runs, and never guessed', 
   const { ideas: groups, gone } = at(model, '2030-03-01')
   assert.deepEqual(groups.map(({ place, ideas: held }) => [place, held.map(({ id }) => id).join('')]), [['into', 'a'], ['bet', 'bc'], ['goal', 'def'], ['unsaid', 'gh']])
   assert.deepEqual(gone.map(({ id }) => id), ['x'])
+})
+
+test('every map the check accepts is drawn, and only a bet with a day of its own stands on the days', () => {
+  const days = [undefined, '2030-02-20', '2030-03-01', '2030-03-20']
+  for (const day of days) for (const start of days) for (const end of days) for (const state of [null, 'done']) {
+    const model = made({ shelf: { state, ...(day ? { bet: { taken: { day, by: 'terminal' } } } : {}), ...(start || end ? { plan: { ...(start ? { start } : {}), ...(end ? { target_day: end } : {}) } } : {}) } })
+    try { validateProductMap(model) } catch { continue }
+    const { days: shown, running, other } = at(model, '2030-03-01')
+    const [{ bars, others }] = [...running, ...other]
+    assert.equal(bars.length + others.length, 1)
+    assert.equal(bars.length, day && (start || end) && !state ? 1 : 0, JSON.stringify([day, start, end, state]))
+    for (const bar of bars) assert.ok(shown[bar.from] && shown[bar.to] && bar.start, JSON.stringify([day, start, end]))
+    if (day && !start && !end && !state) assert.equal(others[0].state, 'taken')
+  }
+})
+
+test('a goal says its day, and a card waits for his word only when an agent reports it done and nobody else is waited for', () => {
+  const model = made({ shelf: {} }, { cards: [
+    { id: 'reported', text: 'reported', state: 'agent-observed' }, { id: 'printer', text: 'printer', state: 'agent-observed', waits: { for: 'the printer', since: '2030-02-27' } }, { id: 'waiting', text: 'waiting', state: 'waiting' },
+  ], placements: [['shelf', 'reported'], ['shelf', 'printer'], ['shelf', 'waiting']] })
+  assert.deepEqual([readRecord(model).toConfirm, readRecord(model).goals[0].day], [1, null])
+  model.cards[0].plan = { target_day: '2036-03-14' }
+  assert.equal(readRecord(model).goals[0].day, '2036-03-14')
 })

@@ -7,8 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
-import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
-import { applyChange, ideaOf, keepAgreed, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
+import { MAP_HEADER, mapHome, mapName, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { applyChange, heldBy, ideaOf, keepAgreed, notKept, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
@@ -453,12 +453,12 @@ const cardIdOf = (parent, key) => {
   return `card-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
-async function call(service, action, body) {
+async function post(service, action, body, headers) {
   let response
   try {
     response = await fetch(`${service}/product-map-api/${action}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
       redirect: 'manual',
@@ -480,6 +480,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
   let flags
   let map
+  const named = () => ({ [MAP_HEADER]: mapName(mapFile) })
+  const call = (service, action, body) => post(service, action, body, named())
   function serviceOf() {
     const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
     let url
@@ -711,7 +713,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     for (const { name, asset, bytes } of absent) {
       let uploaded
       try {
-        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream', 'If-None-Match': '*' }, body: bytes, signal: AbortSignal.timeout(15000) })
+        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream', 'If-None-Match': '*', ...named() }, body: bytes, signal: AbortSignal.timeout(15000) })
       } catch { uploaded = undefined }
       if (uploaded?.status === 412) {
         let held
@@ -722,7 +724,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
     }
     const patch = async (body) => {
-      try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
+      try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...named() }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
     }
     let restore
     let written
@@ -730,14 +732,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       try { previous = await getDoc(base) } catch { throw new Refusal(`The canvas did not return its document before the file was written. The canvas was not changed; uploaded files ${input} carries may stay on it, unused.`, cmd('import', inFlag)) }
       restore = async () => {
         try {
-          const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+          const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...named() }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
           return back.ok
         } catch { return false }
       }
       try {
         written = await fetch(`${base}/doc?room=${room}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...named() },
           body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: tlschema.serialize() } }),
           signal: AbortSignal.timeout(15000),
         })
@@ -876,7 +878,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         try {
           const response = await fetch(`${base}/doc?room=${room}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...named() },
             body: JSON.stringify({ put: [{ ...record, meta: { ...record.meta, blueprintView: { ...blueprintView, at: new Date().toISOString() } } }] }),
             signal: AbortSignal.timeout(15000),
           })
@@ -1159,17 +1161,28 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       }
     }
     const base = await connect(command, identity, command_.replace(serviceFlag, ''))
+    const sent = today()
     const result = await call(base, 'record', { change, by })
     if (result.down || (!result.ok && !(result.status < 500 && typeof result.body?.code === 'string'))) {
       throw new Refusal(`The Blueprint service at ${base} ${result.down ? 'did not answer' : `answered ${result.status}`}, so the change may or may not be written. Check with the command in next before running this command again.`, look)
     }
     if (!result.ok) throw refused(Object.assign(new Error(result.body.error), { code: result.body.code }))
     const written = readProductMap(mapFile)
-    // A canvas started before this version leaves out a field it does not know and still answers that it wrote.
+    // A canvas started before this version leaves out a field it does not know and still answers that it wrote. It also does not answer what it kept, so then the file is read.
     if (change.set) {
-      const held = change.kind === 'idea' ? ideaOf(written, change.idea) : written.cards.find((item) => item.id === change.card)
-      if (!held || !attempt(structuredClone(written), by, { ...change, words: undefined, revision: held.revision ?? 0 }).unchanged) {
-        throw new Refusal(`The canvas at ${base} answered, but the map file does not hold the whole change: that canvas runs an older version. Stop it and start it again, then look at what is written with the command in next before running this command again.`, look)
+      const held = result.body.kept ?? heldBy(written, change)
+      const before = heldBy(map.model, change)
+      const lost = [...new Set([sent, today()])].map((day) => {
+        const model = structuredClone(map.model)
+        applyChange(model, change, by, day)
+        const wanted = heldBy(model, change)
+        return { fields: notKept(before, wanted, held), later: held?.revision > wanted.revision }
+      }).sort((a, b) => a.fields.length - b.fields.length)[0]
+      if (lost.fields.length) {
+        const fields = lost.fields.join(', ')
+        throw new Refusal(result.body.kept ? `The canvas at ${base} answered that it did not keep the whole change: ${fields}. Look at what is written with the command in next before running this command again.`
+          : lost.later ? `The canvas at ${base} answered, but somebody wrote again since and the map file shows ${fields} as before, so this command cannot tell whether the change was kept. A canvas of an older version leaves out a field it does not know. Look at what is written with the command in next before running this command again.`
+            : `The canvas at ${base} answered, but the map file does not hold the whole change (${fields}): that canvas runs an older version, or another map's canvas took the address. Stop it and start it again, then look at what is written with the command in next before running this command again.`, look)
       }
     }
     return done(result.body, written)

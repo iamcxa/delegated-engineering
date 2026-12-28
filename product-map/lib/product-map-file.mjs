@@ -6,6 +6,10 @@ import { pathToFileURL } from 'node:url'
 import { keepAgreed } from './goals.mjs'
 import { convertLegacyModelInMemory, importBoard, schemaDocumentation, schemaVersion, validateProductMap, withHierarchy } from './product-map.mjs'
 
+// The map file a request is meant for, sent by the command with every request, so that a canvas of another map refuses it instead of writing.
+export const MAP_HEADER = 'x-blueprint-map'
+export const mapName = (file) => { try { return encodeURIComponent(realpathSync(file)) } catch { return encodeURIComponent(resolve(file)) } }
+
 export function mapHome(file) {
   return join(homedir(), '.cache', 'starmap', createHash('sha256').update(realpathSync(file)).digest('hex').slice(0, 16))
 }

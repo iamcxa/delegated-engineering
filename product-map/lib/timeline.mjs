@@ -30,11 +30,13 @@ export function readRecord(model) {
     }
   }
   const goals = under(star, 'outcome').map(({ id, text }) => ({
-    id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), reached: null, stands: null, agreed: null, run: null, ...readGoals(model, id).goal,
+    id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), day: cards.get(id).plan?.target_day ?? cards.get(id).plan?.end ?? null, reached: null, stands: null, agreed: null, run: null, ...readGoals(model, id).goal,
     blockers: blockersOf(id), bets: under(id, 'bet').map((bet) => bet.id),
   }))
   const bets = [...new Map(goals.flatMap((goal) => under(goal.id, 'bet')).map((bet) => [bet.id, bet])).values()].map(readBet)
-  return { rules: model.product?.rules ?? [], goals, bets, ideas: (model.ideas ?? []).map(readIdea) }
+  // Done as an agent reports it, and only his word is missing: a card that waits for somebody else is not for him.
+  const toConfirm = model.cards.filter(({ id, state, waits }) => state === 'agent-observed' && !piecesOf(model, id).length && (!waits || waits.for === 'owner')).length
+  return { rules: model.product?.rules ?? [], goals, bets, ideas: (model.ideas ?? []).map(readIdea), toConfirm }
 }
 
 const DAY = 864e5
@@ -45,11 +47,13 @@ const LONGEST = 42
 const dayNumber = (day) => Date.parse(`${day}T00:00:00Z`) / DAY
 const dayText = (number) => new Date(number * DAY).toISOString().slice(0, 10)
 
+const startOf = (bet) => bet.start ?? (bet.end && bet.end < bet.taken.day ? bet.end : bet.taken.day)
+
 function stateOf(bet, now) {
   if (!bet.taken) return bet.status === 'done' ? 'done' : 'open'
   if (bet.status === 'done') return 'done'
   if (bet.end && dayNumber(bet.end) < now) return 'over'
-  return dayNumber(bet.start ?? bet.taken.day) > now ? 'next' : 'running'
+  return dayNumber(startOf(bet)) > now ? 'next' : 'running'
 }
 
 // Where everything stands on `today`: days are counted from the first day shown, and a bar without `from` lies outside the days shown.
@@ -57,13 +61,15 @@ export function timeline(record, today) {
   const now = dayNumber(today)
   const bets = new Map(record.bets.map((bet) => [bet.id, { bet, state: stateOf(bet, now) }]))
   const live = ({ bet, state }) => Boolean(bet.taken) && state !== 'done'
+  // Only a bet that says a day of its own has a place on the days.
+  const drawn = (item) => live(item) && Boolean(item.bet.start || item.bet.end)
   const runs = (goal) => goal.run === 'running' || (goal.run !== 'aside' && goal.bets.some((id) => live(bets.get(id))))
   const running = record.goals.filter(runs)
   const span = (bet) => {
-    const start = dayNumber(bet.start ?? bet.taken.day)
+    const start = dayNumber(startOf(bet))
     return { start, end: Math.max(start, bet.end ? dayNumber(bet.end) : now) }
   }
-  const spans = running.flatMap((goal) => goal.bets.map((id) => bets.get(id)).filter(live).map(({ bet }) => span(bet)))
+  const spans = running.flatMap((goal) => goal.bets.map((id) => bets.get(id)).filter(drawn).map(({ bet }) => span(bet)))
   const first = Math.max(now - FURTHEST_BACK, Math.min(now - BEFORE, ...spans.map(({ start }) => start)))
   const last = Math.min(first + LONGEST - 1, Math.max(now + AFTER, ...spans.map(({ end }) => end + 1)))
   const cut = (start, end) => end < first || start > last ? {} : { from: Math.max(start, first) - first, to: Math.min(end, last) - first }
@@ -71,15 +77,15 @@ export function timeline(record, today) {
     const mine = goal.bets.map((id) => bets.get(id))
     return {
       goal,
-      bars: mine.filter(live).map(({ bet, state }) => {
+      bars: mine.filter(drawn).map(({ bet, state }) => {
         const { start, end } = span(bet)
         return {
-          bet, state, ...cut(start, end), before: start < first, after: end > last,
+          bet, state, start: startOf(bet), ...cut(start, end), before: start < first, after: end > last,
           left: bet.end ? dayNumber(bet.end) - now : null,
           stuck: (state === 'running' || state === 'over') && (bet.blockers.length > 0 || Boolean(bet.waits && bet.waits.for !== 'owner')),
         }
       }),
-      others: mine.filter((item) => !live(item)),
+      others: mine.filter((item) => !drawn(item)).map((item) => live(item) ? { ...item, state: 'taken' } : item),
     }
   }
   // The oldest first; a goal set aside asks nothing.

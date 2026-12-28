@@ -347,12 +347,25 @@ export function seenBy(model, change) {
   return trade ? termsOf(model, trade) : undefined
 }
 
-export function applyChange(model, change, by) {
+export function applyChange(model, change, by, day = today()) {
   if (!Object.hasOwn(CHANGES, change?.kind ?? '')) refuse('Unknown kind of change.')
   for (const value of [change.day, ...['day', 'start', 'end', 'since', 'taken', 'agreed'].map((name) => change.set?.[name])]) {
     if (value !== undefined && value !== null && !validDay(value)) refuse(`${value} is not a day written as YYYY-MM-DD.`)
   }
-  return CHANGES[change.kind](model, change, { day: today(), by: by ?? 'agent' })
+  return CHANGES[change.kind](model, change, { day, by: by ?? 'agent' })
+}
+
+// The part of the map a change is written on.
+export const heldBy = (model, change) => change.kind === 'product' ? model.product : change.kind === 'idea' ? ideaOf(model, change.idea) : cardOf(model, change.card ?? change.bet)
+
+// Every value of a card or an idea by its place, so that two versions can be compared field by field.
+const leaves = (held) => new Map(Object.entries(held ?? {}).flatMap(([name, value]) => name === 'revision' ? [] : object(value) ? Object.entries(value).map(([key, part]) => [`${name}.${key}`, part]) : [[name, value]]))
+
+// The fields a change was to alter, from `before` to `wanted`, that `held` does not show. In a version somebody wrote later, a field that holds a third value was kept first and then changed.
+export function notKept(before, wanted, held) {
+  const [was, asked, now] = [before, wanted, held].map(leaves)
+  const later = held && held.revision > wanted.revision
+  return [...new Set([...was.keys(), ...asked.keys()])].filter((name) => !same(was.get(name), asked.get(name)) && !same(now.get(name), asked.get(name)) && !(later && !same(now.get(name), was.get(name))))
 }
 
 const readTrade = (model, trade) => ({

@@ -14,13 +14,13 @@ export function tradeLines(trade: Trade, mt: Words) {
 
 const GAP = 6
 
-type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<HTMLElement | null>; opener: HTMLElement; onClose: () => void; children: ReactNode }
+type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<HTMLElement | null>; opener: HTMLElement; under?: string; onClose: () => void; children: ReactNode }
 
 // What a bet says, beside the thing pressed and never over it, nor over the list of what waits for him. It only reads.
-export function GoalsBet({ bet, goals, mt, main, opener, onClose, children }: Props) {
+export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, children }: Props) {
  const box = useRef<HTMLDivElement>(null)
  // A bar that grows or shrinks takes its name in or puts it out, so the thing pressed may be gone.
- const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`.gt-row [data-open-bet="${CSS.escape(bet.id)}"]`)
+ const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`${under ? `[data-goal="${CSS.escape(under)}"]` : '.gt-row'} [data-open-bet="${CSS.escape(bet.id)}"]`)
  const place = () => {
   const from = anchor()
   if (!box.current || !main.current || !from) return
@@ -28,11 +28,13 @@ export function GoalsBet({ bet, goals, mt, main, opener, onClose, children }: Pr
   const row = (from.closest('.gt-yours') ?? from.closest('[data-bet], li') ?? from).getBoundingClientRect()
   const head = main.current.querySelector('.gt-head')?.getBoundingClientRect().bottom ?? frame.top
   const [above, below] = [row.top - head - GAP * 2, frame.bottom - row.bottom - GAP * 2]
+  const read = box.current.scrollTop
   box.current.style.maxHeight = 'none'
   const wanted = box.current.offsetHeight
   const under = wanted <= below || below >= above
   const height = Math.min(wanted, Math.max(under ? below : above, 200))
   box.current.style.maxHeight = `${height}px`
+  box.current.scrollTop = read
   box.current.style.top = `${(under ? row.bottom + GAP : row.top - GAP - height) - frame.top + main.current.scrollTop}px`
   box.current.style.left = `${Math.max(24, Math.min(from.getBoundingClientRect().left - frame.left, main.current.clientWidth - box.current.offsetWidth - 24))}px`
  }
