@@ -599,7 +599,7 @@ export function ProductMapMilestoneFrames({
   {tlCanvasEl && (ghostSlotEl || parent) && createPortal(
    <div className="ia-canvas-scene ia-canvas-underlay" style={{ left, top, transform: `scale(${zoom})` }}>
     {parent && <svg className="ia-mindmap-branches" width="1" height="1" aria-hidden="true">
-     {frames.map(frame => <path key={frame.id} className="ia-mindmap-branch" d={branch(parent, { x: frame.x, y: frame.y + FRAME_PAD_TOP / 2 })} />)}
+     {frames.map(frame => <path key={frame.id} className="ia-mindmap-branch" data-way="true" d={branch(parent, { x: frame.x, y: frame.y + FRAME_PAD_TOP / 2 })} />)}
     </svg>}
     {ghostSlotEl}
    </div>,
@@ -757,10 +757,12 @@ export function ProductMapMindMap({
   }
 
   const { x, y } = editor.pageToViewport({ x: levelShift(editor, pageId(board) as TLPageId), y: 0 })
+  const way = levelsOf(editor).way.get()
   return {
    boardTitle,
    boardCardType,
    items,
+   chosen: items.find(item => way.includes(pageId(item.card) as TLPageId))?.card,
    column,
    places: [...items.map(({ id, slot }) => ({ id, x: MINDMAP_CARD_X, y: slot })), ...column.folded.map(({ id, slot }) => ({ id, x: MINDMAP_CARD_X, y: slot })), ...board === star ? unplacedPlaces(editor) : []],
    left: x,
@@ -855,7 +857,7 @@ export function ProductMapMindMap({
  ])
 
  if (!projection || !board) return null
- const { boardTitle, boardCardType, items, column, left, top, zoom, nativeDrag, together, parent, space } = projection
+ const { boardTitle, boardCardType, items, chosen, column, left, top, zoom, nativeDrag, together, parent, space } = projection
  const rootY = 16
  const rootAnchorX = parent?.x ?? MINDMAP_ROOT_WIDTH
  const rootAnchorY = parent?.y ?? rootY + 34
@@ -889,6 +891,7 @@ export function ProductMapMindMap({
       key={item.id}
       d={d}
       className="ia-mindmap-branch"
+      data-way={together && (!chosen || chosen === item.card) ? 'true' : undefined}
       data-dragging={isDragged ? 'true' : undefined}
       data-sticky={isDragged && nativeDrag?.sticky ? 'true' : undefined}
       data-out-of-bounds={isDragged && nativeDrag?.outOfBounds ? 'true' : undefined}

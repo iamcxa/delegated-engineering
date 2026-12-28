@@ -449,6 +449,7 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .ia-mindmap-branch {
  fill: none; stroke: var(--ia-line); stroke-width: 2px;
 }
+.ia-mindmap-branch[data-way="true"] { stroke: color-mix(in oklab, var(--ia-ink) 55%, var(--ia-panel)); }
 .ia-mindmap-branch[data-dragging="true"] {
  stroke: var(--ia-accent); stroke-width: 2px;
 }
