@@ -39,7 +39,7 @@ export async function testEditor() {
   const container = new Element()
   const editor = new Editor({
     store: createTLStore({ shapeUtils, bindingUtils: defaultBindingUtils }),
-    shapeUtils, bindingUtils: defaultBindingUtils, tools: defaultTools, getContainer: () => container,
+    shapeUtils, bindingUtils: defaultBindingUtils, tools: defaultTools, initialState: 'select', getContainer: () => container,
   })
   return { editor, container }
 }

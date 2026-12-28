@@ -32,6 +32,7 @@ import {
 } from './ProductMapDetail'
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
+import { guardCards } from './cards'
 import { joinLevels, levelsOf, showColumn, takeWay } from './levels'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
 import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
@@ -1653,6 +1654,18 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  reorderSiblingsRef.current = reorderSiblings
  const assignMilestoneRef = useRef(assignMilestone)
  assignMilestoneRef.current = assignMilestone
+ // An undo or a redo of a move is a move like any other: it goes to the map, and the board shows what the map says.
+ const replayMove = useRef((_place: Parameters<Parameters<typeof guardCards>[1]>[0]) => {})
+ replayMove.current = ({ board, card, rank, milestone }) => {
+  const siblings = projected.filter(info => info.board === board && info.placement).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
+  const now = siblings.find(info => info.card === card)
+  if (!now) return
+  if ((now.milestone ?? null) !== milestone) { void assignMilestone(board, card, milestone); return }
+  const ordered = siblings.map(info => info.card).filter(id => id !== card)
+  ordered.splice((rank ?? ordered.length + 1) - 1, 0, card)
+  void reorderSiblings(board, ordered)
+ }
+ useEffect(() => guardCards(editor, place => replayMove.current(place)), [editor])
  const handleBoardReorder = useCallback((boardId: string, ordered: string[]) => {
   void reorderSiblingsRef.current(boardId, ordered)
  }, [])

@@ -8,6 +8,7 @@ import {
 } from '../../lib/product-map.mjs'
 import { cardTypeLabel } from '../../lib/product-map-labels.mjs'
 import { CARD_HEIGHT, CARD_WIDTH, readProjectedStoreGraph, statusForId, StatusBar } from './product-map-note-tools'
+import { layCards } from './cards'
 import { levelShift, levelsOf } from './levels'
 import { MapButton, MapCount, MapIcon, MapPopover, MapTag, MapTypeIcon, useMapLocale, useMapT } from './ProductMapUI'
 
@@ -211,11 +212,7 @@ export function syncProjectFrames(editor: Editor, projectId: string) {
   }
  })
 
- if (updates.length) {
-  editor.run(() => {
-   editor.updateShapes(updates)
-  }, { history: 'ignore' })
- }
+ layCards(editor, updates)
 }
 
 export function ProductMapLegendBody({ tree = false }: { tree?: boolean }) {
@@ -447,6 +444,7 @@ export function ProductMapMilestoneFrames({
    left: x,
    top: y,
    zoom: editor.getZoomLevel(),
+   moving: editor.isIn('select.translating'),
    nativeDrag,
   }
  }, [editor, board, readonly, unassignedLabel])
@@ -509,11 +507,7 @@ export function ProductMapMilestoneFrames({
       updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
      }
     })
-    if (updates.length) {
-     editor.run(() => {
-      editor.updateShapes(updates)
-     }, { history: 'ignore' })
-    }
+    layCards(editor, updates)
    }
   }
 
@@ -560,7 +554,7 @@ export function ProductMapMilestoneFrames({
   editor, board, milestoneStructureKey,
   projection?.nativeDrag?.card, projection?.nativeDrag?.hoveredFrameId, projection?.nativeDrag?.targetSlotIndex,
   projection?.nativeDrag?.outOfBounds, projection?.nativeDrag?.sticky,
-  readonly, busy, pendingAssignCard,
+  projection?.moving, readonly, busy, pendingAssignCard,
  ])
 
  if (!projection || !board) return null
@@ -785,6 +779,7 @@ export function ProductMapMindMap({
    left: x,
    top: y,
    zoom: editor.getZoomLevel(),
+   moving: editor.isIn('select.translating'),
    nativeDrag,
    together: levelsOf(editor).levels().length > 0,
    parent: parentAnchor(editor, board),
@@ -835,11 +830,7 @@ export function ProductMapMindMap({
      updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
     }
    })
-   if (updates.length) {
-    editor.run(() => {
-     editor.updateShapes(updates)
-    }, { history: 'ignore' })
-   }
+   layCards(editor, updates)
   }
 
   let reorderedFromDrop = false
@@ -873,17 +864,13 @@ export function ProductMapMindMap({
      updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
     }
    })
-   if (updates.length) {
-    editor.run(() => {
-     editor.updateShapes(updates)
-    }, { history: 'ignore' })
-   }
+   layCards(editor, updates)
   }
  }, [
   editor, board, orderKey,
   projection?.nativeDrag?.card, projection?.nativeDrag?.targetIndex,
   projection?.nativeDrag?.outOfBounds, projection?.nativeDrag?.sticky,
-  readonly, busy,
+  projection?.moving, readonly, busy,
  ])
 
  if (!projection || !board) return null
