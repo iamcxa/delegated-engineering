@@ -159,6 +159,15 @@ try {
   await tab.locator('.product-map-outline-row').first().waitFor({ state: 'hidden' })
   check('回到上一個檢視 closes 清單 and keeps 前置路徑', await tab.getByTestId('tech-tree.path-panel').count() === 1)
 
+  await tab.getByTestId('product-map.view-list').click()
+  await tab.getByTestId('blueprint-list').waitFor()
+  await blueprint('view', 'canvas')
+  await says('白板')
+  await tab.getByTestId('product-map.agent-undo').click()
+  await tab.getByTestId('blueprint-list').waitFor()
+  check('回到上一個檢視 returns to 清單 when he was there', await pressed('list'))
+  await tab.getByTestId('product-map.view-tree').click()
+
   check('view tree exits 0', (await blueprint('view', 'tree')).code === 0)
   check('view tree leaves 前置路徑 for the whole 全圖', await says('全圖') && await tab.getByTestId('tech-tree.path-panel').count() === 0)
   await blueprint('focus', 's1')

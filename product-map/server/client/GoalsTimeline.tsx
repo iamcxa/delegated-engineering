@@ -104,9 +104,11 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
  const step = rows && width ? width / rows.days.length : 0
  const every = step ? Math.max(1, Math.ceil(LABEL_WIDTH / step)) : 1
  const weekday = new Intl.DateTimeFormat(locale, { weekday: locale === 'zh-TW' ? 'narrow' : 'short', timeZone: 'UTC' })
+ const todayLabel = rows ? step >= 52 ? mt('time.today', { day: Number(day.slice(8)) }) : String(Number(day.slice(8))) : ''
  const dayLabel = (text: string, index: number) => {
   const number = index === 0 || text.endsWith('-01') || every > 1 ? monthDay(text) : String(Number(text.slice(8)))
-  return step >= 52 ? `${number} ${weekday.format(new Date(`${text}T00:00:00Z`))}` : number
+  const room = (Math.abs(index - rows!.today) * step - widthOf(todayLabel) / 2 - 14) * 2
+  return [...(step >= 52 ? [`${number} ${weekday.format(new Date(`${text}T00:00:00Z`))}`] : []), number].find(label => widthOf(label) <= room)
  }
 
  return createPortal(<div className="gt" data-testid="goals-timeline" role="region" aria-label={mt('view.time')}>
@@ -122,16 +124,16 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
     <div className="gt-head">
      <h2>{mt('time.running')}</h2>
      <div className="gt-days" ref={track} aria-hidden="true">
-      {rows.days.map((text, index) => index === rows.today || (index % every === 0 && Math.abs(index - rows.today) * step >= LABEL_WIDTH)
-       ? <span key={text} data-today={index === rows.today || undefined} style={{ left: `${(index + .5) / rows.days.length * 100}%` }}>{index === rows.today ? step >= 52 ? mt('time.today', { day: Number(text.slice(8)) }) : Number(text.slice(8)) : dayLabel(text, index)}</span> : null)}
+      {rows.days.map((text, index) => index === rows.today || index % every === 0
+       ? <span key={text} data-today={index === rows.today || undefined} style={{ left: `${(index + .5) / rows.days.length * 100}%` }}>{index === rows.today ? todayLabel : dayLabel(text, index)}</span> : null)}
      </div>
     </div>
     {rows.running.map(row => <GoalRow key={row.goal.id} row={row} words={words}>
-     <div className="gt-track" data-testid="goals-timeline.track">
+     {row.bars.length > 0 && <div className="gt-track" data-testid="goals-timeline.track">
       <i className="gt-now" style={{ left: `${(rows.today + .5) / rows.days.length * 100}%` }} />
       {row.bars.map(bar => <BetBar key={bar.bet.id} bar={bar} days={rows.days} today={rows.today} width={width} words={words} />)}
-      <OtherBets row={row} words={words} />
-     </div>
+     </div>}
+     <OtherBets row={row} words={words} />
     </GoalRow>)}
    </section>}
    {rows && rows.other.length > 0 && <details className="gt-other" open={open} data-testid="goals-timeline.other" onToggle={event => {
@@ -139,10 +141,7 @@ export function GoalsTimeline({ target, editor, locale, counts, place, from, onO
    }}>
     <summary><b>{mt(rows.running.length ? 'time.other' : 'time.noneRun', { n: rows.other.length })}</b>
      {rows.other.some(({ goal }) => goal.run === 'aside') && <span>{mt('time.aside', { n: rows.other.filter(({ goal }) => goal.run === 'aside').length })}</span>}</summary>
-    {rows.other.map(row => <GoalRow key={row.goal.id} row={row} words={words}><div className="gt-plain">
-     {row.bars.map(({ bet }) => <Outline key={bet.id} bet={bet} words={words} />)}
-     <OtherBets row={row} words={words} />
-    </div></GoalRow>)}
+    {rows.other.map(row => <GoalRow key={row.goal.id} row={row} words={words}><OtherBets row={row} words={words} /></GoalRow>)}
    </details>}
   </main>
  </div>, target)
@@ -157,7 +156,7 @@ function GoalRow({ row: { goal }, words: { mt }, children }: { row: Row; words: 
    <p data-blank={goal.reached ? undefined : true} title={goal.reached ?? undefined}>{goal.reached ? mt('time.reached', { text: goal.reached }) : mt('time.noReached')}</p>
    {goal.blockers.map(blocker => <p key={blocker.id}>{mt('time.after', { name: blocker.text })}</p>)}
   </div>
-  {children}
+  <div className="gt-side">{children}</div>
  </div>
 }
 
@@ -174,7 +173,7 @@ function Waiting({ bet, stuck, words: { mt } }: { bet: RecordBet; stuck?: boolea
 
 function Inside({ bet, words: { mt, openBet, showOnBoard } }: { bet: RecordBet; words: RowWords }) {
  return <button type="button" className="gt-link" data-testid="goals-timeline.to-board" onClick={() => bet.pieces.length ? openBet(bet.id) : showOnBoard(bet.id)}>
-  {bet.pieces.length ? mt('time.pieces', { n: bet.pieces.length }) : mt('list.onBoard')}</button>
+  {bet.pieces.length ? mt('time.pieces', { n: bet.pieces.length, done: bet.pieces.filter(piece => piece.status === 'done').length }) : mt('list.onBoard')}</button>
 }
 
 function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: string[]; today: number; width: number; words: RowWords }) {
@@ -207,17 +206,19 @@ function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: strin
  </div>
 }
 
-function Outline({ bet, done, words }: { bet: RecordBet; done?: boolean; words: RowWords }) {
+// A bet without agreed days stands off the day columns, so that nothing about it looks placed in time.
+function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' | 'done' | 'taken'; words: RowWords }) {
  const { mt } = words
- return <div className="gt-chip" data-bet={bet.id} data-state={done ? 'done' : 'open'} data-ringed={words.ringed === bet.id || undefined}>
+ return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
   <b title={bet.text}>{bet.text}</b>
-  <span>{done ? mt('status.done') : bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays')}</span>
-  {!done && <Waiting bet={bet} words={words} />}
+  <span>{state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
+  {state !== 'done' && <Waiting bet={bet} words={words} />}
   <Inside bet={bet} words={words} />
- </div>
+ </li>
 }
 
 function OtherBets({ row, words }: { row: Row; words: RowWords }) {
- if (!row.others.length && !row.bars.length) return <p className="gt-none">{words.mt('time.noBets')}</p>
- return row.others.length ? <div className="gt-chips">{row.others.map(({ bet, state }) => <Outline key={bet.id} bet={bet} done={state === 'done'} words={words} />)}</div> : null
+ const bets = [...(row.goal.run === 'aside' ? row.bars.map(({ bet }) => ({ bet, state: 'taken' as const })) : []), ...row.others]
+ if (!bets.length) return row.bars.length ? null : <p className="gt-none">{words.mt('time.noBets')}</p>
+ return <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} words={words} />)}</ul>
 }

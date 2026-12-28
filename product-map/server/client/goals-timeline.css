@@ -21,12 +21,13 @@
 .gt-track { position: relative; padding: 14px 0 12px; background: repeating-linear-gradient(to right, var(--ia-line) 0 1px, transparent 1px calc(100% / var(--days))); }
 .gt-now { position: absolute; top: 0; bottom: -1px; width: 2px; margin-left: -1px; background: var(--ia-ink); z-index: 1; pointer-events: none; }
 .gt-bet { position: relative; border-radius: 6px; }
-.gt-bet + .gt-bet, .gt-bet + .gt-chips { margin-top: 12px; }
+.gt-bet + .gt-bet { margin-top: 12px; }
 .gt-line { position: relative; height: 32px; }
 .gt-bar { position: absolute; top: 0; bottom: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; overflow: hidden; white-space: nowrap; border-radius: 6px; background: var(--ia-accent); color: var(--ia-accent-ink); font-weight: 600; }
-/* Today's line crosses the bar, under its words. */
+/* Today's line crosses the bar and stops at its words. */
 .gt-bar > *, .gt-line .gt-rest, .gt-under { z-index: 2; }
 .gt-bar > *, .gt-under { position: relative; }
+.gt-bar > * { padding: 0 4px; margin: 0 -4px; background: inherit; }
 .gt-bar[data-before] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .gt-bar[data-after] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .gt-bet[data-state="next"] .gt-bar { background: var(--ia-accent-bg); color: var(--ia-accent); box-shadow: inset 0 0 0 1px var(--ia-accent); }
@@ -40,15 +41,16 @@
 .gt-waits[data-stuck] { color: var(--ia-red); font-weight: 600; }
 .gt-waits[data-for="owner"] { color: var(--gt-owner); font-weight: 600; }
 .gt-link { border: 0; padding: 0; background: none; color: var(--ia-accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.gt-chips { position: relative; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; }
-.gt-chip { box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 0 12px; max-width: 100%; padding: 5px 10px; border: 1px solid color-mix(in oklab, var(--ia-ink) 45%, var(--ia-panel)); border-radius: 6px; background: var(--ia-panel); }
-.gt-chip b { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gt-chip > span:not(.gt-waits) { color: var(--ia-muted); }
-.gt-chip[data-state="done"] { border-color: var(--ia-line); color: var(--ia-muted); }
+.gt-side { display: flex; flex-direction: column; min-width: 0; }
+.gt-track:only-child { flex: 1; }
+.gt-bets { list-style: none; margin: 0; padding: 10px 0 12px; }
+.gt-plain { display: flex; flex-wrap: wrap; gap: 0 12px; position: relative; width: fit-content; max-width: 100%; box-sizing: border-box; padding: 2px 4px 2px 20px; border-radius: 4px; color: var(--ia-muted); }
+.gt-plain::before { content: ""; position: absolute; left: 1px; top: 8px; width: 7px; height: 7px; border: 1.5px solid currentColor; border-radius: 50%; }
+.gt-plain[data-state="done"]::before { background: currentColor; }
+.gt-plain b { font-weight: 500; color: var(--ia-ink); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt-plain[data-state="done"] b { color: inherit; }
 .gt [data-ringed] { outline: 2px solid var(--ia-accent); outline-offset: 3px; }
-.gt-none { position: relative; z-index: 2; width: fit-content; padding-right: 6px; background: var(--ia-panel); color: var(--ia-muted); }
-.gt-plain { padding: 12px 0; }
-.gt-plain > .gt-chip { margin-bottom: 8px; }
+.gt .gt-none { padding: 12px 0; color: var(--ia-muted); }
 .gt-other summary { padding: 14px 0; cursor: pointer; }
 .gt-other summary span { margin-left: 10px; color: var(--ia-muted); }
 .gt-other h3 { font-size: 13px; }

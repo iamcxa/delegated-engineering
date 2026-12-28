@@ -56,7 +56,7 @@ One running canvas service owns the file. Use a separate file and room directory
 
 A map may also hold how a goal is reached, the eight fields of a bet, whom a card waits for, the ideas beside the cards, the trades of a bet and the lines that hold for the whole product. `blueprint edit --help`, `blueprint idea --help` and `blueprint trade --help` say how each is written; a map without them reads, writes and draws as before.
 
-時間軸 in the toolbar shows them: the goals that run, each taken bet as a bar from its first to its last day, every other bet as an outline without days, and the other goals folded below. A goal runs when it says so, or while a taken bet under it is not done; one set aside never does. A bar is red only when the bet should be moving and waits for someone else or for a card that is not done. 等你 stands where a card waits for `owner`, the person whose map it is. The page writes nothing there.
+時間軸 in the toolbar shows them: the goals that run, each taken bet as a bar from its first to its last day, every other bet as a plain line off the day columns, and the other goals folded below. Each bet says how many of its pieces are done. A goal runs when it says so, or while a taken bet under it is not done; one set aside never does. A bar is red only when the bet should be moving and waits for someone else or for a card that is not done. 等你 stands where a card waits for `owner`, the person whose map it is. The page writes nothing there.
 
 The names are taken: `product` and `ideas` at the top of the file, `goal`, `bet` and `waits` on a card. A map that already uses one of them for something else is refused as a whole, also for reading; rename that field in the file first.
 
