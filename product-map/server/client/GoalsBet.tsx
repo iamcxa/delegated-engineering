@@ -16,37 +16,39 @@ const GAP = 6
 
 type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<HTMLElement | null>; opener: HTMLElement; onClose: () => void; children: ReactNode }
 
-// What a bet says, beside the thing pressed and never over it. It only reads.
+// What a bet says, beside the thing pressed and never over it, nor over the list of what waits for him. It only reads.
 export function GoalsBet({ bet, goals, mt, main, opener, onClose, children }: Props) {
  const box = useRef<HTMLDivElement>(null)
- useLayoutEffect(() => {
-  const place = () => {
-   if (!box.current || !main.current || !opener.isConnected) return
-   const frame = main.current.getBoundingClientRect()
-   const from = opener.getBoundingClientRect()
-   const row = (opener.closest('[data-bet], li') ?? opener).getBoundingClientRect()
-   const head = main.current.querySelector('.gt-head')?.getBoundingClientRect().bottom ?? frame.top
-   const [above, below] = [row.top - head - GAP * 2, frame.bottom - row.bottom - GAP * 2]
-   box.current.style.maxHeight = 'none'
-   const wanted = box.current.offsetHeight
-   const under = wanted <= below || below >= above
-   const height = Math.min(wanted, Math.max(under ? below : above, 200))
-   box.current.style.maxHeight = `${height}px`
-   box.current.style.top = `${(under ? row.bottom + GAP : row.top - GAP - height) - frame.top + main.current.scrollTop}px`
-   box.current.style.left = `${Math.max(24, Math.min(from.left - frame.left, main.current.clientWidth - box.current.offsetWidth - 24))}px`
-  }
-  place()
+ // A bar that grows or shrinks takes its name in or puts it out, so the thing pressed may be gone.
+ const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`.gt-row [data-open-bet="${CSS.escape(bet.id)}"]`)
+ const place = () => {
+  const from = anchor()
+  if (!box.current || !main.current || !from) return
+  const frame = main.current.getBoundingClientRect()
+  const row = (from.closest('.gt-yours') ?? from.closest('[data-bet], li') ?? from).getBoundingClientRect()
+  const head = main.current.querySelector('.gt-head')?.getBoundingClientRect().bottom ?? frame.top
+  const [above, below] = [row.top - head - GAP * 2, frame.bottom - row.bottom - GAP * 2]
+  box.current.style.maxHeight = 'none'
+  const wanted = box.current.offsetHeight
+  const under = wanted <= below || below >= above
+  const height = Math.min(wanted, Math.max(under ? below : above, 200))
+  box.current.style.maxHeight = `${height}px`
+  box.current.style.top = `${(under ? row.bottom + GAP : row.top - GAP - height) - frame.top + main.current.scrollTop}px`
+  box.current.style.left = `${Math.max(24, Math.min(from.getBoundingClientRect().left - frame.left, main.current.clientWidth - box.current.offsetWidth - 24))}px`
+ }
+ const close = () => { const back = anchor(); onClose(); back?.focus({ preventScroll: true }) }
+ useLayoutEffect(place)
+ useEffect(() => {
   const watch = new ResizeObserver(place)
   watch.observe(main.current!)
   return () => watch.disconnect()
- }, [bet, opener])
+ }, [opener])
  useEffect(() => {
   box.current?.focus({ preventScroll: true })
   const key = (event: KeyboardEvent) => {
    if (event.key !== 'Escape' || event.isComposing) return
    event.stopPropagation()
-   onClose()
-   opener.focus({ preventScroll: true })
+   close()
   }
   const press = (event: PointerEvent) => {
    if (event.target instanceof Element && !box.current?.contains(event.target) && !event.target.closest('[data-open-bet]')) onClose()
@@ -64,7 +66,7 @@ export function GoalsBet({ bet, goals, mt, main, opener, onClose, children }: Pr
  return <div ref={box} className="gt-sheet" role="dialog" aria-label={mt('time.bet', { name: bet.text })} tabIndex={-1} data-testid="goals-timeline.bet" data-bet-open={bet.id}>
   <header>
    <h3>{mt('time.bet', { name: bet.text })}</h3>
-   <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('time.close')} onClick={() => { onClose(); opener.focus({ preventScroll: true }) }} />
+   <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('time.close')} onClick={close} />
    <p>{goals.map(goal => goal.text).join('、')}</p>
   </header>
   <p className="gt-sheet-state"><b>{bet.taken ? mt('time.takenOn', { day: monthDay(bet.taken.day) }) : mt('time.notTaken')}</b> {children}</p>

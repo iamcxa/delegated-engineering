@@ -17,7 +17,9 @@
 .gt-row { border-bottom: 1px solid var(--ia-line); }
 .gt-goal { padding: 12px 24px 14px 0; }
 .gt-goal p { color: var(--ia-muted); margin-top: 3px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.gt .gt-stands { color: var(--ia-ink); -webkit-line-clamp: 3; }
+/* The day stands outside the clamped sentence, so that a long one never hides how old it is. */
+.gt-stands { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.gt .gt-stands p { color: var(--ia-ink); -webkit-line-clamp: 3; }
 .gt-stands small { font-size: 12px; color: var(--ia-muted); }
 .gt-goal p[data-blank] { width: max-content; max-width: 100%; border-bottom: 1px dotted currentColor; }
 .gt-track { position: relative; padding: 14px 0 12px; background: repeating-linear-gradient(to right, var(--ia-line) 0 1px, transparent 1px calc(100% / var(--days))); }
