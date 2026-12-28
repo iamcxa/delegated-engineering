@@ -1,6 +1,8 @@
 import contextlib
 import importlib.util
 import io
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,6 +72,17 @@ class HandoffTests(unittest.TestCase):
             card = Path(tmp) / 'card.md'
             card.write_text('## Scope\n' + OWED + '## Notes\nRan: outcome | stand-in-2 | p\n', encoding='utf-8')
             self.assertEqual(self.run_path(card), (1, 'Handoff: outcome -> last-task\n'))
+
+    def test_the_public_command_holds_an_owed_handoff_until_it_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / 'card.md'
+            owed = '---\nbuilder: build-agent-1\n---\n## Scope\n' + OWED
+            for tail, expected in (('', (1, 'Handoff: outcome -> last-task\n')),
+                                   ('## Notes\nRan: outcome | stand-in-2 | task/walk/1.md\n', (0, 'ok\n'))):
+                card.write_text(owed + tail, encoding='utf-8')
+                run = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve().parents[1] / 'bin/de'),
+                                      'check', 'handoff', str(card)], capture_output=True, text=True)
+                self.assertEqual((run.returncode, run.stdout), expected)
 
     def test_unreadable_card(self):
         with tempfile.TemporaryDirectory() as tmp:
