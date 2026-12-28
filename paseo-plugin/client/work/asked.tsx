@@ -89,7 +89,7 @@ export function AskedListView() {
     >
       <Find value={find} onChange={setFind} />
       {rows.map(row => (
-        <AskedRow key={row.key} question={row} among={among} numbered />
+        <AskedRow key={row.key} question={row} among={among} rows={rows} />
       ))}
       {asked && !rows.length && <Empty text={say(find.trim() ? 'foundNone' : 'askedNone')} />}
       <More left={found - rows.length} step={50} show={count => setLimit(limit + count)} />

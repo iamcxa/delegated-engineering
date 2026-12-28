@@ -11,27 +11,29 @@ import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { isUnknown } from './reach.ts';
-import { Row } from './rows.tsx';
+import { QuestionRow } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
 import { NotKnown, Unsent, Unsure, asPop, textOf } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import { Button } from './writing.tsx';
 
-// A question he was asked, in one line: what he answered, or how far his answer is. `numbered`: by its number too.
-export function AskedRow({ question, among, numbered }: { question: Question; among?: AskedOf; numbered?: boolean }) {
+// A question he was asked, in one line: what he answered, or how far his answer is; and who asked, when another of
+// these `rows` has its number.
+export function AskedRow({ question, among, rows = [] }: { question: Question; among?: AskedOf; rows?: Question[] }) {
   const { say } = useScreen();
   const own = useOwnWords()(question);
   const waits = useWaitBit()(question);
   const file = useFiles().openOf(question.key);
+  const asker = useAsker()(question) ?? say('askedByNobody');
+  const twice = rows.some(({ id, key }) => id === question.id && key !== question.key);
   const answer = answerText(question);
   const said = answer && (answer.picked || own || answer.words || '');
   return (
-    <Row
-      testID={`work-question-${question.id}`}
-      title={question.title ?? question.question ?? question.id}
+    <QuestionRow
+      question={question}
       bits={[
-        numbered && question.id,
+        twice && asker,
         file && { text: say('attachedOpen'), tone: 'success' },
         said === undefined ? waits : say('youSaid', { answer: said.split('\n')[0] }),
       ]}
@@ -108,7 +110,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
       kind: 'talk',
       write: true,
       talk: {
-        ...({ kind: 'question', key: boxOf(question), agent: by, at, closed: isGone(work, question) } as const),
+        ...({ kind: 'question', id, key: boxOf(question), agent: by, at, closed: isGone(work, question) } as const),
         name: whoOf(work, by) ?? say('anAgent'),
         said: question.question ?? title ?? id,
         answer: own ?? ([said?.picked, said?.words].filter(Boolean).join('。') || null),
