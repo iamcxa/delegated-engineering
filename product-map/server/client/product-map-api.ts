@@ -1,4 +1,5 @@
 import type { BatchSettings } from '../../lib/product-map.mjs'
+import type { GoalsRecord } from '../../lib/timeline.mjs'
 import { formatProductMapError } from '../../lib/product-map-labels.mjs'
 
 export type SavedRevision = { card: string; text: string; revision: number }
@@ -18,6 +19,7 @@ export class ProductMapRequestError extends Error {
  }
 }
 
+export function mapRequest(action: 'goals'): Promise<GoalsRecord & { map: string }>
 export function mapRequest(action: 'create', body: object): Promise<{ card: string }>
 export function mapRequest(action: 'reorder', body: { board: string; ordered: string[] }): Promise<{ board: string }>
 export function mapRequest(action: 'project-parent', body: { card: string; board: string; linked: boolean }): Promise<{ card: string; board: string; linked: boolean }>

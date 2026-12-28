@@ -7,8 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
-import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
-import { applyChange, ideaOf, keepAgreed, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
+import { MAP_HEADER, mapHome, mapName, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { applyChange, heldBy, ideaOf, keepAgreed, notKept, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
@@ -17,9 +17,9 @@ const UNREACHABLE = 'unreachable'
 // The flags of edit, idea and trade that write a goal, a bet, a waiting card, the product's lines, an idea or a trade, with the field each one sets.
 const FIELD_FLAGS = {
   why: 'why', reached: 'reached', days: 'days', start: 'start', end: 'end', 'time-up': 'time_up', approach: 'approach', 'not-now': 'not_now', traps: 'traps', taken: 'taken',
-  agreed: 'agreed', run: 'run', 'waits-for': 'waits_for', since: 'since', 'add-rule': 'add_rule', 'drop-rule': 'drop_rule',
+  agreed: 'agreed', run: 'run', stands: 'stands', source: 'source', day: 'day', 'waits-for': 'waits_for', since: 'since', 'add-rule': 'add_rule', 'drop-rule': 'drop_rule',
 }
-const IDEA_FLAGS = { day: 'day', place: 'place', hours: 'hours', 'pushes-out': 'pushes_out', fits: 'fits', became: 'became' }
+const IDEA_FLAGS = { day: 'day', place: 'place', hours: 'hours', 'pushes-out': 'pushes_out', fits: 'fits', about: 'about', became: 'became' }
 const COMMON_FLAGS = ['map', 'service', 'apply', 'revision']
 // Set in the shell of an agent (Paseo, Claude Code, Codex), not in a terminal a person opens.
 const AGENT_SHELL = ['PASEO_AGENT_ID', 'CLAUDECODE', 'CODEX_THREAD_ID']
@@ -136,15 +136,15 @@ const COMMANDS = {
   },
   edit: {
     usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL] | edit --card CARD_ID FIELD_FLAGS [--revision N --apply]',
-    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, evidence-observed and person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused. The second form writes what a goal, a bet or a waiting card says; text and state go by the first form. An outcome (a goal): --reached TEXT, how it is reached; --run running|aside; --agreed yes|no|DAY, that the owner agrees to how it is reached. A bet: --why, --reached, --time-up (what happens when the time is up; blank means: stop and ask the owner), --approach, --not-now (what is not done this time), --traps, each TEXT; --days N, how many days it may take, while it is not taken; --start DAY and --end DAY, always both; --taken yes|no|DAY, which needs --reached and --end and starts on that day when no --start is set. A bet or a piece: --waits-for WHO and --since DAY (today when left out). The whole product: --card star with --add-rule TEXT or --drop-rule TEXT. A DAY is YYYY-MM-DD; an empty value (--traps "") clears a field. The OWNER alone (the person whose map this is) takes a bet or gives it up, changes any of the eight fields of a taken bet or the goal it stands under, sets --agreed, and changes the --reached of an agreed goal. An agent that tries is refused, nothing is written, and the answer holds the present text, the change and forOwner: the command the owner runs in a terminal of their own, which shows the change and asks for a yes. Hand over that command; do not run it. A taken bet and an agreed goal always say how they are reached, and a taken bet has a start and an end day: no write leaves them blank. Hand over one at a time: each yes raises the revision, so ask for the next one after it.',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, evidence-observed and person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused. The second form writes what a goal, a bet or a waiting card says; text and state go by the first form. An outcome (a goal): --reached TEXT, how it is reached; --run running|aside; --stands TEXT with --source TEXT and --day DAY (today when left out), one short sentence on how far it is, where you read that and when it was true, which the page shows with its day and which needs no yes; --agreed yes|no|DAY, that the owner agrees to how it is reached. A bet: --why, --reached, --time-up (what happens when the time is up; blank means: stop and ask the owner), --approach, --not-now (what is not done this time), --traps, each TEXT; --days N, how many days it may take, while it is not taken; --start DAY and --end DAY, always both; --taken yes|no|DAY, which needs --reached and --end and starts on that day when no --start is set. A bet or a piece: --waits-for WHO and --since DAY (today when left out); WHO is owner, exactly that word, when it waits for the person whose map this is: the page then says 等你 and puts it with what waits for them. Any other text is shown as it stands, also that person\'s name. The whole product: --card star with --add-rule TEXT or --drop-rule TEXT. A DAY is YYYY-MM-DD; an empty value (--traps "") clears a field. The OWNER alone (the person whose map this is) takes a bet or gives it up, changes any of the eight fields of a taken bet or the goal it stands under, sets --agreed, and changes the --reached of an agreed goal. An agent that tries is refused, nothing is written, and the answer holds the present text, the change and forOwner: the command the owner runs in a terminal of their own, which shows the change and asks for a yes. Hand over that command; do not run it. A taken bet and an agreed goal always say how they are reached, and a taken bet has a start and an end day: no write leaves them blank. Hand over one at a time: each yes raises the revision, so ask for the next one after it.',
   },
   ideas: {
     usage: 'ideas',
-    returns: 'Every idea: id, revision, the exact words, the day and the place they were said, cost (or "not counted") and became: kept, dropped, or the bet it came into.',
+    returns: 'Every idea: id, revision, the exact words, the day and the place they were said, cost (or "not counted"), about (what it is for, or null when nobody has said) and became: kept, dropped, or the bet it came into.',
   },
   idea: {
-    usage: 'idea --words TEXT --place PLACE --key KEY [--day DAY] [COST_FLAGS] [--apply] | idea --idea IDEA_ID [COST_FLAGS] [--became kept|dropped|BET_ID] [--revision N --apply]',
-    returns: 'The first form keeps an idea that is not a card yet: the words exactly as they were said, never reworded, the place they can be found again (a link or a question number) and the day (today when left out). The same KEY never makes a second idea, and running it again changes nothing. The second form writes what you counted and what became of it; the words cannot be changed. COST_FLAGS: --hours N, --pushes-out TEXT (what it pushes out or delays), --fits yes|no (whether it still fits before the end day). An idea comes into a taken bet only by a trade.',
+    usage: 'idea --words TEXT --place PLACE --key KEY [--day DAY] [COST_FLAGS] [--about ABOUT] [--apply] | idea --idea IDEA_ID [COST_FLAGS] [--about ABOUT] [--became kept|dropped|BET_ID] [--revision N --apply]',
+    returns: 'The first form keeps an idea that is not a card yet: the words exactly as they were said, never reworded, the place they can be found again (a link or a question number) and the day (today when left out). The same KEY never makes a second idea, and running it again changes nothing. The second form writes what you counted and what became of it; the words cannot be changed. COST_FLAGS: --hours N, --pushes-out TEXT (what it pushes out or delays), --fits yes|no (whether it still fits before the end day). ABOUT is what the idea is for: the id of a bet, the id of a goal (an outcome), or new-goal when it is for a goal that is not on the map; leave it out when you do not know. It is a proposal: it moves nothing and changes no bet. An empty value clears it. An idea comes into a taken bet only by a trade.',
   },
   trade: {
     usage: 'trade --bet BET_ID [--in IDEA_OR_CARD_ID [--text NAME]] [--out CARD_ID] [--revision N --apply] | trade --bet BET_ID --withdraw|--agree|--take-back TRADE_ID [--day DAY] [--revision N --apply]',
@@ -453,12 +453,12 @@ const cardIdOf = (parent, key) => {
   return `card-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
-async function call(service, action, body) {
+async function post(service, action, body, headers) {
   let response
   try {
     response = await fetch(`${service}/product-map-api/${action}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
       redirect: 'manual',
@@ -480,6 +480,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
   let flags
   let map
+  const named = () => ({ [MAP_HEADER]: mapName(mapFile) })
+  const call = (service, action, body) => post(service, action, body, named())
   function serviceOf() {
     const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
     let url
@@ -614,7 +616,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
   async function getDoc(base) {
     let response
-    try { response = await fetch(`${base}/doc?room=${room}`, { signal: AbortSignal.timeout(8000) }) } catch { response = undefined }
+    try { response = await fetch(`${base}/doc?room=${room}`, { headers: named(), signal: AbortSignal.timeout(8000) }) } catch { response = undefined }
     if (!response?.ok) throw new Refusal(`The canvas at ${base} did not return its document${response ? ` (${response.status})` : ''}. Nothing was written.`, cmd('levels'))
     const { snapshot } = await response.json()
     return snapshot
@@ -665,7 +667,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const inFlag = flag('in', resolve(input))
     const heldBytes = async (name) => {
       let held
-      try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
+      try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { headers: named(), signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
       if (held?.status === 404) return null
       if (!held?.ok) throw new Refusal(`The canvas did not say whether it holds the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
       return Buffer.from(await held.arrayBuffer())
@@ -711,7 +713,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     for (const { name, asset, bytes } of absent) {
       let uploaded
       try {
-        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream', 'If-None-Match': '*' }, body: bytes, signal: AbortSignal.timeout(15000) })
+        uploaded = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { method: 'PUT', headers: { 'Content-Type': asset.contentType ?? 'application/octet-stream', 'If-None-Match': '*', ...named() }, body: bytes, signal: AbortSignal.timeout(15000) })
       } catch { uploaded = undefined }
       if (uploaded?.status === 412) {
         let held
@@ -722,7 +724,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (!uploaded?.ok) throw new Refusal(`The canvas refused the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
     }
     const patch = async (body) => {
-      try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
+      try { return await fetch(`${base}/doc?room=${room}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...named() }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }) } catch { return undefined }
     }
     let restore
     let written
@@ -730,14 +732,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       try { previous = await getDoc(base) } catch { throw new Refusal(`The canvas did not return its document before the file was written. The canvas was not changed; uploaded files ${input} carries may stay on it, unused.`, cmd('import', inFlag)) }
       restore = async () => {
         try {
-          const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
+          const back = await fetch(`${base}/doc?room=${room}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...named() }, body: JSON.stringify({ snapshot: { store: Object.fromEntries(previous.documents.map(({ state }) => [state.id, state])), schema: previous.schema } }), signal: AbortSignal.timeout(15000) })
           return back.ok
         } catch { return false }
       }
       try {
         written = await fetch(`${base}/doc?room=${room}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...named() },
           body: JSON.stringify({ snapshot: { store: Object.fromEntries(drawn.map((record) => [record.id, record])), schema: tlschema.serialize() } }),
           signal: AbortSignal.timeout(15000),
         })
@@ -876,7 +878,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         try {
           const response = await fetch(`${base}/doc?room=${room}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...named() },
             body: JSON.stringify({ put: [{ ...record, meta: { ...record.meta, blueprintView: { ...blueprintView, at: new Date().toISOString() } } }] }),
             signal: AbortSignal.timeout(15000),
           })
@@ -1082,7 +1084,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const id = change.card ?? change.bet
     // Quoted with every control and direction character escaped: a text an agent wrote must not hide or fake a line here.
     const quoted = (value) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\u2028\u2029]/gu, (sign) => `\\u{${sign.codePointAt(0).toString(16)}}`)
-    const say = (value) => (value === null || value === undefined ? 'blank' : quoted(value.day ?? value))
+    const say = (value) => (value === null || value === undefined ? 'blank' : quoted(value.text ?? value.day ?? value))
     if (change.kind === 'trade') {
       const held = before.bet.trades.find((item) => item.id === (change.agree ?? change.back))
       const name = (side, then) => (side ? `${quoted(side.text)} (${quoted(side.id)})${side.as ? `, as the piece ${quoted(side.as)}` : ''}${then && then !== (side.as ?? side.text) ? `, named ${quoted(then)} ${change.agree ? 'now' : 'when it was agreed'}` : ''}` : 'nothing')
@@ -1102,9 +1104,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const change = { ...asked, seen: seenBy(map.model, asked) }
     const versioned = `${given}${change.revision === undefined ? '' : ` --revision ${change.revision}`}`
     const refused = (error) => new Refusal(`${error.message} Nothing was written.`, error.code === 'conflict' ? cmd(command, given) : look)
-    const attempt = (model, by) => {
+    const attempt = (model, by, asks = change) => {
       try {
-        const result = applyChange(model, change, by)
+        const result = applyChange(model, asks, by)
         if (!result.unchanged) { model.schema_version = schemaVersion; validateProductMap(model) }
         return result
       } catch (error) { if (!(error instanceof ProductMapError)) throw error; throw refused(error) }
@@ -1159,12 +1161,31 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       }
     }
     const base = await connect(command, identity, command_.replace(serviceFlag, ''))
+    const sent = today()
     const result = await call(base, 'record', { change, by })
     if (result.down || (!result.ok && !(result.status < 500 && typeof result.body?.code === 'string'))) {
       throw new Refusal(`The Blueprint service at ${base} ${result.down ? 'did not answer' : `answered ${result.status}`}, so the change may or may not be written. Check with the command in next before running this command again.`, look)
     }
     if (!result.ok) throw refused(Object.assign(new Error(result.body.error), { code: result.body.code }))
-    return done(result.body, readProductMap(mapFile))
+    const written = readProductMap(mapFile)
+    // A canvas started before this version leaves out a field it does not know and still answers that it wrote. It also does not answer what it kept, so then the file is read.
+    if (change.set) {
+      const held = result.body.kept ?? heldBy(written, change)
+      const before = heldBy(map.model, change)
+      const lost = (result.body.day ? [result.body.day] : [...new Set([sent, today()])]).map((day) => {
+        const model = structuredClone(map.model)
+        applyChange(model, change, by, day)
+        const wanted = heldBy(model, change)
+        return { fields: notKept(before, wanted, held), later: held?.revision > wanted.revision }
+      }).sort((a, b) => a.fields.length - b.fields.length)[0]
+      if (lost.fields.length) {
+        const fields = lost.fields.join(', ')
+        throw new Refusal(result.body.kept ? `The canvas at ${base} answered that it did not keep the whole change: ${fields}. Look at what is written with the command in next before running this command again.`
+          : lost.later ? `The canvas at ${base} answered, but somebody wrote again since and the map file shows something else in ${fields}, so this command cannot tell whether the change was kept. A canvas of an older version leaves out a field it does not know. Look at what is written with the command in next before running this command again.`
+            : `The canvas at ${base} answered, but the map file does not hold the whole change (${fields}): that canvas runs an older version, or another map's canvas took the address. Stop it and start it again, then look at what is written with the command in next before running this command again.`, look)
+      }
+    }
+    return done(result.body, written)
   }
 
   async function card(action, args) {

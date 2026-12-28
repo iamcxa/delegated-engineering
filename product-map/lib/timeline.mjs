@@ -1,0 +1,115 @@
+import { NEW_GOAL, piecesOf, readGoals, readIdea, seenBy } from './goals.mjs'
+import { hierarchy, revisionOf, star } from './product-map.mjs'
+import { openBlockers } from './blueprint-list.mjs'
+import { cardChips, effectiveBlockers } from './tech-tree.mjs'
+
+export { NEW_GOAL, today } from './goals.mjs'
+
+// The record as the page shows it. `seen` is what a yes sends back with it: the pieces for taking a bet, the terms for a trade.
+export function readRecord(model) {
+  const levels = hierarchy(model)
+  const chips = cardChips(model)
+  const effective = effectiveBlockers(model)
+  const cards = new Map(model.cards.map((card) => [card.id, card]))
+  const statusOf = (id) => chips[id]?.status ?? 'not-started'
+  const under = (board, level) => piecesOf(model, board).filter(({ id }) => levels.get(id) === level)
+  const inside = (id, seen = new Set([id])) => piecesOf(model, id).flatMap((piece) => seen.has(piece.id) ? [] : (seen.add(piece.id), [piece, ...inside(piece.id, seen)]))
+  // Only what is recorded on the card itself: a blocker of the goal is said once, at the goal, not on every bet under it.
+  const blockersOf = (id) => openBlockers(model, chips, id, effective).direct.map((blocker) => ({ id: blocker, text: cards.get(blocker)?.text ?? blocker }))
+  const readBet = ({ id, text }) => {
+    const { bet = {}, waits = null } = readGoals(model, id)
+    const pieces = piecesOf(model, id).map((piece) => ({ ...piece, status: statusOf(piece.id) }))
+    const { plan = {} } = cards.get(id)
+    return {
+      ...bet, id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), waits, pieces,
+      start: plan.start ?? null, end: plan.target_day ?? plan.end ?? null, days: bet.days ?? null, taken: bet.taken ?? null,
+      waiting: inside(id).flatMap((piece) => cards.get(piece.id)?.waits && statusOf(piece.id) !== 'done' ? [{ ...piece, ...cards.get(piece.id).waits }] : []),
+      blockers: blockersOf(id),
+      ...(bet.taken ? {} : { seen: seenBy(model, { kind: 'card', card: id, set: { taken: true } }) }),
+      trades: (bet.trades ?? []).map((trade) => trade.back ? trade : { ...trade, seen: seenBy(model, { kind: 'trade', bet: id, [trade.agreed ? 'back' : 'agree']: trade.id }) }),
+    }
+  }
+  const goals = under(star, 'outcome').map(({ id, text }) => ({
+    id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), day: cards.get(id).plan?.target_day ?? cards.get(id).plan?.end ?? null, reached: null, stands: null, agreed: null, run: null, ...readGoals(model, id).goal,
+    blockers: blockersOf(id), bets: under(id, 'bet').map((bet) => bet.id),
+  }))
+  const bets = [...new Map(goals.flatMap((goal) => under(goal.id, 'bet')).map((bet) => [bet.id, bet])).values()].map(readBet)
+  // Done as an agent reports it, and only his word is missing: a card that waits for somebody else is not for him.
+  const toConfirm = model.cards.filter(({ id, state, waits }) => state === 'agent-observed' && !piecesOf(model, id).length && (!waits || waits.for === 'owner')).length
+  return { rules: model.product?.rules ?? [], goals, bets, ideas: (model.ideas ?? []).map(readIdea), toConfirm }
+}
+
+const DAY = 864e5
+const BEFORE = 6
+const AFTER = 7
+const FURTHEST_BACK = 20
+const LONGEST = 42
+const dayNumber = (day) => Date.parse(`${day}T00:00:00Z`) / DAY
+const dayText = (number) => new Date(number * DAY).toISOString().slice(0, 10)
+
+const startOf = (bet) => bet.start ?? (bet.end && bet.end < bet.taken.day ? bet.end : bet.taken.day)
+
+function stateOf(bet, now) {
+  if (!bet.taken) return bet.status === 'done' ? 'done' : 'open'
+  if (bet.status === 'done') return 'done'
+  if (bet.end && dayNumber(bet.end) < now) return 'over'
+  return dayNumber(startOf(bet)) > now ? 'next' : 'running'
+}
+
+// Where everything stands on `today`: days are counted from the first day shown, and a bar without `from` lies outside the days shown.
+export function timeline(record, today) {
+  const now = dayNumber(today)
+  const bets = new Map(record.bets.map((bet) => [bet.id, { bet, state: stateOf(bet, now) }]))
+  const live = ({ bet, state }) => Boolean(bet.taken) && state !== 'done'
+  // Only a bet that says a day of its own has a place on the days.
+  const drawn = (item) => live(item) && Boolean(item.bet.start || item.bet.end)
+  const runs = (goal) => goal.run === 'running' || (goal.run !== 'aside' && goal.bets.some((id) => live(bets.get(id))))
+  const running = record.goals.filter(runs)
+  const span = (bet) => {
+    const start = dayNumber(startOf(bet))
+    return { start, end: Math.max(start, bet.end ? dayNumber(bet.end) : now) }
+  }
+  const spans = running.flatMap((goal) => goal.bets.map((id) => bets.get(id)).filter(drawn).map(({ bet }) => span(bet)))
+  const first = Math.max(now - FURTHEST_BACK, Math.min(now - BEFORE, ...spans.map(({ start }) => start)))
+  const last = Math.min(first + LONGEST - 1, Math.max(now + AFTER, ...spans.map(({ end }) => end + 1)))
+  const cut = (start, end) => end < first || start > last ? {} : { from: Math.max(start, first) - first, to: Math.min(end, last) - first }
+  const row = (goal) => {
+    const mine = goal.bets.map((id) => bets.get(id))
+    return {
+      goal,
+      bars: mine.filter(drawn).map(({ bet, state }) => {
+        const { start, end } = span(bet)
+        return {
+          bet, state, start: startOf(bet), ...cut(start, end), before: start < first, after: end > last,
+          left: bet.end ? dayNumber(bet.end) - now : null,
+          stuck: (state === 'running' || state === 'over') && (bet.blockers.length > 0 || Boolean(bet.waits && bet.waits.for !== 'owner')),
+        }
+      }),
+      others: mine.filter((item) => !drawn(item)).map((item) => live(item) ? { ...item, state: 'taken' } : item),
+    }
+  }
+  // The oldest first; a goal set aside asks nothing.
+  const asks = record.goals.filter((goal) => goal.run !== 'aside').flatMap((goal) => goal.bets)
+  const yours = [...new Set(asks)].map((id) => bets.get(id)).flatMap(({ bet, state }) => [
+    ...(state === 'over' ? [{ kind: 'over', bet, day: bet.end }] : []),
+    ...bet.trades.filter((trade) => !trade.agreed).map((trade) => ({ kind: 'trade', bet, trade, day: trade.proposed })),
+    ...[...(bet.waits && state !== 'done' ? [{ ...bet.waits, text: bet.text }] : []), ...bet.waiting].filter((wait) => wait.for === 'owner').map(({ text, since }) => ({ kind: 'wait', bet, name: text, day: since })),
+  ]).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0)
+  const goals = new Map(record.goals.map((goal) => [goal.id, goal]))
+  const placeOf = ({ about }) => {
+    if (about === NEW_GOAL) return 'goal'
+    if (goals.has(about)) return running.includes(goals.get(about)) ? 'bet' : 'goal'
+    if (!bets.has(about)) return 'unsaid'
+    return !running.some((goal) => goal.bets.includes(about)) ? 'goal' : live(bets.get(about)) ? 'into' : 'bet'
+  }
+  const kept = record.ideas.filter((idea) => idea.became.state === 'kept')
+  return {
+    yours,
+    ideas: ['into', 'bet', 'goal', 'unsaid'].map((place) => ({ place, ideas: kept.filter((idea) => placeOf(idea) === place) })).filter(({ ideas }) => ideas.length),
+    gone: record.ideas.filter((idea) => idea.became.state !== 'kept'),
+    days: Array.from({ length: last - first + 1 }, (_, index) => dayText(first + index)),
+    today: now - first,
+    running: running.map(row),
+    other: record.goals.filter((goal) => !runs(goal)).map(row),
+  }
+}

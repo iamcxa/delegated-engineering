@@ -102,6 +102,7 @@ export const MAP_ICONS = {
  close: { labelKey: 'icon.close', glyph: 'svg' },
  focus: { labelKey: 'focus.label', glyph: 'svg' },
  tree: { labelKey: 'view.tree', glyph: 'svg' },
+ time: { labelKey: 'view.time', glyph: 'svg' },
  path: { labelKey: 'path.label', glyph: 'svg' },
  canvas: { labelKey: 'view.board', glyph: 'svg' },
  unplaced: { labelKey: 'type.unplaced', glyph: '◉' },
@@ -195,6 +196,8 @@ function iconSvgPaths(name: MapIconName): ReactNode {
      <path d="M7 18h4a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3" />
     </>
    )
+  case 'time':
+   return <path d="M3 6h9M8 12h10M12 18h9" />
   case 'tree':
    return (
     <>

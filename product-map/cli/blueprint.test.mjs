@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -421,8 +421,21 @@ test('an uploaded image travels in the export, and an import the canvas cannot l
   const exported = await apply(source.service, source.mapFile, 'export', '--out', file)
   assert.equal(exported.out.uploads, 1, JSON.stringify(exported.out))
   writeFileSync(target.mapFile, readFileSync(source.mapFile))
-  const applied = await apply(target.service, target.mapFile, 'import', '--in', file, '--apply')
+  // The other canvas, which holds both the drawing and the upload, answers every read that does not say which map it is for.
+  const proxy = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const { host, connection, ...headers } = req.headers
+    const from = req.method === 'GET' && !headers['x-blueprint-map'] ? source : target
+    const upstream = await fetch(`${from.service}${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined })
+    res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' })
+    res.end(Buffer.from(await upstream.arrayBuffer()))
+  })
+  await new Promise((done) => proxy.listen(0, '127.0.0.1', done))
+  let applied
+  try { applied = await apply(`http://127.0.0.1:${proxy.address().port}`, target.mapFile, 'import', '--in', file, '--apply') } finally { proxy.close() }
   assert.equal(applied.code, 0, JSON.stringify(applied.out))
+  assert.ok((await doc(target.service)).some(({ id }) => id === 'shape:probe-image'))
   const restored = await fetch(`${target.service}${uploadPath}`)
   assert.equal(restored.ok, true)
   assert.ok(Buffer.from(await restored.arrayBuffer()).equals(PNG))
@@ -877,7 +890,7 @@ test('an offline add counts the pages of a canvas that kept its room store elsew
   assert.equal(bytes(mapFile), before)
 })
 
-test('a canvas records its room store for each map its map path has pointed to', async () => {
+test('a canvas records its room store for the map it was started on, not for one its link points to later', async () => {
   const first = join(dir, 'turn-a.json')
   const second = join(dir, 'turn-b.json')
   for (const file of [first, second]) writeFileSync(file, JSON.stringify(svcModel, null, 2))
@@ -895,8 +908,9 @@ test('a canvas records its room store for each map its map path has pointed to',
   await post(`http://127.0.0.1:${port}`, 'load')
   child.kill('SIGTERM')
   await new Promise((done) => child.once('exit', done))
-  const list = join(dir, 'home', '.cache', 'starmap', createHash('sha256').update(realpathSync(second)).digest('hex').slice(0, 16), 'rooms-dirs')
+  const [list, none] = [first, second].map((file) => join(dir, 'home', '.cache', 'starmap', createHash('sha256').update(realpathSync(file)).digest('hex').slice(0, 16), 'rooms-dirs'))
   assert.deepEqual(readFileSync(list, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)), [join(dir, 'turn-rooms')])
+  assert.equal(existsSync(none), false)
 })
 
 test('an offline add counts the default store of the map it locked, not of where its path points later', async () => {

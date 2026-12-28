@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,6 +85,45 @@ test('an agreed goal keeps how it is reached until the owner changes it', () => 
   assert.throws(() => change(file, goal({ reached: 'Five loans' })), ownerOnly)
   change(file, goal({ run: 'aside' }))
   assert.equal(card(file, 'goal').goal.run, 'aside')
+})
+
+test('a map that says neither where a goal stands nor what an idea is for is written back as it was', () => {
+  const file = newMap('older')
+  change(file, { kind: 'card', card: 'goal', set: { reached: 'Fifty loans', run: 'running' } })
+  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3', hours: 2 } })
+  const stood = readFileSync(file, 'utf8')
+  writeProductMap(file, read(file))
+  assert.equal(readFileSync(file, 'utf8'), stood)
+  const [goal, idea] = [card(file, 'goal').goal, read(file).ideas[0]]
+  assert.deepEqual([Object.keys(goal), Object.keys(idea)], [['reached', 'run'], ['id', 'revision', 'words', 'day', 'place', 'cost']])
+  change(file, { kind: 'card', card: 'goal', set: { stands: 'Six loans', source: 'chat 4' } })
+  change(file, { kind: 'idea', idea: 'idea-a', set: { about: 'bet' } })
+  change(file, { kind: 'card', card: 'goal', set: { stands: null } })
+  change(file, { kind: 'idea', idea: 'idea-a', set: { about: null } })
+  assert.deepEqual([card(file, 'goal').goal, read(file).ideas[0]], [goal, { ...idea, revision: 2 }])
+})
+
+test('an agent says what an idea is for: a bet, a goal or a new goal, and nothing else', () => {
+  const file = newMap('about')
+  const about = (value) => ({ kind: 'idea', idea: 'idea-a', set: { about: value } })
+  refuses(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3', about: 'gone' } }, invalid)
+  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
+  const { cards, placements } = read(file)
+  for (const wrong of ['gone', 'scan', 'star', 'idea-a']) refuses(file, about(wrong), invalid)
+  for (const right of ['bet', 'goal', 'new-goal']) { change(file, about(right)); assert.equal(read(file).ideas[0].about, right) }
+  assert.deepEqual([read(file).cards, read(file).placements], [cards, placements])
+})
+
+test('an agent says where an agreed goal stands, never without a source and a day', () => {
+  const file = newMap('stands')
+  const goal = (set, id = 'goal') => ({ kind: 'card', card: id, set })
+  change(file, goal({ reached: 'Fifty loans', agreed: '2030-01-01' }), 'terminal')
+  for (const set of [{ stands: 'Six loans' }, { source: 'chat 4' }, { day: '2030-01-04' }]) refuses(file, goal(set), invalid)
+  refuses(file, goal({ stands: 'Six loans', source: 'chat 4' }, 'bet'), invalid)
+  change(file, goal({ stands: 'Six loans', source: 'chat 4', day: '2030-01-04' }))
+  assert.equal(card(file, 'goal').goal.stands.day, '2030-01-04')
+  change(file, goal({ stands: 'Nine loans', source: 'chat 5' }))
+  assert.notEqual(card(file, 'goal').goal.stands.day, '2030-01-04')
 })
 
 test('a trade moves pieces only by a yes of the owner and can be taken back long after', () => {
@@ -359,8 +398,9 @@ test('a taken bet says which pieces came, went or were renamed since that day wi
   assert.equal(since(), undefined)
 })
 
-const run = (file, service, ...args) => new Promise((done) => {
-  const child = spawn(process.execPath, [join(root, 'cli/blueprint.mjs'), '--map', file, '--service', service, ...args], { env: { ...process.env, HOME: join(dir, 'home') } })
+const run = (file, service, ...args) => runWith({}, file, service, ...args)
+const runWith = (env, file, service, ...args) => new Promise((done) => {
+  const child = spawn(process.execPath, [join(root, 'cli/blueprint.mjs'), '--map', file, '--service', service, ...args], { env: { ...process.env, HOME: join(dir, 'home'), ...env } })
   let text = ''
   child.stdout.on('data', (chunk) => { text += chunk })
   child.on('close', (code) => done({ code, out: JSON.parse(text) }))
@@ -374,12 +414,14 @@ const yesTo = (change) => post('record', { by: 'terminal', change: { ...change, 
 const records = async () => (await (await fetch(`${live.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state)
 before(async () => {
   live.file = newMap('live')
+  live.link = join(dir, 'link.json')
+  symlinkSync(live.file, live.link)
   const port = await freePort()
   live.service = `http://127.0.0.1:${port}`
   live.page = `http://127.0.0.1:${port + 1}`
   children.push(spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root, stdio: 'ignore',
-    env: { ...process.env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: live.file, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, 'rooms'), JOURNEY_ASSETS_DIR: join(dir, 'assets'), JOURNEY_ORIGIN: live.page },
+    env: { ...process.env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: live.link, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, 'rooms'), JOURNEY_ASSETS_DIR: join(dir, 'assets'), JOURNEY_ORIGIN: live.page },
   }))
   for (let waited = 0; ; waited += 200) {
     if (waited > 40000) throw new Error('the service did not answer')
@@ -470,6 +512,111 @@ test('the page cannot leave a taken bet without its days, and the service links 
   assert.equal((await post('project-parent', link)).body.code, 'owner-only')
   assert.equal((await post('project-parent', link, { Origin: live.page })).status, 200)
   assert.deepEqual(card(live.file, 'bet').bet.changes.at(-1).from, ['goal'])
+})
+
+// Stands between the command and the running test service: `identity` answers for it, `older` hides what a service of an earlier version does not know, and `meanwhile` runs after the write and before its answer.
+async function between({ identity = live.file, older = false, meanwhile = async () => {} } = {}) {
+  const relay = createServer((request, response) => {
+    let text = ''
+    request.on('data', (chunk) => { text += chunk }).on('end', async () => {
+      if (request.url.endsWith('/identity')) return response.end(JSON.stringify({ file: identity }))
+      const { host, connection, ...headers } = request.headers
+      if (older) delete headers['x-blueprint-map']
+      const answer = await fetch(`${live.service}${request.url}`, { method: request.method, headers, ...(text ? { body: text } : {}) })
+      const body = await answer.json()
+      if (older) delete body.kept
+      if (request.url.endsWith('/record')) await meanwhile()
+      response.writeHead(answer.status).end(JSON.stringify(body))
+    })
+  })
+  await new Promise((done) => relay.listen(0, '127.0.0.1', done))
+  after(() => relay.close())
+  return `http://127.0.0.1:${relay.address().port}`
+}
+const revisionOn = (id) => String(card(live.file, id).revision ?? 0)
+const stands = (text, ...more) => ['edit', '--card', 'goal', '--stands', text, '--source', 'chat 5', ...more, '--revision', revisionOn('goal'), '--apply']
+
+test('no write reaches the map of a canvas that took the address after the command asked whose it is', async () => {
+  const file = join(dir, 'named.json')
+  writeFileSync(file, readFileSync(live.file))
+  const service = await between({ identity: file })
+  const [stood, drawn] = [readFileSync(file, 'utf8'), JSON.stringify(await records())]
+  for (const args of [
+    stands('Six loans'),
+    ['edit', '--card', 'star', '--add-rule', 'No cards', '--revision', String(read(file).product?.revision ?? 0), '--apply'],
+    ['idea', '--words', 'Lend maps', '--place', 'chat 5', '--key', 'maps', '--apply'],
+    ['trade', '--bet', 'later', '--out', 'move', '--revision', revisionOn('later'), '--apply'],
+    ['edit', '--card', 'scan', '--text', 'Scan a card', '--revision', revisionOn('scan'), '--apply'],
+    ['add', '--parent', 'bet', '--text', 'Print a card', '--key', 'print', '--apply'],
+    ['depend', 'scan', 'move'],
+    ['view', 'tree'],
+  ]) {
+    const { code, out } = await run(file, service, ...args)
+    assert.equal(code, 1, JSON.stringify([args, out]))
+    assert.deepEqual([readFileSync(file, 'utf8') === stood, readFileSync(live.file, 'utf8') === stood], [true, true], args.join(' '))
+  }
+  assert.equal(JSON.stringify(await records()), drawn)
+})
+
+test('a canvas started on a link keeps the map it was started on when the link is pointed elsewhere', async () => {
+  const other = join(dir, 'elsewhere.json')
+  const stood = readFileSync(live.file, 'utf8')
+  writeFileSync(other, stood)
+  const { map } = (await post('goals', {})).body
+  rmSync(live.link)
+  symlinkSync(other, live.link)
+  assert.equal((await post('goals', {})).body.map, map)
+  const { code, out } = await run(live.file, live.service, ...stands('Six loans'))
+  assert.equal(code, 0, JSON.stringify(out))
+  assert.deepEqual([card(live.file, 'goal').goal.stands.text, readFileSync(other, 'utf8') === stood], ['Six loans', true])
+  assert.equal((await run(live.link, live.service, ...stands('Seven loans'))).code, 1)
+})
+
+test('a write that was kept is believed though the field changed again before the answer, or the day did', async () => {
+  const day = join(dir, 'tomorrow')
+  const clock = `import { existsSync } from 'node:fs'; const Real = Date; globalThis.Date = class extends Real { constructor(...given) { given.length ? super(...given) : super(Real.now() + (existsSync(${JSON.stringify(day)}) ? 864e5 : 0)) } }`
+  const later = async () => { assert.equal((await post('record', { change: { kind: 'card', card: 'goal', revision: Number(revisionOn('goal')), set: { stands: 'Later', source: 'chat 6' } } })).status, 200) }
+  for (const older of [false, true]) {
+    const again = await run(live.file, await between({ older, meanwhile: later }), ...stands('Six loans'))
+    assert.equal(again.code, older ? 1 : 0, JSON.stringify([older, again.out]))
+    const midnight = await runWith({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(clock)}` }, live.file, await between({ older, meanwhile: async () => writeFileSync(day, '') }), ...stands('Seven loans'))
+    rmSync(day)
+    assert.equal(midnight.code, 0, JSON.stringify([older, midnight.out]))
+  }
+  // At every moment one of these two zones has another day than the canvas.
+  for (const TZ of ['Etc/GMT+12', 'Etc/GMT-14']) {
+    const { code, out } = await runWith({ TZ }, live.file, live.service, ...stands(`Loans in ${TZ}`))
+    assert.equal(code, 0, JSON.stringify(out))
+  }
+})
+
+test('a canvas of an older version that leaves a field out is not believed', async () => {
+  const file = newMap('older-canvas')
+  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
+  let leavesOut = true
+  let meanwhile = () => {}
+  const canvas = createServer((request, response) => {
+    let text = ''
+    request.on('data', (chunk) => { text += chunk }).on('end', () => {
+      if (request.url.endsWith('/identity')) return response.end(JSON.stringify({ file }))
+      const { change: asked } = JSON.parse(text)
+      if (leavesOut) delete asked.set.about
+      const answer = change(file, asked)
+      meanwhile()
+      response.end(JSON.stringify(answer))
+    })
+  })
+  await new Promise((done) => canvas.listen(0, '127.0.0.1', done))
+  after(() => canvas.close())
+  const say = (revision, ...more) => run(file, `http://127.0.0.1:${canvas.address().port}`, 'idea', '--idea', 'idea-a', '--about', 'bet', ...more, '--revision', String(revision), '--apply')
+  assert.equal((await say(0, '--hours', '3')).code, 1)
+  meanwhile = () => change(file, { kind: 'idea', idea: 'idea-a', set: { hours: 5 } })
+  assert.equal((await say(1, '--hours', '4')).code, 1)
+  meanwhile = () => change(file, { kind: 'idea', idea: 'idea-a', set: { about: 'goal' } })
+  assert.equal((await say(3, '--hours', '6')).code, 1)
+  meanwhile = () => {}
+  leavesOut = false
+  assert.equal((await say(5)).code, 0)
 })
 
 test('a flag the record does not know is refused, not left out', () => {

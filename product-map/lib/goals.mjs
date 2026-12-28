@@ -1,6 +1,8 @@
 import { hierarchy, ProductMapError, reorderPlacements, revisionOf, star, validDay } from './product-map.mjs'
 
 export const BET_TEXTS = ['why', 'reached', 'time_up', 'approach', 'not_now', 'traps']
+// What an idea is for when it is for a goal that is not on the map yet.
+export const NEW_GOAL = 'new-goal'
 const AGREED = [...BET_TEXTS, 'days', 'start', 'end', 'appetite_minutes', 'taken']
 
 export const today = () => new Date().toLocaleDateString('sv-SE')
@@ -17,7 +19,7 @@ const cardOf = (model, id) => model.cards.find((card) => card.id === id)
 export const ideaOf = (model, id) => id === undefined ? undefined : model.ideas?.find((idea) => idea.id === id) ?? model.ideas?.find((idea) => idea.card === id)
 const nameOf = (model, id) => cardOf(model, id)?.text ?? ideaOf(model, id)?.words ?? id
 const boardsOf = (model, id) => model.placements.filter((edge) => edge.card === id).map((edge) => edge.board)
-const piecesOf = (model, id) => model.placements.map((edge, index) => ({ ...edge, index })).filter((edge) => edge.board === id)
+export const piecesOf = (model, id) => model.placements.map((edge, index) => ({ ...edge, index })).filter((edge) => edge.board === id)
   .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.index - b.index).map(({ card }) => ({ id: card, text: nameOf(model, card) }))
 const inForce = (trade) => Boolean(trade.agreed && !trade.back)
 const allTrades = (model) => model.cards.flatMap((card) => (card.bet?.trades ?? []).map((trade) => ({ bet: card.id, ...trade })))
@@ -32,13 +34,13 @@ export function validateGoals(model) {
     check(Array.isArray(model.ideas) && new Set(model.ideas.map((idea) => idea?.id)).size === model.ideas.length, 'ideas')
     for (const idea of model.ideas) {
       const { cost, became } = idea ?? {}
-      check(filled(idea?.id) && whole(idea.revision, 0) && filled(idea.words) && validDay(idea.day) && filled(idea.place) &&
+      check(filled(idea?.id) && whole(idea.revision, 0) && filled(idea.words) && validDay(idea.day) && filled(idea.place) && optional(idea.about, filled) &&
         optional(cost, (value) => object(value) && optional(value.hours, (hours) => Number.isFinite(hours) && hours > 0) && optional(value.pushes_out, filled) && optional(value.fits, (fits) => typeof fits === 'boolean')) &&
         optional(became, (value) => object(value) && validDay(value.day) && (value.state === 'dropped' || (value.state === 'bet' && filled(value.bet)))), `the idea ${idea?.id}`)
     }
   }
   for (const { id, goal, bet, waits } of model.cards) {
-    check(optional(goal, (value) => object(value) && optional(value.reached, filled) && optional(value.agreed, yes) && optional(value.run, (run) => ['running', 'aside'].includes(run)) && changes(value.changes)), `goal of the card ${id}`)
+    check(optional(goal, (value) => object(value) && optional(value.reached, filled) && optional(value.stands, (stands) => object(stands) && filled(stands.text) && validDay(stands.day) && filled(stands.source)) && optional(value.agreed, yes) && optional(value.run, (run) => ['running', 'aside'].includes(run)) && changes(value.changes)), `goal of the card ${id}`)
     check(optional(waits, (value) => object(value) && filled(value.for) && validDay(value.since)), `waits of the card ${id}`)
     check(optional(bet, (value) => object(value) && BET_TEXTS.every((name) => optional(value[name], filled)) && optional(value.days, (days) => whole(days, 1)) && optional(value.taken, (taken) => yes(taken) && optional(taken.pieces, (list) => Array.isArray(list) && list.every((piece) => filled(piece?.id) && typeof piece.text === 'string')) && optional(taken.trades, Array.isArray)) && changes(value.changes) &&
       optional(value.trades, (trades) => Array.isArray(trades) && new Set(trades.map((trade) => trade?.id)).size === trades.length &&
@@ -123,13 +125,18 @@ function changeCard(model, { card: id, revision, set, seen }, { day, by }) {
     if (given.length && !levels.includes(level)) refuse(`${given.join(', ')} belong${given.length > 1 ? '' : 's'} to a card of level ${levels.join(' or ')}; ${id} is ${level ?? 'unreachable'}.`)
   }
   only(['outcome', 'bet'], ['reached'])
-  only(['outcome'], ['agreed', 'run'])
+  only(['outcome'], ['agreed', 'run', 'stands', 'source', 'day'])
   only(['bet'], ['why', 'time_up', 'approach', 'not_now', 'traps', 'days', 'start', 'end', 'taken'])
   only(['bet', 'slice', 'sub-slice'], ['waits_for', 'since'])
   const before = JSON.stringify(card)
   if (level === 'outcome') {
     const goal = { ...card.goal }
     for (const name of ['reached', 'run']) if (Object.hasOwn(set, name)) put(goal, name, set[name])
+    if (set.stands) {
+      if (!filled(set.source)) refuse('Where a goal stands says where that was read: give --source.')
+      goal.stands = { text: set.stands, day: set.day ?? day, source: set.source }
+    } else if (set.source || set.day) refuse('--source and --day belong to a sentence on where the goal stands: give --stands.')
+    else if (set.stands === null) delete goal.stands
     if (Object.hasOwn(set, 'agreed')) put(goal, 'agreed', set.agreed && { day: set.agreed, by })
     keep(card, 'goal', goal)
   } else if (level === 'bet') {
@@ -188,6 +195,8 @@ function changeIdea(model, { idea: id, revision, words, set }, { day }) {
   const cost = { ...idea.cost }
   for (const name of ['hours', 'pushes_out', 'fits']) if (Object.hasOwn(set, name)) put(cost, name, set[name])
   keep(idea, 'cost', cost)
+  if (set.about && set.about !== NEW_GOAL && !['bet', 'outcome'].includes(hierarchy(model).get(set.about))) refuse(`--about takes the id of a bet, the id of a goal or ${NEW_GOAL}, not ${set.about}.`)
+  if (Object.hasOwn(set, 'about')) put(idea, 'about', set.about)
   if (set.became !== undefined) {
     const holder = idea.card && lastMove(model, idea.card)
     if (holder && holder.in_card === idea.card) refuse(`The idea came into the bet ${holder.bet} by ${holder.id}; it leaves again when that trade is taken back.`)
@@ -338,12 +347,24 @@ export function seenBy(model, change) {
   return trade ? termsOf(model, trade) : undefined
 }
 
-export function applyChange(model, change, by) {
+export function applyChange(model, change, by, day = today()) {
   if (!Object.hasOwn(CHANGES, change?.kind ?? '')) refuse('Unknown kind of change.')
   for (const value of [change.day, ...['day', 'start', 'end', 'since', 'taken', 'agreed'].map((name) => change.set?.[name])]) {
     if (value !== undefined && value !== null && !validDay(value)) refuse(`${value} is not a day written as YYYY-MM-DD.`)
   }
-  return CHANGES[change.kind](model, change, { day: today(), by: by ?? 'agent' })
+  return CHANGES[change.kind](model, change, { day, by: by ?? 'agent' })
+}
+
+// The part of the map a change is written on.
+export const heldBy = (model, change) => change.kind === 'product' ? model.product : change.kind === 'idea' ? ideaOf(model, change.idea) : cardOf(model, change.card ?? change.bet)
+
+// Every value of a card or an idea by its place, so that two versions can be compared field by field.
+const leaves = (held) => new Map(Object.entries(held ?? {}).flatMap(([name, value]) => name === 'revision' ? [] : object(value) ? Object.entries(value).map(([key, part]) => [`${name}.${key}`, part]) : [[name, value]]))
+
+// The fields a change was to alter, from `before` to `wanted`, that `held` does not show.
+export function notKept(before, wanted, held) {
+  const [was, asked, now] = [before, wanted, held].map(leaves)
+  return [...new Set([...was.keys(), ...asked.keys()])].filter((name) => !same(was.get(name), asked.get(name)) && !same(now.get(name), asked.get(name)))
 }
 
 const readTrade = (model, trade) => ({
@@ -382,14 +403,14 @@ export function readGoals(model, id) {
   const { appetite_minutes, taken, ...agreed } = agreedFields({ bet, plan })
   const since = bet && sinceTaken(model, id)
   return {
-    ...(goal ? { goal: { reached: goal.reached ?? null, agreed: goal.agreed ?? null, run: goal.run ?? null, ...(goal.changes ? { changes: goal.changes } : {}) } } : {}),
+    ...(goal ? { goal: { reached: goal.reached ?? null, stands: goal.stands ?? null, agreed: goal.agreed ?? null, run: goal.run ?? null, ...(goal.changes ? { changes: goal.changes } : {}) } } : {}),
     ...(bet ? { bet: { ...agreed, taken, ...(since ? { since_taken: since } : {}), ...(bet.changes ? { changes: bet.changes } : {}), ...(bet.trades ? { trades: bet.trades.map((trade) => readTrade(model, trade)) } : {}) } } : {}),
     ...(waits ? { waits } : {}),
     ...(traded.length ? { traded: traded.map((trade) => ({ bet: trade.bet, trade: trade.id, went: trade.out === id ? 'out' : 'in', for: trade.out === id ? trade.in_card ?? null : trade.out ?? null, day: trade.agreed.day, back: trade.back?.day ?? null })) } : {}),
   }
 }
 
-export const readIdea = (idea) => ({ ...idea, cost: idea.cost ?? 'not counted', became: idea.became ?? { state: 'kept' } })
+export const readIdea = (idea) => ({ ...idea, cost: idea.cost ?? 'not counted', about: idea.about ?? null, became: idea.became ?? { state: 'kept' } })
 
 export function readChanged(model, change) {
   if (change.kind === 'product') return { rules: model.product?.rules ?? [] }

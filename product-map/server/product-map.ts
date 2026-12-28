@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import type { TLSocketRoom } from '@tldraw/sync-core'
@@ -9,9 +10,10 @@ import {
  reorderPlacements, requireCapacity, revisionOf, room, schemaVersion,
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
-import { applyChange } from '../lib/goals.mjs'
+import { applyChange, heldBy, today } from '../lib/goals.mjs'
+import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
-import { readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { MAP_HEADER, mapName, readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 
 type Card = { id: string; text: string; revision?: number; type?: string }
 type CanvasRoom = TLSocketRoom<any, any>
@@ -68,9 +70,17 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  if (process.env.JOURNEY_PRIVATE_DIR || process.env.JOURNEY_HUMAN_CONFIG) {
   throw new Error('Blueprint is available only in the local development canvas.')
  }
- const file = resolve(configured)
+ // Settled once: a link pointed elsewhere while this runs changes nothing until it is started again.
+ const file = existsSync(configured) ? realpathSync(configured) : resolve(configured)
  let queue: Promise<unknown> = Promise.resolve()
  const recorded = new Set<string>()
+
+ // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
+ app.addHook('onRequest', async (request, response) => {
+  const meant = request.headers[MAP_HEADER]
+  if (meant === undefined || meant === mapName(file) || request.url.endsWith('/product-map-api/identity')) return
+  return response.code(409).send({ code: 'other-map', messageCode: 'unavailable', error: `This canvas serves ${file}, another map than the one the command names.` })
+ })
 
  app.post<{ Params: { action: string } }>('/product-map-api/:action', async (request, response) => {
   const origin = request.headers.origin
@@ -78,13 +88,14 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals'].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
-  const run = queue.then(async () => withMapLock(file, async (file: string) => {
+  // A read of the file alone: it takes neither a turn in the queue nor the lock, so an open timeline never delays a write.
+  const run = action === 'goals' ? Promise.resolve().then(() => ({ ...readRecord(readProductMap(file)), map: file })) : queue.then(async () => withMapLock(file, async (file: string) => {
    if (!recorded.has(file)) {
     try { recordRoomDir(file, host.roomsDir); recorded.add(file) } catch (error) { console.error(`The room store ${host.roomsDir} was not recorded for ${file} (${(error as Error).message}); an offline add may miss its pages.`) }
    }
@@ -98,8 +109,9 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    if (action === 'record') {
     const { change } = input
     const by = page ?? (input.by === 'terminal' ? 'terminal' : undefined)
-    const result = applyChange(model, change, by)
-    if (result.unchanged) return result
+    const day = today()
+    const result = applyChange(model, change, by, day)
+    if (result.unchanged) return { ...result, kept: heldBy(model, change), day }
     model.schema_version = schemaVersion
     validateProductMap(model)
     await patchRoom(canvas, () => {
@@ -121,7 +133,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
      writeProductMap(file, model, { by })
      return patch
     })
-    return result
+    // The command reads from this that its write was kept, and on which day of this canvas; the file may hold a later one by then.
+    return { ...result, kept: heldBy(model, change), day }
    }
    if (action === 'batch-settings' || action === 'cycle-settings') {
     const batchSettings = {
@@ -242,7 +255,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    })
    return { card: card?.id, text: card?.text, revision: card ? revisionOf(card) : undefined }
   }, { timeoutMs: 5000 }))
-  queue = run.catch(() => {})
+  if (action !== 'goals') queue = run.catch(() => {})
   try {
    return await run
   } catch (error) {
