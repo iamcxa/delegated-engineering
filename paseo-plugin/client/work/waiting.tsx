@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { copyText } from '@getpaseo/plugin/client/ui';
 import type { Given } from '../../shared/answer.ts';
@@ -14,7 +14,7 @@ import { Pictures } from './pictures.tsx';
 import { isAnswered, isUnknown, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { useRound } from './waiting-list.tsx';
-import { turnIn } from './whose.ts';
+import { nextIn, turnIn } from './whose.ts';
 import { Button, NotSaved, OwnBox, buttons } from './writing.tsx';
 
 export const asPop = (question: Question): Pop => ({ kind: 'question', question });
@@ -23,11 +23,12 @@ function useTurn(question: Question) {
   const reachOf = useReach();
   return turnIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
 }
-// After he sent one: the next that waits comes by itself, and with none the pop-up closes. What he came from is behind
-// him then, so there is no way back to it.
+// After he sent one: the next that still waits comes by itself, and with none the pop-up closes. What he came from is
+// behind him then, so there is no way back to it.
 function useGoOn(question: Question) {
   const { open } = useScreen();
-  const next = useTurn(question)?.next;
+  const reachOf = useReach();
+  const next = nextIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
   return () => {
     open(null);
     if (next) open(asPop(next));
@@ -64,7 +65,11 @@ const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\
 export function Unsent({ question, held }: { question: Question; held?: Given }) {
   const { say } = useScreen();
   const { reach } = useReach()(question);
-  const text = [held && textIn(held), useAnswering().draftOf(question)].filter(Boolean).join('\n');
+  // What failed stands in his draft again.
+  const draft = useAnswering().draftOf(question);
+  const text = [held && textIn(held), draft !== held?.said && draft !== held?.words && draft]
+    .filter(Boolean)
+    .join('\n');
   if (!text.trim() || isUnknown(reach)) return null;
   return (
     <View testID="work-unsent">
@@ -189,8 +194,6 @@ function After({ question, given, reach }: { question: Question; given: Given; r
   );
 }
 
-const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
-
 function Ask({ question, failed }: { question: Question; failed: boolean }) {
   const { say } = useScreen();
   const { boxOf, draftOf, pickOf, pick, unsavedOf } = useAnswering();
@@ -254,27 +257,19 @@ function Main({ question, sent, shut }: { question: Question; sent: boolean; shu
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
 export function WaitingView({ question }: { question: Question }) {
   const { say, work } = useScreen();
-  const { lostOf, see } = useAnswering();
-  const lost = lostOf(question);
+  const lost = useAnswering().lostOf(question);
   const { given, reach } = useReach()(question);
   const turn = useTurn(question);
-  const missed = lost || (!!given && !isMoving(given));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once he looks at it, no strip has to say so
-  useEffect(() => {
-    if (missed) see(question);
-  }, [missed]);
   const away = !!given && isAnswered(reach);
   const sent = away && (!lost || !question.waits);
   const waited = say('waited', { time: ago(question.asked, work.at, say) });
+  const answered = !!given && say('youAnsweredAt', { time: clock(given.at) });
   return (
     <PopView
       spaced
       title={question.title ?? question.question ?? question.id}
       meta={
-        <QuestionMeta
-          question={question}
-          when={sent && reach !== 'nobody' ? say('youAnsweredAt', { time: clock(given.at) }) : waited}
-        />
+        <QuestionMeta question={question} when={sent && reach !== 'nobody' ? !isUnknown(reach) && answered : waited} />
       }
       foot={
         <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>

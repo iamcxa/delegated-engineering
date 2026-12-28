@@ -147,7 +147,10 @@ export function inOrder(work: Work, rows: Question[]): InTurn[] {
 // What waits for him, as he goes through it. `waits`: what the panel counts, the questions of what it shows first and
 // then those of other agents. Outside of that number stand those of `elsewhere`, while it shows one piece of work alone;
 // the `idle` ones; those whose asker is `gone`; and `sent`: he answered it here, and no record of that has come yet.
-export type Round = Record<'waits' | 'elsewhere' | 'idle' | 'gone' | 'sent', Question[]>;
+// `live`: the same by the newest read, while the order he sees stands still.
+type Part = 'waits' | 'elsewhere' | 'idle' | 'gone';
+type Parts = Record<Part | 'sent', Question[]>;
+export type Round = Parts & { live?: Parts };
 export function roundOf(
   work: Work,
   rows: Question[],
@@ -170,15 +173,36 @@ export function roundOf(
   };
 }
 
-// The part of the round a question stands in, without what he answered since; and the one he goes on with after it: the
-// next without an answer, around to those he passed, then those that wait.
+const partOf = (round: Round, key: string) =>
+  (['waits', 'elsewhere', 'idle', 'gone'] as const).find(name => round[name].some(row => row.key === key));
+// The part of the round a question stands in, without what he answered since.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {
-  const parts = ['waits', 'elsewhere', 'idle', 'gone'] as const;
-  const part = parts.find(name => round[name].some(row => row.key === key));
+  const part = partOf(round, key);
   if (!part) return undefined;
   const rows = round[part].filter(row => row.key === key || !answered(row));
-  const at = rows.findIndex(row => row.key === key);
-  const way = [...rows.slice(at + 1), ...rows.slice(0, at), ...round.waits];
-  return { part, rows, at, next: way.find(row => row.key !== key && !answered(row)) };
+  return { part, rows, at: rows.findIndex(row => row.key === key) };
 }
 export type Turn = NonNullable<ReturnType<typeof turnIn>>;
+
+// The one he goes on with after this one: on through its part and around to those he passed, then the other parts. The
+// order is that of the list he sees, and what came since stands behind it; whether one waits, the newest read says.
+// One whose asker is gone needs no answer, so only from another such one he comes to it.
+export function nextIn(round: Round, key: string, answered: (row: Question) => boolean) {
+  const { live = round } = round;
+  const waiting = new Map(
+    [...live.waits, ...live.elsewhere, ...live.idle, ...live.gone].map(row => [row.key, row] as const),
+  );
+  const keysOf = (name: Part) => [...new Set([...round[name], ...live[name]].map(row => row.key))];
+  const part = partOf(round, key);
+  const here = part ? keysOf(part) : [];
+  const at = here.indexOf(key);
+  const way = [
+    ...here.slice(at + 1),
+    ...here.slice(0, Math.max(0, at)),
+    ...(['waits', 'elsewhere', 'idle'] as const).flatMap(keysOf),
+  ];
+  return way
+    .filter(other => other !== key)
+    .flatMap(other => waiting.get(other) ?? [])
+    .find(row => !answered(row));
+}

@@ -305,7 +305,7 @@ test('taken back within the hold it is never sent, and his words are in the box 
   });
   await ask(red, 'And how many coats?');
   assert.deepEqual(await told(), [['red', 'held', null]]);
-  const { drafts } = await kept.takeBack('red');
+  const { drafts } = await kept.takeBack((await threadsOf(kept, project, paseoWith('idle').paseo)).rows[0].id);
   t.mock.timers.tick(holdFor);
   assert.deepEqual([drafts, sent, await told()], [{ red: 'And how many coats?' }, 0, []]);
 });

@@ -380,7 +380,7 @@ test('the time to take it back is told by the host, however wrong the clock of t
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(90)) });
   const readAt = Date.now();
   t.mock.timers.tick(1200);
-  assert.equal(leftBy(host + shapes.holdFor, host, readAt), shapes.holdFor - 1200);
+  assert.equal(leftBy(host + 5000, host, readAt), 3800);
 });
 
 test('after he sent an answer the next question comes by itself, and with none left the pop-up closes', async () => {
@@ -419,6 +419,64 @@ test('after he sent an answer the next question comes by itself, and with none l
     main.type(main.props).props.onPress();
     assert.deepEqual(opened, then);
   }
+});
+
+test('the next question is the first that still waits by the newest read, in the order he sees, the idle ones too', async () => {
+  const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `project:w#${id}`, ...more });
+  const [first, second, third, late] = ['Q1', 'Q2', 'Q3', 'Q4'].map((id, minute) => wait(id, { asked: at(minute) }));
+  const idle = wait('Q5', { asked: at(-5000), holds: [] });
+  const over = (row: Question) => ({ ...row, waits: false });
+  // What opens after he answers `from`, when `seen` stood there as he opened it and `now` is the newest read.
+  const after = async (from: Question, seen: Question[], now: Question[]) => {
+    const nothing = () => null;
+    let reading = seen;
+    let ref: object | undefined;
+    const opened: { question: Question }[] = [];
+    const shared = {
+      react: {
+        ...{ createContext: () => ({}), useEffect: nothing, useState: (value: unknown) => [value, nothing] },
+        useRef: (current: unknown) => (ref ??= { current }),
+      },
+      'react/jsx-runtime': jsx,
+      ...{
+        './model.ts': model,
+        './reach.ts': reaches,
+        './whose.ts': whose,
+        './view.ts': { belongsTo: () => () => true },
+      },
+      './parts.tsx': {
+        useScreen: () => ({
+          ...{ colors: {}, say: (key: string) => key, place: { kind: 'all' } },
+          work: workOf({ questions: reading, people: { [agent]: { name: null, seat: null } } }),
+          open: (pop: { question: Question } | null) => pop && opened.push(pop),
+        }),
+      },
+      './answering.tsx': {
+        useReach: () => () => ({ reach: 'open' }),
+        useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
+      },
+      ...{ './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', besideOf: nothing } },
+      ...{ './writing.tsx': { Button: 'Button' }, './strips.tsx': { useWays: () => [] } },
+    };
+    type Provider = (props: object) => { props: { value: object } };
+    const { RoundProvider } = (await compiled('waiting-list.tsx', shared)) as { RoundProvider: Provider };
+    RoundProvider({ still: true });
+    reading = now;
+    const round = RoundProvider({ still: true }).props.value;
+    const { WaitingView } = (await compiled('waiting.tsx', {
+      ...shared,
+      './waiting-list.tsx': { useAsker: () => nothing, useRound: () => round },
+    })) as { WaitingView: (props: object) => { props: { foot: { props: { children: Pressable } } } } };
+    const main = WaitingView({ question: from }).props.foot.props.children;
+    main.type(main.props).props.onPress();
+    return opened.map(pop => pop.question.id);
+  };
+  const seen = [first, second, third, idle];
+  assert.deepEqual(await after(first, seen, seen), ['Q2']);
+  assert.deepEqual(await after(first, seen, [first, over(second), third, idle]), ['Q3'], 'answered elsewhere');
+  assert.deepEqual(await after(third, seen, [over(first), over(second), third, late, idle]), ['Q4'], 'asked since');
+  assert.deepEqual(await after(third, seen, [over(first), over(second), third, idle]), ['Q5'], 'the older group');
+  assert.deepEqual(await after(third, seen, [over(first), over(second), third, over(idle)]), []);
 });
 type Pressable = { type: (props: object) => { props: { onPress: () => void } }; props: object };
 

@@ -7,6 +7,7 @@ import {
   boxOf,
   given,
   holdFor,
+  idIn,
   optionOf,
   type AnswerTarget,
   type Given,
@@ -102,10 +103,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     { press, still = () => true }: { press?: string; still?: () => boolean } = {},
   ) {
     if (press && this.shut.has(press)) return { ...(await this.read()), refused: true };
-    const { key, asked } = target;
-    const now = this.now();
-    const at = new Date(now).toISOString();
-    const row = { key, asked, said, choice, words, to, at, due: now + holdFor, state: 'held', press, target } as Row;
+    const row = this.rowOf(target, { said, choice, words, to }, 'held', press);
     const last = this.last(target);
     const going = last?.state === 'held' || last?.state === 'sending';
     const refused = going || !still() || (last?.state === 'sent' && !again(last));
@@ -132,14 +130,23 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
 
   // Whether a press is here. One that is not is shut out, so what he is told stays true when it comes in late.
   async look(press: string) {
-    const refused = !this.file.given.some(row => row.press === press);
+    const refused = this.shut.has(press) || !this.file.given.some(row => row.press === press);
     if (refused) this.shut.add(press);
     return { ...(await this.read()), refused };
   }
 
-  async takeBack(box: string) {
+  // One that never came stands here as failed, so that it is still told when the panel is opened anew. His words are in
+  // the box all the while. Another answer that is on its way, or went out, is the one to tell of.
+  async lose(press: string, target: Target, answer: Answer) {
+    const last = this.last(target);
+    if (last?.press === press || (last && ['held', 'sending', 'sent'].includes(last.state))) return;
+    this.step(file => file.given.push(this.rowOf(target, answer, 'failed', press)));
+  }
+
+  // `id`: from `idIn`. Another answer may stand for the same question by now, and that one stays.
+  async takeBack(id: string) {
     this.step(file => {
-      const row = file.given.find(held => this.boxOf(held) === box && held.state === 'held');
+      const row = file.given.find(held => idIn(this.boxOf(held), held.at) === id && held.state === 'held');
       if (!row) return;
       file.given = file.given.filter(other => other !== row);
       this.restore(file, row);
@@ -170,6 +177,13 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     change(this.file);
     this.unsaved = true;
     this.write();
+  }
+
+  private rowOf(target: Target, answer: Answer, state: Given['state'], press?: string) {
+    const { key, asked } = target;
+    const now = this.now();
+    const due = state === 'held' ? now + holdFor : now;
+    return { key, asked, ...answer, at: new Date(now).toISOString(), due, state, press, target } as Row;
   }
 
   private put(file: File<Row>, box: string, text: string) {

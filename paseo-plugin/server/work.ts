@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import type { AnswerTarget, Said } from '../shared/answer.ts';
 import { hasReader, work, type Question, type Work } from '../shared/work.ts';
 import type { Answer } from './answers.ts';
@@ -14,6 +15,7 @@ const empty = { purposes: [], tickets: [], questions: [], people: {} };
 export class WorkCommand {
   private tool: Tool;
   private kept = new Map<string, { until: number; read: Promise<Read> }>();
+  private next = new Map<string, Promise<Read>>();
 
   constructor(tool: Tool) {
     this.tool = tool;
@@ -35,10 +37,23 @@ export class WorkCommand {
     this.kept.delete(`${root}\nboards`);
   }
 
+  // The boards as they are now: a read that begins after this call. Calls that come together share it.
+  fresh(root: string) {
+    const found = this.next.get(root);
+    if (found) return found;
+    const going = this.kept.get(`${root}\nboards`)?.read;
+    const next = Promise.all([going, wait(50)]).then(() => {
+      this.next.delete(root);
+      this.forget(root);
+      return this.boards(root);
+    });
+    this.next.set(root, next);
+    return next;
+  }
+
   // The question as the board has it now, while it still waits for an answer.
   async openQuestion({ folder, key, asked }: AnswerTarget) {
-    this.forget(folder);
-    const read = await this.boards(folder);
+    const read = await this.fresh(folder);
     if (!read.ok) throw new Error(read.why);
     return read.data.boards.questions.find(row => row.key === key && row.asked === asked && row.waits);
   }

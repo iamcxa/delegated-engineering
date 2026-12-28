@@ -17,8 +17,8 @@ const read = (node: unknown): string[] => {
   return [...mark, ...read(props?.children ?? [])];
 };
 
-// `answered`: he answered the one question there is.
-async function timelineOf(step: Step, old?: string, answered = false) {
+// `answer`: how far his answer to the one question there is came.
+async function timelineOf(step: Step, old?: string, answer?: 'told' | 'taking') {
   const work = workOf({ purposes: [purposeOf('shed', [step])], questions: [question()] });
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   const screen = {
@@ -42,7 +42,11 @@ async function timelineOf(step: Step, old?: string, answered = false) {
     './rows.tsx': { Fact: () => null, Group: 'Group' },
     './stack.tsx': { useKept: () => [false] },
     './waiting-list.tsx': {
-      useAsked: () => ({ asks: new Set(answered ? [] : [question().key]), isTold: () => answered }),
+      useAsked: () => ({
+        asks: new Set(answer ? [] : [question().key]),
+        isTold: () => answer === 'told',
+        notedIn: () => (answer === 'taking' ? answer : undefined),
+      }),
     },
   })) as { StepBody: (props: object) => unknown };
   const where = { id: 'shed', row: work.boards.purposes[0], whole: true };
@@ -71,12 +75,17 @@ test('the newest stage turns only while the step runs, and stuck stands in its p
   assert.deepEqual(await shown(under('working'), at(60)), [...paint, ...note, ...before]);
 });
 
-test('the newest stage leads to the question it waits for, until he has answered it', async () => {
+test('the newest stage leads to the question it waits for, until he has answered it; until the host has that, it says so', async () => {
   const waits = under('waiting', { questions: [question().key] });
   const link = 'waitsForAnswer Q1';
   assert.ok((await timelineOf(waits)).includes(link));
-  const after = await timelineOf(waits, undefined, true);
+  const after = await timelineOf(waits, undefined, 'told');
   assert.deepEqual([after.includes(link), after.includes('waiting')], [false, false]);
+  const between = await timelineOf(waits, undefined, 'taking');
+  assert.deepEqual(
+    ['taking', 'waiting', link].map(text => between.includes(text)),
+    [true, false, false],
+  );
 });
 
 test('what has not begun has neither a time nor a length', async () => {

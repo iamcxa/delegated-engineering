@@ -12,7 +12,7 @@ import { askedName, everyUnit, nameOf, placed, stepAt } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
 import { Press, ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
-import { isAnswered, isOpen } from './reach.ts';
+import { isAnswered, isMoving, isOpen } from './reach.ts';
 import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
 import { KeptProvider, type Entry } from './stack.tsx';
@@ -49,12 +49,13 @@ function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
   const { of } = useFollowing();
-  const { told } = useAsked();
+  const { noted, told } = useAsked();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
     const { row, turn, open } = found.question(question);
     const name = askedName(row);
-    if (!open || told.has(row.key)) return { head: `${say('asked')} · ${row.id}`, name };
+    if (!open || !row.waits || told.has(row.key) || noted.has(row.key))
+      return { head: `${say('asked')} · ${row.id}`, name };
     const all = turn?.rows.length ?? 0;
     return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name };
   };
@@ -102,8 +103,20 @@ const plain = {
   works: 'progress',
 } as const;
 
+// Once he looks at an answer that did not arrive, or may not have, no strip has to say so.
+function useSeen(question: Question) {
+  const { lostOf, see } = useAnswering();
+  const { given } = useReach()(question);
+  const missed = lostOf(question) || (!!given && !isMoving(given));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it is said once, when that is so
+  useEffect(() => {
+    if (missed) see(question);
+  }, [missed]);
+}
+
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
   const { row, turn, open } = useFound().question(question);
+  useSeen(row);
   return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 

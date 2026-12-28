@@ -124,6 +124,7 @@ for (const [name, place] of Object.entries(places)) {
     place.press(pane());
     await turn();
     assert.equal(place.pressed(pane()), undefined);
-    assert.deepEqual([place.seen(pane()), host.data], [{ lost: false, box: '' }, here()]);
+    const { since: _, ...shown } = host.data as { since?: number };
+    assert.deepEqual([place.seen(pane()), shown], [{ lost: false, box: '' }, here()]);
   });
 }

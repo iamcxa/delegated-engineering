@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
   boxOf as nameOf,
+  idIn,
   draftAnswer,
   giveAnswer,
   lookForAnswer,
@@ -39,7 +40,7 @@ type Answering = {
   // What he wrote or chose is not with the host yet, and is tried again.
   unsavedOf: (question: Asked) => boolean;
   give: (question: Question, answer: Own, to?: string) => void;
-  takeBack: (given: Asked) => void;
+  takeBack: (given: Given) => void;
   // The box he writes in.
   boxOf: (question: Asked) => Box;
   pick: (question: Asked, choice: string) => void;
@@ -179,8 +180,14 @@ export function usePresses<Shown, Data>(
   };
 }
 
-// `now`: what the host's clock said in the read that came in at `readAt`.
-export const leftBy = (due: number, now = Date.now(), readAt = Date.now()) => due - now - (Date.now() - readAt);
+// `now`: what the host's clock said in a read that he asked for at `since`.
+export const leftBy = (due: number, now = Date.now(), since = Date.now()) => due - now - (Date.now() - since);
+// What the host says, with when it was asked. A slow reply then only makes his seconds shorter, never longer than they are.
+export async function timed<Data>(call: () => Promise<Data>) {
+  const since = Date.now();
+  return { ...(await call()), since };
+}
+export type Timed<Data> = Data & { since: number };
 
 export function AnsweringProvider({
   hostId,
@@ -202,21 +209,22 @@ export function AnsweringProvider({
   const draftCall = useRpc(draftAnswer);
   const [here, setHere] = useState<Question[]>([]);
   const without = (box: string) => (rows: Question[]) => rows.filter(row => nameOf(row) !== box);
-  const take = (data: Kept) => client.setQueryData(queryKey, data);
+  const take = (data: Timed<Kept>) => client.setQueryData(queryKey, data);
+  const ask = () => timed(() => read({}));
   const query = useQuery({
     queryKey,
-    queryFn: () => read({}),
+    queryFn: ask,
     // While an answer is on its way its state changes by itself.
     refetchInterval: state =>
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
-    (box, text) => draftCall({ box, text }).then(take),
+    (box, text) => timed(() => draftCall({ box, text })).then(take),
     kept?.drafts,
   );
   useAway(flush);
-  const { goingOf, lostOf, press } = usePresses<Given, Kept>(
+  const { goingOf, lostOf, press } = usePresses<Given, Timed<Kept>>(
     kept,
     ({ given }, box) => given.find(row => nameOf(row) === box)?.at,
   );
@@ -225,7 +233,7 @@ export function AnsweringProvider({
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
-    leftOf: due => leftBy(due, kept?.now, query.dataUpdatedAt),
+    leftOf: due => leftBy(due, kept?.now, kept?.since),
     here,
     see: question => setHere(without(nameOf(question))),
     give: (question, { choice, words }, to) => {
@@ -238,12 +246,18 @@ export function AnsweringProvider({
       const row = { key, asked, choice, said, words: choice === null ? null : (own ?? null), to: to ?? null };
       const at = new Date().toISOString();
       const answer = choice === null ? { words } : { choice, words: own };
+      const pressed = { workspaceId, key, asked, answer, to: to ?? null };
       press(
         box,
         { ...row, at, due: 0, state: 'held' },
         {
-          send: id => giveCall({ workspaceId, key, asked, answer, to: to ?? null, press: id }),
-          look: id => lookCall({ press: id }),
+          // The host reads the boards before it takes the answer, so how long is left is asked once more.
+          send: async id => {
+            const given = await timed(() => giveCall({ ...pressed, press: id }));
+            const now = await ask().catch(() => given);
+            return { ...now, refused: given.refused };
+          },
+          look: id => timed(() => lookCall({ ...pressed, press: id })),
           take,
           back: saved => {
             const put = saved ? show : type;
@@ -258,7 +272,7 @@ export function AnsweringProvider({
     unsavedOf: question => [nameOf(question), optionOf(nameOf(question))].some(box => typed[box]?.failed),
     takeBack: given => {
       flush();
-      void backCall({ box: nameOf(given) }).then(take, () => query.refetch());
+      void timed(() => backCall({ id: idIn(nameOf(given), given.at) })).then(take, () => query.refetch());
     },
     boxOf: question => boxOf(nameOf(question), optionOf(nameOf(question))),
     pick: (question, choice) => type(optionOf(nameOf(question)), choice),

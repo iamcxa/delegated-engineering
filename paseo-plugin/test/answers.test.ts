@@ -9,7 +9,7 @@ import { isOpen, reachOf, takenUp, type Reach } from '../client/work/reach.ts';
 import { Answers, type Answer, type Deliver } from '../server/answers.ts';
 import { answerText, handOverText, mayFollow, sendAnswer } from '../server/send-answer.ts';
 import { WorkCommand, answerTo } from '../server/work.ts';
-import { boxOf, holdFor, optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
+import { boxOf, holdFor, idIn, optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { hasReader, isThere, type Question } from '../shared/work.ts';
 import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
@@ -37,6 +37,8 @@ const settle = async (until: () => Promise<boolean>) => {
   assert.fail('never settled');
 };
 const stateOf = async (answers: Answers) => (await answers.read()).given[0]?.state;
+const idOf = (row: Given) => idIn(boxOf(row), row.at);
+const takeBack = async (answers: Answers) => answers.takeBack(idOf((await answers.read()).given[0]));
 
 test('his words go out after the hold, exactly as he wrote them, and stay kept', async t => {
   const sent: Answer[] = [];
@@ -61,7 +63,7 @@ test('an answer taken back within the hold goes nowhere, and his words are in th
     return 'sent';
   });
   await answers.give(target, { said: words });
-  const { given, drafts } = await answers.takeBack(k);
+  const { given, drafts } = await takeBack(answers);
   t.mock.timers.tick(holdFor);
   assert.deepEqual([given, drafts, sent], [[], { [k]: words }, 0]);
 });
@@ -77,7 +79,7 @@ test('an answer already going out cannot be taken back or replaced', async t => 
   );
   await answers.give(target, { said: words });
   t.mock.timers.tick(holdFor);
-  const { given, drafts } = await answers.takeBack(k);
+  const { given, drafts } = await takeBack(answers);
   assert.deepEqual([given.map(row => row.state), drafts], [['sending'], {}]);
   arrive('sent');
   await settle(async () => (await stateOf(answers)) === 'sent');
@@ -112,7 +114,7 @@ test('an option and his own words go out together, and both stand again when he 
   await answers.draft(k, words);
   await answers.give(target, both);
   assert.deepEqual((await answers.read()).drafts, {});
-  const back = await answers.takeBack(k);
+  const back = await takeBack(answers);
   assert.deepEqual([back.given, back.drafts], [[], { [k]: words, [optionOf(k)]: 'A' }]);
   assert.deepEqual((await new Answers(path, async () => 'sent').read()).drafts, back.drafts);
   await answers.give(target, both);
@@ -217,7 +219,7 @@ test('a question that has the key of a removed one has a box, a draft and an ans
   await answers.give(target, { said: words });
   await answers.draft(boxOf(later), 'to the later one');
   await answers.give(later, { said: 'Light red' });
-  const { given, drafts } = await answers.takeBack(k);
+  const { given, drafts } = await takeBack(answers);
   assert.deepEqual(
     given.map(({ asked, said }) => [asked, said]),
     [[at(9), 'Light red']],
@@ -267,14 +269,14 @@ test('words that come back fill an empty box, and are kept once under others tha
   const lines = async () => JSON.parse(await readFile(path, 'utf8')).drafts[k];
   await answers.draft(k, words);
   await answers.give(target, { said: words });
-  assert.deepEqual((await answers.takeBack(k)).drafts, { [k]: words });
+  assert.deepEqual((await takeBack(answers)).drafts, { [k]: words });
   await answers.give(target, { said: words });
   await answers.draft(k, 'newer');
   for (const said of ['refused', 'refused', words]) {
     const { refused, drafts } = await answers.give(target, { said });
     assert.deepEqual([refused, drafts], [true, { [k]: 'newer' }]);
   }
-  assert.deepEqual((await answers.takeBack(k)).drafts, { [k]: 'newer' });
+  assert.deepEqual((await takeBack(answers)).drafts, { [k]: 'newer' });
   assert.deepEqual(await lines(), [words, '', words, '', 'refused', 'newer']);
 });
 
@@ -554,6 +556,26 @@ test('nothing goes out for a question answered meanwhile, or to an asker that is
     ['closed', 'gone', 'gone', 'gone'],
   );
   assert.deepEqual([none.sent, archived.sent, moved.sent], [[], [], []]);
+});
+
+test('an answer does not go out for a question that was replaced while its reader was looked up', async t => {
+  for (const [name, state, to] of [
+    ['to the asker', {}, null],
+    ['to one he named', { workspaceId: 'elsewhere' }, 'other'],
+  ] as const) {
+    await t.test(name, async () => {
+      let asked = target.asked;
+      const sent: unknown[] = [];
+      const refresh = async () => {
+        asked = at(9);
+        return true;
+      };
+      const ref = () => ({ workspaceId: workspace, ...state, refresh, send: async (text: string) => sent.push(text) });
+      const paseo = { agents: { ref } } as unknown as Parameters<typeof sendAnswer>[0];
+      const send = sendAnswer(paseo, async aim => (aim.asked === asked ? question({ by: agent }) : undefined));
+      assert.deepEqual([await send(target, { ...answer, to }, false), sent], ['closed', []]);
+    });
+  }
 });
 
 test('an answer recorded a moment ago closes the question, although the last read is still kept', async t => {

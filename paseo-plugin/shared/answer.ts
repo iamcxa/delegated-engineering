@@ -45,6 +45,8 @@ const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.st
 // A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
 export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
 export const optionOf = (box: string) => `${box} option`;
+// One of the answers that stood for a box, by when he gave it.
+export const idIn = (box: string, at: string) => `${box} ${at}`;
 export type Kept = z.infer<typeof kept>;
 
 // The screen names the question and what he pressed or wrote; the server reads the rest from the board itself.
@@ -52,28 +54,30 @@ export type Kept = z.infer<typeof kept>;
 const written = z.string().regex(/\S/);
 const answer = z.union([z.object({ choice: z.string(), words: written.optional() }), z.object({ words: written })]);
 export type Said = z.infer<typeof answer>;
+const pressed = z.object({
+  workspaceId: z.string(),
+  key: z.string(),
+  asked: z.string(),
+  answer,
+  to: z.string().nullable(),
+  press: z.string(),
+});
+export type PressedOn = z.infer<typeof pressed>;
 export const giveAnswer = defineRpc({
   name: 'work.answer.give',
-  input: z.object({
-    workspaceId: z.string(),
-    key: z.string(),
-    asked: z.string(),
-    answer,
-    to: z.string().nullable(),
-    press: z.string(),
-  }),
+  input: pressed,
   // `refused`: another answer to it is on its way, and this one is his draft.
   output: kept.extend({ refused: z.boolean() }),
 });
 // Asked when a press got no reply. `refused`: the host does not have it, and will not take it any more.
 export const lookForAnswer = defineRpc({
   name: 'work.answer.look',
-  input: z.object({ press: z.string() }),
+  input: pressed,
   output: kept.extend({ refused: z.boolean() }),
 });
 export const takeAnswerBack = defineRpc({
   name: 'work.answer.take-back',
-  input: z.object({ box: z.string() }),
+  input: z.object({ id: z.string() }),
   output: kept,
 });
 export const draftAnswer = defineRpc({

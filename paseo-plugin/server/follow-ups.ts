@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { boxOf, given, sameWords } from '../shared/answer.ts';
+import { boxOf, given, idIn, sameWords } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import type { Discussion, Talk } from '../shared/discussion.ts';
 import { followed, type Followed, type FollowUp, type Threads } from '../shared/follow-up.ts';
@@ -188,7 +188,7 @@ export async function threadsOf(
   const busy = busyIn(paseo);
   const rows = await Promise.all(
     (await kept.rows(project)).map(async of => ({
-      ...{ id: `${of.key} ${of.at}`, key: of.key, said: of.said, sent: new Date(of.due).toISOString() },
+      ...{ id: idIn(of.key, of.at), key: of.key, said: of.said, sent: new Date(of.due).toISOString() },
       ...{ state: await standOf(of, busy, now), answer: of.reply?.answer ?? null },
     })),
   );

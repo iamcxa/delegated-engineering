@@ -27,7 +27,7 @@ type Following = {
   lostOf: (key: string) => boolean;
   unsavedOf: (key: string) => boolean;
   ask: (on: On, said: string) => void;
-  takeBack: (key: string) => void;
+  takeBack: (id: string) => void;
   boxOf: (key: string) => Box;
 };
 const FollowingContext = createContext<Following | null>(null);
@@ -98,9 +98,9 @@ export function FollowingProvider({
         },
       );
     },
-    takeBack: key => {
+    takeBack: id => {
       flush();
-      void backCall({ workspaceId, key }).then(take, () => query.refetch());
+      void backCall({ workspaceId, id }).then(take, () => query.refetch());
     },
     boxOf,
   };

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf } from '../client/work/open-agent-tab.ts';
-import { asItIs, inOrder, isGone, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
+import { asItIs, inOrder, isGone, nextIn, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -125,7 +125,7 @@ test('going through the questions meets each once, passes those he answered, and
   assert.deepEqual(parts(true), ['ab', 'c', 'f', 'e', 'd'], 'one piece of work alone counts its own');
   const round = roundOf(work, rows, sent, row => row.id !== 'c');
   const answered = new Set<string>();
-  const next = (id: string) => turnIn(round, keyOf(id), row => answered.has(row.id))?.next?.id;
+  const next = (id: string) => nextIn(round, keyOf(id), row => answered.has(row.id))?.id;
   assert.equal(next('c'), 'a', 'around to the one he passed');
   answered.add('a');
   assert.equal(next('a'), 'b');
@@ -133,7 +133,9 @@ test('going through the questions meets each once, passes those he answered, and
   answered.add('b');
   assert.deepEqual([next('a'), next('b')], ['c', 'c']);
   answered.add('c');
-  assert.deepEqual([next('a'), next('b'), next('c')], [undefined, undefined, undefined]);
+  assert.deepEqual([next('a'), next('b'), next('c')], ['f', 'f', 'f'], 'then the idle one');
+  answered.add('f');
+  assert.deepEqual([next('a'), next('c'), next('f')], [undefined, undefined, undefined]);
   const place = (id: string) => {
     const turn = turnIn(round, keyOf(id), row => row.id === 'a');
     return turn && [turn.part, turn.at, turn.rows.length];

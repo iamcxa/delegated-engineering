@@ -54,7 +54,7 @@ export const followLook = defineRpc({
 });
 export const followBack = defineRpc({
   name: 'work.follow.take-back',
-  input: inWorkspace.extend({ key: z.string() }),
+  input: inWorkspace.extend({ id: z.string() }),
   output: threads,
 });
 export const followDraft = defineRpc({

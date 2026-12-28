@@ -1,4 +1,4 @@
-import { open, readFile, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import type { Question } from '../shared/work.ts';
 
 type Size = { width: number; height: number };
@@ -26,36 +26,37 @@ function jpeg(head: Buffer): Size | undefined {
   }
   return undefined;
 }
-export function sizeIn(head: Buffer): Size | undefined {
+// The kind of picture it begins as, by what reads its size; nothing for any other file, whatever its name says.
+function kindOf(head: Buffer) {
   const starts = (text: string, at = 0) => head.toString('latin1', at, at + text.length) === text;
-  const read = starts('\x89PNG')
-    ? png
-    : starts('GIF8')
-      ? gif
-      : starts('RIFF') && starts('WEBP', 8)
-        ? webp
-        : starts('\xff\xd8')
-          ? jpeg
-          : undefined;
+  if (starts('\x89PNG')) return png;
+  if (starts('GIF8')) return gif;
+  if (starts('RIFF') && starts('WEBP', 8)) return webp;
+  return starts('\xff\xd8') ? jpeg : undefined;
+}
+export function sizeIn(head: Buffer): Size | undefined {
   try {
-    const size = read?.(head);
+    const size = kindOf(head)?.(head);
     return size?.width && size.height ? size : undefined;
   } catch {
     return undefined;
   }
 }
 
-async function headOf(path: string) {
+// Its first bytes, and never more than that, also while it grows.
+async function firstOf(path: string, most: number) {
   const file = await open(path, 'r');
   try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(256 * 1024), 0, 256 * 1024, 0);
-    return buffer.subarray(0, bytesRead);
+    const buffer = Buffer.allocUnsafe(most);
+    let length = 0;
+    for (let more = 1; more; length += more) more = (await file.read(buffer, length, most - length, length)).bytesRead;
+    return buffer.subarray(0, length);
   } finally {
     await file.close();
   }
 }
 
-const known = new Map<string, { mark: string; size: Size }>();
+const known = new Map<string, { mark: string; size?: Size }>();
 async function measured(file: File): Promise<File> {
   const path = file.open;
   if (!path || !shown.test(path)) return file;
@@ -64,11 +65,12 @@ async function measured(file: File): Promise<File> {
     const mark = `${mtimeMs} ${bytes}`;
     let found = known.get(path);
     if (found?.mark !== mark) {
+      const head = await firstOf(path, 256 * 1024);
       // One whose size cannot be read cannot be shown either; the pane finds that out and says so.
-      found = { mark, size: sizeIn(await headOf(path)) ?? { width: 4, height: 3 } };
+      found = { mark, size: kindOf(head) && (sizeIn(head) ?? { width: 4, height: 3 }) };
       known.set(path, found);
     }
-    return { ...file, picture: found.size, too_big: bytes > largest };
+    return found.size ? { ...file, picture: found.size, too_big: bytes > largest } : file;
   } catch {
     return file;
   }
@@ -78,10 +80,12 @@ async function measured(file: File): Promise<File> {
 export const withPictures = (rows: Question[]) =>
   Promise.all(rows.map(async row => ({ ...row, files: await Promise.all(row.files.map(measured)) })));
 
-// Only a picture that a question attaches, and only one the pane shows.
+// Only a picture that a question attaches, and only one the pane shows. The bytes that go out are judged themselves: the
+// file may have changed since it was measured.
 export async function pictureOf(question: Question | undefined, index: number) {
   const file = question?.files[index];
   const { open: path, picture, too_big } = file ? await measured(file) : ({} as Partial<File>);
-  if (!path || !picture || too_big) throw new Error('No such picture on this question');
-  return new Uint8Array(await readFile(path));
+  const bytes = path && picture && !too_big ? await firstOf(path, largest + 1) : undefined;
+  if (!bytes || bytes.length > largest || !kindOf(bytes)) throw new Error('No such picture on this question');
+  return new Uint8Array(bytes);
 }

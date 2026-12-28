@@ -84,7 +84,7 @@ function Stuck({ step, named }: { step: Step; named: boolean }) {
   );
 }
 
-const plain: Record<Exclude<State, 'announced' | 'paused' | 'done' | 'next'>, Word> = {
+const plain: Record<Exclude<State, 'announced' | 'paused' | 'noting' | 'done' | 'next'>, Word> = {
   moving: 'working',
   stuck: 'stuck',
   his: 'waiting',
@@ -94,6 +94,7 @@ const plain: Record<Exclude<State, 'announced' | 'paused' | 'done' | 'next'>, Wo
 };
 function usePlain() {
   const { say } = useScreen();
+  const { notedIn } = useAsked();
   return ({ unit, state, steps }: Piece) => {
     if (state === 'announced') {
       const eta = steps.find(step => step.state === 'announced')?.eta;
@@ -101,6 +102,7 @@ function usePlain() {
     }
     if (state === 'paused')
       return say('paused', { name: steps.find(step => step.state === 'paused')?.waits_for ?? '' });
+    if (state === 'noting') return say(notedIn(steps) ?? 'taking');
     if (state === 'done') return say(overWord(unit));
     return say(state === 'next' ? unitWord(unit) : plain[state]);
   };
@@ -166,7 +168,7 @@ function Whole({ piece, stuck }: { piece: Piece & { unit: { kind: 'purpose' } };
   const doing = useDoing()(piece, asks);
   const { row } = piece.unit;
   // What stands above says it of the rest.
-  const now = !['moving', 'told', 'done', 'stuck'].includes(piece.state);
+  const now = !['moving', 'noting', 'told', 'done', 'stuck'].includes(piece.state);
   return (
     <>
       <Known>

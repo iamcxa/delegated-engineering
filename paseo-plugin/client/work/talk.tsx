@@ -76,7 +76,7 @@ function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   const { ask, leftOf, takeBack } = useFollowing();
   const [copied, setCopied] = useState<'copied' | 'notCopied'>();
   if (row.state === 'held') {
-    const back = () => takeBack(row.key);
+    const back = () => takeBack(row.id);
     return <Held testID="work-follow" text={say('sentHeld', heldArgs)} left={leftOf(row)} onBack={back} />;
   }
   if (row.state === 'waiting') return <Told text={say('waitsForReply', { name: talk.name })} />;

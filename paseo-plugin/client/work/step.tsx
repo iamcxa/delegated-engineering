@@ -48,7 +48,7 @@ function EntryTime({ at, next, step }: { at: string; next?: string; step?: Step 
 // It waits for his answer, with the way to it; or it is stuck, and for how long.
 function Holds({ step }: { step: Step }) {
   const { open, say, work } = useScreen();
-  const { asks, isTold } = useAsked();
+  const { asks, isTold, notedIn } = useAsked();
   const { questions, state, state_since: since } = step;
   const waits = work.boards.questions.filter(({ key }) => questions.includes(key) && asks.has(key));
   const small = (text: string, tone: Tone) => (
@@ -68,10 +68,11 @@ function Holds({ step }: { step: Step }) {
   }
   if (state !== 'waiting' || isTold(step)) return null;
   if (!waits.length) {
+    const noted = notedIn([step]);
     return (
       <>
         {dot}
-        {small(say('waiting'), 'his')}
+        {noted ? small(say(noted), 'muted') : small(say('waiting'), 'his')}
       </>
     );
   }
@@ -93,7 +94,7 @@ function Holds({ step }: { step: Step }) {
 const few = 4;
 function Timeline({ step }: { step: Step }) {
   const { colors, say, chinese } = useScreen();
-  const { isTold } = useAsked();
+  const { isTold, notedIn } = useAsked();
   const [all, setAll] = useKept('line', false);
   const known = { not_started: 'todo', working: 'working', blocked: 'stuck', done: 'done', skipped: 'done' } as const;
   const named = (stage: string) => (stage in known ? say(known[stage as 'done']) : stageName(stage, chinese));
@@ -103,7 +104,7 @@ function Timeline({ step }: { step: Step }) {
     .map((entry, index) => ({ ...entry, next: began ? step.line[index + 1]?.at : undefined }))
     .reverse();
   const shown = all ? rows : rows.slice(0, few);
-  const mark = step.state === 'waiting' && isTold(step) ? 'skipped' : step.state;
+  const mark = step.state === 'waiting' && (isTold(step) || notedIn([step])) ? 'skipped' : step.state;
   return (
     <>
       {shown.map((entry, index) => {

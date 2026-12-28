@@ -10,7 +10,7 @@ import { Pulse } from './pulse.tsx';
 import { AllLine, Row, rowStyle, type Bit } from './rows.tsx';
 import { askedBy, firstOf, inTurn, movesOf, type State } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
-import type { Say } from './words.ts';
+import type { Say, Word } from './words.ts';
 
 export function Why({ why }: { why: Purpose['why'] }) {
   const { say } = useScreen();
@@ -41,13 +41,13 @@ const states: Partial<Record<Step['state'], State>> = {
 export function Bar({ steps }: { steps: Step[] }) {
   const { colors, say } = useScreen();
   const edgeOf = useEdge();
-  const { isTold } = useAsked();
+  const { isTold, notedIn } = useAsked();
   const { all, done, kept } = counted(steps);
   const order = ['done', 'stuck', 'waiting', 'working', 'announced', 'paused', 'queued', 'todo'];
   const look = (step: Step) => {
     const { state } = step;
     if (state === 'done') return { backgroundColor: colors.statusSuccess };
-    if (!isActive({ state }) || (state === 'waiting' && isTold(step)))
+    if (!isActive({ state }) || (state === 'waiting' && (isTold(step) || notedIn([step]))))
       return { backgroundColor: faded(colors.foregroundMuted, '40') };
     return { borderWidth: 1.5, borderColor: edgeOf(states[state] ?? 'moving') };
   };
@@ -70,12 +70,14 @@ export function Bar({ steps }: { steps: Step[] }) {
 // The small line of a step: its state, and what goes with that.
 export function useStepBits() {
   const { chinese, say, work } = useScreen();
-  const { asks, isTold } = useAsked();
+  const { asks, isTold, notedIn } = useAsked();
   const [idsOf, mover, next] = [useIds(), useMover(), useNext()];
   const long = ({ state_since }: Step) => state_since && ago(state_since, work.at, say);
   const waits = (step: Step): Bit[] => {
     const asked = askedBy([step], asks);
     if (isTold(step)) return [say('youAnswered')];
+    const noted = notedIn([step]);
+    if (noted) return [say(noted)];
     const time = long(step);
     const text = asked.length ? say('waitsForAnswer', { id: idsOf(asked) }) : say('waiting');
     return [{ text, tone: 'his' }, time && say('waited', { time })];
@@ -113,8 +115,9 @@ export const stepAsPop = (board: string, { id }: Step): Pop => ({ kind: 'step', 
 export function StepRow({ purpose, step, told }: { purpose: Purpose; step: Step; told?: boolean }) {
   const all = useStepBits()(step);
   const { state } = step;
-  const { isTold } = useAsked();
-  const isMarked = state === 'stuck' || state === 'working' || (state === 'waiting' && !isTold(step));
+  const { isTold, notedIn } = useAsked();
+  const his = state === 'waiting' && !isTold(step) && !notedIn([step]);
+  const isMarked = state === 'stuck' || state === 'working' || his;
   return (
     <Row
       testID={`work-step-${step.id}`}
@@ -151,7 +154,7 @@ function standing(
   purpose: Purpose,
   mine: Step[],
   ids: string,
-  told: boolean,
+  told: Word | undefined,
   say: Say,
 ): { text: string; tone: Tone; state: State } {
   const { stuck } = movesOf(mine, new Set());
@@ -159,7 +162,7 @@ function standing(
   if (stuck) return { text: say('stuckAt', { name: nameOf(stuck) }), tone: 'danger', state: 'stuck' };
   if (count) return { text: say('stepsMoving', { count }), tone: 'soft', state: 'moving' };
   if (ids) return { text: say('waitsForAnswer', { id: ids }), tone: 'his', state: 'his' };
-  if (told) return { text: say('youAnswered'), tone: 'soft', state: 'told' };
+  if (told) return { text: say(told), tone: 'soft', state: 'told' };
   const [last] = purpose.steps.flatMap(step => step.ended ?? []).sort((a, b) => Date.parse(b) - Date.parse(a));
   return { text: last ? say('idle', { time: clock(last) }) : say('idleNever'), tone: 'muted', state: 'next' };
 }
@@ -168,14 +171,20 @@ const few = 3;
 // How far the one piece of work is that the page shows.
 export function PurposeCard({ purpose, first }: { purpose: Purpose; first: boolean }) {
   const { colors, open, say } = useScreen();
-  const { asks, told: answered } = useAsked();
+  const { asks, noted, notedIn, told: answered } = useAsked();
   const idsOf = useIds();
   const { all, done } = counted(purpose.steps);
   const mine = purpose.steps.filter(
-    step => isActive(step) && !step.questions.some(key => asks.has(key) || answered.has(key)),
+    step => isActive(step) && !step.questions.some(key => asks.has(key) || answered.has(key) || noted.has(key)),
   );
-  const told = askedBy(purpose.steps, answered).length > 0;
-  const { text, tone, state } = standing(purpose, mine, idsOf(askedBy(purpose.steps, asks)), told, say);
+  const told = askedBy(purpose.steps, answered).length > 0 ? ('youAnswered' as const) : undefined;
+  const { text, tone, state } = standing(
+    purpose,
+    mine,
+    idsOf(askedBy(purpose.steps, asks)),
+    notedIn(purpose.steps) ?? told,
+    say,
+  );
   const mark = marks[state];
   const why = purpose.why?.why;
   const steps = inTurn(purpose.steps);

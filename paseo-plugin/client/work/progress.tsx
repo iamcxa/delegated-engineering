@@ -39,7 +39,7 @@ function Ring({ steps, state }: { steps: Step[]; state: State }) {
   const edgeOf = useEdge();
   const { all, done, kept } = countedIn(steps);
   // What he answered for is no longer under way, and not begun again yet.
-  const now = state === 'told' ? 0 : kept.filter(isActive).length;
+  const now = state === 'told' || state === 'noting' ? 0 : kept.filter(isActive).length;
   const look = { full: colors.statusSuccess, edge: edgeOf(state), dark: faded(colors.foregroundMuted, '48') };
   const svg = ring({ done, now, rest: all - done - now }, { ...look, on: colors.surface0 });
   return (
@@ -85,7 +85,7 @@ export function useDoing() {
 // The small line of a piece of work: its state, and what goes with that.
 export function usePieceBits() {
   const { chinese, say, work } = useScreen();
-  const { asks } = useAsked();
+  const { asks, notedIn } = useAsked();
   const [idsOf, mover, doing, next] = [useIds(), useMover(), useDoing(), useNext()];
   const loud = (word: Word, tone: Tone, args?: Record<string, string>): Bit => ({ text: say(word, args), tone });
   return (piece: Piece): Bit[] => {
@@ -116,6 +116,7 @@ export function usePieceBits() {
         waits,
       ],
       his: () => [waits],
+      noting: () => [say(notedIn(steps) ?? 'taking')],
       told: () => [say('youAnswered'), taken && say('nextIs', { name: taken })],
       lost: () => [say('askedLost', { id: idsOf(asked) }), say('askedGone')],
       next: () => [say('todo'), ahead],
@@ -157,6 +158,7 @@ const counts: Record<State, Word> = {
   paused: 'countPaused',
   stuck: 'countStuck',
   his: 'countHis',
+  noting: 'countNoting',
   told: 'countTold',
   lost: 'countLost',
   next: 'countNext',

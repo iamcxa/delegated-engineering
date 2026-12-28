@@ -8,7 +8,7 @@ import { Card, Head } from './card.tsx';
 import { FootBar, Close, PopView, useTurnTo } from './frame.tsx';
 import { ago, whoOf } from './model.ts';
 import { Arrow, Press, Words, his, useScreen, useSight } from './parts.tsx';
-import { isAnswered, type Reach } from './reach.ts';
+import { isAnswered, isUnknown, type Noted, type Reach } from './reach.ts';
 import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
 import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
@@ -37,26 +37,40 @@ export function RoundProvider({ still, children }: { still: boolean; children: R
   const ways = useWays();
   const busy = still || ways.some(({ way }) => way !== 'missed' && way !== 'unsure');
   kept.current = busy ? (kept.current ?? now) : undefined;
-  return <RoundContext.Provider value={kept.current ?? now}>{children}</RoundContext.Provider>;
+  return <RoundContext.Provider value={{ ...(kept.current ?? now), live: now }}>{children}</RoundContext.Provider>;
 }
 
 // The questions a step can wait for: each makes its step his to move, until he has answered it. An answer that did not
-// arrive, or that he takes back, makes it his again.
+// arrive, or that he takes back, makes it his again. `noted`: he pressed, and the host has not said that it has the
+// answer; so they neither wait for him nor are answered, and the word says how that stands.
 export function useAsked() {
   const { work } = useScreen();
   const reachOf = useReach();
   const waits = work.boards.questions.filter(row => row.waits);
-  const answered = ({ reach }: ReturnType<typeof reachOf>) => isAnswered(reach) && reach !== 'nobody';
-  const told = new Set(waits.filter(row => answered(reachOf(row))).map(row => row.key));
-  const asks = new Set(waits.flatMap(row => (told.has(row.key) ? [] : [row.key])));
+  const noted = new Map<string, Noted>();
+  const told = new Set<string>();
+  const asks = new Set<string>();
+  for (const row of waits) {
+    const { reach } = reachOf(row);
+    if (isUnknown(reach)) noted.set(row.key, reach);
+    else (isAnswered(reach) && reach !== 'nobody' ? told : asks).add(row.key);
+  }
+  const has = ({ questions }: Of, of: { has: (key: string) => boolean }) => questions.some(key => of.has(key));
   return {
     asks,
     told,
+    noted,
     gone: new Set(waits.filter(row => isGone(work, row)).map(row => row.key)),
     // Whether he answered everything a step asked him.
-    isTold: ({ questions }: Pick<Step, 'questions'>) =>
-      questions.some(key => told.has(key)) && !questions.some(key => asks.has(key)),
+    isTold: (step: Of) => has(step, told) && !has(step, asks) && !has(step, noted),
+    // How the last of his answers for these steps stands with the host, once nothing of theirs waits for him.
+    notedIn: (steps: Of[]) => (steps.some(step => has(step, asks)) ? undefined : notedOf(steps, noted)),
   };
+}
+type Of = Pick<Step, 'questions'>;
+function notedOf(steps: Of[], noted: Map<string, Noted>) {
+  const found = steps.flatMap(({ questions }) => questions.flatMap(key => noted.get(key) ?? []));
+  return found.find(reach => reach === 'unheard') ?? found[0];
 }
 
 // How far his answer to a question is.
@@ -65,9 +79,20 @@ function useReachBit() {
   return (reach: Reach, given?: Given): Bit => {
     if (reach === 'nobody') return { text: say('nobodyGot'), tone: 'danger' };
     if (given?.unsure) return { text: say('unsureRow'), tone: 'danger' };
-    if (reach === 'taking' || reach === 'unheard') return say(reach);
+    if (isUnknown(reach)) return say(reach);
     if (reach === 'held') return say('canTakeBack');
     return say('youSaid', { answer: [given?.said, given?.words].filter(Boolean).join('，') });
+  };
+}
+// That his answer did not arrive, for as long as no other one of his did.
+export function useMissedBit() {
+  const { say } = useScreen();
+  const reachOf = useReach();
+  const { lostOf } = useAnswering();
+  return (question: Question): Bit => {
+    const { reach } = reachOf(question);
+    const missed = reach === 'failed' || reach === 'before' || lostOf(question);
+    return missed && { text: say('missedRow'), tone: 'danger' };
   };
 }
 // The same, else whether he began to write; nothing while it just waits.
@@ -75,12 +100,13 @@ export function useWaitBit() {
   const { say } = useScreen();
   const reachOf = useReach();
   const bitOf = useReachBit();
-  const { draftOf, lostOf, pickOf } = useAnswering();
+  const { draftOf, pickOf } = useAnswering();
+  const missed = useMissedBit();
   return (question: Question): Bit => {
     const { given, reach } = reachOf(question);
-    const lost = reach === 'failed' || lostOf(question);
-    if (question.waits && lost) return { text: say('missedRow'), tone: 'danger' };
-    if (!question.waits && (reach === 'before' || !isAnswered(reach))) return say('answeredNever');
+    const lost = missed(question);
+    if (lost) return lost;
+    if (!question.waits && !isAnswered(reach)) return say('answeredNever');
     if (isAnswered(reach)) return bitOf(reach, given);
     return (pickOf(question) || draftOf(question).trim()) && say('halfWritten');
   };
@@ -108,8 +134,9 @@ export function WaitingRow({
   onPress?: () => void;
 }) {
   const { colors, open, wide } = useScreen();
-  const { asks } = useAsked();
+  const { asks, noted } = useAsked();
   const over = !asks.has(question.key);
+  const answered = over && !noted.has(question.key);
   const see = useSight(useLeft() === `question ${question.key}`);
   return (
     <View ref={see}>
@@ -123,7 +150,7 @@ export function WaitingRow({
           <Told question={question} over={over} inWork={inWork} />
           {!lead && (
             <View style={{ alignSelf: 'center' }}>
-              {over ? <Icon name="Check" size={16} color={colors.foregroundMuted} /> : <Arrow to="right" />}
+              {answered ? <Icon name="Check" size={16} color={colors.foregroundMuted} /> : <Arrow to="right" />}
             </View>
           )}
         </View>
@@ -229,8 +256,9 @@ function AllAsks() {
 export function WaitingCard() {
   const { say } = useScreen();
   const { waits } = useRound();
-  const { asks } = useAsked();
+  const { asks, noted } = useAsked();
   const left = waits.filter(row => asks.has(row.key));
+  const [going] = waits.flatMap(row => noted.get(row.key) ?? []);
   if (!waits.length) {
     return (
       <View testID="work-waits">
@@ -243,7 +271,7 @@ export function WaitingCard() {
   }
   return (
     <Card testID="work-waits" first>
-      <Head name={left.length ? say('asksWaiting', { count: left.length }) : say('allAnswered')} large />
+      <Head name={left.length ? say('asksWaiting', { count: left.length }) : say(going ?? 'allAnswered')} large />
       {waits.slice(0, few).map(row => (
         <WaitingRow key={row.key} question={row} lead={row === left[0]} />
       ))}

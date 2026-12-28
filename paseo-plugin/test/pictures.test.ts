@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { truncateSync } from 'node:fs';
 import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,13 +47,30 @@ test('the pane gets the pictures of a question and no other file of it', async t
     [
       [undefined, false],
       [300, false],
-      [4, false],
+      [undefined, false],
       [300, true],
       [undefined, false],
     ],
   );
   const asked = question({ files: [plan, look, broken, huge, lost] });
   assert.deepEqual(Buffer.from(await pictureOf(asked, 1)), png);
-  for (const index of [0, 3, 4, 5]) await assert.rejects(pictureOf(asked, index), /question/);
+  for (const index of [0, 2, 3, 4, 5]) await assert.rejects(pictureOf(asked, index), /question/);
   await assert.rejects(pictureOf(undefined, 1), /question/);
+});
+
+test('a picture that grows while it is read never goes out larger than the most the pane shows', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'demo-pictures-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, 'look.png');
+  const asked = question({ files: [{ label: 'look', path, url: null, open: path, gone: false, too_big: false }] });
+  for (let turns = 0; turns <= 20; turns++) {
+    await writeFile(path, png);
+    const read = pictureOf(asked, 0).then(
+      sent => sent.length,
+      () => 0,
+    );
+    for (let turn = 0; turn < turns; turn++) await new Promise(resolve => setImmediate(resolve));
+    truncateSync(path, 10 * 1024 * 1024 + 1);
+    assert.ok((await read) <= 10 * 1024 * 1024, `after ${turns} turns`);
+  }
 });
