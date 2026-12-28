@@ -61,7 +61,7 @@ import {
  useMapLocale,
  useMapT,
 } from './ProductMapUI'
-import { levelsBounds, levelsOf } from './levels'
+import { canMoveTo, levelsBounds, levelsOf } from './levels'
 import { ProductMapRoomMenu, useRoomInventory } from './RoomSelector'
 import { SaveButton } from './SaveButton'
 import { StickyBackbone } from './StickyBackbone'
@@ -399,7 +399,7 @@ function useEditorMenuConditions(editor: Editor) {
     invertZoom: editor.user.getIsZoomDirectionInverted(),
     colorScheme: editor.user.getUserPreferences().colorScheme ?? 'system',
     locale: normalizeLocale(editor.user.getUserPreferences().locale),
-    pages: editor.getPages(),
+    pages: editor.getPages().map(({ id, name }) => ({ id, name, open: canMoveTo(editor, id) })),
     currentPageId: editor.getCurrentPageId(),
     isSinglePageMode: editor.options.maxPages <= 1,
    }
@@ -2356,7 +2356,7 @@ function ProductMapContextMenuContent({ children }: { children?: ReactNode }) {
         <MapMenuItem
          key={page.id}
          icon="board"
-         disabled={cond.currentPageId === page.id}
+         disabled={cond.currentPageId === page.id || !page.open}
          onClick={() => {
           editor.markHistoryStoppingPoint('move_shapes_to_page')
           editor.moveShapesToPage(editor.getSelectedShapeIds(), page.id)

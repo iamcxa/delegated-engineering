@@ -13,7 +13,7 @@ export function tradeLines(trade: Trade, mt: Words) {
 }
 
 const GAP = 6
-const STANDS = { taken: 'time.takenOn', done: 'status.done', older: 'column.older', open: 'time.notTaken' }
+const STANDS = { done: 'status.done', older: 'column.older', open: 'time.notTaken' }
 
 type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<HTMLElement | null>; opener: HTMLElement; under?: string; onClose: () => void; children: ReactNode }
 
@@ -61,6 +61,7 @@ export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, childre
   return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', press, true) }
  }, [opener])
 
+ const stands = standing(bet), takenOn = bet.taken && mt('time.takenOn', { day: monthDay(bet.taken.day) })
  const days = bet.taken && bet.start && bet.end ? mt('bet.range', { n: (Date.parse(bet.end) - Date.parse(bet.start)) / 864e5 + 1, start: monthDay(bet.start), end: monthDay(bet.end) })
   : bet.days ? mt('bet.nDays', { n: bet.days }) : null
  const line = (name: string, value: string | null | undefined, blank = mt('bet.blank')) => <div>
@@ -72,14 +73,14 @@ export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, childre
    <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('time.close')} onClick={close} />
    <p>{goals.map(goal => goal.text).join('、')}</p>
   </header>
-  <p className="gt-sheet-state"><b>{bet.taken ? mt('time.takenOn', { day: monthDay(bet.taken.day) }) : mt(STANDS[standing(bet)])}</b> {children}</p>
+  <p className="gt-sheet-state"><b>{stands === 'taken' ? takenOn : mt(STANDS[stands])}</b>{stands === 'done' && takenOn && ` · ${takenOn}`} {children}</p>
   {lacks(bet).map(({ id, for: who, line: [key, values] }) => <p key={id} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-testid="goals-timeline.lacks">{mt(key, values)}</p>)}
   <dl>
    {line('approach', bet.approach)}
    {line('reached', bet.reached)}
    {line('days', days)}
    {line('not_now', bet.not_now)}
-   {line('time_up', bet.time_up, mt('bet.time_upBlank'))}
+   {(bet.time_up || stands !== 'done') && line('time_up', bet.time_up, mt('bet.time_upBlank'))}
    {line('why', bet.why)}
    {line('traps', bet.traps)}
    {bet.since_taken && <div data-part="since"><dt>{mt('bet.since')}</dt><dd><ul>

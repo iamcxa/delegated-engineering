@@ -307,6 +307,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const creating = useRef(false)
  const busy = useRef(false)
  const [isBusy, setIsBusy] = useState(false)
+ useLayoutEffect(() => { levelsOf(editor).held.set(isBusy || Boolean(sentTo)) }, [editor, isBusy, sentTo])
  const replays = useRef<ReturnType<typeof waitWithReplays> | null>(null)
  const setBusy = (value: boolean) => { busy.current = value; setIsBusy(value); if (!value) void replays.current?.saved() }
  useEffect(() => {

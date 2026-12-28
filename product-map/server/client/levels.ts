@@ -55,7 +55,7 @@ function make(editor: Editor) {
   shown.set(next)
   if (from && to) carryCamera(editor, from, to)
  }
- return { way, laid, shown, levels, lay, free: false, touched: atom<ReadonlySet<TLShapeId>>('drawings he has just made or moved', new Set()) }
+ return { way, laid, shown, levels, lay, free: false, held: atom('no other board can open now', false), touched: atom<ReadonlySet<TLShapeId>>('drawings he has just made or moved', new Set()) }
 }
 
 // Never a step of the history: an undo would bring back where the board stood, too.
@@ -190,6 +190,12 @@ export function onReplayBeside(editor: Editor, show: (page: TLPageId) => void) {
  return () => stops.forEach(stop => stop())
 }
 
+// A drawing goes only where he sees it arrive: while a save keeps another board from opening, that is a board already shown.
+export function canMoveTo(editor: Editor, page: TLPageId) {
+ const { way, held } = levelsOf(editor)
+ return !held.get() || way.get().includes(page)
+}
+
 export type On = {
  // How a way goes on after a level of it is gone, and what is shown and worked on now.
  onward?: (way: TLPageId[]) => TLPageId[]
@@ -217,6 +223,7 @@ export function joinLevels(editor: Editor, on: On = {}) {
  const { moveShapesToPage } = editor
  editor.moveShapesToPage = (shapes, page) => {
   const from = editor.getCurrentPageId(), ids = shapes.map(shape => typeof shape === 'string' ? shape : shape.id)
+  if (!canMoveTo(editor, page)) return editor
   if (way.get().includes(page)) return moveShapesToPage.call(editor, ids, page)
   freely(editor, () => editor.run(() => { moveShapesToPage.call(editor, ids, page); editor.setCurrentPage(from) }))
   const sent = ids.filter(id => editor.getShape(id)?.parentId === page)

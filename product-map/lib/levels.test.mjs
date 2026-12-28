@@ -166,6 +166,20 @@ test('a drawing he moves to a page that is not on the board is there and in his 
   assert.ok(drawn().includes('shape:note'))
 })
 
+test('while a new card is being saved a drawing goes only to a board he sees, and to any other once the save is done', async () => {
+  const asked = []
+  const { editor, levels } = await board({ open: (page) => asked.push(page) })
+  editor.createShape({ id: 'shape:note', type: 'geo', x: 1200, y: 40, props: { w: 100, h: 50 } })
+  const { held } = levels.levelsOf(editor)
+  const move = (page) => { editor.moveShapesToPage(['shape:note'], page); return editor.getShape('shape:note').parentId }
+  held?.set(true)
+  assert.deepEqual([move(OTHER_BETS), asked], [GOALS, []])
+  assert.deepEqual([OTHER_BETS, BETS].map((page) => levels.canMoveTo(editor, page)), [false, true])
+  assert.equal(move(BETS), BETS)
+  held.set(false)
+  assert.deepEqual([move(OTHER_BETS), asked], [OTHER_BETS, [OTHER_BETS]])
+})
+
 test('a bet that leaves the goal he sees takes its pieces along, also while he works on them, and the drawings stay where they are', async () => {
   const shown = []
   const { editor, way, drawn } = await board({ onward: (kept) => [...kept, pageId('bet-b')], relinked: (next, page) => shown.push([next, page]) })

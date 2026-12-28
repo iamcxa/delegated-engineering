@@ -173,3 +173,27 @@ test('a bet that was worked on without ever being taken is never said to be one 
   const seen = faces(readRecord(model), '2030-03-01')
   assert.deepEqual(['done', 'begun', 'fresh'].map((id) => seen[id].look), ['older', 'older', 'open'])
 })
+
+test('a finished bet, taken or not, is done in its row, on its card and on its opened page, which does not say that it stops and asks', async () => {
+  const { register } = await import('tsx/esm/api')
+  register()
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { GoalsBet } = await import('../server/client/GoalsBet.tsx')
+  const { PlainBet } = await import('../server/client/GoalsTimeline.tsx')
+  const model = made({ was: { ...taken('2030-02-20', '2030-02-25'), state: 'done' }, never: { state: 'done' }, agreed: { state: 'done', bet: { time_up: 'keep-half' } }, runs: taken('2030-02-26', '2030-03-04') })
+  const record = readRecord(model), seen = faces(record, '2030-03-01'), rows = at(model, '2030-03-01')
+  const keys = (key) => key
+  const page = (id) => renderToStaticMarkup(createElement(GoalsBet, { bet: record.bets.find((bet) => bet.id === id), goals: [], mt: keys, main: {}, opener: {}, onClose() {} }))
+  const state = (html) => /<b>(.*?)<\/b>/.exec(html)[1]
+  const row = (id) => { const { bet, state } = [...rows.running, ...rows.other].flatMap(({ others }) => others).find((item) => item.bet.id === id); return renderToStaticMarkup(createElement(PlainBet, { bet, state, words: { mt: keys } })) }
+  for (const id of ['was', 'never']) {
+    assert.deepEqual([state(page(id)), seen[id].look, seen[id].more], ['status.done', 'older', [['status.done', {}]]])
+    assert.ok(row(id).includes('<span>status.done</span>'))
+    assert.ok(!page(id).includes('bet.time_up'))
+  }
+  assert.ok(page('was').includes('time.takenOn'))
+  assert.ok(page('agreed').includes('keep-half'))
+  assert.equal(state(page('runs')), 'time.takenOn')
+  assert.ok(page('runs').includes('bet.time_upBlank'))
+})

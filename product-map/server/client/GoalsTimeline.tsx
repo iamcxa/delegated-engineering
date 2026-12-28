@@ -205,7 +205,7 @@ function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: strin
 }
 
 // A bet without agreed days stands off the day columns, so that nothing about it looks placed in time.
-function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' | 'done' | 'taken'; words: RowWords }) {
+export function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' | 'done' | 'taken'; words: RowWords }) {
  const { mt } = words
  return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
   <Opens bet={bet} words={words} className="gt-name">{bet.text}</Opens>
