@@ -17,7 +17,7 @@ const cardOf = (model, id) => model.cards.find((card) => card.id === id)
 export const ideaOf = (model, id) => id === undefined ? undefined : model.ideas?.find((idea) => idea.id === id) ?? model.ideas?.find((idea) => idea.card === id)
 const nameOf = (model, id) => cardOf(model, id)?.text ?? ideaOf(model, id)?.words ?? id
 const boardsOf = (model, id) => model.placements.filter((edge) => edge.card === id).map((edge) => edge.board)
-const piecesOf = (model, id) => model.placements.map((edge, index) => ({ ...edge, index })).filter((edge) => edge.board === id)
+export const piecesOf = (model, id) => model.placements.map((edge, index) => ({ ...edge, index })).filter((edge) => edge.board === id)
   .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.index - b.index).map(({ card }) => ({ id: card, text: nameOf(model, card) }))
 const inForce = (trade) => Boolean(trade.agreed && !trade.back)
 const allTrades = (model) => model.cards.flatMap((card) => (card.bet?.trades ?? []).map((trade) => ({ bet: card.id, ...trade })))

@@ -10,6 +10,7 @@ import {
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
 import { applyChange } from '../lib/goals.mjs'
+import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
 import { readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 
@@ -78,13 +79,14 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals'].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
-  const run = queue.then(async () => withMapLock(file, async (file: string) => {
+  // A read of the file alone: it takes neither a turn in the queue nor the lock, so an open timeline never delays a write.
+  const run = action === 'goals' ? Promise.resolve().then(() => readRecord(readProductMap(file))) : queue.then(async () => withMapLock(file, async (file: string) => {
    if (!recorded.has(file)) {
     try { recordRoomDir(file, host.roomsDir); recorded.add(file) } catch (error) { console.error(`The room store ${host.roomsDir} was not recorded for ${file} (${(error as Error).message}); an offline add may miss its pages.`) }
    }
@@ -242,7 +244,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    })
    return { card: card?.id, text: card?.text, revision: card ? revisionOf(card) : undefined }
   }, { timeoutMs: 5000 }))
-  queue = run.catch(() => {})
+  if (action !== 'goals') queue = run.catch(() => {})
   try {
    return await run
   } catch (error) {

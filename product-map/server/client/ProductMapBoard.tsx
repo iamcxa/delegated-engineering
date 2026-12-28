@@ -16,8 +16,9 @@ import { CardChips } from './TechTreeChips'
 import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
 import { BlueprintList } from './BlueprintList'
+import { GoalsTimeline, type TimelinePlace } from './GoalsTimeline'
 import { cardChips } from '../../lib/tech-tree.mjs'
-import { Unpublished, type Written } from '../../lib/blueprint-list.mjs'
+import { listRows, Unpublished, viewCounts, type ListView, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
 import {
  formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
@@ -36,6 +37,7 @@ import { ProductMapRequestError, mapRequest, type SavedRevision } from './produc
 import './product-map.css'
 import './tech-tree.css'
 import './blueprint-list.css'
+import './goals-timeline.css'
 
 const root = 'page:page' as TLPageId
 const orphanHeading = 'shape:product-unreachable' as TLShapeId
@@ -55,6 +57,7 @@ type SavePayload = {
 }
 type NewCard = { id: string; board: string; text: string }
 type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; pending?: boolean }
+type View = 'board' | 'tree' | 'list' | 'time'
 type AgentView = { view: 'tree' | 'list' | 'canvas'; focus: string | null; targets: string[]; at: string }
 type BoardPath = TLPageId[]
 type Feedback = { kind: 'saving' | 'error' | 'pending' | 'saved'; text: string; code?: string }
@@ -152,9 +155,12 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [pendingAssignCard, setPendingAssignCard] = useState<string | null>(null)
  const [searchQuery, setSearchQuery] = useState('')
  const [batchSettingsError, setBatchSettingsError] = useState('')
- const [view, setView] = useState<'board' | 'tree' | 'list'>('board')
+ const [view, setView] = useState<View>('board')
  const viewRef = useRef(view)
  viewRef.current = view
+ const [listStart, setListStart] = useState<ListView>()
+ const timelinePlace = useRef<TimelinePlace>({ scroll: 0 })
+ const [timelineFrom, setTimelineFrom] = useState<string[]>([])
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
  const [focusHist, setFocusHist] = useState<string[]>([])
@@ -1099,20 +1105,24 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   setFocusHist([])
   returnSelRef.current = null
  }
- const enterList = () => {
+ // 清單 and 時間軸 cover the whiteboard: nothing on it stays open or selected behind them.
+ const enterCover = (next: 'list' | 'time', start?: ListView) => {
+  const { current } = viewRef
+  setTimelineFrom([detailRef.current?.card, meta?.card, ...(current === 'board' ? [...path].reverse().map(id => id.replace(/^page:product-/, '')) : [])].filter(card => card !== undefined))
+  setListStart(start)
   closeDetail()
   setTargets([])
   setFocusCard(null)
   setFocusHist([])
   returnSelRef.current = null
   editor.selectNone()
-  viewRef.current = 'list'
-  setView('list')
+  viewRef.current = next
+  setView(next)
  }
- const switchView = (next: 'board' | 'tree' | 'list') => {
+ const switchView = (next: View) => {
   if (next === viewRef.current) return
-  if (next === 'list') {
-   enterList()
+  if (next === 'list' || next === 'time') {
+   enterCover(next)
    return
   }
   if (next === 'tree') {
@@ -1151,7 +1161,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const appliedAtRef = useRef(agentView?.at ?? '')
  const [detailHeld, setDetailHeld] = useState(false)
  const [agentNotice, setAgentNotice] = useState<{ label: string; before: {
-  view: 'board' | 'tree' | 'list'; treeSel: string | null; focusCard: string | null; focusHist: string[]; targets: string[];
+  view: View; treeSel: string | null; focusCard: string | null; focusHist: string[]; targets: string[];
   leftPanel: 'list' | 'batch' | null; returnSel: string | null; detail: string | null
  } } | null>(null)
  const titleOf = (card: string) => placementOf(card)?.renderedText ?? card
@@ -1195,6 +1205,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   setAgentNotice(null)
   if (before.view === 'board') {
    if (viewRef.current !== 'board') leaveTree()
+  } else if (before.view !== 'tree') {
+   switchView(before.view)
   } else if (viewRef.current !== 'tree') {
    editor.selectNone()
    viewRef.current = 'tree'
@@ -1317,6 +1329,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    icon: 'tree',
    disabled: view === 'tree',
    run: () => switchView('tree'),
+  },
+  {
+   id: 'view-time',
+   label: mt('cmd.viewTime'),
+   icon: 'time',
+   disabled: view === 'time',
+   run: () => switchView('time'),
   },
   {
    id: 'view-board',
@@ -1499,7 +1518,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  const goTo = (next: TLPageId[], select?: TLShapeId, keepOutline = false) => {
   if (select && (busy.current || creating.current)) return
-  if (viewRef.current === 'list') leaveTree()
+  if (viewRef.current === 'list' || viewRef.current === 'time') leaveTree()
   if (viewRef.current === 'tree') {
    const card = select ? projectedNoteMeta(editor.getShape(select))?.card : undefined
    if (card) { selectTreeCard(card); return }
@@ -1737,8 +1756,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
 
-  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked}
+  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} onTimeline={() => switchView('time')}
    write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
+
+  {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} editor={editor} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
+   place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} />}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}
@@ -1749,7 +1771,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
   <section aria-label={mt('board.noticesAria')} className="product-map-notices map-shared-surface">
    {metaWarningText && <span role="alert" className="product-map-warning">⚠ {metaWarningText}</span>}
-   {empty && view !== 'tree' && !loadError && <span>{mt('board.empty')}</span>}
+   {empty && view !== 'tree' && view !== 'time' && !loadError && <span>{mt('board.empty')}</span>}
    {readonly && <span>{mt('board.readonly')}</span>}
    {loadError && <div role="alert">{loadError} <MapButton size="sm" onClick={reload}>{mt('board.retryOpen')}</MapButton></div>}
    {agentNotice && <div role="status" className="product-map-edit" data-testid="product-map.agent-notice">

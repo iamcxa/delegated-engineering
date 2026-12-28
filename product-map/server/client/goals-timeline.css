@@ -1,0 +1,57 @@
+/* Product tokens only (--ia-*). Red is only for a bet that should move and cannot; amber is only for what waits for the owner. */
+.gt {
+  --gt-owner: light-dark(oklch(0.48 0.10 70), oklch(0.85 0.12 85));
+  position: absolute; inset: 0; z-index: 300; box-sizing: border-box; padding-top: 56px;
+  display: grid; grid-template-columns: 200px minmax(0, 1fr); background: var(--ia-panel); color: var(--ia-ink);
+  font: 13px/1.5 system-ui, -apple-system, "PingFang TC", sans-serif;
+}
+.gt-main { overflow: auto; padding: 0 24px 40px; min-width: 0; }
+.gt h2, .gt h3, .gt p { margin: 0; }
+.gt h2 { font-size: 17px; line-height: 1.4; }
+.gt h3 { font-size: 15px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gt-head, .gt-row { display: grid; grid-template-columns: minmax(0, 34fr) minmax(0, 66fr); }
+.gt-head { position: sticky; top: 0; z-index: 3; align-items: end; padding: 14px 0 6px; background: var(--ia-panel); border-bottom: 1px solid var(--ia-line); }
+.gt-days { position: relative; height: 22px; font-size: 12px; color: var(--ia-muted); }
+.gt-days span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
+.gt-days span[data-today] { z-index: 1; padding: 0 8px; border-radius: 999px; background: var(--ia-ink); color: var(--ia-panel); font-weight: 700; }
+.gt-row { border-bottom: 1px solid var(--ia-line); }
+.gt-goal { padding: 12px 24px 14px 0; }
+.gt-goal p { color: var(--ia-muted); margin-top: 3px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gt-goal p[data-blank] { width: max-content; max-width: 100%; border-bottom: 1px dotted currentColor; }
+.gt-track { position: relative; padding: 14px 0 12px; background: repeating-linear-gradient(to right, var(--ia-line) 0 1px, transparent 1px calc(100% / var(--days))); }
+.gt-now { position: absolute; top: 0; bottom: -1px; width: 2px; margin-left: -1px; background: var(--ia-ink); z-index: 1; pointer-events: none; }
+.gt-bet { position: relative; border-radius: 6px; }
+.gt-bet + .gt-bet, .gt-bet + .gt-chips { margin-top: 12px; }
+.gt-line { position: relative; height: 32px; }
+.gt-bar { position: absolute; top: 0; bottom: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; overflow: hidden; white-space: nowrap; border-radius: 6px; background: var(--ia-accent); color: var(--ia-accent-ink); font-weight: 600; }
+/* Today's line crosses the bar, under its words. */
+.gt-bar > *, .gt-line .gt-rest, .gt-under { z-index: 2; }
+.gt-bar > *, .gt-under { position: relative; }
+.gt-bar[data-before] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.gt-bar[data-after] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.gt-bet[data-state="next"] .gt-bar { background: var(--ia-accent-bg); color: var(--ia-accent); box-shadow: inset 0 0 0 1px var(--ia-accent); }
+.gt-bet[data-stuck] .gt-bar { background: var(--ia-red); }
+.gt-late { position: absolute; top: 15px; height: 2px; background: var(--gt-owner); }
+.gt-rest { font-weight: 600; }
+.gt-line .gt-rest { position: absolute; top: 6px; margin-left: 10px; padding: 0 4px; white-space: nowrap; background: var(--ia-panel); }
+.gt-bet[data-state="over"] .gt-rest { color: var(--gt-owner); }
+.gt-under { display: flex; flex-wrap: wrap; gap: 2px 12px; width: fit-content; max-width: 100%; padding: 2px 4px 2px 0; background: var(--ia-panel); }
+.gt-waits { color: var(--ia-muted); }
+.gt-waits[data-stuck] { color: var(--ia-red); font-weight: 600; }
+.gt-waits[data-for="owner"] { color: var(--gt-owner); font-weight: 600; }
+.gt-link { border: 0; padding: 0; background: none; color: var(--ia-accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.gt-chips { position: relative; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; }
+.gt-chip { box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 0 12px; max-width: 100%; padding: 5px 10px; border: 1px solid color-mix(in oklab, var(--ia-ink) 45%, var(--ia-panel)); border-radius: 6px; background: var(--ia-panel); }
+.gt-chip b { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt-chip > span:not(.gt-waits) { color: var(--ia-muted); }
+.gt-chip[data-state="done"] { border-color: var(--ia-line); color: var(--ia-muted); }
+.gt [data-ringed] { outline: 2px solid var(--ia-accent); outline-offset: 3px; }
+.gt-none { position: relative; z-index: 2; width: fit-content; padding-right: 6px; background: var(--ia-panel); color: var(--ia-muted); }
+.gt-plain { padding: 12px 0; }
+.gt-plain > .gt-chip { margin-bottom: 8px; }
+.gt-other summary { padding: 14px 0; cursor: pointer; }
+.gt-other summary span { margin-left: 10px; color: var(--ia-muted); }
+.gt-other h3 { font-size: 13px; }
+.gt-empty { padding: 60px 0; text-align: center; color: var(--ia-muted); }
+.gt-error { padding: 10px 0; color: var(--ia-red); }
+@media (max-width: 1240px) { .gt-main { padding-inline: 20px; } .gt-head, .gt-row { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); } .gt h3 { -webkit-line-clamp: 3; } }

@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { applyChange } from './goals.mjs'
+import { readRecord, timeline } from './timeline.mjs'
+
+const made = (bets, extra = {}) => ({
+  title: 'Lending library',
+  schema_version: 2,
+  cards: [{ id: 'goal', text: 'A reader borrows without asking', state: null }, ...Object.entries(bets).map(([id, fields]) => ({ id, text: id, state: null, ...fields })), ...(extra.cards ?? [])],
+  placements: [['star', 'goal'], ...Object.keys(bets).map((id) => ['goal', id]), ...(extra.placements ?? [])].map(([board, card], rank) => ({ board, card, rank: rank + 1 })),
+  dependencies: extra.dependencies ?? [],
+  ideas: extra.ideas ?? [],
+})
+const taken = (start, end) => ({ bet: { reached: 'Ten loans', taken: { day: start, by: 'terminal' } }, plan: { start, target_day: end } })
+const at = (model, today) => timeline(readRecord(model), today)
+
+test('a map without the new fields shows its goals and bets, and nothing runs', () => {
+  const { running, other } = at(made({ shelf: { plan: { start: '2030-02-27', target_day: '2030-03-04' } } }), '2030-03-01')
+  assert.deepEqual(running, [])
+  assert.deepEqual(other.map(({ goal, bars, others }) => [goal.id, goal.reached, bars.length, others[0].bet.id, others[0].state]), [['goal', null, 0, 'shelf', 'open']])
+  assert.deepEqual(at({ title: 'Empty', schema_version: 2, cards: [], placements: [], dependencies: [] }, '2030-03-01').other, [])
+})
+
+test('a taken bet covers its days, its last day included, and says when it is past', () => {
+  const model = made({ shelf: taken('2030-02-26', '2030-03-02') })
+  const seen = (today) => { const { days, today: now, running: [{ bars: [bar] }] } = at(model, today); return { from: days[bar.from], to: days[bar.to], now: days[now], left: bar.left, state: bar.state } }
+  assert.deepEqual(seen('2030-03-01'), { from: '2030-02-26', to: '2030-03-02', now: '2030-03-01', left: 1, state: 'running' })
+  assert.deepEqual(['2030-02-25', '2030-03-02', '2030-03-03'].map((day) => { const { state, left } = seen(day); return [state, left] }), [['next', 5], ['running', 0], ['over', -1]])
+})
+
+test('a goal runs when the record says so or a taken bet still runs, and a goal set aside never does', () => {
+  const runs = (goal, bet) => { const model = made({ shelf: bet }); if (goal) model.cards[0].goal = goal; return at(model, '2030-03-01').running.length === 1 }
+  const live = taken('2030-02-26', '2030-03-02')
+  assert.deepEqual([runs(undefined, {}), runs({ run: 'running' }, {}), runs(undefined, live), runs({ run: 'aside' }, live), runs(undefined, { ...live, state: 'person-observed' })], [false, true, true, false, false])
+})
+
+test('a bet far away does not squeeze today out of view', () => {
+  const { days, today, running: [{ bars }] } = at(made({ old: taken('2029-06-01', '2029-06-05'), far: taken('2030-03-01', '2031-01-01'), later: taken('2030-12-01', '2030-12-09') }), '2030-03-01')
+  assert.equal(days[today], '2030-03-01')
+  assert.ok(days.length <= 42)
+  assert.deepEqual(bars.map(({ bet, from, to, before, after }) => [bet.id, from === undefined, to === days.length - 1, before, after]), [['old', true, false, true, false], ['far', false, true, false, true], ['later', true, false, false, true]])
+})
+
+test('only a taken bet that should move and cannot is stuck', () => {
+  const live = taken('2030-02-26', '2030-03-04')
+  const waits = (who) => ({ waits: { for: who, since: '2030-02-27' } })
+  const model = made({ free: live, blocked: live, shop: { ...live, ...waits('the shop') }, mine: { ...live, ...waits('owner') }, soon: { ...taken('2030-03-03', '2030-03-05'), ...waits('the shop') }, open: waits('the shop') }, { dependencies: [{ blocker: 'open', blocked: 'blocked' }] })
+  const [{ bars, others }] = at(model, '2030-03-01').running
+  assert.deepEqual(bars.filter(({ stuck }) => stuck).map(({ bet }) => bet.id), ['blocked', 'shop'])
+  model.dependencies = [{ blocker: 'open', blocked: 'goal' }]
+  const [{ goal, bars: freed }] = at(model, '2030-03-01').running
+  assert.deepEqual([goal.blockers.map(({ id }) => id), freed.filter(({ stuck }) => stuck).map(({ bet }) => bet.id)], [['open'], ['shop']])
+  assert.deepEqual(others.map(({ bet }) => [bet.id, bet.waits.for]), [['open', 'the shop']])
+})
+
+test('a piece that waits is named with its bet, however deep it lies, until it is done', () => {
+  const waits = { for: 'the shop', since: '2030-02-27' }
+  const model = made({ shelf: {} }, {
+    cards: [{ id: 'slice', text: 'slice', state: null }, { id: 'deep', text: 'deep', state: null, waits }, { id: 'done', text: 'done', state: 'person-observed', waits }],
+    placements: [['shelf', 'slice'], ['slice', 'deep'], ['shelf', 'done']],
+  })
+  assert.deepEqual(readRecord(model).bets[0].waiting.map(({ id, for: who }) => [id, who]), [['deep', 'the shop']])
+})
+
+test('what the page read is what a yes sends back', () => {
+  const model = made({ shelf: { bet: { reached: 'Ten loans' } } }, {
+    cards: [{ id: 'scan', text: 'Scan a book', state: null }], placements: [['shelf', 'scan']],
+    ideas: [{ id: 'idea', revision: 0, words: 'Lend records too', day: '2030-02-01', place: 'chat', cost: { hours: 3 } }],
+  })
+  const bet = () => readRecord(model).bets[0]
+  const send = (change) => applyChange(model, { card: 'shelf', bet: 'shelf', revision: bet().revision, day: '2030-02-26', ...change }, 'page')
+  send({ kind: 'card', set: { taken: '2030-02-26', end: '2030-03-02' }, seen: bet().seen })
+  send({ kind: 'trade', propose: { in: 'idea', out: 'scan', text: 'Lend a record' } })
+  const [asked] = bet().trades
+  send({ kind: 'trade', agree: asked.id, seen: asked.seen })
+  assert.deepEqual(bet().pieces.map(({ text }) => text), ['Lend a record'])
+  const [agreed] = bet().trades
+  send({ kind: 'trade', back: agreed.id, seen: agreed.seen })
+  assert.deepEqual(bet().pieces.map(({ id }) => id), ['scan'])
+  assert.equal(bet().trades[0].seen, undefined)
+})
