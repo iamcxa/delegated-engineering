@@ -12,6 +12,9 @@ import { storyBorder } from '../../lib/records.mjs'
 import { DocPopup, type DocTarget } from './DocPopup'
 import './doc-popup.css'
 import { SaveButton } from './SaveButton'
+import { isFolded } from './columns'
+import { isBesideColumns } from './levels'
+import { LevelShape } from './LevelShape'
 import { StickyBackbone } from './StickyBackbone'
 import { addSequencePage } from './sequence'
 import { journeyApi, journeyFetch, type HumanContext } from './api'
@@ -32,6 +35,7 @@ import { pageLimit, room as productRoom } from '../../lib/product-map.mjs'
 import { normalizeLocale, t } from '../../lib/product-map-labels.mjs'
 
 const APP_NAME = 'kc-journey-map'
+const hideOffBoard = (shape: TLShape, editor: Editor) => isBesideColumns(editor, shape.id) || isFolded(editor, shape.id) ? 'hidden' as const : 'inherit' as const
 const productMapOptions = { ...productMapClipboard, maxPages: pageLimit }
 
 function parseChapterUrl(url: string): DocTarget | null {
@@ -358,6 +362,7 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
    HelpMenu: null, ZoomMenu: null, NavigationPanel: null,
    InFrontOfTheCanvas: () => <ProductMapCanvasFront roomId={roomId} frozen={frozen} />,
    ContextMenu: ProductMapContextMenu,
+   ShapeWrapper: LevelShape,
   }) }),
   [roomId, frozen, isProductMap],
  )
@@ -383,6 +388,7 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
 				options={isProductMap ? productMapOptions : undefined}
 				overrides={isProductMap ? productMapToolOverrides : undefined}
 				shapeUtils={isProductMap ? productMapShapeUtils : undefined}
+				getShapeVisibility={isProductMap ? hideOffBoard : undefined}
 				deepLinks={productMap ? undefined : true}
 				onMount={(editor) => {
 					onEditor(session.id, editor)

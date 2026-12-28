@@ -17,7 +17,8 @@ type Props = {
  locale: string
  readonly: boolean
  start?: ListView
- onTimeline: () => void
+ ideas?: number
+ onTimeline: (page: 'goals' | 'ideas') => void
  write: (card: string, onWritten: () => void) => Promise<Omit<Written, 'card'>>
  restore: (entry: Written) => Promise<SavedRevision>
  canvasShows: (writes: SavedRevision[]) => Promise<boolean>
@@ -38,7 +39,7 @@ const NOTE_MS = 8000
 // The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
 const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
 
-export function BlueprintList({ target, model, chips, locale, readonly, start = 'waiting', onTimeline, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback }: Props) {
+export function BlueprintList({ target, model, chips, locale, readonly, start = 'waiting', ideas, onTimeline, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback }: Props) {
  const mt = (key: string, values?: Record<string, string | number>) => t(key, values, locale)
  const [view, setView] = useState<ListView>(start)
  const [query, setQuery] = useState('')
@@ -202,7 +203,8 @@ export function BlueprintList({ target, model, chips, locale, readonly, start = 
 
  return createPortal(<div className="bp-list" data-testid="blueprint-list" data-view={view} data-has-detail={detail ? true : undefined} role="region" aria-label={mt('view.listAria')}>
   <nav className="bp-views" aria-label={mt('list.views')}>
-   <button type="button" className="bp-view" aria-pressed="false" data-testid="blueprint-list.to-timeline" onClick={onTimeline}><b>{mt('time.goalsAndBets')}</b></button>
+   <button type="button" className="bp-view" aria-pressed="false" data-testid="blueprint-list.to-timeline" onClick={() => onTimeline('goals')}><b>{mt('time.goalsAndBets')}</b></button>
+   <button type="button" className="bp-view" aria-pressed="false" data-testid="blueprint-list.to-ideas" onClick={() => onTimeline('ideas')}><b>{mt('idea.title')}</b><i>{ideas}</i></button>
    {LIST_VIEWS.map(key => <div key={key}>
     <button type="button" className="bp-view" aria-pressed={view === key} data-testid={`blueprint-list.view-${key}`} onClick={() => choose(key)}>
      <b>{mt(`list.${key}`)}</b><i>{counts[key]}</i></button>

@@ -10,18 +10,20 @@ export const schemaDocumentation = {
 
 export const MINDMAP_ROOT_WIDTH = 160
 export const MINDMAP_CARD_X = 220
-export const MINDMAP_CARD_WIDTH = 200
-export const MINDMAP_CARD_HEIGHT = 136
-export const MINDMAP_GAP_Y = 24
-export const MINDMAP_STRIDE_Y = MINDMAP_CARD_HEIGHT + MINDMAP_GAP_Y
 
 export const FRAME_PAD_X = 24
 export const FRAME_PAD_TOP = 54
 export const FRAME_PAD_BOTTOM = 20
-export const FRAME_CARD_GAP_Y = 20
 export const FRAME_GAP_Y = 28
 export const FRAME_COLS = 1
-export const PROJECT_FRAME_WIDTH = 340
+
+// The room a card takes on the board it stands on, by what the board belongs to.
+const CARD_SPACES = {
+  goals: { name: 'goals', width: 200, height: 88, stride: 100, frameWidth: 248, frameGap: 12 },
+  bets: { name: 'bets', width: 236, height: 100, stride: 112, frameWidth: 284, frameGap: 12 },
+  pieces: { name: 'pieces', width: 340, height: 50, stride: 58, frameWidth: 388, frameGap: 8 },
+}
+export const cardSpace = (board, type) => CARD_SPACES[board === star ? 'goals' : type === 'outcome' ? 'bets' : 'pieces']
 
 const LEGACY_TYPE_MAP = {
   Initiative: 'outcome',
@@ -545,17 +547,7 @@ export function setBetParent(model, betId, outcomeIdArg, linked) {
 
 export const setProjectParent = setBetParent
 
-function shapeBounds(shape) {
-  const x = shape.x ?? 0
-  const y = shape.y ?? 0
-  if (shape.type === 'note') {
-    const scale = shape.props?.scale ?? 1
-    return { x1: x, y1: y, x2: x + MINDMAP_CARD_WIDTH * scale, y2: y + (200 + (shape.props?.growY ?? 0)) * scale }
-  }
-  return { x1: x, y1: y, x2: x + (shape.props?.w ?? 200), y2: y + (shape.props?.h ?? 48) + (shape.props?.growY ?? 0) }
-}
-
-function layoutMilestoneSlots(boardCard, ordered, cards, types) {
+function layoutMilestoneSlots(boardCard, ordered, cards, types, space) {
   const milestones = boardCard?.milestones ?? []
   const validIds = new Set(milestones.map(item => item.id))
   const groups = [...milestones, { id: '' }]
@@ -570,17 +562,17 @@ function layoutMilestoneSlots(boardCard, ordered, cards, types) {
       return normalized === group.id
     })
     const rows = Math.max(1, Math.ceil(members.length / FRAME_COLS))
-    const h = FRAME_PAD_TOP + rows * MINDMAP_CARD_HEIGHT + Math.max(0, rows - 1) * FRAME_CARD_GAP_Y + FRAME_PAD_BOTTOM
+    const h = FRAME_PAD_TOP + rows * space.height + Math.max(0, rows - 1) * space.frameGap + FRAME_PAD_BOTTOM
     members.forEach((id, slot) => {
       positions.set(id, {
-        x: FRAME_PAD_X + (slot % FRAME_COLS) * (MINDMAP_CARD_WIDTH + 24),
-        y: cursorY + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (MINDMAP_CARD_HEIGHT + FRAME_CARD_GAP_Y),
+        x: FRAME_PAD_X + (slot % FRAME_COLS) * (space.width + 24),
+        y: cursorY + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (space.height + space.frameGap),
       })
     })
     cursorY += h + FRAME_GAP_Y
   }
   nonSlices.forEach((id, slot) => {
-    positions.set(id, { x: FRAME_PAD_X, y: cursorY + slot * MINDMAP_STRIDE_Y })
+    positions.set(id, { x: FRAME_PAD_X, y: cursorY + slot * space.stride })
   })
   return positions
 }
@@ -637,18 +629,19 @@ export function project(model, existing, onlyCard) {
     const ordered = [...children.get(id)]
     const keys = indexes(ordered.length + 1)
     const boardCard = cards.get(id)
+    const space = cardSpace(id, types.get(id))
     const isMilestoneBoard = types.get(id) === 'bet' && Boolean(boardCard?.milestones?.length)
-    const milestonePositions = isMilestoneBoard ? layoutMilestoneSlots(boardCard, ordered, cards, types) : null
+    const milestonePositions = isMilestoneBoard ? layoutMilestoneSlots(boardCard, ordered, cards, types, space) : null
     for (const [slot, cardId] of ordered.entries()) {
       const rank = slot + 1
-      const pos = milestonePositions?.get(cardId) ?? { x: MINDMAP_CARD_X, y: slot * MINDMAP_STRIDE_Y }
+      const pos = milestonePositions?.get(cardId) ?? { x: MINDMAP_CARD_X, y: slot * space.stride }
       addNote(keys[slot], cards.get(cardId), id, pos.x, pos.y, placementId(id, cardId), rank)
     }
   }
   if (unreachable.length) {
-    const starBoxes = put.filter(r => r.typeName === 'shape' && r.parentId === pageId(star)).map(shapeBounds)
-    const lowestStarY = starBoxes.reduce((max, box) => Math.max(max, box.y2), 0)
-    const y = Math.max(children.get(star).size * MINDMAP_STRIDE_Y, lowestStarY ? lowestStarY + 45 : 0)
+    const { stride, height } = cardSpace(star)
+    const goals = children.get(star).size
+    const y = goals ? (goals - 1) * stride + height + 45 : 0
     if (!onlyCard) {
       put.push({
         ...label({
@@ -660,7 +653,7 @@ export function project(model, existing, onlyCard) {
     }
     const keys = indexes(unreachable.length + 1)
     for (const [index, card] of unreachable.entries()) {
-      addNote(keys[index], card, star, MINDMAP_CARD_X, y + 60 + index * MINDMAP_STRIDE_Y)
+      addNote(keys[index], card, star, MINDMAP_CARD_X, y + 60 + index * stride)
     }
   }
   return put

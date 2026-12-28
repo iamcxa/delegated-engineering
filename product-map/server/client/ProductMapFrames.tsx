@@ -2,15 +2,17 @@ import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { useValue, type Editor, type TLPageId, type TLShapeId } from 'tldraw'
 import {
- FRAME_CARD_GAP_Y, FRAME_COLS, FRAME_GAP_Y, FRAME_PAD_BOTTOM, FRAME_PAD_TOP, FRAME_PAD_X,
- MINDMAP_CARD_WIDTH, MINDMAP_CARD_X, MINDMAP_ROOT_WIDTH, MINDMAP_STRIDE_Y, PROJECT_FRAME_WIDTH,
+ FRAME_COLS, FRAME_GAP_Y, FRAME_PAD_BOTTOM, FRAME_PAD_TOP, FRAME_PAD_X,
+ MINDMAP_CARD_X, MINDMAP_ROOT_WIDTH, type CardSpace,
  normalizeCardType, pageId, placementId, projectedNoteMeta, shapeId, star,
 } from '../../lib/product-map.mjs'
 import { cardTypeLabel } from '../../lib/product-map-labels.mjs'
-import { CARD_HEIGHT, CARD_WIDTH, readProjectedStoreGraph, statusForId, StatusBar } from './product-map-note-tools'
+import { readProjectedStoreGraph, statusForId, StatusBar } from './product-map-note-tools'
+import { layCards, spaceOf } from './cards'
+import { columnOf, columnsOf, landing, orderAfter, unplacedPlaces } from './columns'
+import { levelShift, levelsOf } from './levels'
 import { MapButton, MapCount, MapIcon, MapPopover, MapTag, MapTypeIcon, useMapLocale, useMapT } from './ProductMapUI'
 
-export { PROJECT_FRAME_WIDTH }
 
 export type LiveCanvasDrag = {
  board: string
@@ -49,6 +51,7 @@ function computeFrameGroups(
  milestones: { id: string; name: string }[],
  issues: FrameIssue[],
  unassignedName: string,
+ space: CardSpace,
 ): ProjectFrameGroup[] {
  const validIds = new Set(milestones.map(item => item.id))
  const groups = [
@@ -64,12 +67,12 @@ function computeFrameGroups(
    })
    .sort((a, b) => a.rank - b.rank)
   const rows = Math.max(1, Math.ceil(members.length / FRAME_COLS))
-  const h = FRAME_PAD_TOP + rows * CARD_HEIGHT + Math.max(0, rows - 1) * FRAME_CARD_GAP_Y + FRAME_PAD_BOTTOM
+  const h = FRAME_PAD_TOP + rows * space.height + Math.max(0, rows - 1) * space.frameGap + FRAME_PAD_BOTTOM
   const frame: ProjectFrameGroup = {
    ...group,
    x: 0,
    y: cursorY,
-   w: PROJECT_FRAME_WIDTH,
+   w: space.frameWidth,
    h,
    members,
    accepted: members.filter(issue => issue.state === 'person-observed').length,
@@ -107,6 +110,22 @@ function reorderInAll(allOrdered: string[], groupIds: string[], reorderedGroup: 
 function liveDragKey(drag: LiveCanvasDrag | null): string {
  if (!drag) return ''
  return `${drag.board}|${drag.card}|${drag.milestoneId ?? ''}|${drag.currentIndex}|${drag.targetIndex}|${drag.inSlotColumn}|${drag.sticky}|${drag.outOfBounds}`
+}
+
+function branch(from: { x: number; y: number }, to: { x: number; y: number }) {
+ const midX = (from.x + to.x) / 2
+ return `M ${from.x} ${from.y} C ${midX} ${from.y}, ${midX} ${to.y}, ${to.x} ${to.y}`
+}
+
+// Where the lines to a level begin: at the card it belongs to, one column further left, in the points of the level's own page.
+function parentAnchor(editor: Editor, board: string) {
+ const page = pageId(board) as TLPageId
+ const levels = levelsOf(editor).levels()
+ const before = levels[levels.findIndex(level => level.page === page) - 1]
+ const card = before && editor.getSortedChildIdsForParent(before.page).map(id => editor.getShape(id)!).find(shape => projectedNoteMeta(shape)?.card === board)
+ if (!card) return
+ const { width, height } = spaceOf(editor, before.page)
+ return { x: card.x + width + levelShift(editor, before.page) - levelShift(editor, page), y: card.y + height / 2 }
 }
 
 function useTlCanvasElement(editor: Editor): HTMLElement | null {
@@ -152,6 +171,7 @@ export function syncProjectFrames(editor: Editor, projectId: string) {
  if (!projectMilestones?.length) return
 
  const targetPage = pageId(projectId) as TLPageId
+ const space = spaceOf(editor, targetPage)
  const issues: FrameIssue[] = []
  const nonIssues: { id: TLShapeId; rank: number; x: number; y: number }[] = []
  for (const id of editor.getSortedChildIdsForParent(targetPage)) {
@@ -175,12 +195,12 @@ export function syncProjectFrames(editor: Editor, projectId: string) {
   }
  }
 
- const frames = computeFrameGroups(projectMilestones, issues, '')
+ const frames = computeFrameGroups(projectMilestones, issues, '', space)
  const updates: { id: TLShapeId; type: 'note'; x: number; y: number }[] = []
  for (const frame of frames) {
   frame.members.forEach((member, slot) => {
-   const slotX = frame.x + FRAME_PAD_X + (slot % FRAME_COLS) * (CARD_WIDTH + 24)
-   const slotY = frame.y + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+   const slotX = frame.x + FRAME_PAD_X + (slot % FRAME_COLS) * (space.width + 24)
+   const slotY = frame.y + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (space.height + space.frameGap)
    if (Math.abs(member.x - slotX) > 0.5 || Math.abs(member.y - slotY) > 0.5) {
     updates.push({ id: member.id, type: 'note', x: slotX, y: slotY })
    }
@@ -190,17 +210,13 @@ export function syncProjectFrames(editor: Editor, projectId: string) {
  const nonIssueBaseY = lastFrame ? lastFrame.y + lastFrame.h + FRAME_GAP_Y : 0
  nonIssues.sort((a, b) => a.rank - b.rank).forEach((item, slot) => {
   const slotX = FRAME_PAD_X
-  const slotY = nonIssueBaseY + slot * MINDMAP_STRIDE_Y
+  const slotY = nonIssueBaseY + slot * space.stride
   if (Math.abs(item.x - slotX) > 0.5 || Math.abs(item.y - slotY) > 0.5) {
    updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
   }
  })
 
- if (updates.length) {
-  editor.run(() => {
-   editor.updateShapes(updates)
-  }, { history: 'ignore' })
- }
+ layCards(editor, updates)
 }
 
 export function ProductMapLegendBody({ tree = false }: { tree?: boolean }) {
@@ -308,7 +324,7 @@ export function ProductMapMilestoneFrames({
 
   const allChildren: { card: string; rank: number }[] = []
   const issues: FrameIssue[] = []
-  for (const id of editor.getCurrentPageShapeIds()) {
+  for (const id of editor.getSortedChildIdsForParent(pageId(board) as TLPageId)) {
    const shape = editor.getShape(id)
    if (!shape || shape.type !== 'note') continue
    const meta = projectedNoteMeta(shape)
@@ -326,9 +342,10 @@ export function ProductMapMilestoneFrames({
     y: shape.y,
    })
   }
+  const space = spaceOf(editor, pageId(board) as TLPageId)
   const allOrdered = allChildren.sort((a, b) => a.rank - b.rank).map(item => item.card)
-  const frames = computeFrameGroups(projectMilestones, issues, unassignedLabel)
-  const { x, y } = editor.pageToViewport({ x: 0, y: 0 })
+  const frames = computeFrameGroups(projectMilestones, issues, unassignedLabel, space)
+  const { x, y } = editor.pageToViewport({ x: levelShift(editor, pageId(board) as TLPageId), y: 0 })
 
   let nativeDrag: {
    card: string
@@ -358,7 +375,7 @@ export function ProductMapMilestoneFrames({
       ? frames.find(frame => center.x >= frame.x - 24 && center.x <= frame.x + frame.w + 24 && center.y >= frame.y && center.y <= frame.y + frame.h)
       : undefined
      const homeFrame = frames.find(frame => frame.id === currentMilestone)
-     const outOfBounds = Boolean(bounds && Math.abs(bounds.x - FRAME_PAD_X) > MINDMAP_CARD_WIDTH)
+     const outOfBounds = Boolean(bounds && Math.abs(bounds.x - FRAME_PAD_X) > space.width)
      let targetSlotIndex: number | null = null
      let currentSlotIndex = -1
      let ghostX: number | null = null
@@ -367,7 +384,7 @@ export function ProductMapMilestoneFrames({
      const homeSlotIdx = homeFrame ? homeFrame.members.findIndex(m => m.card === meta.card) : -1
      const startX = homeFrame ? homeFrame.x + FRAME_PAD_X : FRAME_PAD_X
      const startY = homeFrame && homeSlotIdx >= 0
-      ? homeFrame.y + FRAME_PAD_TOP + homeSlotIdx * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+      ? homeFrame.y + FRAME_PAD_TOP + homeSlotIdx * (space.height + space.frameGap)
       : bounds?.y ?? 0
      if (hovered && hovered.id === currentMilestone) {
       currentSlotIndex = hovered.members.findIndex(m => m.card === meta.card)
@@ -376,10 +393,10 @@ export function ProductMapMilestoneFrames({
        targetSlotIndex = slotIndexFromCenterY(
         center.y,
         others.length,
-        idx => hovered.y + FRAME_PAD_TOP + idx * (CARD_HEIGHT + FRAME_CARD_GAP_Y) + CARD_HEIGHT / 2,
+        idx => hovered.y + FRAME_PAD_TOP + idx * (space.height + space.frameGap) + space.height / 2,
        )
-       ghostX = hovered.x + FRAME_PAD_X + (targetSlotIndex % FRAME_COLS) * (CARD_WIDTH + 24)
-       ghostY = hovered.y + FRAME_PAD_TOP + Math.floor(targetSlotIndex / FRAME_COLS) * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+       ghostX = hovered.x + FRAME_PAD_X + (targetSlotIndex % FRAME_COLS) * (space.width + 24)
+       ghostY = hovered.y + FRAME_PAD_TOP + Math.floor(targetSlotIndex / FRAME_COLS) * (space.height + space.frameGap)
        if (bounds) {
         const cardScreen = editor.pageToViewport({ x: bounds.x, y: bounds.y })
         const slotScreen = editor.pageToViewport({ x: ghostX, y: ghostY })
@@ -388,7 +405,7 @@ export function ProductMapMilestoneFrames({
       } else if (homeFrame && currentSlotIndex >= 0) {
        targetSlotIndex = currentSlotIndex
        ghostX = homeFrame.x + FRAME_PAD_X
-       ghostY = homeFrame.y + FRAME_PAD_TOP + currentSlotIndex * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+       ghostY = homeFrame.y + FRAME_PAD_TOP + currentSlotIndex * (space.height + space.frameGap)
        if (bounds && !outOfBounds) {
         const cardScreen = editor.pageToViewport({ x: bounds.x, y: bounds.y })
         const slotScreen = editor.pageToViewport({ x: ghostX, y: ghostY })
@@ -403,7 +420,7 @@ export function ProductMapMilestoneFrames({
       targetSlotIndex = currentSlotIndex >= 0 ? currentSlotIndex : null
       if (currentSlotIndex >= 0) {
        ghostX = homeFrame.x + FRAME_PAD_X
-       ghostY = homeFrame.y + FRAME_PAD_TOP + currentSlotIndex * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+       ghostY = homeFrame.y + FRAME_PAD_TOP + currentSlotIndex * (space.height + space.frameGap)
       }
      }
      nativeDrag = {
@@ -428,9 +445,12 @@ export function ProductMapMilestoneFrames({
    allOrdered,
    frames,
    issues,
+   parent: parentAnchor(editor, board),
    left: x,
    top: y,
    zoom: editor.getZoomLevel(),
+   moving: editor.isIn('select.translating'),
+   space,
    nativeDrag,
   }
  }, [editor, board, readonly, unassignedLabel])
@@ -444,6 +464,7 @@ export function ProductMapMilestoneFrames({
 
  useEffect(() => {
   if (!board || !projection) return
+  const { space } = projection
   const active = projection.nativeDrag ?? null
   const previous = wasTranslatingRef.current
   const cb = callbacksRef.current
@@ -487,17 +508,13 @@ export function ProductMapMilestoneFrames({
     const updates: { id: TLShapeId; type: 'note'; x: number; y: number }[] = []
     others.forEach((item, othersIdx) => {
      const slot = othersIdx >= active.targetSlotIndex! ? othersIdx + 1 : othersIdx
-     const slotX = home.x + FRAME_PAD_X + (slot % FRAME_COLS) * (CARD_WIDTH + 24)
-     const slotY = home.y + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+     const slotX = home.x + FRAME_PAD_X + (slot % FRAME_COLS) * (space.width + 24)
+     const slotY = home.y + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (space.height + space.frameGap)
      if (Math.abs(item.x - slotX) > 0.5 || Math.abs(item.y - slotY) > 0.5) {
       updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
      }
     })
-    if (updates.length) {
-     editor.run(() => {
-      editor.updateShapes(updates)
-     }, { history: 'ignore' })
-    }
+    layCards(editor, updates)
    }
   }
 
@@ -544,11 +561,11 @@ export function ProductMapMilestoneFrames({
   editor, board, milestoneStructureKey,
   projection?.nativeDrag?.card, projection?.nativeDrag?.hoveredFrameId, projection?.nativeDrag?.targetSlotIndex,
   projection?.nativeDrag?.outOfBounds, projection?.nativeDrag?.sticky,
-  readonly, busy, pendingAssignCard,
+  projection?.moving, readonly, busy, pendingAssignCard,
  ])
 
  if (!projection || !board) return null
- const { frames, issues, left, top, zoom, nativeDrag } = projection
+ const { frames, issues, parent, left, top, zoom, nativeDrag, space } = projection
 
  const activeHoverFrameId = gripDrag ? gripDropTarget : nativeDrag?.hoveredFrameId ?? null
  const activeDragSource = gripDrag ?? nativeDrag
@@ -573,14 +590,17 @@ export function ProductMapMilestoneFrames({
    className="ia-canvas-ghost-slot"
    data-sticky={nativeDrag.sticky ? 'true' : undefined}
    data-out-of-bounds={nativeDrag.outOfBounds ? 'true' : undefined}
-   style={{ left: nativeDrag.ghostX, top: nativeDrag.ghostY, width: CARD_WIDTH, height: CARD_HEIGHT }}
+   style={{ left: nativeDrag.ghostX, top: nativeDrag.ghostY, width: space.width, height: space.height }}
    aria-hidden="true"
   />
  ) : null
 
  return <>
-  {tlCanvasEl && ghostSlotEl && createPortal(
+  {tlCanvasEl && (ghostSlotEl || parent) && createPortal(
    <div className="ia-canvas-scene ia-canvas-underlay" style={{ left, top, transform: `scale(${zoom})` }}>
+    {parent && <svg className="ia-mindmap-branches" width="1" height="1" aria-hidden="true">
+     {frames.map(frame => <path key={frame.id} className="ia-mindmap-branch" data-way="true" d={branch(parent, { x: frame.x, y: frame.y + FRAME_PAD_TOP / 2 })} />)}
+    </svg>}
     {ghostSlotEl}
    </div>,
    tlCanvasEl,
@@ -618,11 +638,11 @@ export function ProductMapMilestoneFrames({
    {!readonly && issues.map(issue => {
     const frame = frames.find(f => f.members.some(m => m.card === issue.card))
     const slot = frame ? frame.members.findIndex(m => m.card === issue.card) : 0
-    const gx = (frame ? frame.x : 0) + FRAME_PAD_X + (slot % FRAME_COLS) * (CARD_WIDTH + 24)
-    const gy = (frame ? frame.y : 0) + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (CARD_HEIGHT + FRAME_CARD_GAP_Y)
+    const gx = (frame ? frame.x : 0) + FRAME_PAD_X + (slot % FRAME_COLS) * (space.width + 24)
+    const gy = (frame ? frame.y : 0) + FRAME_PAD_TOP + Math.floor(slot / FRAME_COLS) * (space.height + space.frameGap)
     return <MapButton key={issue.id} variant="ghost" size="sm" className="ia-frame-grip" draggable
      data-grip={issue.card} aria-label={mt('frames.dragAssignAria', { card: issue.renderedText })}
-     title={mt('frames.dragAssignTitle')} style={{ left: gx + CARD_WIDTH - 46, top: gy + 4 }}
+     title={mt('frames.dragAssignTitle')} style={{ left: gx + space.width - 46, top: gy + 4 }}
      onPointerDown={event => event.stopPropagation()}
      onDragStart={event => {
       onClearFeedback()
@@ -697,22 +717,8 @@ export function ProductMapMindMap({
   }
   if (hasMilestones) return null
 
-  const items: { id: TLShapeId; card: string; rank: number; x: number; y: number }[] = []
-  for (const id of editor.getCurrentPageShapeIds()) {
-   const shape = editor.getShape(id)
-   if (!shape || shape.type !== 'note') continue
-   const meta = projectedNoteMeta(shape)
-   if (!meta?.placement || meta.board !== board) continue
-   items.push({
-    id: shape.id,
-    card: meta.card,
-    rank: meta.rank ?? Infinity,
-    x: shape.x,
-    y: shape.y,
-   })
-  }
-  items.sort((a, b) => a.rank - b.rank)
-  const ordered = items.map(item => item.card)
+  const column = columnOf(editor, board), { items } = column
+  const space = spaceOf(editor, pageId(board) as TLPageId)
 
   let nativeDrag: {
    card: string
@@ -728,20 +734,13 @@ export function ProductMapMindMap({
    if (selected.length === 1) {
     const meta = projectedNoteMeta(selected[0])
     if (meta?.placement && meta.board === board) {
-     const currentIndex = ordered.indexOf(meta.card)
+     const currentIndex = items.findIndex(item => item.card === meta.card)
      const bounds = editor.getShapePageBounds(selected[0].id)
      if (currentIndex >= 0 && bounds) {
-      const rawTarget = Math.max(
-       0,
-       Math.min(
-        items.length - 1,
-        Math.floor((bounds.center.y - CARD_HEIGHT / 2 + MINDMAP_STRIDE_Y / 2) / MINDMAP_STRIDE_Y),
-       ),
-      )
-      const outOfBounds = Math.abs(bounds.x - MINDMAP_CARD_X) > MINDMAP_CARD_WIDTH
-      const targetIndex = outOfBounds ? currentIndex : rawTarget
+      const outOfBounds = Math.abs(bounds.x - MINDMAP_CARD_X) > space.width
+      const targetIndex = outOfBounds ? currentIndex : landing(column, meta.card, bounds.y)
       const cardScreen = editor.pageToViewport({ x: bounds.x, y: bounds.y })
-      const slotScreen = editor.pageToViewport({ x: MINDMAP_CARD_X, y: targetIndex * MINDMAP_STRIDE_Y })
+      const slotScreen = editor.pageToViewport({ x: MINDMAP_CARD_X, y: items[targetIndex].slot })
       const screenDist = Math.hypot(cardScreen.x - slotScreen.x, cardScreen.y - slotScreen.y)
       const sticky = !outOfBounds && screenDist <= 24
       nativeDrag = {
@@ -757,20 +756,27 @@ export function ProductMapMindMap({
    }
   }
 
-  const { x, y } = editor.pageToViewport({ x: 0, y: 0 })
+  const { x, y } = editor.pageToViewport({ x: levelShift(editor, pageId(board) as TLPageId), y: 0 })
+  const way = levelsOf(editor).way.get()
   return {
    boardTitle,
    boardCardType,
    items,
-   ordered,
+   chosen: items.find(item => way.includes(pageId(item.card) as TLPageId))?.card,
+   column,
+   places: [...items.map(({ id, slot }) => ({ id, x: MINDMAP_CARD_X, y: slot })), ...column.folded.map(({ id, slot }) => ({ id, x: MINDMAP_CARD_X, y: slot })), ...board === star ? unplacedPlaces(editor) : []],
    left: x,
    top: y,
    zoom: editor.getZoomLevel(),
+   moving: editor.isIn('select.translating'),
+   space,
    nativeDrag,
+   together: levelsOf(editor).levels().length > 0,
+   parent: parentAnchor(editor, board),
   }
  }, [editor, board, readonly])
 
- const orderKey = projection?.ordered.join(',') ?? ''
+ const placesKey = projection?.places.map(({ id, y }) => `${id} ${y}`).join() ?? ''
  const hasActiveMindDrag = Boolean(projection?.nativeDrag)
  useEscCancelTranslating(hasActiveMindDrag, canceledRef, () => {
   lastPreviewKeyRef.current = ''
@@ -779,6 +785,7 @@ export function ProductMapMindMap({
 
  useEffect(() => {
   if (!board || !projection) return
+  const { space } = projection
   const active = projection.nativeDrag ?? null
   const previous = wasTranslatingRef.current
   const cb = callbacksRef.current
@@ -809,16 +816,12 @@ export function ProductMapMindMap({
    others.forEach((item, othersIdx) => {
     const slot = othersIdx >= active.targetIndex ? othersIdx + 1 : othersIdx
     const slotX = MINDMAP_CARD_X
-    const slotY = slot * MINDMAP_STRIDE_Y
+    const slotY = projection.items[slot].slot
     if (Math.abs(item.x - slotX) > 0.5 || Math.abs(item.y - slotY) > 0.5) {
      updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
     }
    })
-   if (updates.length) {
-    editor.run(() => {
-     editor.updateShapes(updates)
-    }, { history: 'ignore' })
-   }
+   layCards(editor, updates)
   }
 
   let reorderedFromDrop = false
@@ -829,7 +832,7 @@ export function ProductMapMindMap({
    const bounds = shape ? editor.getShapePageBounds(shape.id) : undefined
    const reverted = Boolean(bounds && Math.hypot(bounds.x - previous.startX, bounds.y - previous.startY) <= 2)
    if (!wasCanceled && !reverted && !previous.outOfBounds && previous.targetIndex !== previous.currentIndex) {
-    const nextOrdered = reorderArray(projection.ordered, previous.card, previous.targetIndex)
+    const nextOrdered = orderAfter(projection.column, previous.card, previous.targetIndex)
     reorderedFromDrop = true
     cb.onReorder(board, nextOrdered)
    }
@@ -840,67 +843,55 @@ export function ProductMapMindMap({
    targetIndex: active.targetIndex,
    outOfBounds: active.outOfBounds,
    startX: MINDMAP_CARD_X,
-   startY: active.currentIndex * MINDMAP_STRIDE_Y,
+   startY: projection.items[active.currentIndex].slot,
   } : null
 
   if (!active && !reorderedFromDrop && !busy && !editor.isIn('select.translating')) {
-   const updates: { id: TLShapeId; type: 'note'; x: number; y: number }[] = []
-   projection.items.forEach((item, idx) => {
-    const slotX = MINDMAP_CARD_X
-    const slotY = idx * MINDMAP_STRIDE_Y
-    if (Math.abs(item.x - slotX) > 0.5 || Math.abs(item.y - slotY) > 0.5) {
-     updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
-    }
-   })
-   if (updates.length) {
-    editor.run(() => {
-     editor.updateShapes(updates)
-    }, { history: 'ignore' })
-   }
+   layCards(editor, projection.places.filter(({ id, x, y }) => { const at = editor.getShape(id)!; return Math.abs(at.x - x) > 0.5 || Math.abs(at.y - y) > 0.5 }))
   }
  }, [
-  editor, board, orderKey,
+  editor, board, placesKey,
   projection?.nativeDrag?.card, projection?.nativeDrag?.targetIndex,
   projection?.nativeDrag?.outOfBounds, projection?.nativeDrag?.sticky,
-  readonly, busy,
+  projection?.moving, readonly, busy,
  ])
 
  if (!projection || !board) return null
- const { boardTitle, boardCardType, items, left, top, zoom, nativeDrag } = projection
+ const { boardTitle, boardCardType, items, chosen, column, left, top, zoom, nativeDrag, together, parent, space } = projection
  const rootY = 16
- const rootAnchorX = MINDMAP_ROOT_WIDTH
- const rootAnchorY = rootY + 34
- const svgWidth = Math.max(MINDMAP_CARD_X, ...items.map(it => it.x + CARD_WIDTH + 20))
- const maxBranchY = Math.max(rootAnchorY + 40, items.length * MINDMAP_STRIDE_Y, ...items.map(it => it.y + CARD_HEIGHT + 40))
+ const rootAnchorX = parent?.x ?? MINDMAP_ROOT_WIDTH
+ const rootAnchorY = parent?.y ?? rootY + 34
+ const svgWidth = Math.max(MINDMAP_CARD_X, ...items.map(it => it.x + space.width + 20))
+ const maxBranchY = Math.max(rootAnchorY + 40, ...items.map(it => it.y + space.height + 40))
  const dragDot = (() => {
   if (!nativeDrag) return null
   const dragged = items.find(it => it.card === nativeDrag.card)
   if (!dragged) return null
-  const endX = dragged.x + CARD_WIDTH < rootAnchorX ? dragged.x + CARD_WIDTH : dragged.x
-  const endY = dragged.y + CARD_HEIGHT / 2
+  const endX = dragged.x + space.width < rootAnchorX ? dragged.x + space.width : dragged.x
+  const endY = dragged.y + space.height / 2
   return { endX, endY, sticky: nativeDrag.sticky, outOfBounds: nativeDrag.outOfBounds }
  })()
  const cueText = nativeDrag
   ? (nativeDrag.outOfBounds
     ? mt('mindmap.releaseUnchanged')
     : nativeDrag.targetIndex !== nativeDrag.currentIndex
-     ? mt('mindmap.moveToRankShort', { rank: nativeDrag.targetIndex + 1 })
+     ? mt('mindmap.moveToRankShort', { rank: orderAfter(column, nativeDrag.card, nativeDrag.targetIndex).indexOf(nativeDrag.card) + 1 })
      : null)
   : null
 
- const branchesEl = items.length > 0 ? (
+ const branchesEl = items.length > 0 && (parent || !together) ? (
   <svg className="ia-mindmap-branches" width={svgWidth} height={maxBranchY} aria-hidden="true">
    {items.map((item) => {
     const isDragged = nativeDrag?.card === item.card
-    const endX = item.x + CARD_WIDTH < rootAnchorX ? item.x + CARD_WIDTH : item.x
-    const endY = item.y + CARD_HEIGHT / 2
-    const midX = rootAnchorX + (endX - rootAnchorX) * 0.5
-    const d = `M ${rootAnchorX} ${rootAnchorY} C ${midX} ${rootAnchorY}, ${midX} ${endY}, ${endX} ${endY}`
+    const endX = item.x + space.width < rootAnchorX ? item.x + space.width : item.x
+    const endY = item.y + space.height / 2
+    const d = branch({ x: rootAnchorX, y: rootAnchorY }, { x: endX, y: endY })
     return (
      <path
       key={item.id}
       d={d}
       className="ia-mindmap-branch"
+      data-way={together && (!chosen || chosen === item.card) ? 'true' : undefined}
       data-dragging={isDragged ? 'true' : undefined}
       data-sticky={isDragged && nativeDrag?.sticky ? 'true' : undefined}
       data-out-of-bounds={isDragged && nativeDrag?.outOfBounds ? 'true' : undefined}
@@ -925,7 +916,7 @@ export function ProductMapMindMap({
    className="ia-canvas-ghost-slot"
    data-sticky={nativeDrag.sticky ? 'true' : undefined}
    data-out-of-bounds={nativeDrag.outOfBounds ? 'true' : undefined}
-   style={{ left: MINDMAP_CARD_X, top: nativeDrag.targetIndex * MINDMAP_STRIDE_Y, width: CARD_WIDTH, height: CARD_HEIGHT }}
+   style={{ left: MINDMAP_CARD_X, top: items[nativeDrag.targetIndex].slot, width: space.width, height: space.height }}
    aria-hidden="true"
   />
  ) : null
@@ -939,13 +930,17 @@ export function ProductMapMindMap({
    tlCanvasEl,
   )}
   <div className="ia-canvas-scene ia-mindmap-scene" style={{ left, top, transform: `scale(${zoom})` }}>
-   <div className="ia-mindmap-root" style={{ left: 0, top: rootY, width: MINDMAP_ROOT_WIDTH }}>
+   {!together && <div className="ia-mindmap-root" style={{ left: 0, top: rootY, width: MINDMAP_ROOT_WIDTH }}>
     <div className="ia-mindmap-root-head">
      {board === star ? <MapIcon name="home" label={mt('type.star')} /> : <MapTypeIcon type={boardCardType} />}
      <span>{board === star ? mt('type.star') : (boardCardType ? cardTypeLabel(boardCardType, locale) : mt('type.boardFallback'))}</span>
     </div>
     <strong className="ia-mindmap-root-title" title={boardTitle}>{boardTitle}</strong>
-   </div>
+   </div>}
+   {column.line && <div className="column-line" style={{ left: MINDMAP_CARD_X, top: column.line.y, width: space.width }}>
+    {column.line.kind === 'bets' ? mt('column.older') : <button type="button" data-testid="product-map.other-goals" aria-expanded={column.line.open}
+     onPointerDown={event => event.stopPropagation()} onClick={() => columnsOf(editor).open.set(!column.line!.open)}>{mt(column.line.open ? 'column.fold' : 'time.other', { n: column.line.n })}</button>}
+   </div>}
    {!tlCanvasEl && branchesEl}
    {!tlCanvasEl && ghostSlotEl}
   </div>

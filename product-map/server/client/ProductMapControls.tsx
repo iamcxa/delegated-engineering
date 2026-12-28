@@ -37,7 +37,7 @@ import {
  type TLShape,
  type TLShapeId,
 } from 'tldraw'
-import { normalizeCardType, type BatchSettings } from '../../lib/product-map.mjs'
+import { MINDMAP_CARD_X, normalizeCardType, type BatchSettings } from '../../lib/product-map.mjs'
 import { cardTypeLabel, LANGUAGE_OPTIONS, normalizeLocale, type LabelKey } from '../../lib/product-map-labels.mjs'
 import { AccountDialog, useNativeAccountSession } from './NativeAccount'
 import type { MenuAction } from './ProductMapDetail'
@@ -61,6 +61,7 @@ import {
  useMapLocale,
  useMapT,
 } from './ProductMapUI'
+import { canMoveTo, levelsBounds, levelsOf } from './levels'
 import { ProductMapRoomMenu, useRoomInventory } from './RoomSelector'
 import { SaveButton } from './SaveButton'
 import { StickyBackbone } from './StickyBackbone'
@@ -105,7 +106,7 @@ export type CommandPaletteCommandItem = {
 export type CommandPaletteCardAction = { label: (card: string) => string; run: (card: CommandPaletteCardItem) => void }
 
 type BoardControls = {
- add?: { unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
+ add?: { where: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
  card?: CardActions
  back?: { name: string; run: () => void }
  breadcrumbs?: BreadcrumbSegment[]
@@ -159,19 +160,22 @@ export function useSelectionContainsNote() {
 }
 
 export function normalView(editor: Editor) {
- const rawBounds = editor.getCurrentPageBounds()
+ // The first column of an empty map stands where its first card will.
+ const rawBounds = levelsBounds(editor) ?? editor.getCurrentPageBounds() ?? (levelsOf(editor).levels().length ? new Box(MINDMAP_CARD_X, 0, 1, 1) : undefined)
  if (!rawBounds) return
- const hasFrames = Boolean(editor.getContainer().closest('.product-map-canvas')?.querySelector('.ia-frame'))
+ const hasFrames = levelsOf(editor).levels().length > 0 || Boolean(editor.getContainer().closest('.product-map-canvas')?.querySelector('.ia-frame'))
  const minX = hasFrames ? rawBounds.x : Math.min(rawBounds.x, 0)
  const bounds = new Box(minX, rawBounds.y, rawBounds.maxX - minX, rawBounds.h)
  const { width, height } = editor.getViewportScreenBounds()
  const compact = width < 640
  const left = compact ? 12 : 24
- const top = compact ? 64 : 72
+ // The names of the columns stand above the cards.
+ const top = compact ? 64 : levelsOf(editor).levels().length ? 104 : 72
  const bottomReserve = compact ? 144 : 84
  const zoom = compact
   ? Math.min(0.75, Math.max(0.65, (height - top - bottomReserve) / bounds.h))
-  : Math.min(1, Math.max(0.75, Math.min((width - left * 2) / bounds.w, (height - top - bottomReserve) / bounds.h)))
+  // With the columns together a long one runs on below, so that the others stay large enough to read.
+  : Math.min(1, Math.max(0.75, Math.min((width - left * 2) / bounds.w, levelsOf(editor).levels().length ? 1 : (height - top - bottomReserve) / bounds.h)))
  editor.setCamera({ x: left / zoom - bounds.x, y: top / zoom - bounds.y, z: zoom })
 }
 
@@ -395,7 +399,7 @@ function useEditorMenuConditions(editor: Editor) {
     invertZoom: editor.user.getIsZoomDirectionInverted(),
     colorScheme: editor.user.getUserPreferences().colorScheme ?? 'system',
     locale: normalizeLocale(editor.user.getUserPreferences().locale),
-    pages: editor.getPages(),
+    pages: editor.getPages().map(({ id, name }) => ({ id, name, open: canMoveTo(editor, id) })),
     currentPageId: editor.getCurrentPageId(),
     isSinglePageMode: editor.options.maxPages <= 1,
    }
@@ -1042,7 +1046,7 @@ function ZoomMenuItems({
     icon="zoom"
     disabled={!hasShapes}
     onClick={() => {
-     const bounds = editor.getCurrentPageBounds()
+     const bounds = levelsBounds(editor) ?? editor.getCurrentPageBounds()
      if (bounds && portal) {
       const overlays = Array.from(portal.querySelectorAll('.ia-frame, .ia-mindmap-root'), element => {
        const rect = element.getBoundingClientRect()
@@ -1885,7 +1889,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
       variant="primary"
       icon="add"
       className="map-shelf-icon-btn"
-      tooltip={mt('icon.add')}
+      tooltip={mt('chrome.addIn', { where: add.where })}
       data-testid="product-map.add"
       aria-label={mt('chrome.addCardAria')}
       aria-disabled={add.unavailable || undefined}
@@ -2352,7 +2356,7 @@ function ProductMapContextMenuContent({ children }: { children?: ReactNode }) {
         <MapMenuItem
          key={page.id}
          icon="board"
-         disabled={cond.currentPageId === page.id}
+         disabled={cond.currentPageId === page.id || !page.open}
          onClick={() => {
           editor.markHistoryStoppingPoint('move_shapes_to_page')
           editor.moveShapesToPage(editor.getSelectedShapeIds(), page.id)
@@ -2396,6 +2400,8 @@ function ProductMapContextMenuContent({ children }: { children?: ReactNode }) {
 
 export function ProductMapContextMenu({ children }: { children?: ReactNode }) {
  const editor = useEditor()
+ // The canvas stands inside this menu, so its levels are ready before it draws.
+ levelsOf(editor)
  const locale = useValue('product map context locale', () => editor.user.getUserPreferences().locale, [editor])
  return <MapLocaleProvider locale={locale}><ProductMapContextMenuContent>{children}</ProductMapContextMenuContent></MapLocaleProvider>
 }
@@ -2414,9 +2420,11 @@ export function ProductMapCardSelection() {
   if (bottomRight.y < 0 || topLeft.y > height || bottomRight.x < 0 || topLeft.x > width) return null
   const center = (Math.max(0, topLeft.x) + Math.min(width, bottomRight.x)) / 2
   const halfWidth = card.summary && width <= 600 ? 124 : card.open && card.detail ? 104 : 60
+  // Beside the last column there is room; between the columns it would cover what the card leads to.
+  const beside = levelsOf(editor).levels().at(-1)?.page === editor.getCurrentPageId() && bottomRight.x + 2 * halfWidth + 8 <= width
   return {
-   left: Math.max(halfWidth, Math.min(center, width - halfWidth)),
-   top: Math.max(64, Math.min(bottomRight.y - 3, height - 114)),
+   left: beside ? bottomRight.x + 8 + halfWidth : Math.max(halfWidth, Math.min(center, width - halfWidth)),
+   top: Math.max(64, Math.min(beside ? topLeft.y : bottomRight.y - 3, height - 114)),
   }
  }, [editor, card])
  if (!anchor || (!card?.open && !card?.detail && !card?.more)) return null

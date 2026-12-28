@@ -7,17 +7,13 @@ export const schemaVersion: number
 export const schemaDocumentation: { rank: string }
 export const MINDMAP_ROOT_WIDTH: number
 export const MINDMAP_CARD_X: number
-export const MINDMAP_CARD_WIDTH: number
-export const MINDMAP_CARD_HEIGHT: number
-export const MINDMAP_GAP_Y: number
-export const MINDMAP_STRIDE_Y: number
 export const FRAME_PAD_X: number
 export const FRAME_PAD_TOP: number
 export const FRAME_PAD_BOTTOM: number
-export const FRAME_CARD_GAP_Y: number
 export const FRAME_GAP_Y: number
 export const FRAME_COLS: number
-export const PROJECT_FRAME_WIDTH: number
+export type CardSpace = { name: 'goals' | 'bets' | 'pieces'; width: number; height: number; stride: number; frameWidth: number; frameGap: number }
+export function cardSpace(board: string, type?: string): CardSpace
 export function pageId(card: string): string
 export function placementId(board: string, card: string): string
 export function shapeId(placement: string): string
