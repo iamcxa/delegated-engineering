@@ -22,13 +22,13 @@ const dragged = new WeakMap<Editor, Set<TLShapeId>>()
 
 // To look at a board changes nothing in it: a card that stands off its place is shown in it on this screen only.
 // What he dragged himself has gone out to everybody already, so its way back does too.
-export function layCards(editor: Editor, updates: { id: TLShapeId; type: 'note'; x: number; y: number }[]) {
+export function layCards(editor: Editor, updates: { id: TLShapeId; x: number; y: number }[]) {
  const his = dragged.get(editor)
  const [back, seen] = [updates.filter(({ id }) => his?.has(id)), updates.filter(({ id }) => !his?.has(id))]
  if (seen.length) editor.store.mergeRemoteChanges(() => editor.store.put(seen.map(({ id, x, y }) => ({ ...editor.getShape(id)!, x, y }))))
  if (!back.length) return
  laying.add(editor)
- try { editor.run(() => editor.updateShapes(back), { history: 'ignore' }) } finally { laying.delete(editor) }
+ try { editor.run(() => editor.updateShapes(back.map(place => ({ ...place, type: 'note' }))), { history: 'ignore' }) } finally { laying.delete(editor) }
  if (!editor.isIn('select.translating')) for (const { id } of back) his!.delete(id)
 }
 

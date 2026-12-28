@@ -129,7 +129,7 @@ export function faces(record, today) {
   const after = (blockers, moves) => blockers.map(({ text }) => ['time.after', { name: text }, moves ? 'stuck' : undefined])
   for (const row of [...other, ...running]) {
     const { goal } = row
-    out[goal.id] = { look: 'goal', lines: [goal.reached ? ['time.reached', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
+    out[goal.id] = { look: 'goal', runs: running.includes(row), lines: [goal.reached ? ['time.reached', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
     const aside = goal.run === 'aside'
     for (const { bet, state, left = null, start } of [...row.bars, ...row.others]) {
       const parts = bet.pieces.map(({ status }) => status)

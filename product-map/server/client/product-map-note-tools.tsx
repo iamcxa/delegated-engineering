@@ -4,9 +4,9 @@ import {
  normalizeCardType, pageId, projectedNoteMeta, star, type BatchSettings, type CardPlan, type WorkloadInfo,
 } from '../../lib/product-map.mjs'
 import { cardTypeLabel, normalizeLocale, t, type LabelKey } from '../../lib/product-map-labels.mjs'
-import { CardBox, CardFace } from './CardFace'
+import { CardBox, CardFace, cardDoors } from './CardFace'
 import { spaceOf } from './cards'
-import { facesOf } from './goals-record'
+import { columnsOf } from './columns'
 import { levelsOf } from './levels'
 import { MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
@@ -288,14 +288,14 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
   const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
   const { chips, blockers } = treeDataSignal(this.editor).get()
-  const known = facesOf(this.editor).get()
+  const known = columnsOf(this.editor).faces.get()
   const face = known[card.card]
   const parts = [...storeGraph.children.get(card.card) ?? []].map(id => chips[id]?.status ?? 'not-started')
   return <CardBox width={width} height={height} scale={scale} data-type={cardType ?? 'unplaced'} data-selected={selected ? 'true' : undefined} data-chosen={chosen ? 'true' : undefined}
    data-look={face?.look} data-search-match={searchMatch ? undefined : 'false'} data-space={space}
    data-map-card={card.card}>
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
-   <CardFace title={card.renderedText} face={face} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
+   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
     chips={chips[card.card]} workload={workload} locale={locale} />
   </CardBox>
  }

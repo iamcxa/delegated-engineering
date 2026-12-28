@@ -369,6 +369,12 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .ia-canvas-card[data-look="taken"] .card-line:is([data-tone="owner"], [data-tone="stuck"]) { background: var(--ia-panel); padding: 0 6px; border-radius: 4px; }
 .ia-canvas-card[data-look="taken"] .card-line[data-tone="owner"] { color: var(--ia-amber); }
 .ia-canvas-card[data-look="taken"] .card-line[data-tone="stuck"] { color: var(--ia-red); }
+.card-door { flex: none; margin-left: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
+.product-map-card-plan + .card-door { margin-left: 0; }
+.card-space[data-open] .card-door { float: right; }
+.column-line { position: absolute; display: flex; align-items: center; height: 22px; font: 400 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); white-space: nowrap; }
+.column-line button { padding: 0; border: 0; background: none; color: var(--ia-accent); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
+.product-map-canvas[data-opening] :is(.tl-shapes, .ia-canvas-scene) { visibility: hidden; }
 .level-heading-row { position: absolute; left: 0; bottom: 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .level-heading {
  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

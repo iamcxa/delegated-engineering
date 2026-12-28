@@ -1,6 +1,12 @@
 /* Product tokens only (--ia-*). Red is only for a bet that should move and cannot; amber is only for what waits for the owner. */
-.gt {
+.gt-over { position: absolute; inset: 0; z-index: 300; pointer-events: none; color: var(--ia-ink); font: 13px/1.5 system-ui, -apple-system, "PingFang TC", sans-serif; }
+.gt-over .gt-sheet { pointer-events: auto; }
+.gt-over :is(h3, p) { margin: 0; }
+.gt-over h3 { font-size: 15px; line-height: 1.45; }
+.gt, .gt-over {
   --gt-owner: light-dark(oklch(0.48 0.10 70), oklch(0.85 0.12 85));
+}
+.gt {
   position: absolute; inset: 0; z-index: 300; box-sizing: border-box; padding-top: 56px;
   display: grid; grid-template-columns: 200px minmax(0, 1fr); background: var(--ia-panel); color: var(--ia-ink);
   font: 13px/1.5 system-ui, -apple-system, "PingFang TC", sans-serif;

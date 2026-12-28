@@ -106,7 +106,7 @@ export type CommandPaletteCommandItem = {
 export type CommandPaletteCardAction = { label: (card: string) => string; run: (card: CommandPaletteCardItem) => void }
 
 type BoardControls = {
- add?: { unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
+ add?: { where: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
  card?: CardActions
  back?: { name: string; run: () => void }
  breadcrumbs?: BreadcrumbSegment[]
@@ -173,7 +173,8 @@ export function normalView(editor: Editor) {
  const bottomReserve = compact ? 144 : 84
  const zoom = compact
   ? Math.min(0.75, Math.max(0.65, (height - top - bottomReserve) / bounds.h))
-  : Math.min(1, Math.max(0.75, Math.min((width - left * 2) / bounds.w, (height - top - bottomReserve) / bounds.h)))
+  // With the columns together a long one runs on below, so that the others stay large enough to read.
+  : Math.min(1, Math.max(0.75, Math.min((width - left * 2) / bounds.w, levelsOf(editor).levels().length ? 1 : (height - top - bottomReserve) / bounds.h)))
  editor.setCamera({ x: left / zoom - bounds.x, y: top / zoom - bounds.y, z: zoom })
 }
 
@@ -1887,7 +1888,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
       variant="primary"
       icon="add"
       className="map-shelf-icon-btn"
-      tooltip={mt('icon.add')}
+      tooltip={mt('chrome.addIn', { where: add.where })}
       data-testid="product-map.add"
       aria-label={mt('chrome.addCardAria')}
       aria-disabled={add.unavailable || undefined}

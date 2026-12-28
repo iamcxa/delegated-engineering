@@ -33,6 +33,9 @@ import {
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
 import { BesideColumns } from './BesideColumns'
+import { columnOf, columnsOf } from './columns'
+import { cardDoors } from './CardFace'
+import { GoalsBet } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, onReplayBeside, showColumn, takeWay } from './levels'
 import { LevelHeading } from './LevelHeading'
@@ -251,7 +254,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  useEffect(() => {
   productMapSearchQuery(editor).set(searchQuery)
-  return () => { productMapSearchQuery(editor).set('') }
+  columnsOf(editor).seek.set(Boolean(searchQuery.trim()))
+  return () => { productMapSearchQuery(editor).set(''); columnsOf(editor).seek.set(false) }
  }, [editor, searchQuery])
 
  const detailMeta = useValue('detail metadata', () => {
@@ -349,15 +353,16 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }, [setDetail])
 
  useLayoutEffect(() => joinLevels(editor), [editor])
- // From the goal or bet he chose the way goes on to the card he last chose below it, or to the first, down to the pieces.
+ // From the goal or bet he chose the way goes on to the card he last chose below it, or to the bet that is taken, or to the first, down to the pieces.
  const lastBelow = useRef(new Map<TLPageId, string>())
  const wayFrom = useCallback((path: BoardPath): BoardPath => {
   const way = path.filter(id => editor.getPage(id))
   while (way.length < 3) {
    const page = way.at(-1) ?? root
-   const cards = editor.getSortedChildIdsForParent(page).map(id => projectedNoteMeta(editor.getShape(id))).filter(info => info?.placement)
+   const { items, folded } = columnOf(editor, cardOfPage(page))
    const last = lastBelow.current.get(page)
-   const next = cards.find(info => info!.card === last) ?? cards.sort((a, b) => (a!.rank ?? Infinity) - (b!.rank ?? Infinity))[0]
+   const faces = columnsOf(editor).faces.get()
+   const next = [...items, ...folded].find(({ card }) => card === last) ?? items.find(({ card }) => faces[card]?.look === 'taken') ?? items[0]
    if (!next || !editor.getPage(pageId(next.card) as TLPageId)) break
    way.push(pageId(next.card) as TLPageId)
   }
@@ -455,9 +460,26 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
  }, [editor, perform, setIntent])
 
+ // The board opens once it is known which goals run and which bet is taken, or a moment later without that.
+ const opened = useRef(false)
+ const read = Boolean(goalsRead.record || goalsRead.error)
+ useEffect(() => {
+  const canvas = editor.getContainer().closest<HTMLElement>('.product-map-canvas')!
+  // The first look at the board, in place of one that turns into another under his eyes.
+  const open = () => {
+   if (opened.current) return
+   opened.current = true
+   const currentPath = readHistory().filter(id => editor.getPage(id))
+   perform({ path: currentPath.length ? currentPath : [root], way: readWay(), alone: readAlone(), history: 'replace' })
+   delete canvas.dataset.opening
+  }
+  if (read) { open(); return }
+  if (!opened.current) canvas.dataset.opening = ''
+  const late = window.setTimeout(open, 1500)
+  return () => window.clearTimeout(late)
+ }, [read, editor, perform])
+
  useLayoutEffect(() => {
-  const currentPath = readHistory().filter(id => editor.getPage(id))
-  perform({ path: currentPath.length ? currentPath : [root], way: readWay(), alone: readAlone(), history: 'replace' })
   const stopPage = editor.sideEffects.registerBeforeChangeHandler('instance', (prev, next) => {
    if (moving.current || prev.currentPageId === next.currentPageId) return next
    const { way } = levelsOf(editor)
@@ -697,6 +719,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    await waitForProjection(editor, () => Boolean(editor.getPage(createdPage) &&
     projectedNoteMeta(editor.getShape(createdShape))?.placement === placement), mt('board.syncTimeout'))
    syncProjectFrames(editor, card.board)
+   if (card.board === star) columnsOf(editor).open.set(true)
    if (createFormRef.current?.card.id === card.id) closeCreateForm()
    setFeedback({ kind: 'saved', text: mt('board.cardCreated') })
   } catch (error) {
@@ -1185,9 +1208,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   returnSelRef.current = null
  }
  // 清單 and 時間軸 cover the whiteboard: nothing on it stays open or selected behind them.
- const enterCover = (next: 'list' | 'time', start?: ListView) => {
+ const enterCover = (next: 'list' | 'time', start?: ListView, bet?: string) => {
   const { current } = viewRef
-  setTimelineFrom([detailRef.current?.card, meta?.card, ...(current === 'board' ? [...levelsOf(editor).way.get().length ? levelsOf(editor).way.get() : path].reverse().map(id => id.replace(/^page:product-/, '')) : [])].filter(card => card !== undefined))
+  setTimelineFrom([bet, detailRef.current?.card, meta?.card, ...(current === 'board' ? [...levelsOf(editor).way.get().length ? levelsOf(editor).way.get() : path].reverse().map(id => id.replace(/^page:product-/, '')) : [])].filter(card => card !== undefined))
   setListStart(start)
   closeDetail()
   setTargets([])
@@ -1198,6 +1221,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   viewRef.current = next
   setView(next)
  }
+ // What the card of a taken bet opens: what was agreed, here, and its days, on the timeline.
+ const [agreed, setAgreed] = useState<{ bet: string; by: HTMLElement } | null>(null)
+ const overBoard = useRef<HTMLDivElement>(null)
+ const agreedBet = agreed ? goalsRead.record?.bets.find(bet => bet.id === agreed.bet) : undefined
+ cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); enterCover('time', undefined, bet) } }
  const switchView = (next: View) => {
   if (next === viewRef.current) return
   if (next === 'list' || next === 'time') {
@@ -1542,6 +1570,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    add: !locked && board ? {
     unavailable: addUnavailable, full, expanded: Boolean(createForm && !listCreate),
     open: openAddForm,
+    where: board === star ? mt('level.goals') : normalizeCardType(storeGraph.types.get(board)) === 'outcome' ? mt('level.bets') : storeGraph.cards.get(board)?.text ?? '',
    } : undefined,
    card: selection && meta ? {
     id: selection.id,
@@ -1858,6 +1887,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} onTimeline={() => switchView('time')}
    write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
+  {canvasRoot && agreedBet && view === 'board' && createPortal(<div className="gt-over" ref={overBoard}>
+   <GoalsBet key={agreedBet.id} bet={agreedBet} goals={goalsRead.record!.goals.filter(goal => goal.bets.includes(agreedBet.id))} mt={(key, values) => t(key as Parameters<typeof t>[0], values, userLocale)} main={overBoard} opener={agreed!.by} onClose={() => setAgreed(null)}>
+    <button type="button" className="gt-link" onClick={() => enterCover('time', undefined, agreedBet.id)}>{mt('card.days')}</button>
+   </GoalsBet></div>, canvasRoot)}
   {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} read={goalsRead} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
    place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} />}
 

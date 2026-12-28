@@ -12,6 +12,7 @@ import { storyBorder } from '../../lib/records.mjs'
 import { DocPopup, type DocTarget } from './DocPopup'
 import './doc-popup.css'
 import { SaveButton } from './SaveButton'
+import { isFolded } from './columns'
 import { isBesideColumns } from './levels'
 import { LevelShape } from './LevelShape'
 import { StickyBackbone } from './StickyBackbone'
@@ -34,7 +35,7 @@ import { pageLimit, room as productRoom } from '../../lib/product-map.mjs'
 import { normalizeLocale, t } from '../../lib/product-map-labels.mjs'
 
 const APP_NAME = 'kc-journey-map'
-const hideBesideColumns = (shape: TLShape, editor: Editor) => isBesideColumns(editor, shape.id) ? 'hidden' as const : 'inherit' as const
+const hideOffBoard = (shape: TLShape, editor: Editor) => isBesideColumns(editor, shape.id) || isFolded(editor, shape.id) ? 'hidden' as const : 'inherit' as const
 const productMapOptions = { ...productMapClipboard, maxPages: pageLimit }
 
 function parseChapterUrl(url: string): DocTarget | null {
@@ -387,7 +388,7 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
 				options={isProductMap ? productMapOptions : undefined}
 				overrides={isProductMap ? productMapToolOverrides : undefined}
 				shapeUtils={isProductMap ? productMapShapeUtils : undefined}
-				getShapeVisibility={isProductMap ? hideBesideColumns : undefined}
+				getShapeVisibility={isProductMap ? hideOffBoard : undefined}
 				deepLinks={productMap ? undefined : true}
 				onMount={(editor) => {
 					onEditor(session.id, editor)

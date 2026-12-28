@@ -9,6 +9,7 @@ import {
 import { cardTypeLabel } from '../../lib/product-map-labels.mjs'
 import { readProjectedStoreGraph, statusForId, StatusBar } from './product-map-note-tools'
 import { layCards, spaceOf } from './cards'
+import { columnOf, columnsOf, landing, orderAfter, unplacedPlaces } from './columns'
 import { levelShift, levelsOf } from './levels'
 import { MapButton, MapCount, MapIcon, MapPopover, MapTag, MapTypeIcon, useMapLocale, useMapT } from './ProductMapUI'
 
@@ -716,22 +717,7 @@ export function ProductMapMindMap({
   }
   if (hasMilestones) return null
 
-  const items: { id: TLShapeId; card: string; rank: number; x: number; y: number }[] = []
-  for (const id of editor.getSortedChildIdsForParent(pageId(board) as TLPageId)) {
-   const shape = editor.getShape(id)
-   if (!shape || shape.type !== 'note') continue
-   const meta = projectedNoteMeta(shape)
-   if (!meta?.placement || meta.board !== board) continue
-   items.push({
-    id: shape.id,
-    card: meta.card,
-    rank: meta.rank ?? Infinity,
-    x: shape.x,
-    y: shape.y,
-   })
-  }
-  items.sort((a, b) => a.rank - b.rank)
-  const ordered = items.map(item => item.card)
+  const column = columnOf(editor, board), { items } = column
   const space = spaceOf(editor, pageId(board) as TLPageId)
 
   let nativeDrag: {
@@ -748,20 +734,13 @@ export function ProductMapMindMap({
    if (selected.length === 1) {
     const meta = projectedNoteMeta(selected[0])
     if (meta?.placement && meta.board === board) {
-     const currentIndex = ordered.indexOf(meta.card)
+     const currentIndex = items.findIndex(item => item.card === meta.card)
      const bounds = editor.getShapePageBounds(selected[0].id)
      if (currentIndex >= 0 && bounds) {
-      const rawTarget = Math.max(
-       0,
-       Math.min(
-        items.length - 1,
-        Math.floor((bounds.center.y - space.height / 2 + space.stride / 2) / space.stride),
-       ),
-      )
       const outOfBounds = Math.abs(bounds.x - MINDMAP_CARD_X) > space.width
-      const targetIndex = outOfBounds ? currentIndex : rawTarget
+      const targetIndex = outOfBounds ? currentIndex : landing(column, meta.card, bounds.y)
       const cardScreen = editor.pageToViewport({ x: bounds.x, y: bounds.y })
-      const slotScreen = editor.pageToViewport({ x: MINDMAP_CARD_X, y: targetIndex * space.stride })
+      const slotScreen = editor.pageToViewport({ x: MINDMAP_CARD_X, y: items[targetIndex].slot })
       const screenDist = Math.hypot(cardScreen.x - slotScreen.x, cardScreen.y - slotScreen.y)
       const sticky = !outOfBounds && screenDist <= 24
       nativeDrag = {
@@ -782,7 +761,8 @@ export function ProductMapMindMap({
    boardTitle,
    boardCardType,
    items,
-   ordered,
+   column,
+   places: [...items.map(({ id, slot }) => ({ id, x: MINDMAP_CARD_X, y: slot })), ...column.folded.map(({ id, slot }) => ({ id, x: MINDMAP_CARD_X, y: slot })), ...board === star ? unplacedPlaces(editor) : []],
    left: x,
    top: y,
    zoom: editor.getZoomLevel(),
@@ -794,7 +774,7 @@ export function ProductMapMindMap({
   }
  }, [editor, board, readonly])
 
- const orderKey = projection?.ordered.join(',') ?? ''
+ const placesKey = projection?.places.map(({ id, y }) => `${id} ${y}`).join() ?? ''
  const hasActiveMindDrag = Boolean(projection?.nativeDrag)
  useEscCancelTranslating(hasActiveMindDrag, canceledRef, () => {
   lastPreviewKeyRef.current = ''
@@ -834,7 +814,7 @@ export function ProductMapMindMap({
    others.forEach((item, othersIdx) => {
     const slot = othersIdx >= active.targetIndex ? othersIdx + 1 : othersIdx
     const slotX = MINDMAP_CARD_X
-    const slotY = slot * space.stride
+    const slotY = projection.items[slot].slot
     if (Math.abs(item.x - slotX) > 0.5 || Math.abs(item.y - slotY) > 0.5) {
      updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
     }
@@ -850,7 +830,7 @@ export function ProductMapMindMap({
    const bounds = shape ? editor.getShapePageBounds(shape.id) : undefined
    const reverted = Boolean(bounds && Math.hypot(bounds.x - previous.startX, bounds.y - previous.startY) <= 2)
    if (!wasCanceled && !reverted && !previous.outOfBounds && previous.targetIndex !== previous.currentIndex) {
-    const nextOrdered = reorderArray(projection.ordered, previous.card, previous.targetIndex)
+    const nextOrdered = orderAfter(projection.column, previous.card, previous.targetIndex)
     reorderedFromDrop = true
     cb.onReorder(board, nextOrdered)
    }
@@ -861,34 +841,26 @@ export function ProductMapMindMap({
    targetIndex: active.targetIndex,
    outOfBounds: active.outOfBounds,
    startX: MINDMAP_CARD_X,
-   startY: active.currentIndex * space.stride,
+   startY: projection.items[active.currentIndex].slot,
   } : null
 
   if (!active && !reorderedFromDrop && !busy && !editor.isIn('select.translating')) {
-   const updates: { id: TLShapeId; type: 'note'; x: number; y: number }[] = []
-   projection.items.forEach((item, idx) => {
-    const slotX = MINDMAP_CARD_X
-    const slotY = idx * space.stride
-    if (Math.abs(item.x - slotX) > 0.5 || Math.abs(item.y - slotY) > 0.5) {
-     updates.push({ id: item.id, type: 'note', x: slotX, y: slotY })
-    }
-   })
-   layCards(editor, updates)
+   layCards(editor, projection.places.filter(({ id, x, y }) => { const at = editor.getShape(id)!; return Math.abs(at.x - x) > 0.5 || Math.abs(at.y - y) > 0.5 }))
   }
  }, [
-  editor, board, orderKey,
+  editor, board, placesKey,
   projection?.nativeDrag?.card, projection?.nativeDrag?.targetIndex,
   projection?.nativeDrag?.outOfBounds, projection?.nativeDrag?.sticky,
   projection?.moving, readonly, busy,
  ])
 
  if (!projection || !board) return null
- const { boardTitle, boardCardType, items, left, top, zoom, nativeDrag, together, parent, space } = projection
+ const { boardTitle, boardCardType, items, column, left, top, zoom, nativeDrag, together, parent, space } = projection
  const rootY = 16
  const rootAnchorX = parent?.x ?? MINDMAP_ROOT_WIDTH
  const rootAnchorY = parent?.y ?? rootY + 34
  const svgWidth = Math.max(MINDMAP_CARD_X, ...items.map(it => it.x + space.width + 20))
- const maxBranchY = Math.max(rootAnchorY + 40, items.length * space.stride, ...items.map(it => it.y + space.height + 40))
+ const maxBranchY = Math.max(rootAnchorY + 40, ...items.map(it => it.y + space.height + 40))
  const dragDot = (() => {
   if (!nativeDrag) return null
   const dragged = items.find(it => it.card === nativeDrag.card)
@@ -901,7 +873,7 @@ export function ProductMapMindMap({
   ? (nativeDrag.outOfBounds
     ? mt('mindmap.releaseUnchanged')
     : nativeDrag.targetIndex !== nativeDrag.currentIndex
-     ? mt('mindmap.moveToRankShort', { rank: nativeDrag.targetIndex + 1 })
+     ? mt('mindmap.moveToRankShort', { rank: orderAfter(column, nativeDrag.card, nativeDrag.targetIndex).indexOf(nativeDrag.card) + 1 })
      : null)
   : null
 
@@ -941,7 +913,7 @@ export function ProductMapMindMap({
    className="ia-canvas-ghost-slot"
    data-sticky={nativeDrag.sticky ? 'true' : undefined}
    data-out-of-bounds={nativeDrag.outOfBounds ? 'true' : undefined}
-   style={{ left: MINDMAP_CARD_X, top: nativeDrag.targetIndex * space.stride, width: space.width, height: space.height }}
+   style={{ left: MINDMAP_CARD_X, top: items[nativeDrag.targetIndex].slot, width: space.width, height: space.height }}
    aria-hidden="true"
   />
  ) : null
@@ -961,6 +933,10 @@ export function ProductMapMindMap({
      <span>{board === star ? mt('type.star') : (boardCardType ? cardTypeLabel(boardCardType, locale) : mt('type.boardFallback'))}</span>
     </div>
     <strong className="ia-mindmap-root-title" title={boardTitle}>{boardTitle}</strong>
+   </div>}
+   {column.line && <div className="column-line" style={{ left: MINDMAP_CARD_X, top: column.line.y, width: space.width }}>
+    {column.line.kind === 'bets' ? mt('column.older') : <button type="button" data-testid="product-map.other-goals" aria-expanded={column.line.open}
+     onPointerDown={event => event.stopPropagation()} onClick={() => columnsOf(editor).open.set(!column.line!.open)}>{mt(column.line.open ? 'column.fold' : 'time.other', { n: column.line.n })}</button>}
    </div>}
    {!tlCanvasEl && branchesEl}
    {!tlCanvasEl && ghostSlotEl}

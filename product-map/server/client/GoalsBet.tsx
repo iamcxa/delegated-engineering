@@ -20,12 +20,12 @@ type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<H
 export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, children }: Props) {
  const box = useRef<HTMLDivElement>(null)
  // A bar that grows or shrinks takes its name in or puts it out, so the thing pressed may be gone.
- const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`${under ? `[data-goal="${CSS.escape(under)}"]` : '.gt-row'} [data-open-bet="${CSS.escape(bet.id)}"]`)
+ const anchor = () => opener.isConnected ? opener : main.current?.querySelector<HTMLElement>(`${under ? `[data-goal="${CSS.escape(under)}"]` : '.gt-row'} [data-open-bet="${CSS.escape(bet.id)}"]`) ?? document.querySelector<HTMLElement>(`.tl-canvas [data-open-bet="${CSS.escape(bet.id)}"]`)
  const place = () => {
   const from = anchor()
   if (!box.current || !main.current || !from) return
   const frame = main.current.getBoundingClientRect()
-  const row = (from.closest('.gt-yours') ?? from.closest('[data-bet], li') ?? from).getBoundingClientRect()
+  const row = (from.closest('.gt-yours') ?? from.closest('[data-bet], [data-map-card], li') ?? from).getBoundingClientRect()
   const head = main.current.querySelector('.gt-head')?.getBoundingClientRect().bottom ?? frame.top
   const [above, below] = [row.top - head - GAP * 2, frame.bottom - row.bottom - GAP * 2]
   const read = box.current.scrollTop

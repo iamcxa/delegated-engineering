@@ -20,7 +20,7 @@ export const FRAME_COLS = 1
 // The room a card takes on the board it stands on, by what the board belongs to.
 const CARD_SPACES = {
   goals: { name: 'goals', width: 200, height: 88, stride: 100, frameWidth: 248, frameGap: 12 },
-  bets: { name: 'bets', width: 236, height: 88, stride: 100, frameWidth: 284, frameGap: 12 },
+  bets: { name: 'bets', width: 236, height: 96, stride: 108, frameWidth: 284, frameGap: 12 },
   pieces: { name: 'pieces', width: 340, height: 50, stride: 58, frameWidth: 388, frameGap: 8 },
 }
 export const cardSpace = (board, type) => CARD_SPACES[board === star ? 'goals' : type === 'outcome' ? 'bets' : 'pieces']

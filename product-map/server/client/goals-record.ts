@@ -1,18 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { atom, type Editor } from 'tldraw'
-import { faces, today, type Face, type GoalsRecord } from '../../lib/timeline.mjs'
+import type { Editor } from 'tldraw'
+import { faces, today, type GoalsRecord } from '../../lib/timeline.mjs'
+import { columnsOf } from './columns'
 import { mapRequest } from './product-map-api'
 
 export type Read = { record: GoalsRecord & { map: string } | null; error: unknown; day: string; readAt?: Date }
 const REFRESH_MS = 5000
-
-const byEditor = new WeakMap<Editor, ReturnType<typeof atom<Record<string, Face>>>>()
-// What each goal, bet and waiting piece says on its card.
-export function facesOf(editor: Editor) {
- let own = byEditor.get(editor)
- if (!own) byEditor.set(editor, own = atom<Record<string, Face>>('card faces', {}))
- return own
-}
 
 // One read of the goals and bets for the timeline and the whiteboard.
 export function useGoalsRecord(editor: Editor): Read {
@@ -52,6 +45,6 @@ export function useGoalsRecord(editor: Editor): Read {
   window.addEventListener('focus', askSoon)
   return () => { gone = true; window.clearInterval(timer); window.clearTimeout(soon); stop(); window.removeEventListener('focus', askSoon) }
  }, [editor])
- useEffect(() => { facesOf(editor).set(record ? faces(record, day) : {}) }, [editor, record, day])
+ useEffect(() => { columnsOf(editor).faces.set(record ? faces(record, day) : {}) }, [editor, record, day])
  return { record, error, day, readAt: readAt.current }
 }
