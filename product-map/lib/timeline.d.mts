@@ -13,7 +13,7 @@ export type RecordBet = Named & {
 export type Cost = 'not counted' | { hours?: number; pushes_out?: string; fits?: boolean }
 export type Trade = { id: string; in: (Named & { as?: string | null }) | null; out: Named | null; cost?: Cost; proposed: string; agreed: Yes | null; back: Yes | null; seen?: unknown }
 export type Idea = { id: string; revision: number; words: string; day: string; place: string; cost: Cost; about: string | null; became: { state: 'kept' } | { state: 'dropped'; day: string } | { state: 'bet'; bet: string; day: string } }
-export type Yours = { bet: RecordBet; day: string } & ({ kind: 'over' } | { kind: 'trade'; trade: Trade } | { kind: 'wait'; name: string })
+export type Yours = { kind: 'goal'; goal: RecordGoal } | { bet: RecordBet; day: string } & ({ kind: 'over' } | { kind: 'trade'; trade: Trade } | { kind: 'wait'; name: string })
 export type GoalsRecord = { rules: string[]; goals: RecordGoal[]; bets: RecordBet[]; ideas: Idea[]; toConfirm: number }
 export type Bar = { bet: RecordBet; state: 'running' | 'next' | 'over'; start: string; from?: number; to?: number; before: boolean; after: boolean; left: number | null; stuck: boolean }
 export type Row = { goal: RecordGoal; bars: Bar[]; others: { bet: RecordBet; state: 'open' | 'done' | 'taken' }[] }
@@ -24,5 +24,6 @@ export function timeline(record: GoalsRecord, today: string): { days: string[]; 
 export type FaceLine = [key: string, values?: Record<string, string | number>, tone?: 'blank' | 'owner' | 'stuck']
 // `moves`: work on the bet should go on now, so that whatever holds it up is said in red.
 export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; runs?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
+export function lacks(bet: RecordBet): { id: string; for: string; line: FaceLine }[]
 export function partsWords(statuses: string[]): FaceLine
 export function faces(record: GoalsRecord, today: string): Record<string, Face>

@@ -2,15 +2,15 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from 'react-dom'
 import { t } from '../../lib/product-map-labels.mjs'
 import { LIST_VIEWS, type ListView } from '../../lib/blueprint-list.mjs'
-import { timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
+import { lacks, timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
 import { GoalsBet, monthDay, type Words } from './GoalsBet'
-import { GoalsIdeas, GoalsYours } from './GoalsFolder'
+import { GoalsIdeas, GoalsYours, keptIdeas } from './GoalsFolder'
 import type { Read } from './goals-record'
 import { ProductMapRequestError } from './product-map-api'
 
 // What the page keeps while he is on the whiteboard, so that coming back shows the same place.
 // `pressed` is the bet he left by and the goal it stood under: one bet can stand under two.
-export type TimelinePlace = { scroll: number; fold?: boolean; pressed?: { bet: string; goal?: string } }
+export type TimelinePlace = { page: 'goals' | 'ideas'; scroll: { goals: number; ideas: number }; fold?: boolean; gone?: boolean; pressed?: { bet: string; goal?: string } }
 
 type Props = {
  target: Element
@@ -44,12 +44,14 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
  const track = useRef<HTMLDivElement>(null)
  const [width, setWidth] = useState(0)
  const [fold, setFold] = useState(place.fold)
+ const [page, setPage] = useState(place.page)
  const [opened, setOpened] = useState<{ bet: string; by: HTMLElement; goal?: string; map: string } | null>(null)
  const ringed = useMemo(() => from.find(card => record?.bets.some(bet => bet.id === card)), [record, from.join('\n')])
  const left = place.pressed && place.pressed.bet === ringed ? place.pressed : undefined
  const loaded = Boolean(rows)
  // The rows have their final height only once the bars know their width; the place is restored after that.
- const settled = Boolean(rows && (width || !rows.running.length))
+ const settled = Boolean(rows && (page === 'ideas' || width || !rows.running.length))
+ const arrived = useRef(false)
 
  useLayoutEffect(() => {
   if (!track.current) return
@@ -57,16 +59,19 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
   const watch = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
   watch.observe(track.current)
   return () => watch.disconnect()
- }, [loaded, rows?.running.length === 0])
+ }, [loaded, page, rows?.running.length === 0])
  useLayoutEffect(() => {
   if (!settled || !scroller.current) return
-  scroller.current.scrollTop = place.scroll
+  scroller.current.scrollTop = place.scroll[page]
+  if (page === 'ideas' || arrived.current) return
+  arrived.current = true
   // Left by a line that is no row, he is back at that line already.
   if (ringed && (!left || left.goal)) scroller.current.querySelector(`${left ? `[data-goal="${CSS.escape(left.goal!)}"] ` : ''}[data-bet="${CSS.escape(ringed)}"]`)?.scrollIntoView({ block: 'nearest' })
- }, [settled])
+ }, [settled, page])
  // The address may serve another map by now, and the same id is another bet there.
  useLayoutEffect(() => setOpened(null), [record?.map])
 
+ const show = (next: TimelinePlace['page']) => { setOpened(null); setPage(place.page = next) }
  const goalOf = (at: Element) => at.closest<HTMLElement>('[data-goal]')?.dataset.goal
  const openSheet = (bet: string, by: HTMLElement) => setOpened(now => now?.by === by ? null : { bet, by, goal: goalOf(by), map: record!.map })
  const leave = (go: (card: string) => void) => (bet: string, by: HTMLElement) => { place.pressed = { bet, goal: by.closest('.gt-sheet') ? opened?.goal : goalOf(by) }; go(bet) }
@@ -85,17 +90,20 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
 
  return createPortal(<div className="gt" data-testid="goals-timeline" role="region" aria-label={mt('view.time')}>
   <nav className="bp-views" aria-label={mt('time.nav')}>
-   <button type="button" className="bp-view" aria-pressed="true"><b>{mt('time.goalsAndBets')}</b></button>
-   {rows && rows.ideas.length + rows.gone.length > 0 && <button type="button" className="bp-view" data-testid="goals-timeline.to-ideas" onClick={() => scroller.current?.querySelector('.gt-ideas')?.scrollIntoView({ block: 'start' })}>
-    <b>{mt('idea.title')}</b><i>{rows.ideas.reduce((sum, { ideas }) => sum + ideas.length, 0)}</i></button>}
+   <button type="button" className="bp-view" aria-pressed={page === 'goals'} data-testid="goals-timeline.to-goals" onClick={() => show('goals')}><b>{mt('time.goalsAndBets')}</b></button>
+   <button type="button" className="bp-view" aria-pressed={page === 'ideas'} data-testid="goals-timeline.to-ideas" onClick={() => show('ideas')}>
+    <b>{mt('idea.title')}</b><i>{record && keptIdeas(record)}</i></button>
    {LIST_VIEWS.map(key => <button key={key} type="button" className="bp-view" aria-pressed="false" data-testid={`goals-timeline.list-${key}`} onClick={() => onList(key)}>
     <b>{mt(`list.${key}`)}</b><i>{counts[key]}</i></button>)}
   </nav>
-  <main className="gt-main" ref={scroller} onScroll={event => { place.scroll = event.currentTarget.scrollTop }}>
+  <main key={page} className="gt-main" ref={scroller} data-page={page} onScroll={event => { place.scroll[page] = event.currentTarget.scrollTop }}>
    {error !== null && <p className="gt-error" role="alert">{[error instanceof ProductMapRequestError ? error.localizedMessage(locale) : !readAt && mt('error.unavailable'), readAt && mt('time.readAt', { when: clockText(readAt, day) })].filter(Boolean).join(' ')}</p>}
-   {rows && <GoalsYours yours={rows.yours} cards={record!.toConfirm} mt={mt} onOpen={openSheet} onCards={() => onList('waiting')} />}
-   {rows && !rows.running.length && !rows.other.length && <p className="gt-empty" data-testid="goals-timeline.empty">{mt('time.empty')}</p>}
-   {rows && rows.running.length > 0 && <section className="gt-running" aria-label={mt('time.running')} style={{ '--days': rows.days.length } as React.CSSProperties}>
+   {rows && page === 'ideas' && <GoalsIdeas groups={rows.ideas} gone={rows.gone} record={record!} place={place} mt={mt} onOpen={openSheet} />}
+   {rows && page === 'goals' && <>
+   <GoalsYours yours={rows.yours} cards={record!.toConfirm} mt={mt} onOpen={openSheet} onCards={() => onList('waiting')}
+    onGoal={goal => scroller.current?.querySelector(`[data-goal="${CSS.escape(goal)}"]`)?.scrollIntoView({ block: 'center' })} />
+   {!rows.running.length && !rows.other.length && <p className="gt-empty" data-testid="goals-timeline.empty">{mt('time.empty')}</p>}
+   {rows.running.length > 0 && <section className="gt-running" aria-label={mt('time.running')} style={{ '--days': rows.days.length } as React.CSSProperties}>
     <div className="gt-head">
      <h2>{mt('time.running')}</h2>
      <div className="gt-days" ref={track} aria-hidden="true">
@@ -111,14 +119,15 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
      <OtherBets row={row} words={words} />
     </GoalRow> })}
    </section>}
-   {rows && rows.other.length > 0 && <details className="gt-other" open={open} data-testid="goals-timeline.other" onToggle={event => {
+   {rows.other.length > 0 && <details className="gt-other" open={open} data-testid="goals-timeline.other" onToggle={event => {
     if (event.currentTarget.open !== open) setFold(place.fold = event.currentTarget.open)
    }}>
     <summary><b>{mt(rows.running.length ? 'time.other' : 'time.noneRun', { n: rows.other.length })}</b>
      {rows.other.some(({ goal }) => goal.run === 'aside') && <span>{mt('time.aside', { n: rows.other.filter(({ goal }) => goal.run === 'aside').length })}</span>}</summary>
     {rows.other.map(row => { const words = wordsIn(row.goal.id); return <GoalRow key={row.goal.id} row={row} words={words}><OtherBets row={row} words={words} /></GoalRow> })}
    </details>}
-   {rows && record && <GoalsIdeas groups={rows.ideas} gone={rows.gone} record={record} mt={mt} onOpen={openSheet} />}
+   {record!.rules.length > 0 && <section className="gt-rules" data-testid="goals-timeline.rules"><h2>{mt('time.rules')}</h2><ul>{record!.rules.map(rule => <li key={rule}>{rule}</li>)}</ul></section>}
+   </>}
    {sheet && <GoalsBet key={sheet.id} bet={sheet} goals={record!.goals.filter(goal => goal.bets.includes(sheet.id))} mt={mt} main={scroller} opener={opened!.by} under={opened!.goal} onClose={() => setOpened(null)}><Inside bet={sheet} words={wordsIn()} /></GoalsBet>}
   </main>
  </div>, target)
@@ -134,7 +143,7 @@ function GoalRow({ row: { goal }, words: { mt, day }, children }: { row: Row; wo
   <div className="gt-goal">
    <h3 title={goal.text}>{goal.text}</h3>
    {goal.stands && <div className="gt-stands"><p title={goal.stands.text}>{goal.stands.text}</p><small>{mt('time.stands', { day: monthDay(goal.stands.day), source: goal.stands.source })}</small></div>}
-   <p data-blank={goal.reached ? undefined : true} title={goal.reached ?? undefined}>{goal.reached ? mt('time.reached', { text: goal.reached }) : mt('time.noReached')}</p>
+   <p data-blank={goal.reached ? undefined : true} title={goal.reached ?? undefined}>{goal.reached ? mt(goal.agreed ? 'time.reached' : 'time.notAgreed', { text: goal.reached }) : mt('time.noReached')}</p>
    <p data-blank={goal.day ? undefined : true}>{goal.day ? mt('time.goalDay', { day: wholeDay(goal.day, day) }) : mt('time.noGoalDay')}</p>
    {goal.blockers.map(blocker => <p key={blocker.id}>{mt('time.after', { name: blocker.text })}</p>)}
   </div>
@@ -146,8 +155,9 @@ function GoalRow({ row: { goal }, words: { mt, day }, children }: { row: Row; wo
 function Waiting({ bet, stuck, words: { mt } }: { bet: RecordBet; stuck?: boolean; words: RowWords }) {
  const waits = (who: string, day: string) => who === 'owner' ? mt('time.waitsYou', { day: monthDay(day) }) : mt('time.waits', { who, day: monthDay(day) })
  const lines = [
-  ...(bet.waits ? [{ key: 'bet', who: bet.waits.for, text: waits(bet.waits.for, bet.waits.since) }] : []),
-  ...bet.waiting.map(piece => ({ key: piece.id, who: piece.for, text: mt('time.piece', { name: piece.text, waits: waits(piece.for, piece.since) }) })),
+  ...(bet.waits && bet.taken ? [{ key: 'bet', who: bet.waits.for, text: waits(bet.waits.for, bet.waits.since) }] : []),
+  ...lacks(bet).map(({ id, for: who, line: [key, values] }) => ({ key: id, who, text: mt(key, values) })),
+  ...(bet.taken ? bet.waiting : []).map(piece => ({ key: piece.id, who: piece.for, text: mt('time.piece', { name: piece.text, waits: waits(piece.for, piece.since) }) })),
   ...bet.blockers.map(blocker => ({ key: blocker.id, who: '', text: mt('time.after', { name: blocker.text }) })),
  ]
  return <>{lines.map(({ key, who, text }) => <span key={key} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-stuck={stuck && who !== 'owner' ? true : undefined}>{text}</span>)}</>

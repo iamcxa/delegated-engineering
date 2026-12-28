@@ -39,6 +39,12 @@ export function readRecord(model) {
   return { rules: model.product?.rules ?? [], goals, bets, ideas: (model.ideas ?? []).map(readIdea), toConfirm }
 }
 
+// What a bet nobody has taken cannot be reached without: whom it waits for itself, and each piece of it that waits for somebody.
+export const lacks = (bet) => bet.taken || bet.status === 'done' ? [] : [...(bet.waits ? [{ id: bet.id, ...bet.waits }] : []), ...bet.waiting].map(({ id, text: name, for: who, since }) => {
+  const [key, values] = [name ? 'time.lacks' : 'time.waits', { ...(name ? { name } : {}), day: monthDay(since) }]
+  return { id, for: who, line: who === 'owner' ? [`${key}You`, values, 'owner'] : [key, { ...values, who }] }
+})
+
 const DAY = 864e5
 const BEFORE = 6
 const AFTER = 7
@@ -95,6 +101,7 @@ export function timeline(record, today) {
     ...bet.trades.filter((trade) => !trade.agreed).map((trade) => ({ kind: 'trade', bet, trade, day: trade.proposed })),
     ...[...(bet.waits && state !== 'done' ? [{ ...bet.waits, text: bet.text }] : []), ...bet.waiting].filter((wait) => wait.for === 'owner').map(({ text, since }) => ({ kind: 'wait', bet, name: text, day: since })),
   ]).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0)
+  for (const goal of running) if (goal.reached && !goal.agreed) yours.push({ kind: 'goal', goal })
   const goals = new Map(record.goals.map((goal) => [goal.id, goal]))
   const placeOf = ({ about }) => {
     if (about === NEW_GOAL) return 'goal'
@@ -129,7 +136,7 @@ export function faces(record, today) {
   const after = (blockers, moves) => blockers.map(({ text }) => ['time.after', { name: text }, moves ? 'stuck' : undefined])
   for (const row of [...other, ...running]) {
     const { goal } = row
-    out[goal.id] = { look: 'goal', runs: running.includes(row), lines: [goal.reached ? ['time.reached', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
+    out[goal.id] = { look: 'goal', runs: running.includes(row), lines: [goal.reached ? [goal.agreed ? 'time.reached' : 'time.notAgreed', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
     const aside = goal.run === 'aside'
     for (const { bet, state, left = null, start } of [...row.bars, ...row.others]) {
       const parts = bet.pieces.map(({ status }) => status)
@@ -137,7 +144,7 @@ export function faces(record, today) {
       const moves = !aside && (state === 'running' || state === 'over')
       const older = state === 'done' || (state === 'open' && bet.status !== 'not-started')
       // The card has one line for it; the first of them, and how many more there are.
-      const holds = state === 'done' ? [] : [...(bet.waits ? [waits(bet.waits.for, bet.waits.since, moves)] : []), ...after(bet.blockers, moves)]
+      const holds = state === 'done' ? [] : [...(bet.waits && bet.taken ? [waits(bet.waits.for, bet.waits.since, moves)] : []), ...lacks(bet).map(({ line }) => line), ...after(bet.blockers, moves)]
       const rest = aside || state === 'taken' ? [] : state === 'over' ? [['time.over', { n: -left }, 'stuck']] : state === 'next' ? [['time.starts', { day: monthDay(start) }]]
         : left === null ? [] : left === 0 ? [['time.lastDay', {}]] : [['time.left', { n: left }]]
       out[bet.id] = {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
 import { validateProductMap } from './product-map.mjs'
-import { faces, readRecord, timeline } from './timeline.mjs'
+import { faces, lacks, readRecord, timeline } from './timeline.mjs'
 
 const made = (bets, extra = {}) => ({
   title: 'Lending library',
@@ -61,6 +61,11 @@ test('a piece that waits is named with its bet, however deep it lies, until it i
     placements: [['shelf', 'slice'], ['slice', 'deep'], ['shelf', 'done']],
   })
   assert.deepEqual(readRecord(model).bets[0].waiting.map(({ id, for: who }) => [id, who]), [['deep', 'the shop']])
+  const missing = () => lacks(readRecord(model).bets[0]).map(({ id, for: who }) => [id, who])
+  model.cards[1].waits = { for: 'owner', since: '2030-02-27' }
+  assert.deepEqual(missing(), [['shelf', 'owner'], ['deep', 'the shop']])
+  Object.assign(model.cards[1], taken('2030-02-26', '2030-03-04'))
+  assert.deepEqual(missing(), [])
 })
 
 test('what the page read is what a yes sends back', () => {
@@ -87,6 +92,10 @@ test('what waits for him is a trade nobody answered, a bet past its end and a wa
   const model = made({ late, asked: { bet: open('2030-02-27') }, mine: { waits: { for: 'owner', since: '2030-02-26' } }, shop: { waits: { for: 'the shop', since: '2030-02-26' } }, fine: taken('2030-02-26', '2030-03-04') })
   const yours = () => at(model, '2030-03-01').yours.map(({ kind, bet }) => [kind, bet.id])
   assert.deepEqual(yours(), [['over', 'late'], ['wait', 'mine'], ['trade', 'asked']])
+  model.cards[0].goal = { reached: 'Ten loans' }
+  assert.deepEqual(at(model, '2030-03-01').yours.at(-1).goal.id, 'goal')
+  model.cards[0].goal.agreed = { day: '2030-02-20', by: 'terminal' }
+  assert.equal(yours().length, 3)
   model.cards[0].goal = { run: 'aside' }
   assert.deepEqual(yours(), [])
 })

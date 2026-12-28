@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
-import type { RecordBet, RecordGoal, Trade } from '../../lib/timeline.mjs'
+import { lacks, type RecordBet, type RecordGoal, type Trade } from '../../lib/timeline.mjs'
 import { MapButton } from './ProductMapUI'
 
 export type Words = (key: string, values?: Record<string, string | number>) => string
@@ -72,6 +72,7 @@ export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, childre
    <p>{goals.map(goal => goal.text).join('、')}</p>
   </header>
   <p className="gt-sheet-state"><b>{bet.taken ? mt('time.takenOn', { day: monthDay(bet.taken.day) }) : mt('time.notTaken')}</b> {children}</p>
+  {lacks(bet).map(({ id, for: who, line: [key, values] }) => <p key={id} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-testid="goals-timeline.lacks">{mt(key, values)}</p>)}
   <dl>
    {line('approach', bet.approach)}
    {line('reached', bet.reached)}

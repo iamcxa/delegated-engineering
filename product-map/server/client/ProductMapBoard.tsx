@@ -17,6 +17,7 @@ import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
 import { BlueprintList } from './BlueprintList'
 import { GoalsTimeline, type TimelinePlace } from './GoalsTimeline'
+import { keptIdeas } from './GoalsFolder'
 import { cardChips } from '../../lib/tech-tree.mjs'
 import { listRows, Unpublished, viewCounts, type ListView, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
@@ -175,7 +176,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const viewRef = useRef(view)
  viewRef.current = view
  const [listStart, setListStart] = useState<ListView>()
- const timelinePlace = useRef<TimelinePlace>({ scroll: 0 })
+ const timelinePlace = useRef<TimelinePlace>({ page: 'goals', scroll: { goals: 0, ideas: 0 } })
  const [timelineFrom, setTimelineFrom] = useState<string[]>([])
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
@@ -1221,11 +1222,12 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   viewRef.current = next
   setView(next)
  }
+ const showDays = (bet: string) => { timelinePlace.current.page = 'goals'; enterCover('time', undefined, bet) }
  // What the card of a taken bet opens: what was agreed, here, and its days, on the timeline.
  const [agreed, setAgreed] = useState<{ bet: string; by: HTMLElement } | null>(null)
  const overBoard = useRef<HTMLDivElement>(null)
  const agreedBet = agreed ? goalsRead.record?.bets.find(bet => bet.id === agreed.bet) : undefined
- cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); enterCover('time', undefined, bet) } }
+ cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); showDays(bet) } }
  const switchView = (next: View) => {
   if (next === viewRef.current) return
   if (next === 'list' || next === 'time') {
@@ -1884,12 +1886,12 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
 
-  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} onTimeline={() => switchView('time')}
+  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} ideas={goalsRead.record ? keptIdeas(goalsRead.record) : undefined} onTimeline={page => { timelinePlace.current.page = page; switchView('time') }}
    write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
   {canvasRoot && agreedBet && view === 'board' && createPortal(<div className="gt-over" ref={overBoard}>
    <GoalsBet key={agreedBet.id} bet={agreedBet} goals={goalsRead.record!.goals.filter(goal => goal.bets.includes(agreedBet.id))} mt={(key, values) => t(key as Parameters<typeof t>[0], values, userLocale)} main={overBoard} opener={agreed!.by} onClose={() => setAgreed(null)}>
-    <button type="button" className="gt-link" onClick={() => enterCover('time', undefined, agreedBet.id)}>{mt('card.days')}</button>
+    <button type="button" className="gt-link" onClick={() => showDays(agreedBet.id)}>{mt('card.days')}</button>
    </GoalsBet></div>, canvasRoot)}
   {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} read={goalsRead} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
    place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} />}

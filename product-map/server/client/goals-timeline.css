@@ -73,7 +73,9 @@
 .gt-yours ul, .gt-ideas ul, .gt-sheet ul { list-style: none; margin: 0; padding: 0; }
 .gt-yours li + li { margin-top: 2px; }
 .gt-yours .gt-link { color: var(--ia-ink); text-decoration-color: var(--gt-owner); }
-.gt-ideas { padding-top: 26px; }
+.gt-ideas { padding-top: 24px; }
+.gt-rules { padding-top: 20px; }
+.gt-rules ul { margin: 6px 0 0; padding-left: 20px; }
 .gt-ideas h2 i { font-style: normal; font-weight: 400; color: var(--ia-muted); }
 .gt-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 28px; }
 .gt-groups h3 { padding: 8px 0 6px; font-size: 13px; font-weight: 600; color: var(--ia-muted); border-bottom: 1px solid var(--ia-line); }
@@ -93,6 +95,7 @@
 .gt-sheet header p { grid-column: 1; color: var(--ia-muted); }
 .gt-sheet-state { padding: 6px 0 8px; }
 .gt-sheet dl { margin: 0; }
+.gt-sheet .gt-waits + dl { margin-top: 8px; }
 .gt-sheet dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 6px 0; border-top: 1px solid var(--ia-line); }
 .gt-sheet dt { color: var(--ia-muted); }
 .gt-sheet dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
