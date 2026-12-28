@@ -180,6 +180,25 @@ function Told({ question, over, inWork }: { question: Question; over: boolean; i
   );
 }
 
+// What waits for him in one piece of work or step, on a ground of its own.
+export function AskBlock({ questions }: { questions: Question[] }) {
+  const { colors } = useScreen();
+  if (!questions.length) return null;
+  return (
+    <View
+      testID="work-ask"
+      style={{
+        ...{ backgroundColor: colors.surface1, borderRadius: 12, marginHorizontal: -8 },
+        ...{ paddingHorizontal: 16, paddingVertical: 8 },
+      }}
+    >
+      {questions.map((question, index) => (
+        <WaitingRow key={question.key} question={question} lead={!index} inWork />
+      ))}
+    </View>
+  );
+}
+
 const few = 3;
 // The names of those who asked these, each once.
 function useAskers() {

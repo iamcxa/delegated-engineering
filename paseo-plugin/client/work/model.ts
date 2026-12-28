@@ -60,6 +60,7 @@ const stages: Record<string, [string, string]> = {
   learn: ['收尾', 'learn'],
   intent: ['定目標', 'intent'],
   cut: ['拆任務', 'cut'],
+  filed: ['交給開發', 'filed'],
   try: ['試做', 'try'],
   intake: ['收件', 'intake'],
   repair: ['修正', 'repair'],

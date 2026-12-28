@@ -28,7 +28,8 @@ export function Pulse({ state, size = 12 }: { state: Step['state']; size?: numbe
         )}
       </View>
     );
-  const fill = { waiting: his.fill, done: colors.statusSuccess }[state as 'done'] ?? colors.foregroundMuted;
+  const fill =
+    { waiting: his.fill, done: colors.statusSuccess }[state as 'done'] ?? faded(colors.foregroundMuted, '66');
   return (
     <View aria-hidden style={box}>
       <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: fill }} />

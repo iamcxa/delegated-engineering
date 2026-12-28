@@ -183,7 +183,7 @@ export function Empty({ text }: { text: string }) {
 // What is known of a thing, one line for each: its name at the left.
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 3.5 }}>
+    <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 4 }}>
       <Words as="note" tone="muted" style={{ width: 60 }}>
         {label}
       </Words>

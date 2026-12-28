@@ -14,7 +14,13 @@ import type { Say } from './words.ts';
 
 export function Why({ why }: { why: Purpose['why'] }) {
   const { say } = useScreen();
-  if (!why) return <Words as="note">{say('whyMissing')}</Words>;
+  if (!why) {
+    return (
+      <Words as="note" tone="muted">
+        {say('whyMissing')}
+      </Words>
+    );
+  }
   return (
     <Words as="note">
       {why.why}

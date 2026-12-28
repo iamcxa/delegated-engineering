@@ -8,7 +8,7 @@ import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
 import { FrameProvider } from './frame.tsx';
 import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
-import { askedName, everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
+import { askedName, everyUnit, nameOf, placed, stepAt } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
 import { Press, ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
@@ -67,8 +67,10 @@ function useNames() {
       }
       case 'work': {
         const unit = found.unit(pop.id);
-        const holder = unit && (whoOf(work, unit.row.by) ?? say('holderNone'));
-        return unit && { head: `${say('piece')} · ${holder}`, name: nameOf(unit.row) };
+        if (!unit) return undefined;
+        // A step on a shared board has a number he knows it by; a whole purpose has none.
+        const head = unit.kind === 'lone' ? `${say('piece')} · ${unit.row.id}` : say('piece');
+        return { head, name: nameOf(unit.row) };
       }
       case 'steps':
         return found.unit(pop.id) && alone(say('stepsEvery'));
