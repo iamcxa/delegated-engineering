@@ -1,6 +1,7 @@
 import { DocumentRecordType, TLDOCUMENT_ID } from '@tldraw/tlschema'
 import { indexes, label, note, page, pageIndex } from './records.mjs'
 import { formatWarningInfo, t } from './product-map-labels.mjs'
+import { validateGoals } from './goals.mjs'
 
 export const schemaVersion = 2
 export const schemaDocumentation = {
@@ -56,7 +57,7 @@ export function convertLegacyModelInMemory(model) {
   return model
 }
 
-function validDay(value) {
+export function validDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
   const date = new Date(value)
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value
@@ -362,6 +363,7 @@ export function validateProductMap(model, { allowBroken = false } = {}) {
   }
 
   if (model.dependencies !== undefined) validateDependencies(model.dependencies, children, invalid)
+  validateGoals(model)
 
   const visiting = new Set()
   const visited = new Set()

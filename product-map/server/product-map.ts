@@ -5,10 +5,11 @@ import { TLDOCUMENT_ID } from '@tldraw/tlschema'
 import { patchRoom, prepareDoc } from './host/core'
 import type { NodeHost } from './host/node'
 import {
- addDependency, hierarchy, removeDependency, pageId, placementId, ProductMapError, project, readEdit,
+ addDependency, hierarchy, removeDependency, noteText, pageId, placementId, ProductMapError, project, readEdit,
  reorderPlacements, requireCapacity, revisionOf, room, schemaVersion,
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
+import { applyChange } from '../lib/goals.mjs'
 import { t } from '../lib/product-map-labels.mjs'
 import { readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 
@@ -18,6 +19,7 @@ type RequestFields = {
  id?: string; card?: string; board?: string; text?: string; revision?: number;
  ordered?: string[]; linked?: boolean; milestone_id?: string | null;
  blocker?: string; blocked?: string;
+ change?: any; by?: string;
  length_days?: number; working_days_per_week?: number; daily_minutes?: number;
 }
 const allRecords = (canvas: CanvasRoom) => new Map(canvas.getCurrentSnapshot().documents.map(
@@ -76,9 +78,11 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record'].includes(action)) {
    return response.code(404).send()
   }
+  // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
+  const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
   const run = queue.then(async () => withMapLock(file, async (file: string) => {
    if (!recorded.has(file)) {
@@ -91,6 +95,34 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    if (action === 'create') return createCard(file, await host.openRoom(room), input ?? {})
    const model = readProductMap(file)
    const canvas = await host.openRoom(room)
+   if (action === 'record') {
+    const { change } = input
+    const by = page ?? (input.by === 'terminal' ? 'terminal' : undefined)
+    const result = applyChange(model, change, by)
+    if (result.unchanged) return result
+    model.schema_version = schemaVersion
+    validateProductMap(model)
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     const all = project(model, records)
+     const wanted = new Set(all.map(({ id }: { id: string }) => id))
+     const target = change.card ?? change.bet
+     const board = result.moved ? pageId(change.bet) : undefined
+     const put = all.flatMap((record: any) => {
+      const held: any = records.get(record.id)
+      const meta = record.meta?.productMap
+      if (!held) return [record]
+      // Words typed on a note and not saved yet stay on it when a trade only moves the note.
+      if (board && (record.parentId === board || meta?.unreachable)) return [noteText(held) === held.meta?.productMap?.renderedText ? record : { ...record, props: { ...record.props, richText: held.props.richText } }]
+      return target && meta?.card === target ? [{ ...held, meta: record.meta }] : []
+     })
+     if (result.moved) requireCapacity(new Set([...wanted, ...records.keys()].filter(id => id.startsWith('page:'))).size)
+     const patch = prepareDoc('PATCH', { put, remove: result.moved ? [...records.keys()].filter(id => managed(id) && !wanted.has(id) && records.get(id)?.typeName === 'shape') : [] })
+     writeProductMap(file, model, { by })
+     return patch
+    })
+    return result
+   }
    if (action === 'batch-settings' || action === 'cycle-settings') {
     const batchSettings = {
      length_days: input.length_days as number,
@@ -140,7 +172,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
       record.meta?.productMap?.card === card || (record.typeName === 'shape' && record.parentId === targetPage))
      const removedShape = shapeId(placementId(board, card))
      const remove = !linked && records.has(removedShape) ? [removedShape] : []
-     writeProductMap(file, model)
+     writeProductMap(file, model, { by: page })
      return prepareDoc('PATCH', { put, remove })
     })
     return { card, board, linked }
@@ -170,7 +202,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     const types = hierarchy(model)
     const isNoopAssignment = !changed && input.milestone_id !== undefined
     if (!isNoopAssignment && (changed || model.schema_version !== schemaVersion || model.cards.some((entry: Card) => entry.type !== types.get(entry.id)))) {
-     writeProductMap(file, model)
+     writeProductMap(file, model, { by: page })
     }
     return { card: card.id, text: card.text, revision: revisionOf(card) }
    }

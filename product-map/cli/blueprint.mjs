@@ -8,11 +8,22 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { mapHome, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
+import { applyChange, ideaOf, keepAgreed, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
 const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'evidence-observed', 'person-observed']
 const UNREACHABLE = 'unreachable'
+// The flags of edit, idea and trade that write a goal, a bet, a waiting card, the product's lines, an idea or a trade, with the field each one sets.
+const FIELD_FLAGS = {
+  why: 'why', reached: 'reached', days: 'days', start: 'start', end: 'end', 'time-up': 'time_up', approach: 'approach', 'not-now': 'not_now', traps: 'traps', taken: 'taken',
+  agreed: 'agreed', run: 'run', 'waits-for': 'waits_for', since: 'since', 'add-rule': 'add_rule', 'drop-rule': 'drop_rule',
+}
+const IDEA_FLAGS = { day: 'day', place: 'place', hours: 'hours', 'pushes-out': 'pushes_out', fits: 'fits', became: 'became' }
+const COMMON_FLAGS = ['map', 'service', 'apply', 'revision']
+// Set in the shell of an agent (Paseo, Claude Code, Codex), not in a terminal a person opens.
+const AGENT_SHELL = ['PASEO_AGENT_ID', 'CLAUDECODE', 'CODEX_THREAD_ID']
+const personAtTerminal = () => process.stdin.isTTY === true && process.stderr.isTTY === true && !AGENT_SHELL.some((name) => process.env[name])
 
 const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
@@ -85,15 +96,15 @@ const COMMANDS = {
   },
   levels: {
     usage: 'levels',
-    returns: 'Every level of the map (outcome, bet, slice, sub-slice, and unreachable when present) with its card count, in order from the root.',
+    returns: 'Every level of the map (outcome, bet, slice, sub-slice, and unreachable when present) with its card count, in order from the root; and, when the map holds them, rules (the lines that hold for the whole product), the number of ideas and changed_bets (each taken bet whose pieces came, went or were renamed since that day without a trade).',
   },
   cards: {
     usage: 'cards --level LEVEL',
-    returns: 'The cards of one level, each with id, text, state, status, the number of children and the boards it sits on.',
+    returns: 'The cards of one level, each with id, text, state, status, the number of children and the boards it sits on; and, when set, taken (the day a bet was taken), run (whether a goal runs or is set aside) and waits (whom the card waits for, since when).',
   },
   show: {
     usage: 'show --card CARD_ID',
-    returns: 'The card id may also be given positionally (show CARD_ID). One card with its parents and its children in their order on the card\'s own board, first child first, and blocks / blockedBy: the cards it blocks (阻擋) and the cards that block it (被阻擋).',
+    returns: 'The card id may also be given positionally (show CARD_ID). One card with its parents and its children in their order on the card\'s own board, first child first, and blocks / blockedBy: the cards it blocks (阻擋) and the cards that block it (被阻擋). When they are set also: goal (how the outcome is reached, when the owner agreed to that, whether it runs), bet (its eight fields: why, reached, days with start and end, time_up, approach, not_now, traps, taken, with the names of the pieces on that day; then since_taken, the pieces that came, went or were renamed since without a trade; changes, what was agreed before each change and who changed it; and trades), waits, and traded (the trades a piece came in or went out by).',
   },
   depend: {
     usage: 'depend BLOCKER_ID BLOCKED_ID',
@@ -124,8 +135,20 @@ const COMMANDS = {
     returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card.',
   },
   edit: {
-    usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL]',
-    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, evidence-observed and person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused.',
+    usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL] | edit --card CARD_ID FIELD_FLAGS [--revision N --apply]',
+    returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, evidence-observed and person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused. The second form writes what a goal, a bet or a waiting card says; text and state go by the first form. An outcome (a goal): --reached TEXT, how it is reached; --run running|aside; --agreed yes|no|DAY, that the owner agrees to how it is reached. A bet: --why, --reached, --time-up (what happens when the time is up; blank means: stop and ask the owner), --approach, --not-now (what is not done this time), --traps, each TEXT; --days N, how many days it may take, while it is not taken; --start DAY and --end DAY, always both; --taken yes|no|DAY, which needs --reached and --end and starts on that day when no --start is set. A bet or a piece: --waits-for WHO and --since DAY (today when left out). The whole product: --card star with --add-rule TEXT or --drop-rule TEXT. A DAY is YYYY-MM-DD; an empty value (--traps "") clears a field. The OWNER alone (the person whose map this is) takes a bet or gives it up, changes any of the eight fields of a taken bet or the goal it stands under, sets --agreed, and changes the --reached of an agreed goal. An agent that tries is refused, nothing is written, and the answer holds the present text, the change and forOwner: the command the owner runs in a terminal of their own, which shows the change and asks for a yes. Hand over that command; do not run it. A taken bet and an agreed goal always say how they are reached, and a taken bet has a start and an end day: no write leaves them blank. Hand over one at a time: each yes raises the revision, so ask for the next one after it.',
+  },
+  ideas: {
+    usage: 'ideas',
+    returns: 'Every idea: id, revision, the exact words, the day and the place they were said, cost (or "not counted") and became: kept, dropped, or the bet it came into.',
+  },
+  idea: {
+    usage: 'idea --words TEXT --place PLACE --key KEY [--day DAY] [COST_FLAGS] [--apply] | idea --idea IDEA_ID [COST_FLAGS] [--became kept|dropped|BET_ID] [--revision N --apply]',
+    returns: 'The first form keeps an idea that is not a card yet: the words exactly as they were said, never reworded, the place they can be found again (a link or a question number) and the day (today when left out). The same KEY never makes a second idea, and running it again changes nothing. The second form writes what you counted and what became of it; the words cannot be changed. COST_FLAGS: --hours N, --pushes-out TEXT (what it pushes out or delays), --fits yes|no (whether it still fits before the end day). An idea comes into a taken bet only by a trade.',
+  },
+  trade: {
+    usage: 'trade --bet BET_ID [--in IDEA_OR_CARD_ID [--text NAME]] [--out CARD_ID] [--revision N --apply] | trade --bet BET_ID --withdraw|--agree|--take-back TRADE_ID [--day DAY] [--revision N --apply]',
+    returns: 'The first form proposes a trade on a bet: what comes in (an idea, with --text as the short name of the piece it becomes, or a card no board holds) and which piece goes out; either may be left out. Nothing moves yet. Count the cost of an idea first (idea --hours --pushes-out --fits): the proposal shows it, or "not counted". --withdraw removes a proposal. The OWNER alone: --agree, which makes the trade (the new piece takes the place of the old one, which stays on the map, linked to no bet), and --take-back at any later time, which puts both back (a replaced piece stands where its replacement stood, one that only went out stands behind the piece that was before it; the idea is kept again). A yes counts only for the words, cost and pieces it showed: if one changed meanwhile, nothing is written. An idea and the piece it became are one thing: either id works, and when the piece goes out the idea is kept again. An agent that tries is refused as with edit. A trade whose piece a later trade moved is taken back after that one. show --card BET_ID lists the trades of a bet.',
   },
   export: {
     usage: 'export --out FILE.tldr',
@@ -406,6 +429,7 @@ function boardOrder(map) {
 
 function summary(map, id) {
   const card = map.cards.get(id)
+  const { goal, bet, waits } = readGoals(map.model, id)
   return {
     id,
     text: card.text,
@@ -414,6 +438,9 @@ function summary(map, id) {
     status: cardStatus(map.cards, map.children, id),
     children: map.children.get(id).size,
     boards: map.parents.get(id),
+    ...(bet?.taken ? { taken: bet.taken.day } : {}),
+    ...(goal?.run ? { run: goal.run } : {}),
+    ...(waits ? { waits } : {}),
   }
 }
 
@@ -966,6 +993,180 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     return { code: 0, out: { applied: true, card: { id, text: saved.body.text, ...(state === undefined ? {} : { state }), revision: saved.body.revision }, next: cmd('show', `${flag('card', id)}`) } }
   }
 
+  // Reads the flags of one record command; an unknown one is refused, because a field that was silently left out looks written.
+  function fields(command, table, more) {
+    const unknown = [...flags.keys()].filter((name) => ![...COMMON_FLAGS, ...more, ...Object.keys(table)].includes(name))
+    if (unknown.length) throw new Refusal(`${command} here does not take --${unknown.join(', --')}. Nothing was written.`, `${tool} ${command} --help`)
+    const number = (name) => { const value = Number(flags.get(name)); if (!(value > 0)) throw new Refusal(`--${name} must be a number above 0.`, `${tool} ${command} --help`); return value }
+    const choice = (name, choices) => { const value = flags.get(name); if (!Object.hasOwn(choices, value)) throw new Refusal(`--${name} takes ${Object.keys(choices).join(' or ')}, not ${value}.`, `${tool} ${command} --help`); return choices[value] }
+    const set = {}
+    for (const [name, field] of Object.entries(table)) {
+      if (!flags.has(name)) continue
+      const value = flags.get(name)
+      if (!value.trim()) set[field] = null
+      else if (name === 'days' || name === 'hours') set[field] = number(name)
+      else if (name === 'run') set[field] = choice(name, { running: 'running', aside: 'aside' })
+      else if (name === 'fits') set[field] = choice(name, { yes: true, no: false })
+      else if (name === 'taken' || name === 'agreed') set[field] = { yes: today(), no: null }[value] === undefined ? value : { yes: today(), no: null }[value]
+      else set[field] = value
+    }
+    return set
+  }
+
+  const rerun = (table) => Object.keys(table).filter((name) => flags.has(name)).map((name) => ` ${flag(name, flags.get(name))}`).join('')
+
+  function revisionFor(current, preview) {
+    if (!flags.has('revision')) {
+      if (flags.get('apply') === true) throw new Refusal('--apply needs --revision: the revision the preview showed.', preview)
+      return current
+    }
+    const given = Number(flags.get('revision'))
+    if (!Number.isSafeInteger(given) || given < 0) throw new Refusal('--revision must be a whole number from 0.', preview)
+    return given
+  }
+
+  async function editFields() {
+    const id = flags.get('card')
+    if (!id) throw new Refusal('--card is required.', cmd('levels'))
+    if (flags.has('text') || flags.has('state')) throw new Refusal('--text and --state are an edit of their own: run them without the other fields. Nothing was written.', cmd('show', flag('card', id)))
+    const set = fields('edit', FIELD_FLAGS, ['card'])
+    const given = `${flag('card', id)}${rerun(FIELD_FLAGS)}`
+    if (id === star) {
+      const wrong = Object.keys(FIELD_FLAGS).filter((name) => flags.has(name) && !name.endsWith('-rule'))
+      if (wrong.length || !(set.add_rule || set.drop_rule)) throw new Refusal('The whole product (--card star) takes --add-rule TEXT and --drop-rule TEXT only.', `${tool} edit --help`)
+      const revision = revisionFor(map.model.product?.revision ?? 0, cmd('edit', given))
+      return await record('edit', given, { kind: 'product', revision, ...set }, cmd('levels'))
+    }
+    if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', flag('text', id)))
+    if (Object.hasOwn(set, 'add_rule') || Object.hasOwn(set, 'drop_rule')) throw new Refusal('--add-rule and --drop-rule belong to the whole product: --card star.', `${tool} edit --help`)
+    const revision = revisionFor(map.cards.get(id).revision ?? 0, cmd('edit', given))
+    return await record('edit', given, { kind: 'card', card: id, revision, set }, cmd('show', flag('card', id)))
+  }
+
+  async function idea() {
+    const set = fields('idea', IDEA_FLAGS, ['words', 'key', 'idea'])
+    const words = flags.get('words')
+    const key = flags.get('key')
+    if (flags.has('idea') === (words !== undefined)) throw new Refusal('Give --words, --place and --key to keep a new idea, or --idea IDEA_ID to write on one.', cmd('ideas'))
+    if (words !== undefined) {
+      if (!words.trim() || !key || !set.place) throw new Refusal('A new idea needs --words (exactly as they were said), --place and --key.', `${tool} idea --help`)
+      const id = `idea-${createHash('sha256').update(key).digest('hex').slice(0, 16)}`
+      return await record('idea', `${flag('words', words)} ${flag('key', key)}${rerun(IDEA_FLAGS)}`, { kind: 'idea', idea: id, words, set }, cmd('ideas'))
+    }
+    const id = flags.get('idea')
+    if ('day' in set || 'place' in set) throw new Refusal('The day and the place of an idea are kept as they were written.', cmd('ideas'))
+    const given = `${flag('idea', id)}${rerun(IDEA_FLAGS)}`
+    const held = ideaOf(map.model, id)
+    if (!held) throw new Refusal(`No idea with id ${id}.`, cmd('ideas'))
+    return await record('idea', given, { kind: 'idea', idea: id, revision: revisionFor(held.revision, cmd('idea', given)), set }, cmd('ideas'))
+  }
+
+  async function trade() {
+    const verbs = { withdraw: 'withdraw', agree: 'agree', 'take-back': 'back' }
+    const proposal = { in: 'in', out: 'out', text: 'text' }
+    fields('trade', {}, ['bet', 'day', ...Object.keys(proposal), ...Object.keys(verbs)])
+    const bet = flags.get('bet')
+    if (!bet) throw new Refusal('--bet is required.', cmd('cards', '--level bet'))
+    if (!map.cards.has(bet)) throw new Refusal(`No card with id ${bet}.`, cmd('cards', '--level bet'))
+    const verb = Object.keys(verbs).filter((name) => flags.has(name))
+    const named = Object.keys(proposal).filter((name) => flags.has(name))
+    if (verb.length + (named.length ? 1 : 0) !== 1) throw new Refusal('Give --in and --out to propose a trade, or one of --withdraw, --agree and --take-back with a trade id.', cmd('show', flag('card', bet)))
+    const given = `${flag('bet', bet)}${rerun({ ...proposal, ...verbs, day: 'day' })}`
+    const what = verb.length ? { [verbs[verb[0]]]: flags.get(verb[0]) } : { propose: Object.fromEntries(named.map((name) => [name, flags.get(name)])) }
+    const revision = revisionFor(map.cards.get(bet).revision ?? 0, cmd('trade', given))
+    return await record('trade', given, { kind: 'trade', bet, revision, ...(flags.has('day') ? { day: flags.get('day') } : {}), ...what }, cmd('show', flag('card', bet)))
+  }
+
+  // What the owner reads before the yes: every line the yes covers, with what stood there when it changes.
+  function askedOf(change, before, after) {
+    const id = change.card ?? change.bet
+    // Quoted with every control and direction character escaped: a text an agent wrote must not hide or fake a line here.
+    const quoted = (value) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\u2028\u2029]/gu, (sign) => `\\u{${sign.codePointAt(0).toString(16)}}`)
+    const say = (value) => (value === null || value === undefined ? 'blank' : quoted(value.day ?? value))
+    if (change.kind === 'trade') {
+      const held = before.bet.trades.find((item) => item.id === (change.agree ?? change.back))
+      const name = (side, then) => (side ? `${quoted(side.text)} (${quoted(side.id)})${side.as ? `, as the piece ${quoted(side.as)}` : ''}${then && then !== (side.as ?? side.text) ? `, named ${quoted(then)} ${change.agree ? 'now' : 'when it was agreed'}` : ''}` : 'nothing')
+      const [comes, goes] = [name(held.in, change.agree ? change.seen.piece : held.agreed?.in), name(held.out, held.agreed?.out)]
+      const cost = held.cost && held.cost !== 'not counted' ? Object.entries(held.cost).map(([key, value]) => `${quoted(key)} ${quoted(value)}`).join(', ') : held.cost
+      return [`${change.agree ? 'Trade' : 'Take back the trade'} ${quoted(held.id)} on: ${quoted(map.cards.get(id).text)}`, `  comes in: ${change.agree ? comes : goes}`, `  goes out: ${change.agree ? goes : comes}`, ...(cost && change.agree ? [`  cost: ${cost}`] : [])].join('\n')
+    }
+    const kind = after.goal ? 'goal' : 'bet'
+    return [quoted(map.cards.get(id).text), ...Object.entries(after[kind]).filter(([name]) => !['changes', 'trades', 'since_taken'].includes(name)).map(([name, value]) => {
+      const was = before[kind]?.[name]
+      return `  ${name}: ${say(value)}${name === 'taken' && value ? `, with the pieces ${value.pieces?.map((piece) => quoted(piece.text)).join(', ') || 'none'}` : ''}${say(was) === say(value) ? '' : `   (now: ${say(was)})`}`
+    })].join('\n')
+  }
+
+  // One path for every record change: tried on a copy first, so the preview, the refusal and the write judge the same thing.
+  async function record(command, given, asked, look) {
+    const change = { ...asked, seen: seenBy(map.model, asked) }
+    const versioned = `${given}${change.revision === undefined ? '' : ` --revision ${change.revision}`}`
+    const refused = (error) => new Refusal(`${error.message} Nothing was written.`, error.code === 'conflict' ? cmd(command, given) : look)
+    const attempt = (model, by) => {
+      try {
+        const result = applyChange(model, change, by)
+        if (!result.unchanged) { model.schema_version = schemaVersion; validateProductMap(model) }
+        return result
+      } catch (error) { if (!(error instanceof ProductMapError)) throw error; throw refused(error) }
+    }
+    const tried = structuredClone(map.model)
+    const expected = attempt(tried, 'terminal')
+    let owners
+    try { owners = keepAgreed(map.model, tried, 'terminal').length > 0 } catch (error) { throw refused(error) }
+    const [before, after] = [readChanged(map.model, change), readChanged(tried, change)]
+    if (expected.unchanged) return { code: 0, out: { applied: false, unchanged: true, ...after, next: look } }
+    const only = (side, other) => Object.fromEntries(Object.keys({ ...before, ...after }).flatMap((name) => {
+      const [value, against] = [side[name] ?? null, other[name] ?? null]
+      if (JSON.stringify(value) === JSON.stringify(against)) return []
+      if (!['goal', 'bet'].includes(name) || !value || !against) return [[name, value]]
+      return [[name, Object.fromEntries(Object.keys({ ...value, ...against }).filter((key) => JSON.stringify(value[key]) !== JSON.stringify(against[key])).map((key) => [key, value[key] ?? null]))]]
+    }))
+    const shown = { from: only(before, after), to: only(after, before) }
+    const apply = flags.get('apply') === true
+    const command_ = cmd(command, `${versioned} --apply`)
+    const person = owners && personAtTerminal()
+    if (owners && !person) {
+      throw new Refusal('Only the owner of this map decides this: taking a bet, changing what was agreed, and saying yes to a trade. Nothing was written. Show the owner the present text and the change, and hand over the command in forOwner for a terminal of their own; it asks for a yes there.', look, 1, { present: before, change: shown, forOwner: command_ })
+    }
+    if (!apply) return { code: 0, out: { applied: false, change: shown, next: command_ } }
+    if (owners) {
+      const ask = createInterface({ input: process.stdin, output: process.stderr })
+      const answer = await ask.question(`${askedOf(change, before, after)}\nType yes to agree: `)
+      ask.close()
+      if (answer.trim().toLowerCase() !== 'yes') throw new Refusal('Not agreed. Nothing was written.', look)
+    }
+    const by = person ? 'terminal' : undefined
+    const done = (result, model) => ({ code: 0, out: { applied: true, ...(result.trade ? { trade: result.trade } : {}), ...readChanged(model, change), next: look } })
+    const again = cmd(command, versioned)
+    const identity = await call(serviceOf().base, 'identity', {})
+    if (identity.down && identity.refused) {
+      try {
+        return await withMapLock(mapFile, async (target) => {
+          const now = await call(serviceOf().base, 'identity', {})
+          if (!(now.down && now.refused)) throw new Refusal('A canvas started while this command waited for the map file. Nothing was written; run this command again.', again)
+          const model = readProductMap(target)
+          const cards = model.cards.length
+          const result = attempt(model, by)
+          if (result.unchanged) return done(result, model)
+          if (model.cards.length > cards) for (const saved of [[], ...await savedStores(target)]) requireCapacity(new Set([pageId(star), ...model.cards.map((card) => pageId(card.id)), ...saved]).size)
+          writeProductMap(target, model, { by })
+          return done(result, model)
+        })
+      } catch (error) {
+        if (error.code === 'MAP_LOCKED') throw new Refusal(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, again)
+        if (error instanceof ProductMapError) throw refused(error)
+        throw error
+      }
+    }
+    const base = await connect(command, identity, command_.replace(serviceFlag, ''))
+    const result = await call(base, 'record', { change, by })
+    if (result.down || (!result.ok && !(result.status < 500 && typeof result.body?.code === 'string'))) {
+      throw new Refusal(`The Blueprint service at ${base} ${result.down ? 'did not answer' : `answered ${result.status}`}, so the change may or may not be written. Check with the command in next before running this command again.`, look)
+    }
+    if (!result.ok) throw refused(Object.assign(new Error(result.body.error), { code: result.body.code }))
+    return done(result.body, readProductMap(mapFile))
+  }
+
   async function card(action, args) {
     const agent = process.env.PASEO_AGENT_ID
     const usable = /^[\w-][\w.-]*$/.test(agent ?? '')
@@ -1092,7 +1293,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         code: 0,
         out: {
           tool: 'blueprint',
-          about: 'Reads a Blueprint map file; add and edit change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service the address of this map\'s own canvas (start prints it), or a free port only when you know no canvas of this map runs. The card commands record the work on a card in Progress and leave the map file alone. Every answer is JSON with a "next" field, the command to run next; card show without --json prints text that ends with it.',
+          about: 'Reads a Blueprint map file; add, edit, idea and trade change it only with --apply, through the running service or, when no canvas runs, the map file directly. export and import carry the running canvas to and from a tldraw file for git. --service URL (any command, default http://127.0.0.1:5858) names the canvas service a write goes through; a canvas of another map already answering there refuses writes to this map file, so give --service the address of this map\'s own canvas (start prints it), or a free port only when you know no canvas of this map runs. A map holds goals (outcomes), bets, their pieces (slices), the ideas beside them and the lines that hold for the whole product; some decisions are the owner\'s alone (see edit), and an agent that tries one is refused. The card commands record the work on a card in Progress and leave the map file alone. Every answer is JSON with a "next" field, the command to run next; card show without --json prints text that ends with it.',
           usage: `${tool} --map ${quote(mapFile ?? 'MAP_FILE')} COMMAND [FLAGS]`,
           commands: Object.entries(COMMANDS).map(([name, { usage, returns }]) => ({ name, usage, returns })),
           more: cmd('levels', '--help'),
@@ -1126,8 +1327,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const names = [...LEVELS, UNREACHABLE]
       const counts = new Map(names.map((name) => [name, 0]))
       for (const { id } of map.model.cards) counts.set(map.level(id), counts.get(map.level(id)) + 1)
+      const changed = map.model.cards.flatMap((card) => { const since = sinceTaken(map.model, card.id); return since ? [{ id: card.id, text: card.text, ...since }] : [] })
       const levels = names.filter((name) => counts.get(name) > 0).map((name) => ({ level: name, cards: counts.get(name) }))
-      return { code: 0, out: { map: map.model.title, levels, next: cmd('cards', `--level ${levels[0]?.level ?? 'outcome'}`) } }
+      return { code: 0, out: { map: map.model.title, ...(map.model.product ? { rules: map.model.product.rules } : {}), levels, ...(map.model.ideas ? { ideas: map.model.ideas.length } : {}), ...(changed.length ? { changed_bets: changed } : {}), next: cmd('cards', `--level ${levels[0]?.level ?? 'outcome'}`) } }
     }
 
     if (command === 'cards') {
@@ -1141,9 +1343,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'show') {
       const id = flags.get('card') ?? extra[0]
       if (!id) throw new Refusal('--card is required.', cmd('levels'))
+      if (id === star) throw new Refusal('star is the whole product, not a card; levels prints its lines.', cmd('levels'))
       if (!map.cards.has(id)) throw new Refusal(`No card with id ${id}.`, cmd('find', `${flag('text', id)}`))
       const kids = [...map.children.get(id)].map((kid, index) => ({ order: index + 1, ...summary(map, kid) }))
-      const card = { ...summary(map, id), plan: map.cards.get(id).plan, source: map.cards.get(id).source }
+      const card = { ...summary(map, id), plan: map.cards.get(id).plan, source: map.cards.get(id).source, ...readGoals(map.model, id) }
       const next = kids.length
         ? cmd('show', `${flag('card', kids[0].id)}`)
         : map.parents.get(id)[0] && map.parents.get(id)[0] !== star
@@ -1161,6 +1364,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'depend' || command === 'undepend') return await link(command, extra)
     if (command === 'view' || command === 'focus' || command === 'path') return await switchView(command, extra)
     if (command === 'card') return await card(extra[0], extra.slice(1))
+    if (command === 'ideas') {
+      const ideas = (map.model.ideas ?? []).map(readIdea)
+      const open = ideas.find((idea) => idea.cost === 'not counted' && idea.became.state === 'kept')
+      return { code: 0, out: { ideas, next: open ? cmd('idea', `${flag('idea', open.id)} --hours N --pushes-out TEXT --fits yes`) : cmd('levels') } }
+    }
+    if (command === 'idea') return await idea()
+    if (command === 'trade') return await trade()
+    if (command === 'edit' && (flags.get('card') === star || Object.keys(FIELD_FLAGS).some((name) => flags.has(name)))) return await editFields()
     if (command === 'add' || command === 'edit') return await write(command)
     if (command === 'export' || command === 'import') return await exchange(command)
 
