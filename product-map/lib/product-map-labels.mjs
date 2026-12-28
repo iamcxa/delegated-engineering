@@ -295,7 +295,6 @@ export const LABELS = {
   'board.readonly': { 'zh-TW': '唯讀', en: 'Read-only' },
   'board.retryOpen': { 'zh-TW': '重試開啟', en: 'Retry open' },
   'board.capacityReached': { 'zh-TW': '已達 {limit} 頁上限（含星）', en: 'Reached {limit}-page limit (including Star)' },
-  'board.cardTextLabel': { 'zh-TW': '卡片文字', en: 'Card text' },
   'board.retryCreate': { 'zh-TW': '重試新增', en: 'Retry add' },
   'board.confirmCreate': { 'zh-TW': '確認新增', en: 'Confirm add' },
   'board.unsavedDialogAria': { 'zh-TW': '未套用的修改', en: 'Unsaved changes' },

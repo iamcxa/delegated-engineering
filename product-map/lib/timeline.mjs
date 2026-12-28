@@ -45,6 +45,9 @@ export const lacks = (bet) => bet.taken || bet.status === 'done' ? [] : [...(bet
   return { id, for: who, line: who === 'owner' ? [`${key}You`, values, 'owner'] : [key, { ...values, who }] }
 })
 
+// How a bet stands that has no days to show: taken, done, worked on without ever being taken, or not taken yet.
+export const standing = (bet) => bet.status === 'done' ? 'done' : bet.taken ? 'taken' : bet.status === 'not-started' ? 'open' : 'older'
+
 const DAY = 864e5
 const BEFORE = 6
 const AFTER = 7
@@ -142,10 +145,10 @@ export function faces(record, today) {
       const parts = bet.pieces.map(({ status }) => status)
       const taken = Boolean(bet.taken) && state !== 'done'
       const moves = !aside && (state === 'running' || state === 'over')
-      const older = state === 'done' || (state === 'open' && bet.status !== 'not-started')
+      const older = ['done', 'older'].includes(standing(bet))
       // The card has one line for it; the first of them, and how many more there are.
       const holds = state === 'done' ? [] : [...(bet.waits && bet.taken ? [waits(bet.waits.for, bet.waits.since, moves)] : []), ...lacks(bet).map(({ line }) => line), ...after(bet.blockers, moves)]
-      const rest = aside || state === 'taken' ? [] : state === 'over' ? [['time.over', { n: -left }, 'stuck']] : state === 'next' ? [['time.starts', { day: monthDay(start) }]]
+      const rest = aside || state === 'taken' ? [] : state === 'over' ? [['time.over', { n: -left }, 'owner']] : state === 'next' ? [['time.starts', { day: monthDay(start) }]]
         : left === null ? [] : left === 0 ? [['time.lastDay', {}]] : [['time.left', { n: left }]]
       out[bet.id] = {
         look: taken ? 'taken' : older ? 'older' : 'open',

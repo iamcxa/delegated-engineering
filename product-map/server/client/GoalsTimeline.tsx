@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from 'react-dom'
 import { t } from '../../lib/product-map-labels.mjs'
 import { LIST_VIEWS, type ListView } from '../../lib/blueprint-list.mjs'
-import { lacks, timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
+import { lacks, standing, timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
 import { GoalsBet, monthDay, type Words } from './GoalsBet'
 import { GoalsIdeas, GoalsYours, keptIdeas } from './GoalsFolder'
 import type { Read } from './goals-record'
@@ -209,7 +209,7 @@ function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' | 'done
  const { mt } = words
  return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
   <Opens bet={bet} words={words} className="gt-name">{bet.text}</Opens>
-  <span>{state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
+  <span>{standing(bet) === 'older' ? mt('column.older') : state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
   {state !== 'done' && <Waiting bet={bet} words={words} />}
   <Inside bet={bet} words={words} />
  </li>

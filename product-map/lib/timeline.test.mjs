@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
 import { validateProductMap } from './product-map.mjs'
-import { faces, lacks, readRecord, timeline } from './timeline.mjs'
+import { faces, lacks, readRecord, standing, timeline } from './timeline.mjs'
 
 const made = (bets, extra = {}) => ({
   title: 'Lending library',
@@ -153,4 +153,23 @@ test('a card says red only when something that should move cannot: a bet that wa
   model.cards[0].goal = { run: 'aside' }
   const aside = faces(readRecord(model), '2030-03-01')
   assert.deepEqual([...aside.runs.lines, ...aside.runs.more, ...aside.piece.lines].filter(([, , tone]) => tone === 'stuck'), [])
+})
+
+test('a bet past its last day says so in the colour of what waits for him, and red stays for what holds it up', () => {
+  const model = made({ late: taken('2030-02-20', '2030-02-25') })
+  const said = () => { const { lines, more } = faces(readRecord(model), '2030-03-01').late; return [...lines, ...more].filter(([, , tone]) => tone).map(([key, , tone]) => [key, tone]) }
+  assert.deepEqual(said(), [['time.over', 'owner']])
+  assert.equal(at(model, '2030-03-01').running[0].bars[0].stuck, false)
+  model.cards[1].waits = { for: 'the shop', since: '2030-02-27' }
+  assert.deepEqual(said(), [['time.over', 'owner'], ['time.waits', 'stuck']])
+})
+
+test('a bet that was worked on without ever being taken is never said to be one nobody has placed yet', () => {
+  const pieces = (id, states) => ({ cards: states.map((state, n) => ({ id: `${id}-${n}`, text: `${id}-${n}`, state })), placements: states.map((_, n) => [id, `${id}-${n}`]) })
+  const [done, begun, fresh] = [pieces('done', ['done', 'done']), pieces('begun', ['done', 'not-started']), pieces('fresh', ['not-started'])]
+  const model = made({ done: {}, begun: { bet: { days: 3 } }, fresh: {}, running: taken('2030-02-26', '2030-03-04') }, { cards: [done, begun, fresh].flatMap(({ cards }) => cards), placements: [done, begun, fresh].flatMap(({ placements }) => placements) })
+  const { bets } = readRecord(model)
+  assert.deepEqual(bets.map((bet) => [bet.id, standing(bet)]), [['done', 'done'], ['begun', 'older'], ['fresh', 'open'], ['running', 'taken']])
+  const seen = faces(readRecord(model), '2030-03-01')
+  assert.deepEqual(['done', 'begun', 'fresh'].map((id) => seen[id].look), ['older', 'older', 'open'])
 })

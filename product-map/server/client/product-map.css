@@ -364,10 +364,10 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .card-line:not(:first-child) { flex: none; }
 .card-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ia-muted); }
 .card-line[data-tone="blank"] { text-decoration: underline dotted; text-underline-offset: 3px; }
-.card-line[data-tone="owner"] { color: var(--ia-amber); font-weight: 600; }
+.card-line[data-tone="owner"] { color: var(--gt-owner); font-weight: 600; }
 .card-line[data-tone="stuck"] { color: var(--ia-red); font-weight: 600; }
 .ia-canvas-card[data-look="taken"] .card-line:is([data-tone="owner"], [data-tone="stuck"]) { background: var(--ia-panel); padding: 0 6px; border-radius: 4px; }
-.ia-canvas-card[data-look="taken"] .card-line[data-tone="owner"] { color: var(--ia-amber); }
+.ia-canvas-card[data-look="taken"] .card-line[data-tone="owner"] { color: var(--gt-owner); }
 .ia-canvas-card[data-look="taken"] .card-line[data-tone="stuck"] { color: var(--ia-red); }
 .card-door { flex: none; margin-left: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
 .product-map-card-plan + .card-door { margin-left: 0; }

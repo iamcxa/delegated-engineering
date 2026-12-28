@@ -21,12 +21,12 @@ function writes(editor) {
   return seen
 }
 
-async function board() {
+async function board(on) {
   const levels = await import('../server/client/levels.ts')
   const { editor, container } = await testEditor({ getShapeVisibility: (shape, canvas) => levels.isBesideColumns(canvas, shape.id) ? 'hidden' : 'inherit' })
   const { way } = levels.levelsOf(editor)
   editor.store.mergeRemoteChanges(() => editor.store.put(project(model, new Map())))
-  const stop = levels.joinLevels(editor)
+  const stop = levels.joinLevels(editor, on)
   editor.setCurrentPage(GOALS)
   way.set([GOALS, BETS, PIECES])
   const x = (page) => levels.levelsOf(editor).levels().find((level) => level.page === page).x
@@ -149,4 +149,48 @@ test('a frame round a goal that reaches into the bets lies under the cards of bo
   assert.deepEqual([editor.getShape('shape:frame').parentId, editor.getShape(card(star, 'goal-a')).parentId], [GOALS, GOALS])
   const place = (id) => editor.getRenderingShapes().find((entry) => entry.id === id).index
   for (const id of [card(star, 'goal-a'), card('goal-a', 'bet-a')]) assert.ok(place('shape:frame') < place(id))
+})
+
+test('a drawing he moves to a page that is not on the board is there and in his sight, and one undo brings it back', async () => {
+  const asked = []
+  const { editor, levels, drawn } = await board({ open: (page) => asked.push(page) })
+  editor.createShape({ id: 'shape:note', type: 'geo', x: 1200, y: 40, props: { w: 100, h: 50 } })
+  editor.select('shape:note')
+  editor.markHistoryStoppingPoint()
+  editor.moveShapesToPage(['shape:note'], OTHER_BETS)
+  assert.deepEqual([editor.getShape('shape:note').parentId, editor.getCurrentPageId(), asked.splice(0)], [OTHER_BETS, GOALS, [OTHER_BETS]])
+  levels.takeWay(editor, [GOALS, OTHER_BETS], OTHER_BETS)
+  assert.ok(drawn().includes('shape:note'))
+  editor.undo()
+  assert.deepEqual([editor.getShape('shape:note').parentId, editor.getShape('shape:note').x], [GOALS, 1200])
+  assert.ok(drawn().includes('shape:note'))
+})
+
+test('a bet that leaves the goal he sees takes its pieces along, also while he works on them, and the drawings stay where they are', async () => {
+  const shown = []
+  const { editor, way, drawn } = await board({ onward: (kept) => [...kept, pageId('bet-b')], relinked: (next, page) => shown.push([next, page]) })
+  editor.store.mergeRemoteChanges(() => editor.createShape({ id: 'shape:beside-piece', type: 'geo', parentId: PIECES, x: 450, y: 20, props: { w: 20, h: 20 } }))
+  editor.setCurrentPage(PIECES)
+  const link = (gone, board) => editor.store.mergeRemoteChanges(() => {
+    editor.store.remove([card(gone, 'bet-a')])
+    editor.store.put(project({ ...model, placements: [...model.placements.filter((one) => one.card !== 'bet-a'), { board, card: 'bet-a' }] }, new Map()))
+  })
+  link('goal-a', 'goal-b')
+  assert.deepEqual(way.get(), [GOALS, BETS, pageId('bet-b')])
+  assert.deepEqual([editor.getCurrentPageId(), shown], [BETS, [[way.get(), BETS]]])
+  assert.deepEqual([drawn().includes(card('bet-a', 'piece-a')), drawn().includes('shape:beside-piece')], [false, false])
+  assert.equal(editor.getShape('shape:beside-piece').parentId, PIECES)
+})
+
+test('a new card goes to the column he works on, and once it is sent to none but the one it was sent to', async () => {
+  const { addBoard, columnsOf } = await import('../server/client/columns.ts')
+  const { editor, stroke } = await board()
+  assert.equal(addBoard(editor), star)
+  await stroke(BETS, { x: 430, y: 20 }, { x: 460, y: 40 }, 'shape:one')
+  assert.equal(addBoard(editor), 'goal-a')
+  columnsOf(editor).sent.set('goal-a')
+  await stroke(PIECES, { x: 430, y: 20 }, { x: 460, y: 40 }, 'shape:two')
+  assert.equal(addBoard(editor), 'goal-a')
+  columnsOf(editor).sent.set(undefined)
+  assert.equal(addBoard(editor), 'bet-a')
 })

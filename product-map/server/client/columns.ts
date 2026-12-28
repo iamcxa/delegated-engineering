@@ -11,13 +11,15 @@ export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: 
 
 const LINE = 34
 
-type Own = { faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
+type Own = { sent: Atom<string | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
 const byEditor = new WeakMap<Editor, Own>()
 export function columnsOf(editor: Editor): Own {
  let own = byEditor.get(editor)
  if (!own) {
   const goals = computed<Column>('column of the goals', () => columnOf(editor, star))
   own = {
+   // The board of a new card that is on its way to the map.
+   sent: atom<string | undefined>('board of the card sent', undefined),
    // What each goal, bet and waiting piece says on its card, as the timeline reads it.
    faces: atom<Record<string, Face>>('card faces', {}),
    open: atom('the other goals are unfolded', false),
@@ -28,6 +30,11 @@ export function columnsOf(editor: Editor): Own {
   byEditor.set(editor, own)
  }
  return own
+}
+// The board a new card goes to: that of the column he works on, and once it is sent the one it was sent to.
+export function addBoard(editor: Editor): string | undefined {
+ const page = editor.getCurrentPageId()
+ return columnsOf(editor).sent.get() ?? (page === pageId(star) ? star : page.startsWith('page:product-') ? page.slice('page:product-'.length) : undefined)
 }
 export const isFolded = (editor: Editor, id: TLShapeId) => columnsOf(editor).hidden.get().has(id)
 
@@ -43,7 +50,7 @@ export function columnOf(editor: Editor, board: string): Column {
  const ordered = cards.map(({ card }) => card)
  const first = cards.filter(({ second }) => !second), second = cards.filter(({ second }) => second)
  const { stride, height } = spaceOf(editor, page)
- const lined = first.length > 0 && second.length > 0
+ const lined = second.length > 0 && (board !== star || first.length > 0)
  // The goal whose bets he sees, or the one he has just gone to, never stands folded.
  const kept = (item: Item) => levelsOf(editor).way.get()[1] === pageId(item.card) || editor.getSelectedShapeIds().includes(item.id)
  const unfolded = board !== star || !lined || open.get() || seek.get()

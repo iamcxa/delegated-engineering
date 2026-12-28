@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
-import { lacks, type RecordBet, type RecordGoal, type Trade } from '../../lib/timeline.mjs'
+import { lacks, standing, type RecordBet, type RecordGoal, type Trade } from '../../lib/timeline.mjs'
 import { MapButton } from './ProductMapUI'
 
 export type Words = (key: string, values?: Record<string, string | number>) => string
@@ -13,6 +13,7 @@ export function tradeLines(trade: Trade, mt: Words) {
 }
 
 const GAP = 6
+const STANDS = { taken: 'time.takenOn', done: 'status.done', older: 'column.older', open: 'time.notTaken' }
 
 type Props = { bet: RecordBet; goals: RecordGoal[]; mt: Words; main: RefObject<HTMLElement | null>; opener: HTMLElement; under?: string; onClose: () => void; children: ReactNode }
 
@@ -71,7 +72,7 @@ export function GoalsBet({ bet, goals, mt, main, opener, under, onClose, childre
    <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('time.close')} onClick={close} />
    <p>{goals.map(goal => goal.text).join('、')}</p>
   </header>
-  <p className="gt-sheet-state"><b>{bet.taken ? mt('time.takenOn', { day: monthDay(bet.taken.day) }) : mt('time.notTaken')}</b> {children}</p>
+  <p className="gt-sheet-state"><b>{bet.taken ? mt('time.takenOn', { day: monthDay(bet.taken.day) }) : mt(STANDS[standing(bet)])}</b> {children}</p>
   {lacks(bet).map(({ id, for: who, line: [key, values] }) => <p key={id} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-testid="goals-timeline.lacks">{mt(key, values)}</p>)}
   <dl>
    {line('approach', bet.approach)}

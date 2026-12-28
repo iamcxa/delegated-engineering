@@ -58,3 +58,13 @@ test('cards that no goal holds stand below the goals he sees, folded or not', as
     for (const { y } of places) assert.ok(y > own.goals.get().end && y < own.goals.get().end + 200)
   }
 })
+
+test('the older bets of a goal stand under their line, also when it has no other', async () => {
+  const { columns, own, editor } = await board()
+  const bets = { title: 'Sample', schema_version: 2, cards: ['run-a', 'bet-a', 'bet-b'].map((id) => ({ id, text: id, state: null })), placements: [[star, 'run-a'], ['run-a', 'bet-a'], ['run-a', 'bet-b']].map(([board, card]) => ({ board, card })) }
+  editor.store.mergeRemoteChanges(() => editor.store.put(project(bets, new Map())))
+  const line = (looks) => { own.faces.set(Object.fromEntries(Object.entries(looks).map(([card, look]) => [card, { look, lines: [] }]))); return columns.columnOf(editor, 'run-a').line }
+  assert.equal(line({ 'bet-a': 'older', 'bet-b': 'older' })?.y, 0)
+  assert.ok(line({ 'bet-a': 'open', 'bet-b': 'older' }).y > 0)
+  assert.equal(line({ 'bet-a': 'open', 'bet-b': 'open' }), undefined)
+})

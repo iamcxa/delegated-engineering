@@ -55,7 +55,7 @@ function make(editor: Editor) {
   shown.set(next)
   if (from && to) carryCamera(editor, from, to)
  }
- return { way, laid, shown, levels, lay, touched: atom<ReadonlySet<TLShapeId>>('drawings he has just made or moved', new Set()) }
+ return { way, laid, shown, levels, lay, free: false, touched: atom<ReadonlySet<TLShapeId>>('drawings he has just made or moved', new Set()) }
 }
 
 // Never a step of the history: an undo would bring back where the board stood, too.
@@ -100,11 +100,30 @@ export function levelAt(editor: Editor, point: VecLike): TLPageId | undefined {
  return (hit ?? levels.filter(({ start }) => point.x + worked.x >= start).at(-1) ?? levels[0]).page
 }
 
-// Another choice of goal or bet. What he drew or moved until then stands where its column has room for it.
+// Another choice of goal or bet. What he drew or moved until then stands where its column has room for it;
+// what he sent to a board that was not shown is new to him there.
 export function choosePages(editor: Editor, next: TLPageId[]) {
- const { way, touched } = levelsOf(editor)
- if (next.join() !== way.get().join()) touched.set(new Set())
+ const { way, touched, levels } = levelsOf(editor)
+ const seen = levels().map(({ page }) => page)
+ if (next.join() !== way.get().join()) touched.set(new Set([...touched.get()].filter(id => editor.getShape(id) && !seen.includes(editor.getAncestorPageId(id)!))))
  way.set(next)
+}
+
+// The way as far as each level still stands under the one before it.
+export function linked(editor: Editor, way: TLPageId[]) {
+ const holds = (board: TLPageId, page: TLPageId) => !page.startsWith('page:product-') || [...editor.getPageShapeIds(board)].some(id => {
+  const card = projectedNoteMeta(editor.getShape(id))?.card
+  return card !== undefined && pageId(card) === page
+ })
+ const end = way.findIndex((page, at) => !editor.getPage(page) || at > 0 && !holds(way[at - 1], page))
+ return end < 0 ? way : way.slice(0, end)
+}
+
+// Only from here the canvas goes to a page that is not on the board.
+function freely(editor: Editor, run: () => void) {
+ const own = levelsOf(editor), before = own.free
+ own.free = true
+ try { run() } finally { own.free = before }
 }
 
 // Another way through the levels, and the level to work on; the board does not move.
@@ -113,7 +132,7 @@ export function takeWay(editor: Editor, next: TLPageId[], page: TLPageId) {
  const from = levelOf(editor, editor.getCurrentPageId())
  choosePages(editor, next)
  lay()
- editor.setCurrentPage(page)
+ freely(editor, () => editor.setCurrentPage(page))
  const to = shown.get().find(level => level.page === page)
  if (from && to) carryCamera(editor, from, to)
 }
@@ -171,9 +190,52 @@ export function onReplayBeside(editor: Editor, show: (page: TLPageId) => void) {
  return () => stops.forEach(stop => stop())
 }
 
-export function joinLevels(editor: Editor) {
- const { laid, shown, levels, lay, touched } = levelsOf(editor)
+export type On = {
+ // How a way goes on after a level of it is gone, and what is shown and worked on now.
+ onward?: (way: TLPageId[]) => TLPageId[]
+ relinked?: (way: TLPageId[], page: TLPageId) => void
+ // He works on another column of the board he sees.
+ worked?: (path: TLPageId[]) => void
+ // Something asks for a page that is not on the board; `sent` are the drawings he moved there.
+ open?: (page: TLPageId, sent?: TLShapeId[]) => void
+}
+
+export function joinLevels(editor: Editor, on: On = {}) {
+ const { way, laid, shown, levels, lay, touched } = levelsOf(editor)
  const container = editor.getContainer()
+ const stopGuard = editor.sideEffects.registerBeforeChangeHandler('instance', (prev, next) => {
+  if (levelsOf(editor).free || prev.currentPageId === next.currentPageId) return next
+  const level = way.get().indexOf(next.currentPageId)
+  if (level >= 0) {
+   on.worked?.(way.get().slice(0, level + 1))
+   return next
+  }
+  queueMicrotask(() => on.open?.(next.currentPageId))
+  return { ...next, currentPageId: prev.currentPageId }
+ })
+ // tldraw moves shapes by way of the page they go to. The board is opened there only after that: until then he works where he was.
+ const { moveShapesToPage } = editor
+ editor.moveShapesToPage = (shapes, page) => {
+  const from = editor.getCurrentPageId(), ids = shapes.map(shape => typeof shape === 'string' ? shape : shape.id)
+  if (way.get().includes(page)) return moveShapesToPage.call(editor, ids, page)
+  freely(editor, () => editor.run(() => { moveShapesToPage.call(editor, ids, page); editor.setCurrentPage(from) }))
+  const sent = ids.filter(id => editor.getShape(id)?.parentId === page)
+  if (page === from || !sent.length) return editor
+  touched.set(new Set([...touched.get(), ...sent]))
+  on.open?.(page, sent)
+  return editor
+ }
+ // A card that leaves its parent takes the columns after it along, whoever moved it. The drawings stay on their pages.
+ const stopLinks = react('follow the links', () => {
+  const now = way.get(), kept = linked(editor, now)
+  if (!kept.length || kept.length === now.length) return
+  unsafe__withoutCapture(() => {
+   const next = on.onward?.(kept) ?? kept, at = editor.getCurrentPageId(), page = next.includes(at) ? at : kept.at(-1)!
+   if (page !== at) editor.complete().selectNone()
+   editor.run(() => takeWay(editor, next, page), { history: 'ignore' })
+   on.relinked?.(next, page)
+  })
+ })
  // Each page has a camera of its own: whatever changes the page, a press or an undo, the board stays where it is on the screen.
  const stopPage = editor.sideEffects.registerAfterChangeHandler('instance', (prev, next) => {
   if (prev.currentPageId === next.currentPageId) return
@@ -203,6 +265,9 @@ export function joinLevels(editor: Editor) {
  container.addEventListener('pointerdown', press, true)
  container.addEventListener('drop', drop, true)
  return () => {
+  stopGuard()
+  editor.moveShapesToPage = moveShapesToPage
+  stopLinks()
   stopPage()
   stopLayout()
   shown.set([])

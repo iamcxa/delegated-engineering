@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useValue, type Editor, type TLPageId } from 'tldraw'
 import { MINDMAP_CARD_X, normalizeCardType, pageId, projectedNoteMeta, star } from '../../lib/product-map.mjs'
 import { spaceOf } from './cards'
+import { addBoard } from './columns'
 import { levelShift, levelsOf } from './levels'
 import { readProjectedStoreGraph } from './product-map-note-tools'
 import { useMapT } from './ProductMapUI'
@@ -16,7 +17,7 @@ export function LevelHeading({ editor, board, children }: { editor: Editor; boar
   const graph = readProjectedStoreGraph(editor)
   const kind = board === star ? 'star' : normalizeCardType(graph.types.get(board))
   const at = editor.pageToViewport({ x: MINDMAP_CARD_X + levelShift(editor, page), y: 0 })
-  return { at, width: spaceOf(editor, page).width, zoom: editor.getZoomLevel(), worked: editor.getCurrentPageId() === page, kind, name: graph.cards.get(board)?.text ?? '', n: graph.children.get(board)?.size ?? 0 }
+  return { at, width: spaceOf(editor, page).width, zoom: editor.getZoomLevel(), worked: addBoard(editor) === board, kind, name: graph.cards.get(board)?.text ?? '', n: graph.children.get(board)?.size ?? 0 }
  }, [editor, board, page])
  if (!view) return children
  return <div className="ia-canvas-scene" style={{ left: view.at.x, top: view.at.y, transform: `scale(${view.zoom})` }}>
