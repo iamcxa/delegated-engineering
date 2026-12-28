@@ -153,6 +153,7 @@ function GoalRow({ row: { goal }, words: { mt }, children }: { row: Row; words: 
  return <div className="gt-row" data-goal={goal.id} data-run={goal.run ?? undefined}>
   <div className="gt-goal">
    <h3 title={goal.text}>{goal.text}</h3>
+   {goal.stands && <p className="gt-stands" title={goal.stands.text}>{goal.stands.text} <small>{mt('time.stands', { day: monthDay(goal.stands.day), source: goal.stands.source })}</small></p>}
    <p data-blank={goal.reached ? undefined : true} title={goal.reached ?? undefined}>{goal.reached ? mt('time.reached', { text: goal.reached }) : mt('time.noReached')}</p>
    {goal.blockers.map(blocker => <p key={blocker.id}>{mt('time.after', { name: blocker.text })}</p>)}
   </div>

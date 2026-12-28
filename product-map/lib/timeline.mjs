@@ -30,7 +30,7 @@ export function readRecord(model) {
     }
   }
   const goals = under(star, 'outcome').map(({ id, text }) => ({
-    id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), reached: null, agreed: null, run: null, ...readGoals(model, id).goal,
+    id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), reached: null, stands: null, agreed: null, run: null, ...readGoals(model, id).goal,
     blockers: blockersOf(id), bets: under(id, 'bet').map((bet) => bet.id),
   }))
   const bets = [...new Map(goals.flatMap((goal) => under(goal.id, 'bet')).map((bet) => [bet.id, bet])).values()].map(readBet)

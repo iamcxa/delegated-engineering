@@ -87,6 +87,45 @@ test('an agreed goal keeps how it is reached until the owner changes it', () => 
   assert.equal(card(file, 'goal').goal.run, 'aside')
 })
 
+test('a map that says neither where a goal stands nor what an idea is for is written back as it was', () => {
+  const file = newMap('older')
+  change(file, { kind: 'card', card: 'goal', set: { reached: 'Fifty loans', run: 'running' } })
+  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3', hours: 2 } })
+  const stood = readFileSync(file, 'utf8')
+  writeProductMap(file, read(file))
+  assert.equal(readFileSync(file, 'utf8'), stood)
+  const [goal, idea] = [card(file, 'goal').goal, read(file).ideas[0]]
+  assert.deepEqual([Object.keys(goal), Object.keys(idea)], [['reached', 'run'], ['id', 'revision', 'words', 'day', 'place', 'cost']])
+  change(file, { kind: 'card', card: 'goal', set: { stands: 'Six loans', source: 'chat 4' } })
+  change(file, { kind: 'idea', idea: 'idea-a', set: { about: 'bet' } })
+  change(file, { kind: 'card', card: 'goal', set: { stands: null } })
+  change(file, { kind: 'idea', idea: 'idea-a', set: { about: null } })
+  assert.deepEqual([card(file, 'goal').goal, read(file).ideas[0]], [goal, { ...idea, revision: 2 }])
+})
+
+test('an agent says what an idea is for: a bet, a goal or a new goal, and nothing else', () => {
+  const file = newMap('about')
+  const about = (value) => ({ kind: 'idea', idea: 'idea-a', set: { about: value } })
+  refuses(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3', about: 'gone' } }, invalid)
+  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
+  const { cards, placements } = read(file)
+  for (const wrong of ['gone', 'scan', 'star', 'idea-a']) refuses(file, about(wrong), invalid)
+  for (const right of ['bet', 'goal', 'new-goal']) { change(file, about(right)); assert.equal(read(file).ideas[0].about, right) }
+  assert.deepEqual([read(file).cards, read(file).placements], [cards, placements])
+})
+
+test('an agent says where an agreed goal stands, never without a source and a day', () => {
+  const file = newMap('stands')
+  const goal = (set, id = 'goal') => ({ kind: 'card', card: id, set })
+  change(file, goal({ reached: 'Fifty loans', agreed: '2030-01-01' }), 'terminal')
+  for (const set of [{ stands: 'Six loans' }, { source: 'chat 4' }, { day: '2030-01-04' }]) refuses(file, goal(set), invalid)
+  refuses(file, goal({ stands: 'Six loans', source: 'chat 4' }, 'bet'), invalid)
+  change(file, goal({ stands: 'Six loans', source: 'chat 4', day: '2030-01-04' }))
+  assert.equal(card(file, 'goal').goal.stands.day, '2030-01-04')
+  change(file, goal({ stands: 'Nine loans', source: 'chat 5' }))
+  assert.notEqual(card(file, 'goal').goal.stands.day, '2030-01-04')
+})
+
 test('a trade moves pieces only by a yes of the owner and can be taken back long after', () => {
   const file = newMap('trade')
   taken(file)
@@ -470,6 +509,27 @@ test('the page cannot leave a taken bet without its days, and the service links 
   assert.equal((await post('project-parent', link)).body.code, 'owner-only')
   assert.equal((await post('project-parent', link, { Origin: live.page })).status, 200)
   assert.deepEqual(card(live.file, 'bet').bet.changes.at(-1).from, ['goal'])
+})
+
+test('a canvas of an older version that leaves a field out is not believed', async () => {
+  const file = newMap('older-canvas')
+  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
+  let leavesOut = true
+  const canvas = createServer((request, response) => {
+    let text = ''
+    request.on('data', (chunk) => { text += chunk }).on('end', () => {
+      if (request.url.endsWith('/identity')) return response.end(JSON.stringify({ file }))
+      const { change: asked } = JSON.parse(text)
+      if (leavesOut) delete asked.set.about
+      response.end(JSON.stringify(change(file, asked)))
+    })
+  })
+  await new Promise((done) => canvas.listen(0, '127.0.0.1', done))
+  after(() => canvas.close())
+  const say = (revision, ...more) => run(file, `http://127.0.0.1:${canvas.address().port}`, 'idea', '--idea', 'idea-a', '--about', 'bet', ...more, '--revision', String(revision), '--apply')
+  assert.equal((await say(0, '--hours', '3')).code, 1)
+  leavesOut = false
+  assert.equal((await say(1)).code, 0)
 })
 
 test('a flag the record does not know is refused, not left out', () => {

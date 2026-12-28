@@ -372,6 +372,7 @@ export const LABELS = {
   'time.noneRun': { 'zh-TW': '還沒有目標在跑，這裡有 {n} 個', en: 'No outcome runs yet; {n} here' },
   'time.aside': { 'zh-TW': '其中 {n} 個放在一邊', en: '{n} of them set aside' },
   'time.empty': { 'zh-TW': '這張藍圖還沒有目標。', en: 'This Blueprint has no outcome yet.' },
+  'time.stands': { 'zh-TW': '{day}，{source}', en: '{day}, {source}' },
   'time.reached': { 'zh-TW': '算到了：{text}', en: 'Reached when: {text}' },
   'time.noReached': { 'zh-TW': '還沒說怎樣算到了', en: 'Nobody has said when it is reached' },
   'time.noBets': { 'zh-TW': '還沒有賭注', en: 'No bet yet' },

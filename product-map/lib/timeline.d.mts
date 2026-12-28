@@ -2,7 +2,7 @@ type Status = 'not-started' | 'in-progress' | 'waiting' | 'done'
 type Named = { id: string; text: string }
 type Yes = { day: string; by: string }
 export type Waits = { for: string; since: string }
-export type RecordGoal = Named & { revision: number; status: Status; reached: string | null; agreed: Yes | null; run: 'running' | 'aside' | null; blockers: Named[]; bets: string[] }
+export type RecordGoal = Named & { revision: number; status: Status; reached: string | null; stands: { text: string; day: string; source: string } | null; agreed: Yes | null; run: 'running' | 'aside' | null; blockers: Named[]; bets: string[] }
 export type RecordBet = Named & {
   revision: number; status: Status; days: number | null; start: string | null; end: string | null; taken: Yes | null
   waits: Waits | null; waiting: (Named & Waits)[]; blockers: Named[]; pieces: (Named & { status: Status })[]
