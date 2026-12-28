@@ -130,13 +130,13 @@ export function useWays() {
   });
 }
 
-// Every board counts its own questions. Where another one of this number stands on the pane too, the strip says which.
+// Every board counts its own questions. Where another one of this number is in the records at hand, the strip says which.
 export function useStripName() {
   const { say, work } = useScreen();
   const { here } = useAnswering();
   return (question: Question) => {
     const { id, key, title } = question;
-    const seen = [...work.boards.questions.filter(row => row.waits), ...here];
+    const seen = [...work.boards.questions, ...here];
     if (!title || !seen.some(row => row.id === id && row.key !== key)) return id;
     return say('oneNamed', { id, title: title.length > 24 ? `${title.slice(0, 24)}…` : title });
   };

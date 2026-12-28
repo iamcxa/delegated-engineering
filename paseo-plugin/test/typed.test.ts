@@ -340,12 +340,12 @@ test('a strip names the question he answered, never a later one with its key, an
   assert.deepEqual((await stripsOf([sentHere('held'), far], [first])).ways(), [[first, 'held']]);
 });
 
-test('a strip says which question it means where another board has one of its number that waits', async () => {
+test('a strip says which question it means where another board has one of its number', async () => {
   const [mine, other] = [question(), question({ key: 'other:w#Q1', board: 'other:w', title: 'Which gate?' })];
   const nameWith = async (...rows: Question[]) => (await stripsOf([], rows)).name(mine);
   assert.equal(await nameWith(mine, other), 'Q1 Which red?');
   assert.equal(await nameWith(mine, { ...other, id: 'Q2' }), 'Q1');
-  assert.equal(await nameWith(mine, { ...other, waits: false }), 'Q1');
+  assert.equal(await nameWith(mine, { ...other, waits: false }), 'Q1 Which red?');
 });
 
 test('an answer that did not arrive, or may not have, keeps its strip until he looks at it; one that did has none', async () => {
