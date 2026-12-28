@@ -53,6 +53,6 @@ test('the pane gets the pictures of a question and no other file of it', async t
   );
   const asked = question({ files: [plan, look, broken, huge, lost] });
   assert.deepEqual(Buffer.from(await pictureOf(asked, 1)), png);
-  for (const index of [0, 3, 4, 5]) await assert.rejects(pictureOf(asked, index), /No such picture/);
-  await assert.rejects(pictureOf(undefined, 1), /No such picture/);
+  for (const index of [0, 3, 4, 5]) await assert.rejects(pictureOf(asked, index), /question/);
+  await assert.rejects(pictureOf(undefined, 1), /question/);
 });
