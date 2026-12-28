@@ -16,19 +16,10 @@
                                card's `## Question`, `## Premises tried` and `## Facts`, every question he answered in
                                Progress in this repository, the plugin's OUTCOMES.md and PROTOCOL.md, and the project's
                                accepted ADRs; exit 2 when the card has no question
-  council.py guard             a host hook: one tool call as JSON on stdin; in a project that adopted the council
-                               workflow (`docs/council/README.md`), exit 2 refuses a question to him through
-                               `paseo-progress question ask`, the Progress question tool or the Progress tool's
-                               `question ask` arguments unless its background
-                               carries `Council: docs/council/<slug>.md` (read from the split-root state checkout
-                               `docs/council/.spacedock-state/` when not beside the page) naming a finished card whose `verdict:`
-                               and tally both say `his`, or whose `verdict: unavailable` gives a reason under
-                               `## Ruling`, or `His: <PROTOCOL item>` naming H1 to H5, 3, 4, 5, 8 or 11
 """
 import hashlib
 import json
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -204,68 +195,6 @@ def tally(text, cost="standard"):
     return f"{verdict} {best}" + (f": {detail}" if detail else ""), ""
 
 
-QUESTION_TOOL = "mcp__paseo__progress_question_ask"
-PROGRESS_TOOL = "mcp__paseo__paseo_progress"
-COUNCIL_REF = re.compile(r"(?<![\w-])Council:[ \t]*`?(docs/council/[\w-]+\.md)(?![\w.])`?")
-HIS_REF = re.compile(rf"(?<![\w-])His:[ \t]*{ITEM}")
-ASK = re.compile(r"(?:^|[;&|(\n])[ \t]*(?:[\w]+=\S*[ \t]+)*(?:\S*/)?(?:paseo-progress|\$\{?\w+\}?)[ \t]+question[ \t]+ask\b")
-
-
-def background(call):
-    """The background of a question to him in this tool call; None when the call asks him nothing."""
-    tool, given = call.get("tool_name", ""), call.get("tool_input") or {}
-    if tool == QUESTION_TOOL:
-        return str(given.get("background") or "")
-    if tool == PROGRESS_TOOL:
-        args = given.get("args")
-        if not isinstance(args, list) or [str(a) for a in args[:2]] != ["question", "ask"] or "--help" in args:
-            return None
-        return option_value([str(a) for a in args], "--background")
-    command = given.get("command") if tool == "Bash" else None
-    if not isinstance(command, str):
-        return None
-    flat = command.replace("\\\n", " ")
-    if not ASK.search(re.sub(r"[\"']", "", flat)) or re.search(r"(?:^|\s)(?:--help|-h)(?:\s|$)", flat):
-        return None
-    try:
-        words = shlex.split(flat, comments=True)
-    except ValueError:
-        return ""
-    return option_value(words, "--background")
-
-
-def option_value(words, flag):
-    for i, word in enumerate(words):
-        if word == flag and i + 1 < len(words):
-            return words[i + 1]
-        if word.startswith(flag + "="):
-            return word.split("=", 1)[1]
-    return ""
-
-
-def card_hands_back(card):
-    """'' when the card is a finished council that hands the question to him; otherwise why not."""
-    try:
-        body = card.read_text()
-    except (OSError, UnicodeDecodeError) as error:
-        return f"cannot read the card ({type(error).__name__})"
-    try:
-        cost = project_cost(project_root(card))
-    except (OSError, ValueError) as error:
-        return str(error)
-    f = fields(body)
-    if f.get("status") != "done":
-        return "the council is not finished (`status: done`)"
-    if f.get("verdict") == "unavailable":
-        return "" if section(body, "Ruling").strip() else "`verdict: unavailable` with no reason under `## Ruling`"
-    result, why = tally(body, cost)
-    if not result:
-        return why
-    if f.get("verdict") != "his" or not result.startswith("his "):
-        return f"its tally is `{result}` and its `verdict:` is `{f.get('verdict')}`; both must say his"
-    return ""
-
-
 PREMISE = re.compile(r"^[ \t]*((`|~)\2{2,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
 
 
@@ -401,53 +330,9 @@ def brief(card):
     return "\n\n".join(parts) + "\n"
 
 
-def find_card(cwd, root, ref):
-    """The card a reference names: the split-root state checkout first, in this checkout and then in the main
-    checkout (a linked worktree has no state clone of its own), then beside the page."""
-    common = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            capture_output=True, text=True)
-    main_root = Path(common.stdout.strip()).parent if common.returncode == 0 else root
-    given = Path(ref)
-    for base in (root, main_root):
-        state = base / given.parent / ".spacedock-state" / given.name
-        if state.is_file():
-            return state
-    return root / given
-
-
-def guard(call):
-    text = background(call)
-    if text is None:
-        return 0, ""
-    cwd = Path(call.get("cwd") or ".").resolve()
-    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    root = Path(top.stdout.strip()) if top.returncode == 0 else cwd
-    if not (root / "docs/council/README.md").is_file():
-        return 0, ""
-    if HIS_REF.search(text):
-        return 0, ""
-    ref = COUNCIL_REF.search(text)
-    if ref:
-        why = card_hands_back(find_card(cwd, root, ref.group(1)))
-        if not why:
-            return 0, ""
-        return 2, f"{ref.group(1)}: {why}. A ruled question is not asked: act on its choice (delegated-engineering:council)."
-    return 2, ("A question to him first goes through the council (delegated-engineering:council). Put "
-               "`Council: docs/council/<slug>.md` (a finished card that tallies `his`) in its background, or "
-               "`His: <PROTOCOL item>` (H1 to H5, 3, 4, 5, 8 or 11) when PROTOCOL keeps it his.")
-
-
 def main(argv):
-    if argv[1:] == ["guard"]:
-        try:
-            code, why = guard(json.load(sys.stdin))
-        except Exception as error:  # a guard that crashes shut would refuse every question, so it passes and says so
-            print(f"council.py guard could not judge this call ({type(error).__name__}: {error}); it was let through",
-                  file=sys.stderr)
-            return 0
-        if why:
-            print(why, file=sys.stderr)
-        return code
+    if argv[1:] == ["guard"]:  # hooks loaded from an older version still call this; exit 2 would refuse their call
+        return 0
     if len(argv) != 3 or argv[1] not in ("classify", "tally", "brief", "facts"):
         print(__doc__.strip())
         return 2

@@ -58,16 +58,15 @@ Holds:
 - Concurrent additions retain both lines, the next conversation receives the pending notices, and the linked worktree reads and can undo the latest addition (`test_concurrent_additions_notice_and_one_undo_shared_by_worktrees`).
 
 ### `council.py`: the council's fixed rules
-Subcommands `classify <card>`, `facts <card>`, `brief <card>`, `tally <card>`, `guard`. Called by the council workflow and one hook.
+Subcommands `classify <card>`, `facts <card>`, `brief <card>`, `tally <card>`. Called by the council workflow.
 
 Holds:
 - `classify` prints `complex` when `risk` is yes, `places` is 2 or more, `undo` is hard or `options` is 3 or more; else `simple`; exit 2 on a missing or unreadable field (`test_each_criterion_makes_it_complex`, `test_simple_when_none_holds`, `test_missing_unreadable_or_impossible_field`).
-- `classify` and `tally` use the shared dispatch resolver to read `MODELS.md` by column heading. At standard cost simple and complex questions use the special simple and special complex rows. At low cost simple stays special simple and complex uses special medium. Each seat line ends with the mode, `auto` (`test_auto_seats`). Classification, tally and guard read the settings of the project containing the resolved card, including a linked worktree or the main checkout's split state, and refuse an invalid cost (`test_cost_follows_the_card_for_both_rows_and_guard`). Replacements use the other row at its current reasoning (`test_replacement_uses_the_other_rows_current_cell`). A repeated level row or a missing family fails (`test_columns_are_bound_by_heading_not_position`, `test_a_level_row_that_appears_twice_fails`, `test_a_missing_or_unknown_family_heading_fails`).
+- `classify` and `tally` use the shared dispatch resolver to read `MODELS.md` by column heading. At standard cost simple and complex questions use the special simple and special complex rows. At low cost simple stays special simple and complex uses special medium. Each seat line ends with the mode, `auto` (`test_auto_seats`). Classification and tally read the settings of the project containing the resolved card, including a linked worktree or the main checkout's split state, and refuse an invalid cost (`test_cost_follows_the_card_for_both_rows`). Replacements use the other row at its current reasoning (`test_replacement_uses_the_other_rows_current_cell`). A repeated level row or a missing family fails (`test_columns_are_bound_by_heading_not_position`, `test_a_level_row_that_appears_twice_fails`, `test_a_missing_or_unknown_family_heading_fails`).
 - `tally`: two votes on one option rule it; any `his <PROTOCOL item>` hands it to the Captain with the most recommended option; all different goes to him; a seat recorded `out — <why>` does not vote; fewer than two votes is refused with exit 2 (`test_two_agree`, `test_any_his_wins_and_carries_a_recommendation`, `test_two_votes_that_differ_go_to_him`, `test_a_seat_recorded_out_leaves_two_votes_that_rule`, `test_fewer_than_two_votes_is_refused`).
 - A replacement line `- <model> (<reasoning>) for <out model>: ...` takes an out seat's place only when that seat is recorded out and not already filled, the model is not already sitting, is of another family than the out seat and sits in the other level row at that row's reasoning; votes must come from at least two families; a malformed `## Members` bullet is refused with its line (`test_replacement_must_be_a_distinct_model_from_another_family_in_the_other_row`, `test_replacement_needs_an_out_seat_that_has_not_already_been_filled`, `test_review_round_one_requires_two_families_to_cast_votes`, `test_review_round_one_an_out_replacement_leaves_the_seat_open`, `test_review_round_one_rejects_malformed_members_and_names_the_line`).
 - A key seat is one `- key <agent type>: <option> — <reason>` line under `## Members` (`-` also reads as the separator). It does not vote: it neither breaks a tie nor supplies a missing vote (cases "does not break a tie" and "does not supply missing votes"). A key seat that agrees leaves the result (case "agreement"); one that answers another option than the result turns it into `his` with its reason (cases "dissent", "dissent compared with the tie recommendation", "dissent on existing hand-back"); one that names `his <PROTOCOL item>` turns it into `his` even when it agrees (case "protocol hand-back even on agreement"); `out — <why>` leaves the result and adds a note (cases "out", "ASCII separator when out"). Two key-seat lines are refused, as is an option not on the card, a PROTOCOL item outside the list or a line with no reason, all with exit 2 (cases "duplicate", "unknown option", "unknown protocol item", "missing reason"). All cases are in `test_key_seat_at_the_tally_cli`.
 - `facts` exits 1 when a premise now prints something else (`test_a_premise_that_prints_otherwise_now_is_contradicted`); a premise block without a `$ ` command exits 2 (`test_a_premise_block_without_a_command_is_refused`).
-- `guard` exits 2 on a question to the Captain through `paseo-progress question ask` or the two Paseo Progress tools unless it cites a finished council card whose verdict hands it back, or a `His:` line naming H1 to H5, 3, 4, 5, 8 or 11; a project without `docs/council/README.md` is not touched (`test_protocol_items`, `test_bare_questions_are_refused_in_every_shape`, `test_his_card_in_the_background_passes`, `test_ruled_open_stub_or_missing_card_is_refused`, `test_project_without_council_is_not_touched`, `test_hook_matcher_names_all_three_paths`).
 
 ### `scope_check.py`: a task states its contract before it is built
 `check <card>` (also the bare form), `guard`, `audit [<root>]`. Called by the dev `scope` stage.
@@ -166,12 +165,11 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 The session-start learning check reports missing learning evidence. Proposal decisions run through `de learn next`.
 
-`hooks/hooks.json` registers eight commands with `CLAUDE_PLUGIN_ROOT` set.
+`hooks/hooks.json` registers seven commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
-| PreToolUse | `Bash\|mcp__paseo__progress_question_ask\|mcp__paseo__paseo_progress` | `scripts/council.py guard` |
 | SessionStart | all | `scripts/learn.py check --hook` and `scripts/practice.py start` |
 | UserPromptSubmit | all | `scripts/practice.py submit` |
 | SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
@@ -182,7 +180,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 ## Who calls whom
 
 - Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`, `flow route`, `design story`, `design draw`, `design look`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
-- Hooks run only `scripts/learn.py`, `scripts/council.py` and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
+- Hooks run only `scripts/learn.py` and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn` and `past_failures`; `past_failures.py` imports `learn` and `deferred`; `learn.py` imports `bin/de_pages.py` for the settings file; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py`, `past_failures.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py` and call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`).
 - `sync.py` also runs `paseo-progress`.
 - `de eval run <case> --arm <arm> [--arm <arm> ...]` calls the case's setup with bash, `de dispatch model` for default first-officer seats, and `paseo provider models` plus `paseo run` for overrides and launches. Arms are `normal` or `low`, optionally `,fo=<model>-<reasoning>`; the Claude aliases `sonnet`, `opus`, and `haiku` resolve to the latest numbered listed model. It writes `run.json`, `case/`, and per-arm `project/`, `brief.md`, and `ledger.jsonl` in a new run folder. Exit 0 means launches succeeded; exit 2 means input, listing, setup or launch failed, possibly leaving a partial run.
@@ -194,7 +192,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 Run from the repository root. Each command runs a program or tests and passes on exit status 0. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
 1. `python3 -B -m unittest scripts.test_close_cleanup -k test_a_task_still_before_learn_keeps_everything -k test_a_branch_another_open_task_names_is_kept_and_named -k test_the_remote_is_never_written_in_either_mode -k test_the_trunk_is_never_removed -k test_agents_of_the_task_are_named_and_never_archived` prints `Ran 5 tests`, `OK`.
-2. `python3 -B -m unittest scripts.test_council -k test_fewer_than_two_votes_is_refused -k test_any_his_wins_and_carries_a_recommendation -k test_hook_matcher_names_all_three_paths` prints `Ran 3 tests`, `OK`.
+2. `python3 -B -m unittest scripts.test_council -k test_fewer_than_two_votes_is_refused -k test_any_his_wins_and_carries_a_recommendation` prints `Ran 2 tests`, `OK`.
 3. `python3 -B -m unittest scripts.test_scope_check.Check.test_each_neighbouring_pair_needs_its_contract scripts.test_scope_check.Guard.test_a_failing_dev_card_is_refused_with_what_is_missing scripts.test_steps_check.Check.test_ran_none_is_read_as_not_run` prints `Ran 3 tests`, `OK`.
 4. `python3 -B -m unittest scripts.test_learn -k test_what_cannot_be_read_is_unknown -k test_an_edit_that_sets_the_last_stage_is_refused -k test_a_subject_or_report_is_not_close_proof` prints `Ran 3 tests`, `OK`.
 5. `python3 -B -m unittest scripts.test_decision_ledger` prints `Ran 50 tests`, `OK`.
@@ -203,4 +201,4 @@ Run from the repository root. Each command runs a program or tests and passes on
 8. `bash scripts/private-markers.sh` exits 0 on a clean tree and prints nothing. It proves only the clean case.
 9. `python3 -B -m unittest discover -s scripts -p 'test_*.py'` exits 0: the whole suite, as `.github/workflows/ci.yml` runs it.
 
-What no check covers: the count and content of the hook commands in `hooks/hooks.json` and that `scope_check.py guard` is not among them (only `test_hook_matcher_names_all_three_paths` reads the file for the council matcher); the call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.
+What no check covers: the count and content of the hook commands in `hooks/hooks.json` and that `scope_check.py guard` is not among them; the call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.
