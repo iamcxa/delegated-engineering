@@ -29,14 +29,17 @@ export function reachOf(question: Question, given: Given | undefined, there: boo
 export const reachIn = ({ boards }: Work, question: Question, given?: Given) =>
   reachOf(question, given, hasReader(boards.people, question, given?.to));
 
-export const isUnknown = (reach: Reach) => reach === 'taking' || reach === 'unheard';
+export type Noted = 'taking' | 'unheard';
+export const isUnknown = (reach: Reach): reach is Noted => reach === 'taking' || reach === 'unheard';
+// Whether nothing went wrong with it so far.
+export const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
 export const isAnswered = (reach: Reach) => reach !== 'open' && reach !== 'failed';
 // Whether a question's pop-up is about his answer: he can give one, or one from here is on its way. `going`: it stands
 // among those he goes through now, so how far his answer got comes before the record of it.
 export const isOpen = ({ waits, answer }: Question, reach: Reach, going: boolean) =>
   waits || (isAnswered(reach) && (going || !answer));
 
-const onItsWay: Reach[] = ['taking', 'held', 'sent'];
+const onItsWay: Reach[] = ['held', 'sent'];
 // What a waiting step's agent has to go on with: the first of its questions, once he has answered every one of them.
 export const takenUp = <Row extends { reach: Reach }>(state: Step['state'], asked: Row[]): Row | undefined =>
   state === 'waiting' && asked.every(({ reach }) => onItsWay.includes(reach)) ? asked[0] : undefined;

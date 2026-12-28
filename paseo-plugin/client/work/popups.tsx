@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
-import { Modal } from '@getpaseo/plugin/client/ui';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Icon, Modal } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { AskedListView } from './asked.tsx';
@@ -8,19 +8,19 @@ import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
 import { FrameProvider } from './frame.tsx';
 import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
-import { askedName, everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts';
+import { askedName, everyUnit, nameOf, placed, stepAt } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
-import { ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { Press, ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
-import { isOpen } from './reach.ts';
+import { isAnswered, isMoving, isOpen } from './reach.ts';
 import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
 import { KeptProvider, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
-import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
-import { AnsweredView, WaitingView } from './waiting.tsx';
+import { AsksView, RoundCarrier, useAsked, useRound } from './waiting-list.tsx';
+import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import { WorkView } from './work-view.tsx';
 
@@ -36,7 +36,7 @@ function useFound() {
     // An answer he gives while this stands open shows how far it got, not the record of it.
     question: (old: Question) => {
       const row = asItIs(work, old);
-      const turn = turnIn(round, row.key, () => false);
+      const turn = turnIn(round, row.key, other => isAnswered(reachOf(other).reach));
       return { row, turn, open: isOpen(row, reachOf(row).reach, !!turn) };
     },
   };
@@ -48,17 +48,16 @@ type Names = { head: string; name: string };
 function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
-  const { own } = useRound();
   const { of } = useFollowing();
+  const { noted, told } = useAsked();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
     const { row, turn, open } = found.question(question);
     const name = askedName(row);
-    if (!open) return { head: `${say('asked')} · ${row.id}`, name };
-    if (!turn) return { head: say('waiting'), name };
-    if (turn.part === 'gone') return { head: `${say('waiting')} · ${say('askedGone')}`, name };
-    const word = say(turn.part === 'own' ? 'waiting' : 'elsewhere');
-    return { head: `${word} · ${say('turnOf', { id: row.id, all: turn.rows.length })}`, name };
+    if (!open || !row.waits || told.has(row.key) || noted.has(row.key))
+      return { head: `${say('asked')} · ${row.id}`, name };
+    const all = turn?.rows.length ?? 0;
+    return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name };
   };
   return (pop: Pop): Names | undefined => {
     switch (pop.kind) {
@@ -70,8 +69,10 @@ function useNames() {
       }
       case 'work': {
         const unit = found.unit(pop.id);
-        const holder = unit && (whoOf(work, unit.row.by) ?? say('holderNone'));
-        return unit && { head: `${say('piece')} · ${holder}`, name: nameOf(unit.row) };
+        if (!unit) return undefined;
+        // A step on a shared board has a number he knows it by; a whole purpose has none.
+        const head = unit.kind === 'lone' ? `${say('piece')} · ${unit.row.id}` : say('piece');
+        return { head, name: nameOf(unit.row) };
       }
       case 'steps':
         return found.unit(pop.id) && alone(say('stepsEvery'));
@@ -85,7 +86,7 @@ function useNames() {
       case 'file':
         return { head: say('file'), name: pop.name };
       case 'asks':
-        return { head: `${say('waiting')} · ${say('questionCount', { count: own.length })}`, name: say('asksTitle') };
+        return { head: say('waiting'), name: say('asksTitle') };
       default:
         return alone(say(plain[pop.kind]));
     }
@@ -94,7 +95,6 @@ function useNames() {
 const plain = {
   activity: 'activity',
   activities: 'activity',
-  answered: 'waiting',
   asked: 'asked',
   map: 'map',
   off: 'off',
@@ -103,8 +103,20 @@ const plain = {
   works: 'progress',
 } as const;
 
+// Once he looks at an answer that did not arrive, or may not have, no strip has to say so.
+function useSeen(question: Question) {
+  const { lostOf, see } = useAnswering();
+  const { given } = useReach()(question);
+  const missed = lostOf(question) || (!!given && !isMoving(given));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it is said once, when that is so
+  useEffect(() => {
+    if (missed) see(question);
+  }, [missed]);
+}
+
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
   const { row, turn, open } = useFound().question(question);
+  useSeen(row);
   return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 
@@ -141,7 +153,6 @@ function View({ pop }: { pop: Pop }) {
 }
 const lists = {
   activities: ActivitiesView,
-  answered: AnsweredView,
   asked: AskedListView,
   asks: AsksView,
   map: MapView,
@@ -160,7 +171,7 @@ function useCarried() {
   const following = useFollowing();
   const round = useRound();
   return (inner: ReactNode) => (
-    <ScreenProvider value={{ ...screen, wide: true }}>
+    <ScreenProvider value={{ ...screen, wide: true, popped: true }}>
       <AnsweringCarrier value={answering}>
         <FollowingCarrier value={following}>
           <RoundCarrier value={round}>
@@ -172,8 +183,29 @@ function useCarried() {
   );
 }
 
+// The way back, in the bar of the pop-up. It has no look of its own for the focus: the browser draws a ring there only
+// for who goes by the keyboard.
+function BackArrow({ name, go }: { name: string; go: () => void }) {
+  const { colors, say } = useScreen();
+  return (
+    <Press
+      testID="work-back"
+      label={say('backTo', { name })}
+      reach={6}
+      onPress={go}
+      hover={colors.surface2}
+      style={{
+        ...({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' } as const),
+        ...{ marginLeft: -8, borderRadius: 8 },
+      }}
+    >
+      <Icon name="ArrowLeft" size={18} color={colors.foreground} />
+    </Press>
+  );
+}
+
 const flush = { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, gap: 0, flexShrink: 1, minHeight: 0 } as const;
-// One pop-up over the whole window. A new one takes the place of the one before it, with the way back as its first line.
+// One pop-up over the whole window. A new one takes the place of the one before it, with the way back in its bar.
 export function PopUp({
   stack,
   turnTo,
@@ -191,6 +223,10 @@ export function PopUp({
   const entry = stack.at(-1);
   const before = stack.at(-2);
   const names = entry && namesOf(entry.pop);
+  const stood = useRef(false);
+  useEffect(() => {
+    stood.current = !!entry;
+  });
   // What he opened is no longer in the records: close it, or a pop-up would come up by itself when it returns.
   const lost = !!entry && !names;
   useEffect(() => {
@@ -198,13 +234,13 @@ export function PopUp({
   }, [lost, open]);
   if (!entry || !names) return null;
   const { pop } = entry;
-  const way = before && { name: namesOf(before.pop)?.name ?? '', go: back };
+  const arrow = before && carried(<BackArrow name={namesOf(before.pop)?.name ?? ''} go={back} />);
   return (
-    <Modal title={names.head} open onOpenChange={next => next || open(null)}>
+    <Modal title={names.head} icon={arrow} open onOpenChange={next => next || open(null)}>
       <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
         {carried(
           <KeptProvider value={{ kept: entry.kept, keep }}>
-            <FrameProvider value={{ back: way, turnTo }}>
+            <FrameProvider value={{ turnTo, at: pop.kind, stood }}>
               <View key={keyOf(pop)} pop={pop} />
             </FrameProvider>
           </KeptProvider>,

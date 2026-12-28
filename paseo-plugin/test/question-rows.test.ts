@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
+import * as reaches from '../client/work/reach.ts';
+import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
+import * as whose from '../client/work/whose.ts';
+import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, question, workOf } from './work-harness.ts';
+import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
 type Props = { testID?: string; children?: unknown; foot?: unknown; label?: string };
 type Node = { type: unknown; props: Props };
@@ -24,13 +28,19 @@ const row = question({ id: 'Q41', key: 'shed#Q41' });
 const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, title: 'Which nail?' });
 const nothing = () => null;
 
-async function rowsOf(questions: Question[], place: Place = { kind: 'all', missing: false }) {
+type Stands = { reach: reaches.Reach; given?: Given };
+const everywhere: Place = { kind: 'all', missing: false };
+async function rowsOf(questions: Question[], place = everywhere, stands: Stands = { reach: 'open' }) {
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   const work = workOf({ questions, people });
   const shared = {
-    react: { createContext: () => ({}), useContext: () => ({ own: questions, others: [], gone: [], sent: [] }) },
+    react: {
+      createContext: () => ({}),
+      useContext: () => ({ waits: questions, elsewhere: [], idle: [], gone: [], sent: [] }),
+    },
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View' },
+    '@getpaseo/plugin/client/ui': { Icon: nothing },
     '@getpaseo/plugin/client': { useRpc: nothing },
     '@tanstack/react-query': { useQuery: () => ({ data: { rows: questions } }) },
     './parts.tsx': {
@@ -38,16 +48,18 @@ async function rowsOf(questions: Question[], place: Place = { kind: 'all', missi
       useScreen: () => ({ colors: {}, say, work, place, wide: true }),
     },
     './model.ts': model,
-    './reach.ts': { isAnswered: () => false },
+    './reach.ts': reaches,
+    './view.ts': view,
+    './whose.ts': whose,
     './answering.tsx': {
-      useReach: () => () => ({}),
+      useReach: () => () => stands,
       useOwnWords: () => nothing,
-      useAnswering: () => ({ draftOf: () => '', pickOf: () => '' }),
+      useAnswering: () => ({ draftOf: () => '', pickOf: () => '', lostOf: () => false }),
     },
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
     './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, useTurnTo: nothing },
     './writing.tsx': { Button: 'Button' },
-    './undo.tsx': { Undo: nothing },
+    './strips.tsx': { useWays: () => [] },
     './stack.tsx': { useLeft: nothing },
   };
   const rows = { ...shared, './rows.tsx': await compiled('rows.tsx', shared) };
@@ -57,14 +69,15 @@ async function rowsOf(questions: Question[], place: Place = { kind: 'all', missi
     ...(await compiled('question.tsx', { ...rows, './waiting-list.tsx': waiting })),
     ...(await compiled('earlier.tsx', rows)),
   } as Record<string, (props: object) => unknown>;
-  return (view: string, props: object = {}) => read(views[view](props));
+  const shown = (view: string, props: object = {}) => read(views[view](props));
+  return Object.assign(shown, { asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
 }
 
 test('a waiting question stands by its own number alone, on the page and in the list of all, whose button names it', async () => {
   const shown = await rowsOf([row, twin]);
-  const painter = ['Q41', 'Which red?', 'waited hours 1', ' · ', 'askedByName painter'];
+  const painter = ['Q41', 'Which red?', 'askedByName painter', ' · ', 'waited hours 1'];
   assert.deepEqual(shown('WaitingRow', { question: row }), painter);
-  const all = [...painter, 'Q41', 'Which nail?', 'waited hours 1', ' · ', 'askedByName joiner'];
+  const all = [...painter, 'Q41', 'Which nail?', 'askedByName joiner', ' · ', 'waited hours 1'];
   assert.deepEqual(shown('AsksView'), [...all, 'startAt Q41']);
 });
 
@@ -83,4 +96,30 @@ test('the question it was talked about in before stands by its number too', asyn
   const shown = await rowsOf([found]);
   const later = question({ id: 'Q42', key: 'shed#Q42', earlier: found.key });
   assert.deepEqual(shown('Earlier', { question: later }), ['Q41', 'earlier Which red?', 'youSaid Dark']);
+});
+
+test('until the host has his answer, its question neither waits for him nor is answered, and says how that stands', async () => {
+  const work = workOf({
+    purposes: [purposeOf('shed', [stepOf('waiting', { questions: [row.key] })])],
+    questions: [row],
+  });
+  const stateWith = async (reach: reaches.Reach) => {
+    const shown = await rowsOf([row], everywhere, { reach });
+    const [{ state }] = view.piecesOf(work, everywhere, shown.asked());
+    return [state, shown('WaitingRow', { question: row }).includes(reach)];
+  };
+  assert.deepEqual(await stateWith('taking'), ['noting', true]);
+  assert.deepEqual(await stateWith('unheard'), ['noting', true]);
+  assert.deepEqual([(await stateWith('open'))[0], (await stateWith('sent'))[0]], ['his', 'told']);
+});
+
+test('a question whose answer did not arrive says so in its row, also beside an answer that came on record', async () => {
+  const answer = { choice: null, words: 'Dark', by: agent, at: at(5) };
+  for (const [reach, question, missed] of [
+    ['failed', row, 'missedRow'],
+    ['before', { ...row, waits: false, answer }, 'otherNotSent'],
+  ] as const) {
+    const shown = await rowsOf([question], everywhere, { reach });
+    assert.ok(shown('AskedRow', { question }).includes(missed), reach);
+  }
 });

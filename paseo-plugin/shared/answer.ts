@@ -1,6 +1,8 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
+// How long he can take back what he sent, before it goes out.
+export const holdFor = 5_000;
 export const answerStates = ['held', 'sending', 'sent', 'gone', 'closed', 'failed'] as const;
 // What he pressed or wrote, exactly. Progress holds what the asking agent noted, and agents reword it.
 export const given = z.object({
@@ -38,10 +40,14 @@ export type AnswerTarget = z.infer<typeof answerTarget>;
 
 // `drafts`: what he wrote, by the `boxOf` a question, and the letter of the option he chose, by `optionOf` that box;
 // neither is sent yet.
-const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()) });
+// `now`: the host's clock, which `due` is told by; that of the screen may be another.
+const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()), now: z.number() });
 // A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
 export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
 export const optionOf = (box: string) => `${box} option`;
+// One of the answers that stood for a box, by the press it came from; two of them may have the same time. Older ones kept
+// no press.
+export const idIn = (box: string, { press, at }: Pick<Given, 'press' | 'at'>) => `${box} ${press ?? at}`;
 export type Kept = z.infer<typeof kept>;
 
 // The screen names the question and what he pressed or wrote; the server reads the rest from the board itself.
@@ -49,28 +55,30 @@ export type Kept = z.infer<typeof kept>;
 const written = z.string().regex(/\S/);
 const answer = z.union([z.object({ choice: z.string(), words: written.optional() }), z.object({ words: written })]);
 export type Said = z.infer<typeof answer>;
+const pressed = z.object({
+  workspaceId: z.string(),
+  key: z.string(),
+  asked: z.string(),
+  answer,
+  to: z.string().nullable(),
+  press: z.string(),
+});
+export type PressedOn = z.infer<typeof pressed>;
 export const giveAnswer = defineRpc({
   name: 'work.answer.give',
-  input: z.object({
-    workspaceId: z.string(),
-    key: z.string(),
-    asked: z.string(),
-    answer,
-    to: z.string().nullable(),
-    press: z.string(),
-  }),
+  input: pressed,
   // `refused`: another answer to it is on its way, and this one is his draft.
   output: kept.extend({ refused: z.boolean() }),
 });
 // Asked when a press got no reply. `refused`: the host does not have it, and will not take it any more.
 export const lookForAnswer = defineRpc({
   name: 'work.answer.look',
-  input: z.object({ press: z.string() }),
+  input: pressed,
   output: kept.extend({ refused: z.boolean() }),
 });
 export const takeAnswerBack = defineRpc({
   name: 'work.answer.take-back',
-  input: z.object({ box: z.string() }),
+  input: z.object({ id: z.string() }),
   output: kept,
 });
 export const draftAnswer = defineRpc({

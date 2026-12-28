@@ -11,13 +11,15 @@ import {
   type FollowUp,
   type Threads,
 } from '../../shared/follow-up.ts';
-import { usePresses, useTyped, type Box, type Pressed } from './answering.tsx';
+import { leftBy, usePresses, useTyped, type Box, type Pressed } from './answering.tsx';
 import { useAway } from './parts.tsx';
 
 export type On = Pick<Followed, 'kind' | 'key' | 'agent'>;
 type Asking = { said: string; at: string };
 type Following = {
   of: (key: string) => FollowUp[];
+  // How long until he can no longer take it back, in milliseconds.
+  leftOf: (row: FollowUp) => number;
   draftOf: (key: string) => string;
   // What he just sent, until it is known whether the host has it.
   askingOf: (key: string) => (Asking & Pressed) | undefined;
@@ -25,7 +27,7 @@ type Following = {
   lostOf: (key: string) => boolean;
   unsavedOf: (key: string) => boolean;
   ask: (on: On, said: string) => void;
-  takeBack: (key: string) => void;
+  takeBack: (id: string) => void;
   boxOf: (key: string) => Box;
 };
 const FollowingContext = createContext<Following | null>(null);
@@ -78,6 +80,7 @@ export function FollowingProvider({
   const { goingOf, lostOf, press } = usePresses<Asking, Threads>(query.data, standing);
   const following: Following = {
     of: key => query.data?.rows.filter(row => row.key === key) ?? [],
+    leftOf: ({ sent }) => leftBy(Date.parse(sent), query.data?.now, query.dataUpdatedAt),
     draftOf: of,
     askingOf: goingOf,
     lostOf,
@@ -95,9 +98,9 @@ export function FollowingProvider({
         },
       );
     },
-    takeBack: key => {
+    takeBack: id => {
       flush();
-      void backCall({ workspaceId, key }).then(take, () => query.refetch());
+      void backCall({ workspaceId, id }).then(take, () => query.refetch());
     },
     boxOf,
   };

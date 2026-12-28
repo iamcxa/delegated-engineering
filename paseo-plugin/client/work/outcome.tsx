@@ -64,7 +64,7 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
         </FootBar>
       }
     >
-      <Fact label={say('goal')}>{say('goalMissing')}</Fact>
+      <Fact label={say('reached')}>{say('reachedUnknown')}</Fact>
       <Fact label={say('whyTitle')}>
         <Why why={outcome.why ?? bets.find(bet => bet.why)?.why ?? null} />
       </Fact>

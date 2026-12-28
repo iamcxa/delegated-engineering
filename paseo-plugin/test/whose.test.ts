@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf } from '../client/work/open-agent-tab.ts';
-import { asItIs, inOrder, isGone, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
+import { asItIs, inOrder, isGone, nextIn, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -108,27 +108,57 @@ test('the waiting question that holds most steps up stands first, then the oldes
   );
 });
 
-test('going through the questions meets each once, passes those he answered, and ends in none', () => {
-  const rows = ['a', 'b', 'c', 'd', 'e'].map(id => wait(id, { asked: at(0), by: id === 'e' ? null : agent }));
-  const work = workOf({ people: { [agent]: { name: null, seat: null } }, questions: rows });
-  const keyOf = (id: string) => rows.find(row => row.id === id)?.key ?? '';
-  const round = roundOf(work, rows, new Set([keyOf('d')]), row => row.id !== 'c');
-  const ids = (part: Question[]) => part.map(row => row.id);
-  assert.deepEqual(
-    [ids(round.own), ids(round.others), ids(round.gone), ids(round.sent)],
-    [['a', 'b'], ['c'], ['e'], ['d']],
+test('one whose asker is gone since the pop-up opened does not come next', () => {
+  const [first, second] = ['a', 'b'].map(id => wait(id, { asked: at(0) }));
+  const roundIn = (questions: Question[]) =>
+    roundOf(workOf({ people: { [agent]: { name: null, seat: null } }, questions }), questions, new Set(), () => true);
+  const live = roundIn([first, { ...second, by: null }]);
+  assert.equal(nextIn(roundIn([first, second]), first.key, () => false)?.key, second.key);
+  assert.equal(
+    nextIn({ ...roundIn([first, second]), live }, first.key, () => false),
+    undefined,
   );
+});
+
+test('going through the questions meets each once, passes those he answered, and ends in none', () => {
+  const day = 24 * 60;
+  const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map(id =>
+    wait(id, { asked: at(0), by: id === 'e' ? null : agent, holds: id === 'f' ? [] : null }),
+  );
+  const people = { [agent]: { name: null, seat: null } };
+  const work = workOf({ people, questions: rows }, { at: at(day * 2) });
+  const keyOf = (id: string) => rows.find(row => row.id === id)?.key ?? '';
+  const sent = new Set([keyOf('d')]);
+  const parts = (alone?: boolean) => {
+    const { waits, elsewhere, idle, gone, sent: over } = roundOf(work, rows, sent, row => row.id !== 'c', alone);
+    return [waits, elsewhere, idle, gone, over].map(part => part.map(row => row.id).join(''));
+  };
+  assert.deepEqual(parts(), ['abc', '', 'f', 'e', 'd'], 'those of others are counted with his own');
+  assert.deepEqual(parts(true), ['ab', 'c', 'f', 'e', 'd'], 'one piece of work alone counts its own');
+  const round = roundOf(work, rows, sent, row => row.id !== 'c');
   const answered = new Set<string>();
-  const next = (id: string) => turnIn(round, keyOf(id), row => answered.has(row.id))?.next?.id;
-  assert.equal(next('b'), 'a', 'around to the one he passed');
+  const next = (id: string) => nextIn(round, keyOf(id), row => answered.has(row.id))?.id;
+  assert.equal(next('c'), 'a', 'around to the one he passed');
   answered.add('a');
   assert.equal(next('a'), 'b');
-  assert.equal(next('e'), 'b', 'from one nobody reads to those of the panel');
+  assert.equal(next('e'), 'b', 'from one nobody reads to those that wait');
   answered.add('b');
-  assert.deepEqual([next('a'), next('b'), next('c')], [undefined, undefined, undefined]);
+  assert.deepEqual([next('a'), next('b')], ['c', 'c']);
+  answered.add('c');
+  assert.deepEqual([next('a'), next('b'), next('c')], ['f', 'f', 'f'], 'then the idle one');
+  answered.add('f');
+  assert.deepEqual([next('a'), next('c'), next('f')], [undefined, undefined, undefined]);
+  const place = (id: string) => {
+    const turn = turnIn(round, keyOf(id), row => row.id === 'a');
+    return turn && [turn.part, turn.at, turn.rows.length];
+  };
   assert.deepEqual(
-    [turnIn(round, keyOf('c'), () => false)?.part, turnIn(round, keyOf('c'), () => false)?.at],
-    ['others', 0],
+    [place('c'), place('a')],
+    [
+      ['waits', 1, 2],
+      ['waits', 0, 3],
+    ],
+    'what he answered is not counted',
   );
   assert.equal(
     turnIn(round, 'answered elsewhere', () => false),

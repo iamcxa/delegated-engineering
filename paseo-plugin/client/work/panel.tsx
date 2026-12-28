@@ -17,10 +17,11 @@ import { PopUp } from './popups.tsx';
 import { ProgressCard } from './progress.tsx';
 import { PurposeCard } from './purpose.tsx';
 import { useStack } from './stack.tsx';
+import { Strips } from './strips.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
 import { homeOf, namedOf, placeOf } from './view.ts';
-import { RoundProvider, WaitingCard } from './waiting-list.tsx';
+import { RoundProvider, WaitingCard, useRound } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
@@ -151,26 +152,30 @@ function TalksFilter({ talks, setOff, close }: { talks?: Talks; setOff: SetOff; 
   );
 }
 
-// What waits for him and how far it is, equal and first; then the lists; the map only when nothing is filtered.
+// What waits for him comes first, and with nothing there how far it is; then the lists; the map only when nothing is
+// filtered.
 function Page() {
   const { place, say, wide, work } = useScreen();
   const home = homeOf(place);
+  const calm = !useRound().waits.length;
+  const progress = home ? <PurposeCard purpose={home} first={calm} /> : <ProgressCard first={calm} />;
   return (
     <ScrollView
       testID="work-scroll"
       style={{ flex: 1 }}
       contentContainerStyle={{
-        gap: 12,
+        gap: 28,
         paddingHorizontal: wide ? 28 : 20,
-        paddingTop: wide ? 14 : 12,
-        paddingBottom: 14,
+        paddingTop: wide ? 16 : 12,
+        paddingBottom: 16,
       }}
     >
+      {calm && progress}
       <WaitingCard />
-      {home ? <PurposeCard purpose={home} /> : <ProgressCard />}
+      {!calm && progress}
       <WorkLists />
       {place.kind === 'all' && <MapLine />}
-      <View>
+      <View style={{ marginTop: -12 }}>
         {work.failed.length > 0 && (
           <Words as="small" tone="warning">
             {say('partly', { names: work.failed.join(', ') })}
@@ -286,6 +291,11 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
   const shown = usePlace(workspaceId, work);
   const { place, off, line, count, show } = shown;
   const { stack, open, turnTo, back, keep } = useStack(count);
+  // The conversation may be the one already open, so nothing but this closes the pop-up over it.
+  const goTo = (agentId: string) => {
+    open(null);
+    navigation?.openAgent({ agentId, serverId: host.id });
+  };
   asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
@@ -299,15 +309,16 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
     >
       {screen ? (
         <ScreenProvider value={screen}>
-          <AnsweringProvider
-            hostId={host.id}
-            workspaceId={workspaceId}
-            openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))}
-          >
+          <AnsweringProvider hostId={host.id} workspaceId={workspaceId} openAgent={navigation && goTo}>
             <FollowingProvider hostId={host.id} workspaceId={workspaceId}>
               <RoundProvider still={stack.length > 0}>
                 <FilesProvider>
                   <Pages visit={shown.visit} setOff={shown.filter} close={shown.close} />
+                  {!stack.length && (
+                    <View style={{ paddingHorizontal: wide ? 16 : 12 }}>
+                      <Strips />
+                    </View>
+                  )}
                   <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
                 </FilesProvider>
               </RoundProvider>

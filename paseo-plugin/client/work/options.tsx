@@ -1,12 +1,21 @@
 import { View } from 'react-native';
+import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
+import { inOwnWords } from './model.ts';
 import { Press, Words, faded, his, useScreen } from './parts.tsx';
 import type { Word } from './words.ts';
 
 function Tag({ word }: { word: Word }) {
   const { colors, say } = useScreen();
   return (
-    <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 4, paddingHorizontal: 5 }}>
+    <View
+      style={{
+        borderWidth: 1,
+        borderColor: faded(colors.foregroundMuted, '66'),
+        borderRadius: 4,
+        paddingHorizontal: 5,
+      }}
+    >
       <Words tone="soft" style={{ fontSize: 11, lineHeight: 16 }}>
         {say(word)}
       </Words>
@@ -14,25 +23,57 @@ function Tag({ word }: { word: Word }) {
   );
 }
 
-type Option = Question['options'][number];
-function Choice({ option, on, tag, choose }: { option: Option; on: boolean; tag?: Word; choose?: () => void }) {
+function Letter({ own, text, ink, ground }: { own?: boolean; text: string; ink: string; ground: string }) {
+  const circle = { width: 22, height: 22, marginTop: -1, borderRadius: 11, backgroundColor: ground };
+  return (
+    <View style={{ ...circle, alignItems: 'center', justifyContent: 'center' }}>
+      {own ? (
+        <Icon name="Pencil" size={13} color={ink} />
+      ) : (
+        <Words as="note" bold style={{ color: ink, lineHeight: 22 }}>
+          {text}
+        </Words>
+      )}
+    </View>
+  );
+}
+
+type Option = { letter: string | null; label: string | null; consequence?: string | null };
+function Choice({
+  option: { letter, label, consequence },
+  own,
+  on,
+  tag,
+  choose,
+}: {
+  option: Option;
+  // The last one, for none of the others.
+  own?: boolean;
+  on: boolean;
+  tag?: Word;
+  choose?: () => void;
+}) {
   const { colors } = useScreen();
-  const { letter, label, consequence } = option;
   const line = faded(colors.foregroundMuted, '66');
+  // His colour while he chooses; what he chose waits for nobody.
+  const [fill, onFill] = choose ? [his.fill, his.on] : [colors.foreground, colors.surface0];
+  // The line is drawn inside, so that a thicker one moves nothing.
   const style = {
-    ...({ flexDirection: 'row', gap: 11, paddingVertical: 7, paddingHorizontal: 12 } as const),
-    ...{ borderRadius: 9, borderWidth: 1, borderColor: on ? his.fill : line },
-    backgroundColor: on ? faded(his.fill, '1f') : undefined,
+    ...({ flexDirection: 'row', gap: 12, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 9 } as const),
+    boxShadow: `inset 0 0 0 ${on ? 1.5 : 1}px ${on ? fill : line}`,
+    backgroundColor: on ? faded(fill, choose ? '1f' : '14') : undefined,
   };
-  const circle = { width: 16, height: 16, marginTop: 2, borderRadius: 8 };
   const body = (
     <>
-      <View style={{ ...circle, borderWidth: on ? 5 : 1.5, borderColor: on ? his.fill : colors.foregroundMuted }} />
+      <Letter
+        own={own}
+        text={letter ?? ''}
+        ink={on ? onFill : colors.foreground}
+        ground={on ? fill : colors.surface2}
+      />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 }}>
-          <Words bold style={{ lineHeight: 20 }}>
-            {label}
-          </Words>
+          <Words style={{ lineHeight: 20, fontWeight: own && !on ? '500' : '600' }}>{label}</Words>
           {tag && <Tag word={tag} />}
         </View>
         {consequence && (
@@ -49,7 +90,7 @@ function Choice({ option, on, tag, choose }: { option: Option; on: boolean; tag?
       testID={`work-option-${letter}`}
       checked={on}
       onPress={choose}
-      hover={style.backgroundColor ?? colors.surface2}
+      hover={style.backgroundColor ?? colors.surface1}
       style={style}
     >
       {body}
@@ -57,7 +98,8 @@ function Choice({ option, on, tag, choose }: { option: Option; on: boolean; tag?
   );
 }
 
-// The options as he is shown them, before he answers and after. `choose`: he can still choose; an empty letter undoes it.
+// The options as he is shown them, before he answers and after. `choose`: he can still choose, his own words with them;
+// an empty one undoes it.
 export function Options({
   question: { options, recommend },
   chosen,
@@ -65,25 +107,34 @@ export function Options({
 }: {
   question: Question;
   chosen: string | null;
-  choose?: (letter: string) => void;
+  choose?: (choice: string) => void;
 }) {
+  const { say } = useScreen();
   if (!options.length) return null;
+  const press = (choice: string) => choose && (() => choose(choice === chosen ? '' : choice));
   return (
-    <View accessibilityRole={choose && 'radiogroup'} style={{ gap: 6, marginTop: 14 }}>
+    <View accessibilityRole={choose && 'radiogroup'} style={{ gap: 8 }}>
       {options.map(option => {
         const { letter, label } = option;
-        const on = letter !== null && letter === chosen;
         const advised = letter !== null && letter === recommend;
         return (
           <Choice
             key={letter ?? label}
             option={option}
-            on={on}
+            on={letter !== null && letter === chosen}
             tag={advised ? (choose ? 'advises' : 'advised') : undefined}
-            choose={choose && letter !== null ? () => choose(on ? '' : letter) : undefined}
+            choose={letter === null ? undefined : press(letter)}
           />
         );
       })}
+      {choose && (
+        <Choice
+          option={{ letter: inOwnWords, label: say('noneOfThese') }}
+          own
+          on={chosen === inOwnWords}
+          choose={press(inOwnWords)}
+        />
+      )}
     </View>
   );
 }

@@ -18,7 +18,7 @@ export type Pop =
   | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: string; place: FilePlace }
-  | { kind: 'asks' | 'answered' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
+  | { kind: 'asks' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
 export function keyOf(pop: Pop): string {
   if (pop.kind === 'question') return `question ${pop.question.key}`;
@@ -47,6 +47,8 @@ export type Screen = {
   say: Say;
   chinese: boolean;
   wide: boolean;
+  // Inside a pop-up, where a row shows all of its title.
+  popped?: boolean;
   work: Work;
   workspaceId: string;
   place: Place;
@@ -90,7 +92,8 @@ export const type = {
   small: { fontFamily: 'system-ui', fontSize: 12, lineHeight: 18 },
 } as const satisfies Record<string, TextStyle>;
 
-export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'warning' | 'danger' | 'success';
+// `his`: he moves it, and nothing else has that colour.
+export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'his' | 'warning' | 'danger' | 'success';
 const isDark = (color: string) => /^#[0-7]/.test(color);
 export function Words({
   as = 'body',
@@ -116,6 +119,7 @@ export function Words({
     muted: colors.foregroundMuted,
     // Quieter than the theme's own muted text, where its dark ground leaves enough contrast for that.
     faint: isDark(colors.surface0) ? faded(colors.foregroundMuted, 'c8') : colors.foregroundMuted,
+    his: isDark(colors.surface0) ? '#cf9674' : '#8f5534',
     warning: colors.statusWarning,
     danger: colors.statusDanger,
     success: colors.statusSuccess,
@@ -143,6 +147,7 @@ export function Press({
   disabled,
   selected,
   checked,
+  reach,
 }: {
   onPress: () => void;
   open?: boolean;
@@ -155,6 +160,8 @@ export function Press({
   selected?: boolean;
   // One of several of which he chooses one.
   checked?: boolean;
+  // How far beyond its edge a finger still meets it.
+  reach?: number;
 }) {
   const { colors } = useScreen();
   const [over, setOver] = useState(false);
@@ -168,6 +175,7 @@ export function Press({
       aria-selected={selected}
       disabled={disabled}
       testID={testID}
+      hitSlop={reach}
       onPress={onPress}
       onHoverIn={() => setOver(true)}
       onHoverOut={() => setOver(false)}
@@ -189,15 +197,20 @@ export function Arrow({ to, style }: { to: 'right' | 'down' | 'up' | 'away'; sty
   );
 }
 
-// Brings a row into sight once, in a browser window; other platforms leave the list where it is.
+type Shown = { scrollIntoView?: (options: object) => void; firstElementChild?: { focus?: (options: object) => void } };
+// Brings a row into sight once and gives it the keyboard, in a browser window; other platforms leave the list where it
+// is.
 export function useSight(wanted: boolean) {
   const seen = useRef(false);
   if (!wanted) seen.current = false;
   return (node: View | null) => {
     if (!node || !wanted || seen.current) return;
     seen.current = true;
-    const place = node as unknown as { scrollIntoView?: (options: object) => void };
-    setTimeout(() => place.scrollIntoView?.({ block: 'center' }), 50);
+    const place = node as unknown as Shown;
+    setTimeout(() => {
+      place.scrollIntoView?.({ block: 'center' });
+      place.firstElementChild?.focus?.({ preventScroll: true });
+    }, 50);
   };
 }
 

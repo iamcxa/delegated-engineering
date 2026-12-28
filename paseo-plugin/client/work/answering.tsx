@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
   boxOf as nameOf,
+  idIn,
   draftAnswer,
   giveAnswer,
   lookForAnswer,
@@ -27,8 +28,11 @@ type Answering = {
   pickOf: (question: Asked) => string;
   // Those he can still take back.
   held: Given[];
-  // A question he answered from this panel, as it was then.
-  answeredOf: (question: Asked) => Question | undefined;
+  // How long until then by the host's clock, in milliseconds.
+  leftOf: (due: number) => number;
+  // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
+  here: Question[];
+  see: (question: Asked) => void;
   // What he just sent, until it is known whether the host has it.
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
@@ -36,7 +40,7 @@ type Answering = {
   // What he wrote or chose is not with the host yet, and is tried again.
   unsavedOf: (question: Asked) => boolean;
   give: (question: Question, answer: Own, to?: string) => void;
-  takeBack: (given: Asked) => void;
+  takeBack: (given: Given) => void;
   // The box he writes in.
   boxOf: (question: Asked) => Box;
   pick: (question: Asked, choice: string) => void;
@@ -176,6 +180,15 @@ export function usePresses<Shown, Data>(
   };
 }
 
+// `now`: what the host's clock said in a read that he asked for at `since`.
+export const leftBy = (due: number, now = Date.now(), since = Date.now()) => due - now - (Date.now() - since);
+// What the host says, with when it was asked. A slow reply then only makes his seconds shorter, never longer than they are.
+export async function timed<Data>(call: () => Promise<Data>) {
+  const since = Date.now();
+  return { ...(await call()), since };
+}
+export type Timed<Data> = Data & { since: number };
+
 export function AnsweringProvider({
   hostId,
   workspaceId,
@@ -194,48 +207,62 @@ export function AnsweringProvider({
   const lookCall = useRpc(lookForAnswer);
   const backCall = useRpc(takeAnswerBack);
   const draftCall = useRpc(draftAnswer);
-  const answered = useRef(new Map<string, Question>()).current;
-  const take = (data: Kept) => client.setQueryData(queryKey, data);
+  const [here, setHere] = useState<Question[]>([]);
+  const without = (box: string) => (rows: Question[]) => rows.filter(row => nameOf(row) !== box);
+  const take = (data: Timed<Kept>) => client.setQueryData(queryKey, data);
+  const ask = () => timed(() => read({}));
+  // How long is left, asked once more after a reply that took long. Nothing waits for it, and what was asked later stays.
+  const askAgain = () =>
+    void ask().then(
+      data => client.setQueryData<Timed<Kept>>(queryKey, old => (old && old.since > data.since ? old : data)),
+      () => {},
+    );
   const query = useQuery({
     queryKey,
-    queryFn: () => read({}),
+    queryFn: ask,
     // While an answer is on its way its state changes by itself.
     refetchInterval: state =>
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
-    (box, text) => draftCall({ box, text }).then(take),
+    (box, text) => timed(() => draftCall({ box, text })).then(take),
     kept?.drafts,
   );
   useAway(flush);
-  const { goingOf, lostOf, press } = usePresses<Given, Kept>(
+  const { goingOf, lostOf, press } = usePresses<Given, Timed<Kept>>(
     kept,
-    ({ given }, box) => given.find(row => nameOf(row) === box)?.at,
+    ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
   );
   const answering: Answering = {
     of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
-    answeredOf: question => answered.get(nameOf(question)),
+    leftOf: due => leftBy(due, kept?.now, kept?.since),
+    here,
+    see: question => setHere(without(nameOf(question))),
     give: (question, { choice, words }, to) => {
       const { key, asked } = question;
       const box = nameOf(question);
-      answered.set(box, question);
+      setHere(rows => [...without(box)(rows), question]);
       const own = words.trim() ? words : undefined;
       forget(box, optionOf(box));
       const said = choice === null ? words : (question.options.find(row => row.letter === choice)?.label ?? choice);
       const row = { key, asked, choice, said, words: choice === null ? null : (own ?? null), to: to ?? null };
       const at = new Date().toISOString();
       const answer = choice === null ? { words } : { choice, words: own };
+      const pressed = { workspaceId, key, asked, answer, to: to ?? null };
       press(
         box,
         { ...row, at, due: 0, state: 'held' },
         {
-          send: id => giveCall({ workspaceId, key, asked, answer, to: to ?? null, press: id }),
-          look: id => lookCall({ press: id }),
-          take,
+          send: id => timed(() => giveCall({ ...pressed, press: id })),
+          look: id => timed(() => lookCall({ ...pressed, press: id })),
+          take: data => {
+            take(data);
+            askAgain();
+          },
           back: saved => {
             const put = saved ? show : type;
             put(box, words);
@@ -249,7 +276,7 @@ export function AnsweringProvider({
     unsavedOf: question => [nameOf(question), optionOf(nameOf(question))].some(box => typed[box]?.failed),
     takeBack: given => {
       flush();
-      void backCall({ box: nameOf(given) }).then(take, () => query.refetch());
+      void timed(() => backCall({ id: idIn(nameOf(given), given) })).then(take, () => query.refetch());
     },
     boxOf: question => boxOf(nameOf(question), optionOf(nameOf(question))),
     pick: (question, choice) => type(optionOf(nameOf(question)), choice),

@@ -6,15 +6,16 @@ import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
-import { Grounds, StepFact } from './grounds.tsx';
+import { Asking, Background, Grounds, QuestionMeta } from './grounds.tsx';
 import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { Pictures } from './pictures.tsx';
 import { isUnknown } from './reach.ts';
 import { QuestionRow } from './rows.tsx';
 import { useKept } from './stack.tsx';
-import { useAsker, useWaitBit } from './waiting-list.tsx';
-import { NotKnown, Unsent, Unsure, asPop, textOf } from './waiting.tsx';
+import { useAsker, useMissedBit, useWaitBit } from './waiting-list.tsx';
+import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import { Button } from './writing.tsx';
 
@@ -24,6 +25,7 @@ export function AskedRow({ question, among, rows = [] }: { question: Question; a
   const { say } = useScreen();
   const own = useOwnWords()(question);
   const waits = useWaitBit()(question);
+  const missed = useMissedBit()(question);
   const file = useFiles().openOf(question.key);
   const asker = useAsker()(question) ?? say('askedByNobody');
   const twice = rows.some(({ id, key }) => id === question.id && key !== question.key);
@@ -35,6 +37,7 @@ export function AskedRow({ question, among, rows = [] }: { question: Question; a
       bits={[
         twice && asker,
         file && { text: say('attachedOpen'), tone: 'success' },
+        said !== undefined && missed && { text: say('otherNotSent'), tone: 'danger' },
         said === undefined ? waits : say('youSaid', { answer: said.split('\n')[0] }),
       ]}
       pop={{ kind: 'question', question, among }}
@@ -66,9 +69,7 @@ function OwnWords({ question }: { question: Question }) {
       </>
     );
   return (
-    <View
-      style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 12 }}
-    >
+    <View style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}>
       {said('youSent', sent)}
       <NotKnown reach={reach} />
       {given?.unsure && <Unsure given={given} />}
@@ -92,14 +93,13 @@ function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
   return besideOf(rows, at, (row): Pop => ({ kind: 'question', question: row, among }));
 }
 
-const neverOut: Given['state'][] = ['closed', 'gone'];
+const neverOut: Given['state'][] = ['closed', 'gone', 'failed'];
 // A question that does not wait for him: as he was asked it, and what he answered, if anything.
 export function AskedView({ question, turn, among }: { question: Question; turn?: Turn; among?: AskedOf }) {
   const { open, say, work } = useScreen();
   const own = useOwnWords()(question);
   const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
-  const asker = useAsker()(question);
   const { answer, by, asked: at, title, id } = question;
   const said = answerText(question);
   // The records may hold an answer that this read did not bring.
@@ -118,8 +118,9 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
     });
   return (
     <PopView
+      spaced
       title={title ?? question.question ?? id}
-      bits={[id, asker ?? say('askedByNobody'), answer && say('youAnsweredAt', { time: clock(answer.at) })]}
+      meta={<QuestionMeta question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
       foot={
         <FootBar unit="unitQuestion" beside={beside}>
           {by ? <Button testID="work-go-on" label={say('goOn')} onPress={goOn} /> : <Close />}
@@ -128,16 +129,16 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
     >
       <OwnWords question={question} />
       {!answer && (
-        <Words testID="work-waits-no-more" as="note" tone="muted" style={{ marginBottom: 8 }}>
+        <Words testID="work-waits-no-more" as="note" tone="muted">
           {say(never ? 'endedUnanswered' : 'waitsNoMore')}
         </Words>
       )}
       <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
-      {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
+      <Asking question={question} />
+      <Pictures question={question} />
+      <Background question={question} />
       <Options question={question} chosen={answer?.choice ?? null} />
-      <View style={{ height: 10 }} />
       <Grounds question={question} />
-      <StepFact question={question} />
     </PopView>
   );
 }

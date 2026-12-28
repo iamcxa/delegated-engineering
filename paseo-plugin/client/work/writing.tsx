@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { View, type TextStyle } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
 import { Press, Words, faded, his, type, useScreen } from './parts.tsx';
@@ -8,12 +9,14 @@ export function Button({
   onPress,
   main,
   disabled,
+  height = 38,
   testID,
 }: {
   label: string;
   onPress: () => void;
   main?: boolean;
   disabled?: boolean;
+  height?: number;
   testID?: string;
 }) {
   const { colors } = useScreen();
@@ -24,7 +27,7 @@ export function Button({
       onPress={onPress}
       hover={main ? his.fill : colors.border}
       style={{
-        minHeight: 38,
+        minHeight: height,
         justifyContent: 'center',
         paddingHorizontal: main ? 18 : 14,
         borderRadius: 9,
@@ -52,23 +55,26 @@ export function NotSaved() {
   );
 }
 
-// Where he writes in his own words.
+// A browser lets a field grow with its words by a style React Native has no name for; elsewhere it does so by itself.
+const growing = { minHeight: 40, maxHeight: 8 * 21 + 18, fieldSizing: 'content' } as TextStyle;
+// Where he writes in his own words: one line high at first, eight at most, and then it scrolls.
 export function OwnBox({
   box: { value, onChange, onOpen, onSave, onLeave },
   label,
+  named,
   hint,
   testID,
   focus,
-  height = 58,
   editable = true,
 }: {
   box: Box;
   label: string;
+  // Its label stands above it.
+  named?: boolean;
   hint: string;
   testID: string;
-  // He came here to write.
-  focus?: boolean;
-  height?: number;
+  // He came here to write, or just now chose to: then it counts how often.
+  focus?: boolean | number;
   editable?: boolean;
 }) {
   const { colors } = useScreen();
@@ -85,7 +91,7 @@ export function OwnBox({
     onOpen?.();
     return onLeave;
   }, []);
-  return (
+  const field = (
     <TextInput
       ref={input}
       testID={testID}
@@ -103,27 +109,27 @@ export function OwnBox({
       }}
       style={{
         ...type.body,
-        height,
-        marginTop: 6,
+        ...growing,
+        marginTop: 4,
         paddingVertical: 8,
         opacity: editable ? 1 : 0.5,
         paddingHorizontal: 12,
         borderRadius: 9,
         borderWidth: 1,
-        borderColor: focused ? colors.foregroundMuted : faded(colors.foregroundMuted, '66'),
+        outlineWidth: 0,
+        borderColor: focused ? colors.foreground : faded(colors.foregroundMuted, '66'),
         backgroundColor: colors.surface0,
         color: colors.foreground,
       }}
     />
   );
-}
-
-// The whole seconds left until then, at least one.
-export function useSeconds(due: number) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 300);
-    return () => clearInterval(timer);
-  }, []);
-  return Math.max(1, Math.ceil((due - now) / 1000));
+  if (!named) return field;
+  return (
+    <View>
+      <Words testID={`${testID}-label`} as="note" bold>
+        {label}
+      </Words>
+      {field}
+    </View>
+  );
 }

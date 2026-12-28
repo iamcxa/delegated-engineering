@@ -3,7 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { holdFor, type Answer, type Deliver } from '../server/answers.ts';
+import type { Answer, Deliver } from '../server/answers.ts';
+import { holdFor } from '../shared/answer.ts';
 import { talksOf } from '../server/discussion.ts';
 import {
   FollowUps,
@@ -296,7 +297,7 @@ test('one project neither shows nor sends on what was said in another', async t 
   assert.throws(() => fromHere(undefined, []));
 });
 
-test('taken back within ten seconds it is never sent, and his words are in the box again', async t => {
+test('taken back within the hold it is never sent, and his words are in the box again', async t => {
   let sent = 0;
   const { kept, ask, told } = await panelAt(t, async () => {
     sent++;
@@ -304,7 +305,7 @@ test('taken back within ten seconds it is never sent, and his words are in the b
   });
   await ask(red, 'And how many coats?');
   assert.deepEqual(await told(), [['red', 'held', null]]);
-  const { drafts } = await kept.takeBack('red');
+  const { drafts } = await kept.takeBack((await threadsOf(kept, project, paseoWith('idle').paseo)).rows[0].id);
   t.mock.timers.tick(holdFor);
   assert.deepEqual([drafts, sent, await told()], [{ red: 'And how many coats?' }, 0, []]);
 });

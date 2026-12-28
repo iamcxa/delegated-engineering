@@ -8,10 +8,11 @@ import { FootBar, PopView, besideOf } from './frame.tsx';
 import { clock } from './model.ts';
 import { Words, useScreen, type Pop, type Said } from './parts.tsx';
 import type { Bit } from './rows.tsx';
+import { Held, heldArgs } from './strips.tsx';
 import { newestOf, nextMove } from './talking.ts';
 import { useTalksBeside } from './talks.tsx';
 import type { Word } from './words.ts';
-import { Button, NotSaved, OwnBox, useSeconds } from './writing.tsx';
+import { Button, NotSaved, OwnBox } from './writing.tsx';
 
 const far: Partial<Record<FollowUp['state'], Word>> = {
   held: 'farSending',
@@ -68,23 +69,16 @@ function Told({ text, loud, children }: { text: string; loud?: boolean; children
   );
 }
 
-function Held({ row }: { row: FollowUp }) {
-  const { say } = useScreen();
-  const { takeBack } = useFollowing();
-  return (
-    <Told text={say('sentHeld', { count: useSeconds(Date.parse(row.sent)) })}>
-      <Button testID="work-follow-back" label={say('takeBack')} onPress={() => takeBack(row.key)} />
-    </Told>
-  );
-}
-
 // How far his follow-up is, when no answer stands under it.
 function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   const { say } = useScreen();
   const { openAgent } = useAnswering();
-  const { ask } = useFollowing();
+  const { ask, leftOf, takeBack } = useFollowing();
   const [copied, setCopied] = useState<'copied' | 'notCopied'>();
-  if (row.state === 'held') return <Held row={row} />;
+  if (row.state === 'held') {
+    const back = () => takeBack(row.id);
+    return <Held testID="work-follow" text={say('sentHeld', heldArgs)} left={leftOf(row)} onBack={back} />;
+  }
   if (row.state === 'waiting') return <Told text={say('waitsForReply', { name: talk.name })} />;
   const move = nextMove(row);
   if (move === 'again') {

@@ -43,26 +43,28 @@ export async function tell(agent: Agent, text: string, asker = false) {
 export const mayFollow = (people: Work['boards']['people'], question: Question, { to, unsure }: Given) =>
   !unsure && !hasReader(people, question, to);
 
+// Paseo would open an archived agent again.
+async function reached(paseo: Paseo, id: string | null, workspace?: string) {
+  const agent = id ? paseo.agents.ref(id) : undefined;
+  return agent && (await agent.refresh()) && isThere(agent, workspace) ? agent : undefined;
+}
+
 // Sends an answer to the agent that asked, through the plugin's own Paseo session. The one he chose instead (`to`) gets
-// it only while the asker cannot be reached. `openQuestion` reads the board again, because the question may have been
-// answered in the ten seconds.
+// it only while the asker cannot be reached. `openQuestion` reads the board afresh: first to learn who asked, and again
+// as the last thing before it goes out, because the question may be answered or replaced while the agents are looked up.
 export const sendAnswer =
   (paseo: Paseo, openQuestion: (target: AnswerTarget) => Promise<Question | undefined>): Deliver =>
   async (target, answer, had) => {
     const question = await openQuestion(target);
     if (!question) return 'closed';
-    // Paseo would open an archived agent again.
-    const reached = async (id: string | null, workspace?: string) => {
-      const agent = id ? paseo.agents.ref(id) : undefined;
-      return agent && (await agent.refresh()) && isThere(agent, workspace) ? agent : undefined;
-    };
-    const asker = await reached(question.by, target.workspace);
-    if (asker) {
-      if (!had) await tell(asker, answerText(target.id, answer), true);
-      return 'asker';
+    const asker = await reached(paseo, question.by, target.workspace);
+    const agent = asker ?? (await reached(paseo, answer.to));
+    if (!agent) return 'gone';
+    if (!(await openQuestion(target))) return 'closed';
+    if (!asker) {
+      await tell(agent, handOverText(target, answer));
+      return 'sent';
     }
-    const other = await reached(answer.to);
-    if (!other) return 'gone';
-    await tell(other, handOverText(target, answer));
-    return 'sent';
+    if (!had) await tell(asker, answerText(target.id, answer), true);
+    return 'asker';
   };

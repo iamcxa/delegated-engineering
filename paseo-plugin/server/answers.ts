@@ -6,16 +6,18 @@ import {
   answerTarget,
   boxOf,
   given,
+  holdFor,
+  idIn,
   optionOf,
   type AnswerTarget,
   type Given,
   type Kept as Shown,
 } from '../shared/answer.ts';
 
-export const holdFor = 10_000;
 // What an entry is for. An answer names its question; a follow-up names what he goes on from.
 type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
+type Wrote = Pick<Given, 'key' | 'asked' | 'said' | 'choice' | 'words'>;
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
 export type Answer = Pick<Given, 'said' | 'choice' | 'words' | 'to'>;
 // `had`: the asker was sent this same answer before, option and words alike. `asker`: it went to the asker, whoever he named.
@@ -40,11 +42,11 @@ const fileOf = <Row>(row: z.ZodType<Row>) =>
   });
 type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Row[] };
 
-// Keeps his words exactly, holds each entry for ten seconds so that he can take it back, then sends it once.
+// Keeps his words exactly, holds each entry for a few seconds so that he can take it back, then sends it once.
 // A step is on disk before it counts, and one is over before the next begins:
 //   (new) -> held       he pressed send, and no other entry for the same question is on its way
 //   held -> (gone)      he took it back, and his words stand in the box again
-//   held -> sending     the ten seconds are over
+//   held -> sending     those seconds are over
 //   held -> failed      it could not be saved, or the host stopped: nothing goes out late
 //   sending -> sent, gone, closed or failed, as the delivery says
 //   sending -> sent     the line broke or the host stopped meanwhile (`unsure`): it may have arrived, so it never goes
@@ -79,7 +81,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     const last = new Map(rows.map(row => [this.boxOf(row), row]));
     const standing = Object.entries(drafts).map(([key, lines]) => [key, lines.at(-1) ?? '']);
     const written = Object.fromEntries(standing.filter(([, text]) => text));
-    return { given: [...last.values()].map(row => given.parse(row)), drafts: written };
+    return { given: [...last.values()].map(row => given.parse(row)), drafts: written, now: this.now() };
   }
 
   protected last({ key, asked }: Aim) {
@@ -101,11 +103,10 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     again: (last: Row) => boolean = () => false,
     { press, still = () => true }: { press?: string; still?: () => boolean } = {},
   ) {
-    if (press && this.shut.has(press)) return { ...(await this.read()), refused: true };
-    const { key, asked } = target;
-    const now = this.now();
-    const at = new Date(now).toISOString();
-    const row = { key, asked, said, choice, words, to, at, due: now + holdFor, state: 'held', press, target } as Row;
+    // A press counts once: one that has its row already, also a failed one, comes in too late.
+    const late = this.shut.has(press ?? '') || this.file.given.some(row => press && row.press === press);
+    if (late) return { ...(await this.read()), refused: true };
+    const row = this.rowOf(target, { said, choice, words, to }, 'held', press);
     const last = this.last(target);
     const going = last?.state === 'held' || last?.state === 'sending';
     const refused = going || !still() || (last?.state === 'sent' && !again(last));
@@ -123,7 +124,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       throw error;
     }
     if (!refused) {
-      // The write may have taken a while, and the ten seconds are his.
+      // The write may have taken a while, and those seconds are his.
       row.due = this.now() + holdFor;
       this.wait(row);
     }
@@ -131,15 +132,30 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   }
 
   // Whether a press is here. One that is not is shut out, so what he is told stays true when it comes in late.
-  async look(press: string) {
-    const refused = !this.file.given.some(row => row.press === press);
-    if (refused) this.shut.add(press);
-    return { ...(await this.read()), refused };
+  // `wrote`: what he sent with it. That is on disk as his draft before he is told, and one that failed since is his draft
+  // again too, so it did not arrive either.
+  async look(press: string, wrote?: Wrote) {
+    const row = this.file.given.find(one => one.press === press);
+    if (!row && !this.shut.has(press)) {
+      if (wrote) this.step(file => this.restore(file, wrote));
+      this.shut.add(press);
+    }
+    return { ...(await this.read()), refused: !row || (!!wrote && row.state === 'failed') };
   }
 
-  async takeBack(box: string) {
+  // One that never came stands here as failed, so that it is still told when the panel is opened anew; `look` kept his
+  // words. Another answer that is on its way, or went out, is the one to tell of.
+  async lose(press: string, target: Target, answer: Answer) {
+    const last = this.last(target);
+    if (this.file.given.some(row => row.press === press)) return;
+    if (last && ['held', 'sending', 'sent'].includes(last.state)) return;
+    this.step(file => file.given.push(this.rowOf(target, answer, 'failed', press)));
+  }
+
+  // `id`: from `idIn`. Another answer may stand for the same question by now, and that one stays.
+  async takeBack(id: string) {
     this.step(file => {
-      const row = file.given.find(held => this.boxOf(held) === box && held.state === 'held');
+      const row = file.given.find(held => idIn(this.boxOf(held), held) === id && held.state === 'held');
       if (!row) return;
       file.given = file.given.filter(other => other !== row);
       this.restore(file, row);
@@ -172,6 +188,13 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     this.write();
   }
 
+  private rowOf(target: Target, answer: Answer, state: Given['state'], press?: string) {
+    const { key, asked } = target;
+    const now = this.now();
+    const due = state === 'held' ? now + holdFor : now;
+    return { key, asked, ...answer, at: new Date(now).toISOString(), due, state, press, target } as Row;
+  }
+
   private put(file: File<Row>, box: string, text: string) {
     const lines = file.drafts[box] ?? [];
     if (text !== (lines.at(-1) ?? '')) file.drafts[box] = [...lines, text];
@@ -179,7 +202,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
 
   // Puts his words back into the box, and the option he chose; where other words stand by now, his are kept under them.
   // An option's text is the agent's, so it never comes back as words of his own.
-  protected restore(file: File<Row>, row: Row) {
+  protected restore(file: File<Row>, row: Wrote) {
     const box = this.boxOf(row);
     for (const [name, own] of [
       [box, (row.choice === null ? row.said : row.words) ?? ''],

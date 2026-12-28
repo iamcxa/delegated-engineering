@@ -31,7 +31,8 @@ export const followUp = z.object({
 });
 export type FollowUp = z.infer<typeof followUp>;
 
-const threads = z.object({ rows: z.array(followUp), drafts: z.record(z.string(), z.string()) });
+// `now`: the host's clock, which `sent` is told by.
+const threads = z.object({ rows: z.array(followUp), drafts: z.record(z.string(), z.string()), now: z.number() });
 export type Threads = z.infer<typeof threads>;
 const inWorkspace = z.object({ workspaceId: z.string() });
 export const followRead = defineRpc({ name: 'work.follow.read', input: inWorkspace, output: threads });
@@ -53,7 +54,7 @@ export const followLook = defineRpc({
 });
 export const followBack = defineRpc({
   name: 'work.follow.take-back',
-  input: inWorkspace.extend({ key: z.string() }),
+  input: inWorkspace.extend({ id: z.string() }),
   output: threads,
 });
 export const followDraft = defineRpc({

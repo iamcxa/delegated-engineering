@@ -88,7 +88,7 @@ test('every waiting question is shown or counted with the others, also one anoth
   );
   const asks = new Set(mine.map(row => row.key));
   assert.deepEqual(
-    piecesOf(work, place, asks).map(({ unit, state }) => [unit.id, state]),
+    piecesOf(work, place, { asks }).map(({ unit, state }) => [unit.id, state]),
     [
       ['shed', 'moving'],
       ['roof', 'his'],
@@ -106,7 +106,9 @@ test('work is told by what it does now: moving, stuck, not begun, left alone, or
   const day = 24 * 60;
   const last = { last: at(day * 3) };
   const states = (work: Work) =>
-    Object.fromEntries(piecesOf(work, { kind: 'all', missing: false }, new Set()).map(row => [row.unit.id, row.state]));
+    Object.fromEntries(
+      piecesOf(work, { kind: 'all', missing: false }, { asks: new Set() }).map(row => [row.unit.id, row.state]),
+    );
   const purposes = [
     purposeOf('moves', [signed('working', 'T01'), signed('stuck', 'T02')], last),
     purposeOf('stuck', [signed('stuck', 'T01', { state_since: at(61) }), signed('todo', 'T02')], { last: at(61) }),
@@ -141,7 +143,7 @@ test('stuck work stands first, then what moves with a stuck step in it, then the
     purposeOf('left', [signed('todo', 'T01')], { by: agent, last: at(0) }),
   ];
   const work = workOf({ purposes, people }, { at: at(day * 4 + 5) });
-  const pieces = piecesOf(work, { kind: 'all', missing: false }, new Set(['shed#Q1']));
+  const pieces = piecesOf(work, { kind: 'all', missing: false }, { asks: new Set(['shed#Q1']) });
   const ids = (rows: typeof pieces) => rows.map(({ unit }) => unit.id);
   assert.deepEqual(ids(underWayOf(pieces)), ['stuck', 'partly', 'new', 'promised', 'paused', 'asks']);
   assert.deepEqual(countedBy(pieces.filter(({ unit }) => unit.id !== 'stuck')), [
@@ -158,8 +160,11 @@ test('work left with nothing but his answer and what stands behind it is his to 
   const behind = signed('queued', 'T02', { title: 'paint', waits_for_id: 'T01' });
   const last = signed('paused', 'T03', { title: 'dry', waits_for_id: 'T02' });
   const state = (...steps: Step[]) =>
-    piecesOf(workOf({ purposes: [purposeOf('shed', steps)] }), { kind: 'all', missing: false }, new Set(['shed#Q1']))[0]
-      .state;
+    piecesOf(
+      workOf({ purposes: [purposeOf('shed', steps)] }),
+      { kind: 'all', missing: false },
+      { asks: new Set(['shed#Q1']) },
+    )[0].state;
   assert.equal(state(asks, behind, last), 'his');
   assert.equal(state(asks, behind, signed('todo', 'T04')), 'next');
   assert.equal(state(asks, signed('stuck', 'T02', { waits_for_id: 'T01' })), 'stuck');
@@ -181,9 +186,26 @@ test('of the first rows one runs when anything does, and the order stays', () =>
 test('work that waits for an agent that is gone alone is not his to move, and with another question it is', () => {
   const asks = (...ids: string[]) => purposeOf('roof', [signed('waiting', 'T01', { questions: ids })]);
   const state = (row: ReturnType<typeof asks>) =>
-    piecesOf(workOf({ purposes: [row] }), { kind: 'all', missing: false }, new Set(['q1', 'q2']), new Set(['q1']))[0]
-      .state;
+    piecesOf(
+      workOf({ purposes: [row] }),
+      { kind: 'all', missing: false },
+      { asks: new Set(['q1', 'q2']), gone: new Set(['q1']) },
+    )[0].state;
   assert.deepEqual([state(asks('q1')), state(asks('q1', 'q2')), state(asks('q2'))], ['lost', 'his', 'his']);
+});
+
+test('once he has answered, the work no longer waits for him, whoever has read the answer', () => {
+  const roof = purposeOf('roof', [
+    signed('waiting', 'T01', { questions: ['q1', 'q2'] }),
+    signed('todo', 'T02', { waits_for_id: 'T01' }),
+  ]);
+  const state = (asks: string[], told: string[]) =>
+    piecesOf(
+      workOf({ purposes: [roof] }),
+      { kind: 'all', missing: false },
+      { asks: new Set(asks), told: new Set(told) },
+    )[0]?.state;
+  assert.deepEqual([state(['q1'], ['q2']), state([], ['q1', 'q2']), state(['q1', 'q2'], [])], ['his', 'told', 'his']);
 });
 
 test('the steps of a piece of work begin with what is stuck and end with what was done first', () => {

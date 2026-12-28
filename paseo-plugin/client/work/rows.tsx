@@ -9,24 +9,34 @@ export const rowStyle = {
   gap: 10,
   marginHorizontal: -8,
   paddingHorizontal: 8,
-  paddingVertical: 6,
-  borderRadius: 8,
+  paddingVertical: 8,
+  borderRadius: 9,
 } as const satisfies ViewStyle;
 
 // How high a row with one line of title is.
-export const rowHeight = 51;
+export const rowHeight = 55;
 
 // A part of a small line; what is not there leaves no gap.
 export type Bit = string | false | null | undefined | { text: string; tone: Tone };
-export function Small({ bits, lines, tone: plain = 'muted' }: { bits: Bit[]; lines?: number; tone?: Tone }) {
+export function Small({
+  bits,
+  lines,
+  tone: plain = 'muted',
+  as = 'small',
+}: {
+  bits: Bit[];
+  lines?: number;
+  tone?: Tone;
+  as?: 'small' | 'note';
+}) {
   const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
   if (!said.length) return null;
   return (
-    <Words as="small" tone={plain} lines={lines}>
+    <Words as={as} tone={plain} lines={lines}>
       {said.map(({ text, tone }, index) => (
-        <Words key={text} as="small" tone={plain}>
+        <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
-          <Words as="small" tone={tone}>
+          <Words as={as} tone={tone}>
             {text}
           </Words>
         </Words>
@@ -60,7 +70,7 @@ export function Row({
   lit?: ViewStyle | false;
   testID?: string;
 }) {
-  const { colors, open, wide } = useScreen();
+  const { colors, open, popped, wide } = useScreen();
   const left = useLeft();
   const see = useSight(!!pop && left === keyOf(pop));
   const press = onPress ?? (pop && (() => open(pop)));
@@ -69,13 +79,13 @@ export function Row({
     <>
       {lead}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Words bold lines={wide ? 1 : 2}>
+        <Words tone="soft" lines={popped ? undefined : wide ? 1 : 2} style={{ fontWeight: '500' }}>
           {title}
         </Words>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           {mark}
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Small bits={bits} lines={1} />
+            <Small bits={bits} lines={popped || !wide ? 2 : 1} />
           </View>
         </View>
       </View>
@@ -104,7 +114,7 @@ export function QuestionRow({
   ...row
 }: { question: Question } & Partial<Omit<Parameters<typeof Row>[0], 'lead' | 'testID'>>) {
   const { id, title, question: text } = question;
-  const column = { minWidth: 36, flexShrink: 0, alignSelf: 'flex-start', lineHeight: 21 } as const;
+  const column = { minWidth: 38, flexShrink: 0, alignSelf: 'flex-start', lineHeight: 21 } as const;
   return (
     <Row
       testID={`work-question-${id}`}
@@ -133,30 +143,28 @@ export function AllLine({
 )) {
   const { colors, open, wide } = useScreen();
   return (
-    <View style={{ borderTopWidth: 1, borderColor: colors.border, marginTop: 4 }}>
-      <Press
-        testID={testID}
-        onPress={onPress ?? (() => open(pop))}
-        hover={colors.surface2}
-        style={{ ...rowStyle, paddingVertical: 8, ...(!wide && { flexDirection: 'column', gap: 0 }) }}
-      >
-        <Words as="note" tone="soft" style={{ flexShrink: note && wide ? 0 : 1 }}>
-          {text}
+    <Press
+      testID={testID}
+      onPress={onPress ?? (() => open(pop))}
+      hover={colors.surface2}
+      style={{ ...rowStyle, gap: 12, ...(!wide && { flexDirection: 'column', gap: 0 }) }}
+    >
+      <Words as="note" tone="soft" style={{ flexShrink: note && wide ? 0 : 1 }}>
+        {text}
+      </Words>
+      {note && (
+        <Words as="small" tone="muted" lines={wide ? 1 : undefined} style={{ flexShrink: 1, lineHeight: 20 }}>
+          {note}
         </Words>
-        {note && (
-          <Words as="small" tone="muted" lines={wide ? 1 : undefined} style={{ flexShrink: 1, lineHeight: 20 }}>
-            {note}
-          </Words>
-        )}
-      </Press>
-    </View>
+      )}
+    </Press>
   );
 }
 
 export function Group({ text, children }: { text: string; children?: ReactNode }) {
   return (
-    <View style={{ marginTop: 14 }}>
-      <Words as="small" tone="muted" bold style={{ marginBottom: 2 }}>
+    <View style={{ marginTop: 28 }}>
+      <Words as="note" bold style={{ marginBottom: 8 }}>
         {text}
       </Words>
       {children}
@@ -175,18 +183,24 @@ export function Empty({ text }: { text: string }) {
 // What is known of a thing, one line for each: its name at the left.
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 3.5 }}>
+    <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 4 }}>
       <Words as="note" tone="muted" style={{ width: 60 }}>
         {label}
       </Words>
-      <Words as="note" style={{ flex: 1, minWidth: 0 }}>
-        {children}
-      </Words>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {typeof children === 'string' ? <Words as="note">{children}</Words> : children}
+      </View>
     </View>
   );
 }
 
-const foldLine = { paddingVertical: 7, flexDirection: 'row', gap: 6 } as const;
+const foldLine = {
+  paddingVertical: 6,
+  paddingRight: 8,
+  flexDirection: 'row',
+  gap: 6,
+  alignSelf: 'flex-start',
+} as const;
 // Something he may want to look up: only its name, until he presses it.
 export function Folded({
   label,
@@ -199,17 +213,16 @@ export function Folded({
   testID?: string;
   children: ReactNode;
 }) {
-  const { colors } = useScreen();
   const [shown, setShown] = useState(open);
   return (
-    <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
+    <View>
       <Press testID={testID} open={shown} onPress={() => setShown(!shown)} hover="transparent" style={foldLine}>
         <Arrow to={shown ? 'down' : 'right'} style={{ height: 20, marginLeft: -4 }} />
         <Words as="note" tone="soft">
           {label}
         </Words>
       </Press>
-      {shown && <View style={{ paddingBottom: 8 }}>{children}</View>}
+      {shown && <View style={{ paddingBottom: 8, paddingLeft: 18 }}>{children}</View>}
     </View>
   );
 }

@@ -87,7 +87,10 @@ export const question = z.object({
   recommend: text,
   big: text,
   background: text,
-  files: z.array(z.object({ label: text, ...attached })),
+  // `picture`: how large it is, for a file the pane can show itself.
+  files: z.array(
+    z.object({ label: text, ...attached, picture: z.object({ width: z.number(), height: z.number() }).optional() }),
+  ),
   ticket: text,
   ticket_title: text,
   // The steps that wait for the question's own step; null when the question names no step.

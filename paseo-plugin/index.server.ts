@@ -15,7 +15,15 @@ import { FlowTool } from './server/flow.ts';
 import { homedir } from 'node:os';
 import { Answers } from './server/answers.ts';
 import { mayFollow, sendAnswer } from './server/send-answer.ts';
-import { boxOf, draftAnswer, giveAnswer, lookForAnswer, readAnswers, takeAnswerBack } from './shared/answer.ts';
+import {
+  boxOf,
+  draftAnswer,
+  giveAnswer,
+  lookForAnswer,
+  readAnswers,
+  takeAnswerBack,
+  type PressedOn,
+} from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
 import { DiscussionCommand, talksOf } from './server/discussion.ts';
 import {
@@ -31,6 +39,8 @@ import {
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
 import { workRead } from './shared/work.ts';
+import { pictureRead } from './shared/picture.ts';
+import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
 import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
@@ -189,19 +199,31 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   };
   server.handle(readAnswers, (_, context) => answers(context).read());
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
-  server.handle(takeAnswerBack, ({ box }, context) => answers(context).takeBack(box));
-  server.handle(giveAnswer, async ({ workspaceId, key, asked, answer, to, press }, context) => {
-    const still = answers(context).asItStood({ key, asked });
+  server.handle(takeAnswerBack, ({ id }, context) => answers(context).takeBack(id));
+  // What he pressed, with the rest of it from the board.
+  const pressedOn = async ({ workspaceId, key, asked, answer, to }: PressedOn, context: PluginHandlerContext) => {
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
     if (!read?.ok) throw new Error('The boards cannot be read');
-    const { question, target, answer: his } = answerTo(read.data, key, asked, answer, to);
-    return answers(context).give(target, his, last => mayFollow(read.data.boards.people, question, last), {
-      press,
-      still,
-    });
+    return { ...answerTo(read.data, key, asked, answer, to), people: read.data.boards.people };
+  };
+  server.handle(giveAnswer, async (input, context) => {
+    const { press } = input;
+    const still = answers(context).asItStood(input);
+    const { question, target, answer, people } = await pressedOn(input, context);
+    return answers(context).give(target, answer, last => mayFollow(people, question, last), { press, still });
   });
-  server.handle(lookForAnswer, ({ press }, context) => answers(context).look(press));
+  server.handle(lookForAnswer, async (input, context) => {
+    const { press, key, asked, answer: own, to } = input;
+    const { choice, words = null } = 'choice' in own ? own : { ...own, choice: null };
+    const found = await answers(context).look(press, { key, asked, said: words ?? '', choice, words });
+    // The boards may take a while, and he is told at once. The one he named may be gone by now, which changes nothing.
+    if (found.refused)
+      void pressedOn({ ...input, to: null }, context)
+        .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, to }))
+        .catch(error => console.error('An answer that did not arrive could not be noted', error));
+    return found;
+  });
   server.handle(workRead, async ({ workspaceId, open = [] }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     if (!project) return { work: null, why: null };
@@ -212,14 +234,26 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     // The receipt of one that went out lately is worth looking for.
     if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.forget(project.root);
     const read = await work.read(project.root);
-    return read.ok
-      ? { work: forScreen(read.data, [...open, ...given.map(row => row.key)]), why: null }
-      : { work: null, why: read.why };
+    if (!read.ok) return { work: null, why: read.why };
+    const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
+    const questions = await withPictures(data.boards.questions);
+    return { work: { ...data, boards: { ...data.boards, questions } }, why: null };
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
-    return read?.ok ? askedOf(read.data, of, find, limit, by) : { all: 0, found: 0, rows: [] };
+    if (!read?.ok) return { all: 0, found: 0, rows: [] };
+    const asked = askedOf(read.data, of, find, limit, by);
+    return { ...asked, rows: await withPictures(asked.rows) };
+  });
+  server.handle(pictureRead, async ({ workspaceId, key, asked, index }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const read = project && (await work.fresh(project.root));
+    const rows = read?.ok ? read.data.boards.questions : [];
+    return pictureOf(
+      rows.find(row => row.key === key && row.asked === asked),
+      index,
+    );
   });
   const talks = new DiscussionCommand(() => flow.tool());
   let keptFollowUps: FollowUps | undefined;
@@ -269,8 +303,8 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const { refused } = await followUps(context).look(press);
     return { ...(await threads(context, workspaceId)), refused };
   });
-  server.handle(followBack, async ({ workspaceId, key }, context) => {
-    await followUps(context).takeBack(key);
+  server.handle(followBack, async ({ workspaceId, id }, context) => {
+    await followUps(context).takeBack(id);
     return threads(context, workspaceId);
   });
   server.handle(followDraft, async ({ workspaceId, key, text }, context) => {
