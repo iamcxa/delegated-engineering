@@ -1,8 +1,10 @@
 import type { Question, Work } from '../../shared/work.ts';
 import { FileRow, attachedFiles } from './files.tsx';
 import { askedName, backgroundOf, nameOf, stepAt } from './model.ts';
-import { Press, Words, useScreen } from './parts.tsx';
+import { Words, useScreen } from './parts.tsx';
 import { Fact, Folded } from './rows.tsx';
+import { isGone } from './whose.ts';
+import { Meta, Way, Who } from './who.tsx';
 import type { Say } from './words.ts';
 
 const isLong = (text: string) => text.length > 60 || text.includes('\n');
@@ -29,23 +31,43 @@ function heldUp(work: Work, question: Question, say: Say) {
 }
 
 // The step a question belongs to, and the way to it; an earlier run of the board may have held it.
-export function StepFact({ question }: { question: Question }) {
-  const { colors, open, say, work } = useScreen();
+function OfStep({ question }: { question: Question }) {
+  const { open, say, work } = useScreen();
   const step = stepIn(work, question);
   const { board, ticket, ticket_title: title } = question;
-  if (!step) {
-    const earlier = title && !ticket ? `${title}　${say('earlierRun')}` : title;
-    return <Fact label={say('step')}>{earlier || say('noStepNamed')}</Fact>;
+  if (step) {
+    const go = () => open({ kind: 'step', board, id: step.id });
+    return <Way testID={`work-of-step-${step.id}`} to="right" text={`${step.id} ${nameOf(step)}`} onPress={go} />;
   }
+  const earlier = title && !ticket ? `${title}　${say('earlierRun')}` : title;
   return (
-    <Press
-      testID={`work-of-step-${step.id}`}
-      onPress={() => open({ kind: 'step', board, id: step.id })}
-      hover={colors.surface2}
-      style={{ marginHorizontal: -8, paddingHorizontal: 8, borderRadius: 8 }}
-    >
-      <Fact label={say('step')}>{[step.id, nameOf(step), '›'].join(' ')}</Fact>
-    </Press>
+    <Words as="note" tone="muted" style={{ flexShrink: 1 }}>
+      {earlier || say('noStepNamed')}
+    </Words>
+  );
+}
+
+// Who asked, how long ago or when he answered (`when`), and the step it belongs to.
+export function QuestionMeta({ question, when }: { question: Question; when?: string | false | null }) {
+  const { say, work } = useScreen();
+  const { by } = question;
+  const gone = say(by ? 'askedGone' : 'askedByNobody');
+  return (
+    <Meta>
+      {isGone(work, question) ? (
+        <Words as="note" tone="muted">
+          {gone}
+        </Words>
+      ) : (
+        <Who by={by} gone={gone} />
+      )}
+      {when && (
+        <Words as="note" tone="muted">
+          {when}
+        </Words>
+      )}
+      <OfStep question={question} />
+    </Meta>
   );
 }
 

@@ -143,6 +143,7 @@ export function Press({
   disabled,
   selected,
   checked,
+  reach,
 }: {
   onPress: () => void;
   open?: boolean;
@@ -155,6 +156,8 @@ export function Press({
   selected?: boolean;
   // One of several of which he chooses one.
   checked?: boolean;
+  // How far beyond its edge a finger still meets it.
+  reach?: number;
 }) {
   const { colors } = useScreen();
   const [over, setOver] = useState(false);
@@ -168,6 +171,7 @@ export function Press({
       aria-selected={selected}
       disabled={disabled}
       testID={testID}
+      hitSlop={reach}
       onPress={onPress}
       onHoverIn={() => setOver(true)}
       onHoverOut={() => setOver(false)}
@@ -189,15 +193,20 @@ export function Arrow({ to, style }: { to: 'right' | 'down' | 'up' | 'away'; sty
   );
 }
 
-// Brings a row into sight once, in a browser window; other platforms leave the list where it is.
+type Shown = { scrollIntoView?: (options: object) => void; firstElementChild?: { focus?: (options: object) => void } };
+// Brings a row into sight once and gives it the keyboard, in a browser window; other platforms leave the list where it
+// is.
 export function useSight(wanted: boolean) {
   const seen = useRef(false);
   if (!wanted) seen.current = false;
   return (node: View | null) => {
     if (!node || !wanted || seen.current) return;
     seen.current = true;
-    const place = node as unknown as { scrollIntoView?: (options: object) => void };
-    setTimeout(() => place.scrollIntoView?.({ block: 'center' }), 50);
+    const place = node as unknown as Shown;
+    setTimeout(() => {
+      place.scrollIntoView?.({ block: 'center' });
+      place.firstElementChild?.focus?.({ preventScroll: true });
+    }, 50);
   };
 }
 

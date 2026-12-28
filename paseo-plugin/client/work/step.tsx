@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import type { Step, Work } from '../../shared/work.ts';
 import { Button } from './writing.tsx';
@@ -14,7 +15,6 @@ import {
   stageName,
   stagesOf,
   whenOf,
-  whoOf,
   type Found,
 } from './model.ts';
 import { Words, useScreen, type Tone } from './parts.tsx';
@@ -24,6 +24,7 @@ import { stepAsPop, useStepBits } from './purpose.tsx';
 import { AskedRow } from './question.tsx';
 import { Fact, Group } from './rows.tsx';
 import { inTurn, type Row } from './view.ts';
+import { Who } from './who.tsx';
 import type { Say, Word } from './words.ts';
 
 // What stands at the time of an entry: how long ago it began and how long it took; of the newest, how it stands now.
@@ -113,14 +114,14 @@ function Facts({ step }: { step: Step }) {
   const flow = useFlow(step);
   const { detail, line, note, percent, stage, state, waits_for } = step;
   const doing = stage ? stageName(stage, chinese) : undefined;
-  const facts: [Word, string | null | false | undefined][] = [
+  const facts: [Word, ReactNode][] = [
     ['stuck', state === 'stuck' && mover(step)],
     ['nowDoing', state === 'working' ? doing : ['announced', 'paused'].includes(state) && lastDoing(doing, say)],
     ['waitsWhat', ['queued', 'todo', 'paused'].includes(state) && waits_for],
     ['reported', percent !== null && [`${percent}%`, detail].filter(Boolean).join('　')],
     ['note', !line.some(entry => entry.notes.some(({ text }) => text === note)) && note],
     ['flow', flow],
-    ['who', whoOf(work, step.by) ?? say('notWritten')],
+    ['who', <Who key="who" by={step.by} gone={say(step.by ? 'moverGone' : 'notWritten')} />],
     ['took', took(step, work, say)],
   ];
   return facts.map(

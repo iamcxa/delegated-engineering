@@ -6,14 +6,14 @@ import type { Question } from '../../shared/work.ts';
 import { useAnswering, useReach } from './answering.tsx';
 import { Earlier } from './earlier.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
-import { Grounds, StepFact } from './grounds.tsx';
+import { Grounds, QuestionMeta } from './grounds.tsx';
 import { ago, answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
 import { isAnswered, isUnknown, type Reach } from './reach.ts';
 import { Folded, Small } from './rows.tsx';
-import { useAsker, useRound } from './waiting-list.tsx';
-import { isGone, turnIn } from './whose.ts';
+import { useRound } from './waiting-list.tsx';
+import { turnIn } from './whose.ts';
 import { Button, NotSaved, OwnBox, buttons } from './writing.tsx';
 
 export const asPop = (question: Question): Pop => ({ kind: 'question', question });
@@ -208,7 +208,6 @@ function Ask({ question, failed }: { question: Question; failed: boolean }) {
         testID="work-own-words"
         label={say('own')}
         hint={say(question.options.length ? 'own' : 'ownOnly')}
-        height={46}
       />
       {unsavedOf(question) && <NotSaved />}
       <View style={{ height: 10 }} />
@@ -253,16 +252,10 @@ export function WaitingView({ question }: { question: Question }) {
   }, [missed]);
   const away = !!given && isAnswered(reach);
   const sent = away && (!lost || !question.waits);
-  const asker = useAsker()(question);
-  const gone = isGone(work, question);
   return (
     <PopView
       title={question.title ?? question.question ?? question.id}
-      bits={[
-        question.id,
-        gone ? { text: say(question.by ? 'askedGone' : 'askedByNobody'), tone: 'warning' } : asker,
-        say('waited', { time: ago(question.asked, work.at, say) }),
-      ]}
+      meta={<QuestionMeta question={question} when={say('waited', { time: ago(question.asked, work.at, say) })} />}
       foot={
         <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>
           <Main question={question} sent={sent} shut={away} />
@@ -286,7 +279,6 @@ export function WaitingView({ question }: { question: Question }) {
       )}
       <Earlier question={question} />
       <Grounds question={question} />
-      <StepFact question={question} />
     </PopView>
   );
 }

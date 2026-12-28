@@ -18,15 +18,25 @@ export const rowHeight = 51;
 
 // A part of a small line; what is not there leaves no gap.
 export type Bit = string | false | null | undefined | { text: string; tone: Tone };
-export function Small({ bits, lines, tone: plain = 'muted' }: { bits: Bit[]; lines?: number; tone?: Tone }) {
+export function Small({
+  bits,
+  lines,
+  tone: plain = 'muted',
+  as = 'small',
+}: {
+  bits: Bit[];
+  lines?: number;
+  tone?: Tone;
+  as?: 'small' | 'note';
+}) {
   const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
   if (!said.length) return null;
   return (
-    <Words as="small" tone={plain} lines={lines}>
+    <Words as={as} tone={plain} lines={lines}>
       {said.map(({ text, tone }, index) => (
-        <Words key={text} as="small" tone={plain}>
+        <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
-          <Words as="small" tone={tone}>
+          <Words as={as} tone={tone}>
             {text}
           </Words>
         </Words>
@@ -179,9 +189,9 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
       <Words as="note" tone="muted" style={{ width: 60 }}>
         {label}
       </Words>
-      <Words as="note" style={{ flex: 1, minWidth: 0 }}>
-        {children}
-      </Words>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {typeof children === 'string' ? <Words as="note">{children}</Words> : children}
+      </View>
     </View>
   );
 }

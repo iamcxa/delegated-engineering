@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import type { TextStyle } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
 import { Press, Words, faded, his, type, useScreen } from './parts.tsx';
@@ -54,14 +55,15 @@ export function NotSaved() {
   );
 }
 
-// Where he writes in his own words.
+// A browser lets a field grow with its words by a style React Native has no name for; elsewhere it does so by itself.
+const growing = { minHeight: 40, maxHeight: 8 * 21 + 18, fieldSizing: 'content' } as TextStyle;
+// Where he writes in his own words: one line high at first, eight at most, and then it scrolls.
 export function OwnBox({
   box: { value, onChange, onOpen, onSave, onLeave },
   label,
   hint,
   testID,
   focus,
-  height = 58,
   editable = true,
 }: {
   box: Box;
@@ -70,7 +72,6 @@ export function OwnBox({
   testID: string;
   // He came here to write.
   focus?: boolean;
-  height?: number;
   editable?: boolean;
 }) {
   const { colors } = useScreen();
@@ -105,14 +106,15 @@ export function OwnBox({
       }}
       style={{
         ...type.body,
-        height,
-        marginTop: 6,
+        ...growing,
+        marginTop: 4,
         paddingVertical: 8,
         opacity: editable ? 1 : 0.5,
         paddingHorizontal: 12,
         borderRadius: 9,
         borderWidth: 1,
-        borderColor: focused ? colors.foregroundMuted : faded(colors.foregroundMuted, '66'),
+        outlineWidth: 0,
+        borderColor: focused ? colors.foreground : faded(colors.foregroundMuted, '66'),
         backgroundColor: colors.surface0,
         color: colors.foreground,
       }}

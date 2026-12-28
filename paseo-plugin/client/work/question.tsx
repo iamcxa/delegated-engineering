@@ -6,7 +6,7 @@ import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
-import { Grounds, StepFact } from './grounds.tsx';
+import { Grounds, QuestionMeta } from './grounds.tsx';
 import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
@@ -99,7 +99,6 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
   const own = useOwnWords()(question);
   const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
-  const asker = useAsker()(question);
   const { answer, by, asked: at, title, id } = question;
   const said = answerText(question);
   // The records may hold an answer that this read did not bring.
@@ -119,7 +118,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
   return (
     <PopView
       title={title ?? question.question ?? id}
-      bits={[id, asker ?? say('askedByNobody'), answer && say('youAnsweredAt', { time: clock(answer.at) })]}
+      meta={<QuestionMeta question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
       foot={
         <FootBar unit="unitQuestion" beside={beside}>
           {by ? <Button testID="work-go-on" label={say('goOn')} onPress={goOn} /> : <Close />}
@@ -137,7 +136,6 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
       <Options question={question} chosen={answer?.choice ?? null} />
       <View style={{ height: 10 }} />
       <Grounds question={question} />
-      <StepFact question={question} />
     </PopView>
   );
 }

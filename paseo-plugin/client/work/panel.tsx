@@ -287,6 +287,11 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
   const shown = usePlace(workspaceId, work);
   const { place, off, line, count, show } = shown;
   const { stack, open, turnTo, back, keep } = useStack(count);
+  // The conversation may be the one already open, so nothing but this closes the pop-up over it.
+  const goTo = (agentId: string) => {
+    open(null);
+    navigation?.openAgent({ agentId, serverId: host.id });
+  };
   asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
@@ -300,11 +305,7 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
     >
       {screen ? (
         <ScreenProvider value={screen}>
-          <AnsweringProvider
-            hostId={host.id}
-            workspaceId={workspaceId}
-            openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))}
-          >
+          <AnsweringProvider hostId={host.id} workspaceId={workspaceId} openAgent={navigation && goTo}>
             <FollowingProvider hostId={host.id} workspaceId={workspaceId}>
               <RoundProvider still={stack.length > 0}>
                 <FilesProvider>
