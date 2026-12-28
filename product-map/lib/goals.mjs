@@ -361,11 +361,10 @@ export const heldBy = (model, change) => change.kind === 'product' ? model.produ
 // Every value of a card or an idea by its place, so that two versions can be compared field by field.
 const leaves = (held) => new Map(Object.entries(held ?? {}).flatMap(([name, value]) => name === 'revision' ? [] : object(value) ? Object.entries(value).map(([key, part]) => [`${name}.${key}`, part]) : [[name, value]]))
 
-// The fields a change was to alter, from `before` to `wanted`, that `held` does not show. In a version somebody wrote later, a field that holds a third value was kept first and then changed.
+// The fields a change was to alter, from `before` to `wanted`, that `held` does not show.
 export function notKept(before, wanted, held) {
   const [was, asked, now] = [before, wanted, held].map(leaves)
-  const later = held && held.revision > wanted.revision
-  return [...new Set([...was.keys(), ...asked.keys()])].filter((name) => !same(was.get(name), asked.get(name)) && !same(now.get(name), asked.get(name)) && !(later && !same(now.get(name), was.get(name))))
+  return [...new Set([...was.keys(), ...asked.keys()])].filter((name) => !same(was.get(name), asked.get(name)) && !same(now.get(name), asked.get(name)))
 }
 
 const readTrade = (model, trade) => ({

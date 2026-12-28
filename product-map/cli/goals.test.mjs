@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -414,12 +414,14 @@ const yesTo = (change) => post('record', { by: 'terminal', change: { ...change, 
 const records = async () => (await (await fetch(`${live.service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state)
 before(async () => {
   live.file = newMap('live')
+  live.link = join(dir, 'link.json')
+  symlinkSync(live.file, live.link)
   const port = await freePort()
   live.service = `http://127.0.0.1:${port}`
   live.page = `http://127.0.0.1:${port + 1}`
   children.push(spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root, stdio: 'ignore',
-    env: { ...process.env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: live.file, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, 'rooms'), JOURNEY_ASSETS_DIR: join(dir, 'assets'), JOURNEY_ORIGIN: live.page },
+    env: { ...process.env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: live.link, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, 'rooms'), JOURNEY_ASSETS_DIR: join(dir, 'assets'), JOURNEY_ORIGIN: live.page },
   }))
   for (let waited = 0; ; waited += 200) {
     if (waited > 40000) throw new Error('the service did not answer')
@@ -556,16 +558,35 @@ test('no write reaches the map of a canvas that took the address after the comma
   assert.equal(JSON.stringify(await records()), drawn)
 })
 
+test('a canvas started on a link keeps the map it was started on when the link is pointed elsewhere', async () => {
+  const other = join(dir, 'elsewhere.json')
+  const stood = readFileSync(live.file, 'utf8')
+  writeFileSync(other, stood)
+  const { map } = (await post('goals', {})).body
+  rmSync(live.link)
+  symlinkSync(other, live.link)
+  assert.equal((await post('goals', {})).body.map, map)
+  const { code, out } = await run(live.file, live.service, ...stands('Six loans'))
+  assert.equal(code, 0, JSON.stringify(out))
+  assert.deepEqual([card(live.file, 'goal').goal.stands.text, readFileSync(other, 'utf8') === stood], ['Six loans', true])
+  assert.equal((await run(live.link, live.service, ...stands('Seven loans'))).code, 1)
+})
+
 test('a write that was kept is believed though the field changed again before the answer, or the day did', async () => {
   const day = join(dir, 'tomorrow')
   const clock = `import { existsSync } from 'node:fs'; const Real = Date; globalThis.Date = class extends Real { constructor(...given) { given.length ? super(...given) : super(Real.now() + (existsSync(${JSON.stringify(day)}) ? 864e5 : 0)) } }`
   const later = async () => { assert.equal((await post('record', { change: { kind: 'card', card: 'goal', revision: Number(revisionOn('goal')), set: { stands: 'Later', source: 'chat 6' } } })).status, 200) }
   for (const older of [false, true]) {
     const again = await run(live.file, await between({ older, meanwhile: later }), ...stands('Six loans'))
-    assert.equal(again.code, 0, JSON.stringify([older, again.out]))
+    assert.equal(again.code, older ? 1 : 0, JSON.stringify([older, again.out]))
     const midnight = await runWith({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(clock)}` }, live.file, await between({ older, meanwhile: async () => writeFileSync(day, '') }), ...stands('Seven loans'))
     rmSync(day)
     assert.equal(midnight.code, 0, JSON.stringify([older, midnight.out]))
+  }
+  // At every moment one of these two zones has another day than the canvas.
+  for (const TZ of ['Etc/GMT+12', 'Etc/GMT-14']) {
+    const { code, out } = await runWith({ TZ }, live.file, live.service, ...stands(`Loans in ${TZ}`))
+    assert.equal(code, 0, JSON.stringify(out))
   }
 })
 
@@ -591,9 +612,11 @@ test('a canvas of an older version that leaves a field out is not believed', asy
   assert.equal((await say(0, '--hours', '3')).code, 1)
   meanwhile = () => change(file, { kind: 'idea', idea: 'idea-a', set: { hours: 5 } })
   assert.equal((await say(1, '--hours', '4')).code, 1)
+  meanwhile = () => change(file, { kind: 'idea', idea: 'idea-a', set: { about: 'goal' } })
+  assert.equal((await say(3, '--hours', '6')).code, 1)
   meanwhile = () => {}
   leavesOut = false
-  assert.equal((await say(3)).code, 0)
+  assert.equal((await say(5)).code, 0)
 })
 
 test('a flag the record does not know is refused, not left out', () => {

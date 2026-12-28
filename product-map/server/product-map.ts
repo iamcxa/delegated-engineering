@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import type { TLSocketRoom } from '@tldraw/sync-core'
@@ -9,7 +10,7 @@ import {
  reorderPlacements, requireCapacity, revisionOf, room, schemaVersion,
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
-import { applyChange, heldBy } from '../lib/goals.mjs'
+import { applyChange, heldBy, today } from '../lib/goals.mjs'
 import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
 import { MAP_HEADER, mapName, readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
@@ -69,7 +70,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  if (process.env.JOURNEY_PRIVATE_DIR || process.env.JOURNEY_HUMAN_CONFIG) {
   throw new Error('Blueprint is available only in the local development canvas.')
  }
- const file = resolve(configured)
+ // Settled once: a link pointed elsewhere while this runs changes nothing until it is started again.
+ const file = existsSync(configured) ? realpathSync(configured) : resolve(configured)
  let queue: Promise<unknown> = Promise.resolve()
  const recorded = new Set<string>()
 
@@ -107,8 +109,9 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    if (action === 'record') {
     const { change } = input
     const by = page ?? (input.by === 'terminal' ? 'terminal' : undefined)
-    const result = applyChange(model, change, by)
-    if (result.unchanged) return { ...result, kept: heldBy(model, change) }
+    const day = today()
+    const result = applyChange(model, change, by, day)
+    if (result.unchanged) return { ...result, kept: heldBy(model, change), day }
     model.schema_version = schemaVersion
     validateProductMap(model)
     await patchRoom(canvas, () => {
@@ -130,8 +133,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
      writeProductMap(file, model, { by })
      return patch
     })
-    // The command reads from this that its write was kept; the file may hold a later one by then.
-    return { ...result, kept: heldBy(model, change) }
+    // The command reads from this that its write was kept, and on which day of this canvas; the file may hold a later one by then.
+    return { ...result, kept: heldBy(model, change), day }
    }
    if (action === 'batch-settings' || action === 'cycle-settings') {
     const batchSettings = {

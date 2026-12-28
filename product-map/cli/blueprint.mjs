@@ -616,7 +616,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
   async function getDoc(base) {
     let response
-    try { response = await fetch(`${base}/doc?room=${room}`, { signal: AbortSignal.timeout(8000) }) } catch { response = undefined }
+    try { response = await fetch(`${base}/doc?room=${room}`, { headers: named(), signal: AbortSignal.timeout(8000) }) } catch { response = undefined }
     if (!response?.ok) throw new Refusal(`The canvas at ${base} did not return its document${response ? ` (${response.status})` : ''}. Nothing was written.`, cmd('levels'))
     const { snapshot } = await response.json()
     return snapshot
@@ -667,7 +667,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const inFlag = flag('in', resolve(input))
     const heldBytes = async (name) => {
       let held
-      try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
+      try { held = await fetch(`${base}/uploads/${encodeURIComponent(name)}?room=${room}`, { headers: named(), signal: AbortSignal.timeout(15000) }) } catch { held = undefined }
       if (held?.status === 404) return null
       if (!held?.ok) throw new Refusal(`The canvas did not say whether it holds the uploaded file ${name}. Nothing was replaced.`, cmd('import', inFlag))
       return Buffer.from(await held.arrayBuffer())
@@ -1172,7 +1172,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (change.set) {
       const held = result.body.kept ?? heldBy(written, change)
       const before = heldBy(map.model, change)
-      const lost = [...new Set([sent, today()])].map((day) => {
+      const lost = (result.body.day ? [result.body.day] : [...new Set([sent, today()])]).map((day) => {
         const model = structuredClone(map.model)
         applyChange(model, change, by, day)
         const wanted = heldBy(model, change)
@@ -1181,7 +1181,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (lost.fields.length) {
         const fields = lost.fields.join(', ')
         throw new Refusal(result.body.kept ? `The canvas at ${base} answered that it did not keep the whole change: ${fields}. Look at what is written with the command in next before running this command again.`
-          : lost.later ? `The canvas at ${base} answered, but somebody wrote again since and the map file shows ${fields} as before, so this command cannot tell whether the change was kept. A canvas of an older version leaves out a field it does not know. Look at what is written with the command in next before running this command again.`
+          : lost.later ? `The canvas at ${base} answered, but somebody wrote again since and the map file shows something else in ${fields}, so this command cannot tell whether the change was kept. A canvas of an older version leaves out a field it does not know. Look at what is written with the command in next before running this command again.`
             : `The canvas at ${base} answered, but the map file does not hold the whole change (${fields}): that canvas runs an older version, or another map's canvas took the address. Stop it and start it again, then look at what is written with the command in next before running this command again.`, look)
       }
     }
