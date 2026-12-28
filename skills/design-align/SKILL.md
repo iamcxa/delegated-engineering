@@ -57,6 +57,8 @@ Put the questions from parts 2 and 3 and step 1 together in words. For a develop
 
 Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; the canvas may hold several versions. Where absent, the story page is one self-contained HTML file he opens, and the mock-up is one such file with each option as its own section. The final design goes on the canvas where present.
 
+Before committing any drawing, keep rounds he has not approved in a git-ignored folder; commit only the version he said yes to, with at most one picture per state that has to be seen.
+
 ## 5. Read before him
 
 Include the card's `First look:` line and, where `<card>/design/story.md` exists, the lines of that file, verbatim inside `UI proposal:` for pass 1a. Name the ladder step there: story page or mock-up.
