@@ -43,6 +43,13 @@ function change(file, body, by) {
   return result
 }
 const ownerOnly = { code: 'owner-only' }
+const invalid = { status: 422, code: 'invalid-record' }
+const conflict = { status: 409, code: 'conflict' }
+function refuses(file, body, error, by) {
+  const stood = readFileSync(file, 'utf8')
+  assert.throws(() => change(file, body, by), error, JSON.stringify(body))
+  assert.equal(readFileSync(file, 'utf8'), stood)
+}
 const newMap = (name) => { const file = join(dir, `${name}.json`); writeProductMap(file, fixture(), { create: true }); return file }
 const bet = (set) => ({ kind: 'card', card: 'bet', set })
 const taken = (file) => {
@@ -83,14 +90,16 @@ test('an agreed goal keeps how it is reached until the owner changes it', () => 
 test('a trade moves pieces only by a yes of the owner and can be taken back long after', () => {
   const file = newMap('trade')
   taken(file)
-  change(file, { kind: 'idea', idea: 'idea-a', words: ' lend  games too\n', set: { place: 'chat 3', day: '2030-01-03' } })
+  const words = ' lend  games too\n'
+  const drop = { kind: 'idea', idea: 'idea-a', set: { became: 'dropped' } }
+  change(file, { kind: 'idea', idea: 'idea-a', words, set: { place: 'chat 3', day: '2030-01-03' } })
   const { trade } = change(file, { kind: 'trade', bet: 'bet', propose: { in: 'idea-a', out: 'remind', text: 'Games' } })
   assert.deepEqual(pieces(file), ['scan', 'remind'])
   assert.throws(() => change(file, { kind: 'trade', bet: 'bet', agree: trade }), ownerOnly)
   change(file, { kind: 'trade', bet: 'bet', agree: trade }, 'terminal')
   assert.deepEqual(pieces(file), ['scan', 'card-idea-a'])
   assert.equal(card(file, 'remind').milestone_id, undefined)
-  assert.throws(() => change(file, { kind: 'idea', idea: 'idea-a', set: { became: 'dropped' } }), /taken back/)
+  refuses(file, drop, invalid)
 
   change(file, bet({ waits_for: 'the printer' }))
   assert.throws(() => change(file, { kind: 'trade', bet: 'bet', back: trade }), ownerOnly)
@@ -98,8 +107,10 @@ test('a trade moves pieces only by a yes of the owner and can be taken back long
   assert.deepEqual(pieces(file), ['scan', 'remind'])
   assert.equal(card(file, 'remind').milestone_id, 'first')
   const [idea] = read(file).ideas
-  assert.equal(idea.words, ' lend  games too\n')
+  assert.equal(idea.words, words)
   assert.equal(idea.became, undefined)
+  change(file, drop)
+  assert.equal(read(file).ideas[0].became.state, 'dropped')
 })
 
 test('a trade waits to be taken back until the later trade that moved its piece is', () => {
@@ -109,13 +120,20 @@ test('a trade waits to be taken back until the later trade that moved its piece 
   change(file, { kind: 'trade', bet: 'later', propose: { in: 'scan' } })
   change(file, { kind: 'trade', bet: 'later', agree: 'trade-1' }, 'terminal')
   assert.deepEqual(pieces(file, 'later'), ['move', 'scan'])
-  assert.throws(() => change(file, { kind: 'trade', bet: 'bet', back: 'trade-1' }, 'terminal'), /before trade-1 of the bet later/)
+  refuses(file, { kind: 'trade', bet: 'bet', back: 'trade-1' }, conflict, 'terminal')
   change(file, { kind: 'trade', bet: 'later', back: 'trade-1' }, 'terminal')
   change(file, { kind: 'trade', bet: 'bet', back: 'trade-1' }, 'terminal')
   assert.deepEqual(pieces(file), ['scan', 'remind'])
-  assert.throws(() => change(file, { kind: 'trade', bet: 'bet', propose: { in: 'move' } }), /already on later/)
-  assert.throws(() => change(file, { kind: 'trade', bet: 'bet', propose: { out: 'scan', in_card: 'move' } }), /in, out and text only/)
-  assert.throws(() => change(file, { kind: 'trade', bet: 'bet', propose: { out: 'scan', text: 'Something else' } }), /own text/)
+})
+
+test('a proposal is refused for a piece another bet holds, a field it does not know and a new name for a card', () => {
+  const file = newMap('proposal')
+  const propose = (what) => ({ kind: 'trade', bet: 'bet', propose: what })
+  refuses(file, propose({ in: 'move' }), invalid)
+  agree(file, 'later', { out: 'move' })
+  assert.equal(change(file, propose({ in: 'move' })).trade, 'trade-1')
+  for (const extra of [{ in_card: 'move' }, { text: 'Something else' }]) refuses(file, propose({ out: 'scan', ...extra }), invalid)
+  assert.equal(change(file, propose({ out: 'scan' })).trade, 'trade-2')
 })
 
 const trade = (file, bet, what, by) => change(file, { kind: 'trade', bet, ...what }, by)
@@ -170,7 +188,7 @@ test('taking back: a piece that only went out returns last when the piece before
 test('a trade is not taken back while a later one moved the same piece, though the piece stands right again', () => {
   const file = three('later')
   const ids = [{ out: 'scan' }, { in: 'scan' }, { out: 'scan' }].map((what) => agree(file, 'bet', what))
-  assert.throws(() => back(file, 'bet', ids[0]), /before trade-3/)
+  refuses(file, { kind: 'trade', bet: 'bet', back: ids[0] }, conflict, 'terminal')
   for (const id of ids.reverse()) back(file, 'bet', id)
   assert.deepEqual(pieces(file), ['scan', 'remind', 'sort'])
 })
@@ -249,23 +267,25 @@ test('a rename of a piece that came in, or came back, by a trade is said too', (
 
 test('the terminal shows the name a piece has now, and the one it had when the trade was agreed', () => {
   const file = newMap('names')
-  change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
-  agree(file, 'bet', { in: 'idea-a', out: 'remind', text: 'Games' })
+  const [words, agreed, now, letter] = ['Lend games', 'Games', 'Toys', 'Send a letter']
+  const reminder = card(file, 'remind').text
+  change(file, { kind: 'idea', idea: 'idea-a', words, set: { place: 'chat 3' } })
+  agree(file, 'bet', { in: 'idea-a', out: 'remind', text: agreed })
   const model = read(file)
-  for (const [id, text] of [['card-idea-a', 'Toys'], ['remind', 'Send a letter']]) model.cards.find((item) => item.id === id).text = text
+  for (const [id, text] of [['card-idea-a', now], ['remind', letter]]) model.cards.find((item) => item.id === id).text = text
   writeProductMap(file, model)
   const { PASEO_AGENT_ID, CLAUDECODE, CODEX_THREAD_ID, ...env } = process.env
   const script = `process.stdin.isTTY = process.stderr.isTTY = true; const { run } = await import(${JSON.stringify(join(root, 'cli/blueprint.mjs'))}); await run(${JSON.stringify(['--map', file, 'trade', '--bet', 'bet', '--take-back', 'trade-1', '--revision', '2', '--apply'])})`
   const { stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', input: 'no\n', env })
-  assert.match(stderr, /goes out: .*as the piece "Toys", named "Games" when it was agreed\n/)
-  assert.match(stderr, /comes in: "Send a letter" \("remind"\), named "Send a reminder" when it was agreed\n/)
+  const quoted = stderr.split('\n').map((line) => [...line.matchAll(/"([^"]*)"/g)].map(([, name]) => name))
+  assert.deepEqual(quoted.slice(1, 3), [[letter, 'remind', reminder], [words, 'idea-a', now, agreed]], stderr)
 })
 
 test('an idea and the piece it became are one thing, whichever id a trade names', () => {
   const file = newMap('one')
   const idea = () => read(file).ideas[0].became
   change(file, { kind: 'idea', idea: 'idea-a', words: 'Lend games', set: { place: 'chat 3' } })
-  agree(file, 'bet', { in: 'idea-a', text: 'Games' })
+  const first = agree(file, 'bet', { in: 'idea-a', text: 'Games' })
   const out = agree(file, 'bet', { out: 'card-idea-a' })
   assert.equal(idea(), undefined)
   const into = agree(file, 'later', { in: 'card-idea-a' })
@@ -273,7 +293,11 @@ test('an idea and the piece it became are one thing, whichever id a trade names'
   back(file, 'later', into)
   back(file, 'bet', out)
   assert.equal(idea().bet, 'bet')
-  assert.throws(() => change(file, { kind: 'idea', idea: 'card-idea-a', set: { became: 'dropped' } }), /taken back/)
+  const drop = { kind: 'idea', idea: 'card-idea-a', set: { became: 'dropped' } }
+  refuses(file, drop, invalid)
+  back(file, 'bet', first)
+  change(file, drop)
+  assert.equal(idea().state, 'dropped')
 })
 
 test('a repeated create of an idea leaves what was written since', () => {
@@ -370,15 +394,19 @@ test('through the running service the fields survive every other write, and the 
   assert.equal((await run(file, service, 'idea', '--words', 'Lend games', '--place', 'chat 3', '--key', 'games', '--apply')).code, 0)
   assert.equal((await run(file, service, 'edit', '--card', 'goal', '--reached', 'Fifty loans', '--revision', '0', '--apply')).code, 0)
   assert.equal((await run(file, service, 'edit', '--card', 'scan', '--waits-for', 'the printer', '--revision', '0', '--apply')).code, 0)
-  const wrote = await run(file, service, 'edit', '--card', 'bet', '--reached', 'Ten loans', '--end', '2030-01-08', '--start', '2030-01-01', '--revision', '0', '--apply')
+  const reached = 'Ten loans'
+  const wrote = await run(file, service, 'edit', '--card', 'bet', '--reached', reached, '--end', '2030-01-08', '--start', '2030-01-01', '--revision', '0', '--apply')
   assert.equal(wrote.code, 0, JSON.stringify(wrote.out))
 
   const stood = readFileSync(file, 'utf8')
   const refused = await run(file, service, 'edit', '--card', 'bet', '--taken', 'yes', '--revision', '1', '--apply')
   assert.equal(refused.code, 1)
-  assert.equal(refused.out.present.bet.reached, 'Ten loans')
-  assert.match(refused.out.forOwner, /--taken yes --revision 1 --apply$/)
-  assert.match(refused.out.next, /show --card bet$/)
+  assert.equal(refused.out.present.bet.reached, reached)
+  const [owners, look] = [refused.out.forOwner, refused.out.next].map((command) => command.split(' '))
+  const given = (command, flag) => command[command.indexOf(flag) + 1]
+  assert.deepEqual(['--card', '--taken', '--revision'].map((flag) => given(owners, flag)), ['bet', 'yes', '1'])
+  assert.ok(owners.includes('edit') && owners.includes('--apply'))
+  assert.ok(look.includes('show') && given(look, '--card') === 'bet')
   assert.equal((await post('record', { change: { kind: 'card', card: 'bet', revision: 1, set: { taken: '2030-01-01' } } })).body.code, 'owner-only')
   assert.equal((await run(file, service, 'edit', '--card', 'bet', '--why', 'Old', '--revision', '0', '--apply')).code, 1)
   assert.equal(readFileSync(file, 'utf8'), stood)
@@ -422,12 +450,13 @@ test('a trade leaves words typed on another note and not saved yet', async () =>
   const at = () => card(live.file, 'later').revision ?? 0
   const { card: extra } = (await post('create', { id: `card-${randomUUID()}`, board: 'later', text: 'Paint the shelf' })).body
   const typed = await note()
-  typed.props.richText.content[0].content[0].text = 'Typed, not saved'
+  const unsaved = 'Typed, not saved'
+  typed.props.richText.content[0].content[0].text = unsaved
   assert.equal((await fetch(`${live.service}/doc?room=product-map`, { method: 'PATCH', body: JSON.stringify({ put: [typed] }) })).status, 200)
   const { trade: id } = (await post('record', { change: { kind: 'trade', bet: 'later', revision: at(), propose: { out: extra } } })).body
   for (const verb of ['agree', 'back']) {
     assert.equal((await yesTo({ kind: 'trade', bet: 'later', revision: at(), [verb]: id })).status, 200)
-    assert.equal(noteText(await note()), 'Typed, not saved', verb)
+    assert.equal(noteText(await note()), unsaved, verb)
   }
 })
 
