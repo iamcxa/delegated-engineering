@@ -500,7 +500,7 @@ class FactsTest(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
-class GuardTest(unittest.TestCase):
+class CostTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
@@ -508,73 +508,6 @@ class GuardTest(unittest.TestCase):
         folder = self.root / "docs/council"
         folder.mkdir(parents=True)
         (folder / "README.md").write_text("x\n")
-        (folder / "q-his.md").write_text(card(members=members("A", "A", "his H2: A — x")))
-        (folder / "q-ruled.md").write_text(card(members=members("A", "A", "B")))
-        (folder / "q-open.md").write_text(card(members=members("A", "A", "his H2: A — x"), status="deliberate"))
-        (folder / "q-stub.md").write_text("---\ntitle: q\nverdict: his\nstatus: done\n---\n")
-        (folder / "q-mislabelled.md").write_text(card(members=members("A", "A", "his H2: A — x"), verdict="ruled"))
-        (folder / "q-unavailable.md").write_text(card(verdict="unavailable", ruling="gemini-4-neon failed twice\n"))
-        (folder / "q-unavailable-bare.md").write_text(card(verdict="unavailable"))
-        (folder / "q-bytes.md").write_bytes(b"\xff")
-
-    def mcp(self, background, question="q"):
-        return {"tool_name": "mcp__paseo__progress_question_ask", "cwd": str(self.root),
-                "tool_input": {"title": "t", "question": question, "background": background}}
-
-    def bash(self, command):
-        return {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
-
-    def code(self, call):
-        return council.guard(call)[0]
-
-    def test_bare_questions_are_refused_in_every_shape(self):
-        for command in ('paseo-progress question ask "t" "q" --recommend A',
-                        'P=paseo-progress; $P question ask "t" "q"',
-                        '"paseo-progress" "question" "ask" "t" "q"',
-                        'paseo-progress question \\\nask "t" "q"',
-                        'paseo-progress  question\task "t" "q"'):
-            self.assertEqual(self.code(self.bash(command)), 2, command)
-        code, why = council.guard(self.mcp("none"))
-        self.assertEqual(code, 2)
-        self.assertIn("delegated-engineering:council", why)
-
-    def test_his_card_in_the_background_passes(self):
-        self.assertEqual(self.code(self.mcp("Council: docs/council/q-his.md")), 0)
-        self.assertEqual(self.code(self.bash('paseo-progress question ask "t" "q" --background "Council: docs/council/q-his.md"')), 0)
-        self.assertEqual(self.code(self.bash('paseo-progress question ask "t" "q" --background="His: H2"')), 0)
-
-    def test_reference_outside_the_background_does_not_count(self):
-        self.assertEqual(self.code(self.mcp("unrelated", question="Council: docs/council/q-his.md")), 2)
-        self.assertEqual(self.code(self.mcp("unrelated", question="His: H2")), 2)
-        self.assertEqual(self.code(self.bash('paseo-progress question ask "His: H2" "q"  # His: H2')), 2)
-
-    def test_ruled_open_stub_or_missing_card_is_refused(self):
-        for name in ("q-ruled", "q-open", "q-stub", "nope", "q-mislabelled", "q-unavailable-bare", "q-bytes"):
-            self.assertEqual(self.code(self.mcp(f"Council: docs/council/{name}.md")), 2, name)
-
-    def test_card_in_the_split_root_state_checkout(self):
-        state = self.root / "docs/council/.spacedock-state"
-        state.mkdir()
-        (self.root / "docs/council/q-his.md").rename(state / "q-his.md")
-        self.assertEqual(self.code(self.mcp("Council: docs/council/q-his.md")), 0)
-        (state / "q-ruled.md").write_text(card(members=members("A", "A", "B"), verdict="ruled"))
-        self.assertEqual(self.code(self.mcp("Council: docs/council/q-ruled.md")), 2)
-
-    def test_progress_tool_question_path(self):
-        def call(*args):
-            return {"tool_name": "mcp__paseo__paseo_progress", "cwd": str(self.root), "tool_input": {"args": list(args)}}
-        self.assertEqual(self.code(call("question", "ask", "t", "q", "--recommend", "A")), 2)
-        self.assertEqual(self.code(call("question", "ask", "t", "q", "--background", "Council: docs/council/q-his.md")), 0)
-        self.assertEqual(self.code(call("question", "ask", "t", "q", "--background=His: H2")), 0)
-        self.assertEqual(self.code(call("question", "ask", "t", "q", "--background", "Council: docs/council/q-ruled.md")), 2)
-        self.assertEqual(council.guard(call("ticket", "add", "question ask", "--estimate", "5")), (0, ""))
-        self.assertEqual(council.guard(call("question", "ask", "--help")), (0, ""))
-
-    def test_hook_matcher_names_all_three_paths(self):
-        hooks = json.loads((HERE.parent / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
-        entry = next(e for e in hooks if "council.py" in e["hooks"][0]["command"])
-        self.assertEqual(set(entry["matcher"].split("|")),
-                         {"Bash", "mcp__paseo__progress_question_ask", "mcp__paseo__paseo_progress"})
 
     def linked_tree(self):
         subprocess.run(["git", "-C", str(self.root), "commit", "-q", "--allow-empty", "-m", "x"], check=True,
@@ -586,16 +519,7 @@ class GuardTest(unittest.TestCase):
         (tree / "docs/council/README.md").write_text("x\n")
         return tree
 
-    def test_card_in_the_main_checkout_state_from_a_worktree(self):
-        tree = self.linked_tree()
-        state = self.root / "docs/council/.spacedock-state"
-        state.mkdir()
-        (self.root / "docs/council/q-his.md").rename(state / "q-his.md")
-        call = self.mcp("Council: docs/council/q-his.md")
-        call["cwd"] = str(tree)
-        self.assertEqual(self.code(call), 0)
-
-    def test_cost_follows_the_card_for_both_rows_and_guard(self):
+    def test_cost_follows_the_card_for_both_rows(self):
         tree = self.linked_tree()
         outside = self.root / "outside"
         outside.mkdir()
@@ -607,12 +531,8 @@ class GuardTest(unittest.TestCase):
         complex_seats = list(zip(TOP, REASONING))
 
         def run(action):
-            args = [sys.executable, "-B", HERE / "council.py", action]
-            if action != "guard":
-                args.append(question)
-            call = self.mcp(f"Council: docs/council/{question.name}")
-            call["cwd"] = str(tree)
-            return subprocess.run(args, cwd=outside, input=json.dumps(call), capture_output=True, text=True)
+            args = [sys.executable, "-B", HERE / "council.py", action, question]
+            return subprocess.run(args, cwd=outside, capture_output=True, text=True)
 
         for folder, owner, other in [(tree / "docs/council", tree, self.root), (state, self.root, tree)]:
             question = folder / (owner.name + ".md")
@@ -635,51 +555,15 @@ class GuardTest(unittest.TestCase):
                             lines = classified.stdout.splitlines()
                             self.assertEqual(lines[0], kind)
                             self.assertEqual([tuple(line.split()[1:]) for line in lines[1:]], [(*seat, 'auto') for seat in primary])
-                        for action in ("tally", "guard"):
-                            result = run(action)
-                            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                        result = run("tally")
+                        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                         if cost == "low":
                             question.write_text(card(options=str(index + 2), members=votes.replace(model, "unlisted-fixture")))
-                            for action in ("tally", "guard"):
-                                self.assertEqual(run(action).returncode, 2)
-
-    def test_state_card_wins_over_a_stale_one_beside_the_page(self):
-        state = self.root / "docs/council/.spacedock-state"
-        state.mkdir()
-        (state / "q-his.md").write_text(card(members=members("A", "A", "B"), verdict="ruled"))
-        self.assertEqual(self.code(self.mcp("Council: docs/council/q-his.md")), 2)
+                            self.assertEqual(run("tally").returncode, 2)
 
     def test_fenced_members_heading_in_the_question_is_ignored(self):
         text = card(members=members("A", "A", "B")).replace("## Question\n", "## Question\n\n```\n## Members\n- x\n```\n")
         self.assertEqual(council.tally(text)[0], "ruled A")
-
-    def test_unavailable_council_with_a_reason_passes(self):
-        self.assertEqual(self.code(self.mcp("Council: docs/council/q-unavailable.md")), 0)
-
-    def test_references_must_be_exact(self):
-        self.assertEqual(self.code(self.mcp("NotHis: H2")), 2)
-        self.assertEqual(self.code(self.mcp("Council: docs/council/q-his.md.bak")), 2)
-
-    def test_protocol_items(self):
-        for item in ("His: H2", "His: PROTOCOL 5", "His: 11", "His: 4", "His:\tH1", "His: PROTOCOL5",
-                     "His: 8", "His: PROTOCOL 8", "His: PROTOCOL8", "His:\t8"):
-            self.assertEqual(self.code(self.mcp(item)), 0, item)
-        self.assertEqual(self.code(self.mcp("His: 9")), 2)
-
-    def test_project_without_council_is_not_touched(self):
-        (self.root / "docs/council/README.md").unlink()
-        self.assertEqual(council.guard(self.mcp("none")), (0, ""))
-
-    def test_other_calls_pass(self):
-        for command in ("paseo-progress show", "git status", None, 'git commit -m "feat: guard paseo-progress question ask"',
-                        'grep -rn "question ask" workflows/', "paseo-progress question ask --help"):
-            self.assertEqual(council.guard(self.bash(command)), (0, ""), command)
-
-    def test_hook_entry_point_refuses_with_exit_2(self):
-        out = subprocess.run([sys.executable, "-B", str(HERE / "council.py"), "guard"],
-                             input=json.dumps(self.mcp("none")), capture_output=True, text=True)
-        self.assertEqual(out.returncode, 2)
-        self.assertIn("council", out.stderr)
 
 
 if __name__ == "__main__":

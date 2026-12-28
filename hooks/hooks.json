@@ -9,15 +9,6 @@
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/learn.py\" guard"
           }
         ]
-      },
-      {
-        "matcher": "Bash|mcp__paseo__progress_question_ask|mcp__paseo__paseo_progress",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/council.py\" guard"
-          }
-        ]
       }
     ],
     "SessionStart": [
@@ -26,10 +17,6 @@
           {
             "type": "command",
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/learn.py\" check --hook \"${CLAUDE_PROJECT_DIR:-.}\""
-          },
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/handoff_reopen.py\" start"
           },
           {
             "type": "command",
@@ -58,10 +45,6 @@
           {
             "type": "command",
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/learn.py\" guard --after"
-          },
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/handoff_reopen.py\""
           }
         ]
       }

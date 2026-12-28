@@ -8,10 +8,9 @@ import shlex
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from de_rulings import moment
 from de_spacedock import binary as spacedock_binary
 
 SLUG = r"[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -20,6 +19,11 @@ PROGRESS_DECISION = re.compile(
     r"(?m)^## Progress decision\n\nWorkspace: (\S+)\nQuestion: (Q\d+)\nAsked: (\S+)\nAsker: (\S+)$"
     r"(?:\nText: (\S+)$)?")
 POLLS, POLL_SECONDS = 60, 2
+
+
+def moment(text):
+    stamp = datetime.fromisoformat(text.strip().replace('Z', '+00:00'))
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
 
 
 def command_name(args):
@@ -370,7 +374,6 @@ def archive_askers(root, cards, events):
 
 
 def ask_progress(package, root, cards, state_root, options, progress, now):
-    from council import PROGRESS_TOOL, guard
     from learn import field, front
 
     slug = options.ask
@@ -405,10 +408,6 @@ def ask_progress(package, root, cards, state_root, options, progress, now):
     for letter in order:
         args.extend(["--option", f"{letter}={labels[letter]}"])
     args.extend(["--recommend", options.recommend, "--background", options.background, "--raised-by", marker])
-    refused, reason = guard({"tool_name": PROGRESS_TOOL, "cwd": str(root),
-                             "tool_input": {"args": ["question", "ask", *args]}})
-    if refused:
-        raise ValueError(reason)
     # Taken before the asker starts, so an edit while it comes up is a change.
     text = proposal_digest(root, card, slug)
 

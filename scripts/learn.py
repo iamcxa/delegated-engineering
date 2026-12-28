@@ -65,7 +65,6 @@ def git(where, *args):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-RULINGS_TIMEOUT = 20
 BEHIND_TIMEOUT = 60
 
 
@@ -1062,29 +1061,6 @@ def main(argv):
         hook = "--hook" in argv
         rest = [a for a in argv[2:] if a != "--hook"]
         project = main_root(rest[0] if rest else ".")
-        plan_state = project / "docs/plan/.spacedock-state"
-        if (plan_state / "rulings.md").is_file():
-            try:
-                ran = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "bin/de"), "check", "rulings"],
-                                     cwd=project, capture_output=True, text=True, timeout=RULINGS_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                print(f"Rulings check did not finish within {RULINGS_TIMEOUT}s and was skipped.")
-            else:
-                if ran.returncode == 1:
-                    print("Rulings with no ADR mark (de check rulings):\n" + "\n".join("- " + l for l in ran.stdout.splitlines()))
-                elif ran.returncode:
-                    reason = ran.stderr.strip().splitlines()[-1] if ran.stderr.strip() else "no reason given"
-                    print(f"Rulings check could not read Progress or its baseline: {reason}")
-        elif plan_state.is_dir():
-            print("Rulings check skipped: the baseline ledger docs/plan/.spacedock-state/rulings.md is missing.")
-        elif (project / "docs/plan/README.md").is_file():
-            try:
-                found_state = re.search(r"(?m)^[\"']?state[\"']?\s*:\s*(.*?)\s*$", (project / "docs/plan/README.md").read_text())
-                value = re.sub(r"\s+#.*$", "", found_state.group(1)).strip().strip("\"'") if found_state else ""
-                if value and value != "$inline":
-                    print("Rulings check skipped: the plan workflow's state checkout docs/plan/.spacedock-state is missing.")
-            except (OSError, UnicodeDecodeError) as error:
-                print(f"Rulings check skipped: cannot read docs/plan/README.md: {error}")
         if hook:
             warm(project)
         found = check(rest[0] if rest else ".")
