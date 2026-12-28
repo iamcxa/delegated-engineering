@@ -265,11 +265,17 @@ export function WaitingView({ question }: { question: Question }) {
   }, [missed]);
   const away = !!given && isAnswered(reach);
   const sent = away && (!lost || !question.waits);
+  const waited = say('waited', { time: ago(question.asked, work.at, say) });
   return (
     <PopView
       spaced
       title={question.title ?? question.question ?? question.id}
-      meta={<QuestionMeta question={question} when={say('waited', { time: ago(question.asked, work.at, say) })} />}
+      meta={
+        <QuestionMeta
+          question={question}
+          when={sent && reach !== 'nobody' ? say('youAnsweredAt', { time: clock(given.at) }) : waited}
+        />
+      }
       foot={
         <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>
           <Main question={question} sent={sent} shut={away} />

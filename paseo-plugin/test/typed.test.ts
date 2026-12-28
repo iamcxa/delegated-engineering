@@ -310,15 +310,21 @@ async function stripsOf(kept: Given[], records: Question[]) {
     next = 0;
     return views.AnsweringProvider({}).props.value;
   };
-  const { useWays } = (await compiled('strips.tsx', {
+  const { useWays, useStripName } = (await compiled('strips.tsx', {
     ...{ react, 'react/jsx-runtime': jsx, '../../shared/answer.ts': shapes, './whose.ts': whose },
     './answering.tsx': { useAnswering: answering },
-    './parts.tsx': { useScreen: () => ({ work: workOf({ questions: records }) }) },
-  })) as { useWays: () => Way[] };
+    './parts.tsx': {
+      useScreen: () => ({
+        work: workOf({ questions: records }),
+        say: (_: string, { id, title }: { id: string; title: string }) => `${id} ${title}`,
+      }),
+    },
+  })) as { useWays: () => Way[]; useStripName: () => (row: Question) => string };
   return {
     ways: () => useWays().map(({ question, way }) => [question, way]),
     answer: (row: Question) => answering().give(row, { choice: null, words: 'As dark as you can' }),
     see: (row: Question) => answering().see(row),
+    name: (row: Question) => useStripName()(row),
   };
 }
 
@@ -332,6 +338,14 @@ test('a strip names the question he answered, never a later one with its key, an
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ways(), [[{ ...first, waits: false }, 'held']]);
   assert.deepEqual((await stripsOf([sentHere('held'), far], [first])).ways(), [[first, 'held']]);
+});
+
+test('a strip says which question it means where another board has one of its number that waits', async () => {
+  const [mine, other] = [question(), question({ key: 'other:w#Q1', board: 'other:w', title: 'Which gate?' })];
+  const nameWith = async (...rows: Question[]) => (await stripsOf([], rows)).name(mine);
+  assert.equal(await nameWith(mine, other), 'Q1 Which red?');
+  assert.equal(await nameWith(mine, { ...other, id: 'Q2' }), 'Q1');
+  assert.equal(await nameWith(mine, { ...other, waits: false }), 'Q1');
 });
 
 test('an answer that did not arrive, or may not have, keeps its strip until he looks at it; one that did has none', async () => {

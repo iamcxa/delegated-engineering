@@ -19,7 +19,7 @@ import { KeptProvider, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
-import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
+import { AsksView, RoundCarrier, useAsked, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import { WorkView } from './work-view.tsx';
@@ -49,11 +49,12 @@ function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
   const { of } = useFollowing();
+  const { told } = useAsked();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
     const { row, turn, open } = found.question(question);
     const name = askedName(row);
-    if (!open) return { head: `${say('asked')} · ${row.id}`, name };
+    if (!open || told.has(row.key)) return { head: `${say('asked')} · ${row.id}`, name };
     const all = turn?.rows.length ?? 0;
     return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name };
   };

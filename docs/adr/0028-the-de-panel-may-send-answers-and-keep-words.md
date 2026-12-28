@@ -12,7 +12,7 @@ ADR 0010 lets a Fleet tab show only what a `de fleet` command prints, so that sc
 
 ## Decision
 
-**Words:** Captain, 2026-12-27, yes to keeping the panel as he tried it, answering and following up included (private decision record). Captain, 2026-12-28, yes to the panel sending as him, to the two stored files, and to who can act as him (private decision record).
+**Words:** Captain, 2026-12-27, yes to keeping the panel as he tried it, answering and following up included (private decision record). Captain, 2026-12-28, yes to the panel sending as him, to the two stored files, and to who can act as him (private decision record). Captain, 2026-12-28, yes to five seconds in which he can take an answer back, before that ten (private decision record).
 
 **Options considered:**
 - the panel's server sends his answers and follow-up questions to agents, and keeps his exact words in files of its own; everything else in the panel stays a view of what `de fleet` prints (chosen)
@@ -22,10 +22,10 @@ ADR 0010 lets a Fleet tab show only what a `de fleet` command prints, so that sc
 **Recommended:** the first option. The second is what he had. The third needs a way for a command to act as him in Paseo, which would give every agent that can run `de` the same power.
 
 **Protects:**
-- `paseo-plugin/server/answers.ts` — saves each step before it takes effect, holds an answer ten seconds, sends it once, keeps it word for word
+- `paseo-plugin/server/answers.ts` — saves each step before it takes effect, holds an answer five seconds, sends it once, keeps it word for word
 - `paseo-plugin/server/send-answer.ts` — the only place that sends anything to an agent, and what it sends
 
-**What the server may send.** Two kinds of message, each only after he pressed send and ten seconds passed in which he can take it back:
+**What the server may send.** Two kinds of message, each only after he pressed send and five seconds passed in which he can take it back:
 - an answer to a question that a Progress board shows as waiting at that moment, in the form the Progress plugin uses;
 - a further question of his, with one line that quotes, shortened, what it goes on from.
 
@@ -42,7 +42,7 @@ This departs from ADR 0010 for the DE panel in these points alone. The Fleet pan
 ## Consequences
 
 - **Whoever can use the panel can act as the Captain.** On a shared Paseo any person who can open it can read the kept words of every project on that host, answer a waiting question and send a further one, and the agent cannot tell who pressed. Paseo's own sign-in is the only guard; the panel adds none. A host that several people use should leave the panel out, or treat them all as the Captain.
-- An answer in the ten seconds survives closing the panel. After a restart of the host nothing goes out by itself: a held answer is his draft again, marked as not sent. One that was going out then, or whose line broke on the way, may or may not have arrived; the panel says so, never calls it received, and sends it neither again nor to another agent.
+- An answer in the five seconds survives closing the panel. After a restart of the host nothing goes out by itself: a held answer is his draft again, marked as not sent. One that was going out then, or whose line broke on the way, may or may not have arrived; the panel says so, never calls it received, and sends it neither again nor to another agent.
 - When two panels write in the same box, a box opened later shows the text that reached the host last, which may be the older one; an open box keeps what stood in it when it was opened and what he wrote since, also when the saved text arrives later, and both stay in the file.
 - The words lie on the host in plain text until someone deletes the files, which grow with every pause in his writing.
 - The answer's form belongs to the Progress plugin and the discussion record to the Follow-up plugin. A change in either makes the panel say that nothing was received or that the record cannot be read; it does not make it guess.

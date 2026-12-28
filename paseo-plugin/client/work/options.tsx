@@ -23,6 +23,21 @@ function Tag({ word }: { word: Word }) {
   );
 }
 
+function Letter({ own, text, ink, ground }: { own?: boolean; text: string; ink: string; ground: string }) {
+  const circle = { width: 22, height: 22, marginTop: -1, borderRadius: 11, backgroundColor: ground };
+  return (
+    <View style={{ ...circle, alignItems: 'center', justifyContent: 'center' }}>
+      {own ? (
+        <Icon name="Pencil" size={13} color={ink} />
+      ) : (
+        <Words as="note" bold style={{ color: ink, lineHeight: 22 }}>
+          {text}
+        </Words>
+      )}
+    </View>
+  );
+}
+
 type Option = { letter: string | null; label: string | null; consequence?: string | null };
 function Choice({
   option: { letter, label, consequence },
@@ -40,31 +55,22 @@ function Choice({
 }) {
   const { colors } = useScreen();
   const line = faded(colors.foregroundMuted, '66');
+  // His colour while he chooses; what he chose waits for nobody.
+  const [fill, onFill] = choose ? [his.fill, his.on] : [colors.foreground, colors.surface0];
   // The line is drawn inside, so that a thicker one moves nothing.
   const style = {
     ...({ flexDirection: 'row', gap: 12, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 9 } as const),
-    boxShadow: `inset 0 0 0 ${on ? 1.5 : 1}px ${on ? his.fill : line}`,
-    backgroundColor: on ? faded(his.fill, '1f') : undefined,
+    boxShadow: `inset 0 0 0 ${on ? 1.5 : 1}px ${on ? fill : line}`,
+    backgroundColor: on ? faded(fill, choose ? '1f' : '14') : undefined,
   };
-  const ink = on ? his.on : colors.foreground;
-  const circle = { width: 22, height: 22, marginTop: -1, borderRadius: 11 };
   const body = (
     <>
-      <View
-        style={{
-          ...circle,
-          ...({ alignItems: 'center', justifyContent: 'center' } as const),
-          backgroundColor: on ? his.fill : colors.surface2,
-        }}
-      >
-        {own ? (
-          <Icon name="Pencil" size={13} color={ink} />
-        ) : (
-          <Words as="note" bold style={{ color: ink, lineHeight: 22 }}>
-            {letter ?? ''}
-          </Words>
-        )}
-      </View>
+      <Letter
+        own={own}
+        text={letter ?? ''}
+        ink={on ? onFill : colors.foreground}
+        ground={on ? fill : colors.surface2}
+      />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 }}>
           <Words style={{ lineHeight: 20, fontWeight: own && !on ? '500' : '600' }}>{label}</Words>

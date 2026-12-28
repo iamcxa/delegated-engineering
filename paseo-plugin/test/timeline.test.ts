@@ -4,12 +4,12 @@ import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import type { Step } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, stepOf, workOf } from './work-harness.ts';
+import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
 type Node = { type: unknown; props: { children?: unknown; testID?: string } };
 // What stands on the screen, from top to bottom: the marks that say running or stuck, and the words.
 const read = (node: unknown): string[] => {
-  if (typeof node === 'string') return [node];
+  if (typeof node === 'string') return [node.replace(' · ', '')].filter(Boolean);
   if (Array.isArray(node)) return node.flatMap(read);
   const { type, props } = (node || {}) as Node;
   if (typeof type === 'function') return read(type(props));
@@ -17,15 +17,22 @@ const read = (node: unknown): string[] => {
   return [...mark, ...read(props?.children ?? [])];
 };
 
-async function timelineOf(step: Step, old?: string) {
-  const work = workOf({ purposes: [purposeOf('shed', [step])] });
+// `answered`: he answered the one question there is.
+async function timelineOf(step: Step, old?: string, answered = false) {
+  const work = workOf({ purposes: [purposeOf('shed', [step])], questions: [question()] });
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   const screen = {
     react: { useState: (value: unknown) => [value, () => {}] },
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View', Pressable: 'Pressable', ActivityIndicator: 'Spinner', Platform: { OS: 'web' } },
     '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
-    './parts.tsx': { Words: 'Words', his: {}, useScreen: () => ({ colors: {}, say, work, old }) },
+    './parts.tsx': {
+      Words: 'Words',
+      Press: 'Press',
+      his: {},
+      faded: () => '',
+      useScreen: () => ({ colors: {}, say, work, old }),
+    },
     './model.ts': model,
   };
   const { StepBody } = (await compiled('step.tsx', {
@@ -33,6 +40,10 @@ async function timelineOf(step: Step, old?: string) {
     './pulse.tsx': await compiled('pulse.tsx', screen),
     './progress.tsx': { useMover: () => () => 'mover' },
     './rows.tsx': { Fact: () => null, Group: 'Group' },
+    './stack.tsx': { useKept: () => [false] },
+    './waiting-list.tsx': {
+      useAsked: () => ({ asks: new Set(answered ? [] : [question().key]), isTold: () => answered }),
+    },
   })) as { StepBody: (props: object) => unknown };
   const where = { id: 'shed', row: work.boards.purposes[0], whole: true };
   return read(StepBody({ found: { step, at: where } }));
@@ -51,16 +62,21 @@ const under = (state: Step['state'], more: Partial<Step> = {}) =>
 test('the newest stage turns only while the step runs, and stuck stands in its place', async () => {
   const shown = async (step: Step, old?: string) =>
     (await timelineOf(step, old)).filter(text => !text.includes('None'));
-  assert.deepEqual(await shown(under('working')), [
-    ...['<running>', ...paint, 'soFar hoursMinutes 1 30'],
-    ...[...note, ...before],
-  ]);
+  assert.deepEqual(await shown(under('working')), [...['<running>', ...paint, ...note, ...before]]);
   assert.deepEqual(await shown(under('stuck')), ['<stuck>', ...paint, 'stuckFor hours 2', ...note, ...before]);
-  assert.deepEqual(await shown(under('waiting')), [...paint, 'waited hours 2', ...note, ...before]);
+  assert.deepEqual(await shown(under('waiting')), [...paint, 'waiting', ...note, ...before]);
   assert.deepEqual(await shown(under('announced')), [...paint, ...note, ...before]);
   assert.deepEqual(await shown(under('paused')), [...paint, ...note, ...before]);
   assert.deepEqual(await shown(under('unfinished')), [...paint, ...note, ...before]);
   assert.deepEqual(await shown(under('working'), at(60)), [...paint, ...note, ...before]);
+});
+
+test('the newest stage leads to the question it waits for, until he has answered it', async () => {
+  const waits = under('waiting', { questions: [question().key] });
+  const link = 'waitsForAnswer Q1';
+  assert.ok((await timelineOf(waits)).includes(link));
+  const after = await timelineOf(waits, undefined, true);
+  assert.deepEqual([after.includes(link), after.includes('waiting')], [false, false]);
 });
 
 test('what has not begun has neither a time nor a length', async () => {

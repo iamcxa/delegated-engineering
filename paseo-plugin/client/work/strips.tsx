@@ -131,7 +131,7 @@ export function useWays() {
 }
 
 // Every board counts its own questions. Where another one of this number stands on the pane too, the strip says which.
-function useStripName() {
+export function useStripName() {
   const { say, work } = useScreen();
   const { here } = useAnswering();
   return (question: Question) => {
