@@ -69,6 +69,7 @@ export function addDependency(model: ProductMap, blocker: string, blocked: strin
 export function removeDependency(model: ProductMap, blocker: string, blocked: string): void
 export function validateCycleSettings(settings: any): void
 export function requireCapacity(pages: number): void
+export function noteText(shape: any): string
 export function normalizeRanks(model: any): any
 export function reorderPlacements(model: any, board: string, orderedCards: string[]): any
 export function setBetParent(model: any, betId: string, outcomeId: string, linked: boolean): { changed: boolean }

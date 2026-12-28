@@ -778,6 +778,7 @@ export const LABELS = {
   'error.import-mismatch': { 'zh-TW': '原始資料的成果與切片連線不一致。', en: 'Imported outcomes and slices placements do not match.' },
   'error.missing-board': { 'zh-TW': '這張白板已變更。請重新開啟白板。', en: 'This board has changed. Reopen the board.' },
   'error.conflict': { 'zh-TW': '卡片已在其他位置更新。請捨棄草稿後重新編輯。', en: 'Card was updated elsewhere. Discard draft and edit again.' },
+  'error.taken-bet-blank': { 'zh-TW': '已接下的下注要有達成方式、開始日和結束日。', en: 'A taken bet needs how it is reached, a start day and an end day.' },
   'error.conflict-list': { 'zh-TW': '清單順序已變更，請重新整理後再試。', en: 'List order changed. Reload and try again.' },
   'error.conflict-id': { 'zh-TW': '這張卡片的識別已被使用。請重新開啟白板。', en: 'Card ID is already in use. Reopen the board.' },
   'error.conflict-draft': { 'zh-TW': '另一個位置有不同的草稿。請先解決該處的編輯。', en: 'Another placement has a conflicting draft. Resolve it first.' },

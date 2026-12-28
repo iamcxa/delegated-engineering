@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, readFileSync, linkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, linkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { keepAgreed } from './goals.mjs'
 import { convertLegacyModelInMemory, importBoard, schemaDocumentation, schemaVersion, validateProductMap, withHierarchy } from './product-map.mjs'
 
 export function mapHome(file) {
@@ -34,7 +35,7 @@ function realTarget(file) {
   try { return realpathSync.native(file) } catch (error) { if (error.code === 'ENOENT') return file; throw error }
 }
 
-export function writeProductMap(file, model, { create = false } = {}) {
+export function writeProductMap(file, model, { create = false, by } = {}) {
   const hasAllDocs = model.schema && typeof model.schema === 'object' && !Array.isArray(model.schema) &&
     Object.entries(schemaDocumentation).every(([k, v]) => model.schema[k] === v)
   const schema = hasAllDocs
@@ -45,6 +46,7 @@ export function writeProductMap(file, model, { create = false } = {}) {
       }
   const versioned = { ...withHierarchy(model), schema_version: schemaVersion, schema }
   validateProductMap(versioned)
+  if (!create && existsSync(file)) keepAgreed(JSON.parse(readFileSync(file, 'utf8')), versioned, by)
   const target = create ? file : realTarget(file)
   const temporary = create ? `${file}.${randomUUID()}.next` : join(dirname(target), `.pm-${randomUUID()}.next`)
   let written = temporary
