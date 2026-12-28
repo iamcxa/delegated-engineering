@@ -194,7 +194,8 @@ function After({ question, given, reach }: { question: Question; given: Given; r
   );
 }
 
-function Ask({ question, failed }: { question: Question; failed: boolean }) {
+// `beside`: another answer of his stands above, so the one that `failed` is told apart from it.
+function Ask({ question, failed, beside }: { question: Question; failed: boolean; beside: boolean }) {
   const { say } = useScreen();
   const { boxOf, draftOf, pickOf, pick, unsavedOf } = useAnswering();
   const [asked, setAsked] = useState(0);
@@ -208,7 +209,7 @@ function Ask({ question, failed }: { question: Question; failed: boolean }) {
     <>
       {failed && (
         <Words testID="work-not-sent" as="note" tone="danger">
-          {say('notSent')}
+          {say(beside ? 'otherNotSent' : 'notSent')}
         </Words>
       )}
       <Asking question={question} />
@@ -289,7 +290,7 @@ export function WaitingView({ question }: { question: Question }) {
       ) : (
         <>
           {away && <After question={question} given={given} reach={reach} />}
-          <Ask question={question} failed={lost || reach === 'failed'} />
+          <Ask question={question} failed={lost || reach === 'failed'} beside={away} />
         </>
       )}
       <Earlier question={question} />

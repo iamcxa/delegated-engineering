@@ -186,6 +186,7 @@ async function popUpOf(
   given?: Given,
   draft = '',
   pressed?: reaches.Reach,
+  lost = false,
 ) {
   const work = workOf({ questions: [row], people: { [agent]: { name: null, seat: null } } });
   const reach = pressed ?? reachIn(work, row, given);
@@ -202,7 +203,7 @@ async function popUpOf(
         draftOf: () => draft,
         pickOf: () => '',
         boxOf: nothing,
-        lostOf: nothing,
+        lostOf: () => lost,
         unsavedOf: nothing,
       }),
     },
@@ -253,6 +254,23 @@ test('where nobody knows whether his words arrived, the pop-up says so and lets 
     for (const part of ['sent', 'work-send', 'work-own-words', 'work-hand']) assert.ok(!shown.includes(part), part);
   }
   assert.ok((await popUpOf('WaitingView', question(), sentHere('sent'))).includes('sent'));
+});
+
+test('what did not arrive is called another answer where one that did, or may be taken back, stands above it', async () => {
+  for (const [given, line] of [
+    [undefined, 'notSent'],
+    [sentHere('failed'), 'notSent'],
+    [sentHere('held'), 'otherNotSent'],
+    [sentHere('sending'), 'otherNotSent'],
+    [sentHere('sent'), 'otherNotSent'],
+  ] as const) {
+    const shown = await popUpOf('WaitingView', question(), given, 'but matt', undefined, true);
+    assert.deepEqual(
+      shown.filter(part => part.endsWith('otSent')),
+      [line],
+      given?.state,
+    );
+  }
 });
 
 test('it still says so, with the way to copy them, beside an answer that came on record since', async () => {

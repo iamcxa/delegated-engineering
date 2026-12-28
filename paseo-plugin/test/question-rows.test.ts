@@ -115,11 +115,11 @@ test('until the host has his answer, its question neither waits for him nor is a
 
 test('a question whose answer did not arrive says so in its row, also beside an answer that came on record', async () => {
   const answer = { choice: null, words: 'Dark', by: agent, at: at(5) };
-  for (const [reach, question] of [
-    ['failed', row],
-    ['before', { ...row, waits: false, answer }],
+  for (const [reach, question, missed] of [
+    ['failed', row, 'missedRow'],
+    ['before', { ...row, waits: false, answer }, 'otherMissedRow'],
   ] as const) {
     const shown = await rowsOf([question], everywhere, { reach });
-    assert.ok(shown('AskedRow', { question }).includes('missedRow'), reach);
+    assert.ok(shown('AskedRow', { question }).includes(missed), reach);
   }
 });
