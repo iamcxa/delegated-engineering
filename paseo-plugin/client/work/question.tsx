@@ -6,15 +6,16 @@ import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
-import { Grounds, QuestionMeta } from './grounds.tsx';
+import { Asking, Background, Grounds, QuestionMeta } from './grounds.tsx';
 import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { Pictures } from './pictures.tsx';
 import { isUnknown } from './reach.ts';
 import { QuestionRow } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useWaitBit } from './waiting-list.tsx';
-import { NotKnown, Unsent, Unsure, asPop, textOf } from './waiting.tsx';
+import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import { Button } from './writing.tsx';
 
@@ -66,9 +67,7 @@ function OwnWords({ question }: { question: Question }) {
       </>
     );
   return (
-    <View
-      style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 12 }}
-    >
+    <View style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}>
       {said('youSent', sent)}
       <NotKnown reach={reach} />
       {given?.unsure && <Unsure given={given} />}
@@ -117,6 +116,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
     });
   return (
     <PopView
+      spaced
       title={title ?? question.question ?? id}
       meta={<QuestionMeta question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
       foot={
@@ -127,14 +127,15 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
     >
       <OwnWords question={question} />
       {!answer && (
-        <Words testID="work-waits-no-more" as="note" tone="muted" style={{ marginBottom: 8 }}>
+        <Words testID="work-waits-no-more" as="note" tone="muted">
           {say(never ? 'endedUnanswered' : 'waitsNoMore')}
         </Words>
       )}
       <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
-      {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
+      <Asking question={question} />
+      <Pictures question={question} />
+      <Background question={question} />
       <Options question={question} chosen={answer?.choice ?? null} />
-      <View style={{ height: 10 }} />
       <Grounds question={question} />
     </PopView>
   );

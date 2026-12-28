@@ -408,6 +408,17 @@ test('after he sent an answer the next question comes by itself, and with none l
 });
 type Pressable = { type: (props: object) => { props: { onPress: () => void } }; props: object };
 
+test('what he writes with nothing chosen is his own answer, and a letter he chose keeps it as an addition', () => {
+  const { choiceOf, sayings } = model;
+  const said = (picked: string, words: string) => sayings(choiceOf(picked, words), true);
+  assert.deepEqual([choiceOf('', ' '), choiceOf('', 'grey'), choiceOf('A', 'grey')], ['', 'own', 'A']);
+  assert.deepEqual([said('', 'grey').send, said('own', '').send], ['sendOwn', 'sendOwn']);
+  assert.deepEqual(
+    [said('A', 'grey').label, said('A', 'grey').sendBoth, said('A', '').send],
+    ['wordsBeside', 'sendLetterBoth', 'sendLetter'],
+  );
+});
+
 test('a follow-up that broke off on its way says so, with the way to copy it, and is not offered again', async () => {
   const row = { id: 'one', key: 'k', said: 'And how many coats?', sent: at(1), state: 'unsure', answer: null } as const;
   const talk = { kind: 'talk', key: 'k', agent, name: 'agent', said: 'Which red?', answer: 'Dark', at: at(0) };

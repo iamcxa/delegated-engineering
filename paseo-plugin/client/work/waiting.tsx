@@ -6,12 +6,13 @@ import type { Question } from '../../shared/work.ts';
 import { useAnswering, useReach } from './answering.tsx';
 import { Earlier } from './earlier.tsx';
 import { Close, FootBar, PopView, besideOf } from './frame.tsx';
-import { Grounds, QuestionMeta } from './grounds.tsx';
-import { ago, answerText, clock, whoOf } from './model.ts';
+import { Asking, Background, Grounds, QuestionMeta } from './grounds.tsx';
+import { ago, answerText, choiceOf, clock, inOwnWords, sayings, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
+import { Pictures } from './pictures.tsx';
 import { isAnswered, isUnknown, type Reach } from './reach.ts';
-import { Folded, Small } from './rows.tsx';
+import { Small } from './rows.tsx';
 import { useRound } from './waiting-list.tsx';
 import { turnIn } from './whose.ts';
 import { Button, NotSaved, OwnBox, buttons } from './writing.tsx';
@@ -66,7 +67,7 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
   const text = [held && textIn(held), useAnswering().draftOf(question)].filter(Boolean).join('\n');
   if (!text.trim() || isUnknown(reach)) return null;
   return (
-    <View testID="work-unsent" style={{ marginBottom: 12 }}>
+    <View testID="work-unsent">
       <Status text={say('unsent')} loud>
         <Copy text={text} />
       </Status>
@@ -164,7 +165,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
   return (
     <View
       testID={`work-reach-${reach}`}
-      style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 12, marginBottom: 14 }}
+      style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}
     >
       <Words as="small" tone="muted">
         {say(reach === 'before' ? 'unsent' : 'youSent')}
@@ -189,28 +190,39 @@ function After({ question, given, reach }: { question: Question; given: Given; r
 }
 
 const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
-export const textOf = ({ question, title }: Question) => (question && question !== title ? question : '');
 
 function Ask({ question, failed }: { question: Question; failed: boolean }) {
   const { say } = useScreen();
-  const { boxOf, pickOf, pick, unsavedOf } = useAnswering();
+  const { boxOf, draftOf, pickOf, pick, unsavedOf } = useAnswering();
+  const [asked, setAsked] = useState(0);
+  const chosen = choiceOf(pickOf(question), draftOf(question));
+  const { label, hint } = sayings(chosen, question.options.length > 0);
+  const choose = (choice: string) => {
+    pick(question, choice);
+    if (choice === inOwnWords) setAsked(asked + 1);
+  };
   return (
     <>
       {failed && (
-        <Words testID="work-not-sent" as="note" tone="danger" style={{ marginBottom: 8 }}>
+        <Words testID="work-not-sent" as="note" tone="danger">
           {say('notSent')}
         </Words>
       )}
-      {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
-      <Options question={question} chosen={pickOf(question) || null} choose={letter => pick(question, letter)} />
-      <OwnBox
-        box={boxOf(question)}
-        testID="work-own-words"
-        label={say('own')}
-        hint={say(question.options.length ? 'own' : 'ownOnly')}
-      />
-      {unsavedOf(question) && <NotSaved />}
-      <View style={{ height: 10 }} />
+      <Asking question={question} />
+      <Pictures question={question} />
+      <Background question={question} />
+      <View style={{ gap: 8 }}>
+        <Options question={question} chosen={chosen} choose={choose} />
+        <OwnBox
+          box={boxOf(question)}
+          testID="work-own-words"
+          label={say(label, { letter: chosen })}
+          named
+          hint={say(hint)}
+          focus={asked}
+        />
+        {unsavedOf(question) && <NotSaved />}
+      </View>
     </>
   );
 }
@@ -220,22 +232,23 @@ function Main({ question, sent, shut }: { question: Question; sent: boolean; shu
   const { say } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const goOn = useGoOn(question);
-  const [choice, words] = [pickOf(question) || null, draftOf(question)];
-  if (!sent) {
-    return (
-      <Button
-        testID="work-send"
-        main
-        label={say('send')}
-        disabled={shut || (choice === null && !words.trim())}
-        onPress={() => {
-          give(question, { choice, words });
-          goOn();
-        }}
-      />
-    );
-  }
-  return <Close />;
+  if (sent) return <Close />;
+  const words = draftOf(question);
+  const chosen = choiceOf(pickOf(question), words);
+  const choice = chosen === inOwnWords ? null : chosen;
+  const send = sayings(chosen, question.options.length > 0)[words.trim() ? 'sendBoth' : 'send'];
+  return (
+    <Button
+      testID="work-send"
+      main
+      label={say(send, { letter: chosen })}
+      disabled={shut || !(choice || words.trim())}
+      onPress={() => {
+        give(question, { choice, words });
+        goOn();
+      }}
+    />
+  );
 }
 
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
@@ -254,6 +267,7 @@ export function WaitingView({ question }: { question: Question }) {
   const sent = away && (!lost || !question.waits);
   return (
     <PopView
+      spaced
       title={question.title ?? question.question ?? question.id}
       meta={<QuestionMeta question={question} when={say('waited', { time: ago(question.asked, work.at, say) })} />}
       foot={
@@ -266,10 +280,10 @@ export function WaitingView({ question }: { question: Question }) {
         <>
           {!question.waits && <Unsent question={question} />}
           <After question={question} given={given} reach={reach} />
-          <Folded testID="work-see-question" label={say('seeQuestion')}>
-            {textOf(question) !== '' && <Words tone="soft">{textOf(question)}</Words>}
-            <Options question={question} chosen={given.choice} />
-          </Folded>
+          <Asking question={question} />
+          <Pictures question={question} />
+          <Background question={question} />
+          <Options question={question} chosen={given.choice} />
         </>
       ) : (
         <>

@@ -31,6 +31,8 @@ import {
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
 import { workRead } from './shared/work.ts';
+import { pictureRead } from './shared/picture.ts';
+import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
 import { flowAct, flowCheck, flowRead, flowSave } from './shared/flow.ts';
@@ -212,14 +214,26 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     // The receipt of one that went out lately is worth looking for.
     if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.forget(project.root);
     const read = await work.read(project.root);
-    return read.ok
-      ? { work: forScreen(read.data, [...open, ...given.map(row => row.key)]), why: null }
-      : { work: null, why: read.why };
+    if (!read.ok) return { work: null, why: read.why };
+    const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
+    const questions = await withPictures(data.boards.questions);
+    return { work: { ...data, boards: { ...data.boards, questions } }, why: null };
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
-    return read?.ok ? askedOf(read.data, of, find, limit, by) : { all: 0, found: 0, rows: [] };
+    if (!read?.ok) return { all: 0, found: 0, rows: [] };
+    const asked = askedOf(read.data, of, find, limit, by);
+    return { ...asked, rows: await withPictures(asked.rows) };
+  });
+  server.handle(pictureRead, async ({ workspaceId, key, asked, index }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const read = project && (await work.boards(project.root));
+    const rows = read?.ok ? read.data.boards.questions : [];
+    return pictureOf(
+      rows.find(row => row.key === key && row.asked === asked),
+      index,
+    );
   });
   const talks = new DiscussionCommand(() => flow.tool());
   let keptFollowUps: FollowUps | undefined;

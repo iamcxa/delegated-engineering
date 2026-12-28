@@ -3,6 +3,7 @@ import { openExternalUrl, useWorkspace, useWorkspaceLayout } from '@getpaseo/plu
 import { copyText } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
 import { Close, FootBar, PopView } from './frame.tsx';
+import { askedName } from './model.ts';
 import { Words, useLit, useScreen, type FilePlace, type Pop } from './parts.tsx';
 import { Fact, Row, type Bit } from './rows.tsx';
 import type { Word } from './words.ts';
@@ -133,5 +134,18 @@ export function FileView({ name, about, place }: Extract<Pop, { kind: 'file' }>)
   );
 }
 
-export const attachedFiles = (question: Question) =>
-  question.files.map((file, index) => ({ file, key: `${question.key}:${index}` }));
+export type Attached = { file: Question['files'][number]; index: number; key: string };
+export const attachedFiles = (question: Question): Attached[] =>
+  question.files.map((file, index) => ({ file, index, key: `${question.key}:${index}` }));
+export const fileName = ({ label, path, url }: Attached['file']) => label ?? path ?? url ?? '';
+export function AttachedRow({ question, attached: { file, key } }: { question: Question; attached: Attached }) {
+  return (
+    <FileRow
+      testID={`work-file-${key}`}
+      place={file}
+      name={fileName(file)}
+      about={askedName(question)}
+      from={question.key}
+    />
+  );
+}

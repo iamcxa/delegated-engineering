@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import type { TextStyle } from 'react-native';
+import { View, type TextStyle } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
 import { Press, Words, faded, his, type, useScreen } from './parts.tsx';
@@ -61,6 +61,7 @@ const growing = { minHeight: 40, maxHeight: 8 * 21 + 18, fieldSizing: 'content' 
 export function OwnBox({
   box: { value, onChange, onOpen, onSave, onLeave },
   label,
+  named,
   hint,
   testID,
   focus,
@@ -68,10 +69,12 @@ export function OwnBox({
 }: {
   box: Box;
   label: string;
+  // Its label stands above it.
+  named?: boolean;
   hint: string;
   testID: string;
-  // He came here to write.
-  focus?: boolean;
+  // He came here to write, or just now chose to: then it counts how often.
+  focus?: boolean | number;
   editable?: boolean;
 }) {
   const { colors } = useScreen();
@@ -88,7 +91,7 @@ export function OwnBox({
     onOpen?.();
     return onLeave;
   }, []);
-  return (
+  const field = (
     <TextInput
       ref={input}
       testID={testID}
@@ -119,5 +122,14 @@ export function OwnBox({
         color: colors.foreground,
       }}
     />
+  );
+  if (!named) return field;
+  return (
+    <View>
+      <Words testID={`${testID}-label`} as="note" bold>
+        {label}
+      </Words>
+      {field}
+    </View>
   );
 }

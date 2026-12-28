@@ -220,6 +220,21 @@ export const backgroundOf = (question: Question) =>
     .join('\n')
     .trim();
 
+// How a text begins: its first sentence, or its first line where that ends sooner.
+export const firstOf = (text: string) => /^[^\n]*?(?:[。！？]|[.!?](?=\s))/.exec(text)?.[0] ?? text.split('\n')[0];
+
+// Answering in his own words is a choice like the letters, and what he does when he writes and chooses nothing.
+export const inOwnWords = 'own';
+export const choiceOf = (picked: string, words: string) => picked || (words.trim() ? inOwnWords : '');
+
+// What the box and the button say of the answer as it stands: a letter, his own words or nothing chosen yet.
+export function sayings(chosen: string, options: boolean): Record<'label' | 'hint' | 'send' | 'sendBoth', Word> {
+  if (!options) return { label: 'wordsYours', hint: 'ownOnly', send: 'send', sendBoth: 'send' };
+  if (!chosen) return { label: 'wordsYours', hint: 'wordsFree', send: 'send', sendBoth: 'send' };
+  if (chosen === inOwnWords) return { label: 'wordsOwn', hint: 'ownOnly', send: 'sendOwn', sendBoth: 'sendOwn' };
+  return { label: 'wordsBeside', hint: 'wordsMay', send: 'sendLetter', sendBoth: 'sendLetterBoth' };
+}
+
 export function answerText(question: Question) {
   const { answer, options } = question;
   if (!answer) return undefined;

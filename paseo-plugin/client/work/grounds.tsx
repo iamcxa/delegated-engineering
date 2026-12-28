@@ -1,24 +1,13 @@
+import { View } from 'react-native';
 import type { Question, Work } from '../../shared/work.ts';
-import { FileRow, attachedFiles } from './files.tsx';
-import { askedName, backgroundOf, nameOf, stepAt } from './model.ts';
-import { Words, useScreen } from './parts.tsx';
-import { Fact, Folded } from './rows.tsx';
+import { AttachedRow, attachedFiles } from './files.tsx';
+import { backgroundOf, firstOf, nameOf, stepAt } from './model.ts';
+import { Press, Words, faded, useScreen } from './parts.tsx';
+import { Folded } from './rows.tsx';
+import { useKept } from './stack.tsx';
 import { isGone } from './whose.ts';
 import { Meta, Way, Who } from './who.tsx';
 import type { Say } from './words.ts';
-
-const isLong = (text: string) => text.length > 60 || text.includes('\n');
-// Short, it stands there; long, its name does and a press shows it.
-function Told({ word, fold, text }: { word: string; fold: string; text: string }) {
-  if (!isLong(text)) return <Fact label={word}>{text}</Fact>;
-  return (
-    <Folded label={fold} testID={`work-told-${word}`}>
-      <Words as="note" tone="soft">
-        {text}
-      </Words>
-    </Folded>
-  );
-}
 
 const stepIn = (work: Work, { board, ticket }: Question) => stepAt(work, board, ticket)?.step;
 // What waits for his answer, as recorded.
@@ -71,35 +60,85 @@ export function QuestionMeta({ question, when }: { question: Question; when?: st
   );
 }
 
-// What a decision rests on, the same before he answers and after.
+// The question in full, where its title does not say it all. A command in it keeps its own look.
+export const textOf = ({ question, title }: Question) => (question && question !== title ? question : '');
+export function Asking({ question }: { question: Question }) {
+  const { colors } = useScreen();
+  const text = textOf(question).replace(/\n{3,}/g, '\n\n');
+  if (!text) return null;
+  const code = { fontFamily: 'monospace', backgroundColor: colors.surface1, borderRadius: 6 } as const;
+  return (
+    <View>
+      {text.split(/\n*^(bash .+)$\n*/m).map((part, at) =>
+        at % 2 ? (
+          <Words
+            key={part}
+            as="small"
+            tone="soft"
+            style={{ ...code, padding: 6, paddingHorizontal: 8, marginVertical: 4 }}
+          >
+            {part}
+          </Words>
+        ) : (
+          part && <Words key={part}>{part}</Words>
+        ),
+      )}
+    </View>
+  );
+}
+
+// Why he is asked: how it begins, and all of it when he wants it.
+export function Background({ question }: { question: Question }) {
+  const { colors, say } = useScreen();
+  const [all, setAll] = useKept('background', false);
+  const text = backgroundOf(question);
+  if (!text) return null;
+  const first = firstOf(text);
+  const line = { textDecorationLine: 'underline', textDecorationColor: faded(colors.foregroundMuted, '66') } as const;
+  return (
+    <Words as="note" tone="muted">
+      {all ? text : first}
+      {first !== text && (
+        <>
+          {' '}
+          <Press testID="work-background" open={all} onPress={() => setAll(!all)} hover="transparent">
+            <Words as="note" tone="soft" style={line}>
+              {say(all ? 'backgroundLess' : 'backgroundAll')}
+            </Words>
+          </Press>
+        </>
+      )}
+    </Words>
+  );
+}
+
+// What else a decision rests on, the same before he answers and after.
 export function Grounds({ question }: { question: Question }) {
   const { say, work } = useScreen();
-  const background = backgroundOf(question);
-  const files = attachedFiles(question);
-  const missing = [!background && say('background'), !files.length && say('files')].filter(Boolean);
+  const files = attachedFiles(question).filter(({ file }) => !file.picture);
+  const missing = [!backgroundOf(question) && say('background'), !question.files.length && say('files')];
+  const without = missing.filter(Boolean).join(say('and'));
   return (
-    <>
-      {question.waits && <Told word={say('waitsWhat')} fold={say('whoWaits')} text={heldUp(work, question, say)} />}
-      {background !== '' && <Told word={say('background')} fold={say('seeBackground')} text={background} />}
+    <View style={{ marginTop: -4 }}>
+      {question.waits && (
+        <Folded label={say('whoWaits')} testID="work-holds">
+          <Words as="note" tone="soft">
+            {heldUp(work, question, say)}
+          </Words>
+        </Folded>
+      )}
       {files.length > 0 && (
-        <Folded testID="work-attached" label={say('seeFiles', { count: files.length })} open={!question.waits}>
-          {files.map(({ file, key }) => (
-            <FileRow
-              key={key}
-              testID={`work-file-${key}`}
-              place={file}
-              name={file.label ?? file.path ?? file.url ?? ''}
-              about={askedName(question)}
-              from={question.key}
-            />
+        <Folded testID="work-attached" label={say('seeFiles', { count: files.length })}>
+          {files.map(row => (
+            <AttachedRow key={row.key} question={question} attached={row} />
           ))}
         </Folded>
       )}
-      {missing.length > 0 && (
-        <Words as="note" tone="muted" style={{ paddingVertical: 7 }}>
-          {say('without', { what: missing.join(say('and')) })}
+      {without !== '' && (
+        <Words as="small" tone="muted" style={{ paddingVertical: 4 }}>
+          {say('without', { what: without })}
         </Words>
       )}
-    </>
+    </View>
   );
 }

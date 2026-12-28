@@ -194,7 +194,13 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-const foldLine = { paddingVertical: 7, flexDirection: 'row', gap: 6 } as const;
+const foldLine = {
+  paddingVertical: 6,
+  paddingRight: 8,
+  flexDirection: 'row',
+  gap: 6,
+  alignSelf: 'flex-start',
+} as const;
 // Something he may want to look up: only its name, until he presses it.
 export function Folded({
   label,
@@ -207,17 +213,16 @@ export function Folded({
   testID?: string;
   children: ReactNode;
 }) {
-  const { colors } = useScreen();
   const [shown, setShown] = useState(open);
   return (
-    <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
+    <View>
       <Press testID={testID} open={shown} onPress={() => setShown(!shown)} hover="transparent" style={foldLine}>
         <Arrow to={shown ? 'down' : 'right'} style={{ height: 20, marginLeft: -4 }} />
         <Words as="note" tone="soft">
           {label}
         </Words>
       </Press>
-      {shown && <View style={{ paddingBottom: 8 }}>{children}</View>}
+      {shown && <View style={{ paddingBottom: 8, paddingLeft: 18 }}>{children}</View>}
     </View>
   );
 }

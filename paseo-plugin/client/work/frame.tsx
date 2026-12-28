@@ -27,6 +27,7 @@ export function PopView({
   meta,
   foot,
   end,
+  spaced,
   children,
 }: {
   title: string;
@@ -35,6 +36,8 @@ export function PopView({
   meta?: ReactNode;
   foot: ReactNode;
   end?: boolean;
+  // Its parts stand apart by the same distance.
+  spaced?: boolean;
   children?: ReactNode;
 }) {
   const { colors } = useScreen();
@@ -61,7 +64,7 @@ export function PopView({
         onContentSizeChange={() => end && scroll.current?.scrollToEnd({ animated: false })}
         keyboardShouldPersistTaps="handled"
         style={{ flexGrow: 1, flexShrink: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 4, paddingBottom: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 4, paddingBottom: 12, gap: spaced ? 12 : 0 }}
       >
         {children}
       </ScrollView>
