@@ -36,7 +36,7 @@ function EntryTime({ at, next, step }: { at: string; next?: string; step?: Step 
   const now: Partial<Record<Step['state'], [Word, Tone]>> = {
     ...(!old && { working: ['soFar', 'plain'] }),
     stuck: ['stuckFor', 'danger'],
-    waiting: ['waited', 'warning'],
+    waiting: ['waited', 'his'],
   };
   const [word, tone] = (state && now[state]) ?? [];
   const told = word && say(word, { time: (state === 'working' ? lasted(at, work.at, say) : time) ?? '' });

@@ -3,12 +3,13 @@ import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
 import { clock, whenOf } from './model.ts';
-import { Words, his, useScreen } from './parts.tsx';
+import { Words, faded, his, useScreen } from './parts.tsx';
 
-// What a step or a piece of work does now, as one mark: it turns only while the record says that somebody is at it, and
-// not over records that are old.
+// What a step or a piece of work does now, as one mark: it turns only while the record says that an agent is at it, and
+// not over records that are old. Its colour is nobody's: the one of what waits for him stands on that alone.
 export function Pulse({ state, size = 12 }: { state: Step['state']; size?: number }) {
   const { colors, old, say } = useScreen();
+  const turning = faded(colors.foreground, 'd0');
   const box = { width: size, height: size, alignItems: 'center', justifyContent: 'center' } as const;
   if (state === 'stuck')
     return (
@@ -21,9 +22,9 @@ export function Pulse({ state, size = 12 }: { state: Step['state']; size?: numbe
       <View testID="work-running" accessibilityLabel={say('working')} style={box}>
         {/* iOS draws it at 20 points only. */}
         {Platform.OS === 'ios' ? (
-          <ActivityIndicator size="small" color={his.fill} style={{ transform: [{ scale: size / 20 }] }} />
+          <ActivityIndicator size="small" color={turning} style={{ transform: [{ scale: size / 20 }] }} />
         ) : (
-          <ActivityIndicator size={size} color={his.fill} />
+          <ActivityIndicator size={size} color={turning} />
         )}
       </View>
     );

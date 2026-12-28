@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
+import * as reaches from '../client/work/reach.ts';
+import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
+import * as whose from '../client/work/whose.ts';
 import type { Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
@@ -28,9 +31,13 @@ async function rowsOf(questions: Question[], place: Place = { kind: 'all', missi
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   const work = workOf({ questions, people });
   const shared = {
-    react: { createContext: () => ({}), useContext: () => ({ own: questions, others: [], gone: [], sent: [] }) },
+    react: {
+      createContext: () => ({}),
+      useContext: () => ({ waits: questions, elsewhere: [], idle: [], gone: [], sent: [] }),
+    },
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View' },
+    '@getpaseo/plugin/client/ui': { Icon: nothing },
     '@getpaseo/plugin/client': { useRpc: nothing },
     '@tanstack/react-query': { useQuery: () => ({ data: { rows: questions } }) },
     './parts.tsx': {
@@ -38,11 +45,13 @@ async function rowsOf(questions: Question[], place: Place = { kind: 'all', missi
       useScreen: () => ({ colors: {}, say, work, place, wide: true }),
     },
     './model.ts': model,
-    './reach.ts': { isAnswered: () => false },
+    './reach.ts': reaches,
+    './view.ts': view,
+    './whose.ts': whose,
     './answering.tsx': {
-      useReach: () => () => ({}),
+      useReach: () => () => ({ reach: 'open' }),
       useOwnWords: () => nothing,
-      useAnswering: () => ({ draftOf: () => '', pickOf: () => '' }),
+      useAnswering: () => ({ draftOf: () => '', pickOf: () => '', lostOf: () => false }),
     },
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
     './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, useTurnTo: nothing },
@@ -62,9 +71,9 @@ async function rowsOf(questions: Question[], place: Place = { kind: 'all', missi
 
 test('a waiting question stands by its own number alone, on the page and in the list of all, whose button names it', async () => {
   const shown = await rowsOf([row, twin]);
-  const painter = ['Q41', 'Which red?', 'waited hours 1', ' · ', 'askedByName painter'];
+  const painter = ['Q41', 'Which red?', 'askedByName painter', ' · ', 'waited hours 1'];
   assert.deepEqual(shown('WaitingRow', { question: row }), painter);
-  const all = [...painter, 'Q41', 'Which nail?', 'waited hours 1', ' · ', 'askedByName joiner'];
+  const all = [...painter, 'Q41', 'Which nail?', 'askedByName joiner', ' · ', 'waited hours 1'];
   assert.deepEqual(shown('AsksView'), [...all, 'startAt Q41']);
 });
 

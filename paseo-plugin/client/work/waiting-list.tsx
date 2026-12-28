@@ -1,14 +1,17 @@
 import { createContext, useContext, useRef, type ReactNode } from 'react';
-import type { Question } from '../../shared/work.ts';
+import { View } from 'react-native';
+import { Icon } from '@getpaseo/plugin/client/ui';
+import type { Given } from '../../shared/answer.ts';
+import type { Question, Step } from '../../shared/work.ts';
 import { useAnswering, useReach } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { FootBar, Close, PopView, useTurnTo } from './frame.tsx';
 import { ago, whoOf } from './model.ts';
-import { useScreen } from './parts.tsx';
+import { Arrow, Press, Words, his, useScreen, useSight } from './parts.tsx';
 import { isAnswered, type Reach } from './reach.ts';
-import { AllLine, Group, QuestionRow, type Bit } from './rows.tsx';
+import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
+import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
-import type { Word } from './words.ts';
 import { Button } from './writing.tsx';
 import { useWays } from './strips.tsx';
 import { isGone, roundOf, type Round } from './whose.ts';
@@ -30,42 +33,56 @@ export function RoundProvider({ still, children }: { still: boolean; children: R
   const rows = work.boards.questions.filter(row => row.waits);
   const sent = new Set(rows.filter(row => away.includes(reach(row).reach)).map(row => row.key));
   const shown = belongsTo(place);
-  const all = roundOf(work, rows, sent, shown);
-  const now = place.kind === 'work' ? { ...all, gone: all.gone.filter(shown) } : all;
+  const now = roundOf(work, rows, sent, shown, place.kind === 'work');
   const ways = useWays();
   const busy = still || ways.some(({ way }) => way !== 'missed' && way !== 'unsure');
   kept.current = busy ? (kept.current ?? now) : undefined;
   return <RoundContext.Provider value={kept.current ?? now}>{children}</RoundContext.Provider>;
 }
 
-// The questions a step can wait for: each makes its step his to move until its agent has the answer.
+// The questions a step can wait for: each makes its step his to move, until he has answered it. An answer that did not
+// arrive, or that he takes back, makes it his again.
 export function useAsked() {
   const { work } = useScreen();
+  const reachOf = useReach();
   const waits = work.boards.questions.filter(row => row.waits);
+  const answered = ({ reach }: ReturnType<typeof reachOf>) => isAnswered(reach) && reach !== 'nobody';
+  const told = new Set(waits.filter(row => answered(reachOf(row))).map(row => row.key));
+  const asks = new Set(waits.flatMap(row => (told.has(row.key) ? [] : [row.key])));
   return {
-    asks: new Set(waits.map(row => row.key)),
+    asks,
+    told,
     gone: new Set(waits.filter(row => isGone(work, row)).map(row => row.key)),
+    // Whether he answered everything a step asked him.
+    isTold: ({ questions }: Pick<Step, 'questions'>) =>
+      questions.some(key => told.has(key)) && !questions.some(key => asks.has(key)),
   };
 }
 
-const pressing: Partial<Record<Reach, Word>> = {
-  ...{ taking: 'taking', unheard: 'unheard', held: 'canTakeBack', nobody: 'nobodyGot' },
-};
-// How far his answer to a question is, else what it holds up or how long it waits, if it still does.
+// How far his answer to a question is.
+function useReachBit() {
+  const { say } = useScreen();
+  return (reach: Reach, given?: Given): Bit => {
+    if (reach === 'nobody') return { text: say('nobodyGot'), tone: 'danger' };
+    if (given?.unsure) return { text: say('unsureRow'), tone: 'danger' };
+    if (reach === 'taking' || reach === 'unheard') return say(reach);
+    if (reach === 'held') return say('canTakeBack');
+    return say('youSaid', { answer: [given?.said, given?.words].filter(Boolean).join('，') });
+  };
+}
+// The same, else whether he began to write; nothing while it just waits.
 export function useWaitBit() {
-  const { say, work } = useScreen();
+  const { say } = useScreen();
   const reachOf = useReach();
-  const { draftOf, pickOf } = useAnswering();
+  const bitOf = useReachBit();
+  const { draftOf, lostOf, pickOf } = useAnswering();
   return (question: Question): Bit => {
-    const { reach } = reachOf(question);
+    const { given, reach } = reachOf(question);
+    const lost = reach === 'failed' || lostOf(question);
+    if (question.waits && lost) return { text: say('missedRow'), tone: 'danger' };
     if (!question.waits && (reach === 'before' || !isAnswered(reach))) return say('answeredNever');
-    const press = pressing[reach];
-    if (press) return { text: say(press), tone: 'warning' };
-    if (isAnswered(reach)) return say('youAnswered');
-    if (pickOf(question) || draftOf(question).trim()) return { text: say('halfWritten'), tone: 'warning' };
-    const count = question.holds?.length;
-    if (count) return { text: say('stepsWait', { count }), tone: 'warning' };
-    return say('waited', { time: ago(question.asked, work.at, say) });
+    if (isAnswered(reach)) return bitOf(reach, given);
+    return (pickOf(question) || draftOf(question).trim()) && say('halfWritten');
   };
 }
 
@@ -77,59 +94,166 @@ export function useAsker() {
   };
 }
 
-export function WaitingRow({ question, onPress }: { question: Question; onPress?: () => void }) {
-  const { place } = useScreen();
-  const asker = useAsker()(question);
-  const own = place.kind === 'work' || (place.kind === 'mine' && question.by === place.whose.id);
-  // The list of all that wait holds those of other work too.
-  const bits = [useWaitBit()(question), (onPress || !own) && asker];
-  return <QuestionRow question={question} bits={bits} onPress={onPress} />;
+// A question that waits for him, by its number in his colour until he has answered it. `lead`: the one to begin with.
+// `inWork`: it stands with the work it belongs to, so nobody has to say who asks.
+export function WaitingRow({
+  question,
+  lead,
+  inWork,
+  onPress,
+}: {
+  question: Question;
+  lead?: boolean;
+  inWork?: boolean;
+  onPress?: () => void;
+}) {
+  const { colors, open, wide } = useScreen();
+  const { asks } = useAsked();
+  const over = !asks.has(question.key);
+  const see = useSight(useLeft() === `question ${question.key}`);
+  return (
+    <View ref={see}>
+      <Press
+        testID={`work-question-${question.id}`}
+        onPress={onPress ?? (() => open({ kind: 'question', question }))}
+        hover={colors.surface2}
+        style={{ ...rowStyle, flexDirection: wide ? 'row' : 'column', gap: wide ? 10 : 0 }}
+      >
+        <View style={{ flex: wide ? 1 : undefined, flexDirection: 'row', gap: 10 }}>
+          <Told question={question} over={over} inWork={inWork} />
+          {!lead && (
+            <View style={{ alignSelf: 'center' }}>
+              {over ? <Icon name="Check" size={16} color={colors.foregroundMuted} /> : <Arrow to="right" />}
+            </View>
+          )}
+        </View>
+        {lead && <AnswerSign />}
+      </Press>
+    </View>
+  );
+}
+// Looks like the button it is a part of: the whole row takes the press.
+function AnswerSign() {
+  const { say, wide } = useScreen();
+  return (
+    <View
+      style={{
+        ...({ height: 32, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 9 } as const),
+        ...{ backgroundColor: his.fill, marginLeft: wide ? 0 : 48, marginTop: wide ? 0 : 6 },
+        alignSelf: wide ? 'center' : 'flex-start',
+      }}
+    >
+      <Words bold style={{ color: his.on }}>
+        {say('answer')}
+      </Words>
+    </View>
+  );
+}
+function Told({ question, over, inWork }: { question: Question; over: boolean; inWork?: boolean }) {
+  const { popped, say, work } = useScreen();
+  const state = useWaitBit()(question);
+  const asker = useAsker()(question) ?? say('askedByNobody');
+  const bits = [
+    state || (inWork && say('answersThis')),
+    !inWork && (isGone(work, question) ? say('askedGone') : asker),
+    !over && say('waited', { time: ago(question.asked, work.at, say) }),
+  ];
+  const { id, title, question: text } = question;
+  const number = { width: 38, flexShrink: 0, lineHeight: 23, fontVariant: ['tabular-nums' as const] };
+  return (
+    <>
+      <Words as="note" bold tone={over ? 'muted' : 'his'} style={number}>
+        {id}
+      </Words>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Words
+          as="title"
+          tone={over ? 'muted' : 'plain'}
+          lines={popped ? undefined : 3}
+          style={{ fontWeight: over ? '500' : '600' }}
+        >
+          {title ?? text ?? id}
+        </Words>
+        <Small bits={bits} lines={2} />
+      </View>
+    </>
+  );
 }
 
 const few = 3;
-function allLine({ own, others, gone, sent }: Round, filtered: boolean, say: ReturnType<typeof useScreen>['say']) {
-  const [count, more] = [own.length, filtered ? others.length : 0];
-  if (count > few) return say(more ? 'asksAllMore' : 'asksAll', { count, more });
-  if (more) return say('asksMore', { more });
-  if (gone.length) return say('asksGone', { count: gone.length });
-  return sent.length > 0 && say('asksSent', { count: sent.length });
+// The names of those who asked these, each once.
+function useAskers() {
+  const { say, work } = useScreen();
+  return (rows: Question[]) => [...new Set(rows.flatMap(row => whoOf(work, row.by) ?? []))].join(say('and'));
+}
+// The one line to all that waits. It says of what stands there and nowhere on the page.
+function AllAsks() {
+  const { place, say } = useScreen();
+  const { waits, elsewhere, idle, gone, sent } = useRound();
+  const askers = useAskers();
+  const rest = waits.slice(few);
+  const others = askers(rest.filter(row => !belongsTo(place)(row)));
+  const parts = [
+    rest.length > 0 && say('asksAll', { count: waits.length }),
+    others && say('asksAlso', { names: others }),
+    elsewhere.length > 0 && say('asksElsewhere', { count: elsewhere.length }),
+    idle.length > 0 && say('asksIdle', { count: idle.length }),
+    gone.length > 0 && say('asksGone', { count: gone.length }),
+    sent.length > 0 && say('asksSent', { count: sent.length }),
+  ].filter(part => part !== false && part !== '');
+  const [text, ...notes] = parts;
+  if (!text) return null;
+  return <AllLine testID="work-asks-all" text={text} note={notes.join(' · ') || undefined} pop={{ kind: 'asks' }} />;
 }
 
-// What waits for him: the first of it, and one line to all of it.
+// What waits for him, whoever asked: the first of it with the one button of the page, and one line to all of it.
 export function WaitingCard() {
-  const { place, say } = useScreen();
-  const round = useRound();
-  const reachOf = useReach();
-  const count = round.own.filter(row => !isAnswered(reachOf(row).reach)).length;
-  const line = allLine(round, place.kind === 'mine', say);
+  const { say } = useScreen();
+  const { waits } = useRound();
+  const { asks } = useAsked();
+  const left = waits.filter(row => asks.has(row.key));
+  if (!waits.length) {
+    return (
+      <View testID="work-waits">
+        <Words as="note" tone="muted" style={{ paddingVertical: 8 }}>
+          {say('asksNone')}
+        </Words>
+        <AllAsks />
+      </View>
+    );
+  }
   return (
-    <Card testID="work-waits">
-      <Head
-        name={say('waiting')}
-        numbers={[[count, say('asksCount')]]}
-        none={count ? undefined : say(round.own.length ? 'allAnswered' : 'asksNone')}
-      />
-      {round.own.slice(0, few).map(row => (
-        <WaitingRow key={row.key} question={row} />
+    <Card testID="work-waits" first>
+      <Head name={left.length ? say('asksWaiting', { count: left.length }) : say('allAnswered')} large />
+      {waits.slice(0, few).map(row => (
+        <WaitingRow key={row.key} question={row} lead={row === left[0]} />
       ))}
-      {line && <AllLine testID="work-asks-all" text={line} pop={{ kind: 'asks' }} />}
+      <AllAsks />
     </Card>
   );
 }
 
 export function AsksView() {
   const { place, say } = useScreen();
-  const reachOf = useReach();
+  const { asks } = useAsked();
   const turnTo = useTurnTo();
-  const { own, others, gone, sent } = useRound();
+  const { waits, elsewhere, idle, gone, sent } = useRound();
+  const own = waits.filter(belongsTo(place));
   const go = (question: Question) => turnTo({ kind: 'question', question });
-  const first = own.find(row => !isAnswered(reachOf(row).reach));
+  const first = waits.find(row => asks.has(row.key));
   const rows = (questions: Question[]) =>
     questions.map(row => <WaitingRow key={row.key} question={row} onPress={() => go(row)} />);
+  const parts = [
+    ['asksOthers', waits.filter(row => !own.includes(row))],
+    ['asksElsewhere', elsewhere],
+    ['asksIdle', idle],
+    ['asksGone', gone],
+    ['asksSent', sent],
+  ] as const;
   return (
     <PopView
       title={say('asksTitle')}
-      bits={[say(own.length ? 'asksHint' : 'asksNone')]}
+      bits={[say(waits.length ? 'asksHint' : 'asksNone')]}
       foot={
         <FootBar>
           {first ? (
@@ -141,13 +265,14 @@ export function AsksView() {
       }
     >
       {rows(own)}
-      {others.length > 0 && (
-        <Group text={say(place.kind === 'work' ? 'asksElsewhere' : 'asksOthers', { count: others.length })}>
-          {rows(others)}
-        </Group>
+      {parts.map(
+        ([word, questions]) =>
+          questions.length > 0 && (
+            <Group key={word} text={say(word, { count: questions.length })}>
+              {rows(questions)}
+            </Group>
+          ),
       )}
-      {gone.length > 0 && <Group text={say('asksGone', { count: gone.length })}>{rows(gone)}</Group>}
-      {sent.length > 0 && <Group text={say('asksSent', { count: sent.length })}>{rows(sent)}</Group>}
     </PopView>
   );
 }

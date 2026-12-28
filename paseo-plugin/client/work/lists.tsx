@@ -124,7 +124,7 @@ export function ActivityView({ id }: { id: string }) {
 const few = 3;
 // What he was asked, what was done and what was made: the newest of each, and one line to all of it.
 export function WorkLists() {
-  const { place, say, wide } = useScreen();
+  const { place, say } = useScreen();
   const among = askedIn(place);
   const asked = useAskedOf({ ...among, limit: 20 });
   const { activity, outputs } = useMade();
@@ -142,8 +142,9 @@ export function WorkLists() {
   const all = { questions: 'askedAll', activity: 'activityAll', outputs: 'outputsAll' } as const;
   const pops = { questions: 'asked', activity: 'activities', outputs: 'outputs' } as const;
   return (
-    <Card testID="work-lists" lined>
-      <Tabs tabs={[...tabs]} chosen={chosen} choose={setKey} edge={wide ? 16 : 12} />
+    <Card testID="work-lists">
+      <Tabs tabs={[...tabs]} chosen={chosen} choose={setKey} edge={0} />
+      <View style={{ height: 4 }} />
       {chosen === 'questions' &&
         asked?.rows
           .slice(0, few)

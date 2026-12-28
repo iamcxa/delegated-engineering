@@ -16,6 +16,7 @@ const words: Record<Exclude<State, 'announced' | 'paused' | 'done'>, Word> = {
   moving: 'working',
   stuck: 'stuck',
   his: 'waiting',
+  told: 'youAnswered',
   lost: 'askedGone',
   next: 'todo',
   old: 'untouched',
@@ -34,7 +35,7 @@ function useStateBit({ unit, state, steps }: Piece): Bit {
   if (state === 'paused') return say('paused', { name: steps.find(step => step.state === 'paused')?.waits_for ?? '' });
   if (state === 'done') return say(overWord(unit));
   if (state === 'next') return say(unitWord(unit));
-  const tone = { stuck: 'danger', his: 'warning', lost: 'warning' } as const;
+  const tone = { stuck: 'danger', his: 'his' } as const;
   return { text: say(words[state]), tone: tone[state as 'stuck'] ?? 'muted' };
 }
 
@@ -75,10 +76,11 @@ function Steps({ piece, stuck }: { piece: Piece; stuck?: Step }) {
 export function WorkView({ whole }: { whole: Unit }) {
   const { id } = whole;
   const { open, place, say, show, work } = useScreen();
-  const { asks, gone } = useAsked();
+  const asked = useAsked();
+  const { asks } = asked;
   const { now } = usePieces();
   const [doing, mover] = [useDoing(), useMover()];
-  const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asks, gone);
+  const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const state = useStateBit(piece);
   const { unit, steps } = piece;
   const { row } = unit;
@@ -112,7 +114,7 @@ export function WorkView({ whole }: { whole: Unit }) {
         </FootBar>
       }
     >
-      {unit.kind === 'purpose' && all > 1 && <Bar steps={steps} below={10} />}
+      {unit.kind === 'purpose' && all > 1 && <Bar steps={steps} />}
       {unit.kind === 'purpose' && stuck && <Fact label={say('stuck')}>{[nameOf(stuck), mover(stuck)].join('　')}</Fact>}
       {unit.kind === 'purpose' && !isOver(unit.state) && <Fact label={say('nowDoing')}>{what ?? say('noDoing')}</Fact>}
       <Fact label={say('whyTitle')}>
@@ -123,7 +125,7 @@ export function WorkView({ whole }: { whole: Unit }) {
       {waits.length > 0 && (
         <Group text={say('waiting')}>
           {waits.map(question => (
-            <WaitingRow key={question.key} question={question} />
+            <WaitingRow key={question.key} question={question} lead={question === waits[0]} inWork />
           ))}
         </Group>
       )}

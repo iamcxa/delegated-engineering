@@ -47,6 +47,8 @@ export type Screen = {
   say: Say;
   chinese: boolean;
   wide: boolean;
+  // Inside a pop-up, where a row shows all of its title.
+  popped?: boolean;
   work: Work;
   workspaceId: string;
   place: Place;
@@ -90,7 +92,8 @@ export const type = {
   small: { fontFamily: 'system-ui', fontSize: 12, lineHeight: 18 },
 } as const satisfies Record<string, TextStyle>;
 
-export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'warning' | 'danger' | 'success';
+// `his`: he moves it, and nothing else has that colour.
+export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'his' | 'warning' | 'danger' | 'success';
 const isDark = (color: string) => /^#[0-7]/.test(color);
 export function Words({
   as = 'body',
@@ -116,6 +119,7 @@ export function Words({
     muted: colors.foregroundMuted,
     // Quieter than the theme's own muted text, where its dark ground leaves enough contrast for that.
     faint: isDark(colors.surface0) ? faded(colors.foregroundMuted, 'c8') : colors.foregroundMuted,
+    his: isDark(colors.surface0) ? '#cf9674' : '#8f5534',
     warning: colors.statusWarning,
     danger: colors.statusDanger,
     success: colors.statusSuccess,

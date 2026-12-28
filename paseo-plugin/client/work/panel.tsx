@@ -21,7 +21,7 @@ import { Strips } from './strips.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
 import { homeOf, namedOf, placeOf } from './view.ts';
-import { RoundProvider, WaitingCard } from './waiting-list.tsx';
+import { RoundProvider, WaitingCard, useRound } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
@@ -152,26 +152,30 @@ function TalksFilter({ talks, setOff, close }: { talks?: Talks; setOff: SetOff; 
   );
 }
 
-// What waits for him and how far it is, equal and first; then the lists; the map only when nothing is filtered.
+// What waits for him comes first, and with nothing there how far it is; then the lists; the map only when nothing is
+// filtered.
 function Page() {
   const { place, say, wide, work } = useScreen();
   const home = homeOf(place);
+  const calm = !useRound().waits.length;
+  const progress = home ? <PurposeCard purpose={home} first={calm} /> : <ProgressCard first={calm} />;
   return (
     <ScrollView
       testID="work-scroll"
       style={{ flex: 1 }}
       contentContainerStyle={{
-        gap: 12,
+        gap: 28,
         paddingHorizontal: wide ? 28 : 20,
-        paddingTop: wide ? 14 : 12,
-        paddingBottom: 14,
+        paddingTop: wide ? 16 : 12,
+        paddingBottom: 16,
       }}
     >
+      {calm && progress}
       <WaitingCard />
-      {home ? <PurposeCard purpose={home} /> : <ProgressCard />}
+      {!calm && progress}
       <WorkLists />
       {place.kind === 'all' && <MapLine />}
-      <View>
+      <View style={{ marginTop: -12 }}>
         {work.failed.length > 0 && (
           <Words as="small" tone="warning">
             {say('partly', { names: work.failed.join(', ') })}

@@ -213,7 +213,7 @@ async function popUpOf(
     ...{ './earlier.tsx': { Earlier: nothing } },
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
-      useRound: () => ({ own: [], others: [], gone: [], sent: [] }),
+      useRound: () => ({ waits: [], elsewhere: [], idle: [], gone: [], sent: [] }),
     },
     ...{ './asked.tsx': { useAskedOf: nothing }, './stack.tsx': { useKept: () => [20, nothing] } },
   };
@@ -398,7 +398,7 @@ test('after he sent an answer the next question comes by itself, and with none l
       './writing.tsx': { Button: 'Button' },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
-        useRound: () => ({ own: rows, others: [], gone: [], sent: [] }),
+        useRound: () => ({ waits: rows, elsewhere: [], idle: [], gone: [], sent: [] }),
       },
     })) as { WaitingView: (props: object) => { props: { foot: { props: { children: Pressable } } } } };
     const main = WaitingView({ question: first }).props.foot.props.children;

@@ -12,7 +12,7 @@ import { askedName, everyUnit, nameOf, placed, stepAt, whoOf } from './model.ts'
 import { OutcomeView } from './outcome.tsx';
 import { Press, ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
-import { isOpen } from './reach.ts';
+import { isAnswered, isOpen } from './reach.ts';
 import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
 import { KeptProvider, type Entry } from './stack.tsx';
@@ -36,7 +36,7 @@ function useFound() {
     // An answer he gives while this stands open shows how far it got, not the record of it.
     question: (old: Question) => {
       const row = asItIs(work, old);
-      const turn = turnIn(round, row.key, () => false);
+      const turn = turnIn(round, row.key, other => isAnswered(reachOf(other).reach));
       return { row, turn, open: isOpen(row, reachOf(row).reach, !!turn) };
     },
   };
@@ -48,17 +48,14 @@ type Names = { head: string; name: string };
 function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
-  const { own } = useRound();
   const { of } = useFollowing();
   const alone = (head: string): Names => ({ head, name: head });
   const waiting = (question: Question): Names => {
     const { row, turn, open } = found.question(question);
     const name = askedName(row);
     if (!open) return { head: `${say('asked')} · ${row.id}`, name };
-    if (!turn) return { head: say('waiting'), name };
-    if (turn.part === 'gone') return { head: `${say('waiting')} · ${say('askedGone')}`, name };
-    const word = say(turn.part === 'own' ? 'waiting' : 'elsewhere');
-    return { head: `${word} · ${say('turnOf', { id: row.id, all: turn.rows.length })}`, name };
+    const all = turn?.rows.length ?? 0;
+    return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name };
   };
   return (pop: Pop): Names | undefined => {
     switch (pop.kind) {
@@ -85,7 +82,7 @@ function useNames() {
       case 'file':
         return { head: say('file'), name: pop.name };
       case 'asks':
-        return { head: `${say('waiting')} · ${say('questionCount', { count: own.length })}`, name: say('asksTitle') };
+        return { head: say('waiting'), name: say('asksTitle') };
       default:
         return alone(say(plain[pop.kind]));
     }
@@ -158,7 +155,7 @@ function useCarried() {
   const following = useFollowing();
   const round = useRound();
   return (inner: ReactNode) => (
-    <ScreenProvider value={{ ...screen, wide: true }}>
+    <ScreenProvider value={{ ...screen, wide: true, popped: true }}>
       <AnsweringCarrier value={answering}>
         <FollowingCarrier value={following}>
           <RoundCarrier value={round}>

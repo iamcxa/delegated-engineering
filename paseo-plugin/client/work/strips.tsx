@@ -130,6 +130,18 @@ export function useWays() {
   });
 }
 
+// Every board counts its own questions. Where another one of this number stands on the pane too, the strip says which.
+function useStripName() {
+  const { say, work } = useScreen();
+  const { here } = useAnswering();
+  return (question: Question) => {
+    const { id, key, title } = question;
+    const seen = [...work.boards.questions.filter(row => row.waits), ...here];
+    if (!title || !seen.some(row => row.id === id && row.key !== key)) return id;
+    return say('oneNamed', { id, title: title.length > 24 ? `${title.slice(0, 24)}…` : title });
+  };
+}
+
 const told: Record<Exclude<Way, 'held'>, Word> = {
   ...{ taking: 'takingOne', unheard: 'unheardOne', missed: 'missedOne', unsure: 'unsureOne' },
 };
@@ -137,7 +149,7 @@ function AnswerStrip({ question, given, way }: { question: Question; given?: Giv
   const { say } = useScreen();
   const { leftOf, takeBack } = useAnswering();
   const show = useShow();
-  const { id } = question;
+  const id = useStripName()(question);
   const go = () => show({ kind: 'question', question });
   if (way === 'held' && given) {
     const back = () => {
@@ -162,7 +174,7 @@ function AnswerStrip({ question, given, way }: { question: Question; given?: Giv
         </>
       }
     >
-      {over && <Button height={34} testID="work-strip-open" label={say('openOne', { id })} onPress={go} />}
+      {over && <Button height={34} testID="work-strip-open" label={say('openOne', { id: question.id })} onPress={go} />}
     </Line>
   );
 }

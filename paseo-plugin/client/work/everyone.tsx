@@ -16,7 +16,7 @@ import {
   type Unit,
 } from './model.ts';
 import { outcomeAsPop, usePieceState } from './outcome.tsx';
-import { Arrow, Mark, Press, Words, faded, useScreen } from './parts.tsx';
+import { Arrow, Mark, Press, Words, useScreen } from './parts.tsx';
 import { Group, Row } from './rows.tsx';
 
 const loose = (work: ReturnType<typeof useScreen>['work']) => {
@@ -42,11 +42,9 @@ export function MapLine() {
         alignItems: wide ? 'center' : 'flex-start',
         gap: 10,
         marginHorizontal: -8,
-        paddingHorizontal: 16,
-        paddingVertical: 9,
-        borderWidth: 1,
-        borderColor: faded(colors.foregroundMuted, '66'),
-        borderRadius: 14,
+        paddingHorizontal: 8,
+        paddingVertical: 8,
+        borderRadius: 9,
       }}
     >
       <Words style={{ flex: 1 }}>
