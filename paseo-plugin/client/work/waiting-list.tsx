@@ -10,7 +10,7 @@ import { AllLine, Group, QuestionRow, type Bit } from './rows.tsx';
 import { belongsTo } from './view.ts';
 import type { Word } from './words.ts';
 import { Button } from './writing.tsx';
-import { Undo } from './undo.tsx';
+import { useWays } from './strips.tsx';
 import { isGone, roundOf, type Round } from './whose.ts';
 
 const RoundContext = createContext<Round | null>(null);
@@ -21,8 +21,8 @@ export function useRound() {
   return round;
 }
 const away: Reach[] = ['sent', 'received', 'before'];
-// What waits for him now. While a pop-up is open it stays as it was when that opened, so that the order
-// does not change under his hands.
+// What waits for him now. While a pop-up is open, or something he sent can be taken back, it stays as it was, so that
+// the order does not change under his hands.
 export function RoundProvider({ still, children }: { still: boolean; children: ReactNode }) {
   const { place, work } = useScreen();
   const reach = useReach();
@@ -32,7 +32,9 @@ export function RoundProvider({ still, children }: { still: boolean; children: R
   const shown = belongsTo(place);
   const all = roundOf(work, rows, sent, shown);
   const now = place.kind === 'work' ? { ...all, gone: all.gone.filter(shown) } : all;
-  kept.current = still ? (kept.current ?? now) : undefined;
+  const ways = useWays();
+  const busy = still || ways.some(({ way }) => way !== 'missed' && way !== 'unsure');
+  kept.current = busy ? (kept.current ?? now) : undefined;
   return <RoundContext.Provider value={kept.current ?? now}>{children}</RoundContext.Provider>;
 }
 
@@ -97,11 +99,16 @@ function allLine({ own, others, gone, sent }: Round, filtered: boolean, say: Ret
 export function WaitingCard() {
   const { place, say } = useScreen();
   const round = useRound();
-  const count = round.own.length;
+  const reachOf = useReach();
+  const count = round.own.filter(row => !isAnswered(reachOf(row).reach)).length;
   const line = allLine(round, place.kind === 'mine', say);
   return (
     <Card testID="work-waits">
-      <Head name={say('waiting')} numbers={[[count, say('asksCount')]]} none={count ? undefined : say('asksNone')} />
+      <Head
+        name={say('waiting')}
+        numbers={[[count, say('asksCount')]]}
+        none={count ? undefined : say(round.own.length ? 'allAnswered' : 'asksNone')}
+      />
       {round.own.slice(0, few).map(row => (
         <WaitingRow key={row.key} question={row} />
       ))}
@@ -124,16 +131,13 @@ export function AsksView() {
       title={say('asksTitle')}
       bits={[say(own.length ? 'asksHint' : 'asksNone')]}
       foot={
-        <>
-          <Undo />
-          <FootBar>
-            {first ? (
-              <Button main testID="work-start" label={say('startAt', { id: first.id })} onPress={() => go(first)} />
-            ) : (
-              <Close />
-            )}
-          </FootBar>
-        </>
+        <FootBar>
+          {first ? (
+            <Button main testID="work-start" label={say('startAt', { id: first.id })} onPress={() => go(first)} />
+          ) : (
+            <Close />
+          )}
+        </FootBar>
       }
     >
       {rows(own)}

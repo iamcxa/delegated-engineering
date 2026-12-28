@@ -162,14 +162,14 @@ export function roundOf(work: Work, rows: Question[], sent: Set<string>, shown: 
 }
 
 // The part of the round a question stands in, and the one he goes on with after it: the next without an answer, around
-// to those he passed, and from one that nobody would read to those of the panel.
+// to those he passed, then those of the panel and those of others.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {
   const parts = ['own', 'others', 'gone'] as const;
   const part = parts.find(name => round[name].some(row => row.key === key));
   if (!part) return undefined;
   const rows = round[part];
   const at = rows.findIndex(row => row.key === key);
-  const way = [...rows.slice(at + 1), ...rows.slice(0, at), ...(part === 'gone' ? round.own : [])];
-  return { part, rows, at, next: way.find(row => !answered(row)) };
+  const way = [...rows.slice(at + 1), ...rows.slice(0, at), ...round.own, ...round.others];
+  return { part, rows, at, next: way.find(row => row.key !== key && !answered(row)) };
 }
 export type Turn = NonNullable<ReturnType<typeof turnIn>>;

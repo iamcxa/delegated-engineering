@@ -1,23 +1,37 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { copyText } from '@getpaseo/plugin/client/ui';
 import type { Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { useAnswering, useReach } from './answering.tsx';
 import { Earlier } from './earlier.tsx';
-import { Close, FootBar, PopView, besideOf, useTurnTo } from './frame.tsx';
+import { Close, FootBar, PopView, besideOf } from './frame.tsx';
 import { Grounds, StepFact } from './grounds.tsx';
 import { ago, answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
 import { isAnswered, isUnknown, type Reach } from './reach.ts';
 import { Folded, Small } from './rows.tsx';
-import { Undo } from './undo.tsx';
 import { useAsker, useRound } from './waiting-list.tsx';
 import { isGone, turnIn } from './whose.ts';
-import { Button, NotSaved, OwnBox, buttons, useSeconds } from './writing.tsx';
+import { Button, NotSaved, OwnBox, buttons } from './writing.tsx';
 
 export const asPop = (question: Question): Pop => ({ kind: 'question', question });
+
+function useTurn(question: Question) {
+  const reachOf = useReach();
+  return turnIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
+}
+// After he sent one: the next that waits comes by itself, and with none the pop-up closes. What he came from is behind
+// him then, so there is no way back to it.
+function useGoOn(question: Question) {
+  const { open } = useScreen();
+  const next = useTurn(question)?.next;
+  return () => {
+    open(null);
+    if (next) open(asPop(next));
+  };
+}
 
 // How it stands with what he sent, and what he can do about it.
 function Status({ text, loud, children }: { text: string; loud?: boolean; children?: ReactNode }) {
@@ -28,16 +42,6 @@ function Status({ text, loud, children }: { text: string; loud?: boolean; childr
       </Words>
       {children}
     </View>
-  );
-}
-
-function Held({ given }: { given: Given }) {
-  const { say } = useScreen();
-  const { takeBack } = useAnswering();
-  return (
-    <Status text={say('backWithin', { count: useSeconds(given.due) })}>
-      <Button testID="work-take-back" label={say('takeBack')} onPress={() => takeBack(given)} />
-    </Status>
   );
 }
 
@@ -75,6 +79,7 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
 function Nobody({ question, given }: { question: Question; given: Given }) {
   const { say, work } = useScreen();
   const { give } = useAnswering();
+  const goOn = useGoOn(question);
   const [handing, setHanding] = useState(false);
   const people = question.waits ? Object.entries(work.boards.people) : [];
   const others = people.filter(([id, agent]) => id !== question.by && agent.seat);
@@ -96,7 +101,10 @@ function Nobody({ question, given }: { question: Question; given: Given }) {
             key={id}
             main
             label={whoOf(work, id) ?? id}
-            onPress={() => give(question, { choice: given.choice, words }, id)}
+            onPress={() => {
+              give(question, { choice: given.choice, words }, id);
+              goOn();
+            }}
           />
         ))}
         <Button label={say('notNow')} onPress={() => setHanding(false)} />
@@ -170,7 +178,6 @@ function After({ question, given, reach }: { question: Question; given: Given; r
           ),
       )}
       <NotKnown reach={reach} />
-      {reach === 'held' && <Held given={given} />}
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
       {given.unsure && <Unsure given={given} />}
       {reach === 'received' && <Status text={say('received', { name })} />}
@@ -181,6 +188,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
   );
 }
 
+const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
 export const textOf = ({ question, title }: Question) => (question && question !== title ? question : '');
 
 function Ask({ question, failed }: { question: Question; failed: boolean }) {
@@ -208,12 +216,11 @@ function Ask({ question, failed }: { question: Question; failed: boolean }) {
   );
 }
 
-// What he sends, as soon as there is something to send; once it is on its way, the next question.
-// `shut`: another answer to it is on its way.
-function Main({ question, next, sent, shut }: { question: Question; next?: Question; sent: boolean; shut: boolean }) {
+// What he sends, as soon as there is something to send. `shut`: another answer to it is on its way.
+function Main({ question, sent, shut }: { question: Question; sent: boolean; shut: boolean }) {
   const { say } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
-  const turnTo = useTurnTo();
+  const goOn = useGoOn(question);
   const [choice, words] = [pickOf(question) || null, draftOf(question)];
   if (!sent) {
     return (
@@ -222,28 +229,28 @@ function Main({ question, next, sent, shut }: { question: Question; next?: Quest
         main
         label={say('send')}
         disabled={shut || (choice === null && !words.trim())}
-        onPress={() => give(question, { choice, words })}
+        onPress={() => {
+          give(question, { choice, words });
+          goOn();
+        }}
       />
     );
   }
-  return (
-    <Button
-      testID="work-next"
-      main={!!next}
-      label={say(next ? 'answerNext' : 'finish')}
-      onPress={() => turnTo(next ? asPop(next) : { kind: 'answered' })}
-    />
-  );
+  return <Close />;
 }
 
-// A question he can answer: one at a time, in the order of the list. After he sent it, it stays until he goes on.
+// A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
 export function WaitingView({ question }: { question: Question }) {
   const { say, work } = useScreen();
-  const reachOf = useReach();
-  const lost = useAnswering().lostOf(question);
-  const { given, reach } = reachOf(question);
-  const answered = (row: Question) => isAnswered(reachOf(row).reach);
-  const turn = turnIn(useRound(), question.key, answered);
+  const { lostOf, see } = useAnswering();
+  const lost = lostOf(question);
+  const { given, reach } = useReach()(question);
+  const turn = useTurn(question);
+  const missed = lost || (!!given && !isMoving(given));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once he looks at it, no strip has to say so
+  useEffect(() => {
+    if (missed) see(question);
+  }, [missed]);
   const away = !!given && isAnswered(reach);
   const sent = away && (!lost || !question.waits);
   const asker = useAsker()(question);
@@ -257,12 +264,9 @@ export function WaitingView({ question }: { question: Question }) {
         say('waited', { time: ago(question.asked, work.at, say) }),
       ]}
       foot={
-        <>
-          <Undo but={question} />
-          <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>
-            <Main question={question} next={turn?.next} sent={sent} shut={away} />
-          </FootBar>
-        </>
+        <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>
+          <Main question={question} sent={sent} shut={away} />
+        </FootBar>
       }
     >
       {sent ? (
@@ -284,26 +288,5 @@ export function WaitingView({ question }: { question: Question }) {
       <Grounds question={question} />
       <StepFact question={question} />
     </PopView>
-  );
-}
-
-// Nothing of the list is left to answer.
-export function AnsweredView() {
-  const { place, say } = useScreen();
-  const { others } = useRound();
-  const more = place.kind === 'mine' ? others.length : 0;
-  return (
-    <PopView
-      title={say('allAnswered')}
-      bits={[say(more ? 'asksMore' : 'asksNone', { more })]}
-      foot={
-        <>
-          <Undo />
-          <FootBar list={{ kind: 'asks' }}>
-            <Close />
-          </FootBar>
-        </>
-      }
-    />
   );
 }

@@ -8,12 +8,14 @@ export function Button({
   onPress,
   main,
   disabled,
+  height = 38,
   testID,
 }: {
   label: string;
   onPress: () => void;
   main?: boolean;
   disabled?: boolean;
+  height?: number;
   testID?: string;
 }) {
   const { colors } = useScreen();
@@ -24,7 +26,7 @@ export function Button({
       onPress={onPress}
       hover={main ? his.fill : colors.border}
       style={{
-        minHeight: 38,
+        minHeight: height,
         justifyContent: 'center',
         paddingHorizontal: main ? 18 : 14,
         borderRadius: 9,
@@ -116,14 +118,4 @@ export function OwnBox({
       }}
     />
   );
-}
-
-// The whole seconds left until then, at least one.
-export function useSeconds(due: number) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 300);
-    return () => clearInterval(timer);
-  }, []);
-  return Math.max(1, Math.ceil((due - now) / 1000));
 }

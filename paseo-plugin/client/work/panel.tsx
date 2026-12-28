@@ -17,6 +17,7 @@ import { PopUp } from './popups.tsx';
 import { ProgressCard } from './progress.tsx';
 import { PurposeCard } from './purpose.tsx';
 import { useStack } from './stack.tsx';
+import { Strips } from './strips.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
 import { homeOf, namedOf, placeOf } from './view.ts';
@@ -308,6 +309,11 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
               <RoundProvider still={stack.length > 0}>
                 <FilesProvider>
                   <Pages visit={shown.visit} setOff={shown.filter} close={shown.close} />
+                  {!stack.length && (
+                    <View style={{ paddingHorizontal: wide ? 16 : 12 }}>
+                      <Strips />
+                    </View>
+                  )}
                   <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
                 </FilesProvider>
               </RoundProvider>

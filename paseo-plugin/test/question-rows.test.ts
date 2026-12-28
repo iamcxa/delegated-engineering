@@ -47,7 +47,7 @@ async function rowsOf(questions: Question[], place: Place = { kind: 'all', missi
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
     './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, useTurnTo: nothing },
     './writing.tsx': { Button: 'Button' },
-    './undo.tsx': { Undo: nothing },
+    './strips.tsx': { useWays: () => [] },
     './stack.tsx': { useLeft: nothing },
   };
   const rows = { ...shared, './rows.tsx': await compiled('rows.tsx', shared) };

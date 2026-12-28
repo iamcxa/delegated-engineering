@@ -27,8 +27,11 @@ type Answering = {
   pickOf: (question: Asked) => string;
   // Those he can still take back.
   held: Given[];
-  // A question he answered from this panel, as it was then.
-  answeredOf: (question: Asked) => Question | undefined;
+  // How long until then by the host's clock, in milliseconds.
+  leftOf: (due: number) => number;
+  // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
+  here: Question[];
+  see: (question: Asked) => void;
   // What he just sent, until it is known whether the host has it.
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
@@ -176,6 +179,9 @@ export function usePresses<Shown, Data>(
   };
 }
 
+// `now`: what the host's clock said in the read that came in at `readAt`.
+export const leftBy = (due: number, now = Date.now(), readAt = Date.now()) => due - now - (Date.now() - readAt);
+
 export function AnsweringProvider({
   hostId,
   workspaceId,
@@ -194,7 +200,8 @@ export function AnsweringProvider({
   const lookCall = useRpc(lookForAnswer);
   const backCall = useRpc(takeAnswerBack);
   const draftCall = useRpc(draftAnswer);
-  const answered = useRef(new Map<string, Question>()).current;
+  const [here, setHere] = useState<Question[]>([]);
+  const without = (box: string) => (rows: Question[]) => rows.filter(row => nameOf(row) !== box);
   const take = (data: Kept) => client.setQueryData(queryKey, data);
   const query = useQuery({
     queryKey,
@@ -218,11 +225,13 @@ export function AnsweringProvider({
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
-    answeredOf: question => answered.get(nameOf(question)),
+    leftOf: due => leftBy(due, kept?.now, query.dataUpdatedAt),
+    here,
+    see: question => setHere(without(nameOf(question))),
     give: (question, { choice, words }, to) => {
       const { key, asked } = question;
       const box = nameOf(question);
-      answered.set(box, question);
+      setHere(rows => [...without(box)(rows), question]);
       const own = words.trim() ? words : undefined;
       forget(box, optionOf(box));
       const said = choice === null ? words : (question.options.find(row => row.letter === choice)?.label ?? choice);

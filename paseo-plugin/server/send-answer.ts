@@ -45,7 +45,7 @@ export const mayFollow = (people: Work['boards']['people'], question: Question, 
 
 // Sends an answer to the agent that asked, through the plugin's own Paseo session. The one he chose instead (`to`) gets
 // it only while the asker cannot be reached. `openQuestion` reads the board again, because the question may have been
-// answered in the ten seconds.
+// answered while it was held.
 export const sendAnswer =
   (paseo: Paseo, openQuestion: (target: AnswerTarget) => Promise<Question | undefined>): Deliver =>
   async (target, answer, had) => {

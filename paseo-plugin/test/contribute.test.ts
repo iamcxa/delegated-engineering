@@ -4,11 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import contribute from '../index.server.ts';
-import { holdFor } from '../server/answers.ts';
 import { DiscussionCommand } from '../server/discussion.ts';
 import { Membership } from '../server/membership.ts';
 import { WorkCommand } from '../server/work.ts';
-import { boxOf, draftAnswer, giveAnswer, lookForAnswer } from '../shared/answer.ts';
+import { boxOf, draftAnswer, giveAnswer, holdFor, lookForAnswer } from '../shared/answer.ts';
 import { followAsk, followLook } from '../shared/follow-up.ts';
 import { setEnv } from './fleet-harness.ts';
 import { question, workOf, workspace } from './work-harness.ts';
@@ -87,7 +86,8 @@ test('a press that looked before the one of another pane went out does not go ou
       const press = pane[kind];
       await press();
       assert.equal(await sentLater(), 1);
-      t.mock.timers.tick(holdFor);
+      // The agent's turn is over, and nothing came of it.
+      t.mock.timers.tick(10_000);
       let open: () => void = () => {};
       slow.gate = new Promise(resolve => (open = resolve));
       const late = press('late', 'Late');

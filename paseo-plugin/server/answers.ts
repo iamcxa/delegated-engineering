@@ -6,13 +6,13 @@ import {
   answerTarget,
   boxOf,
   given,
+  holdFor,
   optionOf,
   type AnswerTarget,
   type Given,
   type Kept as Shown,
 } from '../shared/answer.ts';
 
-export const holdFor = 10_000;
 // What an entry is for. An answer names its question; a follow-up names what he goes on from.
 type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
@@ -40,11 +40,11 @@ const fileOf = <Row>(row: z.ZodType<Row>) =>
   });
 type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Row[] };
 
-// Keeps his words exactly, holds each entry for ten seconds so that he can take it back, then sends it once.
+// Keeps his words exactly, holds each entry for a few seconds so that he can take it back, then sends it once.
 // A step is on disk before it counts, and one is over before the next begins:
 //   (new) -> held       he pressed send, and no other entry for the same question is on its way
 //   held -> (gone)      he took it back, and his words stand in the box again
-//   held -> sending     the ten seconds are over
+//   held -> sending     those seconds are over
 //   held -> failed      it could not be saved, or the host stopped: nothing goes out late
 //   sending -> sent, gone, closed or failed, as the delivery says
 //   sending -> sent     the line broke or the host stopped meanwhile (`unsure`): it may have arrived, so it never goes
@@ -79,7 +79,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     const last = new Map(rows.map(row => [this.boxOf(row), row]));
     const standing = Object.entries(drafts).map(([key, lines]) => [key, lines.at(-1) ?? '']);
     const written = Object.fromEntries(standing.filter(([, text]) => text));
-    return { given: [...last.values()].map(row => given.parse(row)), drafts: written };
+    return { given: [...last.values()].map(row => given.parse(row)), drafts: written, now: this.now() };
   }
 
   protected last({ key, asked }: Aim) {
@@ -123,7 +123,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       throw error;
     }
     if (!refused) {
-      // The write may have taken a while, and the ten seconds are his.
+      // The write may have taken a while, and those seconds are his.
       row.due = this.now() + holdFor;
       this.wait(row);
     }

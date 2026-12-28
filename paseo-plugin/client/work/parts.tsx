@@ -18,7 +18,7 @@ export type Pop =
   | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: string; place: FilePlace }
-  | { kind: 'asks' | 'answered' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
+  | { kind: 'asks' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
 export function keyOf(pop: Pop): string {
   if (pop.kind === 'question') return `question ${pop.question.key}`;

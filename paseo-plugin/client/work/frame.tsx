@@ -3,13 +3,21 @@ import { View, type ScrollView as Scroll } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
 import { Press, Words, useScreen, type Pop } from './parts.tsx';
 import { Small, type Bit } from './rows.tsx';
+import { Strips } from './strips.tsx';
 import type { Word } from './words.ts';
 import { Button } from './writing.tsx';
 
-type Frame = { back?: { name: string; go: () => void }; turnTo: (pop: Pop) => void };
+// `at`: what stands in the pop-up; nothing outside of one.
+type Frame = { back?: { name: string; go: () => void }; turnTo: (pop: Pop) => void; at?: Pop['kind'] };
 const FrameContext = createContext<Frame>({ turnTo: () => {} });
 export const FrameProvider = FrameContext.Provider;
 export const useTurnTo = () => useContext(FrameContext).turnTo;
+// Opens a question from wherever he is: in the place of another question, else over what he looks at.
+export function useShow() {
+  const { open } = useScreen();
+  const { at, turnTo } = useContext(FrameContext);
+  return at === 'question' || at === 'asks' ? turnTo : open;
+}
 
 function Back() {
   const { colors, say } = useScreen();
@@ -85,6 +93,7 @@ export function PopView({
           borderColor: colors.border,
         }}
       >
+        <Strips />
         {foot}
       </View>
     </>

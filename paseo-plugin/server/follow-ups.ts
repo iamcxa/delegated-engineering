@@ -192,7 +192,7 @@ export async function threadsOf(
       ...{ state: await standOf(of, busy, now), answer: of.reply?.answer ?? null },
     })),
   );
-  return { rows, drafts: (await kept.read()).drafts };
+  return { rows, drafts: (await kept.read()).drafts, now: Date.now() };
 }
 
 // What the list of talks leaves to the threads: a reply stands under the entry he went on from. An entry the record

@@ -1,6 +1,8 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
+// How long he can take back what he sent, before it goes out.
+export const holdFor = 5_000;
 export const answerStates = ['held', 'sending', 'sent', 'gone', 'closed', 'failed'] as const;
 // What he pressed or wrote, exactly. Progress holds what the asking agent noted, and agents reword it.
 export const given = z.object({
@@ -38,7 +40,8 @@ export type AnswerTarget = z.infer<typeof answerTarget>;
 
 // `drafts`: what he wrote, by the `boxOf` a question, and the letter of the option he chose, by `optionOf` that box;
 // neither is sent yet.
-const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()) });
+// `now`: the host's clock, which `due` is told by; that of the screen may be another.
+const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()), now: z.number() });
 // A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
 export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
 export const optionOf = (box: string) => `${box} option`;

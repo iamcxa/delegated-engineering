@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isOpen, reachOf, takenUp, type Reach } from '../client/work/reach.ts';
-import { Answers, holdFor, type Answer, type Deliver } from '../server/answers.ts';
+import { Answers, type Answer, type Deliver } from '../server/answers.ts';
 import { answerText, handOverText, mayFollow, sendAnswer } from '../server/send-answer.ts';
 import { WorkCommand, answerTo } from '../server/work.ts';
-import { boxOf, optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
+import { boxOf, holdFor, optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { hasReader, isThere, type Question } from '../shared/work.ts';
 import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
@@ -38,7 +38,7 @@ const settle = async (until: () => Promise<boolean>) => {
 };
 const stateOf = async (answers: Answers) => (await answers.read()).given[0]?.state;
 
-test('his words go out after ten seconds, exactly as he wrote them, and stay kept', async t => {
+test('his words go out after the hold, exactly as he wrote them, and stay kept', async t => {
   const sent: Answer[] = [];
   const { answers, path } = await answersAt(t, async (_, { said, choice, words, to }) => {
     sent.push({ said, choice, words, to });
@@ -54,7 +54,7 @@ test('his words go out after ten seconds, exactly as he wrote them, and stay kep
   assert.equal(JSON.parse(await readFile(path, 'utf8')).given[0].said, words);
 });
 
-test('an answer taken back within ten seconds goes nowhere, and his words are in the box again', async t => {
+test('an answer taken back within the hold goes nowhere, and his words are in the box again', async t => {
   let sent = 0;
   const { answers } = await answersAt(t, async () => {
     sent++;
@@ -278,11 +278,12 @@ test('words that come back fill an empty box, and are kept once under others tha
   assert.deepEqual(await lines(), [words, '', words, '', 'refused', 'newer']);
 });
 
-test('his ten seconds begin when the answer is on disk, and the time it went out is kept', async t => {
-  let clock = 1000;
+test('his seconds begin when the answer is on disk, and the time it went out is kept', async t => {
+  let clock = 21_000;
+  let begun = false;
   let sent = 0;
   const { folder } = await answersAt(t, async () => 'sent');
-  // The write asks for no time, so the clock moves on between the two times the store asks for it.
+  // The write takes twenty seconds: the store asks for the time once before it.
   const slow = new Answers(
     join(folder, 'slow.json'),
     async () => {
@@ -290,7 +291,11 @@ test('his ten seconds begin when the answer is on disk, and the time it went out
       clock += 5000;
       return 'sent';
     },
-    () => (clock += 20_000),
+    () => {
+      const now = begun ? clock : 1000;
+      begun = true;
+      return now;
+    },
   );
   t.after(() => slow.stop());
   const { given } = await slow.give(target, { said: words });
@@ -299,7 +304,7 @@ test('his ten seconds begin when the answer is on disk, and the time it went out
   assert.equal(sent, 0);
   t.mock.timers.tick(1);
   await settle(async () => (await stateOf(slow)) === 'sent');
-  assert.equal((await slow.read()).given[0].due, clock);
+  assert.deepEqual([(await slow.read()).given[0].due, clock], [26_000, 26_000]);
 });
 
 test('a file it cannot use is put aside, and one it may not read is left alone', async t => {

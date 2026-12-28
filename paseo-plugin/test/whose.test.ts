@@ -125,6 +125,8 @@ test('going through the questions meets each once, passes those he answered, and
   assert.equal(next('a'), 'b');
   assert.equal(next('e'), 'b', 'from one nobody reads to those of the panel');
   answered.add('b');
+  assert.deepEqual([next('a'), next('b')], ['c', 'c'], 'then to those of others');
+  answered.add('c');
   assert.deepEqual([next('a'), next('b'), next('c')], [undefined, undefined, undefined]);
   assert.deepEqual(
     [turnIn(round, keyOf('c'), () => false)?.part, turnIn(round, keyOf('c'), () => false)?.at],

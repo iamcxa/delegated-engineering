@@ -20,7 +20,7 @@ import { StepView } from './step.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
 import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
-import { AnsweredView, WaitingView } from './waiting.tsx';
+import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import { WorkView } from './work-view.tsx';
 
@@ -94,7 +94,6 @@ function useNames() {
 const plain = {
   activity: 'activity',
   activities: 'activity',
-  answered: 'waiting',
   asked: 'asked',
   map: 'map',
   off: 'off',
@@ -141,7 +140,6 @@ function View({ pop }: { pop: Pop }) {
 }
 const lists = {
   activities: ActivitiesView,
-  answered: AnsweredView,
   asked: AskedListView,
   asks: AsksView,
   map: MapView,
@@ -204,7 +202,7 @@ export function PopUp({
       <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
         {carried(
           <KeptProvider value={{ kept: entry.kept, keep }}>
-            <FrameProvider value={{ back: way, turnTo }}>
+            <FrameProvider value={{ back: way, turnTo, at: pop.kind }}>
               <View key={keyOf(pop)} pop={pop} />
             </FrameProvider>
           </KeptProvider>,
