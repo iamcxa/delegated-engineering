@@ -108,6 +108,18 @@ test('the waiting question that holds most steps up stands first, then the oldes
   );
 });
 
+test('one whose asker is gone since the pop-up opened does not come next', () => {
+  const [first, second] = ['a', 'b'].map(id => wait(id, { asked: at(0) }));
+  const roundIn = (questions: Question[]) =>
+    roundOf(workOf({ people: { [agent]: { name: null, seat: null } }, questions }), questions, new Set(), () => true);
+  const live = roundIn([first, { ...second, by: null }]);
+  assert.equal(nextIn(roundIn([first, second]), first.key, () => false)?.key, second.key);
+  assert.equal(
+    nextIn({ ...roundIn([first, second]), live }, first.key, () => false),
+    undefined,
+  );
+});
+
 test('going through the questions meets each once, passes those he answered, and ends in none', () => {
   const day = 24 * 60;
   const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map(id =>

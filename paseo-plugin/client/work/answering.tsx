@@ -211,6 +211,12 @@ export function AnsweringProvider({
   const without = (box: string) => (rows: Question[]) => rows.filter(row => nameOf(row) !== box);
   const take = (data: Timed<Kept>) => client.setQueryData(queryKey, data);
   const ask = () => timed(() => read({}));
+  // How long is left, asked once more after a reply that took long. Nothing waits for it, and what was asked later stays.
+  const askAgain = () =>
+    void ask().then(
+      data => client.setQueryData<Timed<Kept>>(queryKey, old => (old && old.since > data.since ? old : data)),
+      () => {},
+    );
   const query = useQuery({
     queryKey,
     queryFn: ask,
@@ -226,7 +232,7 @@ export function AnsweringProvider({
   useAway(flush);
   const { goingOf, lostOf, press } = usePresses<Given, Timed<Kept>>(
     kept,
-    ({ given }, box) => given.find(row => nameOf(row) === box)?.at,
+    ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
   );
   const answering: Answering = {
     of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
@@ -251,14 +257,12 @@ export function AnsweringProvider({
         box,
         { ...row, at, due: 0, state: 'held' },
         {
-          // The host reads the boards before it takes the answer, so how long is left is asked once more.
-          send: async id => {
-            const given = await timed(() => giveCall({ ...pressed, press: id }));
-            const now = await ask().catch(() => given);
-            return { ...now, refused: given.refused };
-          },
+          send: id => timed(() => giveCall({ ...pressed, press: id })),
           look: id => timed(() => lookCall({ ...pressed, press: id })),
-          take,
+          take: data => {
+            take(data);
+            askAgain();
+          },
           back: saved => {
             const put = saved ? show : type;
             put(box, words);
@@ -272,7 +276,7 @@ export function AnsweringProvider({
     unsavedOf: question => [nameOf(question), optionOf(nameOf(question))].some(box => typed[box]?.failed),
     takeBack: given => {
       flush();
-      void timed(() => backCall({ id: idIn(nameOf(given), given.at) })).then(take, () => query.refetch());
+      void timed(() => backCall({ id: idIn(nameOf(given), given) })).then(take, () => query.refetch());
     },
     boxOf: question => boxOf(nameOf(question), optionOf(nameOf(question))),
     pick: (question, choice) => type(optionOf(nameOf(question)), choice),

@@ -37,7 +37,7 @@ const settle = async (until: () => Promise<boolean>) => {
   assert.fail('never settled');
 };
 const stateOf = async (answers: Answers) => (await answers.read()).given[0]?.state;
-const idOf = (row: Given) => idIn(boxOf(row), row.at);
+const idOf = (row: Given) => idIn(boxOf(row), row);
 const takeBack = async (answers: Answers) => answers.takeBack(idOf((await answers.read()).given[0]));
 
 test('his words go out after the hold, exactly as he wrote them, and stay kept', async t => {

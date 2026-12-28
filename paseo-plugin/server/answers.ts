@@ -17,6 +17,7 @@ import {
 // What an entry is for. An answer names its question; a follow-up names what he goes on from.
 type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
+type Wrote = Pick<Given, 'key' | 'asked' | 'said' | 'choice' | 'words'>;
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
 export type Answer = Pick<Given, 'said' | 'choice' | 'words' | 'to'>;
 // `had`: the asker was sent this same answer before, option and words alike. `asker`: it went to the asker, whoever he named.
@@ -129,24 +130,30 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   }
 
   // Whether a press is here. One that is not is shut out, so what he is told stays true when it comes in late.
-  async look(press: string) {
-    const refused = this.shut.has(press) || !this.file.given.some(row => row.press === press);
-    if (refused) this.shut.add(press);
-    return { ...(await this.read()), refused };
+  // `wrote`: what he sent with it. That is on disk as his draft before he is told, and one that failed since is his draft
+  // again too, so it did not arrive either.
+  async look(press: string, wrote?: Wrote) {
+    const row = this.file.given.find(one => one.press === press);
+    if (!row && !this.shut.has(press)) {
+      if (wrote) this.step(file => this.restore(file, wrote));
+      this.shut.add(press);
+    }
+    return { ...(await this.read()), refused: !row || (!!wrote && row.state === 'failed') };
   }
 
-  // One that never came stands here as failed, so that it is still told when the panel is opened anew. His words are in
-  // the box all the while. Another answer that is on its way, or went out, is the one to tell of.
+  // One that never came stands here as failed, so that it is still told when the panel is opened anew; `look` kept his
+  // words. Another answer that is on its way, or went out, is the one to tell of.
   async lose(press: string, target: Target, answer: Answer) {
     const last = this.last(target);
-    if (last?.press === press || (last && ['held', 'sending', 'sent'].includes(last.state))) return;
+    if (this.file.given.some(row => row.press === press)) return;
+    if (last && ['held', 'sending', 'sent'].includes(last.state)) return;
     this.step(file => file.given.push(this.rowOf(target, answer, 'failed', press)));
   }
 
   // `id`: from `idIn`. Another answer may stand for the same question by now, and that one stays.
   async takeBack(id: string) {
     this.step(file => {
-      const row = file.given.find(held => idIn(this.boxOf(held), held.at) === id && held.state === 'held');
+      const row = file.given.find(held => idIn(this.boxOf(held), held) === id && held.state === 'held');
       if (!row) return;
       file.given = file.given.filter(other => other !== row);
       this.restore(file, row);
@@ -193,7 +200,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
 
   // Puts his words back into the box, and the option he chose; where other words stand by now, his are kept under them.
   // An option's text is the agent's, so it never comes back as words of his own.
-  protected restore(file: File<Row>, row: Row) {
+  protected restore(file: File<Row>, row: Wrote) {
     const box = this.boxOf(row);
     for (const [name, own] of [
       [box, (row.choice === null ? row.said : row.words) ?? ''],

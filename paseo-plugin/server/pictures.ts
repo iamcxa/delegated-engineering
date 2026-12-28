@@ -29,8 +29,8 @@ function jpeg(head: Buffer): Size | undefined {
 // The kind of picture it begins as, by what reads its size; nothing for any other file, whatever its name says.
 function kindOf(head: Buffer) {
   const starts = (text: string, at = 0) => head.toString('latin1', at, at + text.length) === text;
-  if (starts('\x89PNG')) return png;
-  if (starts('GIF8')) return gif;
+  if (starts('\x89PNG\r\n\x1a\n')) return png;
+  if (starts('GIF87a') || starts('GIF89a')) return gif;
   if (starts('RIFF') && starts('WEBP', 8)) return webp;
   return starts('\xff\xd8') ? jpeg : undefined;
 }

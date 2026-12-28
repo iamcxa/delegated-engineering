@@ -214,12 +214,13 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     return answers(context).give(target, answer, last => mayFollow(people, question, last), { press, still });
   });
   server.handle(lookForAnswer, async (input, context) => {
-    const { press } = input;
-    const found = await answers(context).look(press);
-    // The boards may take a while, and he is told at once.
+    const { press, key, asked, answer: own, to } = input;
+    const { choice, words = null } = 'choice' in own ? own : { ...own, choice: null };
+    const found = await answers(context).look(press, { key, asked, said: words ?? '', choice, words });
+    // The boards may take a while, and he is told at once. The one he named may be gone by now, which changes nothing.
     if (found.refused)
-      void pressedOn(input, context)
-        .then(({ target, answer }) => answers(context).lose(press, target, answer))
+      void pressedOn({ ...input, to: null }, context)
+        .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, to }))
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
     return found;
   });

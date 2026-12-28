@@ -283,10 +283,10 @@ test('a press nobody knows about yet shows with its words, wherever the question
 });
 
 type Way = { question: Question; given?: Given; way: string };
-// The strips over what he sent, with these answers at the host; `answer`: he answers one from here.
-async function stripsOf(kept: Given[], records: Question[]) {
+// The strips over what he sent, with these answers at the host; `answer`: he answers one from here, which `arrives` or not.
+async function stripsOf(kept: Given[], records: Question[], arrives = true) {
   const nothing = () => {};
-  const none = { given: [], drafts: {}, now: 0 };
+  const none = { given: arrives ? [] : kept, drafts: {}, now: 0, refused: !arrives };
   const held: unknown[] = [];
   let next = 0;
   const react = {
@@ -303,7 +303,12 @@ async function stripsOf(kept: Given[], records: Question[]) {
       useQueryClient: () => ({ setQueryData: nothing }),
       useQuery: () => ({ data: { given: kept, drafts: {}, now: 0 } }),
     },
-    '@getpaseo/plugin/client': { useRpc: () => async () => none },
+    '@getpaseo/plugin/client': {
+      useRpc: (rpc: unknown) => async () => {
+        if (!arrives && rpc === shapes.giveAnswer) throw new Error('the line broke');
+        return none;
+      },
+    },
     '../../shared/answer.ts': shapes,
   })) as { AnsweringProvider: (props: object) => { props: { value: Record<string, (...given: unknown[]) => void> } } };
   const answering = () => {
@@ -370,6 +375,19 @@ test('an answer that did not arrive, or may not have, keeps its strip until he l
     see(row);
     assert.deepEqual(ways(), []);
   }
+});
+
+test('beside what did not arrive stands the answer of another pane to take back, and alone once he looked', async () => {
+  const row = question();
+  const { ways, answer, see } = await stripsOf([sentHere('held')], [row], false);
+  answer(row);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ways(), [
+    [row, 'missed'],
+    [row, 'held'],
+  ]);
+  see(row);
+  assert.deepEqual(ways(), [[row, 'held']]);
 });
 
 test('the time to take it back is told by the host, however wrong the clock of the screen is', async t => {

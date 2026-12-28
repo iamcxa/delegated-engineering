@@ -69,7 +69,8 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
     ...{ '../../shared/answer.ts': answers, '../../shared/follow-up.ts': followUps },
     '@tanstack/react-query': {
       useQueryClient: () => ({
-        setQueryData: (_: unknown, data: object) => (host.data = data),
+        setQueryData: (_: unknown, data: object | ((old: object) => object)) =>
+          (host.data = typeof data === 'function' ? data(host.data) : data),
         invalidateQueries: async () => {},
       }),
       useQuery: () => ({ data: host.data }),

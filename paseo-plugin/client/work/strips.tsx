@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, View } from 'react-native';
-import { boxOf, holdFor, type Given } from '../../shared/answer.ts';
+import { boxOf, holdFor, idIn, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { useAnswering, type Pressed } from './answering.tsx';
 import { useShow } from './frame.tsx';
@@ -32,12 +32,12 @@ function Drain({ left }: { left: number }) {
 }
 
 function Line({
-  left,
+  until,
   testID,
   text,
   children,
 }: {
-  left?: number;
+  until?: number;
   testID: string;
   text: ReactNode;
   children?: ReactNode;
@@ -54,7 +54,7 @@ function Line({
         backgroundColor: colors.surface1,
       }}
     >
-      {left !== undefined && <Drain left={left} />}
+      {until !== undefined && <Drain key={until} left={until - Date.now()} />}
       <Words as="note" style={{ flex: 1 }}>
         {text}
       </Words>
@@ -63,28 +63,34 @@ function Line({
   );
 }
 
-// What he just sent, for as long as he can take it back. `left`: how long that is when it first stands here.
+// What he just sent, for as long as he can take it back. `left`: how long that is when it first stands here. `grows`: a
+// reply that took long made it shorter than it is, and a quicker one may say so later.
 export function Held({
   text,
   left,
+  grows,
   onBack,
   testID,
 }: {
   text: string;
   left: number;
+  grows?: boolean;
   onBack: () => void;
   testID: string;
 }) {
   const { say } = useScreen();
-  const [over, setOver] = useState(left <= 0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: its time is told once
+  const now = Date.now();
+  const end = useRef(now + left);
+  if (grows && now + left > end.current + 200) end.current = now + left;
+  const until = end.current;
+  const [over, setOver] = useState(left <= 0 ? until : 0);
   useEffect(() => {
-    const timer = setTimeout(() => setOver(true), left);
+    const timer = setTimeout(() => setOver(until), until - Date.now());
     return () => clearTimeout(timer);
-  }, []);
-  if (over) return null;
+  }, [until]);
+  if (over === until) return null;
   return (
-    <Line testID={testID} text={text} left={left}>
+    <Line testID={testID} text={text} until={until}>
       <Button height={34} testID={`${testID}-back`} label={say('takeBack')} onPress={onBack} />
     </Line>
   );
@@ -92,20 +98,16 @@ export function Held({
 export const heldArgs = { count: seconds };
 
 export type Way = 'taking' | 'unheard' | 'held' | 'missed' | 'unsure';
-// What a strip says of an answer he gave here: on its way, still his to take back, or not arrived. One that went out
-// needs none.
-export function wayOf(
-  given: (Given & Pressed) | undefined,
-  pressed: boolean,
-  lost: boolean,
-  here: boolean,
-): Way | undefined {
-  if (pressed) return given?.unheard ? 'unheard' : 'taking';
-  if (lost) return 'missed';
-  if (given?.state === 'held') return 'held';
-  if (!given || !here) return undefined;
-  if (given.unsure) return 'unsure';
-  return given.state === 'sent' || given.state === 'sending' ? undefined : 'missed';
+// What the strips say of an answer: on its way, still his to take back, or not arrived. One that went out needs none.
+// `here`: he gave it here and has not looked at what became of it. One that did not arrive may leave another panel's to
+// take back.
+export function waysOf(given: (Given & Pressed) | undefined, pressed: boolean, lost: boolean, here: boolean): Way[] {
+  if (pressed) return [given?.unheard ? 'unheard' : 'taking'];
+  if (given?.state === 'held') return lost && here ? ['missed', 'held'] : ['held'];
+  if (!here || !(lost || given)) return [];
+  if (lost) return ['missed'];
+  if (given?.unsure) return ['unsure'];
+  return given?.state === 'sent' || given?.state === 'sending' ? [] : ['missed'];
 }
 
 // The answers a strip speaks of, in the order he gave them. The host holds those of every project; here stand only this
@@ -125,8 +127,8 @@ export function useWays() {
     const question = asItIs(work, row);
     const pressed = pressedOf(question);
     const given = pressed ?? of(question);
-    const way = wayOf(given, !!pressed, lostOf(question), own.has(boxOf(question)));
-    return way ? [{ question, given, way }] : [];
+    const ways = waysOf(given, !!pressed, lostOf(question), own.has(boxOf(question)));
+    return ways.map(way => ({ question, given, way }));
   });
 }
 
@@ -157,7 +159,13 @@ function AnswerStrip({ question, given, way }: { question: Question; given?: Giv
       go();
     };
     return (
-      <Held testID="work-strip" text={say('sentOne', { id, ...heldArgs })} left={leftOf(given.due)} onBack={back} />
+      <Held
+        grows
+        testID="work-strip"
+        text={say('sentOne', { id, ...heldArgs })}
+        left={leftOf(given.due)}
+        onBack={back}
+      />
     );
   }
   const word = told[way as Exclude<Way, 'held'>];
@@ -187,7 +195,7 @@ export function Strips() {
   return (
     <View style={{ gap: 8, paddingBottom: 12 }}>
       {ways.map(row => (
-        <AnswerStrip key={`${boxOf(row.question)} ${row.given?.at} ${row.way}`} {...row} />
+        <AnswerStrip key={`${boxOf(row.question)} ${row.given ? idIn(row.way, row.given) : row.way}`} {...row} />
       ))}
     </View>
   );

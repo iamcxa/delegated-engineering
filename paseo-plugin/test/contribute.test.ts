@@ -10,7 +10,16 @@ import { DiscussionCommand } from '../server/discussion.ts';
 import { Membership } from '../server/membership.ts';
 import { WorkCommand } from '../server/work.ts';
 import * as answers from '../shared/answer.ts';
-import { boxOf, draftAnswer, giveAnswer, holdFor, lookForAnswer, readAnswers, type Given } from '../shared/answer.ts';
+import {
+  boxOf,
+  draftAnswer,
+  giveAnswer,
+  holdFor,
+  lookForAnswer,
+  optionOf,
+  readAnswers,
+  type Given,
+} from '../shared/answer.ts';
 import { followAsk, followLook } from '../shared/follow-up.ts';
 import { pictureRead } from '../shared/picture.ts';
 import { compiled } from './compiled.ts';
@@ -22,6 +31,10 @@ test('Paseo can activate the contribution and call its cleanup', () => {
   assert.equal(typeof cleanup, 'function');
   assert.doesNotThrow(() => cleanup());
 });
+
+const turns = async () => {
+  for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+};
 
 // The plugin with one waiting question and a home folder of its own. `gate`: what its reads wait for.
 async function pluginAt(t: TestContext, gate?: Promise<void>) {
@@ -138,19 +151,38 @@ test('a press he was told did not arrive is refused when it comes in after that;
   assert.deepEqual([await refusals(look('two')), await sentLater()], [[false, false], 2]);
 });
 
-test('an answer that did not arrive is still told of by a plugin that starts later, with his words in the box', async t => {
-  const { row, cleanup, call, look } = await pluginAt(t);
-  await call(draftAnswer, { box: boxOf(row), text: 'As dark as you can' });
-  await Promise.all(look('one'));
-  await new Promise(resolve => setImmediate(resolve));
-  cleanup();
-  const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
-  t.after(contribute({ handle: (rpc: unknown, run: never) => handlers.set(rpc, run) } as never));
-  const { given, drafts } = ((await handlers.get(readAnswers)?.({}, { paseo: {} })) ?? {}) as answers.Kept;
-  assert.deepEqual(
-    [given.map(one => reachOf(row, one, true)), drafts],
-    [['failed'], { [boxOf(row)]: 'As dark as you can' }],
-  );
+test('an answer that did not arrive is in the box of a plugin that starts later, whatever else stood there', async t => {
+  type Plugin = Awaited<ReturnType<typeof pluginAt>>;
+  const other = ({ give }: Plugin) => give('other', 'Light');
+  const cases: [string, (plugin: Plugin) => unknown, string[], string | null][] = [
+    ['alone', () => {}, ['failed'], null],
+    ['the agent he named is gone', () => {}, ['failed'], 'nobody'],
+    ['another is held', other, ['Light'], null],
+    ['another went out', async plugin => [await other(plugin), await plugin.sentLater()], ['Light'], null],
+    ['the boards give no reply', ({ slow }) => void Object.assign(slow, { gate: new Promise(() => {}) }), [], null],
+  ];
+  for (const [name, before, standing, to] of cases) {
+    await t.test(name, async t => {
+      const plugin = await pluginAt(t);
+      const { row, cleanup } = plugin;
+      await before(plugin);
+      const { key, asked } = row;
+      const lost = { workspaceId: workspace, key, asked, answer: { choice: 'A', words: 'Dark' }, to, press: 'one' };
+      const refusedBy = async (reply: Promise<unknown>) => ((await reply) as { refused: boolean }).refused;
+      assert.equal(await refusedBy(plugin.call(lookForAnswer, lost)), true);
+      await turns();
+      cleanup();
+      const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
+      t.after(contribute({ handle: (rpc: unknown, run: never) => handlers.set(rpc, run) } as never));
+      const call = async (rpc: unknown, input: object) => handlers.get(rpc)?.(input, { paseo: {} });
+      const shown = (await call(readAnswers, {})) as answers.Kept;
+      assert.deepEqual(shown.drafts, { [boxOf(row)]: 'Dark', [optionOf(boxOf(row))]: 'A' });
+      const told = shown.given.map(one => (one.press === 'one' ? reachOf(row, one, true) : one.said));
+      assert.deepEqual(told, standing);
+      assert.equal(await refusedBy(call(lookForAnswer, lost)), true);
+      assert.deepEqual(((await call(readAnswers, {})) as answers.Kept).drafts, shown.drafts);
+    });
+  }
 });
 
 type Pane = {
@@ -158,6 +190,7 @@ type Pane = {
   leftOf: (due: number) => number;
   give: (row: object, answer: { choice: null; words: string }) => void;
   takeBack: (given: Given) => void;
+  pressedOf: (row: object) => object | undefined;
 };
 // The panel's own calls to the plugin, from one pane, with its state held here instead of by React.
 async function paneOn(call: (rpc: unknown, input: object) => Promise<unknown>) {
@@ -177,7 +210,8 @@ async function paneOn(call: (rpc: unknown, input: object) => Promise<unknown>) {
     },
   };
   const host: { data?: object; dataUpdatedAt?: number } = {};
-  const setQueryData = (_: unknown, data: object) => Object.assign(host, { data, dataUpdatedAt: Date.now() });
+  const setQueryData = (_: unknown, data: object | ((old?: object) => object)) =>
+    Object.assign(host, { data: typeof data === 'function' ? data(host.data) : data, dataUpdatedAt: Date.now() });
   const { AnsweringProvider } = (await compiled('answering.tsx', {
     ...{ react, 'react/jsx-runtime': jsx, './parts.tsx': { useAway: () => {} }, '../../shared/answer.ts': answers },
     '@tanstack/react-query': { useQueryClient: () => ({ setQueryData }), useQuery: () => host },
@@ -188,9 +222,6 @@ async function paneOn(call: (rpc: unknown, input: object) => Promise<unknown>) {
     return AnsweringProvider({ hostId: 'host', workspaceId: workspace }).props.value;
   };
 }
-const turns = async () => {
-  for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
-};
 
 test('taking an answer back in one pane leaves a newer one from another pane', async t => {
   const { row, call, sentLater } = await pluginAt(t);
@@ -200,13 +231,22 @@ test('taking an answer back in one pane leaves a newer one from another pane', a
   const [first] = one().held;
   one().takeBack(first);
   await turns();
-  t.mock.timers.tick(100);
+  // The clock stands still: both answers have the same time.
   other().give(row, { choice: null, words: 'Light' });
   await turns();
   one().takeBack(first);
   await turns();
   const { given } = (await call(readAnswers, {})) as answers.Kept;
   assert.deepEqual([given.map(({ said }) => said), await sentLater()], [['Light'], 1]);
+});
+
+test('an answer can be taken back once the host has it, also when the read after it never ends', async t => {
+  const { row, call } = await pluginAt(t);
+  const pane = await paneOn((rpc, input) => (rpc === readAnswers ? new Promise(() => {}) : call(rpc, input)));
+  pane().give(row, { choice: null, words: 'Dark' });
+  await turns();
+  const { held, leftOf, pressedOf } = pane();
+  assert.deepEqual([held.map(({ due }) => leftOf(due)), pressedOf(row)], [[holdFor], undefined]);
 });
 
 test('a reply that comes late does not lengthen the time to take an answer back', async t => {

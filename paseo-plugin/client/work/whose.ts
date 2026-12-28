@@ -173,7 +173,7 @@ export function roundOf(
   };
 }
 
-const partOf = (round: Round, key: string) =>
+const partOf = (round: Parts, key: string) =>
   (['waits', 'elsewhere', 'idle', 'gone'] as const).find(name => round[name].some(row => row.key === key));
 // The part of the round a question stands in, without what he answered since.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {
@@ -189,11 +189,12 @@ export type Turn = NonNullable<ReturnType<typeof turnIn>>;
 // One whose asker is gone needs no answer, so only from another such one he comes to it.
 export function nextIn(round: Round, key: string, answered: (row: Question) => boolean) {
   const { live = round } = round;
+  const part = partOf(round, key);
+  const nobody = (partOf(live, key) ?? part) === 'gone';
   const waiting = new Map(
-    [...live.waits, ...live.elsewhere, ...live.idle, ...live.gone].map(row => [row.key, row] as const),
+    [...live.waits, ...live.elsewhere, ...live.idle, ...(nobody ? live.gone : [])].map(row => [row.key, row] as const),
   );
   const keysOf = (name: Part) => [...new Set([...round[name], ...live[name]].map(row => row.key))];
-  const part = partOf(round, key);
   const here = part ? keysOf(part) : [];
   const at = here.indexOf(key);
   const way = [

@@ -22,7 +22,14 @@ test('the size of a picture is read from its head, in each of the kinds, and fro
     extended: bytes('RIFF', [0, 0, 0, 0], 'WEBPVP8X', [10, 0, 0, 0, 0, 0, 0, 0, 43, 1, 0, 199, 0, 0]),
   };
   for (const [kind, head] of Object.entries(heads)) assert.deepEqual(sizeIn(head), { width: 300, height: 200 }, kind);
-  for (const head of [png.subarray(0, 18), bytes('GIF89a', [0, 0, 0, 0]), bytes('no picture'), bytes([0xff, 0xd8])])
+  const almost = [bytes('\x89PNG\n\n\n\n', [...png.subarray(8)]), bytes('GIF88a', [44, 1, 200, 0])];
+  for (const head of [
+    ...almost,
+    png.subarray(0, 18),
+    bytes('GIF89a', [0, 0, 0, 0]),
+    bytes('no picture'),
+    bytes([0xff, 0xd8]),
+  ])
     assert.equal(sizeIn(head), undefined);
 });
 
