@@ -316,7 +316,7 @@ class ProductMapUnreachableGeoUtil extends GeoShapeUtil {
   if (!isUnreachableHeading(shape)) return super.component(shape)
   const locale = normalizeLocale(this.editor.user.getUserPreferences().locale)
   return (
-   <div className="ia-canvas-unplaced-heading" style={{ font: '600 18px/48px system-ui, sans-serif', color: 'var(--color-text, #22262b)' }}>
+   <div className="ia-canvas-unplaced-heading" style={{ font: '600 18px/48px system-ui, sans-serif', color: 'var(--ia-ink)' }}>
     {t('app.unplacedHeading', undefined, locale)}
    </div>
   )
