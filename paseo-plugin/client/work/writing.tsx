@@ -2,48 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { View, type TextStyle } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
-import { Press, Words, faded, his, type, useScreen } from './parts.tsx';
-
-export function Button({
-  label,
-  onPress,
-  main,
-  disabled,
-  height = 38,
-  testID,
-}: {
-  label: string;
-  onPress: () => void;
-  main?: boolean;
-  disabled?: boolean;
-  height?: number;
-  testID?: string;
-}) {
-  const { colors } = useScreen();
-  return (
-    <Press
-      testID={testID}
-      disabled={disabled}
-      onPress={onPress}
-      hover={main ? his.fill : colors.border}
-      style={{
-        minHeight: height,
-        justifyContent: 'center',
-        paddingHorizontal: main ? 18 : 14,
-        borderRadius: 9,
-        borderWidth: 1,
-        borderColor: main ? 'transparent' : faded(colors.foregroundMuted, '66'),
-        backgroundColor: main ? his.fill : undefined,
-        opacity: disabled ? 0.4 : 1,
-      }}
-    >
-      <Words bold style={main && { color: his.on }}>
-        {label}
-      </Words>
-    </Press>
-  );
-}
-export const buttons = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 } as const;
+import { Words, faded, his, type, useScreen } from './parts.tsx';
 
 // Under a box whose words the host does not have yet.
 export function NotSaved() {
@@ -65,6 +24,7 @@ export function OwnBox({
   hint,
   testID,
   focus,
+  goes,
   editable = true,
 }: {
   box: Box;
@@ -75,6 +35,8 @@ export function OwnBox({
   testID: string;
   // He came here to write, or just now chose to: then it counts how often.
   focus?: boolean | number;
+  // What stands in it goes out with the option he chose, and has its colour.
+  goes?: boolean;
   editable?: boolean;
 }) {
   const { colors } = useScreen();
@@ -117,7 +79,7 @@ export function OwnBox({
         borderRadius: 9,
         borderWidth: 1,
         outlineWidth: 0,
-        borderColor: focused ? colors.foreground : faded(colors.foregroundMuted, '66'),
+        borderColor: goes ? his.fill : focused ? colors.foreground : faded(colors.foregroundMuted, '66'),
         backgroundColor: colors.surface0,
         color: colors.foreground,
       }}

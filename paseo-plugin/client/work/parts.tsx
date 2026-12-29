@@ -4,6 +4,7 @@ import type { PluginTheme } from '@getpaseo/plugin';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Talk } from '../../shared/discussion.ts';
 import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
+import { useHint, type Hint } from './hints.tsx';
 import type { Place } from './view.ts';
 import type { Say } from './words.ts';
 
@@ -12,7 +13,8 @@ export type AskedOf = { of?: string; by?: string; find?: string };
 // What stands in the one pop-up. `id` of a piece of work is its unit; of activity, its board and number.
 export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
-  | { kind: 'step'; board: string; id: string }
+  // `block`: he pressed its block, not its row.
+  | { kind: 'step'; board: string; id: string; block?: boolean }
   | { kind: 'work' | 'steps' | 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.
   | { kind: 'talk'; talk: Said; write?: boolean }
@@ -47,6 +49,8 @@ export type Screen = {
   say: Say;
   chinese: boolean;
   wide: boolean;
+  // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.
+  phone: boolean;
   // Inside a pop-up, where a row shows all of its title.
   popped?: boolean;
   work: Work;
@@ -148,6 +152,8 @@ export function Press({
   selected,
   checked,
   reach,
+  hold,
+  hint,
 }: {
   onPress: () => void;
   open?: boolean;
@@ -162,12 +168,20 @@ export function Press({
   checked?: boolean;
   // How far beyond its edge a finger still meets it.
   reach?: number;
+  hold?: (button: View | null) => void;
+  // What a press does, where that is not written on it.
+  hint?: Hint;
 }) {
-  const { colors } = useScreen();
+  const { colors, phone } = useScreen();
+  const { ref, onHoverIn, onHoverOut, ...focus } = useHint(phone ? undefined : hint);
   const [over, setOver] = useState(false);
   const role = checked !== undefined ? 'radio' : selected !== undefined ? 'tab' : 'button';
   return (
     <Pressable
+      ref={button => {
+        ref.current = button;
+        hold?.(button);
+      }}
       accessibilityRole={role}
       aria-checked={checked}
       accessibilityLabel={label}
@@ -177,8 +191,15 @@ export function Press({
       testID={testID}
       hitSlop={reach}
       onPress={onPress}
-      onHoverIn={() => setOver(true)}
-      onHoverOut={() => setOver(false)}
+      onHoverIn={() => {
+        setOver(true);
+        onHoverIn();
+      }}
+      onHoverOut={() => {
+        setOver(false);
+        onHoverOut();
+      }}
+      {...focus}
       style={[style, over && !disabled && { backgroundColor: hover ?? colors.surface1 }]}
     >
       {children}
@@ -186,13 +207,19 @@ export function Press({
   );
 }
 
-// `away`: a press opens it outside the panel and its pop-up.
-export function Arrow({ to, style }: { to: 'right' | 'down' | 'up' | 'away'; style?: StyleProp<ViewStyle> }) {
+const arrows = {
+  right: 'ChevronRight',
+  down: 'ChevronDown',
+  up: 'ChevronUp',
+  // A press opens it in a tab beside the conversation, or outside of Paseo.
+  beside: 'Columns2',
+  outside: 'ExternalLink',
+} as const;
+export function Arrow({ to, style }: { to: keyof typeof arrows; style?: StyleProp<ViewStyle> }) {
   const { colors } = useScreen();
-  const name = { right: 'ChevronRight', down: 'ChevronDown', up: 'ChevronUp', away: 'ExternalLink' }[to];
   return (
     <View aria-hidden style={[{ height: 21, justifyContent: 'center' }, style]}>
-      <Icon name={name} size={to === 'away' ? 14 : 16} color={colors.foregroundMuted} />
+      <Icon name={arrows[to]} size={16} color={colors.foregroundMuted} />
     </View>
   );
 }

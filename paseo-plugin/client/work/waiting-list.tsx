@@ -3,16 +3,16 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Given } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
+import { IconSign } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
 import { Card, Head } from './card.tsx';
-import { FootBar, Close, PopView, useTurnTo } from './frame.tsx';
+import { PopView, useTurnTo } from './frame.tsx';
 import { ago, whoOf } from './model.ts';
-import { Arrow, Press, Words, his, useScreen, useSight } from './parts.tsx';
+import { Arrow, Press, Words, useScreen, useSight } from './parts.tsx';
 import { isAnswered, isUnknown, type Noted, type Reach } from './reach.ts';
 import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
 import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
-import { Button } from './writing.tsx';
 import { useWays } from './strips.tsx';
 import { isGone, roundOf, type Round } from './whose.ts';
 
@@ -133,7 +133,7 @@ export function WaitingRow({
   inWork?: boolean;
   onPress?: () => void;
 }) {
-  const { colors, open, wide } = useScreen();
+  const { colors, open, say } = useScreen();
   const { asks, noted } = useAsked();
   const over = !asks.has(question.key);
   const answered = over && !noted.has(question.key);
@@ -144,35 +144,17 @@ export function WaitingRow({
         testID={`work-question-${question.id}`}
         onPress={onPress ?? (() => open({ kind: 'question', question }))}
         hover={colors.surface2}
-        style={{ ...rowStyle, flexDirection: wide ? 'row' : 'column', gap: wide ? 10 : 0 }}
+        style={rowStyle}
       >
-        <View style={{ flex: wide ? 1 : undefined, flexDirection: 'row', gap: 10 }}>
-          <Told question={question} over={over} inWork={inWork} />
-          {!lead && (
-            <View style={{ alignSelf: 'center' }}>
-              {answered ? <Icon name="Check" size={16} color={colors.foregroundMuted} /> : <Arrow to="right" />}
-            </View>
-          )}
-        </View>
-        {lead && <AnswerSign />}
+        <Told question={question} over={over} inWork={inWork} />
+        {lead ? (
+          <IconSign act="open" look="lead" word={say('answerOne', { id: question.id })} short={say('answer')} />
+        ) : (
+          <View style={{ alignSelf: 'center' }}>
+            {answered ? <Icon name="Check" size={16} color={colors.foregroundMuted} /> : <Arrow to="right" />}
+          </View>
+        )}
       </Press>
-    </View>
-  );
-}
-// Looks like the button it is a part of: the whole row takes the press.
-function AnswerSign() {
-  const { say, wide } = useScreen();
-  return (
-    <View
-      style={{
-        ...({ height: 32, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 9 } as const),
-        ...{ backgroundColor: his.fill, marginLeft: wide ? 0 : 48, marginTop: wide ? 0 : 6 },
-        alignSelf: wide ? 'center' : 'flex-start',
-      }}
-    >
-      <Words bold style={{ color: his.on }}>
-        {say('answer')}
-      </Words>
     </View>
   );
 }
@@ -289,7 +271,7 @@ export function AsksView() {
   const go = (question: Question) => turnTo({ kind: 'question', question });
   const first = waits.find(row => asks.has(row.key));
   const rows = (questions: Question[]) =>
-    questions.map(row => <WaitingRow key={row.key} question={row} onPress={() => go(row)} />);
+    questions.map(row => <WaitingRow key={row.key} question={row} lead={row === first} onPress={() => go(row)} />);
   const parts = [
     ['asksOthers', waits.filter(row => !own.includes(row))],
     ['asksElsewhere', elsewhere],
@@ -298,19 +280,7 @@ export function AsksView() {
     ['asksSent', sent],
   ] as const;
   return (
-    <PopView
-      title={say('asksTitle')}
-      bits={[say(waits.length ? 'asksHint' : 'asksNone')]}
-      foot={
-        <FootBar>
-          {first ? (
-            <Button main testID="work-start" label={say('startAt', { id: first.id })} onPress={() => go(first)} />
-          ) : (
-            <Close />
-          )}
-        </FootBar>
-      }
-    >
+    <PopView title={say('asksTitle')} bits={[say(waits.length ? 'asksHint' : 'asksNone')]}>
       {rows(own)}
       {parts.map(
         ([word, questions]) =>

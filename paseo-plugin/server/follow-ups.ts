@@ -123,7 +123,7 @@ export class FollowUps extends Kept<Followed, Row> {
 const settling = 8000;
 // `busy`: whether the agent is at work now.
 async function standOf(of: Row, busy: (agent: string) => Promise<boolean>, now: number): Promise<FollowUp['state']> {
-  if (of.state === 'held' || of.state === 'failed' || of.state === 'gone') return of.state;
+  if (of.state !== 'sent' && of.state !== 'closed') return of.state;
   if (of.unsure) return 'unsure';
   if (of.reply && of.reply.state !== 'asking') return of.reply.answer ? 'answered' : 'chat';
   return now - of.due < settling || (await busy(of.target.agent)) ? 'waiting' : 'unseen';

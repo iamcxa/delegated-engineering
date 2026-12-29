@@ -228,12 +228,24 @@ export const firstOf = (text: string) => /^[^\n]*?(?:[。！？]|[.!?](?=\s))/.e
 export const inOwnWords = 'own';
 export const choiceOf = (picked: string, words: string) => picked || (words.trim() ? inOwnWords : '');
 
-// What the box and the button say of the answer as it stands: a letter, his own words or nothing chosen yet.
-export function sayings(chosen: string, options: boolean): Record<'label' | 'hint' | 'send' | 'sendBoth', Word> {
-  if (!options) return { label: 'wordsYours', hint: 'ownOnly', send: 'send', sendBoth: 'send' };
-  if (!chosen) return { label: 'wordsYours', hint: 'wordsFree', send: 'send', sendBoth: 'send' };
-  if (chosen === inOwnWords) return { label: 'wordsOwn', hint: 'ownOnly', send: 'sendOwn', sendBoth: 'sendOwn' };
-  return { label: 'wordsBeside', hint: 'wordsMay', send: 'sendLetter', sendBoth: 'sendLetterBoth' };
+// What the box says of the answer as it stands: a letter, his own words or nothing chosen yet.
+export function sayings(chosen: string, options: boolean): Record<'label' | 'hint', Word> {
+  if (!options) return { label: 'wordsYours', hint: 'ownOnly' };
+  if (!chosen) return { label: 'wordsYours', hint: 'wordsFree' };
+  if (chosen === inOwnWords) return { label: 'wordsOwn', hint: 'ownOnly' };
+  return { label: 'wordsBeside', hint: 'wordsMay' };
+}
+// What a press on the button sends (`does`), or why it cannot (`off`); in short, for a phone; and what the chosen
+// option says goes out with it.
+export type Sending = { off?: true; does: Word; short: Word; goes?: Word };
+export function sending(chosen: string, words: boolean, options: boolean): Sending {
+  if (!chosen) return { off: true, does: options ? 'cannotSend' : 'cannotSendEmpty', short: 'send' };
+  if (chosen === inOwnWords) {
+    if (!words) return { off: true, does: 'cannotSendOwn', short: 'send', goes: 'goesNothing' };
+    return { does: 'sendOwnDoes', short: 'sendOwn', goes: 'goesOwn' };
+  }
+  if (words) return { does: 'sendLetterBothDoes', short: 'sendLetterBoth', goes: 'goesBoth' };
+  return { does: 'sendLetterDoes', short: 'sendLetter', goes: 'goesAlone' };
 }
 
 export function answerText(question: Question) {

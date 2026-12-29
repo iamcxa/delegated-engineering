@@ -1,13 +1,16 @@
+import { useState } from 'react';
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
+import { Blocks } from './blocks.tsx';
 import { Card, Head } from './card.tsx';
-import { Close, FootBar, PopView } from './frame.tsx';
-import { ago, clock, counted, day, isActive, lasted, nameOf, stageName } from './model.ts';
-import { Press, Words, faded, useScreen, Arrow, type Pop, type Tone } from './parts.tsx';
-import { marks, useEdge, useIds, useMover } from './progress.tsx';
+import { PopView } from './frame.tsx';
+import { ago, clock, counted, day, isActive, lasted, nameOf, stageName, underWay } from './model.ts';
+import { Press, Words, useScreen, Arrow, type Tone } from './parts.tsx';
+import { marks, useIds, useMover } from './progress.tsx';
 import { Pulse } from './pulse.tsx';
 import { AllLine, Row, rowStyle, type Bit } from './rows.tsx';
+import { useLeft } from './stack.tsx';
 import { askedBy, firstOf, inTurn, movesOf, type State } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import type { Say, Word } from './words.ts';
@@ -28,42 +31,6 @@ export function Why({ why }: { why: Purpose['why'] }) {
         {`　${why.said ? say('said', { date: day(why.said) }) : say('saidUndated')}`}
       </Words>
     </Words>
-  );
-}
-
-const states: Partial<Record<Step['state'], State>> = {
-  stuck: 'stuck',
-  waiting: 'his',
-  announced: 'announced',
-  paused: 'paused',
-};
-// One part for each step: filled for done, hollow for under way, dark for not begun.
-export function Bar({ steps }: { steps: Step[] }) {
-  const { colors, say } = useScreen();
-  const edgeOf = useEdge();
-  const { isTold, notedIn } = useAsked();
-  const { all, done, kept } = counted(steps);
-  const order = ['done', 'stuck', 'waiting', 'working', 'announced', 'paused', 'queued', 'todo'];
-  const look = (step: Step) => {
-    const { state } = step;
-    if (state === 'done') return { backgroundColor: colors.statusSuccess };
-    if (!isActive({ state }) || (state === 'waiting' && (isTold(step) || notedIn([step]))))
-      return { backgroundColor: faded(colors.foregroundMuted, '40') };
-    return { borderWidth: 1.5, borderColor: edgeOf(states[state] ?? 'moving') };
-  };
-  return (
-    <View
-      testID="work-bar"
-      accessibilityRole="image"
-      accessibilityLabel={say('steps', { all, done })}
-      style={{ flexDirection: 'row', gap: 3, height: 8 }}
-    >
-      {[...kept]
-        .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))
-        .map(step => (
-          <View key={step.id} style={{ flex: 1, height: 8, borderRadius: 3, ...look(step) }} />
-        ))}
-    </View>
   );
 }
 
@@ -110,7 +77,7 @@ export function useStepBits() {
   };
 }
 
-export const stepAsPop = (board: string, { id }: Step): Pop => ({ kind: 'step', board, id });
+export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
 // `told`: what holds it stands above the row already.
 export function StepRow({ purpose, step, told }: { purpose: Purpose; step: Step; told?: boolean }) {
   const all = useStepBits()(step);
@@ -129,21 +96,25 @@ export function StepRow({ purpose, step, told }: { purpose: Purpose; step: Step;
   );
 }
 
+// In their order, as the blocks have it, and open at the one under way; coming back from one, at that one.
 export function StepsView({ purpose }: { purpose: Purpose }) {
   const { say } = useScreen();
-  const { all, done } = counted(purpose.steps);
+  const { steps } = purpose;
+  const { all, done } = counted(steps);
+  const left = useLeft();
+  const [held] = useState(() => (left ? undefined : underWay(steps)[0]?.id));
+  const [start, setStart] = useState<number>();
   return (
-    <PopView
-      title={nameOf(purpose)}
-      bits={[say('stepsOfDone', { all, done })]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
-    >
-      {inTurn(purpose.steps).map(step => (
-        <StepRow key={step.id} purpose={purpose} step={step} />
+    <PopView title={nameOf(purpose)} bits={[say('stepsOfDone', { all, done })]} start={start}>
+      {steps.map(step => (
+        <View
+          key={step.id}
+          onLayout={({ nativeEvent }) => {
+            if (step.id === held) setStart(nativeEvent.layout.y);
+          }}
+        >
+          <StepRow purpose={purpose} step={step} />
+        </View>
       ))}
     </PopView>
   );
@@ -194,7 +165,7 @@ export function PurposeCard({ purpose, first }: { purpose: Purpose; first: boole
       <Words testID="work-title" bold style={{ marginTop: 4, marginBottom: 8 }}>
         {nameOf(purpose)}
       </Words>
-      <Bar steps={purpose.steps} />
+      <Blocks steps={purpose.steps} board={purpose.board} id={purpose.id} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
         {mark && <Pulse state={mark} />}
         <Words testID="work-standing" as="note" tone={tone} style={{ flex: 1 }}>

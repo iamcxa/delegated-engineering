@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useWorkspaceLayout } from '@getpaseo/plugin/client';
+import { IconButton } from './acts.tsx';
 import { Words, useScreen } from './parts.tsx';
-import { Button } from './writing.tsx';
 
 // The map is another plugin's own tab, shown for an agent; Paseo opens it by name and throws when it is not there.
 export function SeeMap() {
@@ -27,5 +27,5 @@ export function SeeMap() {
       </Words>
     );
   }
-  return <Button testID="work-map" label={say('seeMap')} onPress={go} />;
+  return <IconButton act="map" testID="work-map" word={say('seeMap')} short={say('seeMap')} onPress={go} />;
 }
