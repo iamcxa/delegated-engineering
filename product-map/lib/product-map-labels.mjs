@@ -427,6 +427,8 @@ export const LABELS = {
   'time.goalDay': { 'zh-TW': '目標日：{day}', en: 'Target day: {day}' },
   'time.noGoalDay': { 'zh-TW': '還沒說目標日', en: 'No target day yet' },
   'time.readAt': { 'zh-TW': '讀不到最新的紀錄。下面是 {when} 讀到的。', en: 'The latest record cannot be read. Below is what was read at {when}.' },
+  'time.noneTaken': { 'zh-TW': '有工作在跑，還沒下賭注，所以沒有日期', en: 'Work runs, but no bet is taken, so there are no days' },
+  'time.noDaysKept': { 'zh-TW': '做過，沒留下日期', en: 'Worked on, no days kept' },
   'time.noBets': { 'zh-TW': '還沒有賭注', en: 'No bet yet' },
   'time.bet': { 'zh-TW': '賭注：{name}', en: 'Bet: {name}' },
   'time.until': { 'zh-TW': '到 {day}，沒做完也停', en: 'Until {day}, then it stops' },

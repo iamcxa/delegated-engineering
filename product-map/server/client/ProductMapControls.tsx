@@ -61,6 +61,7 @@ import {
  useMapLocale,
  useMapT,
 } from './ProductMapUI'
+import { lineUnder } from './columns'
 import { canMoveTo, levelsBounds, levelsOf } from './levels'
 import { ProductMapRoomMenu, useRoomInventory } from './RoomSelector'
 import { SaveButton } from './SaveButton'
@@ -2422,9 +2423,11 @@ export function ProductMapCardSelection() {
   const halfWidth = card.summary && width <= 600 ? 124 : card.open && card.detail ? 104 : 60
   // Beside the last column there is room; between the columns it would cover what the card leads to.
   const beside = levelsOf(editor).levels().at(-1)?.page === editor.getCurrentPageId() && bottomRight.x + 2 * halfWidth + 8 <= width
+  // A line to press under the card stays free: the bar goes over the empty end of the card before, or of this one.
+  const line = beside ? undefined : lineUnder(editor, card.id), under = line ? line === 'first' ? bottomRight.y - 40 : topLeft.y - 34 : bottomRight.y - 3
   return {
    left: beside ? bottomRight.x + 8 + halfWidth : Math.max(halfWidth, Math.min(center, width - halfWidth)),
-   top: Math.max(64, Math.min(beside ? topLeft.y : bottomRight.y - 3, height - 114)),
+   top: Math.max(64, Math.min(beside ? topLeft.y : under, height - 114)),
   }
  }, [editor, card])
  if (!anchor || (!card?.open && !card?.detail && !card?.more)) return null

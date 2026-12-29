@@ -15,6 +15,11 @@ const made = (bets, extra = {}) => ({
 const taken = (start, end) => ({ bet: { reached: 'Ten loans', taken: { day: start, by: 'terminal' } }, plan: { start, target_day: end } })
 const at = (model, today) => timeline(readRecord(model), today)
 
+test('a goal that runs says that nobody took a bet of it, until somebody did', () => {
+  const none = (bets) => { const model = made(bets); model.cards[0].goal = { run: 'running' }; return at(model, '2030-03-01').running[0].noneTaken }
+  assert.deepEqual([none({}), none({ shelf: { state: 'in-progress' } }), none({ shelf: taken('2030-02-27', '2030-03-04'), door: {} }), none({ shelf: { ...taken('2030-02-20', '2030-02-25'), state: 'done' } })], [true, true, false, false])
+})
+
 test('a map without the new fields shows its goals and bets, and nothing runs', () => {
   const { running, other } = at(made({ shelf: { plan: { start: '2030-02-27', target_day: '2030-03-04' } } }), '2030-03-01')
   assert.deepEqual(running, [])

@@ -90,6 +90,8 @@ test('the line he writes on has room of its own between the bets and the older o
   shown.set(levelsOf(editor).laid.get())
   const [add, line, older] = at()
   assert.ok(add >= 100 && line > add && older > line)
+  const under = (card) => columns.lineUnder(editor, shapeId(placementId('run-a', card)))
+  assert.deepEqual([under('bet-a'), under('bet-b')], ['first', undefined])
   own.line.set({ board: 'run-a', height: 120 })
   const open = at()
   assert.equal(open[0], add)

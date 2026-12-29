@@ -97,6 +97,15 @@ export function columnOf(editor: Editor, board: string): Column {
  }
 }
 
+// Whether a line stands right under a card in place of another card, and whether that card is the first of its column.
+export function lineUnder(editor: Editor, id: TLShapeId): 'first' | 'later' | undefined {
+ const meta = projectedNoteMeta(editor.getShape(id))
+ if (!meta?.placement) return
+ const { items, line, add, gone, left } = columnOf(editor, meta.board), at = items.findIndex(item => item.id === id)
+ const { stride } = spaceOf(editor, pageId(meta.board) as TLPageId)
+ return at >= 0 && [line?.y, add, gone, left].includes(items[at].slot + stride) ? at ? 'later' : 'first' : undefined
+}
+
 // The place a card lands on: the nearest one among those it stands with, since what it says decides on which side of the line it is.
 export function landing({ items }: Column, card: string, y: number): number {
  const from = items.findIndex(item => item.card === card)

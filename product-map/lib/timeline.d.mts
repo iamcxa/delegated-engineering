@@ -16,7 +16,7 @@ export type Idea = { id: string; revision: number; words: string; day: string; p
 export type Yours = { kind: 'goal'; goal: RecordGoal } | { bet: RecordBet; day: string } & ({ kind: 'over' } | { kind: 'trade'; trade: Trade } | { kind: 'wait'; name: string })
 export type GoalsRecord = { rules: string[]; goals: RecordGoal[]; bets: RecordBet[]; ideas: Idea[]; toConfirm: number }
 export type Bar = { bet: RecordBet; state: 'running' | 'next' | 'over'; start: string; from?: number; to?: number; before: boolean; after: boolean; left: number | null; stuck: boolean }
-export type Row = { goal: RecordGoal; bars: Bar[]; others: { bet: RecordBet; state: 'open' | 'done' | 'taken' }[] }
+export type Row = { goal: RecordGoal; bars: Bar[]; others: { bet: RecordBet; state: 'open' | 'done' | 'taken' }[]; noneTaken?: boolean }
 export const NEW_GOAL: 'new-goal'
 export function today(): string
 export function readRecord(model: any): GoalsRecord

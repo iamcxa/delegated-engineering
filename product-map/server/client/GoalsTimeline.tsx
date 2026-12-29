@@ -209,7 +209,7 @@ export function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' 
  const { mt } = words
  return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
   <Opens bet={bet} words={words} className="gt-name">{bet.text}</Opens>
-  <span>{standing(bet) === 'older' ? mt('column.older') : state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
+  <span>{standing(bet) === 'older' ? bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noDaysKept') : state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
   {state !== 'done' && <Waiting bet={bet} words={words} />}
   <Inside bet={bet} words={words} />
  </li>
@@ -217,6 +217,8 @@ export function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' 
 
 function OtherBets({ row, words }: { row: Row; words: RowWords }) {
  const bets = [...(row.goal.run === 'aside' ? row.bars.map(({ bet }) => ({ bet, state: 'taken' as const })) : []), ...row.others]
- if (!bets.length) return row.bars.length ? null : <p className="gt-none">{words.mt('time.noBets')}</p>
- return <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} words={words} />)}</ul>
+ return <>
+  {row.noneTaken ? <p className="gt-none" data-testid="goals-timeline.none-taken">{words.mt('time.noneTaken')}</p> : !bets.length && !row.bars.length && <p className="gt-none">{words.mt('time.noBets')}</p>}
+  {bets.length > 0 && <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} words={words} />)}</ul>}
+ </>
 }

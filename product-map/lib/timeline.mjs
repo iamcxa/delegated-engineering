@@ -119,7 +119,8 @@ export function timeline(record, today) {
     gone: record.ideas.filter((idea) => idea.became.state !== 'kept'),
     days: Array.from({ length: last - first + 1 }, (_, index) => dayText(first + index)),
     today: now - first,
-    running: running.map(row),
+    // A goal that runs although nobody took a bet of it has no days to show, and says why.
+    running: running.map((goal) => ({ ...row(goal), noneTaken: !goal.bets.some((id) => bets.get(id).bet.taken) })),
     other: record.goals.filter((goal) => !runs(goal)).map(row),
   }
 }
