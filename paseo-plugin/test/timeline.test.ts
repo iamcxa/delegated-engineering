@@ -1,46 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
+import type { Entry, Of } from '../client/work/entries.tsx';
 import * as model from '../client/work/model.ts';
-import type { Step } from '../shared/work.ts';
+import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
+import * as view from '../client/work/view.ts';
+import type { Question, Step } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
-type Node = { type: unknown; props: { children?: unknown; testID?: string } };
-// What stands on the screen, from top to bottom: the marks that say running or stuck, and the words.
-const read = (node: unknown): string[] => {
-  if (typeof node === 'string') return [node.replace(' · ', '')].filter(Boolean);
-  if (Array.isArray(node)) return node.flatMap(read);
-  const { type, props } = (node || {}) as Node;
-  if (typeof type === 'function') return read(type(props));
-  const mark = props?.testID === 'work-running' || props?.testID === 'work-stuck' ? [`<${props.testID.slice(5)}>`] : [];
-  return [...mark, ...read(props?.children ?? [])];
-};
+const nothing = () => undefined;
+const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
+const unnamed = '6'.repeat(8);
+const people = { [agent]: { name: null, seat: 'painter' }, [unnamed]: { name: null, seat: null } };
+const line = [
+  { at: at(-180), by: agent, stage: 'sand', notes: [] },
+  { at: at(-30), by: null, stage: 'paint', notes: [{ at: at(48), text: 'first side done' }] },
+];
 
-// `answer`: how far his answer to the one question there is came.
-async function timelineOf(step: Step, old?: string, answer?: 'told' | 'taking') {
-  const work = workOf({ purposes: [purposeOf('shed', [step])], questions: [question()] });
-  const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
-  const screen = {
-    react: { useState: (value: unknown) => [value, () => {}] },
-    'react/jsx-runtime': jsx,
-    'react-native': { View: 'View', Pressable: 'Pressable', ActivityIndicator: 'Spinner', Platform: { OS: 'web' } },
-    '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
-    './parts.tsx': {
-      Words: 'Words',
-      Press: 'Press',
-      his: {},
-      faded: () => '',
-      useScreen: () => ({ colors: {}, say, work, old }),
-    },
-    './model.ts': model,
-  };
-  const { StepBody } = (await compiled('step.tsx', {
-    ...screen,
-    './pulse.tsx': await compiled('pulse.tsx', screen),
-    './progress.tsx': { useMover: () => () => 'mover' },
-    './rows.tsx': { Fact: () => null, Group: 'Group' },
-    './stack.tsx': { useKept: () => [false] },
+// How a step says that it stands. `answer`: how far his answer to the one question there is came.
+async function standsOf(step: Step, answer?: 'told' | 'taking', ahead: Step[] = []) {
+  const work = workOf({ purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people });
+  const { asBits, useStepStands: standsIn } = (await compiled('stands.tsx', {
+    ...{ 'react/jsx-runtime': jsx, './model.ts': model, './view.ts': view },
+    './parts.tsx': { useScreen: () => ({ say, work, chinese: false }) },
+    './answering.tsx': { useNext: () => () => answer === 'told' && 'painter' },
     './waiting-list.tsx': {
       useAsked: () => ({
         asks: new Set(answer ? [] : [question().key]),
@@ -48,95 +32,165 @@ async function timelineOf(step: Step, old?: string, answer?: 'told' | 'taking') 
         notedIn: () => (answer === 'taking' ? answer : undefined),
       }),
     },
-  })) as { StepBody: (props: object) => unknown };
-  const where = { id: 'shed', row: work.boards.purposes[0], whole: true };
-  return read(StepBody({ found: { step, at: where } }));
+  })) as { asBits: typeof AsBits; useStepStands: () => (board: string, step: Step) => Stands };
+  const bits = asBits(standsIn()('shed', step));
+  return bits.flatMap(bit => (bit ? [typeof bit === 'string' ? bit : bit.text] : []));
 }
 
-const line = [
-  { at: at(-180), stage: 'sand', notes: [] },
-  { at: at(-30), stage: 'paint', notes: [{ at: at(48), text: 'first side done' }] },
-];
-const before = ['sand', 'ago hours 4', 'stageTook hoursMinutes 2 30'];
-const paint = ['paint', 'ago hours 1'];
-const note = ['first side done', 'ago minutes 12'];
-const under = (state: Step['state'], more: Partial<Step> = {}) =>
-  stepOf(state, { line, started: at(-180), by: agent, state_since: at(-60), ...more });
-
-test('the newest stage turns only while the step runs, and stuck stands in its place', async () => {
-  const shown = async (step: Step, old?: string) =>
-    (await timelineOf(step, old)).filter(text => !text.includes('None'));
-  assert.deepEqual(await shown(under('working')), [...['<running>', ...paint, ...note, ...before]]);
-  assert.deepEqual(await shown(under('stuck')), ['<stuck>', ...paint, 'stuckFor hours 2', ...note, ...before]);
-  assert.deepEqual(await shown(under('waiting')), [...paint, 'waiting', ...note, ...before]);
-  assert.deepEqual(await shown(under('announced')), [...paint, ...note, ...before]);
-  assert.deepEqual(await shown(under('paused')), [...paint, ...note, ...before]);
-  assert.deepEqual(await shown(under('unfinished')), [...paint, ...note, ...before]);
-  assert.deepEqual(await shown(under('working'), at(60)), [...paint, ...note, ...before]);
-});
-
-test('the newest stage leads to the question it waits for, until he has answered it; until the host has that, it says so', async () => {
-  const waits = under('waiting', { questions: [question().key] });
-  const link = 'waitsForAnswer Q1';
-  assert.ok((await timelineOf(waits)).includes(link));
-  const after = await timelineOf(waits, undefined, 'told');
-  assert.deepEqual([after.includes(link), after.includes('waiting')], [false, false]);
-  const between = await timelineOf(waits, undefined, 'taking');
-  assert.deepEqual(
-    ['taking', 'waiting', link].map(text => between.includes(text)),
-    [true, false, false],
-  );
-});
-
-test('what has not begun has neither a time nor a length', async () => {
-  const waiting = stepOf('queued', { line: [{ at: at(-3000), stage: 'not_started', notes: [] }] });
-  assert.deepEqual(
-    (await timelineOf(waiting)).filter(text => !text.includes('None')),
-    ['todo'],
-  );
-  const early = stepOf('queued', { line: [{ at: at(-3000), stage: 'not_started', notes: [] }, line[1]] });
-  assert.deepEqual(
-    (await timelineOf(early)).filter(text => text.startsWith('stageTook')),
-    [],
-  );
-  const never = [
-    { at: at(-240), stage: 'not_started', notes: [] },
-    { at: at(-60), stage: 'skipped', notes: [] },
+test('a step says its state, who has it, since when and what it waits for, always in this order', async () => {
+  const more = { line, started: at(-180), state_since: at(-60), stage: 'paint' };
+  const asks = { ...more, questions: [question().key] };
+  const ladder = { ...more, waits_for: 'the ladder', waits_for_id: 'T09', waits_for_stuck: true };
+  const cases: [Step, string[], ('told' | 'taking')?][] = [
+    [stepOf('working', more), ['working', 'painter', 'paint']],
+    [stepOf('stuck', more), ['stuck', 'painter', 'hours 2', 'paint']],
+    [stepOf('waiting', asks), ['waitsForAnswer Q1', 'painter', 'hours 2']],
+    [stepOf('waiting', asks), ['youAnswered', 'painter', 'goesOn'], 'told'],
+    [stepOf('waiting', asks), ['taking', 'painter'], 'taking'],
+    [stepOf('paused', ladder), ['stopped', 'painter', 'hours 2', 'waitsFor step T09', 'thatIsStuck']],
+    [stepOf('queued', { ...ladder, by: null }), ['todo', 'waitsFor step T09', 'thatIsStuck']],
+    [stepOf('todo', { by: 'nobody here' }), ['todo', 'moverGone']],
+    [stepOf('todo', { by: unnamed }), ['todo', 'unnamed']],
   ];
-  const lengths = async (started: string | null) =>
-    (await timelineOf(stepOf('skipped', { line: never, started, ended: at(-60) }))).filter(text =>
-      text.startsWith('stageTook'),
-    );
-  assert.deepEqual([await lengths(null), await lengths(at(-240))], [[], ['stageTook hours 3']]);
+  for (const [step, told, answer] of cases) assert.deepEqual(await standsOf(step, answer), told, told[0]);
+  const needs = stepOf('working', { ...more, id: 'T04', needs: { what: 'pick a red', since: at(0) } });
+  assert.deepEqual(await standsOf(needs), ['needsYou', 'painter', 'hours 1', 'pick a red']);
+  // Quiet for long, but it is he who is waited for.
+  const after = stepOf('queued', { ...ladder, waits_for_id: 'T04' });
+  assert.deepEqual(await standsOf(after, undefined, [needs]), ['todo', 'painter', 'waitsFor step T04']);
 });
 
-test('a step behind another says what it waits for, and that it is stuck when it is', async () => {
-  const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
-  const { useStepBits } = (await compiled('purpose.tsx', {
-    'react/jsx-runtime': jsx,
-    'react-native': {},
-    './answering.tsx': { useNext: () => () => undefined },
-    './card.tsx': {},
-    './frame.tsx': {},
-    './model.ts': model,
-    './parts.tsx': { useScreen: () => ({ say, work: workOf() }) },
-    './progress.tsx': { useIds: () => () => '', useMover: () => () => '' },
-    './pulse.tsx': {},
-    './rows.tsx': {},
-    './view.ts': {},
-    './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }) },
-  })) as { useStepBits: () => (step: Step) => unknown[] };
-  const told = (state: Step['state'], stuck: boolean) =>
-    useStepBits()(stepOf(state, { waits_for: 'sand', waits_for_stuck: stuck })).filter(Boolean);
-  const stuck = { text: 'thatIsStuck', tone: 'danger' };
+test('a move lasted until the next one, and what never began lasted no time', () => {
+  const unit = (step: Step) => model.everyUnit(workOf({ purposes: [purposeOf('shed', [step])] }))[0];
+  const until = (step: Step) => view.movesOfStep(unit(step), step).map(({ first, until }) => [first, until]);
+  const begun = [
+    [true, at(-30)],
+    [false, undefined],
+  ];
+  const never = [
+    [true, undefined],
+    [false, undefined],
+  ];
+  assert.deepEqual(until(stepOf('working', { line, started: at(-180) })), begun);
+  assert.deepEqual(until(stepOf('queued', { line })), never);
+  assert.deepEqual(until(stepOf('skipped', { line, ended: at(-30) })), never);
+  assert.deepEqual(until(stepOf('skipped', { line, started: at(-180), ended: at(-30) })), begun);
+});
+
+// The timeline of a page: how many of each kind, and what stands there from the newest on.
+async function timelineOf(
+  work: ReturnType<typeof workOf>,
+  of: Of,
+  more: { popped?: boolean; sent?: Question[]; talks?: object } = {},
+) {
+  const { popped = false, sent = [], talks } = more;
+  const named =
+    (kind: string) => (props: { row?: { id: string }; question?: Question; talk?: { said: string }; step?: string }) =>
+      [kind, props.row?.id ?? props.question?.id ?? props.talk?.said, props.step].filter(Boolean).join(' ');
+  const screen = { say, work, popped, place: of.place, chinese: false };
+  const { useEntries: entriesOf } = (await compiled('entries.tsx', {
+    ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, './model.ts': model, './view.ts': view },
+    './parts.tsx': { Words: 'Words', useScreen: () => screen },
+    './rows.tsx': {
+      Row: ({ title, under }: { title: string; under: string[] }) => ['move', title, ...under].join(' '),
+      Dot: nothing,
+      Small: nothing,
+    },
+    './asked.tsx': {
+      askedIn: () => ({}),
+      useAskedOf: (_: object, wanted: boolean) => {
+        const rows = work.boards.questions.filter(row => row.answer);
+        return wanted ? { rows, all: 40, found: 3 } : undefined;
+      },
+    },
+    '../../shared/answer.ts': { boxOf: ({ key }: Question) => key },
+    './following.tsx': { useFollowing: () => ({ of: () => [] }) },
+    './lists.tsx': { ActivityRow: named('noted'), OutputRow: named('output') },
+    './question.tsx': { AskedRow: named('question'), useSaidOf: () => nothing },
+    './stands.tsx': {
+      useCalled: () => () => 'painter',
+      useNumbered: () => (whole: boolean, id: string) => `${whole ? 'step' : 'piece'} ${id}`,
+    },
+    './talks.tsx': { TalkRow: named('talk'), useTalks: () => talks, useSaid: () => (row: object) => row },
+    './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => ({ sent }) },
+  })) as { useEntries: (of: Of, limit: number, find: string) => { counts: object; unread: boolean; entries: Entry[] } };
+  const { counts, entries, unread } = entriesOf(of, 20, '');
+  const rowOf = ({ row }: Entry) => {
+    const { type, props } = row() as { type: (props: object) => unknown; props: object };
+    const drawn = type(props) as { type?: unknown; props?: object };
+    return typeof drawn === 'string' ? drawn : typeof drawn?.type === 'function' ? drawn.type(drawn.props) : 'own move';
+  };
+  return { counts, unread, rows: entries.map(rowOf) };
+}
+const answer = { choice: 'A', words: null, by: agent, at: at(20) };
+const asked = question({ answer, waits: false, ticket: 'T01', board: 'shed' });
+const made = {
+  id: 'D1',
+  at: at(30),
+  by: agent,
+  title: 'Plan',
+  ticket: 'T01',
+  path: null,
+  url: null,
+  open: null,
+  gone: false,
+  too_big: false,
+};
+const sand = stepOf('working', { id: 'T01', title: 'sand', line, questions: [asked.key], outputs: [made] });
+const shed = purposeOf('shed', [sand], {
+  outputs: [made],
+  activity: [{ id: 'A1', at: at(10), by: agent, text: 'Sanded', ticket: 'T01' }],
+});
+
+test('the timeline holds what was asked, made, talked over and done, the newest first, each kind with its number', async () => {
+  const work = workOf({ purposes: [shed], questions: [asked], people });
+  const talks = { why: null, rows: [{ key: 'c', said: 'Why?', at: at(25) }], found: 7 };
+  const all = { kind: 'all', missing: false } as const;
+  const sent = [question({ id: 'Q2', key: 'shed#Q2', board: 'shed', asked: at(5) })];
+  const { counts, rows } = await timelineOf(work, { place: all }, { talks, sent });
   assert.deepEqual(
-    [told('queued', false), told('queued', true)],
-    [['notYetBehind sand'], ['notYetBehind sand', stuck]],
+    counts,
+    { question: 41, output: 1, talk: 7, move: 3 },
+    'also what he answered and no record holds yet',
   );
-  assert.deepEqual([told('paused', false), told('paused', true)], [['paused sand'], ['paused sand', stuck]]);
+  assert.deepEqual(rows, [
+    ...['output D1 step T01 sand', 'talk Why?', 'question Q1 step T01 sand', 'noted A1 step T01 sand', 'question Q2'],
+    ...['move paint step T01 sand', 'move addedAs sand step T01 sand'],
+  ]);
+  assert.equal((await timelineOf(work, { place: all })).unread, false);
+  assert.deepEqual(
+    (await timelineOf(work, { place: all })).counts,
+    { question: 40, output: 1, talk: undefined, move: 3 },
+    'no number before it is read',
+  );
+  const mine = (id: string) =>
+    ({ kind: 'mine', whose: { id, steps: [], units: [], over: [], hung: new Set() } }) as unknown as Of['place'];
+  for (const [of, count] of [
+    [agent, 7],
+    [null, 0],
+  ] as const) {
+    const its = await timelineOf(work, { place: mine(agent) }, { talks: { ...talks, of } });
+    assert.deepEqual([(its.counts as { talk: number }).talk, its.rows.includes('talk Why?')], [count, count > 0]);
+  }
+  const kept = { why: 'gone', rows: [], kept: [{ key: 'c', said: 'Why?', at: at(25) }] };
+  assert.equal((await timelineOf(work, { place: all }, { talks: kept })).unread, true);
+});
+
+test('on the page of a step stands what belongs to it alone, and nothing there says again which step it is', async () => {
+  const other = stepOf('done', { id: 'T02', line });
+  const work = workOf({ purposes: [{ ...shed, steps: [sand, other] }], questions: [asked], people });
+  const [unit] = model.everyUnit(work);
+  const { counts, rows } = await timelineOf(work, { place: { kind: 'work', unit }, step: sand }, { popped: true });
+  assert.deepEqual(counts, { question: 1, output: 1, talk: 0, move: 3 });
+  assert.deepEqual(rows, ['output D1', 'question Q1', 'noted A1', 'own move', 'own move']);
+  const lone = workOf({ tickets: [loneOf('T07', 'working', { line, title: 'gate' })], people });
+  const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
+  assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['own move', 'own move']);
+  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move paint piece T07 gate');
 });
 
 test('a read that fails leaves the last answer in place, and after two minutes the panel says since when', async () => {
+  type Shown = { type: unknown; props: { children?: unknown } };
   const work = workOf();
   let answer: object = { work, why: null };
   type Query = { queryFn: () => Promise<unknown> };
@@ -163,10 +217,10 @@ test('a read that fails leaves the last answer in place, and after two minutes t
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
     './words.ts': { isChinese: () => false, sayIn: () => (word: string) => word },
-  })) as { WorkPanel: (props: object) => Node };
+  })) as { WorkPanel: (props: object) => Shown };
   const old = () => {
     const page = WorkPanel({ host: { id: 'here' }, theme: { colors: {} }, layout: {}, workspaceId: 'ws0' });
-    const screen = [page.props.children].flat().find(child => (child as Node)?.type === 'Screen') as
+    const screen = [page.props.children].flat().find(child => (child as Shown)?.type === 'Screen') as
       | { props: { value: { old?: string } } }
       | undefined;
     return screen && (screen.props.value.old ?? 'fresh');

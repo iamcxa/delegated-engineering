@@ -53,7 +53,7 @@ test('the course says of each step who has it, and moves only while an agent is 
     stepOf('paused', { id: 'T6' }),
     stepOf('todo', { id: 'T7' }),
   ];
-  type Way = { rows: { look: string }[]; runs: boolean; there: boolean };
+  type Way = { rows: { look: string }[]; there: boolean };
   const wayOf = async (of: Step[], stands: { told?: boolean; noted?: string; old?: string } = {}) => {
     const { useWay } = (await compiled('course.tsx', {
       ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
@@ -61,14 +61,14 @@ test('the course says of each step who has it, and moves only while an agent is 
       './waiting-list.tsx': { useAsked: () => ({ isTold: () => !!stands.told, notedIn: () => stands.noted }) },
       './looks.ts': { useSince: () => [] },
     })) as { useWay: (id: string, steps: Step[]) => Way };
-    const { rows, runs, there } = useWay('shed', of);
-    return [rows.map(({ look }) => look).join(' '), runs, there];
+    const { rows, there } = useWay('shed', of);
+    return [rows.map(({ look }) => look).join(' '), there];
   };
-  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest todo', true, false]);
+  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest none', false]);
   const waits = steps.slice(4, 5);
-  assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false, false]);
-  assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false, false]);
-  assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', true, false], 'he asked back');
-  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false, false], 'nobody knows any more');
-  assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', false, true]);
+  assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false]);
+  assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false]);
+  assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', false], 'he asked back');
+  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false], 'nobody knows any more');
+  assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', true]);
 });

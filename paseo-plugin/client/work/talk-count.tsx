@@ -41,7 +41,7 @@ export function TalkCount({ talk }: { talk: Said }) {
           <Small
             tone="soft"
             lines={1}
-            bits={[soon, say('youWroteBack', { answer: row.said.replace(/\s+/g, ' ').trim() })]}
+            bits={[soon, talk.name, say('youWroteBack', { answer: row.said.replace(/\s+/g, ' ').trim() })]}
           />
         </NumberedLine>
       )}

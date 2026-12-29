@@ -1,0 +1,216 @@
+import type { ReactNode } from 'react';
+import { View } from 'react-native';
+import { boxOf } from '../../shared/answer.ts';
+import type { Step } from '../../shared/work.ts';
+import { askedIn, useAskedOf } from './asked.tsx';
+import { useFollowing } from './following.tsx';
+import { ActivityRow, OutputRow } from './lists.tsx';
+import { clock, dayTime, lasted, nameOf, stageName, stepAt } from './model.ts';
+import { Words, useScreen } from './parts.tsx';
+import { AskedRow, useSaidOf } from './question.tsx';
+import { Dot, Row, Small, rowStyle } from './rows.tsx';
+import { useCalled, useNumbered } from './stands.tsx';
+import { TalkRow, useSaid, useTalks } from './talks.tsx';
+import { belongsTo, madeIn, movesIn, movesOfStep, type Move, type Place } from './view.ts';
+import { useAsked, useRound } from './waiting-list.tsx';
+
+// Whose timeline it is. `step`: that of one step alone, which stands in the piece of work of `place`.
+export type Of = { place: Place; step?: Step };
+export type Kind = 'question' | 'output' | 'talk' | 'move';
+// `at`: when. Its row is drawn only when it is one of those shown.
+export type Entry = { kind: Kind; at: string; row: () => ReactNode };
+
+// What a step came to: the stage in the words of the workflow, or its state.
+function useCame() {
+  const { chinese, say } = useScreen();
+  const states = {
+    not_started: 'todo',
+    working: 'working',
+    blocked: 'stuck',
+    done: 'done',
+    skipped: 'skipped',
+  } as const;
+  return ({ first, stage }: Move) => {
+    const known = stage in states ? say(states[stage as 'done']) : stageName(stage, chinese);
+    if (!first) return known;
+    return stage === 'not_started' ? say('added') : say('addedAs', { stage: known });
+  };
+}
+// A move of a step. On the page of that step it opens nothing, and the notes the agent wrote with it stand under it.
+function MoveRow({ move, own }: { move: Move; own: boolean }) {
+  const { say, work } = useScreen();
+  const came = useCame()(move);
+  const called = useCalled();
+  const numbered = useNumbered();
+  const { at, by, first, notes, step, unit, until } = move;
+  const time = [
+    dayTime(at, work.at, say),
+    until && say('stageTook', { time: lasted(at, until, say) }),
+    first && !!step.estimate && say('estimated', { estimate: lasted(at, plus(at, step.estimate), say) }),
+  ];
+  if (!own) {
+    const pop =
+      unit.kind === 'lone'
+        ? ({ kind: 'work', id: unit.id } as const)
+        : ({ kind: 'step', board: unit.row.board, id: step.id } as const);
+    const under = `${numbered(unit.kind === 'purpose', step.id)} ${nameOf(step)}`;
+    return (
+      <Row testID="work-move" lead={<Dot />} title={came} bits={[called(by), ...time]} under={[under]} pop={pop} />
+    );
+  }
+  return (
+    <View testID="work-move" style={rowStyle}>
+      <Dot />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Words bold>{came}</Words>
+        <Small bits={[by !== step.by && called(by), ...time]} lines={2} />
+        {notes.map(note => (
+          <Words key={note.at + note.text} as="note" tone="soft" style={{ marginTop: 4 }}>
+            {note.text}
+            {clock(note.at) !== clock(at) && (
+              <Words as="small" tone="muted">{`  ${dayTime(note.at, work.at, say)}`}</Words>
+            )}
+          </Words>
+        ))}
+      </View>
+    </View>
+  );
+}
+const plus = (at: string, minutes: number) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
+
+// The step something was made or asked for, by its number and name; nothing on the page of that step itself.
+function useStepLine({ place, step }: Of) {
+  const { popped, work } = useScreen();
+  const numbered = useNumbered();
+  const own = ownStep({ place, step });
+  return (board: string, ticket?: string | null) => {
+    const found = !(popped && ticket === own) && stepAt(work, board, ticket);
+    return found ? `${numbered(found.at.whole, found.step.id)} ${nameOf(found.step)}` : undefined;
+  };
+}
+// A page of one step, or of a piece of work that has none, need not say of an entry which one it is about.
+const ownStep = ({ place, step }: Of) =>
+  step?.id ?? (place.kind === 'work' && place.unit.kind === 'lone' ? place.unit.row.id : undefined);
+
+type Part = { entries: Entry[]; count?: number };
+// What he was asked and has answered, here or on record. Of what the host has, the newest `limit`.
+function useQuestions(of: Of, limit: number, find: string): Part {
+  const { work } = useScreen();
+  const { place, step } = of;
+  const { sent } = useRound();
+  const { asks } = useAsked();
+  const line = useStepLine(of);
+  const among = { ...askedIn(place), find };
+  const asked = useAskedOf({ ...among, limit }, !step);
+  const has = belongsTo(place);
+  const known = new Set(asked?.rows.map(({ key }) => key));
+  const here = step
+    ? work.boards.questions.filter(({ key }) => step.questions.includes(key) && !asks.has(key))
+    : sent.filter(row => has(row) && !known.has(row.key));
+  const found = asked && (find.trim() ? asked.found : asked.all);
+  return {
+    count: step ? here.length : found === undefined ? undefined : here.length + found,
+    entries: [...here, ...((!step && asked?.rows) || [])].map(question => ({
+      ...{ kind: 'question', at: question.answer?.at ?? question.asked },
+      row: () => (
+        <AskedRow
+          key={question.key}
+          question={question}
+          among={step ? undefined : among}
+          step={line(question.board, question.ticket)}
+        />
+      ),
+    })),
+  };
+}
+
+// The talks of the agents the page shows. An agent that he asked nothing gets everybody's from the host; it has none.
+function usePageTalks(place: Place, limit: number, wanted: boolean) {
+  const read = useTalks(limit, wanted);
+  if (!wanted || !read) return undefined;
+  if (place.kind !== 'mine' || read.why !== null || read.of === place.whose.id) return read;
+  return { ...read, rows: [], found: 0 };
+}
+
+// What he talked over: with the agents of the page, or, on the page of a piece of work or a step, from the questions of
+// that. `unread`: the record of it cannot be read, and only what the panel kept itself stands here.
+function useTalked({ place, step }: Of, limit: number): Part & { unread: boolean } {
+  const { popped, work } = useScreen();
+  const onPage = !popped && place.kind !== 'work';
+  const talks = usePageTalks(place, limit, onPage);
+  const said = useSaid(talks?.agents);
+  const saidOf = useSaidOf();
+  const { of } = useFollowing();
+  const has = step ? ({ key }: { key: string }) => step.questions.includes(key) : belongsTo(place);
+  const threads = work.boards.questions
+    .filter(row => has(row) && of(boxOf(row)).length > 0)
+    .flatMap(row => saidOf(row) ?? []);
+  const unread = !!talks && talks.why !== null;
+  const rows = !onPage ? threads : !talks ? [] : (talks.why === null ? talks.rows : talks.kept).map(said);
+  return {
+    unread,
+    count: onPage && !talks ? undefined : talks?.why === null ? talks.found : rows.length,
+    entries: rows.map(talk => ({
+      ...{ kind: 'talk', at: of(talk.key).at(-1)?.sent ?? talk.at },
+      row: () => <TalkRow key={talk.key} talk={talk} />,
+    })),
+  };
+}
+
+// What was made, what was noted, and each move of the steps.
+function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
+  const { popped, work } = useScreen();
+  const { place, step } = of;
+  const line = useStepLine(of);
+  const { activity, outputs } = madeIn(work, place);
+  const has = <Made extends { row: { ticket?: string | null } }>(made: Made) => !step || made.row.ticket === step.id;
+  const moves = step && place.kind === 'work' ? movesOfStep(place.unit, step) : movesIn(work, place);
+  const own = popped ? ownStep(of) : undefined;
+  return {
+    outputs: outputs.filter(has).map(made => ({
+      ...{ kind: 'output', at: made.row.at },
+      row: () => (
+        <OutputRow key={`output ${made.board}#${made.row.id}`} {...made} step={line(made.board, made.row.ticket)} />
+      ),
+    })),
+    moves: [
+      ...activity.filter(has).map(
+        (made): Entry => ({
+          ...{ kind: 'move', at: made.row.at },
+          row: () => (
+            <ActivityRow
+              key={`noted ${made.board}#${made.row.id}`}
+              {...made}
+              step={line(made.board, made.row.ticket)}
+            />
+          ),
+        }),
+      ),
+      ...moves.map(
+        (move): Entry => ({
+          ...{ kind: 'move', at: move.at },
+          row: () => (
+            <MoveRow
+              key={`${move.unit.id} ${move.step.id} ${move.at} ${move.stage}`}
+              move={move}
+              own={move.step.id === own}
+            />
+          ),
+        }),
+      ),
+    ],
+  };
+}
+
+// Everything there is to tell, the newest first, and how many of each kind there are; no number while one is still being
+// read. `limit`: how many of them are wanted at most.
+export function useEntries(of: Of, limit: number, find: string) {
+  const questions = useQuestions(of, limit, find);
+  const talked = useTalked(of, limit);
+  const { moves, outputs } = useMade(of);
+  const counts: Record<Kind, number | undefined> = {
+    ...{ question: questions.count, output: outputs.length, talk: talked.count, move: moves.length },
+  };
+  const entries = [...questions.entries, ...outputs, ...talked.entries, ...moves];
+  return { counts, unread: talked.unread, entries: entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)) };
+}

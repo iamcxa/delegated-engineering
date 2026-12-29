@@ -7,7 +7,7 @@ import { useAnswering } from './answering.tsx';
 import { Counting } from './counting.tsx';
 import { useFollowing } from './following.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { calledOf, clock } from './model.ts';
+import { calledOf, clock, dayTime } from './model.ts';
 import { Words, useScreen, type Pop, type Said } from './parts.tsx';
 import { QuestionRow, Row, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
@@ -34,31 +34,21 @@ const states: Partial<Record<NonNullable<Said['state']>, Word>> = {
   failed: 'talkFailed',
   withdrawn: 'talkWithdrawn',
 };
-// Where the answer would stand: how far his last word is.
-export function TalkState({ talk }: { talk: Said }) {
-  const { say } = useScreen();
-  const { of } = useFollowing();
-  const { open } = newestOf(talk.answer, of(talk.key));
-  const word = (open ? far[open] : talk.state && states[talk.state]) ?? 'talkAsking';
-  const failed = word === 'talkFailed';
-  return (
-    <Words as="note" tone={failed ? 'warning' : 'faint'} style={{ marginTop: 4 }}>
-      {say(word)}
-    </Words>
-  );
-}
-
-// The small line of a talk: who, when it last went on, how many rounds, and whether he began to write.
+// The small line of a talk: how far the answer to his last word is, whom he asked, when it last went on, how many
+// rounds, and whether he began to write.
 export function useTalkBits() {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const { of, draftOf } = useFollowing();
   return (talk: Said): Bit[] => {
     const rows = of(talk.key);
+    const { open, answer } = newestOf(talk.answer, rows);
+    const word = answer ? 'talkAnswered' : ((open ? far[open] : talk.state && states[talk.state]) ?? 'talkAsking');
     return [
-      talk.closed ? say('agentClosed') : say('talkTo', { name: talk.name }),
-      clock(rows.at(-1)?.sent ?? talk.at),
+      word === 'talkFailed' ? { text: say(word), tone: 'danger' } : say(word),
+      talk.closed ? say('awayNow', { name: talk.name }) : talk.name,
+      dayTime(rows.at(-1)?.sent ?? talk.at, work.at, say),
       rows.length > 0 && say('rounds', { count: rows.length + 1 }),
-      draftOf(talk.key).trim() !== '' && { text: say('halfWritten'), tone: 'warning' },
+      draftOf(talk.key).trim() !== '' && { text: say('halfWritten'), tone: 'his' },
     ];
   };
 }
@@ -271,11 +261,47 @@ function TalkQuiet({ talk: { agent, closed, name }, at }: { talk: Said; at: stri
   );
 }
 
+// Every time it went to and fro, in that order, with how far his last word is.
+function Rounds({ talk }: { talk: Said }) {
+  const { say } = useScreen();
+  const { of, askingOf } = useFollowing();
+  const { kind, key, name } = talk;
+  const [rows, asking] = [of(key), askingOf(key)];
+  return (
+    <View style={{ gap: 20 }}>
+      {kind === 'talk' && <Noted talk={talk} alone={!rows.length && !asking} />}
+      {rows.map(row => (
+        <View key={row.id} testID={`work-follow-${row.state}`} style={{ gap: 8 }}>
+          <Mine talk={talk} at={row.sent} said={row.said} last={row === rows.at(-1)} />
+          {row.answer ? <Reply by={name} text={row.answer} /> : !asking && <Far row={row} talk={talk} />}
+        </View>
+      ))}
+      {asking && (
+        <View style={{ gap: 8 }}>
+          <Mine talk={talk} at={asking.at} said={asking.said} last={false} />
+          <Told text={say(asking.unheard ? 'unheard' : 'taking')} loud={asking.unheard} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+// Over the buttons at its foot: the place to go on, or why there is none.
+function TalkEnd({ talk, write, send }: { talk: Said; write?: boolean; send?: () => void }) {
+  const { say } = useScreen();
+  if (!talk.closed) return <Box key={talk.key} talk={talk} write={write} send={send} />;
+  return (
+    <Words as="note" tone="muted" style={{ paddingBottom: 8 }}>
+      {say('closedNoMore')}
+    </Words>
+  );
+}
+
 // The whole talk in its order, opened on the newest round, with the place to go on under it.
 export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
   const { say } = useScreen();
   const { of, askingOf } = useFollowing();
-  const { kind, key, name, said, at, closed } = talk;
+  const { kind, key, said, at, closed } = talk;
   const rows = of(key);
   const asking = askingOf(key);
   const beside = useTalksBeside();
@@ -295,15 +321,7 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       title={said}
       end={several}
       quiet={<TalkQuiet talk={talk} at={newest} />}
-      above={
-        closed ? (
-          <Words as="note" tone="muted" style={{ paddingBottom: 8 }}>
-            {say('closedNoMore')}
-          </Words>
-        ) : (
-          <Box key={key} talk={talk} write={write} send={canSend && !button.off ? go : undefined} />
-        )
-      }
+      above={<TalkEnd talk={talk} write={write} send={canSend && !button.off ? go : undefined} />}
       foot={{
         unit: 'unitTalk',
         beside: turn,
@@ -313,21 +331,7 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       {kind === 'question' && <From talk={talk} />}
       {count > 0 && (
         <Section name={say('askedAndAnswered')} count={count > 1 ? count : undefined}>
-          <View style={{ gap: 20 }}>
-            {kind === 'talk' && <Noted talk={talk} alone={!several} />}
-            {rows.map(row => (
-              <View key={row.id} testID={`work-follow-${row.state}`} style={{ gap: 8 }}>
-                <Mine talk={talk} at={row.sent} said={row.said} last={row === rows.at(-1)} />
-                {row.answer ? <Reply by={name} text={row.answer} /> : !asking && <Far row={row} talk={talk} />}
-              </View>
-            ))}
-            {asking && (
-              <View style={{ gap: 8 }}>
-                <Mine talk={talk} at={asking.at} said={asking.said} last={false} />
-                <Told text={say(asking.unheard ? 'unheard' : 'taking')} loud={asking.unheard} />
-              </View>
-            )}
-          </View>
+          <Rounds talk={talk} />
         </Section>
       )}
     </PopView>
