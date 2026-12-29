@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf } from '../client/work/open-agent-tab.ts';
-import { asItIs, inOrder, isGone, nextIn, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
+import { asItIs, inOrder, isGone, nextIn, placed, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -113,9 +113,10 @@ test('one whose asker is gone since the pop-up opened does not come next', () =>
   const roundIn = (questions: Question[]) =>
     roundOf(workOf({ people: { [agent]: { name: null, seat: null } }, questions }), questions, new Set(), () => true);
   const live = roundIn([first, { ...second, by: null }]);
-  assert.equal(nextIn(roundIn([first, second]), first.key, () => false)?.key, second.key);
+  const before = roundIn([first, second]);
+  assert.equal(nextIn(placed(before), first.key, () => false)?.key, second.key);
   assert.equal(
-    nextIn({ ...roundIn([first, second]), live }, first.key, () => false),
+    nextIn(placed(live, before), first.key, () => false),
     undefined,
   );
 });
@@ -135,7 +136,7 @@ test('going through the questions meets each once, passes those he answered, and
   };
   assert.deepEqual(parts(), ['abc', '', 'f', 'e', 'd'], 'those of others are counted with his own');
   assert.deepEqual(parts(true), ['ab', 'c', 'f', 'e', 'd'], 'one piece of work alone counts its own');
-  const round = roundOf(work, rows, sent, row => row.id !== 'c');
+  const round = placed(roundOf(work, rows, sent, row => row.id !== 'c'));
   const answered = new Set<string>();
   const next = (id: string) => nextIn(round, keyOf(id), row => answered.has(row.id))?.id;
   assert.equal(next('c'), 'a', 'around to the one he passed');

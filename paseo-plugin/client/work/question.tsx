@@ -12,12 +12,13 @@ import { answerText, clock, whoOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { Pictures } from './pictures.tsx';
-import { isUnknown } from './reach.ts';
+import { headOf, isUnknown } from './reach.ts';
 import { QuestionRow } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useMissedBit, useWaitBit } from './waiting-list.tsx';
 import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
+import type { Word } from './words.ts';
 
 // A question he was asked, in one line: what he answered, or how far his answer is; and who asked, when another of
 // these `rows` has its number.
@@ -57,7 +58,7 @@ function OwnWords({ question }: { question: Question }) {
   const noted = [picked ? undefined : answer?.choice, answerText(question)?.words];
   const texts = own ? [own] : [...new Set(noted.flatMap(text => text ?? []))];
   if (!texts.length && !sent.length) return null;
-  const said = (title: 'youSent' | 'youWrote' | 'youWroteNoted', lines: string[]) =>
+  const said = (title: Word, lines: string[]) =>
     lines.length > 0 && (
       <>
         <Words as="small" tone="muted">
@@ -70,7 +71,7 @@ function OwnWords({ question }: { question: Question }) {
     );
   return (
     <View style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}>
-      {said('youSent', sent)}
+      {given && said(headOf(given), sent)}
       <NotKnown reach={reach} />
       {given?.unsure && <Unsure given={given} />}
       {said(own ? 'youWrote' : 'youWroteNoted', texts)}

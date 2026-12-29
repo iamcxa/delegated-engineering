@@ -14,11 +14,12 @@ import { editorSnapshot, applyPages } from './server/editor.ts';
 import { FlowTool } from './server/flow.ts';
 import { homedir } from 'node:os';
 import { Answers } from './server/answers.ts';
-import { mayFollow, sendAnswer } from './server/send-answer.ts';
+import { isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
 import {
   boxOf,
   draftAnswer,
   giveAnswer,
+  lookAtWork,
   lookForAnswer,
   readAnswers,
   takeAnswerBack,
@@ -198,6 +199,9 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     return keptAnswers;
   };
   server.handle(readAnswers, (_, context) => answers(context).read());
+  server.handle(lookAtWork, async ({ sent }, { paseo }) => ({
+    at: await Promise.all(sent.map(({ agent, since }) => isAtWork(paseo, agent, since).catch(() => false))),
+  }));
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
   server.handle(takeAnswerBack, ({ id }, context) => answers(context).takeBack(id));
   // What he pressed, with the rest of it from the board.

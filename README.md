@@ -33,11 +33,13 @@ Where each part lives and how the parts connect: [docs/architecture.md](docs/arc
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 
+It needs `git`, `node` 22.13 or later, `npm`, `python3`, `curl`, and `claude` or `codex` on PATH; if one is missing it says which and changes nothing.
+
 The installer defaults to `de-next`, the marketplace on the `stable` branch. To install `de-edge` from `next`, run:
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | DE_CHANNEL=edge bash
 
-Both commands install the Claude Code plugin, Blueprint (the `blueprint` command) and the watcher panel when Paseo is on PATH. Run the same command again to update.
+Both commands install the plugin for Claude Code and for Codex, whichever is on PATH, then Blueprint (the `blueprint` command) and the watcher panel when Paseo is on PATH. Run the same command again to update. Codex gets no automatic update from the installer.
 
 When switching by hand, uninstall your current user-scope plugin first with `claude plugin uninstall delegated-engineering@de-next --scope user` or `claude plugin uninstall delegated-engineering@de-edge --scope user`. Then choose a channel in Claude Code:
 

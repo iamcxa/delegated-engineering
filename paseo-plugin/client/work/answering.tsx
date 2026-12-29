@@ -6,16 +6,19 @@ import {
   idIn,
   draftAnswer,
   giveAnswer,
+  guessFor,
+  lookAtWork,
   lookForAnswer,
   optionOf,
   readAnswers,
+  settling,
   takeAnswerBack,
   type Given,
   type Kept,
 } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import { whoOf } from './model.ts';
-import { reachIn, takenUp } from './reach.ts';
+import { isBack, reachIn, takenUp } from './reach.ts';
 import { useAway, useScreen } from './parts.tsx';
 
 // An option, his own words, or both.
@@ -33,6 +36,8 @@ type Answering = {
   // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
   here: Question[];
   see: (question: Asked) => void;
+  // Whether the agent it went to seems to be at it, or just got it and Paseo has not said.
+  isAtWork: (question: Question) => boolean;
   // What he just sent, until it is known whether the host has it.
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
@@ -189,6 +194,45 @@ export async function timed<Data>(call: () => Promise<Data>) {
 }
 export type Timed<Data> = Data & { since: number };
 
+// Whether the agent he wrote back to at `due` seems to be at that. What Paseo said of it counts, and before it said
+// anything the first seconds do; either for a while only, however late a reply comes. One that it cannot tell of is not.
+function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => number) {
+  const { work } = useScreen();
+  const look = useRpc(lookAtWork);
+  const may = (due: number) => leftOf(due) + guessFor >= 0;
+  const rows = work.boards.questions.flatMap(question => {
+    const box = nameOf(question);
+    const row = given.find(one => nameOf(one) === box);
+    const agent = row?.to ?? question.by;
+    return row && agent && row.state === 'sent' && isBack(question, row) && may(row.due)
+      ? [{ box, agent, since: row.due }]
+      : [];
+  });
+  // It ends at its moment, whether anything is read then or not.
+  const next = rows.length ? Math.min(...rows.map(({ since }) => since)) : undefined;
+  const [ended, setEnded] = useState(0);
+  const left = useRef(leftOf);
+  left.current = leftOf;
+  useEffect(() => {
+    if (next === undefined) return;
+    const timer = setTimeout(() => setEnded(ended + 1), left.current(next) + guessFor + 1);
+    return () => clearTimeout(timer);
+  }, [next, ended]);
+  const query = useQuery({
+    queryKey: ['work-at-work', hostId, rows],
+    queryFn: async () => {
+      const { at } = await look({ sent: rows.map(({ agent, since }) => ({ agent, since })) });
+      return Object.fromEntries(rows.map(({ box, since }, index) => [`${box} ${since}`, at[index]]));
+    },
+    enabled: rows.length > 0,
+    placeholderData: before => before,
+    retry: false,
+    refetchInterval: 5000,
+  });
+  return (box: string, due: number) =>
+    may(due) && !query.isError && (query.data?.[`${box} ${due}`] ?? leftOf(due) > -settling);
+}
+
 export function AnsweringProvider({
   hostId,
   workspaceId,
@@ -225,6 +269,8 @@ export function AnsweringProvider({
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
+  const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
+  const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
     (box, text) => timed(() => draftCall({ box, text })).then(take),
     kept?.drafts,
@@ -234,12 +280,18 @@ export function AnsweringProvider({
     kept,
     ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
   );
+  const givenTo = (question: Question) =>
+    kept?.given.find(row => row.key === question.key && row.asked === question.asked);
   const answering: Answering = {
-    of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
+    of: givenTo,
+    isAtWork: question => {
+      const due = givenTo(question)?.due;
+      return due !== undefined && atWork(nameOf(question), due);
+    },
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
-    leftOf: due => leftBy(due, kept?.now, kept?.since),
+    leftOf,
     here,
     see: question => setHere(without(nameOf(question))),
     give: (question, { choice, words }, to) => {
@@ -287,12 +339,12 @@ export function AnsweringProvider({
 
 export function useReach() {
   const { work } = useScreen();
-  const { of, pressedOf } = useAnswering();
+  const { isAtWork, of, pressedOf } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
     if (pressed) return { given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
     const given = of(question);
-    return { given, reach: reachIn(work, question, given) };
+    return { given, reach: reachIn(work, question, given, isAtWork(question)) };
   };
 }
 
