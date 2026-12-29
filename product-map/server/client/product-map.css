@@ -392,6 +392,8 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  display: block; box-sizing: border-box; width: 100%; padding: 0 0 4px; border: 0; border-bottom: 1.5px solid var(--ia-accent); border-radius: 0; outline: 0; resize: none; overflow: hidden;
  background: none; color: var(--ia-ink); font: 600 14px/20px system-ui, -apple-system, sans-serif;
 }
+/* The line under the words shows the focus. */
+.add-line textarea:focus-visible { outline: 0; }
 .add-line textarea::placeholder { color: var(--ia-muted); font-weight: 400; opacity: 1; }
 .add-line p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .add-line p[role="alert"] { color: var(--ia-red); }

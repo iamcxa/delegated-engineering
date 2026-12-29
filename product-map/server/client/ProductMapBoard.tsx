@@ -37,7 +37,7 @@ import { BesideColumns } from './BesideColumns'
 import { AddButton, AddLine, short, type Adding } from './AddLine'
 import { addBoard, columnOf, columnsOf, takesLine, type Refused } from './columns'
 import { cardDoors } from './CardFace'
-import { GoalsBet } from './GoalsBet'
+import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
 import { LevelHeading } from './LevelHeading'
@@ -817,7 +817,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   } catch (error) {
    if (last) lastBelow.current.set(root, last)
    const refusal = error instanceof ProductMapRequestError ? error : undefined
-   if (refusal?.code === 'held') columnsOf(editor).refused.set({ card, board, key: refusal.messageCode!, text: refusal.localizedMessage(userLocale), to: refusal.to })
+   if (refusal?.code === 'held') columnsOf(editor).refused.set({ card, board, key: refusal.messageCode!, text: mt(`error.${refusal.messageCode}`, Object.fromEntries(Object.entries(refusal.params ?? {}).map(([name, value]) => [name, ['day', 'start', 'end'].includes(name) ? monthDay(String(value)) : value]))), to: refusal.to })
    else setFeedback({ kind: 'error', text: refusal?.localizedMessage(userLocale) ?? mt('board.saveFailed') })
   } finally {
    setBusy(false)
@@ -873,7 +873,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     if (stands) showBox(editor, pageId(card.board) as TLPageId, stands.slot, 100)
    }
    if (createFormRef.current?.card.id === card.id) closeCreateForm()
-   setFeedback({ kind: 'saved', text: mt('board.cardCreated') })
+   // In a column the card itself stands there and says 復原.
+   if (!column) setFeedback({ kind: 'saved', text: mt('board.cardCreated') })
   } catch (error) {
    const response = error instanceof ProductMapRequestError ? error : null
    if (response?.code === 'capacity') {
@@ -889,6 +890,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
       text: retry ? mt('board.createConfirmFailed') : response.localizedMessage(userLocale),
      },
     })
+    if (column) return
    }
    setFeedback({ kind: 'error', text: response ? response.localizedMessage(userLocale) : mt('board.createFailed') })
   } finally {

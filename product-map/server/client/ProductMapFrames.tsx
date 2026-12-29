@@ -953,12 +953,12 @@ export function ProductMapMindMap({
    </div>}
    {add && column.add !== undefined && <div className="column-add" style={{ left: MINDMAP_CARD_X, top: column.add, width: space.width }}>{add}</div>}
    {column.gone !== undefined && <div className="column-add" style={{ left: MINDMAP_CARD_X, top: column.gone, width: space.width }}>{gone}</div>}
-   {stays && <div className="column-add" style={{ left: MINDMAP_CARD_X, top: stays.slot + space.height + 6 }}>{held}</div>}
    {column.left !== undefined && <div className="column-line" style={{ left: MINDMAP_CARD_X, top: column.left, width: space.width }}>{leftLine}</div>}
    {column.line && <div className="column-line" style={{ left: MINDMAP_CARD_X, top: column.line.y, width: space.width }}>
     {column.line.kind === 'bets' ? mt('column.older') : <button type="button" data-testid="product-map.other-goals" aria-expanded={column.line.open}
      onPointerDown={event => event.stopPropagation()} onClick={() => columnsOf(editor).open.set(!column.line!.open)}>{mt(column.line.open ? 'column.fold' : 'time.other', { n: column.line.n })}</button>}
    </div>}
+   {stays && <div className="column-add" style={{ left: MINDMAP_CARD_X, top: stays.slot + space.height + 6 }}>{held}</div>}
    {!tlCanvasEl && branchesEl}
    {!tlCanvasEl && ghostSlotEl}
   </div>

@@ -61,7 +61,7 @@ import {
  useMapLocale,
  useMapT,
 } from './ProductMapUI'
-import { lineUnder } from './columns'
+import { columnsOf, lineUnder } from './columns'
 import { canMoveTo, levelsBounds, levelsOf } from './levels'
 import { ProductMapRoomMenu, useRoomInventory } from './RoomSelector'
 import { SaveButton } from './SaveButton'
@@ -2412,7 +2412,7 @@ export function ProductMapCardSelection() {
  const mt = useMapT()
  const { card } = useBoardControls()
  const anchor = useValue('selected card control position', () => {
-  if (!card || editor.getOnlySelectedShapeId() !== card.id || !editor.isIn('select.idle')) return null
+  if (!card || editor.getOnlySelectedShapeId() !== card.id || !editor.isIn('select.idle') || columnsOf(editor).refused.get()) return null
   const bounds = editor.getShapePageBounds(card.id)
   if (!bounds) return null
   const topLeft = editor.pageToViewport({ x: bounds.minX, y: bounds.minY })
