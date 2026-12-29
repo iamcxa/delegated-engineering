@@ -16,6 +16,9 @@ from unittest.mock import patch
 
 DE = Path(__file__).resolve().parents[1] / "bin/de"
 SETTINGS = DE.parents[1] / ".code-checks.json"
+SPEC = importlib.util.spec_from_file_location("de_code", DE.with_name("de_code.py"))
+code = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(code)
 
 
 def settings(*tools, leave=None):
@@ -33,13 +36,8 @@ def copy_sample():
 
 
 def ci_checks(rows):
-    checks = {}
-    for language, category, status in (row for row in rows if len(row) == 3):
-        match = re.fullmatch(r"in CI \(([^)]+)\)(?:; de check code leaves out: (.+))?", status)
-        if match:
-            excluded = tuple(match[2].split(", ")) if match[2] else ()
-            checks[language, category] = (match[1], excluded)
-    return checks
+    return {key: (check.tool, check.place, excluded)
+            for key, (check, excluded) in rows.items() if check.state == "ci"}
 
 
 class CodeChecks(unittest.TestCase):
@@ -145,6 +143,89 @@ class CodeChecks(unittest.TestCase):
         self.write("c.py", sample)
         self.check(1, base, self.commit())
 
+    def test_edits_to_existing_copies_pass(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample = copy_sample()
+        self.write("a.py", sample)
+        self.write("b.py", sample)
+        base = self.commit()
+        edited = sample.replace("('value', 5, 14)", "('value', 5, 99)")
+        rewritten = sample.replace("values", "entries")
+        extended = sample + "print(values)\n"
+        indented = "if True:\n" + "".join("    " + line for line in sample.splitlines(keepends=True))
+        for name, left, right in (("one edit", edited, sample), ("both edits", edited, edited),
+                                  ("same-length rewrite", rewritten, rewritten),
+                                  ("shared tail", extended, extended), ("indentation", indented, sample)):
+            with self.subTest(edit=name):
+                self.write("a.py", left)
+                self.write("b.py", right)
+                self.check(0, base, self.commit())
+
+    def test_large_growth_before_or_after_an_old_copy_is_refused(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample = copy_sample()
+        paths = ("a.py", "b.py")
+        for path in paths:
+            self.write(path, sample)
+        base = self.commit()
+        block = "".join(f"def extra_{i}(left, right):\n"
+                        f"    total = left * {i} + right\n"
+                        f"    return [total, left - right, {i}]\n\n" for i in range(12))
+        tail = [f"values[{i}] = ('extra', {i}, {i + 9})\n" for i in range(10, 15)]
+        cases = (("before", block + sample, 1), ("after", sample + block, 1),
+                 ("four lines", sample + "".join(tail[:4]), 0), ("five lines", sample + "".join(tail), 1))
+        for position, new, expected in cases:
+            with self.subTest(position=position):
+                for path in paths:
+                    self.write(path, new)
+                self.check(expected, base, self.commit())
+
+    def test_copy_of_a_new_block_is_refused_even_if_an_old_pair_is_removed(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample = copy_sample()
+        self.write("a.py", sample)
+        self.write("b.py", sample)
+        base = self.commit()
+        self.write("a.py", "print(1)\n")
+        new = sample.replace("values", "entries")
+        self.write("c.py", new)
+        self.write("d.py", new)
+        self.check(1, base, self.commit())
+
+    def test_nested_shellcheck_configuration_is_not_source(self):
+        self.write(".code-checks.json", settings("shellcheck"))
+        self.write("s/a.sh", "#!/bin/sh\necho ok\n")
+        base = self.commit()
+        self.write("s/.shellcheckrc", "#!/bin/sh\ndisable=SC2086,SC2034\n")
+        self.write("s/a.sh", "#!/bin/sh\necho $1\n")
+        result = self.de("check", "code", f"{base}..{self.commit()}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(re.findall(r"(?m)^([^:\n]+):\d+ (SC\d+) ", result.stdout), [("s/a.sh", "SC2086")])
+
+    def test_counts_honoured_ignore_marks(self):
+        cases = (
+            ("ruff", "a.py", "print(1)\n", "print(missing)  # noqa\n"),
+            ("ruff", "a.py", "print(1)\n", "# flake8: noqa\nprint(missing)\n"),
+            ("biome", "a.ts", "export const v = 1;\n", "/** biome-ignore-all lint: x */\ndebugger;\n"),
+            ("biome", "a.tsx", "export const v = 1;\n",
+             'export const A = () => (\n  <div>\n    {/* biome-ignore lint: x */}\n    <img src="a" />\n  </div>\n);\n'),
+            ("shellcheck", "a.sh", "#!/bin/sh\necho ok\n", "#!/bin/sh\n# shellcheck source=/dev/null disable=SC2086\necho $1\n"),
+            ("jscpd", "b.py", "print(1)\n", "x = 1  # jscpd:ignore-start\n" + copy_sample()),
+        )
+        self.write("old.py", copy_sample())
+        for tool, path, before, after in cases:
+            with self.subTest(tool=tool, source=after):
+                text = settings(tool)
+                self.write(".code-checks.json", text)
+                self.write(path, before)
+                base = self.commit()
+                self.write(path, after)
+                head = self.commit()
+                with patch.object(code, "git", side_effect=self.git_bytes):
+                    faults, ignores = code.compare(base, head, json.loads(text), code.root_configs(head))
+                self.assertFalse(faults)
+                self.assertEqual(ignores, Counter({path: 1}))
+
     def test_tuning_new_leave_entry_cannot_hide_a_fault(self):
         self.write(".code-checks.json", settings("ruff"))
         self.write("src/entry.py", "print(1)\n")
@@ -207,9 +288,6 @@ class CodeChecks(unittest.TestCase):
         self.assertEqual(findings, ["z.ts"])
 
     def test_walk_compares_once_per_distinct_settings_set(self):
-        spec = importlib.util.spec_from_file_location("de_code", DE.with_name("de_code.py"))
-        code = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(code)
         root = {code.SETTINGS: settings("biome").encode(), "biome.json": b"{}"}
         fault = "entry.ts:1 lint/correctness/useIsNan message 0 -> 1"
         for prior, count in ((root, 1), ({}, 1), (root | {"biome.json": b"{ }"}, 2),
@@ -235,7 +313,7 @@ class CodeChecks(unittest.TestCase):
         self.write("entry.py", branching(15))
         self.check(1, limit, self.commit())
 
-    def test_tuning_keeps_bugbear_except_the_three_noise_rules(self):
+    def test_tuning_keeps_bugbear_except_the_four_noise_rules(self):
         self.write(".code-checks.json", settings("ruff"))
         base = self.commit()
         noise = ("def pairs(left, right):\n"
@@ -247,10 +325,11 @@ class CodeChecks(unittest.TestCase):
                  "try:\n"
                  "    int('bad')\n"
                  "except ValueError:\n"
-                 "    raise TypeError('bad')\n")
+                 "    raise TypeError('bad')\n\n"
+                 "for unused in range(2):\n    print('ok')\n")
         self.write("entry.py", noise)
         self.check(0, base, self.commit())
-        self.write("entry.py", noise + "\nfor unused in range(2):\n    print('ok')\n")
+        self.write("entry.py", noise + "\ndef append(value, values=[]):\n    return values + [value]\n")
         self.check(1, base, self.commit())
 
     def test_tuning_biome_accepts_other_warnings_but_keeps_correctness_and_errors(self):
@@ -324,30 +403,53 @@ class CodeChecks(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(re.findall(r"(?m)^entry.py:(\d+) duplicate entry.py:(\d+) ", result.stdout), locations)
 
-    def show_rows(self):
-        result = self.de("code", "show")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return [tuple(field.strip() for field in line.split("|")) for line in result.stdout.splitlines()]
+    def git_bytes(self, *args, data=None):
+        return subprocess.run(["git", *args], cwd=self.repo, input=data, capture_output=True, check=True).stdout
 
-    def test_walk_show_distinguishes_tools_install_sets_up(self):
+    def show_rows(self):
+        with patch.object(code, "git", side_effect=self.git_bytes):
+            _, files, packages, config = code.inventory()
+        return {(language, category): (check, excluded)
+                for language, category, check, excluded in code.check_rows(files, packages, config)}
+
+    def test_show_identifies_tools_for_missing_checks(self):
         self.write("entry.ts", "export const value = 1;\n")
         self.write("entry.py", "print(1)\n")
         self.write("entry.sh", "#!/bin/sh\necho ok\n")
         self.commit()
         rows = self.show_rows()
-        for language, category, tool, setup in (
-            ("TypeScript", "unused code", "knip", False),
-            ("Python", "unused code", "vulture", False),
-            ("Shell", "format", "shfmt", False),
-            ("TypeScript", "types", "tsc", False),
-            ("TypeScript", "format", "biome", False),
-            ("Python", "format", "ruff", False),
-            ("Shell", "faults", "shellcheck", True),
+        for language, category, tool in (
+            ("TypeScript", "unused code", "knip"),
+            ("Python", "unused code", "vulture"),
+            ("Shell", "format", "shfmt"),
+            ("TypeScript", "types", "tsc"),
+            ("TypeScript", "format", "biome"),
+            ("Python", "format", "ruff"),
+            ("Shell", "faults", "shellcheck"),
         ):
             with self.subTest(language=language, category=category):
-                status = next(row[2] for row in rows if row[:2] == (language, category))
-                expected = f"missing; {tool} fits"
-                self.assertEqual(status, expected if setup else f"{expected}, not set up by de code install")
+                self.assertEqual(rows[language, category][0], code.Coverage("missing", tool))
+
+    def test_show_requires_formatter_configuration_or_command(self):
+        self.write("entry.py", "print(1)\n")
+        self.write("entry.ts", "export const value = 1;\n")
+        self.commit()
+        result = self.de("code", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for language, tool in (("Python", "ruff"), ("TypeScript", "biome")):
+            with self.subTest(language=language):
+                self.assertEqual(self.show_rows()[language, "format"][0], code.Coverage("missing", tool))
+        self.write("ruff.toml", "[format]\nquote-style = 'single'\n")
+        self.write("biome.json", '{"formatter":{"indentWidth":2}}')
+        for language, tool, path in (("Python", "ruff", "ruff.toml"), ("TypeScript", "biome", "biome.json")):
+            with self.subTest(language=language):
+                self.assertEqual(self.show_rows()[language, "format"][0], code.Coverage("present", tool, path))
+        self.write(".github/workflows/format.yml", "jobs:\n  format:\n    steps:\n      - run: ruff format --check\n"
+                   "      - run: biome format .\n")
+        for language, tool in (("Python", "ruff"), ("TypeScript", "biome")):
+            with self.subTest(language=language):
+                self.assertEqual(self.show_rows()[language, "format"][0],
+                                 code.Coverage("ci", tool, ".github/workflows/format.yml"))
 
     def test_show_recognizes_generated_workflow_for_installed_tools(self):
         self.write("entry.ts", "export const count = 1;\n")
@@ -360,7 +462,10 @@ class CodeChecks(unittest.TestCase):
         for language in ("TypeScript", "Python", "Shell"):
             for category in ("faults", "duplication"):
                 with self.subTest(language=language, category=category):
-                    self.assertEqual(checks.get((language, category)), (".github/workflows/code-checks.yml", ()))
+                    tool = "jscpd" if category == "duplication" else {
+                        "Python": "ruff", "Shell": "shellcheck", "TypeScript": "biome",
+                    }[language]
+                    self.assertEqual(checks.get((language, category)), (tool, ".github/workflows/code-checks.yml", ()))
 
     def test_install_recognizes_existing_workflow_after_rename(self):
         self.write("entry.ts", "export const count = 1;\n")
@@ -386,18 +491,13 @@ class CodeChecks(unittest.TestCase):
                    "      - run: biome check .\n"
                    "      - run: npm run typecheck\n")
         self.commit()
-        rows = self.show_rows()
-        archive = next(row for row in rows if row[0] == "archive")
-        reason = re.fullmatch(r"left out \((.*)\)", archive[-1])
-        self.assertIsNotNone(reason)
-        self.assertEqual(reason[1], leave["archive"])
-        checks = ci_checks(rows)
-        for category in ("faults", "complexity"):
+        checks = ci_checks(self.show_rows())
+        for category, tool, excluded in (
+            ("faults", "biome", ("archive",)), ("complexity", "biome", ("archive",)),
+            ("format", "biome", ()), ("types", "tsc", ()),
+        ):
             with self.subTest(category=category):
-                self.assertEqual(checks.get(("TypeScript", category)), (".github/workflows/ci.yml", ("archive",)))
-        for category in ("format", "types"):
-            with self.subTest(category=category):
-                self.assertEqual(checks.get(("TypeScript", category)), (".github/workflows/ci.yml", ()))
+                self.assertEqual(checks.get(("TypeScript", category)), (tool, ".github/workflows/ci.yml", excluded))
 
     def test_show_follows_prefixed_npm_script_for_format_coverage(self):
         self.write("pkg/entry.ts", "export const count = 1;\n")
@@ -408,14 +508,14 @@ class CodeChecks(unittest.TestCase):
             with self.subTest(command=command):
                 self.write(".github/workflows/ci.yml", f"jobs:\n  check:\n    steps:\n      - run: {command}\n")
                 checks = ci_checks(self.show_rows())
-                self.assertEqual(checks.get(("TypeScript", "format")), (".github/workflows/ci.yml", ()))
+                self.assertEqual(checks.get(("TypeScript", "format")), ("biome", ".github/workflows/ci.yml", ()))
 
     def test_show_identifies_checks_without_a_tool(self):
         self.write("entry.sh", "#!/bin/sh\necho ok\n")
         self.commit()
         rows = self.show_rows()
-        self.assertIn(("Shell", "complexity", "no tool fits"), rows)
-        self.assertIn(("Shell", "types", "no tool fits"), rows)
+        self.assertEqual(rows["Shell", "complexity"][0], code.Coverage("missing", None))
+        self.assertEqual(rows["Shell", "types"][0], code.Coverage("missing", None))
 
     def test_project_biome_cannot_raise_or_disable_the_complexity_limit(self):
         self.write(".code-checks.json", settings("biome"))
@@ -466,10 +566,8 @@ class CodeChecks(unittest.TestCase):
         checks = ci_checks(rows)
         self.assertEqual(set(checks), {(lang, name) for lang in ("TypeScript", "JavaScript")
                                        for name in ("faults", "format")})
-        locations = {(lang, category): re.search(r"\(([^)]*)\)|; (\S+) fits\b", status).group(1, 2)
-                     for lang, category, status in (row for row in rows if len(row) == 3)}
-        self.assertEqual(locations["TypeScript", "types"], ("package.json", None))
-        self.assertEqual(locations["TypeScript", "complexity"], (None, "biome"))
+        self.assertEqual(rows["TypeScript", "types"][0], code.Coverage("present", "tsc", "package.json"))
+        self.assertEqual(rows["TypeScript", "complexity"][0], code.Coverage("missing", "biome"))
 
     def test_show_lists_eslint_as_javascript_fault_check(self):
         self.write("entry.js", "export const small = 1;\n")
@@ -490,7 +588,7 @@ class CodeChecks(unittest.TestCase):
             with self.subTest(manifest=manifest):
                 self.write("test/fixtures/broken/package.json", manifest)
                 checks = ci_checks(self.show_rows())
-                self.assertEqual(checks.get(("JavaScript", "faults")), (".github/workflows/check.yml", ()))
+                self.assertEqual(checks.get(("JavaScript", "faults")), ("eslint", ".github/workflows/check.yml", ()))
 
     def test_show_prefers_pull_request_workflow_over_other_ci(self):
         self.write("src/entry.js", "export const count = 1;\n")
@@ -498,7 +596,7 @@ class CodeChecks(unittest.TestCase):
         self.write(".github/workflows/later.yml", "on: pull_request\njobs:\n  check:\n    steps:\n      - run: eslint .\n")
         self.commit()
         checks = ci_checks(self.show_rows())
-        self.assertEqual(checks.get(("JavaScript", "faults")), (".github/workflows/later.yml", ()))
+        self.assertEqual(checks.get(("JavaScript", "faults")), ("eslint", ".github/workflows/later.yml", ()))
 
     def test_show_follows_default_test_and_xo_only_for_lint(self):
         self.write("entry.ts", "export const small = 1;\n")

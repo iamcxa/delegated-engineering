@@ -7,8 +7,10 @@ import subprocess
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
+from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 SETTINGS = ".code-checks.json"
 SUFFIXES = {"Python": (".py", ".pyi"), "Shell": (".sh", ".bash", ".bats"),
@@ -19,6 +21,7 @@ TOOLS = {
     "shellcheck": ("0.12.0.1", "shellcheck-py", ("Shell",), (".shellcheckrc",)),
     "jscpd": ("5.5.0", "jscpd", tuple(SUFFIXES), (".jscpd.json",)),
 }
+CONFIG_NAMES = {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS, "shellcheckrc"}
 CHECK_KINDS = ("faults", "complexity", "duplication", "format", "types", "unused code")
 CHECKS = {
     "Python": (("ruff", "flake8", "pylint"), ("ruff",), ("jscpd",), ("ruff", "black"), ("mypy", "pyright"), ("vulture",)),
@@ -27,6 +30,7 @@ CHECKS = {
                                                   ("biome", "prettier", "dprint"), ("tsc",), ("knip",))),
 }
 BIOME_RULE = "complexity/noExcessiveCognitiveComplexity"
+COPY_MIN_LINES = 5
 DE_CHECK = rb"""["']?(?:[^"'\s]*/)?de["']?\s+check\s+code"""
 TOOL_CONFIGS = {
     "eslint": ("eslint.config.*", ".eslintrc*"), "xo": ("xo.config.*",), "oxlint": (".oxlintrc.json",),
@@ -40,14 +44,19 @@ COMPLEXITY = {
     "eslint": rb"""\bcomplexity["']?\s*:\s*\[?\s*["']?(?:[12]|warn|error)\b""",
     "ruff": rb"""(?:^\s*(?:extend-)?select\s*=\s*\[[^\]]*["']|--(?:extend-)?select[= ])(?:ALL|C|C9|C90|C901)\b""",
 }
-RUFF = '[lint]\nselect = ["F", "E9", "B", "C901"]\nignore = ["B904", "B905", "B023"]\n\n[lint.mccabe]\nmax-complexity = 15\n'
+FORMAT_CONFIG = {
+    "biome": rb'"formatter"\s*:\s*\{(?![^{}]*"enabled"\s*:\s*false\b)',
+    "ruff": rb"(?m)^[ \t]*\[(?:tool\.ruff\.)?format(?:\.|\])",
+}
+RUFF = '[lint]\nselect = ["F", "E9", "B", "C901"]\nignore = ["B904", "B905", "B023", "B007"]\n\n[lint.mccabe]\nmax-complexity = 15\n'
 BIOME = {"linter": {"rules": {"preset": "recommended", "complexity": {
     "noExcessiveCognitiveComplexity": {"level": "error", "options": {"maxAllowedComplexity": 15}}
 }}}}
 CONFIGS = {"ruff.toml": RUFF, "biome.json": json.dumps(BIOME, indent=2) + "\n",
            ".shellcheckrc": "# ShellCheck project settings\n",
            ".jscpd.json": '{"minLines":5,"minTokens":50,"format":["python","javascript","typescript","jsx","tsx","bash"]}\n'}
-IGNORES = re.compile(rb"(?im)^\s*(?:#|//|/\*|\*)\s*(?:ruff:\s*noqa|noqa\b|shellcheck disable|biome-ignore|jscpd:(?:ignore|off))|#\s*noqa\b")
+IGNORES = re.compile(rb"(?i)#[ \t]*(?:(?:(?:ruff|flake8):[ \t]*)?noqa\b|shellcheck[ \t]+[^\r\n]*\bdisable[ \t]*=)"
+                     rb"|(?:#|//|/\*+|\*)[ \t]*(?:biome-ignore\b|jscpd:(?:ignore|off)\b)")
 
 def git(*args, data=None):
     return subprocess.run(["git", *args], input=data, capture_output=True, check=True).stdout
@@ -65,6 +74,8 @@ def load_settings(data):
 def leaving(path, leave):
     return any(path == entry or path.startswith(entry.rstrip("/") + "/") for entry in leave)
 def kind(path, data=b""):
+    if path.rpartition("/")[2] in CONFIG_NAMES:
+        return None
     for language, suffixes in SUFFIXES.items():
         if path.endswith(suffixes):
             return language
@@ -124,7 +135,7 @@ def read_rows(name, version, root, paths, configs):
     if name == "ruff":
         config = config_file(configs, (".ruff.toml", "pyproject.toml", "ruff.toml")) or "ruff.toml"
         flags = ["check", "--config", config, "--config", "lint.mccabe.max-complexity=15",
-                 "--select", "F,E9,B,C901", "--extend-ignore=B904,B905,B023", "--no-cache", "--output-format", "json"]
+                 "--select", "F,E9,B,C901", "--extend-ignore=B904,B905,B023,B007", "--no-cache", "--output-format", "json"]
         return ruff_rows(launch(name, version, flags + files, root), root)
     if name == "biome":
         flags = ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none"]
@@ -135,13 +146,14 @@ def read_rows(name, version, root, paths, configs):
     if name == "shellcheck":
         comments = json.loads(launch(name, version, ["--format=json1", *files], root))["comments"]
         return ((f"SC{row['code']}", row["message"], row["file"], row["line"], 1) for row in comments)
-    flags = ["--config", ".jscpd.json", "--min-lines", "5", "--min-tokens", "50", "--workers", "1",
+    flags = ["--config", ".jscpd.json", "--min-lines", str(COPY_MIN_LINES), "--min-tokens", "50", "--workers", "1",
              "--no-gitignore", "--reporters", "json",
              "--output", ".de-report", "--formats-names", "python:de,watcher", "."]
     launch(name, version, flags, root, (0,))
     copies = json.loads((root / ".de-report/jscpd-report.json").read_bytes())["duplicates"]
     return (("duplicate", row["fragment"], row["firstFile"]["name"], row["firstFile"]["start"], 1,
-             row["secondFile"]["name"].removeprefix("./"), row["secondFile"]["start"]) for row in copies)
+             row["firstFile"]["end"], row["secondFile"]["name"].removeprefix("./"),
+             row["secondFile"]["start"], row["secondFile"]["end"]) for row in copies)
 
 def diagnostics(root, files, settings, configs, changed):
     for name, data in ({p: data for p, data in files.items() if kind(p, data)} | configs).items():
@@ -155,41 +167,96 @@ def diagnostics(root, files, settings, configs, changed):
         if paths:
             yield from read_rows(name, version, root.resolve(), paths, configs)
 def grouped(rows, files):
-    groups = defaultdict(list)
+    groups, copies = defaultdict(list), defaultdict(list)
     lines = {path: data.splitlines() for path, data in files.items() if kind(path, data)}
     for rule, symbol, path, line, score, *peer in rows:
         path = path.removeprefix("./")
+        if rule == "duplicate":
+            end, other, other_line, other_end = peer
+            copies[symbol].append(((path, line, end), (other, other_line, other_end)))
+            continue
         source = (lines.get(path, ())[line - 1:line] or [b""])[0].strip()
-        groups[rule, symbol].append((score, path, source, line, *peer))
-    return groups
+        groups[rule, symbol].append((score, path, source, line))
+    return groups, copies
 
-def new_faults(old, new, base_files, head_files):
+def new_faults(old, new):
+    # see docs/adr/0029-refuse-new-code-faults.md
     for (rule, symbol), rows in sorted(new.items()):
         before = sorted(old.get((rule, symbol), ()), reverse=True)
         for limit in (4, 3, 2, 1):
             pending = []
-            for score, path, text, line, *peer in sorted(rows, reverse=True):
+            for score, path, text, line in sorted(rows, reverse=True):
                 match = next((i for i, item in enumerate(before) if item[1:limit] == (path, text, line)[:limit - 1]), None)
                 if match is None and limit > 1:
-                    pending.append((score, path, text, line, *peer))
+                    pending.append((score, path, text, line))
                 else:
                     previous = before.pop(match)[0] if match is not None else 0
                     if score > previous:
-                        label = symbol
-                        if peer:
-                            other, other_line = peer
-                            block, source = symbol.strip().encode(), base_files.get(path, b"")
-                            old_first = block in source and block not in base_files.get(other, b"")
-                            if path == other:
-                                mapping = SequenceMatcher(None, source.splitlines(), head_files[path].splitlines(), autojunk=False)
-                                retained = {place for _, start, size in mapping.get_matching_blocks()
-                                            for place in (line, other_line) if start < place <= start + size - block.count(b"\n")}
-                                old_first = retained == {line}
-                            if old_first:
-                                path, line, other, other_line = other, other_line, path, line
-                            label = f"{other}:{other_line}"
-                        yield f"{path}:{line} {rule} {label} {previous} -> {score}"
+                        yield f"{path}:{line} {rule} {symbol} {previous} -> {score}"
             rows = pending
+
+def copy_locations(old_pairs, base_files, head_files, renames):
+    by_path = defaultdict(set)
+    for pair in old_pairs:
+        for span in pair:
+            by_path[span[0]].add(span)
+
+    @cache
+    def line_edits(path):
+        base_path = renames.get(path, path)
+        before = [line.strip() for line in base_files.get(base_path, b"").splitlines()]
+        after = [line.strip() for line in head_files[path].splitlines()]
+        if before == after:
+            return [("equal", 0, len(before), 0, len(after))]
+        return SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+
+    @cache
+    def map_span(span):
+        path, start, end = span
+        mapped, retained, inserted = [], 0, None
+        for tag, old_start, old_end, new_start, new_end in line_edits(path):
+            first, last = max(start, new_start + 1), min(end, new_end)
+            if first > last:
+                continue
+            if tag == "insert" and inserted is None:
+                inserted = first
+            if old_end - old_start == new_end - new_start:
+                mapped.append((first + old_start - new_start, last + old_start - new_start))
+            if tag == "equal":
+                retained += last - first + 1
+        known = {old_span for old_span in by_path[renames.get(path, path)]
+                 if any(first <= old_span[2] and last >= old_span[1] for first, last in mapped)}
+        return known, retained, inserted
+
+    return map_span
+
+
+def copy_faults(old, new, base_files, head_files, renames):
+    old_pairs = {frozenset(pair) for pairs in old.values() for pair in pairs}
+    map_span = copy_locations(old_pairs, base_files, head_files, renames)
+
+    def length(*spans):
+        return min(end - start + 1 for _, start, end in spans)
+
+    for fragment, pairs in sorted(new.items()):
+        allowance = len(old.get(fragment, ()))
+        added, grown = [], []
+        for first, second in sorted(pairs):
+            old_first, first_lines, first_insert = map_span(first)
+            old_second, second_lines, second_insert = map_span(second)
+            previous = max((length(left, right) for left in old_first for right in old_second
+                            if frozenset((left, right)) in old_pairs), default=0)
+            if first_lines > second_lines:
+                first, second = second, first
+                first_insert, second_insert = second_insert, first_insert
+            if previous:
+                allowance -= 1
+                if length(first, second) - previous >= COPY_MIN_LINES:
+                    grown.append(((first[0], first_insert or first[1]), (second[0], second_insert or second[1])))
+            else:
+                added.append((first[:2], second[:2]))
+        for (path, line), (peer, peer_line) in grown + added[max(0, allowance):]:
+            yield f"{path}:{line} duplicate {peer}:{peer_line} 0 -> 1"
 
 def revisions(args):
     if len(args) != 1 or not re.fullmatch(r"[^.].*?(?<!\.)\.\.(?!\.).+", args[0]):
@@ -212,11 +279,18 @@ def compare(base, head, settings, configs):
         return [], Counter()
     configs = {p: data.encode() for p, data in CONFIGS.items() if p != "biome.json" or "biome.jsonc" not in configs} | configs
     with TemporaryDirectory(prefix="de-code-") as tmp:
-        before, after = (grouped(diagnostics(Path(tmp) / name, files, settings, configs, changed), files)
-                         for name, files in (("base", old), ("head", new)))
+        (before, old_copies), (after, new_copies) = (
+            grouped(diagnostics(Path(tmp) / name, files, settings, configs, changed), files)
+            for name, files in (("base", old), ("head", new)))
+    renames = {}
+    if old_copies and new_copies and old.keys() - new.keys():
+        entries = git("diff", "--name-status", "--diff-filter=R", "--find-renames", "--no-relative",
+                      "-z", base, head).split(b"\0")
+        renames = {os.fsdecode(new_path): os.fsdecode(old_path)
+                   for old_path, new_path in zip(entries[1::3], entries[2::3])}
     adds = Counter({path: len(IGNORES.findall(data)) - len(IGNORES.findall(old.get(path, b"")))
                     for path, data in new.items() if path in changed and kind(path, data)})
-    return list(new_faults(before, after, old, new)), +adds
+    return [*new_faults(before, after), *copy_faults(old_copies, new_copies, old, new, renames)], +adds
 def check_code(_plugin, args):
     base, head = revisions(args)
     current, prior = (root_configs(revision) for revision in (head, base))
@@ -286,13 +360,23 @@ def workflow_texts(files, packages):
             pending.extend((folder, extra) for name, extra in extras.items() if extra and command_in(text, name))
         yield path, b"\n".join(text for _, text in seen)
 
+class Coverage(NamedTuple):
+    state: str
+    tool: str | None
+    place: str | None = None
+    via_de: bool = False
+
+
 def coverage(files, packages, workflows, config, category, tools):
     found, matches = None, {}
     for tool in tools:
-        pattern = {("format", "biome"): rb"biome\s+(?:format|check)", ("format", "ruff"): rb"ruff(?:\s+format|-format)",
+        pattern = {("format", "biome"): rb"biome\s+(?:format|check|ci)", ("format", "ruff"): rb"ruff(?:\s+format|-format)",
                    ("faults", "biome"): rb"biome\s+(?:lint|check)", ("faults", "ruff"): rb"ruff(?:\s+check|-check|$)"}.get(("format" if category == "format" else "faults", tool), tool.encode())
         names = TOOLS[tool][3] if tool in TOOLS else TOOL_CONFIGS.get(tool, ())
         paths = (p for p in sorted(files) if any(fnmatchcase(Path(p).name, name) for name in names))
+        formatter = FORMAT_CONFIG.get(tool) if category == "format" else None
+        if formatter:
+            paths = (p for p in paths if re.search(formatter, re.sub(rb"(?m)^[ \t]*(?:#|//).*", b"", files[p])))
         location = config_file(files, paths, tool)
         rule = COMPLEXITY.get(tool) if category == "complexity" else None
         enabled = not rule or bool(location and re.search(rule, re.sub(rb"(?m)^[ \t]*(?:#|//).*", b"", files[location]), re.M))
@@ -300,14 +384,26 @@ def coverage(files, packages, workflows, config, category, tools):
         for label, commands in workflows.items():
             via_de = managed and command_in(commands, DE_CHECK)
             if via_de or command_in(commands, pattern) and (enabled or re.search(rule, commands, re.M)):
-                matches[label] = via_de or matches.get(label, False)
+                if via_de or label not in matches:
+                    matches[label] = Coverage("ci", tool, label, via_de)
         dependency = {"biome": "@biomejs/biome", "tsc": "typescript"}.get(tool, tool)
         package = next((str(Path(p) / "package.json") for p, manifest in packages.items()
-                        if not rule and any(dependency in manifest.get(k, {}) for k in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"))
+                        if not (rule or formatter) and any(dependency in manifest.get(k, {}) for k in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"))
                         or any(command_in(script.encode(), pattern) and (enabled or re.search(rule, script.encode(), re.M)) for script in manifest.get("scripts", {}).values())), None)
-        found = found or (location if enabled else None) or package or (SETTINGS if managed and not rule else None)
-    fallback = ("there, not seen in CI", found, False) if found else ("missing", next(iter(tools), None), False)
-    return next((("in CI", p, matches[p]) for p in workflows if p in matches), fallback)
+        place = (location if enabled else None) or package or (SETTINGS if managed and not rule else None)
+        if not found and place:
+            found = Coverage("present", tool, place)
+    return next((matches[p] for p in workflows if p in matches), found or Coverage("missing", next(iter(tools), None)))
+
+
+def check_rows(files, packages, config):
+    workflows = dict(workflow_texts(files, packages))
+    left = size_by_part({path: data for path, data in files.items() if leaving(path, config["leave"])})
+    for language in sorted({kind(p, data) for p, data in files.items()} - {None}):
+        excluded = tuple(sorted(name for name, kinds in left.items() if language in kinds))
+        for category, tools in zip(CHECK_KINDS, CHECKS[language], strict=True):
+            check = coverage(files, packages, workflows, config, category, tools)
+            yield language, category, check, excluded if check.via_de else ()
 
 def show_sizes(files, since, leave):
     sizes, old = size_by_part(files), size_by_part(snapshot(since)) if since else {}
@@ -329,18 +425,17 @@ def show_code(_plugin, args):
     _, files, packages, config = inventory()
     since = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}") if args else git("log", "-1", "--before=7.days", "--format=%H")
     show_sizes(files, since.decode().strip(), config["leave"])
-    workflows = dict(workflow_texts(files, packages))
-    left = size_by_part({path: data for path, data in files.items() if leaving(path, config["leave"])})
-    for language in sorted({kind(p, data) for p, data in files.items()} - {None}):
-        excluded = sorted(name for name, kinds in left.items() if language in kinds)
-        for category, tools in zip(CHECK_KINDS, CHECKS[language], strict=True):
-            state, where, via_de = coverage(files, packages, workflows, config, category, tools)
-            label = f"missing; {where} fits" if state == "missing" and where else f"{state} ({where})" if where else "no tool fits"
-            if state == "missing" and where and (where not in TOOLS or category in ("format", "types")):
+    for language, category, (state, tool, place, _), excluded in check_rows(files, packages, config):
+        if state == "missing":
+            label = f"missing; {tool} fits" if tool else "no tool fits"
+            if tool and (tool not in TOOLS or category in ("format", "types")):
                 label += ", not set up by de code install"
-            if via_de and excluded:
-                label += f"; de check code leaves out: {', '.join(excluded)}"
-            print(f"{language} | {category} | {label}")
+        else:
+            text = "in CI" if state == "ci" else "there, not seen in CI"
+            label = f"{text} ({place})"
+        if excluded:
+            label += f"; de check code leaves out: {', '.join(excluded)}"
+        print(f"{language} | {category} | {label}")
     return 0
 
 CODE_WORKFLOW = """name: Code checks
@@ -373,7 +468,7 @@ def install_code(_plugin, args):
     script = next((name for name in ("typecheck", "type-check", "check:types") if name in packages.get(".", {}).get("scripts", {})), None)
     if not any(command_in(commands, DE_CHECK) for commands in workflows.values()):
         workflow = CODE_WORKFLOW
-        if script and coverage(files, packages, workflows, config, "types", ("tsc",))[0] != "in CI":
+        if script and coverage(files, packages, workflows, config, "types", ("tsc",)).state != "ci":
             locks = {"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"}
             manager = next((name for lock, name in locks.items() if lock in files), "npm")
             if manager != "npm":

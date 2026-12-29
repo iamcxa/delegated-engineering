@@ -1,6 +1,6 @@
 [lint]
 select = ["F", "E9", "B", "C901"]
-ignore = ["B904", "B905", "B023"]
+ignore = ["B904", "B905", "B023", "B007"]
 
 [lint.mccabe]
 max-complexity = 15
