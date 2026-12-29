@@ -101,7 +101,7 @@ def listing(identity, path):
 
 class Install(unittest.TestCase):
     def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, plugins=None,
-                   markets=None, home=None, claude=True, codex=False, cwd=None, max_file=None, lacks=()):
+                   markets=None, home=None, claude=True, codex=False, cwd=None, max_file=None, lacks=(), path=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
@@ -146,6 +146,8 @@ class Install(unittest.TestCase):
         env = {"PATH": str(bin_dir) if lacks else f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(home),
                "CRONTAB": str(home / "crontab"),
                "PLUGINS": str(work / "plugins.json"), "MARKETS": str(work / "markets.json")}
+        if path:
+            env["PATH"] = f"{path}:{env['PATH']}"
         self.env = env
         if ls is not None:
             (work / "ls.json").write_text(ls + "\n")
@@ -595,6 +597,31 @@ class Install(unittest.TestCase):
         run, _ = self.run_script(claude=False, codex=True, extra={"UPGRADE_ERROR": '"no network"'})
         self.assertEqual(run.returncode, 1)
         self.assertEqual(self.upgrades(), 1)
+
+    def suggested(self, run):
+        """The command inside the brackets of the closing request."""
+        (line,) = [l for l in run.stdout.splitlines() if l.startswith("Ask")]
+        return line.split("(")[1].split(")")[0]
+
+    def launcher(self, folder):
+        (folder / "blueprint").write_text("#!/bin/bash\n")
+        (folder / "blueprint").chmod(0o755)
+
+    def test_the_closing_request_names_blueprint_when_it_is_on_path(self):
+        folder = self.project()
+        self.launcher(folder)
+        run, _ = self.run_script(extra={"BLUEPRINT_BIN": str(folder)}, path=folder)
+        self.assertEqual(self.suggested(run).split(), ["blueprint", "--help"])
+
+    def test_off_path_the_closing_command_runs_as_printed(self):
+        folder = self.project() / "my bin"
+        folder.mkdir()
+        self.launcher(folder)
+        run, _ = self.run_script(extra={"BLUEPRINT_BIN": str(folder)})
+        command = self.suggested(run)
+        again = subprocess.run(["/bin/bash", "-c", command], env={"PATH": "/usr/bin:/bin"}, cwd="/",
+                               capture_output=True, text=True)
+        self.assertEqual(again.returncode, 0, again.stderr)
 
     def test_a_second_run_says_nothing_changed(self):
         home = self.shared_home()

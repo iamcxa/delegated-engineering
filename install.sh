@@ -368,8 +368,10 @@ finish() {
     exit 1
   fi
   if [ "$status" = 0 ]; then
+    local run=blueprint
+    command -v blueprint >/dev/null 2>&1 || run=$(printf '%q' "$(cd "${BLUEPRINT_BIN:-$HOME/.local/bin}" && pwd -P)/blueprint")
     echo "Next: start a new session in your project."
-    echo "Ask first: \"Use the blueprint command (blueprint --help) to cut <what you want built> into goals, bets and pieces.\""
+    echo "Ask first: \"Use the blueprint command ($run --help) to cut <what you want built> into goals, bets and pieces.\""
   fi
   exit "$status"
 }
