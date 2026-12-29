@@ -64,7 +64,9 @@ function canvasFiles(mapFile) {
   const record = join(home, 'canvas.pid')
   // The launcher ignores this argument; it tells this map's launcher from a process that took over a dead one's pid.
   const tag = basename(home)
-  const ps = (...args) => execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  // A sandbox may not let ps run at all, which says nothing about the process that was asked for.
+  let blind = false
+  const ps = (...args) => { try { return execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch (error) { blind ||= typeof error.status !== 'number'; throw error } }
   const recorded = (matches) => () => {
     try {
       const saved = JSON.parse(readFileSync(record, 'utf8'))
@@ -79,7 +81,7 @@ function canvasFiles(mapFile) {
     const vite = `${join(packageDir, 'node_modules', '.bin', 'vite')} dev`
     return !members.some((line) => line.includes('server/map-canvas.mjs')) && members.some((line) => line.includes('server/canvas-server.ts') || line.includes(vite))
   })
-  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned }
+  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned, blind: () => blind }
 }
 
 const COMMANDS = {
@@ -554,10 +556,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   let flags
   let map
   const named = () => mapFile === undefined ? {} : { [MAP_HEADER]: mapName(mapFile) }
+  const again = () => `${tool} ${argv.map(quote).join(' ')}`
   const call = async (service, action, body) => {
     const result = await post(service, action, body, named())
+    // Only this question comes before anything is written; what a later one means is for its command to say.
     // Nothing on disk settles it either: only a canvas that start started leaves a record of its process.
-    if (result.blocked) throw new Refusal(`This shell may not connect to ${new URL(service).host} (${result.blocked}: a sandbox without network access), so it cannot tell whether a canvas has this map open. Nothing was written. Run the command in next with network access allowed: ask for approval of that one command, or start Codex with -c sandbox_workspace_write.network_access=true. Do not write the map file another way: a running canvas would lose or overwrite it.`, `${tool} ${argv.map(quote).join(' ')}`, 1, { cause: result.blocked })
+    if (result.blocked && action === 'identity') throw new Refusal(`This shell may not connect to ${new URL(service).host} (${result.blocked}: a sandbox without network access), so it cannot tell whether a canvas has this map open. Nothing was written. Run the command in next with network access allowed: ask for approval of that one command, or start Codex with -c sandbox_workspace_write.network_access=true. Do not write the map file another way: a running canvas would lose or overwrite it.`, again(), 1, { cause: result.blocked })
     return result
   }
   function serviceUrl() {
@@ -659,8 +663,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const { base } = serviceOf()
     const files = canvasFiles(mapFile)
     const canvas = files.running()
-    if (canvas) await endLauncher(canvas.pid)
     const left = canvas ? undefined : files.orphaned()
+    if (files.blind()) throw new Refusal('This shell may not run ps, so it cannot tell whether the canvas that start started is still running. Nothing was stopped, and its record was kept. Run the command in next outside the sandbox.', again())
+    if (canvas) await endLauncher(canvas.pid)
     if (left) await endGroup(left.pid)
     rmSync(files.record, { force: true })
     const ended = Boolean(canvas ?? left)
