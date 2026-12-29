@@ -3,36 +3,38 @@ import { post } from './looking'
 import { MapButton, MapPanel, MapPanelHeader, MapTextArea, useMapT } from './ProductMapUI'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
 
-// What a question is about; `key` tells two apart.
-export type About = { key: string; what: string; kind: string; name: string; where: string; rows: { name: string; says?: ReactNode }[] }
-// With what the page said of itself then, as `selected` tells it.
-type Then = About & { look: unknown }
+// What a question is about: what is selected (`key`, empty for the whole screen) on which board.
+export type About = { board: string; key: string; what: string; kind: string; name: string; where: string; rows: { name: string; says?: ReactNode }[] }
+// With what the page said of itself then, as `selected` tells it, and the map it had loaded.
+type Then = About & { look: unknown; map?: string }
 // Who gets it, or why nobody does.
 type Whom = { id?: string; name?: string; busy?: boolean; link?: string; why?: string; command?: string }
 type Asked = { words: string; about: Then; to: string }
+// Words stay with the thing they were begun on, as it was then. `failed`: why they came back.
+type Draft = { words: string; about?: Then; failed?: Whom }
+const same = (one?: About, other?: About) => one?.board === other?.board && one?.key === other?.key
 // As long as the line of .map-toast-countdown runs.
 const HOLD = 5000
 
 // A question on its way to the main first officer. It lives in this page only, and is gone with it.
-export function useAsking(about: () => About, look: () => unknown) {
- const now = (): Then => ({ ...about(), look: look() })
+export function useAsking(about: () => About, look: () => unknown, map?: string) {
+ const now = (): Then => ({ ...about(), look: look(), map })
  const [open, setOpen] = useState(false)
- const [words, setWords] = useState('')
- // Words stay with the thing they were begun on, as it was then.
- const [kept, setKept] = useState<Then>()
+ // `aside`: words that came back while he had begun on something else.
+ const [{ draft, aside }, setText] = useState<{ draft: Draft; aside: Draft[] }>({ draft: { words: '' }, aside: [] })
+ const { words, about: kept, failed } = draft, setDraft = (draft: Draft) => setText(({ aside }) => ({ draft, aside }))
  const [whom, setWhom] = useState<Whom>()
  const [held, setHeld] = useState<Asked>()
  const [sending, setSending] = useState<Asked>()
  const [told, setTold] = useState<Asked & Whom>()
- const [failed, setFailed] = useState<Whom>()
  const waiting = useRef<{ asked: Asked; timer: number }>(undefined)
 
  const find = useCallback(async () => {
   try {
-   const response = await post('asks', {})
-   setWhom(response.ok ? await response.json() : { why: response.status === 404 ? 'older' : 'no-service' })
+   const response = await post('asks', {}, { map })
+   setWhom(response.ok ? await response.json() : { why: response.status === 404 ? 'older' : response.status === 409 ? 'other-map' : 'no-service' })
   } catch { setWhom({ why: 'no-service' }) }
- }, [])
+ }, [map])
  useEffect(() => {
   if (!open) return
   void find()
@@ -41,9 +43,9 @@ export function useAsking(about: () => About, look: () => unknown) {
  }, [open, find])
 
  const back = ({ words, about }: Asked, failed?: Whom) => {
-  setWords(more => [words, more].filter(text => text.trim()).join('\n'))
-  setKept(about)
-  setFailed(failed)
+  setText(({ draft, aside }) => draft.words.trim() && !same(draft.about, about)
+   ? { draft, aside: [...aside, { words, about, failed }] }
+   : { draft: { words: [words, draft.words].filter(text => text.trim()).join('\n'), about, failed }, aside })
   setOpen(true)
  }
  const deliver = async (asked: Asked) => {
@@ -51,18 +53,18 @@ export function useAsking(about: () => About, look: () => unknown) {
   setSending(asked)
   let answer: Whom
   try {
-   const response = await post('ask', { to: asked.to, question: asked.words, look: asked.about.look })
-   answer = response.ok ? await response.json() : { why: 'not-sent' }
+   const response = await post('ask', { to: asked.to, question: asked.words, look: asked.about.look }, { map: asked.about.map })
+   // An answer of 500 and more says nothing about what happened before it.
+   answer = response.ok ? await response.json() : { why: response.status === 409 ? 'other-map' : response.status < 500 ? 'not-sent' : 'unsure' }
   } catch { answer = { why: 'unsure' } }
   setHeld(current => current === asked ? undefined : current)
   if (answer.why) { back(asked, answer); void find() } else setTold({ ...asked, ...answer })
  }
  const send = () => {
-  if (!words.trim() || !whom?.id) return
-  if (waiting.current) { window.clearTimeout(waiting.current.timer); void deliver(waiting.current.asked) }
-  const here = now(), asked = { words: words.trim(), about: kept && kept.key !== here.key ? kept : here, to: whom.id }
+  if (!words.trim() || !whom?.id || held) return
+  const here = now(), asked = { words: words.trim(), about: kept && !same(kept, here) ? kept : here, to: whom.id }
   waiting.current = { asked, timer: window.setTimeout(() => void deliver(asked), HOLD) }
-  setHeld(asked); setTold(undefined); setFailed(undefined); setWords(''); setKept(undefined)
+  setHeld(asked); setTold(undefined); setDraft({ words: '' })
  }
  const takeBack = () => {
   if (!waiting.current) return
@@ -79,19 +81,28 @@ export function useAsking(about: () => About, look: () => unknown) {
    const { asked: { to, words, about }, timer } = waiting.current
    window.clearTimeout(timer)
    waiting.current = undefined
-   void post('ask', { to, question: words, look: about.look }, true).catch(() => {})
+   setHeld(undefined)
+   void post('ask', { to, question: words, look: about.look }, { map: about.map, keepalive: true }).catch(() => {})
   }
   window.addEventListener('pagehide', leave)
   return () => { window.removeEventListener('pagehide', leave); leave() }
  }, [])
+ // It can be taken back only while it waits here.
+ const waits = held !== sending, unsent = Boolean(words.trim() || aside.length || held && waits)
+ useEffect(() => {
+  if (!unsent) return
+  const stay = (event: BeforeUnloadEvent) => event.preventDefault()
+  window.addEventListener('beforeunload', stay)
+  return () => window.removeEventListener('beforeunload', stay)
+ }, [unsent])
  return {
-  open, words, kept, whom, held, told, failed, send, takeBack,
-  // It can be taken back only while it waits here.
-  waits: held !== sending,
-  write: (text: string) => { setWords(text); if (!text.trim()) setKept(undefined); else if (!kept) setKept(now()) },
-  move: () => setKept(now()),
+  open, words, kept, aside, whom, held, told, failed, waits, send, takeBack,
+  write: (text: string) => setDraft(text.trim() ? { ...draft, words: text, about: kept ?? now() } : { words: text }),
+  move: () => setDraft({ ...draft, about: now() }),
+  // What stands in the box changes places with it.
+  resume: (at: number) => setText(({ draft, aside }) => ({ draft: aside[at], aside: aside.flatMap((one, n) => n !== at ? [one] : draft.words.trim() ? [draft] : []) })),
   show: () => setOpen(true),
-  close: () => { setOpen(false); setTold(undefined); setFailed(undefined) },
+  close: () => { setOpen(false); setTold(undefined); setDraft({ ...draft, failed: undefined }) },
  }
 }
 type Asking = ReturnType<typeof useAsking>
@@ -107,9 +118,10 @@ export function HeldQuestion({ asking: { held, waits, takeBack } }: { asking: As
 }
 
 export function AskPanel({ asking, about, onClose }: { asking: Asking; about: About; onClose: () => void }) {
- const mt = useMapT(), box = useRef<HTMLTextAreaElement>(null), { words, kept, whom, held, told, failed } = asking
- const subject = kept ?? about, other = kept && kept.key !== about.key, sent = told?.about.key === subject.key ? told : undefined
+ const mt = useMapT(), box = useRef<HTMLTextAreaElement>(null), { words, kept, aside, whom, held, told, failed } = asking
+ const subject = kept ?? about, other = kept && !same(kept, about), sent = same(told?.about, subject) ? told : undefined
  const why = ({ why, command }: Whom) => <>{mt(`ask.why.${why}` as LabelKey)}{command && <code>{command}</code>}</>
+ const failure = (failed: Whom) => <><b>{mt(failed.why === 'unsure' ? 'ask.unsure' : 'ask.failed')}</b> {why(failed)}</>
  useEffect(() => { box.current?.focus() }, [])
  return <MapPanel aria-label={mt('ask.about', { what: subject.what })} className="product-map-detail product-map-ask" data-testid="product-map.ask-panel" onKeyDown={event => {
   if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); onClose() }
@@ -125,10 +137,14 @@ export function AskPanel({ asking, about, onClose }: { asking: Asking; about: Ab
    <p className="ask-quiet">{mt('ask.yours', { words: sent.words })}</p>
    {sent.link && <a className="tt-link" href={sent.link}>{mt('ask.open')}</a>}
   </div>}
-  {failed && <p role="alert" data-testid="product-map.ask-failed"><b>{mt('ask.failed')}</b> {why(failed)}</p>}
+  {failed && <p role="alert" data-testid="product-map.ask-failed">{failure(failed)}</p>}
+  {aside.map((one, at) => <div key={at} className="ask-other" data-testid="product-map.ask-aside">
+   <div>{one.failed && <p role="alert">{failure(one.failed)}</p>}<p className="ask-quiet">{mt('ask.aside', { name: one.about!.name, words: one.words })}</p></div>
+   <MapButton size="sm" icon="undo" data-testid="product-map.ask-resume" onClick={() => asking.resume(at)}>{mt('ask.resume')}</MapButton>
+  </div>)}
   {whom?.why && !failed && <p role="alert" data-testid="product-map.ask-nobody">{why(whom)}</p>}
   {whom?.name && !sent && !held && <p data-testid="product-map.ask-whom">{mt('ask.whom', { name: whom.name })}</p>}
-  {other && <div className="ask-other"><span>{mt('ask.now', { name: about.name })}</span><MapButton size="sm" data-testid="product-map.ask-move" onClick={asking.move}>{mt('ask.move', { what: about.what })}</MapButton></div>}
+  {other && <div className="ask-other"><span>{mt(about.rows.length ? 'ask.now' : 'ask.here', { name: about.name })}</span><MapButton size="sm" data-testid="product-map.ask-move" onClick={asking.move}>{mt('ask.move', { what: about.what })}</MapButton></div>}
   {(whom?.id || words) && <form onSubmit={event => { event.preventDefault(); asking.send() }}>
    <details><summary>{mt('ask.along', { what: subject.what })}</summary>
     <p>{subject.rows.map(({ name }) => name).join(mt('path.listSep')) || subject.name}</p>
@@ -138,7 +154,7 @@ export function AskPanel({ asking, about, onClose }: { asking: Asking; about: Ab
    <MapTextArea ref={box} rows={3} maxLength={8000} value={words} aria-label={mt('ask.about', { what: subject.what })} placeholder={mt('ask.write', { what: subject.what })} data-testid="product-map.ask-words"
     onChange={event => asking.write(event.currentTarget.value)}
     onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); asking.send() } }} />
-   <MapButton type="submit" variant="primary" icon="send" disabled={!words.trim() || !whom?.id} data-testid="product-map.ask-send">{mt(words.trim() ? 'ask.send' : 'ask.first')}</MapButton>
+   <MapButton type="submit" variant="primary" icon="send" disabled={!words.trim() || !whom?.id || Boolean(held)} data-testid="product-map.ask-send">{mt(held ? 'ask.wait' : words.trim() ? 'ask.send' : 'ask.first')}</MapButton>
   </form>}
  </MapPanel>
 }

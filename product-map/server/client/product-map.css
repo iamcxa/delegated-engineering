@@ -994,3 +994,5 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .ask-held p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
 .ask-held > div, .ask-other { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ask-other { margin-top: 16px; padding: 8px 10px; border: 1px dashed var(--ia-muted); border-radius: 8px; }
+.ask-other > button { flex: none; }
+.ask-other p { margin: 0; }

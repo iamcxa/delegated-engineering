@@ -139,11 +139,12 @@ function waitForProjection(editor: Editor, isVisible: () => boolean, timeoutMess
  })
 }
 
-export function ProductMapBoard({ editor, switching, loadError, reload, bindRoomGuard }: {
+export function ProductMapBoard({ editor, switching, loadError, reload, map, bindRoomGuard }: {
  editor: Editor
  switching: boolean
  loadError: string
  reload: () => void
+ map?: string
  bindRoomGuard: (guard: (() => Promise<boolean>) | null) => void
 }) {
  const userLocale = useValue('product map locale', () => normalizeLocale(editor.user.getUserPreferences().locale), [editor])
@@ -1538,15 +1539,15 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    const shape = editor.getShape(id), card = projectedNoteMeta(shape)?.card
    return !shape ? [] : card ? [{ name: names(card), kind: kindOf(card), says: <CardSays says={says[card]} locale={userLocale} /> }] : [{ name: wordsOf(editor, shape) || mt('ask.wordless'), kind: '' }]
   })
-  const n = rows.length, kinds = new Set(rows.map(({ kind }) => kind)), kind = kinds.size === 1 ? rows[0].kind : undefined
+  const n = rows.length, boards = path.map(cardOfPage).filter(id => id !== star).map(names), kinds = new Set(rows.map(({ kind }) => kind)), kind = kinds.size === 1 ? rows[0].kind : undefined
   const what = !n ? mt('ask.screen') : kind === '' ? mt('ask.drawing') : n > 1 ? mt('ask.several', { n, kind: kind ?? '' }) : mt('ask.one', { kind: kind! })
   return {
-   key: chosen.join(), what, rows,
-   kind: !n ? mt('type.boardFallback') : kind || mt(kind === '' ? 'ask.yourDrawing' : 'ask.yourPick'), name: n === 1 ? rows[0].name : what,
-   where: path.map(cardOfPage).filter(id => id !== star).map(names).join(' › '),
+   board: path.at(-1)!, key: chosen.join(), what, rows,
+   kind: !n ? mt('type.boardFallback') : kind || mt(kind === '' ? 'ask.yourDrawing' : 'ask.yourPick'), name: n === 1 ? rows[0].name : n ? what : boards.at(-1) ?? what,
+   where: boards.join(' › '),
   }
  }
- const asking = useAsking(about, report)
+ const asking = useAsking(about, report, map)
  useEffect(() => { if (view !== 'board' || detail) asking.close() }, [view, detail])
  const openAsk = () => {
   if (detailDirtyRef.current) { setPendingSwitch({ run: () => { closeDetail(); asking.show() } }); return }

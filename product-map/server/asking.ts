@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { dirname, sep } from 'node:path'
+import { dirname } from 'node:path'
 import { inAgentShell, load, printed, quote, standing } from '../cli/blueprint.mjs'
 
 type Ran = { missing?: boolean; exit?: number | null; out: string }
@@ -16,24 +16,27 @@ const paseo = (args: string[], words = '') => new Promise<Ran>(done => {
  child.stdin.end(words)
 })
 
-const repository = (folder: string) => new Promise<string | undefined>(done => execFile('git', ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'], (error, out) => done(error ? undefined : realpathSync(out.trim()))))
+// The repositories a folder lies in, the nearest first, each by the common Git folder that all its checkouts share. The records of a project, its map among them, may be a repository of their own inside it.
+async function repositories(folder: string): Promise<string[]> {
+ const [common, top] = await new Promise<string[]>(done => execFile('git', ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], (error, out) => done(error ? [] : out.trim().split('\n'))))
+ return !top ? [] : [realpathSync(common), ...dirname(top) === top ? [] : await repositories(dirname(top))]
+}
 
 const command = (file: string) => `blueprint --map ${quote(file)}`
 
 // Who gets a question asked on this map: the main first officer of the project the map lies in, and only where that has none the one main first officer on this computer. Of several, none.
 export async function whoAnswers(file: string) {
- // Without the mark of an agent a message reads as typed by the person, so a service that an agent started sends none.
- if (inAgentShell()) return { why: 'agent-started', command: `${command(file)} stop && ${command(file)} start` }
- const [listed, daemon] = await Promise.all([paseo(['ls', '--global', '--label', 'seat=main-fo']), paseo(['daemon', 'status'])])
+ // A message from here reads as typed by the person, so only a service that `blueprint start` started in their own terminal sends one.
+ if (process.env.BLUEPRINT_OWN_TERMINAL !== '1' || inAgentShell()) return { why: 'not-yours', command: `${command(file)} stop && ${command(file)} start` }
+ const list = (...more: string[]) => paseo(['ls', '--global', '--label', 'seat=main-fo', ...more])
+ // An older Paseo does not know this flag and stops.
+ const [listed, daemon] = await Promise.all([list('--background').then(all => all.exit ? list() : all), paseo(['daemon', 'status'])])
  if (listed.missing) return { why: 'no-paseo' }
  if (listed.exit !== 0) return { why: 'paseo-off' }
- const agents: { id: string; name: string; status: string; cwd: string }[] = JSON.parse(listed.out), mapIn = await repository(dirname(file))
- const near = await Promise.all(agents.map(async ({ cwd }) => {
-  const own = await repository(cwd)
-  // The records of a project, its map among them, may be a repository of their own inside it.
-  return own !== undefined && (own === mapIn || file.startsWith(dirname(own) + sep))
- }))
- const own = agents.filter((_, at) => near[at]), asked = own.length ? own : agents
+ const agents: { id: string; name: string; status: string; cwd: string }[] = JSON.parse(listed.out)
+ const [mapIn, ...theirs] = await Promise.all([dirname(file), ...agents.map(({ cwd }) => cwd)].map(repositories))
+ const project = mapIn.find(one => theirs.some(all => all.includes(one)))
+ const own = agents.filter((_, at) => project && theirs[at].includes(project)), asked = own.length ? own : agents
  if (asked.length !== 1) return { why: asked.length ? 'several' : 'nobody' }
  const [{ id, name, status }] = asked
  let server: string | undefined
@@ -68,7 +71,7 @@ export async function ask(file: string, { to, look, question }: { to?: unknown; 
  if (whom.id !== to) return { why: 'other' }
  if (typeof question !== 'string' || !question.trim()) return { why: 'not-sent' }
  // It waits for the end of a running turn: to join one can stop it, where the agent takes no words while it works.
- const { missing, exit } = await paseo(['send', whom.id, '--behavior', 'queue', '--no-wait', '--prompt-file', '/dev/stdin'], messageOf(file, look, question))
- // Stopped after 20 seconds: Paseo may have it all the same.
- return missing ? { why: 'no-paseo' } : exit === null ? { why: 'unsure' } : exit !== 0 ? { why: 'not-sent' } : whom
+ const { missing, exit, out } = await paseo(['send', whom.id, '--behavior', 'queue', '--no-wait', '--prompt-file', '/dev/stdin'], messageOf(file, look, question))
+ // Of its failures only this one says that Paseo never had it; after the others, and when it was stopped after 20 seconds, it may have it all the same.
+ return missing ? { why: 'no-paseo' } : exit === 0 ? whom : { why: out.includes('"DAEMON_UNREACHABLE"') ? 'paseo-off' : 'unsure' }
 }

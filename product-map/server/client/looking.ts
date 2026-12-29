@@ -106,8 +106,9 @@ export function lookOf(editor: Editor, open: Open, cards: Card[]) {
  }
 }
 
-export function post(action: string, body: unknown, keepalive = false) {
- return fetch('/product-map-api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive })
+// `map`: the one this page has loaded. A service that holds another refuses.
+export function post(action: string, body: unknown, { map, keepalive }: { map?: string; keepalive?: boolean } = {}) {
+ return fetch('/product-map-api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(map && { 'x-blueprint-map': map }) }, body: JSON.stringify(body), keepalive })
 }
 
 // Tells the service what he has open and selected, and when he last touched this page, so that an agent can ask what "this" is. The service keeps it in memory.

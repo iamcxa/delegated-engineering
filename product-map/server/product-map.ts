@@ -126,6 +126,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    const refused = () => response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
    // Only the page itself says what is on it: these words go to an agent.
    if (!here(request) || (!page && !['looks', 'picture'].includes(action))) return refused()
+   // The page names the map it has loaded: what it shows may be of another one than this service holds by now.
+   if (['asks', 'ask'].includes(action) && !request.headers[MAP_HEADER]) return response.code(409).send({ code: 'other-map', messageCode: 'unavailable', error: 'The page does not say which map it has loaded.' })
    if (action === 'asks') return whoAnswers(file)
    if (action === 'ask') return ask(file, JSON.parse(String(request.body)))
    const said = request.body ? JSON.parse(String(request.body)) : {}, canvas = await host.openRoom(room)
@@ -356,7 +358,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     }
     return prepareDoc('PATCH', { put, remove })
    })
-   return { card: card?.id, text: card?.text, revision: card ? revisionOf(card) : undefined }
+   return { card: card?.id, text: card?.text, revision: card ? revisionOf(card) : undefined, ...(action === 'load' && { map: mapName(file) }) }
   }, { timeoutMs: 5000 }))
   if (action !== 'goals') queue = run.catch(() => {})
   try {

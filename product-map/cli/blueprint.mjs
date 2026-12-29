@@ -620,7 +620,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
           throw new Refusal(`Port ${env.JOURNEY_CANVAS_PORT}, for the page, is in use by something else. Put JOURNEY_CANVAS_PORT=<port> before the command.`, cmd('start'))
         }
         const log = openSync(files.log, 'w')
-        child = spawn(process.execPath, ['server/map-canvas.mjs', files.tag], { cwd: packageDir, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', log, log] })
+        child = spawn(process.execPath, ['server/map-canvas.mjs', files.tag], { cwd: packageDir, env: { ...process.env, ...env, BLUEPRINT_OWN_TERMINAL: personAtTerminal() ? '1' : '' }, detached: true, stdio: ['ignore', log, log] })
         closeSync(log)
         child.unref()
         canvas = { pid: child.pid, service: base, page }
