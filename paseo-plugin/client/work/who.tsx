@@ -31,7 +31,7 @@ export function Way({
       onPress={onPress}
       hover={colors.surface2}
       style={{
-        ...({ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, maxWidth: '100%' } as const),
+        ...({ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, flexShrink: 1 } as const),
         ...{ marginHorizontal: -6, marginVertical: -2, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
       }}
     >
