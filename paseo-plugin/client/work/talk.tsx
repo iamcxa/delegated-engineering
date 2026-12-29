@@ -16,6 +16,7 @@ import { NotSaved, OwnBox } from './writing.tsx';
 
 const far: Partial<Record<FollowUp['state'], Word>> = {
   held: 'farSending',
+  sending: 'onItsWay',
   waiting: 'farWaiting',
   unseen: 'farUnseen',
   unsure: 'farUnseen',
@@ -100,6 +101,7 @@ function Far({ row, talk }: { row: FollowUp; talk: Said }) {
       />
     );
   }
+  if (row.state === 'sending') return <Told text={say('onItsWay')} />;
   if (row.state === 'waiting') return <Told text={say('waitsForReply', { name: talk.name })} />;
   const move = nextMove(row);
   if (move === 'again') {
@@ -178,6 +180,7 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
   const { of, boxOf, lostOf, unsavedOf, askingOf } = useFollowing();
   const { key, name } = talk;
   const last = of(key).at(-1);
+  const waits = last?.state === 'waiting' ? 'goOnWait' : 'goOnHint';
   // Taking the last one back puts its words into this box, so nothing else may stand there.
   const shut = !!askingOf(key) || last?.state === 'held';
   return (
@@ -192,7 +195,7 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
         box={shut ? { value: '' } : boxOf(key)}
         testID="work-go-on-words"
         label={say('goOn')}
-        hint={say(shut ? 'goOnOut' : last?.state === 'waiting' ? 'goOnWait' : 'goOnHint', { name })}
+        hint={say(shut || last?.state === 'sending' ? 'goOnOut' : waits, { name })}
         focus={write}
         editable={!shut}
       />
@@ -209,7 +212,7 @@ function Send({ talk }: { talk: Said }) {
   const text = draftOf(key);
   const empty = !text.trim();
   const last = of(key).at(-1);
-  const out = !!askingOf(key) || last?.state === 'held';
+  const out = !!askingOf(key) || last?.state === 'held' || last?.state === 'sending';
   const why = out ? 'cannotSendOut' : !nextMove(last) ? 'cannotSendTalk' : empty && 'cannotSendEmpty';
   return (
     <IconButton

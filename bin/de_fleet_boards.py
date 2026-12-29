@@ -195,6 +195,7 @@ class Told:
         known = (things or {}).get(event.get("id"), {})
         if thing == "question" and known.get("run") is not run:
             known = {}  # asked in an earlier run, whose steps had the same numbers
+        elsewhere = thing == "question" and verb != "ask" and not known
         about = event if thing == "ticket" else {**known, **event}
         about = about.get("id" if thing == "ticket" else "ticket")
         if kind == "run.finish":
@@ -220,6 +221,8 @@ class Told:
             else:
                 known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
                 known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
+        if elsewhere:
+            return
         # Only now: a line that was refused above is no sign of life.
         run.last = event["ts"]
         if about and event.get("by"):  # what nobody signs is an alarm, not a word about the work

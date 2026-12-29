@@ -250,6 +250,14 @@ class FleetProgress(unittest.TestCase):
         steps = {s["id"]: s["updated"] for s in [s for p in rows["purposes"] for s in p["steps"]] + rows["tickets"]}
         self.assertEqual(steps, {"T01": ago(190), "T02": ago(190)})
 
+    def test_who_answers_a_question_of_an_earlier_run_has_no_part_in_this_one(self):
+        self.agents({"id": AGENT, "status": "idle"},
+                    {"id": WORKER, "status": "running", "createdAt": ago(100), "labels": {"paseo.parent-agent-id": HELPER, "ticket": "T01"}})
+        self.board(event("run.start", 900, title="paint"), event("question.ask", 880, by=HELPER, id="Q1", question="Which red?"),
+                   event("run.start", 200, title="paint"), ticket("T01", 190, status="working"), event("question.answer", 5, by=HELPER, id="Q1", words="dark"))
+        self.assertEqual(self.since(), {"T01": ("stuck", ago(190))})
+        self.assertEqual([p["last"] for p in self.boards()["purposes"]], [ago(190)])
+
     def test_only_an_agent_that_has_the_step_keeps_it_running(self):
         steps = [ticket(name, 300, status="working", source="docs/notes/%s.md" % name) for name in ("T01", "T02")]
         label = {"paseo.parent-agent-id": AGENT, "ticket": "T01"}

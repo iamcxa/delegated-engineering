@@ -3,7 +3,7 @@ import type { FollowUp } from '../../shared/follow-up.ts';
 // What he can do after his last follow-up: go on, send that one again, or only take his words along, because the agent
 // is gone. Nothing while it is on its way.
 export function nextMove(last?: Pick<FollowUp, 'state'>) {
-  if (last?.state === 'held' || last?.state === 'waiting') return undefined;
+  if (last && ['held', 'sending', 'waiting'].includes(last.state)) return undefined;
   if (last?.state === 'failed') return 'again';
   return last?.state === 'gone' ? 'copy' : 'goOn';
 }

@@ -17,9 +17,20 @@ export const followed = z.object({
 });
 export type Followed = z.infer<typeof followed>;
 
-// How far one is. `waiting`: the agent is at work. `unseen`: its turn is over and no entry is his with certainty.
-// `chat`: the agent noted his words and no answer. `unsure`: the host stopped or lost the line while it went out.
-export const followStates = ['held', 'waiting', 'unseen', 'unsure', 'answered', 'chat', 'failed', 'gone'] as const;
+// How far one is. `sending`: it is being handed over, so nobody has it for certain. `waiting`: the agent is at work.
+// `unseen`: its turn is over and no entry is his with certainty. `chat`: the agent noted his words and no answer.
+// `unsure`: the host stopped or lost the line while it went out.
+export const followStates = [
+  'held',
+  'sending',
+  'waiting',
+  'unseen',
+  'unsure',
+  'answered',
+  'chat',
+  'failed',
+  'gone',
+] as const;
 export const followUp = z.object({
   id: z.string(),
   key: z.string(),

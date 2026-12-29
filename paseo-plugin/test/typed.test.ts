@@ -213,7 +213,10 @@ async function popUpOf(
     },
     './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, besideOf: nothing, useTurnTo: nothing },
     './rows.tsx': { Small: 'Small', Folded: nothing },
-    './acts.tsx': { CopyButton: 'Copy', IconButton: 'IconButton' },
+    './acts.tsx': {
+      CopyButton: ({ testID, does }: { testID: string; does: string }) => [testID, does],
+      IconButton: 'IconButton',
+    },
     './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
     ...{ './options.tsx': { Options: nothing }, './grounds.tsx': { Grounds: nothing, StepFact: nothing } },
     ...{ './earlier.tsx': { Earlier: nothing } },
@@ -262,6 +265,14 @@ test('where nobody knows whether his words arrived, the pop-up says so and lets 
     for (const part of ['sent', 'work-send', 'work-own-words', 'work-hand']) assert.ok(!shown.includes(part), part);
   }
   assert.ok((await popUpOf('WaitingView', question(), sentHere('sent'))).includes('sent'));
+});
+
+test('what copies an answer calls it an answer, since a chosen option is not what he wrote', async () => {
+  const chosen = { said: 'Dark', choice: 'A' };
+  for (const given of [sentHere('sent', { ...chosen, unsure: true }), sentHere('gone', chosen)]) {
+    const copies = (await popUpOf('WaitingView', question(), given)).filter(part => part.startsWith('copy'));
+    assert.deepEqual(copies, ['copyAnswer'], given.state);
+  }
 });
 
 test('what did not arrive is called another answer where one that did, or may be taken back, stands above it', async () => {
@@ -604,6 +615,8 @@ test("the words of a talk's icons claim no more of his last one than is so", asy
   assert.deepEqual(await wordsOf({ state: 'gone', said }), ['copyWritten']);
   assert.deepEqual(await wordsOf({ state: 'held', said }), ['cannotSendOut']);
   assert.deepEqual(await wordsOf(undefined, { state: 'asking', said }), ['cannotSendOut']);
+  assert.deepEqual(await wordsOf({ state: 'sending', said }), ['cannotSendOut']);
+  assert.ok((await talkWith({ state: 'sending', said })).includes('onItsWay'));
   assert.deepEqual(await wordsOf({ state: 'waiting', said }), ['cannotSendTalk']);
   assert.deepEqual(await wordsOf({ state: 'answered', said }), ['sendTalkDoes']);
 });

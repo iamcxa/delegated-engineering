@@ -49,7 +49,7 @@ function Status({ text, loud, children }: { text: string; loud?: boolean; childr
 }
 
 function Copy({ text }: { text: string }) {
-  return <CopyButton testID="work-copy" side="above" text={text} does="copyWritten" />;
+  return <CopyButton testID="work-copy" side="above" text={text} does="copyAnswer" />;
 }
 
 const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\n');
