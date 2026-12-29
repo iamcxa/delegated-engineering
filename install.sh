@@ -6,6 +6,8 @@
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 set -euo pipefail
 
+# Nothing runs until the last line calls main, so a download that is cut off does nothing.
+main() {
 repo=iamcxa/delegated-engineering
 panel=watcher-activity
 
@@ -24,6 +26,12 @@ esac
 plugin="delegated-engineering@$marketplace"
 source_ref=${DE_REF:-$channel_ref}
 
+if ! curl -fsSL "https://raw.githubusercontent.com/$repo/$source_ref/.claude-plugin/marketplace.json" 2>/dev/null |
+  python3 -I -c 'import json, sys; sys.exit(json.load(sys.stdin).get("name") != sys.argv[1])' "$marketplace" 2>/dev/null; then
+  echo "Nothing was changed: the marketplace file of $repo at $source_ref could not be read or does not name $marketplace." >&2
+  exit 1
+fi
+
 timer_label=com.iamcxa.delegated-engineering.edge-update
 timer_tag=de-edge-update-timer
 uid=$(id -u)
@@ -36,17 +44,32 @@ case "$(uname -s)" in
   *) timer_log= ;;
 esac
 timer_job() {
-  python3 -I - "$1" "$2" <<'PY'
-import shlex, sys
-claude, path = sys.argv[1:]
+  python3 -I - "$1" "$2" "${CLAUDE_CONFIG_DIR:-}" <<'PY'
+import os, shlex, sys
+claude, path, config = sys.argv[1:]
 q = shlex.quote
 print("; ".join([
     f"export PATH={q(path)}",
+    *([f"export CLAUDE_CONFIG_DIR={q(os.path.abspath(config))}"] if config else []),
     'echo "edge update $(date)"',
     f"{q(claude)} plugin marketplace update de-edge 2>&1",
     f"{q(claude)} plugin update delegated-engineering@de-edge --scope user 2>&1",
 ]))
 PY
+}
+# Sets `current` to the crontab. Only a user with no crontab reads as empty; any other failed read must not be written over.
+read_crontab() {
+  local errors
+  errors=$(mktemp)
+  if current=$(crontab -l 2>"$errors"); then :
+  elif grep -q "no crontab for" "$errors"; then current=
+  else
+    cat "$errors" >&2
+    rm -f "$errors"
+    echo "The crontab could not be read, so the update timer was not changed." >&2
+    return 1
+  fi
+  rm -f "$errors"
 }
 timer_install() {
   local job line
@@ -77,7 +100,7 @@ if "%" in text:
 print(text)
 PY
 )
-      current=$({ crontab -l 2>/dev/null || true; })
+      read_crontab
       { grep -v -F "$timer_tag" <<< "$current" || true; printf '%s\n' "$line"; } | crontab -
       echo "Edge update timer: hourly, log $timer_log"
       echo "To remove the timer by hand: crontab -l | grep -v -F $timer_tag | crontab -"
@@ -95,7 +118,8 @@ timer_remove() {
       fi
       ;;
     Linux)
-      current=$({ crontab -l 2>/dev/null || true; })
+      command -v crontab >/dev/null 2>&1 || return 0
+      read_crontab
       if grep -q -F "$timer_tag" <<< "$current"; then
         { grep -v -F "$timer_tag" <<< "$current" || true; } | crontab -
         echo "Removed the edge update timer."
@@ -135,6 +159,17 @@ entry = next((e for e in json.load(sys.stdin) if e.get("name") == sys.argv[1]), 
 print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("ref") or ""))
 ' "$marketplace")
 if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
+  project_installs=$(claude plugin list --json | python3 -I -c '
+import json, shlex, sys
+for e in json.load(sys.stdin):
+    if e.get("id") == sys.argv[1] and e.get("scope") in ("project", "local"):
+        print("  cd " + shlex.quote(e.get("projectPath", "?")) + " && claude plugin uninstall " + sys.argv[1] + " --scope " + e["scope"])
+' "$plugin")
+  if [ -n "$project_installs" ]; then
+    echo "Claude Code was left as it is: reaching $source_ref replaces the marketplace $marketplace, which would remove these project installs. Run each line, run this installer again, then install the plugin in the project again:" >&2
+    printf '%s\n' "$project_installs" >&2
+    return 1
+  fi
   claude plugin marketplace remove "$marketplace"
   changed=1
   printf 'Removed marketplace %s. Reinstall its project-scope plugins and reapply saved plugin options.\n' "$marketplace"
@@ -143,8 +178,9 @@ claude plugin marketplace add "$repo#$source_ref"
 if [ "$marketplace" = de-edge ]; then
   # Claude Code has no command for auto-update; it reads autoUpdate on the entry in user settings.
   python3 -I - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$marketplace" <<'PY'
-import json, sys
+import json, os, shutil, sys, tempfile
 path, name = sys.argv[1:]
+path = os.path.realpath(path)
 try:
     with open(path) as f:
         settings = json.load(f)
@@ -154,9 +190,16 @@ entry = settings.get("extraKnownMarketplaces", {}).get(name)
 if entry is None:
     sys.exit(f"{name} is not declared in {path}; auto-update was not turned on.")
 entry["autoUpdate"] = True
-with open(path, "w") as f:
-    json.dump(settings, f, indent=2)
-    f.write("\n")
+handle, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-")
+try:
+    with os.fdopen(handle, "w") as f:
+        json.dump(settings, f, indent=2)
+        f.write("\n")
+    shutil.copymode(path, new)
+    os.replace(new, path)
+finally:
+    if os.path.exists(new):
+        os.unlink(new)
 PY
 fi
 claude plugin marketplace update "$marketplace"
@@ -207,8 +250,33 @@ import json, sys
 print("yes" if any(e.get("pluginId") == sys.argv[2] for e in json.loads(sys.argv[1])["installed"]) else "")
 ' "$list" "$1"
 }
+codex_disabled() {
+  local list
+  list=$(codex plugin list --json) || return
+  python3 -I -c '
+import json, sys
+print("yes" if any(e.get("pluginId") == sys.argv[2] and e.get("enabled") is False for e in json.loads(sys.argv[1])["installed"]) else "")
+' "$list" "$1"
+}
+# The source and ref Codex recorded for a marketplace, one line each.
+codex_source() {
+  python3 -I - "${CODEX_HOME:-$HOME/.codex}/config.toml" "$1" <<'PY'
+import re, sys
+path, name = sys.argv[1:]
+try:
+    with open(path) as f:
+        text = f.read()
+    section = re.search(r'^\[marketplaces\.["\']?' + re.escape(name) + r'["\']?\]\n(.*?)(?=^\[|\Z)', text, re.M | re.S)
+    values = dict(re.findall(r'^(source|ref) *= *["\'](.*)["\'] *$', section.group(1), re.M))
+    print(values["source"])
+    print(values.get("ref", ""))
+except (OSError, AttributeError, KeyError):
+    sys.exit(f"The earlier source of the Codex marketplace {name} could not be read from {path}, so it was left as it is.")
+PY
+}
 codex_side() {
   before= changed=
+  disabled=$(codex_disabled "$plugin")
   installed_before=$(codex_has "$plugin")
   [ -z "$installed_before" ] || before=$(tree_digest "${CODEX_HOME:-$HOME/.codex}/plugins/cache/$marketplace/delegated-engineering")
   if ! out=$(codex plugin marketplace add "$repo" --ref "$source_ref" --json 2>&1); then
@@ -216,9 +284,15 @@ codex_side() {
       printf '%s\n' "$out" >&2
       return 1
     fi
+    earlier=$(codex_source "$marketplace")
     codex plugin marketplace remove "$marketplace"
     changed=1
-    codex plugin marketplace add "$repo" --ref "$source_ref" --json >/dev/null
+    if ! codex plugin marketplace add "$repo" --ref "$source_ref" --json >/dev/null; then
+      earlier_ref=$(sed -n 2p <<< "$earlier")
+      codex plugin marketplace add "$(sed -n 1p <<< "$earlier")" ${earlier_ref:+--ref "$earlier_ref"} --json >/dev/null
+      echo "Codex: $source_ref could not be added, so the earlier source of $marketplace was put back." >&2
+      return 1
+    fi
   fi
   out=$(codex plugin marketplace upgrade "$marketplace" --json)
   if ! python3 -I -c 'import json, sys; sys.exit(1 if json.loads(sys.argv[1]).get("errors") else 0)' "$out"; then
@@ -235,6 +309,10 @@ codex_side() {
     changed=1
   fi
   after=$(tree_digest "$(dirname "$path")")
+  if [ -n "$disabled" ]; then
+    echo "Codex: $plugin was disabled and this run turned it on again; disable it again in Codex if you want it off."
+    changed=1
+  fi
   report Codex "$before" "$after" "$version" "$changed"
   if [ "$marketplace" = de-edge ]; then
     echo "Codex: this installer sets up no automatic update for Codex; run it again to update."
@@ -294,6 +372,7 @@ fi
 
 if ! curl -fsSL "https://raw.githubusercontent.com/$repo/${BLUEPRINT_REF:-main}/product-map/install.sh" | bash; then
   echo "Blueprint was not installed; the rest continues." >&2
+  failed="${failed:+$failed and }Blueprint"
 fi
 
 if ! command -v paseo >/dev/null 2>&1; then
@@ -332,3 +411,5 @@ else
   fi
 fi
 paseo plugin logs "$panel" | tail -n 3
+}
+main "$@"

@@ -2,6 +2,7 @@
 import json
 import os
 import plistlib
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -25,9 +26,23 @@ FAKE_CRONTAB = textwrap.dedent("""\
     #!/bin/bash
     echo "crontab $*" >> "$CALLS"
     case "$1" in
-      -l) [ -f "$CRONTAB" ] && cat "$CRONTAB" && exit 0; echo "no crontab for $USER" >&2; exit 1 ;;
+      -l) [ -n "${FAIL_CRONTAB:-}" ] && { echo "crontab: cannot read the table" >&2; exit 1; }
+          [ -f "$CRONTAB" ] && cat "$CRONTAB" && exit 0; echo "no crontab for $USER" >&2; exit 1 ;;
       -) cat > "$CRONTAB" ;;
     esac
+    """)
+
+
+# The marketplace file names de-edge on `next` and de-next everywhere else; the Blueprint download is empty.
+FAKE_CURL = textwrap.dedent("""\
+    #!/bin/bash
+    case "$*" in
+      */missing/*) exit 22 ;;
+      */next/.claude-plugin/*) echo '{"name": "de-edge"}' ;;
+      */.claude-plugin/*) echo '{"name": "de-next"}' ;;
+      *product-map/install.sh*) [ -n "${FAIL_BLUEPRINT:-}" ] && exit 18 ;;
+    esac
+    exit 0
     """)
 
 
@@ -42,11 +57,14 @@ FAKE_CODEX = textwrap.dedent("""\
         if [ -f "$state/$name.ref" ] && [ "$(cat "$state/$name.ref")" != "$6" ]; then
           echo "Error: marketplace '$name' is already added from a different source; remove it before adding this source" >&2; exit 1
         fi
-        echo "$6" > "$state/$name.ref" ;;
+        [ -n "${FAIL_REF:-}" ] && [ "$6" = "$FAIL_REF" ] && { echo "Error: no network" >&2; exit 1; }
+        echo "$6" > "$state/$name.ref"
+        mkdir -p "${CODEX_HOME:-$HOME/.codex}"
+        printf '[marketplaces.%s]\\nsource = "%s"\\nref = "%s"\\n' "$name" "$4" "$6" > "${CODEX_HOME:-$HOME/.codex}/config.toml" ;;
       "plugin marketplace remove") rm -f "$state/$4.ref" ;;
       "plugin marketplace upgrade") echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
       "plugin list --json")
-        entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\"}"; done
+        entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"; done
         echo "{\\"installed\\": [$entries]}" ;;
       "plugin add "*)
         echo "$3" > "$state/$name.installed"
@@ -68,7 +86,7 @@ def listing(identity, path):
 
 class Install(unittest.TestCase):
     def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, plugins=None,
-                   markets=None, home=None, claude=True, codex=False, cwd=None):
+                   markets=None, home=None, claude=True, codex=False, cwd=None, max_file=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
@@ -90,7 +108,7 @@ class Install(unittest.TestCase):
                                         '  printf \'{"extraKnownMarketplaces": {"%s": {}}}\\n\' "$name" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"\n'
                                         'fi\n'
                                         'exit 0\n')
-        (bin_dir / "curl").write_text("#!/bin/bash\nexit 0\n")
+        (bin_dir / "curl").write_text(FAKE_CURL)
         (work / "plugins.json").write_text(json.dumps(plugins or []))
         (work / "markets.json").write_text(json.dumps(markets or []))
         if not claude:
@@ -111,7 +129,11 @@ class Install(unittest.TestCase):
         env.update(extra or {})
         if fail_git:
             env["FAIL_GIT"] = "1"
-        run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, cwd=cwd, capture_output=True, text=True)
+        limit = None
+        if max_file:
+            limit = lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (max_file, max_file))
+        run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, cwd=cwd, capture_output=True, text=True,
+                             preexec_fn=limit)
         calls = (work / "calls").read_text().splitlines() if (work / "calls").exists() else []
         self.calls = calls
         return run, [c for c in calls if c.startswith("paseo") and " ls " not in c and " logs " not in c]
@@ -567,6 +589,105 @@ class Install(unittest.TestCase):
         run, _ = self.run_script(codex=True, cwd=folder)
         self.assertFalse((folder / "ran").exists())
         self.assertEqual(run.returncode, 0, run.stderr)
+
+    def changes(self):
+        """The calls that add, remove or update something."""
+        return [c for c in self.calls if c.startswith(("claude ", "codex ")) and " list " not in c]
+
+    def test_a_ref_that_is_missing_or_names_the_other_channel_changes_nothing(self):
+        for extra in ({"DE_REF": "missing"}, {"DE_REF": "stable", "DE_CHANNEL": "edge"}):
+            with self.subTest(extra=extra):
+                run, calls = self.run_script(codex=True, extra=extra)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual((self.changes(), calls, len(run.stderr.splitlines())), ([], [], 1))
+
+    def test_a_project_install_stops_the_claude_replacement_before_the_removal(self):
+        folder = self.project()
+        run, _ = self.run_script(codex=True, extra={"DE_REF": "v0.6.0"},
+                                 plugins=[self.installed("user"), self.installed("project", folder)],
+                                 markets=[{"name": "de-next", "repo": "iamcxa/delegated-engineering", "ref": "stable"}])
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(self.marketplace_calls(), [])
+        self.assertIn(str(folder), run.stderr.split())
+        self.assertIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
+
+    def test_a_failed_codex_replacement_puts_the_earlier_source_back(self):
+        home = self.shared_home()
+        self.run_script(claude=False, codex=True, home=home)
+        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_REF": "v0.6.0", "FAIL_REF": "v0.6.0"})
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual((home / "fake-codex/de-next.ref").read_text(), "stable\n")
+
+    def test_a_cut_off_script_does_nothing(self):
+        text = SCRIPT.read_text()
+        for end in ('\nuser_install() {', '\nif ! command -v paseo', '\nmain "$@"'):
+            with self.subTest(end=end):
+                self.assertIn(end, text)
+                self.run_script(codex=True)
+                calls = Path(self.env["CALLS"])
+                calls.unlink()
+                run = subprocess.run(["/bin/bash"], input=text[:text.index(end)], env=self.env,
+                                     capture_output=True, text=True)
+                self.assertFalse(calls.exists(), run.stderr)
+
+    def test_a_failed_blueprint_install_fails_the_run_after_the_rest(self):
+        run, calls = self.run_script(extra={"FAIL_BLUEPRINT": "1"})
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.failed(run), ["Blueprint"])
+
+    def test_a_crontab_that_cannot_be_read_is_not_written(self):
+        for channel in ("edge", "stable"):
+            with self.subTest(channel=channel):
+                home = self.shared_home()
+                (home / "crontab").write_text("0 1 * * * theirs\n")
+                before = (home / "crontab").read_text()
+                run, _ = self.run_script(home=home, extra={"DE_CHANNEL": channel, "FAKE_UNAME": "Linux",
+                                                           "FAIL_CRONTAB": "1"})
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual((home / "crontab").read_text(), before)
+
+    def edge_settings(self, padding=""):
+        config = self.shared_home()
+        real = config / "real.json"
+        real.write_text(json.dumps({"extraKnownMarketplaces": {"de-edge": {}}, "permissions": padding}))
+        real.chmod(0o640)
+        (config / "settings.json").symlink_to(real)
+        return config, real, {"DE_CHANNEL": "edge", "CLAUDE_CONFIG_DIR": str(config), "NO_DECLARATION": "1"}
+
+    def test_a_settings_write_that_fails_part_way_leaves_the_settings_whole(self):
+        config, real, extra = self.edge_settings("x" * 6_000_000)
+        before = real.read_text()
+        run, _ = self.run_script(extra=extra, max_file=4_000_000)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(real.read_text(), before)
+        self.assertEqual(sorted(p.name for p in config.iterdir()), ["real.json", "settings.json"])
+
+    def test_the_settings_write_keeps_the_link_and_the_mode(self):
+        config, real, extra = self.edge_settings()
+        run, _ = self.run_script(extra=extra)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue((config / "settings.json").is_symlink())
+        self.assertEqual(real.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(json.loads(real.read_text())["extraKnownMarketplaces"]["de-edge"], {"autoUpdate": True})
+
+    def test_the_timer_job_updates_the_profile_it_was_installed_for(self):
+        config = self.shared_home() / "other profile"
+        home = self.shared_home()
+        self.run_script(extra={"DE_CHANNEL": "edge", "CLAUDE_CONFIG_DIR": str(config)}, home=home)
+        _, plist = self.timer_plist(home)
+        (self.bin_dir / "claude").write_text('#!/bin/bash\necho "$CLAUDE_CONFIG_DIR" >> "$HOME/seen"\n')
+        subprocess.run(["/bin/sh", "-c", plist["ProgramArguments"][2]], check=True, capture_output=True,
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(home)})
+        self.assertEqual(set((home / "seen").read_text().splitlines()), {str(config)})
+
+    def test_a_disabled_codex_plugin_is_never_reported_as_unchanged(self):
+        home = self.shared_home()
+        self.run_script(claude=False, codex=True, home=home)
+        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"ENABLED": "false"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("disabled", self.said(run, "Codex"))
+        self.assertNotIn("nothing", self.said(run, "Codex"))
 
     def project(self):
         folder = Path(tempfile.mkdtemp()).resolve()
